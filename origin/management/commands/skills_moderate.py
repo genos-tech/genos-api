@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from origin.models.skills.skill_models import (
     REPORT_OPEN,
@@ -32,7 +32,9 @@ from origin.models.skills.skill_models import (
     STATUS_REPORTED_HIDDEN,
     STATUS_TAKEN_DOWN,
     Skill,
+    SkillInstall,
     SkillReport,
+    SkillRunLog,
 )
 from origin.services.skills import moderation, service
 
@@ -95,6 +97,18 @@ class Command(BaseCommand):
             self.stdout.write(f"Last decision: {skill.moderation_reason}")
         if skill.takedown_harmful:
             self.stdout.write("Taken down as HARMFUL: copies need their owner's confirmation.")
+        # Counts only (MIP-2644): who is told of a harmful takedown, never who they are.
+        self.stdout.write(f"Installs: {SkillInstall.objects.filter(skill=skill).count()}")
+        by_surface = (
+            SkillRunLog.objects.filter(skill=skill)
+            .values("surface")
+            .annotate(runs=Count("id"), accounts=Count("user_id", distinct=True))
+            .order_by("surface")
+        )
+        shown = ", ".join(
+            f"{row['surface']} {row['runs']} by {row['accounts']} account(s)" for row in by_surface
+        )
+        self.stdout.write(f"Runs logged (90 days, public skills): {shown or 'none'}")
         version = skill.versions.order_by("-version_no").first()
         if version is not None:
             self.stdout.write(f"Newest version {version.version_no}, scan: {version.scan_result}")

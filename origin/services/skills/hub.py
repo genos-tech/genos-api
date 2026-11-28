@@ -563,6 +563,9 @@ def require_star_room(user: CustomUser) -> None:
 # -- uses ----------------------------------------------------------------------------------------
 
 
+SURFACE_MCP = "mcp"
+
+
 def _counts_as_runner(user: Any) -> bool:
     """The star rule for a use: a verified account at least 3 days old. A brand-new account can
     still run a skill (and is logged); it just does not count toward the public number."""
@@ -572,17 +575,27 @@ def _counts_as_runner(user: Any) -> bool:
 def record_run(user: Any, skill: Skill, version_no: int, surface: str = "ask") -> None:
     """Note that this account ran this skill. Adds to the skill's distinct runners of the last 30
     days when the account counts and has not run it in that window (the nightly command makes it
-    exact). A failure here never stops the run."""
+    exact). A failure here never stops the run.
+
+    A run in a connected AI app (`SURFACE_MCP`, MIP-2644) is logged only, so a harmful takedown can
+    tell who ran it: it is not one of the Hub's "uses", here or in `refresh_run_counts`."""
     try:
         if service.is_owner(skill, getattr(user, "pk", None)):
             return  # running one's own skill is not a use by somebody else
+        if surface == SURFACE_MCP:
+            SkillRunLog.objects.create(
+                skill=skill, user=user, version_no=version_no, surface=surface
+            )
+            return
         since = timezone.now() - RUN_WINDOW
         with transaction.atomic():
             # The skill row is the lock that makes "first run in the window" one decision.
             Skill.objects.select_for_update().filter(pk=skill.pk).first()
-            first = not SkillRunLog.objects.filter(
-                skill=skill, user=user, created_at__gte=since
-            ).exists()
+            first = not (
+                SkillRunLog.objects.filter(skill=skill, user=user, created_at__gte=since)
+                .exclude(surface=SURFACE_MCP)
+                .exists()
+            )
             SkillRunLog.objects.create(
                 skill=skill, user=user, version_no=version_no, surface=surface[:16]
             )
@@ -603,6 +616,7 @@ def refresh_run_counts(now: Any = None) -> dict[str, int]:
             user__is_email_verified=True,
             user__ts_created_at__lte=now - STAR_MIN_AGE,
         )
+        .exclude(surface=SURFACE_MCP)
         .values("skill_id")
         .annotate(n=Count("user_id", distinct=True))
         .values_list("skill_id", "n")

@@ -187,7 +187,8 @@ def _decide(skill: Skill, operator: Any, status: str, reason: str, *, report_sta
 
 
 def take_down(operator: Any, skill_id: Any, reason: Any, *, harmful: bool = False) -> Skill:
-    """Stop a skill for everybody but its owner, at once. Its open reports are upheld.
+    """Stop a skill for everybody but its owner, at once. Its open reports are upheld. A harmful
+    one is also told to everybody who installed or ran it (`notices.notify_users_of_harmful`).
 
     `harmful` (MIP-2192): the operator judged it harmful, not merely unwanted. Copies made earlier
     (`forked_from`) are then marked (`source_harmful_at`): each shows a warning and its owner must
@@ -200,6 +201,7 @@ def take_down(operator: Any, skill_id: Any, reason: Any, *, harmful: bool = Fals
         if skill is None:
             raise service.SkillNotFound
         already_down = skill.status == STATUS_TAKEN_DOWN
+        newly_harmful = harmful and not skill.takedown_harmful
         _decide(skill, operator, STATUS_TAKEN_DOWN, reason, report_status=REPORT_UPHELD)
         if harmful:
             skill.takedown_harmful = True
@@ -209,6 +211,8 @@ def take_down(operator: Any, skill_id: Any, reason: Any, *, harmful: bool = Fals
             Skill.objects.filter(pk__in=_copies_of(skill)).update(source_harmful_at=timezone.now())
         if not already_down:  # adding the harmful mark later is not a second notice
             notices.notify_author(skill, notices.TAKEN_DOWN)
+        if newly_harmful:  # once, however often the same takedown is repeated (MIP-2644)
+            notices.notify_users_of_harmful(skill)
     logger.warning(
         "skills: %s taken down by operator %s%s",
         skill.pk,

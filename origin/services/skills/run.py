@@ -530,10 +530,11 @@ def confirm_card(user: Any, team_id: Any, skill_id: Any, version_no: Any = None)
 # -- uses (the Hub's "most used") ---------------------------------------------------------------
 
 
-def record_use(user: Any, resolved: ResolvedSkill) -> None:
-    """Count this run toward the Hub's "uses" when the skill is a PUBLIC one run from a published
-    version by somebody other than its author (MIP-2047). One indexed read; a failure never stops the
-    run (`hub.record_run` swallows it)."""
+def record_use(user: Any, resolved: ResolvedSkill, surface: str = "ask") -> None:
+    """Log this run when the skill is a PUBLIC one run from a published version by somebody other
+    than its author: it counts toward the Hub's "uses" (MIP-2047), except from a connected AI app
+    (`surface="mcp"`, MIP-2644). One indexed read; a failure never stops the run
+    (`hub.record_run` swallows it)."""
     if resolved.draft or resolved.version_no <= 0:
         return
     skill = Skill.objects.filter(
@@ -542,7 +543,7 @@ def record_use(user: Any, resolved: ResolvedSkill) -> None:
     if skill is not None:
         from origin.services.skills import hub  # noqa: PLC0415 - hub imports `service`, as this does
 
-        hub.record_run(user, skill, resolved.version_no, "ask")
+        hub.record_run(user, skill, resolved.version_no, surface)
 
 
 # -- the block ----------------------------------------------------------------------------------

@@ -10,7 +10,8 @@ published-version rules of the app are the ones that apply (no second copy of th
 WHO PAYS. `run_skill` does not run Genos's agent. It hands the skill's steps to the CONNECTED
 client, whose own model follows them with the Genos tools the connection has. Genos makes no model
 call and spends no Genos AI credits for it (design note 274 section 11 and decision K4: "MCP prompts
-cost nothing, the client's model runs them"). The tool is a read: it changes nothing on our side.
+cost nothing, the client's model runs them"). The tool is a read: it changes nothing of the
+member's; a run of a public skill is only noted in `SkillRunLog` (MIP-2644).
 
 WHAT A CLIENT'S MODEL MAY DO. The Genos in-app run holds the model to the skill's tool level by
 leaving tools out of the declaration. Over MCP the tools are the client's, so the level can only be
@@ -330,6 +331,7 @@ def run_instructions(
     kind, value = _ref_kind(ref)
     _require_member(user, team_id)
     resolved = _guard(lambda: run.resolve(user, team_id, {kind: value}))
+    run.record_use(user, resolved, "mcp")  # who to tell if it is later taken down as harmful
     return {
         "resolved": resolved,
         "instructions": build_instructions(resolved, run.clean_text(person_input)),
