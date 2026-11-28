@@ -159,7 +159,7 @@ class BackfillTests(CopyBase):
         own_copy = service.copy(self.user, own.id, self.team_id)
         Skill.objects.update(outside_source_at=None)
 
-        migration = import_module("origin.migrations.0311_skill_outside_source_mip2646")
+        migration = import_module("origin.migrations.0312_skill_outside_source_mip2646")
         migration.mark_existing_copies(apps, None)
 
         marked = set(
