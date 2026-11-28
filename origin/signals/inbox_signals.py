@@ -8,7 +8,8 @@ of them today, and any added later. It says THAT the inbox changed (`realtime_pu
 in it.
 
 `bulk_create` and `QuerySet.update()` send no `post_save`; a caller using one calls
-`realtime_push.push_inbox_changed` itself (`InboxMarkReadView` does).
+`realtime_push.push_inbox_changed` itself (`InboxMarkReadView` and
+`member_removal.withdraw_join_requests` do).
 """
 
 from django.db.models.signals import post_save
