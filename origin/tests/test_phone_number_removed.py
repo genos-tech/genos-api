@@ -1,9 +1,8 @@
-"""Genos no longer asks for, shows or hands out a phone number (MIP-2464).
+"""Genos no longer asks for, stores, shows or hands out a phone number (MIP-2464, MIP-2471).
 
-Migration 0297 cleared the stored numbers and took the field off the model. The
-empty column stays until a later migration drops it, so every test here puts a
-number back with SQL: what is proved is that no answer carries it and no request
-sets it, and that the migration's statement clears it.
+Migration 0297 cleared the stored numbers and took the field off the model; 0309
+dropped the column. So no request can set one, no answer names it, and the
+migration is run here both ways against rows that hold a number.
 """
 
 import importlib
@@ -17,32 +16,26 @@ from origin.tests.test_base import BaseAPITestCase
 
 User = get_user_model()
 
-NUMBER = "+81 90-1234-5678"
 
-
-def _column(user, value=...):
-    """The raw column: read it, or write `value` to it."""
+def _column_type():
+    """The column's type in the database, or None when the table has no such column."""
     with connection.cursor() as cursor:
-        if value is not ...:
-            cursor.execute(
-                "UPDATE origin_customuser SET phone_number = %s WHERE id = %s", [value, user.pk]
-            )
-            return value
-        cursor.execute("SELECT phone_number FROM origin_customuser WHERE id = %s", [user.pk])
-        return cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT data_type, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = current_schema() "
+            "AND table_name = 'origin_customuser' AND column_name = 'phone_number'"
+        )
+        return cursor.fetchone()
 
 
 class PhoneNumberRemovedTests(BaseAPITestCase):
     def setUp(self):
         super().setUp()
-        for user in (self.user, self.user2):
-            _column(user, NUMBER)
         self.authenticate(self.user)
 
     def assert_no_number(self, response):
         self.assertEqual(response.status_code, 200, response.content)
         body = response.content.decode()
-        self.assertNotIn(NUMBER, body)
         self.assertNotIn("phone_number", body)
         self.assertNotIn("phoneNumber", body)
 
@@ -54,7 +47,6 @@ class PhoneNumberRemovedTests(BaseAPITestCase):
         )
         self.assertEqual(res.status_code, 400, res.content)
         self.assertEqual(res.data["fields"], ["phone_number"])
-        self.assertEqual(_column(self.user), NUMBER)
 
     def test_sign_up_ignores_it(self):
         self.client.force_authenticate(user=None)
@@ -70,7 +62,7 @@ class PhoneNumberRemovedTests(BaseAPITestCase):
             format="json",
         )
         self.assertEqual(res.status_code, 201, res.content)
-        self.assertIsNone(_column(User.objects.with_email("newcomer@example.com").get()))
+        self.assertTrue(User.objects.with_email("newcomer@example.com").exists())
 
     def test_me(self):
         self.assert_no_number(self.client.get("/api/v2/user/me/"))
@@ -120,13 +112,38 @@ class PhoneNumberRemovedTests(BaseAPITestCase):
 
     def test_account_export(self):
         export = json.dumps(build_export(self.user), default=str)
-        self.assertNotIn(NUMBER, export)
         self.assertNotIn("phone_number", export)
 
-    def test_the_migration_clears_every_stored_number(self):
-        migration = importlib.import_module("origin.migrations.0297_clear_phone_numbers_mip2464")
-        (operation,) = migration.Migration.operations
+    def test_the_column_is_gone(self):
+        self.assertIsNone(_column_type())
+
+
+class DropColumnMigrationTests(BaseAPITestCase):
+    """0309, run backwards and forwards. Postgres DDL is transactional, so the test rolls back."""
+
+    def _run(self, forwards):
+        migration = importlib.import_module(
+            "origin.migrations.0309_drop_customuser_phone_number_mip2471"
+        ).Migration
+        operations = migration.operations if forwards else migration.operations[::-1]
+        with connection.schema_editor(atomic=False) as editor:
+            for operation in operations:
+                run = operation.database_forwards if forwards else operation.database_backwards
+                run("origin", editor, None, None)
+
+    def test_backwards_adds_an_empty_column_and_forwards_drops_it_with_a_number_in_it(self):
         with connection.cursor() as cursor:
-            cursor.execute(operation.database_operations[0].sql)
-        self.assertIsNone(_column(self.user))
-        self.assertIsNone(_column(self.user2))
+            # The fixtures' deferred foreign key checks, which would block ALTER TABLE.
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        self._run(forwards=False)
+        self.assertEqual(_column_type(), ("text", "YES"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM origin_customuser WHERE phone_number IS NOT NULL")
+            self.assertEqual(cursor.fetchone()[0], 0)
+            cursor.execute(
+                "UPDATE origin_customuser SET phone_number = %s WHERE id = %s",
+                ["+81 90-1234-5678", self.user.pk],
+            )
+        self._run(forwards=True)
+        self.assertIsNone(_column_type())
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
