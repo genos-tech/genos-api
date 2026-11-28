@@ -1802,7 +1802,7 @@ class ChannelProfileImageView(AuthenticatedAPIView):
                 {"error": "Only the channel owner or an editor can change the avatar."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        if res := view_only_channel_response(channel, request.user.id):
+        if res := archived_channel_response(channel, request.user.id):
             return res
 
         profile_image = request.FILES.get("profile_image")
@@ -1904,7 +1904,7 @@ class ChannelInlineUploadView(AuthenticatedAPIView):
                 {"error": "Missing multipart field 'file'."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if res := view_only_channel_response(channel, request.user.id):
+        if res := archived_channel_response(channel, request.user.id):
             return res
         upload, res = check_attachment_upload(
             request.user, file, fallback_bytes=MAX_INLINE_UPLOAD_BYTES
