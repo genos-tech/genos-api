@@ -845,8 +845,8 @@ class TestMigrationEncrypt(BaseAPITestCase):
 
     def setUp(self):
         super().setUp()
-        # `base_country` (0287) and `phone_number` (0297; column dropped by 0309) were removed
-        # after 0203 ran, so the current models have neither.
+        # `base_country` (0287; column dropped by 0310) and `phone_number` (0297; by 0309) were
+        # removed after 0203 ran, so the current models have neither.
         self.all_columns = list(_encrypt_migration._COLUMNS)
         patched = [c for c in self.all_columns if c[2] not in ("base_country", "phone_number")]
         patcher = mock.patch.object(_encrypt_migration, "_COLUMNS", patched)
