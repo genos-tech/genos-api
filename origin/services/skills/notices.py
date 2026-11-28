@@ -7,6 +7,10 @@ frontend change) for the owner, in the skill's team, and goes through the existi
 path, so the person's own switches decide (`enable_inbox`, `email:inbox`, snooze). No new
 notification category and no new screen.
 
+THE PEOPLE WHO USED IT (MIP-2644). A takedown marked harmful also tells every account with an
+install or a run-log row of the skill, once, with a fixed sentence: no operator reason (it was
+written for the author) and nothing about a report.
+
 PRIVACY. The notice says what happened and the sentence an operator or the check wrote for the
 author (`moderation_reason`, which the author is shown on the skill page anyway). It never says who
 reported the skill, how many did, or what they wrote: nothing about a reporter leaves the report row.
@@ -23,7 +27,8 @@ import logging
 from django.db import transaction
 
 from origin.models.common.inbox_models import InboxItems
-from origin.models.skills.skill_models import Skill
+from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.skills.skill_models import Skill, SkillInstall, SkillRunLog
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +37,8 @@ HIDDEN = "hidden"
 TAKEN_DOWN = "taken_down"
 RESTORED = "restored"
 EVENTS = (HELD, HIDDEN, TAKEN_DOWN, RESTORED)
+# Not an author's event: what the people who installed or ran a harmful skill are told (MIP-2644).
+REMOVED_HARMFUL = "removed_harmful"
 
 # `item_optionals["kind"]`: what a client or a test reads to tell this item apart.
 KIND = "skill_moderation"
@@ -85,6 +92,20 @@ _COPY: dict[str, dict[str, dict[str, str]]] = {
             "what": "運営が確認して元に戻したため、再び利用できます。",
             "next": "",
         },
+    },
+}
+_USER_COPY: dict[str, dict[str, str]] = {
+    "en": {
+        "title": "The skill /{slug} was removed as harmful",
+        "what": "You installed or ran this skill. Genos stopped it, and it can no longer be run.",
+        "next": "Check what it created or changed for you. If you ran it in a connected AI app, "
+        "also check what that app did during the run.",
+    },
+    "ja": {
+        "title": "スキル /{slug} は有害と判断され、停止されました",
+        "what": "あなたがインストールまたは実行したことのあるスキルです。Genos が停止したため、今後は実行できません。",
+        "next": "このスキルがあなたのために作成・変更した内容を確認してください。接続した AI アプリで実行した場合は、"
+        "そのアプリが実行中に行った操作も確認してください。",
     },
 }
 _REASON_LABEL = {"en": "Reason: ", "ja": "理由: "}
@@ -151,5 +172,76 @@ def _file_now(skill_id, owner_id, team_id, event: str) -> None:
         item_body=body,
         item_optionals={"kind": KIND, "event": event, "skill_id": str(skill_id)},
         request_status="",  # an activity, not a request
+    )
+    schedule_push_for_inbox_item(item, title=title)
+
+
+def notify_users_of_harmful(skill: Skill) -> None:
+    """File one notice for each account that installed or ran `skill` (its owner aside, who has
+    their own), when the current transaction commits. Never raises."""
+    skill_id, owner_id = skill.pk, skill.owner_id
+
+    def _file() -> None:
+        try:
+            users = set(
+                SkillInstall.objects.filter(skill_id=skill_id).values_list("user_id", flat=True)
+            )
+            users |= set(
+                SkillRunLog.objects.filter(skill_id=skill_id).values_list("user_id", flat=True)
+            )
+            users.discard(owner_id)
+        except Exception:  # noqa: BLE001 - a notice never undoes a moderation decision
+            logger.exception("skills: users of harmful skill=%s could not be read", skill_id)
+            return
+        for user_id in users:
+            try:
+                _file_harmful_now(skill_id, user_id)
+            except Exception:  # noqa: BLE001 - one person's failure does not stop the others
+                logger.exception("skills: harmful notice for skill=%s failed", skill_id)
+        logger.warning("skills: %d users told that %s is harmful", len(users), skill_id)
+
+    transaction.on_commit(_file)
+
+
+def _team_for(user, preferred):
+    """The team whose inbox gets the notice (an inbox belongs to a team): the skill's own when the
+    person is in it, else the first team they are in. A public skill's user need not share one."""
+    owned = list(TeamMaster.objects.filter(owner=user).values_list("team_id", flat=True))
+    joined = list(
+        TeamMembers.objects.filter(attendee=user, is_deleted=False, team_id__isnull=False)
+        .order_by("pk")
+        .values_list("team_id", flat=True)
+    )
+    teams = joined + owned
+    if preferred in teams:
+        return preferred
+    return teams[0] if teams else None
+
+
+def _file_harmful_now(skill_id, user_id) -> None:
+    from origin.models.common.user_models import CustomUser  # noqa: PLC0415
+    from origin.services.webpush_dispatch import schedule_push_for_inbox_item  # noqa: PLC0415
+
+    skill = Skill.objects.filter(pk=skill_id).first()
+    user = CustomUser.objects.filter(pk=user_id, is_active=True, is_deleted=False).first()
+    if skill is None or user is None:
+        return
+    team_id = _team_for(user, skill.team_id)
+    if team_id is None:
+        return
+    copy = _USER_COPY[locale_for(user)]
+    title = copy["title"].format(slug=skill.slug)
+    item = InboxItems.objects.create(
+        team_id=team_id,
+        sender=None,
+        receiver=user,
+        item_type=ITEM_TYPE_NOTICE,
+        item_body=[
+            _paragraph(title, bold=True),
+            _paragraph(copy["what"]),
+            _paragraph(copy["next"]),
+        ],
+        item_optionals={"kind": KIND, "event": REMOVED_HARMFUL, "skill_id": str(skill_id)},
+        request_status="",
     )
     schedule_push_for_inbox_item(item, title=title)

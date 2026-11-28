@@ -68,13 +68,14 @@ logger = logging.getLogger(__name__)
 # Commands an operator may run by hand without raising an alert: deploy steps, read-only checks and
 # planned runbook steps. A name here is quiet with ANY arguments, so a command belongs only if none
 # of its flags can grant access, move data out or destroy data.
-# `operator_cutoff` is here because it writes its own, richer rows.
+# `operator_cutoff` and `operator_access_report` are here because they write their own, richer rows.
 ALLOWED_INTERACTIVE = frozenset(
     {
         "check",
         "collectstatic",
         "help",
         "migrate",
+        "operator_access_report",  # ids and counts about one credential; writes its own row
         "operator_cutoff",
         "showmigrations",
         "sync_official_skills",  # publishes the catalog shipped in the image; prints slugs only
@@ -88,6 +89,9 @@ ALLOWED_INTERACTIVE = frozenset(
 ALLOWED_WITHOUT_ARGS = frozenset(
     {
         "media_check",  # BACKUP_RESTORE: counts per field; `--list` prints file paths
+        # ALERTS.md "Skill moderation": the queue (ids, names, reasons, a staff count). `--show`
+        # prints a skill's text and the reports, and a decision changes it: both alert.
+        "skills_moderate",
         # Not typed by a person: the backend-django pre-deploy step and the reindexer cron's
         # entrypoint run it bare, without `--heartbeat`. `--recreate` destroys the index.
         "opensearch_setup",

@@ -10,7 +10,8 @@ published-version rules of the app are the ones that apply (no second copy of th
 WHO PAYS. `run_skill` does not run Genos's agent. It hands the skill's steps to the CONNECTED
 client, whose own model follows them with the Genos tools the connection has. Genos makes no model
 call and spends no Genos AI credits for it (design note 274 section 11 and decision K4: "MCP prompts
-cost nothing, the client's model runs them"). The tool is a read: it changes nothing on our side.
+cost nothing, the client's model runs them"). The tool is a read: it changes nothing of the
+member's; a run of a public skill is only noted in `SkillRunLog` (MIP-2644).
 
 WHAT A CLIENT'S MODEL MAY DO. The Genos in-app run holds the model to the skill's tool level by
 leaving tools out of the declaration. Over MCP the tools are the client's, so the level can only be
@@ -92,8 +93,9 @@ def _sentence(exc: service.SkillError) -> str:
         # name, which is exactly what the card is there to prevent (MIP-2192).
         return (
             "This skill needs the person's own confirmation first: its author is outside the "
-            "person's team, or the skill it was copied from was removed as harmful. Ask the person "
-            "to open the skill in the Genos app, read it and confirm it, then try again."
+            "person's team, it is a copy of such a skill, or the skill it was copied from was "
+            "removed as harmful. Ask the person to open the skill in the Genos app, read it and "
+            "confirm it, then try again."
         )
     return text
 
@@ -193,15 +195,21 @@ def _find(user: CustomUser, team_id: Any, ref: Any) -> tuple[Any, SkillInstall |
 
 def _require_confirmed(user: Any, skill: Any, install: Any, author: str) -> None:
     """Refuse (`SkillNeedsConfirmation`) when what `read_skill` would return is still unconfirmed:
-    the version it reads for an outside author, or any run of a copy of a harmful skill."""
+    the version it reads for an outside author, or any run of a copy of an outside author's or a
+    harmful skill."""
+    service.refuse_stopped_copy(skill)
     outside = author == run.AUTHOR_OUTSIDE and install is not None
     version_no = install.version_no if install is not None else skill.published_version_no
-    needs_outside, needs_harmful = service.needed_confirmations(
+    needs_outside, needs_harmful, needs_copied = service.needed_confirmations(
         user.pk, skill, outside=outside, version_no=version_no
     )
-    if needs_outside or needs_harmful:
+    if needs_outside or needs_harmful or needs_copied:
         raise service.SkillNeedsConfirmation(
-            skill.pk, version_no, outside=needs_outside, harmful=needs_harmful
+            skill.pk,
+            version_no,
+            outside=needs_outside,
+            harmful=needs_harmful,
+            copied=needs_copied,
         )
 
 
@@ -330,6 +338,7 @@ def run_instructions(
     kind, value = _ref_kind(ref)
     _require_member(user, team_id)
     resolved = _guard(lambda: run.resolve(user, team_id, {kind: value}))
+    run.record_use(user, resolved, "mcp")  # who to tell if it is later taken down as harmful
     return {
         "resolved": resolved,
         "instructions": build_instructions(resolved, run.clean_text(person_input)),

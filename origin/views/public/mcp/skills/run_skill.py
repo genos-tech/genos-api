@@ -2,7 +2,8 @@
 
 Hands a skill's steps to the CONNECTED client's model. Genos runs no model and spends no Genos AI
 credits: that is the point of doing it here and not through the in-app agent (design note 274,
-section 11 and decision K4). Nothing is written on our side, so it is a read.
+section 11 and decision K4). Nothing of the member's is written (only the run log row), so it is a
+read.
 """
 
 from __future__ import annotations

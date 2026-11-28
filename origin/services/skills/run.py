@@ -336,11 +336,13 @@ def _suggest_install(user: Any, team_id: str, slug: str, member: bool) -> None:
     first (Team skills), else a public one (the Genos Hub)."""
     published = {"slug": slug, "published_version_no__gt": 0, "status": STATUS_ACTIVE}
     if member:
+        offered = Skill.objects.filter(
+            service.shared_readers(user.pk), team_id=team_id, **published
+        )
+        if not service.public_enabled():
+            offered = offered.filter(outside_source_at__isnull=True)
         shared = list(
-            Skill.objects.filter(service.shared_readers(user.pk), team_id=team_id, **published)
-            .exclude(owner=user)
-            .order_by("created_at")
-            .values_list("id", flat=True)[:2]
+            offered.exclude(owner=user).order_by("created_at").values_list("id", flat=True)[:2]
         )
         if shared:
             raise InstallRequired(slug, WHERE_TEAM, str(shared[0]) if len(shared) == 1 else "")
@@ -383,6 +385,7 @@ def _load(
         # Every lookup above already asks `can_read`; checked again where the text is read, so a
         # taken-down skill cannot run through a path that forgot to (a takedown is immediate).
         raise service.SkillNotFound
+    service.refuse_stopped_copy(skill)  # `_by_id` / `_by_name` do not ask `can_read` for the owner
     note = ""
     if published_only and skill.status != STATUS_ACTIVE:
         # An unattended run never carries a skill that was hidden or taken down, the OWNER's own
@@ -428,13 +431,14 @@ def _load(
     if check_confirmation:
         # After the version is chosen (a retry's fallback included), so it is the version that will
         # really run that the person confirmed. An outside author's published version asks once per
-        # version; a copy of a skill taken down as harmful asks everybody who runs it (MIP-2192).
-        outside, harmful = service.needed_confirmations(
+        # version; a copy of an outside author's skill (MIP-2646) or of a skill taken down as
+        # harmful (MIP-2192) asks everybody who runs it.
+        outside, harmful, copied = service.needed_confirmations(
             user.pk, skill, outside=author == AUTHOR_OUTSIDE and not draft, version_no=version_no
         )
-        if outside or harmful:
+        if outside or harmful or copied:
             raise service.SkillNeedsConfirmation(
-                skill.pk, version_no, outside=outside, harmful=harmful
+                skill.pk, version_no, outside=outside, harmful=harmful, copied=copied
             )
     markdown = clean_text(markdown)
     if not markdown.strip():
@@ -462,9 +466,9 @@ def _load(
 
 def _card_target(
     user: Any, team_id: Any, skill_id: Any, version_no: Any
-) -> tuple[ResolvedSkill, Skill, bool, bool]:
+) -> tuple[ResolvedSkill, Skill, bool, bool, bool]:
     """What would run, and what of it still needs the person's yes: `(resolved, skill, outside,
-    harmful)`. Resolved by the SAME rules as a run (same 404s, same 403 for a public skill that is
+    harmful, copied)`. Resolved by the SAME rules as a run (same 404s, same 403 for a public skill that is
     not installed), minus the confirmation itself."""
     pinned = (
         version_no if isinstance(version_no, int) and not isinstance(version_no, bool) else None
@@ -477,24 +481,24 @@ def _card_target(
         check_confirmation=False,
     )
     skill = Skill.objects.select_related("owner", "owner__skill_profile").get(pk=resolved.skill_id)
-    outside, harmful = service.needed_confirmations(
+    outside, harmful, copied = service.needed_confirmations(
         user.pk,
         skill,
         outside=resolved.author == AUTHOR_OUTSIDE and not resolved.draft,
         version_no=resolved.version_no,
     )
-    return resolved, skill, outside, harmful
+    return resolved, skill, outside, harmful, copied
 
 
 def run_card(user: Any, team_id: Any, skill_id: Any, version_no: Any = None) -> dict[str, Any]:
-    """What the person reads before the first run of an outside author's version, or of a copy of a
-    skill taken down as harmful: the full text as the model will read it (`clean_text`, so a hidden
+    """What the person reads before the first run of an outside author's version, of a copy of an
+    outside author's skill, or of a copy of a skill taken down as harmful: the full text as the model will read it (`clean_text`, so a hidden
     character is gone and a tag-like string is shown escaped), what the skill may propose, and who
     wrote it (the public handle, never the account name or the team). Metadata an operator wrote
     about a harmful takedown is not sent: the client has its own words for the warning."""
     from origin.services.skills import hub  # noqa: PLC0415 - hub imports `service`, as this does
 
-    resolved, skill, outside, harmful = _card_target(user, team_id, skill_id, version_no)
+    resolved, skill, outside, harmful, copied = _card_target(user, team_id, skill_id, version_no)
     is_outside = resolved.author == AUTHOR_OUTSIDE and not resolved.draft
     may_propose = (
         sorted(_STRANGER_WRITES) if is_outside and resolved.tool_level == TOOL_LEVEL_ACT else []
@@ -510,30 +514,37 @@ def run_card(user: Any, team_id: Any, skill_id: Any, version_no: Any = None) -> 
         "author": hub.author_of(skill) if is_outside else None,
         "outside": is_outside,
         "harmful": skill.source_harmful_at is not None,
-        "confirmed": not (outside or harmful),
+        # A copy of an outside author's skill (MIP-2646): once confirmed it runs with every tool the
+        # person and the skill's level allow, which the card says in place of `mayPropose`.
+        "copied": skill.outside_source_at is not None and not is_outside,
+        "confirmed": not (outside or harmful or copied),
     }
 
 
 def confirm_card(user: Any, team_id: Any, skill_id: Any, version_no: Any = None) -> dict[str, Any]:
     """Record the person's yes for what `run_card` showed. Idempotent; a skill that needs nothing
     records nothing."""
-    resolved, skill, outside, harmful = _card_target(user, team_id, skill_id, version_no)
-    service.confirm(user.pk, skill, resolved.version_no, outside=outside, harmful=harmful)
+    resolved, skill, outside, harmful, copied = _card_target(user, team_id, skill_id, version_no)
+    service.confirm(
+        user.pk, skill, resolved.version_no, outside=outside, harmful=harmful, copied=copied
+    )
     return {
         "confirmed": True,
         "versionNo": resolved.version_no,
         "outside": outside,
         "harmful": harmful,
+        "copied": copied,
     }
 
 
 # -- uses (the Hub's "most used") ---------------------------------------------------------------
 
 
-def record_use(user: Any, resolved: ResolvedSkill) -> None:
-    """Count this run toward the Hub's "uses" when the skill is a PUBLIC one run from a published
-    version by somebody other than its author (MIP-2047). One indexed read; a failure never stops the
-    run (`hub.record_run` swallows it)."""
+def record_use(user: Any, resolved: ResolvedSkill, surface: str = "ask") -> None:
+    """Log this run when the skill is a PUBLIC one run from a published version by somebody other
+    than its author: it counts toward the Hub's "uses" (MIP-2047), except from a connected AI app
+    (`surface="mcp"`, MIP-2644). One indexed read; a failure never stops the run
+    (`hub.record_run` swallows it)."""
     if resolved.draft or resolved.version_no <= 0:
         return
     skill = Skill.objects.filter(
@@ -542,7 +553,7 @@ def record_use(user: Any, resolved: ResolvedSkill) -> None:
     if skill is not None:
         from origin.services.skills import hub  # noqa: PLC0415 - hub imports `service`, as this does
 
-        hub.record_run(user, skill, resolved.version_no, "ask")
+        hub.record_run(user, skill, resolved.version_no, surface)
 
 
 # -- the block ----------------------------------------------------------------------------------
@@ -748,11 +759,10 @@ def runnable(user: Any, team_id: Any) -> list[dict[str, Any]]:
     team_id = str(team_id)
     if not service.is_team_member(team_id, user.pk):
         raise service.SkillNotFound("Team not found.")
-    mine = list(
-        Skill.objects.select_related("owner")
-        .filter(owner=user, team_id=team_id)
-        .order_by("slug")[:PICKER_GROUP_CAP]
-    )
+    own = Skill.objects.select_related("owner").filter(owner=user, team_id=team_id)
+    if not service.public_enabled():  # `service.stopped_with_public`: not offered, as not runnable
+        own = own.filter(outside_source_at__isnull=True)
+    mine = list(own.order_by("slug")[:PICKER_GROUP_CAP])
     # Installs only (MIP-2589). Public ones from anywhere; team ones of THIS team, which
     # `visible_to` limits to the people they are still shared with. A skill the team owner hid is
     # not offered, even to the team owner.

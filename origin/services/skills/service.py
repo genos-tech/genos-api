@@ -70,6 +70,7 @@ from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.skills.skill_models import (
+    CONFIRM_COPIED,
     CONFIRM_HARMFUL,
     CONFIRM_OUTSIDE,
     EFFORT_CHOICES,
@@ -177,19 +178,23 @@ class SkillConflict(SkillError):
 
 class SkillNeedsConfirmation(SkillError):
     """The person has not yet read and confirmed this skill (MIP-2192): an outside author's version
-    (once per version) or a copy of a skill an operator took down as harmful. A 409 with the ids the
+    (once per version), a copy of an outside author's skill (MIP-2646) or a copy of a skill an
+    operator took down as harmful. A 409 with the ids the
     client needs to open the card (`GET /skills/<id>/run-card/`) and confirm it."""
 
     status = 409
     code = "skill_needs_confirmation"
 
-    def __init__(self, skill_id: Any, version_no: int, *, outside: bool, harmful: bool) -> None:
+    def __init__(
+        self, skill_id: Any, version_no: int, *, outside: bool, harmful: bool, copied: bool = False
+    ) -> None:
         super().__init__(
             "Before this skill runs, read it and confirm it in Genos.",
             skillId=str(skill_id),
             versionNo=version_no,
             outside=outside,
             harmful=harmful,
+            copied=copied,
         )
 
 
@@ -236,6 +241,19 @@ def public_enabled() -> bool:
 def require_enabled() -> None:
     if not enabled():
         raise SkillDisabled
+
+
+def stopped_with_public(skill: Skill) -> bool:
+    """A copy of an outside author's skill carries a stranger's text, so the public kill switch
+    stops it too (MIP-2646). Its owner still sees, edits and deletes it; nobody runs it."""
+    return skill.outside_source_at is not None and not public_enabled()
+
+
+def refuse_stopped_copy(skill: Skill) -> None:
+    if stopped_with_public(skill):
+        raise SkillNotFound(
+            "This skill is a copy of a public skill, and public skills are switched off."
+        )
 
 
 def refuse_if_moderated(skill: Skill) -> None:
@@ -471,6 +489,8 @@ def can_read(skill: Skill, user_id: Any) -> bool:
     """May this member see the skill (its metadata and its published text)."""
     if is_owner(skill, user_id):
         return True
+    if stopped_with_public(skill):
+        return False
     if is_editor(skill, user_id) and skill.status != STATUS_TAKEN_DOWN:
         return True  # an invited co-editor reads the draft, private or not
     if (
@@ -520,12 +540,10 @@ def visible_to(user_id: Any) -> Q:
         published_version_no__gt=0,
         team_id__in=TeamMaster.objects.filter(owner_id=user_id).values("team_id"),
     )
-    return (
-        Q(owner_id=user_id)
-        | editing
-        | moderating
-        | (published & (public | (shared_readers(user_id) & in_my_teams)))
-    )
+    others = editing | moderating | (published & (public | (shared_readers(user_id) & in_my_teams)))
+    if not public_enabled():  # `stopped_with_public`, as `can_read`
+        others &= Q(outside_source_at__isnull=True)
+    return Q(owner_id=user_id) | others
 
 
 def get_readable(user_id: Any, skill_id: Any) -> Skill:
@@ -769,9 +787,10 @@ def hold_if_flagged(skill: Skill) -> bool:
     skill.moderated_by = None
     skill.save(update_fields=["status", "moderation_reason", "moderated_at", "moderated_by"])
     logger.warning("skills: %s held for review (%s)", skill.pk, codes)
-    from origin.services.skills import notices  # noqa: PLC0415 - notices imports the models only
+    from origin.services.skills import notices, operator_alerts  # noqa: PLC0415
 
     notices.notify_author(skill, notices.HELD)
+    operator_alerts.tell(skill, operator_alerts.HELD)
     return True
 
 
@@ -1992,10 +2011,21 @@ def copy(user: CustomUser, skill_id: Any, team_id: Any) -> Skill:
     )
     if not is_owner(source, user.pk):  # a fork of one's own skill is not a use by someone else
         Skill.objects.filter(pk=source.pk).update(copy_count=F("copy_count") + 1)
+    marks: dict[str, Any] = {}
     if source.source_harmful_at is not None:
         # A copy of a copy of a skill taken down as harmful carries the same text (MIP-2192).
-        Skill.objects.filter(pk=copy_.pk).update(source_harmful_at=source.source_harmful_at)
-        copy_.source_harmful_at = source.source_harmful_at
+        marks["source_harmful_at"] = source.source_harmful_at
+    if source.outside_source_at is not None or (
+        source.visibility == VISIBILITY_PUBLIC
+        and not source.is_official
+        and not is_owner(source, user.pk)
+    ):
+        # A stranger's text stays a stranger's text in a copy, and in a copy of that (MIP-2646).
+        marks["outside_source_at"] = source.outside_source_at or timezone.now()
+    if marks:
+        Skill.objects.filter(pk=copy_.pk).update(**marks)
+        for name, value in marks.items():
+            setattr(copy_, name, value)
     return copy_
 
 
@@ -2149,9 +2179,10 @@ def update_diff(user: CustomUser, skill_id: Any) -> dict[str, Any]:
         and not skill.is_official
         and not is_owner(skill, user.pk)
     )
-    out["needsConfirmation"] = needed_confirmations(
+    needs_outside, _, needs_copied = needed_confirmations(
         user.pk, skill, outside=outside, version_no=newest
-    )[0]
+    )
+    out["needsConfirmation"] = needs_outside or needs_copied
     return out
 
 
@@ -2160,19 +2191,25 @@ def update_diff(user: CustomUser, skill_id: Any) -> dict[str, Any]:
 
 def needed_confirmations(
     user_id: Any, skill: Skill, *, outside: bool, version_no: int
-) -> tuple[bool, bool]:
-    """`(outside, harmful)`: what the person still has to confirm before this skill runs. ONE query.
+) -> tuple[bool, bool, bool]:
+    """`(outside, harmful, copied)`: what the person still has to confirm before this skill runs.
+    ONE query.
 
     OUTSIDE: an outside author's skill (`outside`: public, not official, not theirs) is confirmed
     once per version. HARMFUL: a copy whose source an operator took down as harmful
-    (`source_harmful_at`) asks everybody who runs it, until they confirm after that moment."""
+    (`source_harmful_at`) asks everybody who runs it, until they confirm after that moment.
+    COPIED (MIP-2646): a copy of an outside author's skill (`outside_source_at`) asks everybody who
+    runs it: its owner once, anybody else once per version. Not asked on top of OUTSIDE."""
     harmful_at = skill.source_harmful_at
     asks_outside = outside and version_no > 0
-    if not asks_outside and harmful_at is None:
-        return False, False
+    asks_copied = skill.outside_source_at is not None and not asks_outside
+    if not asks_outside and not asks_copied and harmful_at is None:
+        return False, False, False
     keys = Q()
     if asks_outside:
         keys |= Q(kind=CONFIRM_OUTSIDE, version_no=version_no)
+    if asks_copied:
+        keys |= Q(kind=CONFIRM_COPIED, version_no=_copied_key(user_id, skill, version_no))
     if harmful_at is not None:
         keys |= Q(kind=CONFIRM_HARMFUL, version_no=0, confirmed_at__gte=harmful_at)
     kinds = set(
@@ -2183,14 +2220,34 @@ def needed_confirmations(
     return (
         asks_outside and CONFIRM_OUTSIDE not in kinds,
         harmful_at is not None and CONFIRM_HARMFUL not in kinds,
+        asks_copied and CONFIRM_COPIED not in kinds,
     )
 
 
-def confirm(user_id: Any, skill: Skill, version_no: int, *, outside: bool, harmful: bool) -> None:
+def _copied_key(user_id: Any, skill: Skill, version_no: int) -> int:
+    return 0 if is_owner(skill, user_id) else version_no
+
+
+def confirm(
+    user_id: Any,
+    skill: Skill,
+    version_no: int,
+    *,
+    outside: bool,
+    harmful: bool,
+    copied: bool = False,
+) -> None:
     """Record what `needed_confirmations` asked for. Idempotent."""
     if outside and version_no > 0:
         SkillRunConfirmation.objects.get_or_create(
             user_id=user_id, skill=skill, kind=CONFIRM_OUTSIDE, version_no=version_no
+        )
+    if copied:
+        SkillRunConfirmation.objects.get_or_create(
+            user_id=user_id,
+            skill=skill,
+            kind=CONFIRM_COPIED,
+            version_no=_copied_key(user_id, skill, version_no),
         )
     if harmful:
         SkillRunConfirmation.objects.update_or_create(

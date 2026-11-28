@@ -337,8 +337,8 @@ def run_for_answer(
     except service.SkillNeedsConfirmation:
         raise _fail(
             "This skill needs your confirmation first (a new version by an outside author, or a "
-            "copy of a skill that was removed as harmful), so this schedule did not run. Open the "
-            "skill in Genos, read it and confirm it."
+            "copy of an outside or harmful skill), so this schedule did not run. Open the skill "
+            "in Genos, read it and confirm it."
         ) from None
     except service.SkillError as exc:
         raise _fail(str(exc)[:200]) from None
