@@ -28,6 +28,7 @@ from django.utils import timezone
 from origin.models.chat.unified_models import Channel, ChannelMember
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.search_engine import agent_views
 from origin.search_engine.agent import note_summary, session_scope
 from origin.search_engine.agent.thread_summary import ThreadSummaryError
 from origin.search_engine.models import AgentRun, AgentSession, AiRequestCost
@@ -240,6 +241,10 @@ class RefusedThreadAskTests(World):
         run = AgentRun.objects.get()
         self.assertEqual(run.status, "error")
         self.assertIsNotNone(run.finished_at)
+        # The history lists this session, so it opens with the question (MIP-2609).
+        session = AgentSession.objects.get()
+        (turn,) = agent_views._build_turns_payload(session)
+        self.assertEqual((turn["query"], turn["status"], turn["error"]), (run.query, "error", None))
         self.assertEqual(self.delete_all().status_code, 200)
 
     def test_access_lost_between_the_check_and_the_summary_closes_the_run_too(self):

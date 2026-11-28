@@ -7,7 +7,7 @@ undone is what a person would have been shown. What these pin, and why each is a
   * ONE 404 for a run that is not there, one that is someone else's, a step that is not
     there and a step of another run: a guessed id confirms nothing;
   * the refusals have machine codes and statuses (`expired` 410, `changed_since`,
-    `already_undone`, `not_undoable` 409, `permission_lost` 403), and a refusal changes nothing;
+    `already_undone`, `not_undoable`, `archived` 409, `permission_lost` 403), and a refusal changes nothing;
   * "nothing has changed since" is STATE, not time and not a version number: a note's newest
     version is rewritten IN PLACE by its editor's own save within five minutes, so the guard
     compares what the note says now with what the write left;
@@ -32,16 +32,18 @@ import json
 import threading
 import time
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest import mock
 
-from django.db import connections
+from django.db import connections, transaction
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from origin.middleware import current_user
-from origin.models.chat.unified_models import Activity
+from origin.models.chat.unified_models import Activity, Channel, ChannelKind
 from origin.models.common.notification_models import EmailNotificationEvent
+from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
@@ -317,14 +319,20 @@ class RefusalsEveryStepShares(UndoBase):
 
     def test_the_window_runs_from_the_write_not_from_the_proposal(self):
         """The step row is made when the call is PROPOSED, which can be long before it is
-        approved: an old pause must not eat the window of a fresh write."""
+        approved: an old pause must not eat the window of a fresh write.
+
+        A card is approvable for 7 days (MIP-2613), so the oldest proposal is just inside that."""
         run, token, step = self.pause(
             "add_comment", {"task_id": self.task.task_id, "body_text": "late"}
         )
-        AgentStep.objects.filter(pk=step.pk).update(created_at=timezone.now() - timedelta(days=30))
+        proposed = timezone.now() - timedelta(days=6, hours=23)
+        AgentStep.objects.filter(pk=step.pk).update(created_at=proposed)
         self.events(self.post(run, token))
         step.refresh_from_db()
-        self.assertGreater(step.undo_json and undo.available_until(step.undo_json), timezone.now())
+        self.assertGreater(
+            step.undo_json and undo.available_until(step.undo_json),
+            timezone.now() + timedelta(days=6),
+        )
         self.undone(run, step)
 
     def test_an_undone_step_that_has_also_expired_says_it_was_undone(self):
@@ -1226,6 +1234,62 @@ class PermissionIsRecheckedAtUndoTime(UndoBase):
         self.leave_project()
         TaskMaster.objects.filter(pk=theirs.pk).update(title="Changed too")
         self.assertEqual(self.undo(run, step).json()["code"], "permission_lost")
+
+
+class ArchivedSinceTheWrite(UndoBase):
+    """MIP-2592: an archive made after the agent's write makes the undo a write to an
+    archived item: the same 409 `archived` as every other refused write."""
+
+    def archive(self):
+        ProjectMaster.objects.filter(pk=self.project.pk).update(archived_at=timezone.now())
+
+    def test_a_task_update(self):
+        run, step = self.go("update_task", {"task_id": self.task.task_id, "title": "Renamed"})
+        self.archive()
+        body = self.refused(run, step, "archived", 409)
+        self.assertIn("Nothing was undone", body["error"])
+        self.assertEqual(TaskMaster.objects.get(pk=self.task.pk).title, "Renamed")
+
+    def test_a_comment(self):
+        run, step = self.go("add_comment", {"task_id": self.task.task_id, "body_text": "hi"})
+        self.archive()
+        self.refused(run, step, "archived", 409)
+        self.assertFalse(TaskComments.objects.get(task=self.task).is_deleted)
+
+    def test_a_task_note_the_agent_made(self):
+        run, step = self.go(
+            "create_note",
+            {
+                "note_type": "task",
+                "title": "Plan doc",
+                "content_text": "text",
+                "project_id": self.project.project_id,
+            },
+        )
+        self.archive()
+        self.refused(run, step, "archived", 409)
+        self.assertTrue(TaskNoteMaster.objects.filter(title="Plan doc").exists())
+
+    def test_a_note_in_an_archived_chat(self):
+        chat = Channel.objects.create(
+            team=self.team, kind=ChannelKind.GM, title="Ops", owner=self.user
+        )
+        note = ChatNoteMaster.objects.create(
+            team=self.team,
+            channel=chat,
+            chat_type=2,
+            is_thread=False,
+            owner=self.user,
+            title="N",
+            body=blocks("x"),
+        )
+        undoing = undo_apply.Undoing(
+            user=self.user, run=SimpleNamespace(team_id=self.team.team_id), step=None
+        )
+        Channel.objects.filter(pk=chat.pk).update(archived_at=timezone.now())
+        with transaction.atomic(), self.assertRaises(undo_apply.UndoRefused) as caught:
+            undo_apply._locked_note(undoing, "chat", note.note_id)
+        self.assertEqual((caught.exception.code, caught.exception.status), ("archived", 409))
 
 
 class NoToolNoModelAndNothingSent(UndoBase):
