@@ -4754,6 +4754,8 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
     the card the stream sent when the run paused (the only one the app can decide
     from); null for an earlier one, and when no card may be given (`_pending_card_of`).
     `approval_expired: true` is added to a turn whose card is too old to decide (MIP-2613).
+    `dropped_references` is added to a turn with a card when the ask could not use something it
+    pointed at (MIP-2627): the kinds of the card event's field of the same name.
     """
     runs = (
         AgentRun.objects.filter(session=session)
@@ -4797,7 +4799,13 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
     # One card at most: building it reads labels (and, for a calendar write, Google),
     # and thread and note windows ask for this payload again while they are open.
     if last is not None and last.status == "awaiting_approval":
-        out[-1]["pending_approval"] = _pending_card_of(session, last)
+        card = out[-1]["pending_approval"] = _pending_card_of(session, last)
+        # What the ask could not use, as the stream's card event said it (MIP-1585, MIP-2627):
+        # a restored card shows the same notice. Kinds only, and absent unless something was.
+        kept = last.resume_context
+        if card is not None and parity_on() and isinstance(kept, dict):
+            if dropped := _kept_drops(kept):
+                out[-1]["dropped_references"] = dropped
     return out
 
 

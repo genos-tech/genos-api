@@ -5,6 +5,7 @@ Everything that should page Ken becomes an `OpsAlert` row. The
 one message, at most once every five minutes. The sources:
 
 - `alert.*` security events (`security_events` calls `raise_security_alert`);
+- a Genos Skill held, reported or hidden (`skills/operator_alerts.py`, kind `security`);
 - a cron that failed or stopped succeeding (`CronHeartbeat`, written by
   `HeartbeatCommand`; `check_crons` finds the silent ones);
 - a burst of server errors (`ServerErrorBurstMiddleware`);

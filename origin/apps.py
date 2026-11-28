@@ -41,3 +41,7 @@ class OriginConfig(AppConfig):
             thread_summary_signals,  # noqa: F401
             todo_push_signals,  # noqa: F401
         )
+
+        # Last, so everything above is in place: a person's `python -c` (or script) that
+        # loads Django in production is audited as an operator action (MIP-2260).
+        operator_audit.record_inline_script()

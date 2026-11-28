@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.conf import settings
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -28,6 +29,10 @@ from origin.search_engine.models import AgentRun, AgentSession, AgentStep
 from .test_agent_decide_edits import DecideEditBase
 
 LIST_URL = "/api/v2/agent/sessions/"
+
+
+def parity(on: bool) -> dict:
+    return {**settings.SEARCH_ENGINE, "AGENT_PARITY_TOOLS": on}
 
 
 class HistoryBase(DecideEditBase):
@@ -164,6 +169,45 @@ class UnansweredRunsAreTurnsTests(HistoryBase):
         session = self.session()
         self.run_row(session, status="cancelled")
         self.assertEqual(len(agent_views._build_turns_payload(session)), 1)
+
+
+class RestoredCardDropsTests(HistoryBase):
+    """MIP-2627. `AGENT_PARITY_TOOLS` is on in production and off by default in tests."""
+
+    def setUp(self):
+        super().setUp()
+        on = override_settings(SEARCH_ENGINE=parity(True))
+        on.enable()
+        self.addCleanup(on.disable)
+
+    def test_the_card_says_again_what_the_ask_could_not_use(self):
+        """MIP-2627: the stream's card event carries `dropped_references` (kinds only, MIP-1585), so
+        the restored card's turn does too."""
+        session = self.session()
+        self.paused(session, resume_context={"dropped": ["task", "message", "unknown"]})
+        (turn,) = self.turns(session)
+        self.assertEqual(turn["dropped_references"], ["message", "task"])
+
+    def test_nothing_dropped_is_no_field(self):
+        session = self.session()
+        self.paused(session, resume_context={"scoped": None})
+        (turn,) = self.turns(session)
+        self.assertNotIn("dropped_references", turn)
+
+    def test_a_turn_with_no_card_does_not_repeat_the_drops(self):
+        session = self.session()
+        self.paused(session, resume_context={"dropped": ["message"]})
+        self.paused(session)
+        first, last = self.turns(session)
+        self.assertNotIn("dropped_references", first)
+        self.assertNotIn("dropped_references", last)
+
+    def test_with_the_parity_flag_off_the_card_says_nothing_dropped(self):
+        session = self.session()
+        self.paused(session, resume_context={"dropped": ["message"]})
+        with override_settings(SEARCH_ENGINE=parity(False)):
+            (turn,) = self.turns(session)
+        self.assertNotIn("dropped_references", turn)
 
 
 class SessionsListQueryTests(HistoryBase):

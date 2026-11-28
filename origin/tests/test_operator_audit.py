@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
+import sys
 from unittest import mock
 
+from django.conf import settings
 from django.core.management import get_commands
 from django.core.management.base import BaseCommand, CommandError
 from django.test import TestCase
@@ -219,3 +223,122 @@ class OperatorAuditTests(TestCase):
         with mock.patch.dict("os.environ", PROD):
             call_command("check")
         self.assertEqual(_rows(), [])
+
+    def test_heartbeat_typed_on_the_web_service_is_still_audited(self):
+        """No cron runs on the web service, so `--heartbeat` there is a person."""
+        _run(
+            "repair_everything",
+            "--heartbeat",
+            "some-tick",
+            env={**PROD, "RAILWAY_SERVICE_NAME": "backend-django"},
+        )
+        self.assertIn(SecurityAction.ALERT_OPS_COMMAND_UNLISTED, [r.action for r in _rows()])
+        self.assertEqual(len(_rows(SecurityAction.OPS_COMMAND)), 2)
+
+
+class InlineScriptTests(TestCase):
+    """`python -c` / stdin / `python x.py` that loads Django (MIP-2260)."""
+
+    def test_which_interpreter_runs_are_inline_scripts(self):
+        py = "/usr/local/bin/python"
+        found = {
+            ("-c", "print(1)"): ("python -c", []),
+            ("-c", "print(1)", "a"): ("python -c", ["a"]),
+            ("-Ic", "print(1)"): ("python -c", []),
+            ("-cprint(1)",): ("python -c", []),
+            ("-u", "-W", "ignore", "-c", "print(1)"): ("python -c", []),
+            ("-Xutf8", "-c", "print(1)"): ("python -c", []),
+            (): ("python -", []),
+            ("-u",): ("python -", []),
+            ("-", "a"): ("python -", ["a"]),
+            ("/tmp/count.py", "--x"): ("python count.py", ["--x"]),
+        }
+        for argv, expected in found.items():
+            with self.subTest(argv=argv):
+                self.assertEqual(operator_audit.inline_script([py, *argv]), expected)
+        for argv in (
+            ("manage.py", "shell", "-c", "1"),
+            ("/app/manage.py", "schedule_tick"),
+            ("-m", "gunicorn", "apis.wsgi"),
+            ("-um", "django", "check"),
+            ("/usr/local/bin/gunicorn", "apis.wsgi"),
+            ("/usr/local/bin/django-admin", "check"),
+            ("-c", "from multiprocessing.spawn import spawn_main; spawn_main()"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertIsNone(operator_audit.inline_script([py, *argv]))
+
+    def test_rows_and_alert_without_the_code(self):
+        code = "print(User.objects.get(email='victim@example.com'))"
+        at_exit = []
+        with (
+            mock.patch.dict("os.environ", PROD),
+            mock.patch.object(operator_audit.atexit, "register", at_exit.append),
+        ):
+            operator_audit.record_inline_script(["python", "-c", code, "victim@example.com"])
+            at_exit[0]()
+        rows = _rows()
+        self.assertEqual(
+            [r.action for r in rows],
+            [
+                SecurityAction.OPS_COMMAND,
+                SecurityAction.ALERT_OPS_COMMAND_UNLISTED,
+                SecurityAction.OPS_COMMAND,
+            ],
+        )
+        self.assertEqual(
+            [rows[0].metadata["phase"], rows[2].metadata["phase"]], ["started", "exited"]
+        )
+        self.assertEqual(rows[0].target_id, "python -c")
+        self.assertEqual(rows[0].source, SecuritySource.OPERATOR)
+        self.assertFalse(rows[0].metadata["content_captured"])
+        stored = str([(r.metadata, r.target_label) for r in rows])
+        self.assertNotIn("victim", stored)
+        self.assertNotIn("objects", stored)
+        self.assertIn("python -c", OpsAlert.objects.get().summary)
+
+    def test_nothing_outside_production_or_for_the_web_server(self):
+        with mock.patch.object(operator_audit.atexit, "register") as register:
+            with mock.patch.dict("os.environ", {"RAILWAY_ENVIRONMENT": "staging"}):
+                operator_audit.record_inline_script(["python", "-c", "1"])
+            with mock.patch.dict("os.environ", PROD):
+                operator_audit.record_inline_script(["python", "/usr/local/bin/gunicorn"])
+        self.assertEqual(_rows(), [])
+        register.assert_not_called()
+
+    def test_a_failing_write_never_raises(self):
+        with (
+            mock.patch.dict("os.environ", PROD),
+            mock.patch.object(operator_audit.atexit, "register"),
+            mock.patch.object(operator_audit, "record_security_event", side_effect=RuntimeError),
+        ):
+            operator_audit.record_inline_script(["python", "-c", "1"])
+
+    def test_django_setup_in_a_real_interpreter_is_what_records(self):
+        """The hook itself: `OriginConfig.ready` under a real `python -c`.
+
+        The child's database is pointed at a closed port, so the write fails and says so:
+        that line is the proof the hook ran, and nothing is written anywhere."""
+        code = (
+            "import os, django\n"
+            "from django.conf import settings\n"
+            "settings.DATABASES['default'].update(HOST='127.0.0.1', PORT='1')\n"
+            # Set here, after the settings: production settings would refuse to load in CI.
+            "os.environ['RAILWAY_ENVIRONMENT'] = 'production'\n"
+            "django.setup()\n"
+            "print('script ran')\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=settings.BASE_DIR,
+            env={**os.environ, "DJANGO_SETTINGS_MODULE": "apis.settings_test"},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        output = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, output[-2000:])
+        self.assertIn("script ran", done.stdout)
+        self.assertIn("security.event write failed action=ops.command", output)
+        self.assertIn("security.event write failed action=alert.ops_command_unlisted", output)
+        self.assertNotIn("RuntimeWarning", done.stderr)

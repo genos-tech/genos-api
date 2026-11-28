@@ -28,9 +28,11 @@ from typing import Iterable
 
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMembers
+from origin.services import realtime_push
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +99,12 @@ def withdraw_join_requests(team_id, user_id, *, project_id=None) -> int:
     """Close the join requests the person sent that are still pending, so approving one
     later cannot put them back. For a team removal that is every request into the team
     (the team itself, its projects, its group chats); for a project removal only the
-    requests for that project. Returns how many."""
+    requests for that project. Returns how many.
+
+    A withdrawn card has no buttons and no unread dot, so it is marked read too: left unread,
+    the receiver's Inbox badge would keep counting it (MIP-2625). `update()` runs neither
+    `auto_now` nor `post_save`, so `ts_updated_at` is set here (the delta sync is bounded by it)
+    and each receiver is told their Inbox changed."""
     qs = InboxItems.objects.filter(
         team_id=team_id,
         sender_id=user_id,
@@ -109,7 +116,16 @@ def withdraw_join_requests(team_id, user_id, *, project_id=None) -> int:
         qs = qs.filter(item_type=_PROJECT_JOIN).filter(
             Q(item_optionals__project_id=project_id) | Q(item_optionals__project_id=str(project_id))
         )
-    return qs.update(request_status="rejected")
+    rows = list(qs.values_list("item_id", "receiver_id", "team_id"))
+    if not rows:
+        return 0
+    # Still `pending` at the write: one answered since it was read keeps its answer.
+    updated = qs.filter(item_id__in=[item_id for item_id, _, _ in rows]).update(
+        request_status="rejected", is_read=True, ts_updated_at=timezone.now()
+    )
+    for receiver_id, receiving_team_id in {(r, t) for _, r, t in rows if r is not None}:
+        realtime_push.push_inbox_changed(receiver_id, receiving_team_id)
+    return updated
 
 
 def memberships_in_team(team_id, user_id) -> tuple[list[int], list[tuple[int, str]]]:

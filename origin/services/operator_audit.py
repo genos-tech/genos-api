@@ -22,7 +22,19 @@ Only when `RAILWAY_ENVIRONMENT=production`. What is written:
   `shell` are dropped altogether (`-c "<code>"` is code).
 - **A cron** (started with `--heartbeat <name>`, set only by the railway
   config): one INFO log line per run, no row. `CronHeartbeat` already records
-  every run, and a tick every minute would bury the audit trail.
+  every run, and a tick every minute would bury the audit trail. On the web
+  service no cron runs but a person's shell does, so there the flag changes
+  nothing: the command is audited as a person's.
+- **An inline script** that loads Django (`python -c "..."`, `python -` or a
+  piped script, the bare REPL, `python some_script.py`): `ops.command` rows
+  named `python -c`, `python -` or `python some_script.py`, `phase=started`
+  and `phase=exited` (the exit status is not known), and always an unlisted
+  alert. The code is NOT captured. `record_inline_script` is called from
+  `OriginConfig.ready`, i.e. by `django.setup()`.
+
+**Not covered:** a process that never loads Django (`psql`, a script that opens
+its own database connection, `railway connect`). Whoever has a shell on the
+container has the database credentials, so no hook inside the app can be.
 
 **Arguments** are never stored raw. The value of any flag whose name suggests
 a person or a secret (`--email`, `--token`, ...) becomes `[REDACTED]`; every
@@ -35,11 +47,14 @@ command goes ahead, as `record_security_event` does for every other row.
 
 from __future__ import annotations
 
+import atexit
 import getpass
 import logging
 import os
 import re
+import sys
 import time
+import warnings
 
 from django.core.management.base import BaseCommand
 
@@ -53,13 +68,14 @@ logger = logging.getLogger(__name__)
 # Commands an operator may run by hand without raising an alert: deploy steps, read-only checks and
 # planned runbook steps. A name here is quiet with ANY arguments, so a command belongs only if none
 # of its flags can grant access, move data out or destroy data.
-# `operator_cutoff` is here because it writes its own, richer rows.
+# `operator_cutoff` and `operator_access_report` are here because they write their own, richer rows.
 ALLOWED_INTERACTIVE = frozenset(
     {
         "check",
         "collectstatic",
         "help",
         "migrate",
+        "operator_access_report",  # ids and counts about one credential; writes its own row
         "operator_cutoff",
         "showmigrations",
         "sync_official_skills",  # publishes the catalog shipped in the image; prints slugs only
@@ -73,6 +89,9 @@ ALLOWED_INTERACTIVE = frozenset(
 ALLOWED_WITHOUT_ARGS = frozenset(
     {
         "media_check",  # BACKUP_RESTORE: counts per field; `--list` prints file paths
+        # ALERTS.md "Skill moderation": the queue (ids, names, reasons, a staff count). `--show`
+        # prints a skill's text and the reports, and a decision changes it: both alert.
+        "skills_moderate",
         # Not typed by a person: the backend-django pre-deploy step and the reindexer cron's
         # entrypoint run it bare, without `--heartbeat`. `--recreate` destroys the index.
         "opensearch_setup",
@@ -80,6 +99,9 @@ ALLOWED_WITHOUT_ARGS = frozenset(
 )
 
 SHELL_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
+
+# The service a person's `railway ssh` lands in. No cron runs there.
+WEB_SERVICE = "backend-django"
 
 # A flag whose value is never kept.
 _SENSITIVE_FLAG = re.compile(
@@ -92,6 +114,10 @@ _ARGS_MAX = 20
 
 def enabled() -> bool:
     return os.environ.get("RAILWAY_ENVIRONMENT", "").strip().lower() == "production"
+
+
+def _is_cron(heartbeat: str) -> bool:
+    return bool(heartbeat) and os.environ.get("RAILWAY_SERVICE_NAME", "") != WEB_SERVICE
 
 
 def _operator() -> str:
@@ -180,7 +206,7 @@ def run_audited(command: BaseCommand, argv: list[str], run):
         logger.exception("operator audit setup failed")
         return run()
 
-    if heartbeat:
+    if _is_cron(heartbeat):
         logger.info("ops.command cron=%s command=%s", heartbeat[:64], name)
         return run()
 
@@ -220,6 +246,89 @@ def run_audited(command: BaseCommand, argv: list[str], run):
                 )
         except Exception:  # noqa: BLE001
             logger.exception("operator audit end failed command=%s", name)
+
+
+def inline_script(orig_argv: list[str]) -> tuple[str, list[str]] | None:
+    """What an interpreter started with `orig_argv` runs, when it is a person's
+    inline script: `(name, its arguments)`. None for `manage.py` (audited by
+    `run_from_argv`), `-m` modules and console scripts such as gunicorn."""
+    words = [str(w) for w in orig_argv[1:]]
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == "-":
+            return "python -", words[i + 1 :]
+        if word.startswith("--"):
+            i += 1
+            continue
+        if not word.startswith("-"):
+            base = os.path.basename(word)
+            if base == "manage.py" or not base.endswith(".py"):
+                return None
+            return f"python {base}", words[i + 1 :]
+        # A cluster of short options (`-u`, `-Ic`, `-Wignore`).
+        for j, flag in enumerate(word[1:], start=1):
+            if flag == "m":
+                return None
+            if flag == "c":
+                code = word[j + 1 :]
+                rest = words[i + 1 :]
+                if not code and rest:
+                    code, rest = rest[0], rest[1:]
+                # A `multiprocessing` child is started by a program, not typed.
+                if code.startswith("from multiprocessing"):
+                    return None
+                return "python -c", rest
+            if flag in "WX":
+                if j == len(word) - 1:
+                    i += 1  # its value is the next word
+                break
+        i += 1
+    # Options only, or nothing: the program comes from stdin or the REPL.
+    return "python -", []
+
+
+def _write_quietly(action: str, name: str, who: str, meta: dict) -> None:
+    """`_write` that never raises, usable while the apps are still loading."""
+    try:
+        with warnings.catch_warnings():
+            # Writing from `AppConfig.ready` is deliberate: it is the one hook
+            # every `django.setup()` passes through.
+            warnings.filterwarnings("ignore", message="Accessing the database during app")
+            _write(action, name, who, meta)
+    except Exception:  # noqa: BLE001
+        logger.exception("operator audit write failed command=%s", name)
+
+
+def record_inline_script(orig_argv: list[str] | None = None) -> None:
+    """Audit this process if it is a person's inline script in production."""
+    try:
+        if not enabled():
+            return
+        found = inline_script(sys.orig_argv if orig_argv is None else orig_argv)
+        if found is None:
+            return
+        name, rest = found
+        who = _operator()
+        meta = {
+            "command": name,
+            "args": redact_args(rest),
+            "os_user": who,
+            "content_captured": False,
+        }
+    except Exception:  # noqa: BLE001 - never stop a boot over its audit
+        logger.exception("operator audit setup failed")
+        return
+
+    started = time.monotonic()
+    _write_quietly(SecurityAction.OPS_COMMAND, name, who, {**meta, "phase": "started"})
+    _write_quietly(SecurityAction.ALERT_OPS_COMMAND_UNLISTED, name, who, meta)
+
+    def at_exit():
+        end = {"duration_seconds": round(time.monotonic() - started, 1), "phase": "exited"}
+        _write_quietly(SecurityAction.OPS_COMMAND, name, who, {**meta, **end})
+
+    atexit.register(at_exit)
 
 
 _installed = False
