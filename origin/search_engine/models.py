@@ -281,11 +281,11 @@ class AgentRun(models.Model):
     # PRIVATE CONTENT, so it lives only while a decision is owed: written when the
     # run PAUSES (an ask that never pauses keeps no copy) and cleared by every way a
     # run ends (done, rejected, error, cancelled, and the stale-run reaper). A run
-    # that is never decided is not purged by `agent_runs` retention (that excludes
-    # `awaiting_approval`), exactly like its `query` and the arguments of the
-    # pending write; deleting the run, a conversation or the account deletes the
-    # row, and this with it. NULL on every run that never paused, and on a run
-    # paused before the column existed, which resumes as it always did.
+    # that is never decided stays, with its `query` and the arguments of the pending
+    # write, until its card has expired AND `agent_runs` retention takes it (MIP-2628);
+    # deleting the run, a conversation or the account deletes the row, and this with
+    # it. NULL on every run that never paused, and on a run paused before the column
+    # existed, which resumes as it always did.
     resume_context = models.JSONField(null=True, blank=True, default=None)
     # The skill this ask ran (MIP-2189, `GENOS_SKILLS`): `{"id", "version_no", "slug"}`, the REFERENCE
     # only (never the text), so a turn reloaded from history can be retried with the same skill.

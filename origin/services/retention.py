@@ -14,7 +14,10 @@ means "delete everything older than 0 days".
 
 **A purge only touches rows that are finished.** Each policy names the rows it
 may take (`eligible`), and that excludes anything still in flight (a `running`
-agent run, a `pending` webhook, an unsent email). An age alone is never enough.
+agent run, a card a person can still approve, a `pending` webhook, an unsent
+email). An age alone is never enough. A run paused on a write whose card has
+expired (7 days, MIP-2613) can no longer be decided, so it is finished
+(MIP-2628).
 
 **Three kinds of "purge", because the tables differ:**
 
@@ -263,18 +266,46 @@ def _messages() -> QuerySet:
     return Message.objects.all()
 
 
+def _expired_card(run_id_column: str) -> Q:
+    """The run named by the outer `run_id_column` paused on a write longer ago than a card can be
+    decided (`APPROVAL_WINDOW`, counted from the pending step, as `/decide/` counts it).
+
+    A paused run with a newer step is a card that is still live, and one with no pending step at all
+    is left alone."""
+    from origin.search_engine.agent.controller import APPROVAL_WINDOW, PENDING_APPROVAL_MARKER
+    from origin.search_engine.models import AgentStep
+
+    cutoff = timezone.now() - APPROVAL_WINDOW
+    steps = AgentStep.objects.filter(run_id=OuterRef(run_id_column))
+    old_pause = steps.filter(summary=PENDING_APPROVAL_MARKER, created_at__lt=cutoff).exclude(
+        tool_name=""
+    )
+    return Q(Exists(old_pause)) & ~Q(Exists(steps.filter(created_at__gte=cutoff)))
+
+
 def _finished_runs() -> Q:
-    # `running` and `awaiting_approval` are in flight: the loop, or a person
-    # about to approve a write, still needs the row.
-    return ~Q(status__in=("running", "awaiting_approval"))
+    # `running` is in flight, and so is `awaiting_approval` while a person can still approve the
+    # write: the loop, or that person, needs the row. Once the card has expired nobody can.
+    return ~Q(status__in=("running", "awaiting_approval")) | (
+        Q(status="awaiting_approval") & _expired_card("run_id")
+    )
 
 
 def _steps_of_finished_runs() -> Q:
     # Still holding something to clear: the tool output, or a summary. A step cleared by an
     # earlier run of the purge matches neither, so a second pass finds nothing.
-    return ~Q(run__status__in=("running", "awaiting_approval")) & (
-        Q(result_json__isnull=False) | ~Q(summary="")
+    from origin.search_engine.agent.controller import PENDING_APPROVAL_MARKER
+
+    # The pending step of an expired card is not blanked: its summary is the marker that says the
+    # run paused, with no content, and losing it would make the card read as never expired (to
+    # `/decide/`, History and the `agent_runs` policy above).
+    expired = (
+        Q(run__status="awaiting_approval")
+        & _expired_card("run_id")
+        & ~Q(summary=PENDING_APPROVAL_MARKER, result_json__isnull=True)
     )
+    finished = ~Q(run__status__in=("running", "awaiting_approval"))
+    return (finished | expired) & (Q(result_json__isnull=False) | ~Q(summary=""))
 
 
 _STEP_BLANK_TO = {"result_json": None, "summary": ""}
@@ -372,7 +403,10 @@ def _deleted_messages() -> Q:
 POLICIES: tuple[Policy, ...] = (
     Policy(
         name="agent_runs",
-        description="Spotlight agent runs (question, answer, steps, calls) once finished.",
+        description=(
+            "Spotlight agent runs (question, answer, steps, calls) once finished, or paused "
+            "on a card that has expired."
+        ),
         action=Action.DELETE,
         queryset=_agent_runs,
         age_field="started_at",
