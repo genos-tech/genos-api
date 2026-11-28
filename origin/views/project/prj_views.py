@@ -50,6 +50,13 @@ from origin.services.project_manage import (
     set_project_code,
     set_project_name,
 )
+from origin.services.project_status_actions import (
+    create_action,
+    delete_action,
+    list_actions,
+    reorder_actions,
+    update_action,
+)
 from origin.services.project_statuses import (
     StatusError,
     create_status,
@@ -2306,6 +2313,85 @@ class ProjectStatusDetailView(_ProjectStatusBase):
         except StatusError as exc:
             return self._refusal(exc)
         return self._list(request, project)
+
+
+class _ProjectStatusActionBase(_ProjectStatusBase):
+    """The quick status buttons of a project (MIP-2603), behind the status endpoints' gates."""
+
+    def _actions(self, request, project, *, code=status.HTTP_200_OK):
+        return Response(
+            {
+                "actions": list_actions(project),
+                "canManage": can_manage(resolve_project_role(project, request.user.id)),
+                # Whether the buttons are offered at all: not in an archived project, nor to
+                # someone it is shared with as View only.
+                "canAct": archived_project_response(project.project_id) is None,
+            },
+            status=code,
+        )
+
+
+class ProjectStatusActionListView(_ProjectStatusActionBase):
+    """`projects/<id>/status-actions/`: list, add one, reorder. Reading writes nothing."""
+
+    def get(self, request, project_id: int):
+        project, err = self._project(request, project_id, write=False)
+        if err:
+            return err
+        return self._actions(request, project)
+
+    def post(self, request, project_id: int):
+        project, err = self._project(request, project_id, write=True)
+        if err:
+            return err
+        try:
+            create_action(
+                project,
+                before_id=request.data.get("before_status_id"),
+                after_id=request.data.get("after_status_id"),
+                title=request.data.get("title"),
+                enabled=request.data.get("enabled", True),
+            )
+        except StatusError as exc:
+            return self._refusal(exc)
+        return self._actions(request, project, code=status.HTTP_201_CREATED)
+
+    def put(self, request, project_id: int):
+        project, err = self._project(request, project_id, write=True)
+        if err:
+            return err
+        try:
+            reorder_actions(project, request.data.get("order"))
+        except StatusError as exc:
+            return self._refusal(exc)
+        return self._actions(request, project)
+
+
+class ProjectStatusActionDetailView(_ProjectStatusActionBase):
+    """`projects/<id>/status-actions/<action_id>/`: change or delete one. Each answers with the
+    whole list."""
+
+    def patch(self, request, project_id: int, action_id: int):
+        project, err = self._project(request, project_id, write=True)
+        if err:
+            return err
+        allowed = ("before_status_id", "after_status_id", "title", "enabled")
+        changes = {key: request.data.get(key) for key in allowed if key in request.data}
+        try:
+            update_action(project, action_id, changes)
+        except StatusError as exc:
+            return self._refusal(exc)
+        return self._actions(request, project)
+
+    def delete(self, request, project_id: int, action_id: int):
+        project, err = self._project(request, project_id, write=True)
+        if err:
+            return err
+        try:
+            delete_action(project, action_id)
+        except StatusError as exc:
+            return self._refusal(exc)
+        return self._actions(request, project)
 
 
 class ProjectProfileImageView(AuthenticatedAPIView):

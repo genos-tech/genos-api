@@ -901,6 +901,18 @@ origin.ProjectStatus:
   created_by: none
   ts_created_at: none
   ts_updated_at: none
+origin.ProjectStatusAction:
+  action_id: none
+  team: none
+  project: none
+  before_status: none
+  after_status: none
+  title: content
+  position: none
+  enabled: none
+  is_default: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.ProjectTags:
   id: none
   team: none
