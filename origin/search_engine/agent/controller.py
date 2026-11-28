@@ -289,6 +289,9 @@ STEP_CAP_WRAPUP_DIRECTIVE = (
 # Marker stored in AgentStep.summary while a write tool is awaiting the
 # user's decision. The resume path uses it to locate the pending row.
 PENDING_APPROVAL_MARKER = "awaiting_approval"
+# How long a paused write can be decided, counted from the pause: the same window as Undo (MIP-2613).
+# Retention treats a run paused for longer than this as finished (`services/retention.py`).
+APPROVAL_WINDOW = undo.UNDO_WINDOW
 
 # Decision strings accepted by `resume_agent`.
 DECISION_APPROVE = "approve"

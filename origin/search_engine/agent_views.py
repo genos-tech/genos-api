@@ -93,6 +93,7 @@ from origin.search_engine.agent.ask_refs import (
 )
 from origin.search_engine.agent.ask_refs import rebuild as rebuild_refs
 from origin.search_engine.agent.controller import (
+    APPROVAL_WINDOW,
     COST_CEILING_MESSAGE,
     CREDITS_EXHAUSTED_MESSAGE,
     MODEL_CONTEXT_FULL_MESSAGE,
@@ -2130,8 +2131,6 @@ class AgentAskView(AuthenticatedAPIView):
 # --------------------------------------------------------------------------- #
 
 
-# How long a paused write can be decided, counted from the pause: the same window as Undo (MIP-2613).
-APPROVAL_WINDOW = undo.UNDO_WINDOW
 APPROVAL_EXPIRED_CODE = "approval_expired"
 
 
@@ -2256,7 +2255,7 @@ def _resume_context_for(
         themselves are earlier runs' `query` and `final_answer_text`, already in
         the table, and `/decide/` reads them again by these ids. Copying their text
         here would leave a second copy of other runs' answers on a row that an
-        abandoned card keeps for ever (retention takes no `awaiting_approval` run),
+        abandoned card keeps until retention takes the expired run,
         outliving the deletion of the runs they came from: a person's erasure and
         `agent_runs` retention would reach the originals and not the copy. The
         ids hold nothing, and a run that is gone is a turn that is simply not there.
