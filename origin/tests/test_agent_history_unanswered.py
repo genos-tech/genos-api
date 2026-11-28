@@ -7,7 +7,7 @@ opened as an empty conversation. Pinned here:
   * such a run is a turn, with its status;
   * a run awaiting approval carries `pending_approval`, the same card the live stream sent, and that
     card's token still works on /decide/;
-  * a run still `running`, and a refused ask (`error` with no message), stay hidden;
+  * a refused ask (`error` with no message) is a turn too (MIP-2609); a run still `running` is not;
   * the list's query count does not grow with the number of sessions.
 """
 
@@ -135,11 +135,22 @@ class UnansweredRunsAreTurnsTests(HistoryBase):
         (turn,) = agent_views._build_turns_payload(session)
         self.assertIsNone(turn["pending_approval"])
 
-    def test_a_running_run_and_a_refused_ask_stay_hidden(self):
+    def test_a_running_run_stays_hidden(self):
         session = self.session()
         self.run_row(session, status="running")
-        self.run_row(session, status="error")
         self.assertEqual(self.turns(session), [])
+
+    def test_a_refused_ask_is_a_turn(self):
+        """`_close_unanswered_run` leaves `error` with no message (MIP-2609): the list shows its
+        session, so it must not open empty."""
+        session = self.session()
+        run = self.run_row(session, query="summarise this thread", status="running")
+        agent_views._close_unanswered_run(run)
+        (turn,) = self.turns(session)
+        self.assertEqual(
+            (turn["query"], turn["status"], turn["answer"], turn["error"]),
+            ("summarise this thread", "error", "", None),
+        )
 
     def test_the_turns_stay_in_the_order_asked(self):
         session = self.session()
