@@ -49,7 +49,7 @@ def seed(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0311_operator_connection_actions_mip2638"),
+        ("origin", "0312_skill_outside_source_mip2646"),
     ]
 
     operations = [
