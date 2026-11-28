@@ -1,7 +1,7 @@
 """`python manage.py reap_stale_agent_runs` — close abandoned runs.
 
 It also clears `resume_context` (private prompt content kept for a decision) from every paused run
-whose approval card has expired (MIP-2631). Such a run is otherwise left as it is: still
+whose approval card expired over an hour ago (MIP-2631; `--hours` does not affect this). Such a run is otherwise left as it is: still
 `awaiting_approval`, with its pending step, so History and `/decide/` say it expired.
 
 An `AgentRun` is created `status="running"` and closed by the streaming
@@ -52,6 +52,7 @@ same constant.
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
 from django.utils import timezone
 
@@ -61,6 +62,11 @@ from origin.search_engine.models import AgentRun
 
 log = logging.getLogger(__name__)
 
+# A `/decide/` that passed its expiry check a moment before the card expired has not consumed the
+# token yet: the row is still `awaiting_approval`, and a resumed leg that pauses again relies on the
+# column (a skill run's tool ceiling is kept in it). So the context goes only well after expiry.
+_EXPIRED_CARD_GRACE = timedelta(hours=1)
+
 _STALE_MESSAGE = (
     "Run never reached a terminal state — closed by reap_stale_agent_runs. "
     "The worker most likely died mid-run (deploy, OOM, or scale-in)."
@@ -68,7 +74,10 @@ _STALE_MESSAGE = (
 
 
 class Command(CronCommand):
-    help = "Close AgentRun rows stuck in 'running' past a cutoff."
+    help = (
+        "Close AgentRun rows stuck in 'running' past a cutoff, and clear the saved prompt "
+        "context of expired approval cards."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -89,9 +98,12 @@ class Command(CronCommand):
     def handle(self, *args, **options):
         hours = max(1, int(options["hours"]))
         dry_run = bool(options["dry_run"])
-        cutoff = stale_runs.stale_cutoff(hours)
-
+        self._close_stale_runs(hours, dry_run)
+        # After the sweep, so a failure here cannot leave stuck runs open.
         self._clear_expired_cards(dry_run)
+
+    def _close_stale_runs(self, hours: int, dry_run: bool) -> None:
+        cutoff = stale_runs.stale_cutoff(hours)
 
         stale = AgentRun.objects.filter(stale_runs.stale_running_q(cutoff))
         rows = list(stale.values_list("run_id", "team_id", "started_at")[:200])
@@ -131,10 +143,9 @@ class Command(CronCommand):
     def _clear_expired_cards(self, dry_run: bool) -> None:
         """Drop the prompt context kept for a decision nobody can make any more (MIP-2631).
 
-        One UPDATE filtered on status: a `/decide/` that got in just before the card expired has
-        already moved the run to `running`, and holds its own copy of the context."""
+        One UPDATE filtered on status: a run already approved is `running` and is left alone."""
         expired = AgentRun.objects.filter(
-            stale_runs.expired_card_q("run_id"),
+            stale_runs.expired_card_q("run_id", grace=_EXPIRED_CARD_GRACE),
             status="awaiting_approval",
             resume_context__isnull=False,
         )

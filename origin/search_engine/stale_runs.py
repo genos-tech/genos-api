@@ -73,17 +73,18 @@ def in_flight_q(cutoff: datetime) -> Q:
     return Q(status="running") & ~_started_before(cutoff)
 
 
-def expired_card_q(run_id_column: str) -> Q:
+def expired_card_q(run_id_column: str, *, grace: timedelta = timedelta(0)) -> Q:
     """The run named by the outer `run_id_column` paused on a write longer ago than a card can be
     decided (`APPROVAL_WINDOW`, counted from the pending step, as `/decide/` counts it).
 
     A paused run with a newer step is a card that is still live, and one with no pending step at all
-    is left alone. Says nothing about the run's status: filter on `awaiting_approval` beside it."""
+    is left alone. Says nothing about the run's status: filter on `awaiting_approval` beside it.
+    `grace` asks for a card that expired at least that long ago."""
     # Imported here: this module is read by the views, and stays free of the agent loop at import.
     from origin.search_engine.agent.controller import APPROVAL_WINDOW, PENDING_APPROVAL_MARKER
     from origin.search_engine.models import AgentStep
 
-    cutoff = timezone.now() - APPROVAL_WINDOW
+    cutoff = timezone.now() - APPROVAL_WINDOW - grace
     steps = AgentStep.objects.filter(run_id=OuterRef(run_id_column))
     old_pause = steps.filter(summary=PENDING_APPROVAL_MARKER, created_at__lt=cutoff).exclude(
         tool_name=""

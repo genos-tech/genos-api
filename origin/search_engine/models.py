@@ -281,7 +281,7 @@ class AgentRun(models.Model):
     # PRIVATE CONTENT, so it lives only while a decision is owed: written when the
     # run PAUSES (an ask that never pauses keeps no copy) and cleared by every way a
     # run ends (done, rejected, error, cancelled, and the stale-run reaper). A run
-    # that is never decided has it cleared by that reaper once its card has expired
+    # that is never decided has it cleared by that reaper soon after its card expires
     # (MIP-2631); the row stays, with its `query` and the arguments of the pending
     # write, until `agent_runs` retention takes it (MIP-2628). Deleting the run, a
     # conversation or the account deletes the row, and this with it. NULL on every run

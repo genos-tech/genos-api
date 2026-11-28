@@ -133,7 +133,7 @@ class ExpiredCardContextTests(HistoryBase):
 
     def test_an_expired_card_loses_its_context_and_still_reads_as_expired(self):
         session = self.session()
-        run, token = self.paused_with_context(timedelta(days=7, minutes=1), session=session)
+        run, token = self.paused_with_context(timedelta(days=7, hours=1, minutes=1), session=session)
 
         self.assertIn("Cleared the saved context of 1 expired", self.reap())
 
@@ -150,6 +150,20 @@ class ExpiredCardContextTests(HistoryBase):
         run, _ = self.paused_with_context(timedelta(days=6, hours=23))
         self.assertNotIn("Cleared", self.reap())
         self.assertEqual(self.row(run).resume_context, KEPT)
+
+    def test_a_card_that_has_only_just_expired_keeps_its_context(self):
+        """A `/decide/` that passed its check a moment ago may still be about to resume it."""
+        run, _ = self.paused_with_context(timedelta(days=7, minutes=1))
+        self.reap()
+        self.assertEqual(self.row(run).resume_context, KEPT)
+
+    def test_it_is_cleared_in_the_same_pass_that_closes_a_stale_run(self):
+        expired, _ = self.paused_with_context(timedelta(days=8))
+        stuck = self.run_row(self.session(), status="running")
+        AgentRun.objects.filter(pk=stuck.pk).update(started_at=timezone.now() - timedelta(days=1))
+        self.reap()
+        self.assertEqual(self.row(stuck).status, "error")
+        self.assertIsNone(self.row(expired).resume_context)
 
     def test_an_old_run_paused_again_recently_keeps_its_context(self):
         run, _ = self.paused_with_context(timedelta(days=1), run_age=timedelta(days=400))
