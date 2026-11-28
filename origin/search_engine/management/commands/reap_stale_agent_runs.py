@@ -1,5 +1,9 @@
 """`python manage.py reap_stale_agent_runs` — close abandoned runs.
 
+It also clears `resume_context` (private prompt content kept for a decision) from every paused run
+whose approval card has expired (MIP-2631). Such a run is otherwise left as it is: still
+`awaiting_approval`, with its pending step, so History and `/decide/` say it expired.
+
 An `AgentRun` is created `status="running"` and closed by the streaming
 view at end-of-stream. Two things can leave a row stuck in `running`
 with a NULL `finished_at` forever:
@@ -28,8 +32,9 @@ from the live handler.
 
 Scheduled hourly by the `reap-stale-agent-runs` cron service in
 `.railway/railway.ts`, which beats as `reap-stale-agent-runs` so a missed run
-raises an ops alert. Safe to re-run: it only ever touches rows still in
-`running`, so a second pass finds nothing.
+raises an ops alert. Safe to re-run: it only touches rows still in
+`running`, and paused rows still holding a `resume_context`, so a second pass
+finds nothing.
 
 The threshold must comfortably exceed the longest legitimate run. A run
 is bounded by AGENT_MAX_STEPS model calls plus tools; two hours is
@@ -86,6 +91,8 @@ class Command(CronCommand):
         dry_run = bool(options["dry_run"])
         cutoff = stale_runs.stale_cutoff(hours)
 
+        self._clear_expired_cards(dry_run)
+
         stale = AgentRun.objects.filter(stale_runs.stale_running_q(cutoff))
         rows = list(stale.values_list("run_id", "team_id", "started_at")[:200])
         if not rows:
@@ -120,3 +127,22 @@ class Command(CronCommand):
         # (see CronCommand's tripwire).
         log.warning("reap_stale_agent_runs closed %s stale run(s) older than %sh", closed, hours)
         self.stdout.write(self.style.SUCCESS(f"Closed {closed} stale run(s)."))
+
+    def _clear_expired_cards(self, dry_run: bool) -> None:
+        """Drop the prompt context kept for a decision nobody can make any more (MIP-2631).
+
+        One UPDATE filtered on status: a `/decide/` that got in just before the card expired has
+        already moved the run to `running`, and holds its own copy of the context."""
+        expired = AgentRun.objects.filter(
+            stale_runs.expired_card_q("run_id"),
+            status="awaiting_approval",
+            resume_context__isnull=False,
+        )
+        if dry_run:
+            count = expired.count()
+            self.stdout.write(f"Would clear the saved context of {count} expired approval card(s).")
+            return
+        cleared = expired.update(resume_context=None)
+        if cleared:
+            log.info("reap_stale_agent_runs cleared %s expired card(s) saved context", cleared)
+            self.stdout.write(f"Cleared the saved context of {cleared} expired approval card(s).")
