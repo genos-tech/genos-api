@@ -10,7 +10,7 @@ from origin.services.project_status_actions import DEFAULT_PAIRS, MAX_ACTIONS
 from origin.services.project_statuses import ensure_project_statuses
 from origin.tests.test_project_statuses import StatusTestBase
 
-migration = importlib.import_module("origin.migrations.0309_project_status_action_mip2603")
+migration = importlib.import_module("origin.migrations.0310_project_status_action_mip2603")
 
 
 class ActionTestBase(StatusTestBase):
