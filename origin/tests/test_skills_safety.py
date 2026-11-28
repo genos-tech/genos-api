@@ -632,7 +632,8 @@ class ApprovalRoundTripTests(base.ResumeBase):
         self.addCleanup(gate.stop)
         # The first-run card has its own tests (`test_skills_confirm.py`): here the person confirmed.
         confirm = mock.patch(
-            "origin.services.skills.service.needed_confirmations", return_value=(False, False)
+            "origin.services.skills.service.needed_confirmations",
+            return_value=(False, False, False),
         )
         confirm.start()
         self.addCleanup(confirm.stop)

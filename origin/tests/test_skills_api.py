@@ -47,7 +47,8 @@ class SkillBase(BaseAPITestCase):
         self.addCleanup(cache.clear)
         if self.auto_confirm:
             confirm = mock.patch(
-                "origin.services.skills.service.needed_confirmations", return_value=(False, False)
+                "origin.services.skills.service.needed_confirmations",
+                return_value=(False, False, False),
             )
             confirm.start()
             self.addCleanup(confirm.stop)

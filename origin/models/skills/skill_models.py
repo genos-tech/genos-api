@@ -165,6 +165,11 @@ class Skill(models.Model):
     # source is restored. Kept on the copy so a run and a list read it with no join, and so it
     # survives the source being deleted (`forked_from` is SET_NULL).
     source_harmful_at = models.DateTimeField(null=True, blank=True)
+    # MIP-2646. Set on a COPY whose text came from an outside author's public skill, and on every
+    # copy made from such a copy: the text was written by a stranger and its owner has only copied
+    # it. Whoever runs it confirms first (`SkillRunConfirmation` kind `copied`), and it stops with
+    # public skills (`GENOS_SKILLS_PUBLIC`). Never cleared: no edit proves the text was replaced.
+    outside_source_at = models.DateTimeField(null=True, blank=True)
 
     # The Hub (MIP-2047). What a stranger searches and sorts is the PUBLISHED version, never the
     # owner's draft, so it is kept here, written by `services/skills/hub.refresh_listing` whenever a
@@ -470,9 +475,11 @@ class SkillRunLog(models.Model):
 
 CONFIRM_OUTSIDE = "outside"
 CONFIRM_HARMFUL = "harmful"
+CONFIRM_COPIED = "copied"
 CONFIRM_KIND_CHOICES = [
     (CONFIRM_OUTSIDE, "the first run of one version of an outside author's skill"),
     (CONFIRM_HARMFUL, "a copy whose source was taken down as harmful"),
+    (CONFIRM_COPIED, "a copy of an outside author's skill"),
 ]
 
 
@@ -480,8 +487,9 @@ class SkillRunConfirmation(models.Model):
     """One person confirmed they read a skill before it runs (MIP-2192). `outside`: an outside
     author's skill, once per VERSION (a new version asks again). `harmful`: a copy of a skill an
     operator took down as harmful, `version_no` 0, valid while `confirmed_at` is not older than the
-    copy's `source_harmful_at` (a second harmful takedown asks again). Rows go with the account and
-    with the skill."""
+    copy's `source_harmful_at` (a second harmful takedown asks again). `copied`: a copy of an
+    outside author's skill (`outside_source_at`), `version_no` 0 for the copy's owner (once, their
+    own text) and the version run for anybody else. Rows go with the account and with the skill."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
