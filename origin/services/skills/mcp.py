@@ -92,8 +92,9 @@ def _sentence(exc: service.SkillError) -> str:
         # name, which is exactly what the card is there to prevent (MIP-2192).
         return (
             "This skill needs the person's own confirmation first: its author is outside the "
-            "person's team, or the skill it was copied from was removed as harmful. Ask the person "
-            "to open the skill in the Genos app, read it and confirm it, then try again."
+            "person's team, it is a copy of such a skill, or the skill it was copied from was "
+            "removed as harmful. Ask the person to open the skill in the Genos app, read it and "
+            "confirm it, then try again."
         )
     return text
 
@@ -193,15 +194,21 @@ def _find(user: CustomUser, team_id: Any, ref: Any) -> tuple[Any, SkillInstall |
 
 def _require_confirmed(user: Any, skill: Any, install: Any, author: str) -> None:
     """Refuse (`SkillNeedsConfirmation`) when what `read_skill` would return is still unconfirmed:
-    the version it reads for an outside author, or any run of a copy of a harmful skill."""
+    the version it reads for an outside author, or any run of a copy of an outside author's or a
+    harmful skill."""
+    service.refuse_stopped_copy(skill)
     outside = author == run.AUTHOR_OUTSIDE and install is not None
     version_no = install.version_no if install is not None else skill.published_version_no
-    needs_outside, needs_harmful = service.needed_confirmations(
+    needs_outside, needs_harmful, needs_copied = service.needed_confirmations(
         user.pk, skill, outside=outside, version_no=version_no
     )
-    if needs_outside or needs_harmful:
+    if needs_outside or needs_harmful or needs_copied:
         raise service.SkillNeedsConfirmation(
-            skill.pk, version_no, outside=needs_outside, harmful=needs_harmful
+            skill.pk,
+            version_no,
+            outside=needs_outside,
+            harmful=needs_harmful,
+            copied=needs_copied,
         )
 
 

@@ -1005,6 +1005,7 @@ origin.Skill:
   search_vector: none
   last_published_at: none
   source_harmful_at: none
+  outside_source_at: none
   takedown_harmful: none
 origin.SkillGrant:
   id: none

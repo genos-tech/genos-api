@@ -120,7 +120,7 @@ class ConfirmBeforeRunTests(ConfirmBase):
             self.assertEqual(resp.status_code, 200, getattr(resp, "content", b""))
         self.assertEqual(
             service.needed_confirmations(self.user.pk, mine, outside=False, version_no=0),
-            (False, False),
+            (False, False, False),
         )
 
     def test_a_retry_from_history_asks_for_the_version_it_would_run(self):
@@ -313,6 +313,9 @@ class HarmfulTakedownTests(ConfirmBase):
         super().setUp()
         self.source = self.outside_skill(install=False)
         self.copy = service.copy(self.user2, self.source.id, self.team.team_id)
+        # The owner's yes to a copy of an outside author's skill (MIP-2646), given up front so
+        # these tests see the harmful ask alone.
+        service.confirm(self.user2.pk, self.copy, 0, outside=False, harmful=False, copied=True)
 
     def take_down(self, harmful=True):
         return moderation.take_down(
