@@ -383,5 +383,6 @@ class HandlersMatchTheMapTests(SimpleTestCase):
                 "already_undone": 409,
                 "not_undoable": 409,
                 "permission_lost": 403,
+                "archived": 409,
             },
         )

@@ -7,13 +7,21 @@ agent registry and never touches the REST views.
 from __future__ import annotations
 
 import io
+from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from PIL import Image
 
-from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelKind,
+    ChannelMember,
+    Message,
+    MessageAttachment,
+)
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
@@ -134,6 +142,90 @@ class ArchivedChatWritesTests(BaseAPITestCase):
     def test_group_rename_is_refused(self):
         res = self.client.patch(f"/api/v3/channels/{self.gm.id}/", {"title": "New"}, format="json")
         self.assertEqual(res.status_code, 409, res.data)
+
+
+class ArchivedChatUploadTests(BaseAPITestCase):
+    """MIP-2592: a file, an inline image or an avatar is content too."""
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate(self.user)
+        self.gm = Channel.objects.create(
+            team=self.team, kind=ChannelKind.GM, title="Ops", owner=self.user, is_private=True
+        )
+        ChannelMember.objects.create(channel=self.gm, user=self.user)
+        self.msg = Message.objects.create(
+            channel=self.gm, sender=self.user, seq=1, body=[], body_text="hi"
+        )
+
+    def archive_chat(self):
+        Channel.objects.filter(pk=self.gm.pk).update(archived_at=timezone.now())
+
+    def archive_the_chats_project(self):
+        project = ProjectMaster.objects.create(
+            team=self.team,
+            project_name="Old",
+            code="OLD3",
+            owner=self.user,
+            project_system_user=self.user,
+            archived_at=timezone.now(),
+        )
+        Channel.objects.filter(pk=self.gm.pk).update(project=project)
+
+    def assert_refused_both_ways(self, call):
+        for name, archive in (
+            ("chat", self.archive_chat),
+            ("project", self.archive_the_chats_project),
+        ):
+            with self.subTest(name):
+                Channel.objects.filter(pk=self.gm.pk).update(archived_at=None, project=None)
+                archive()
+                response = call()
+                self.assertEqual(response.status_code, 409, getattr(response, "data", None))
+                self.assertEqual(response.data["code"], "archived")
+
+    def test_message_attachment_is_refused(self):
+        self.assert_refused_both_ways(
+            lambda: self.client.post(
+                f"/api/v3/messages/{self.msg.id}/attachments/",
+                {"file": SimpleUploadedFile("a.txt", b"x")},
+                format="multipart",
+            )
+        )
+        self.assertFalse(MessageAttachment.objects.filter(message=self.msg).exists())
+
+    def test_inline_upload_is_refused(self):
+        with patch.object(default_storage, "save") as save:
+            self.assert_refused_both_ways(
+                lambda: self.client.post(
+                    f"/api/v3/channels/{self.gm.id}/uploads/",
+                    {"file": SimpleUploadedFile("a.txt", b"x")},
+                    format="multipart",
+                )
+            )
+        save.assert_not_called()
+
+    def test_profile_image_is_refused(self):
+        self.assert_refused_both_ways(
+            lambda: self.client.put(
+                f"/api/v3/channels/{self.gm.id}/profile/image/",
+                {"profile_image": _png()},
+                format="multipart",
+            )
+        )
+        self.gm.refresh_from_db()
+        self.assertFalse(self.gm.profile_image_file)
+
+    def test_member_management_stays_open(self):
+        """Access, not content: the owner can still change who sees an archived chat."""
+        ChannelMember.objects.create(channel=self.gm, user=self.user2)
+        self.archive_chat()
+        response = self.client.patch(
+            f"/api/v3/channels/{self.gm.id}/members/{self.user2.id}/",
+            {"member_role": "viewer"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
 
 
 class ArchivedMcpWritesTests(McpBase):

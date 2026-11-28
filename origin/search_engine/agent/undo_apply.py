@@ -64,10 +64,16 @@ from origin.search_engine.agent.tools.body_mentions import store_note_mention_ba
 from origin.search_engine.agent.tools.note_access import has_write_permission
 from origin.search_engine.chunkers import conversation_chunker
 from origin.search_engine.models import AgentRun, AgentStep
+from origin.services.archive import (
+    ARCHIVED_CODE,
+    ARCHIVED_MESSAGE,
+    archived_chat_note_response,
+    archived_task_note_response,
+    archived_task_response,
+)
 from origin.services.collab_push import push_note_body_now
 from origin.services.note_delete import DeleteRefused, child_note_count, delete_note
 from origin.services.note_version_restore import RestoreRefused, restore_note_version
-from origin.services.share_roles import view_only_note_response, view_only_task_response
 from origin.services.task_body_restore import put_back_task_body
 from origin.services.task_comment_manage import soft_delete_comment
 from origin.views.utils.note_role import (
@@ -86,12 +92,14 @@ CHANGED_SINCE = "changed_since"
 ALREADY_UNDONE = "already_undone"
 NOT_UNDOABLE = "not_undoable"
 PERMISSION_LOST = "permission_lost"
+ARCHIVED = ARCHIVED_CODE  # the same 409 `code` every other refused write answers with
 STATUS = {
     EXPIRED: 410,
     CHANGED_SINCE: 409,
     ALREADY_UNDONE: 409,
     NOT_UNDOABLE: 409,
     PERMISSION_LOST: 403,
+    ARCHIVED: 409,
 }
 
 # What `action` of the answer says happened to the thing.
@@ -166,6 +174,16 @@ def _no_access(what: str) -> UndoRefused:
     )
 
 
+def _refuse_unwritable(response, what: str) -> None:
+    """Turn a write guard's refusal (`services/archive`) into the undo's: an archived
+    project or chat (409), or View only (the person may no longer change it)."""
+    if response is None:
+        return
+    if response.status_code == STATUS[ARCHIVED]:
+        raise UndoRefused(ARCHIVED, f"{ARCHIVED_MESSAGE} Nothing was undone.")
+    raise _no_access(what)
+
+
 # --------------------------------------------------------------------------- #
 # Tasks                                                                       #
 # --------------------------------------------------------------------------- #
@@ -182,8 +200,9 @@ def _locked_task(undoing: Undoing, task_id: int) -> TaskMaster:
         task.task_id, undoing.user_id
     ):
         raise _no_access(f"task {task.display_id}")
-    if view_only_task_response(task.task_id, undoing.user_id):
-        raise _no_access(f"task {task.display_id}")
+    _refuse_unwritable(
+        archived_task_response(task.task_id, undoing.user_id), f"task {task.display_id}"
+    )
     return task
 
 
@@ -364,8 +383,10 @@ def _locked_note(undoing: Undoing, family: str, note_id: int):
         raise _changed("The note")
     if str(note.team_id or "") != undoing.team_id:
         raise _no_access("this note")
-    if view_only_note_response(code, note.note_id, undoing.user_id):
-        raise _no_access("this note")
+    # A personal note is never archived and answers to its own role.
+    guard = {"task": archived_task_note_response, "chat": archived_chat_note_response}.get(family)
+    if guard is not None:
+        _refuse_unwritable(guard(note.note_id, undoing.user_id), "this note")
     return note, code
 
 
