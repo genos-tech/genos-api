@@ -1135,8 +1135,8 @@ def _close_unanswered_run(run: AgentRun | None) -> None:
 
     A `running` run younger than the stale threshold blocks the person's "delete all conversations" with a
     409 (`_delete_agent_conversations`), so a refusal that leaves one behind makes that button fail for
-    hours. No answer and no message are written, so the history (which lists runs that have either) never
-    shows it. Best effort: the refusal is what the caller is told either way."""
+    hours. No answer and no message are written: the history shows the question, and the app says it
+    could not be answered (MIP-2609). Best effort: the refusal is what the caller is told either way."""
     if run is None:
         return
     try:
@@ -4377,10 +4377,10 @@ class AgentSessionDetailView(AuthenticatedAPIView):
     (team_id, user_id) — a UUID guess returns 404, not someone else's
     conversation.
 
-    Returned: every run with a final answer or an error message, and every
-    cancelled or awaiting-approval run even without one (MIP-2604), so a listed
-    session never opens empty for those. A run still "running", and an ask refused
-    before it began, are left out.
+    Returned: every run that has ended, and every awaiting-approval one, even with
+    no answer and no error message (MIP-2604; `error` with neither is an ask refused
+    before it began, MIP-2609), so a listed session never opens empty for those. A
+    run still "running" with neither is left out.
 
     A turn awaiting approval also has `pending_approval` (the object of the
     `tool_call_pending_approval` event without `type`, or null).
@@ -4746,9 +4746,10 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
     runs without N+1 queries.
 
     A run with neither a final answer nor an error is still a turn when it was
-    cancelled or is waiting for an approval (MIP-2604): the history list shows its
-    session, so skipping it opened an empty conversation. Any other such run (still
-    running, or an ask refused before it began) is left out.
+    cancelled, is waiting for an approval (MIP-2604) or ended as `error` (an ask
+    refused before it began, `_close_unanswered_run`, MIP-2609): the history list
+    shows its session, so skipping it opened an empty conversation. Any other such
+    run (still running) is left out.
 
     A run awaiting approval also carries `pending_approval`. For the LAST turn it is
     the card the stream sent when the run paused (the only one the app can decide
@@ -4770,7 +4771,7 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
     for r in runs:
         answer = r.final_answer_text or ""
         error = r.error_message or ""
-        if not answer and not error and r.status not in ("cancelled", "awaiting_approval"):
+        if not answer and not error and r.status not in ("cancelled", "awaiting_approval", "error"):
             continue
         last = r
         out.append(
