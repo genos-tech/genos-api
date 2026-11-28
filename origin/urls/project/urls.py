@@ -92,6 +92,17 @@ urlpatterns = [
         ProjectStatusDetailView.as_view(),
         name="project_status_detail",
     ),
+    # A project's quick status buttons (MIP-2603).
+    path(
+        "api/v2/projects/<int:project_id>/status-actions/",
+        ProjectStatusActionListView.as_view(),
+        name="project_status_actions",
+    ),
+    path(
+        "api/v2/projects/<int:project_id>/status-actions/<int:action_id>/",
+        ProjectStatusActionDetailView.as_view(),
+        name="project_status_action_detail",
+    ),
     # A project's automation rules (MIP-2498).
     path(
         "api/v2/projects/<int:project_id>/automation-rules/",

@@ -30,6 +30,8 @@ GUARDED_BELOW = {
     "automation_views.AutomationRuleOrderView put": "_project(write=True)",
     "prj_views.ProjectMasterView put post": "name and code go through project_manage; the rest is owner only",
     "prj_views.ProjectCustomFieldsView post put delete": "_load_project_for_mutation",
+    "prj_views.ProjectStatusActionListView post put": "_ProjectStatusBase._project",
+    "prj_views.ProjectStatusActionDetailView patch delete": "_ProjectStatusBase._project",
     "prj_views.ProjectStatusListView post put patch": "_ProjectStatusBase._project",
     "prj_views.ProjectStatusDetailView patch delete": "_ProjectStatusBase._project",
     "prj_views.ProjectLabelsView post put delete": "_require_project_manager",

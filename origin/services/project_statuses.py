@@ -7,7 +7,7 @@ The model in one line: `status` on a task or milestone stays one of the system v
 A task's label is (1) its `custom_status`, when that row's category equals its `status`;
 (2) otherwise the project's default row for that category; (3) otherwise the built-in label.
 
-**Seeding.** The built-in rows are written the first time the project's list is CHANGED
+**Seeding.** The built-in rows, and the default quick actions between them (MIP-2603), are written the first time the project's list is CHANGED
 (`ensure_project_statuses`: an add, a reorder, the app's "set up"), not for every project up
 front and not on a read (MIP-2493): a project nobody set up keeps behaving as before, and no
 data migration walks the projects.
@@ -30,6 +30,8 @@ from origin.models.project.prj_models import ProjectMaster, ProjectStatus
 from origin.models.task.automation_models import AutomationRule
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
+from origin.services.project_status_actions import seed_default_actions
+from origin.services.project_status_errors import StatusError
 
 # (builtin_key, category), in display order. "In Review" is a not-started status under Open;
 # its name is "Ready" (`builtin_name`).
@@ -60,15 +62,6 @@ _COLOR = re.compile(r"#[0-9a-fA-F]{6}|[A-Za-z][A-Za-z0-9-]{0,23}")
 def builtin_name(key: str) -> str:
     """The name a built-in row is written with."""
     return BUILTIN_NAMES.get(key, key)
-
-
-class StatusError(Exception):
-    def __init__(self, message: str, *, code: str, status: int = 400, **extra):
-        super().__init__(message)
-        self.message = message
-        self.code = code
-        self.status = status
-        self.extra = extra
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +152,7 @@ def ensure_project_statuses(project: ProjectMaster) -> None:
         _lock_project(project)
         if ProjectStatus.objects.filter(project=project).exists():
             return
-        ProjectStatus.objects.bulk_create(
+        rows = ProjectStatus.objects.bulk_create(
             [
                 ProjectStatus(
                     team_id=project.team_id,
@@ -173,6 +166,7 @@ def ensure_project_statuses(project: ProjectMaster) -> None:
                 for index, (key, category) in enumerate(BUILTIN_STATUSES)
             ]
         )
+        seed_default_actions(project, rows)
 
 
 def _clean_name(raw, *, builtin_key: str | None = None) -> str:

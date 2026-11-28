@@ -364,6 +364,54 @@ class ProjectStatus(models.Model):
         ]
 
 
+class ProjectStatusAction(models.Model):
+    """A quick status button of ONE project (MIP-2603): on an item that reads as
+    `before_status`, the preview header offers a button that moves it to `after_status`.
+
+    `title` None is the default title of a default pair, which the client translates for each
+    viewer (`services/project_status_actions.DEFAULT_KEYS`); anything else shows as typed.
+    The rows are written with the built-in statuses (`ensure_project_statuses`), so a project
+    nobody set up has none and is served the defaults computed. A deleted status takes its
+    actions with it; one turned off only hides them (the client's rule).
+    """
+
+    action_id = models.BigAutoField(primary_key=True)
+    team = models.ForeignKey(
+        TeamMaster,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="team_project_status_actions",
+        to_field="team_id",
+    )
+    project = models.ForeignKey(
+        ProjectMaster,
+        on_delete=models.CASCADE,
+        related_name="project_status_actions",
+        to_field="project_id",
+    )
+    before_status = models.ForeignKey(ProjectStatus, on_delete=models.CASCADE, related_name="+")
+    after_status = models.ForeignKey(ProjectStatus, on_delete=models.CASCADE, related_name="+")
+    title = models.CharField(max_length=24, null=True, blank=True)
+    position = models.IntegerField(default=0)
+    enabled = models.BooleanField(default=True)
+    # Written by the seeding rather than added by a person.
+    is_default = models.BooleanField(default=False)
+    ts_created_at = models.DateTimeField(auto_now_add=True)
+    ts_updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "before_status", "after_status"],
+                name="uniq_project_status_action_pair",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(before_status=models.F("after_status")),
+                name="project_status_action_differs",
+            ),
+        ]
+
+
 # The columns whose write can leave a `custom_status` behind.
 _CUSTOM_STATUS_GUARDED = frozenset(
     {"status", "custom_status", "custom_status_id", "project", "project_id"}
