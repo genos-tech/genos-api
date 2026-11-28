@@ -95,6 +95,18 @@ class SecurityAction(models.TextChoices):
     OPERATOR_USER_DEACTIVATED = "operator.user_deactivated", "Operator: user cut off"
     OPERATOR_API_KEY_REVOKED = "operator.api_key_revoked", "Operator: API key revoked"
     OPERATOR_TEAM_KEYS_REVOKED = "operator.team_keys_revoked", "Operator: team API keys revoked"
+    # Connected AI apps (MIP-2638). Ids and counts only.
+    OPERATOR_MCP_CONNECTION_REVOKED = (
+        "operator.mcp_connection_revoked",
+        "Operator: AI app disconnected",
+    )
+    OPERATOR_TEAM_CONNECTIONS_REVOKED = (
+        "operator.team_connections_revoked",
+        "Operator: team AI apps disconnected",
+    )
+    # An operator looked at what a key or app did (`--show`, and the activity report). The row has
+    # no team, so it is in no member's or owner's security log view.
+    OPERATOR_ACCESS_VIEWED = "operator.access_viewed", "Operator: key or app activity read"
     # Two-factor sign-in (MIP-2239). Method and counts only, never a code or a secret.
     MFA_ENABLED = "mfa.enabled", "Two-factor sign-in turned on"
     MFA_DISABLED = "mfa.disabled", "Two-factor sign-in turned off"
