@@ -317,14 +317,20 @@ class RefusalsEveryStepShares(UndoBase):
 
     def test_the_window_runs_from_the_write_not_from_the_proposal(self):
         """The step row is made when the call is PROPOSED, which can be long before it is
-        approved: an old pause must not eat the window of a fresh write."""
+        approved: an old pause must not eat the window of a fresh write.
+
+        A card is approvable for 7 days (MIP-2613), so the oldest proposal is just inside that."""
         run, token, step = self.pause(
             "add_comment", {"task_id": self.task.task_id, "body_text": "late"}
         )
-        AgentStep.objects.filter(pk=step.pk).update(created_at=timezone.now() - timedelta(days=30))
+        proposed = timezone.now() - timedelta(days=6, hours=23)
+        AgentStep.objects.filter(pk=step.pk).update(created_at=proposed)
         self.events(self.post(run, token))
         step.refresh_from_db()
-        self.assertGreater(step.undo_json and undo.available_until(step.undo_json), timezone.now())
+        self.assertGreater(
+            step.undo_json and undo.available_until(step.undo_json),
+            timezone.now() + timedelta(days=6),
+        )
         self.undone(run, step)
 
     def test_an_undone_step_that_has_also_expired_says_it_was_undone(self):
