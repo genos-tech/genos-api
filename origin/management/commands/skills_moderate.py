@@ -1,7 +1,9 @@
 """The operator queue of Genos Skills, and the takedown (MIP-2044).
 
 The Django admin is not installed in this project (`apis/settings.py`, `apis/urls.py`), so the queue
-is this command, run where the other operator commands run. It lists what waits for an operator and
+is this command, run where the other operator commands run. It lists what waits for an operator (held,
+hidden or taken down, AND any skill with an open report, MIP-2643: one or two reports hide nothing
+but are listed) and
 makes the two decisions, through `services/skills/moderation.py` (the same functions as the staff API
 `POST` / `DELETE /api/v2/skills/<id>/takedown/`):
 
@@ -9,6 +11,9 @@ makes the two decisions, through `services/skills/moderation.py` (the same funct
     python manage.py skills_moderate --show <skill-id>               # the text readers get, the scan, the reports
     python manage.py skills_moderate --takedown <skill-id> --reason "..." --operator <staff username> [--harmful]
     python manage.py skills_moderate --restore  <skill-id> [--reason "..."] --operator <staff username>
+
+A DECISION NEEDS A STAFF ACCOUNT (`--operator <username>`, `is_staff`, active); the bare command prints how
+many there are. With none, create one before an incident, not during it.
 
 Dry-run by default: a decision is written only with `--apply`. A takedown stops installs, team runs
 and the picker at once (every reader and every run checks the status on each request). The reason is
@@ -19,6 +24,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.db.models import Q
 
 from origin.models.skills.skill_models import (
     REPORT_OPEN,
@@ -47,7 +53,9 @@ class Command(BaseCommand):
             "their owners must confirm them before they run.",
         )
         parser.add_argument("--reason", default="", help="The sentence the author is shown.")
-        parser.add_argument("--operator", default="", help="The staff account taking the decision.")
+        parser.add_argument(
+            "--operator", default="", help="Username of the staff account taking the decision."
+        )
         parser.add_argument("--apply", action="store_true", help="Write the decision.")
 
     def handle(self, *args, **options):
@@ -60,7 +68,13 @@ class Command(BaseCommand):
     # -- reads -----------------------------------------------------------------------------
 
     def _queue(self):
-        rows = Skill.objects.filter(status__in=QUEUE_STATUSES).order_by("-updated_at")
+        # A subquery, not a join: a skill with three reports is one row.
+        reported = SkillReport.objects.filter(status=REPORT_OPEN).values("skill_id")
+        rows = Skill.objects.filter(Q(status__in=QUEUE_STATUSES) | Q(pk__in=reported)).order_by(
+            "-updated_at"
+        )
+        staff = get_user_model().objects.filter(is_staff=True, is_active=True).count()
+        self.stdout.write(f"Staff accounts that can decide: {staff}")
         if not rows:
             self.stdout.write("Nothing waits for an operator.")
             return
@@ -107,7 +121,9 @@ class Command(BaseCommand):
             self.stdout.write(f"Dry run: would {verb} {raw_id}. Pass --apply and --operator.")
             return
         operator = (
-            get_user_model().objects.filter(username=options["operator"], is_staff=True).first()
+            get_user_model()
+            .objects.filter(username=options["operator"], is_staff=True, is_active=True)
+            .first()
         )
         if operator is None:
             raise CommandError("--operator must be the username of a staff account.")
