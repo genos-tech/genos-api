@@ -103,6 +103,7 @@ from origin.search_engine.agent.controller import (
     _chat_source,
     _note_source,
     approval_card,
+    is_pending_step,
     pending_step_of,
     reconstruct_sources_for_run,
     resume_agent,
@@ -2129,6 +2130,16 @@ class AgentAskView(AuthenticatedAPIView):
 # --------------------------------------------------------------------------- #
 
 
+# How long a paused write can be decided, counted from the pause: the same window as Undo (MIP-2613).
+APPROVAL_WINDOW = undo.UNDO_WINDOW
+APPROVAL_EXPIRED_CODE = "approval_expired"
+
+
+def _approval_expired(step: AgentStep) -> bool:
+    """Whether the write `step` paused on is too old to decide. A step is written at the pause."""
+    return step.created_at is not None and timezone.now() > step.created_at + APPROVAL_WINDOW
+
+
 def _approval_gate(run: AgentRun, approval_token: str) -> Response | None:
     """Why `run` cannot be resumed with `approval_token` right now, or None.
 
@@ -2589,6 +2600,11 @@ class AgentDecideView(AuthenticatedAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        # Someone removed from the team since the pause may not act in it (MIP-2613): the
+        # write tools' own checks do not all cover this. The same answer as an ask.
+        if not participates_in_team(run.team_id, run.user_id):
+            return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
+
         refusal = _approval_gate(run, approval_token)
         if refusal is not None:
             return refusal
@@ -2614,6 +2630,18 @@ class AgentDecideView(AuthenticatedAPIView):
         # 422 on a card that still works and not a burnt approval.
         try:
             pending_step = pending_step_of(run)
+            # Before the edits are looked at: nothing about an expired card is worth fixing.
+            # Nothing is spent either: the run stays as it was, and the history says why.
+            if pending_step is not None and _approval_expired(pending_step):
+                return Response(
+                    {
+                        "error": (
+                            "This ask expired before it was approved or rejected. Nothing was run."
+                        ),
+                        "code": APPROVAL_EXPIRED_CODE,
+                    },
+                    status=status.HTTP_410_GONE,
+                )
             edit_patch: dict[str, Any] = {}
             if edited_args is not None:
                 if pending_step is None:
@@ -4375,6 +4403,7 @@ class AgentSessionDetailView(AuthenticatedAPIView):
                     "answer":     "...",          # final_answer_text
                     "status":     "done|error|step_cap|rejected|cancelled|awaiting_approval",
                     "pending_approval": {...} | null,  # awaiting_approval only
+                    "approval_expired": true,     # only when the card is too old (7 days)
                     "error":      "..." | null,   # error_message when status=error
                     "started_at": "<iso>",
                     "sources":    [SpotlightResult-shaped dict, ...]
@@ -4724,6 +4753,7 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
     A run awaiting approval also carries `pending_approval`. For the LAST turn it is
     the card the stream sent when the run paused (the only one the app can decide
     from); null for an earlier one, and when no card may be given (`_pending_card_of`).
+    `approval_expired: true` is added to a turn whose card is too old to decide (MIP-2613).
     """
     runs = (
         AgentRun.objects.filter(session=session)
@@ -4761,6 +4791,7 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
                 # here: a restored turn shows Undo, and the click may be refused.
                 "undo": [info for step in r.steps.all() if (info := undo.step_info(step))],
                 **({"pending_approval": None} if r.status == "awaiting_approval" else {}),
+                **({"approval_expired": True} if _run_approval_expired(r) else {}),
             }
         )
     # One card at most: building it reads labels (and, for a calendar write, Google),
@@ -4770,12 +4801,25 @@ def _build_turns_payload(session: AgentSession) -> list[dict[str, Any]]:
     return out
 
 
+def _run_approval_expired(run: AgentRun) -> bool:
+    """Whether `run` waits on a write that can no longer be decided. Reads the prefetched steps, so
+    listing a session's turns costs no query per run."""
+    if run.status != "awaiting_approval":
+        return False
+    pending = [step for step in run.steps.all() if is_pending_step(step)]
+    # The same step `pending_step_of` picks: the last one.
+    return bool(pending) and _approval_expired(
+        max(pending, key=lambda step: (step.step_index, step.step_id))
+    )
+
+
 def _pending_card_of(session: AgentSession, run: AgentRun) -> dict[str, Any] | None:
     """The approval card of a paused run, built again from its stored step, or None.
 
     Only ever sent to the run's own asker (every caller of `_build_turns_payload`
     reads one person's session), who was handed the same token when it paused;
-    `/decide/` checks the person, the token and the status again. None for someone
+    `/decide/` checks the person, their team, the token, the status and the age again.
+    None once the card is older than `APPROVAL_WINDOW`, for someone
     no longer in the team, or who can no longer open what the conversation is about:
     a card is a way to act, which the stream gave them while they still could. Never
     raises: a card that cannot be built costs the buttons, not the whole conversation.
@@ -4786,7 +4830,7 @@ def _pending_card_of(session: AgentSession, run: AgentRun) -> dict[str, Any] | N
         ):
             return None
         step = pending_step_of(run)
-        if step is None or run.pending_approval_token is None:
+        if step is None or run.pending_approval_token is None or _approval_expired(step):
             return None
         ctx = ToolContext(
             team_id=run.team_id,
