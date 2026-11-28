@@ -2809,6 +2809,30 @@ SECURITY_READ_CALLS_PER_MINUTE = int(os.environ.get("SECURITY_READ_CALLS_PER_MIN
 SECURITY_READ_CHARS_PER_MINUTE = int(os.environ.get("SECURITY_READ_CHARS_PER_MINUTE", "3000000"))
 SECURITY_READ_USER_MULTIPLIER = int(os.environ.get("SECURITY_READ_USER_MULTIPLIER", "2"))
 CREDENTIAL_AUTOSUSPEND_MODE = os.environ.get("CREDENTIAL_AUTOSUSPEND_MODE", "off").strip().lower()
+# Reading that stays inside the plan limits (MIP-2636). The per-minute thresholds above sit over the
+# limits (60 / 120 / 240 calls a minute), so a stolen key reading at its limit passed unseen. These
+# alert only (nothing is ever paused by them). The call thresholds are the smaller of the number
+# here and a share of the person's plan limit: of the per-minute limit for a minute, of the daily
+# limit for an hour and a day. 0 turns one threshold off.
+# Who hears of these: "shadow" (default) the operator alone (OpsAlert mail; nothing in the member's
+# security log), "member" also writes the member's `alert.read_volume` row. Read what they produced
+# with `manage.py read_alert_counts`.
+SECURITY_READ_PLAN_ALERTS = os.environ.get("SECURITY_READ_PLAN_ALERTS", "shadow").strip().lower()
+SECURITY_READ_PLAN_PERCENT_MINUTE = int(os.environ.get("SECURITY_READ_PLAN_PERCENT_MINUTE", "75"))
+SECURITY_READ_PLAN_PERCENT_HOUR = int(os.environ.get("SECURITY_READ_PLAN_PERCENT_HOUR", "25"))
+SECURITY_READ_PLAN_PERCENT_DAY = int(os.environ.get("SECURITY_READ_PLAN_PERCENT_DAY", "60"))
+SECURITY_READ_CALLS_PER_HOUR = int(os.environ.get("SECURITY_READ_CALLS_PER_HOUR", "5000"))
+SECURITY_READ_CALLS_PER_DAY = int(os.environ.get("SECURITY_READ_CALLS_PER_DAY", "20000"))
+SECURITY_READ_CHARS_PER_HOUR = int(os.environ.get("SECURITY_READ_CHARS_PER_HOUR", "20000000"))
+SECURITY_READ_CHARS_PER_DAY = int(os.environ.get("SECURITY_READ_CHARS_PER_DAY", "60000000"))
+# Refusals (429) of one key or app within an hour that raise an alert. Hitting the daily plan limit
+# alerts at once.
+SECURITY_READ_REFUSALS_PER_HOUR = int(os.environ.get("SECURITY_READ_REFUSALS_PER_HOUR", "30"))
+# Log, without alerting, when a key or app is used from an address not seen for it in 30 days, so
+# the noise can be counted before an alert is built.
+SECURITY_NEW_ADDRESS_SHADOW = (
+    os.environ.get("SECURITY_NEW_ADDRESS_SHADOW", "true").strip().lower() == "true"
+)
 
 # --- Ops alerts (MIP-772, origin/services/ops_alerts.py) ---
 # Who `ops_alert_tick` mails, through the same Resend transport as every

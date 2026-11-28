@@ -147,8 +147,11 @@ def runbook_url(kind: str) -> str:
 # ── Incidents ───────────────────────────────────────────────────────────
 
 
-def _upsert(kind, key, summary, detail, now) -> OpsAlert:
+def _upsert(kind, key, summary, detail, now, merge=None) -> OpsAlert:
     alert = OpsAlert.objects.select_for_update().filter(key=key, resolved_at__isnull=True).first()
+    if merge is not None:
+        # Under the row lock above, so a recurrence adds to what the row holds.
+        detail = merge((alert.detail if alert else None) or {}, detail)
     if alert is None and kind in _POINT_KINDS:
         # A new export or burst after the last one went quiet is news.
         return OpsAlert.objects.create(
@@ -188,16 +191,19 @@ def _upsert(kind, key, summary, detail, now) -> OpsAlert:
     return alert
 
 
-def raise_alert(kind: str, key: str, summary: str, detail: dict | None = None, *, now=None):
+def raise_alert(
+    kind: str, key: str, summary: str, detail: dict | None = None, *, now=None, merge=None
+):
     """Open the incident `key`, or record a recurrence of the open one.
-    Returns the row, or None if it couldn't be written."""
+    Returns the row, or None if it couldn't be written. `merge(old_detail, detail)`, if given,
+    makes the detail to store from the open incident's and this one's (point kinds only)."""
     now = now or timezone.now()
     for attempt in (1, 2):
         try:
             # A savepoint, so a failed write can't poison the caller's
             # transaction.
             with transaction.atomic():
-                return _upsert(kind, key, summary, detail or {}, now)
+                return _upsert(kind, key, summary, detail or {}, now, merge)
         except IntegrityError:
             # Two processes opened the same key at once; the second
             # attempt finds the other's row and updates it.
@@ -234,6 +240,34 @@ def resolve_quiet(*, now=None) -> int:
 
 # ── Security alerts ─────────────────────────────────────────────────────
 
+# The read alerts under the plan limits (MIP-2636) are incidents of their own: sharing the older
+# per-minute alert's key would make that one a recurrence, and it would not be mailed.
+PLAN_READ_KEY_PREFIX = "security:alert.read_volume.plan:"
+PLAN_READ_COUNTS = "counts"
+_PLAN_READ_REASONS = ("daily_limit", "minute_limit")
+
+
+def _plan_read_check(meta: dict) -> str:
+    """Which under-the-limit check wrote this, as `check` or `check:tier`; "" for any other."""
+    check = meta.get("window") or meta.get("reason")
+    if not (meta.get("window") or check in _PLAN_READ_REASONS):
+        return ""
+    return f"{check}:{meta['tier']}" if meta.get("tier") else str(check)
+
+
+def _add_count(check: str, now):
+    """A `merge` for `raise_alert`: counts per UTC day and check, which `read_alert_counts`
+    reads. Counts only."""
+
+    def merge(old: dict, new: dict) -> dict:
+        counts = {day: dict(row) for day, row in (old.get(PLAN_READ_COUNTS) or {}).items()}
+        row = counts.setdefault(f"{now.astimezone(UTC):%Y-%m-%d}", {})
+        row[check] = row.get(check, 0) + 1
+        return {**new, PLAN_READ_COUNTS: counts}
+
+    return merge
+
+
 _SECURITY_SUMMARIES = {
     "alert.export": "Account data exported",
     "alert.forbidden_burst": "Burst of refused requests",
@@ -263,26 +297,38 @@ def raise_security_alert(event) -> None:
         summary = f"{summary}: {meta['refused']} in {meta.get('window_seconds', '?')} s"
     if "accounts" in meta:
         summary = f"{summary}: {meta['accounts']} accounts in {meta.get('window_seconds', '?')} s"
+    if meta.get("reason") == "daily_limit":
+        summary = f"{summary}: hit the daily plan limit"
+    if "limit_refusals" in meta and meta.get("reason") == "minute_limit":
+        summary = f"{summary}: refused {meta['limit_refusals']} times at the plan limit in an hour"
+    if "window" in meta:
+        summary = f"{summary}: {meta.get('calls', '?')} calls in the last {meta['window']}"
     if "rows" in meta:
         summary = f"{summary}: {meta['rows']} items in {meta.get('window_seconds', '?')} s"
     if meta.get("command"):
         summary = f"{summary}: {meta['command']}"
+    check = _plan_read_check(meta) if event.action == "alert.read_volume" else ""
+    now = timezone.now()
+    key = (
+        f"security:{event.action}:{who}:{meta['command']}"
+        if meta.get("command")
+        else f"security:{event.action}:{who}"
+    )
     raise_alert(
         OpsAlertKind.SECURITY,
-        (
-            f"security:{event.action}:{who}:{meta['command']}"
-            if meta.get("command")
-            else f"security:{event.action}:{who}"
-        )[:128],
+        (f"{PLAN_READ_KEY_PREFIX}{who}" if check else key)[:128],
         f"{summary} ({who})",
         {
             "action": event.action,
+            # None when no security event was written (`page_operator_only`).
             "security_event_id": event.event_id,
             "caller": who,
             "source": event.source,
             "ip": event.ip or "",
             **{k: meta[k] for k in ("path", "method", "command") if k in meta},
         },
+        now=now,
+        merge=_add_count(check, now) if check else None,
     )
 
 

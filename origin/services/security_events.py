@@ -286,6 +286,29 @@ def record_security_event(
     return event
 
 
+def page_operator_only(action: str, *, request, metadata: dict) -> None:
+    """Page the operator about an `alert.*` without writing a security event, so nothing appears
+    in anyone's security log (MIP-2636). Who it is about is worked out as `record_security_event`
+    does. Never raises."""
+    try:
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            user = current_user.get_current_user()
+        source, api_key_id = _source(request)
+        _page(
+            SecurityEvent(  # never saved: only what the alert is worded and keyed from
+                action=action,
+                actor_id=getattr(user, "pk", None),
+                source=source,
+                api_key_id=api_key_id,
+                ip=client_ip(request),
+                metadata=metadata,
+            )
+        )
+    except Exception:
+        logger.exception("security.alert page failed action=%s", action)
+
+
 def _page(event: SecurityEvent) -> None:
     from origin.services import ops_alerts  # noqa: PLC0415 — imports models
 
@@ -343,10 +366,31 @@ def _first_in_window(key: str, seconds: int) -> bool:
 # ── API-key use ─────────────────────────────────────────────────────────
 
 _KEY_USE_WINDOW = 3600
+_NEW_ADDRESS_DAYS = 30
 
 
 def _key_label(key) -> str:
     return f"{key.name} ({key.prefix})"
+
+
+def _shadow_new_address(action, user_id, target_id, ip, ref: str) -> None:
+    """Log, without alerting, a use from an address not seen for this key or app in 30 days
+    (MIP-2636), so the noise can be counted before an alert is built on it. Not the first use of
+    a credential, which has no earlier address to differ from. The line names the credential,
+    never the address. Called before the use's own row is written. Never raises."""
+    if not ip or not getattr(settings, "SECURITY_NEW_ADDRESS_SHADOW", True):
+        return
+    try:
+        earlier = SecurityEvent.objects.filter(
+            actor_id=user_id,
+            action=action,
+            target_id=str(target_id),
+            ts_created_at__gte=timezone.now() - timedelta(days=_NEW_ADDRESS_DAYS),
+        )
+        if earlier.exists() and not earlier.filter(ip=ip).exists():
+            logger.info("security.shadow new_address %s days=%s", ref, _NEW_ADDRESS_DAYS)
+    except Exception:
+        logger.exception("security.new address check failed")
 
 
 def note_api_key_used(request, key) -> None:
@@ -365,6 +409,7 @@ def note_api_key_used(request, key) -> None:
     hour = int(time.time() // _KEY_USE_WINDOW)
     if not _first_in_window(f"seckeyuse:{key.id}:{ip}:{hour}", _KEY_USE_WINDOW * 2):
         return
+    _shadow_new_address(SecurityAction.API_KEY_USED, key.user_id, key.id, ip, f"key:{key.id}")
     record_security_event(
         SecurityAction.API_KEY_USED,
         request=request,
@@ -560,6 +605,13 @@ def note_mcp_used(request, credential) -> None:
     hour = int(time.time() // _KEY_USE_WINDOW)
     if not _first_in_window(f"secmcpuse:{credential.id}:{ip}:{hour}", _KEY_USE_WINDOW * 2):
         return
+    _shadow_new_address(
+        SecurityAction.MCP_USED,
+        credential.user.pk,
+        credential.id,
+        ip,
+        f"oauth:{credential.id}",
+    )
     record_security_event(
         SecurityAction.MCP_USED,
         request=request,
