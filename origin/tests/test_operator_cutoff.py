@@ -480,3 +480,22 @@ class EnvSwitchParsingTests(BaseAPITestCase):
                 if raw is None:
                     os.environ.pop("X_SWITCH", None)
                 self.assertIs(_env_switch("X_SWITCH"), expected, msg=repr(raw))
+
+
+class ShowKeyTests(CutoffBase):
+    def test_show_prints_owner_team_scope_and_addresses_and_changes_nothing(self):
+        key, raw = _mint(self.user, team=self.team)
+        self.client.credentials(HTTP_AUTHORIZATION=f"ApiKey {raw}")
+        self.client.get(ME, REMOTE_ADDR="198.51.100.9")
+        out = self.run_cmd("api-key", key.prefix, "--reason", "triage", "--show")
+        self.assertIn(str(self.user.id), out)
+        self.assertIn(str(self.team.team_id), out)
+        self.assertIn("scope: read", out)
+        self.assertIn("198.51.100.9", out)
+        self.assertNotIn(raw, out)
+        self.assertNotIn(self.user.email, out)
+        key.refresh_from_db()
+        self.assertIsNone(key.revoked_at)
+        row = self.events(SecurityAction.OPERATOR_ACCESS_VIEWED).get()
+        self.assertIsNone(row.team_id)
+        self.assertEqual(row.target_id, str(key.id))
