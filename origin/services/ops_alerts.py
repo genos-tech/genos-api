@@ -262,6 +262,12 @@ def raise_security_alert(event) -> None:
         summary = f"{summary}: {meta['refused']} in {meta.get('window_seconds', '?')} s"
     if "accounts" in meta:
         summary = f"{summary}: {meta['accounts']} accounts in {meta.get('window_seconds', '?')} s"
+    if meta.get("reason") == "daily_limit":
+        summary = f"{summary}: hit the daily plan limit"
+    if "limit_refusals" in meta and meta.get("reason") == "minute_limit":
+        summary = f"{summary}: refused {meta['limit_refusals']} times at the plan limit in an hour"
+    if "window" in meta:
+        summary = f"{summary}: {meta.get('calls', '?')} calls in the last {meta['window']}"
     if "rows" in meta:
         summary = f"{summary}: {meta['rows']} items in {meta.get('window_seconds', '?')} s"
     if meta.get("command"):
