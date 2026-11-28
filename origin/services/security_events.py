@@ -286,6 +286,29 @@ def record_security_event(
     return event
 
 
+def page_operator_only(action: str, *, request, metadata: dict) -> None:
+    """Page the operator about an `alert.*` without writing a security event, so nothing appears
+    in anyone's security log (MIP-2636). Who it is about is worked out as `record_security_event`
+    does. Never raises."""
+    try:
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            user = current_user.get_current_user()
+        source, api_key_id = _source(request)
+        _page(
+            SecurityEvent(  # never saved: only what the alert is worded and keyed from
+                action=action,
+                actor_id=getattr(user, "pk", None),
+                source=source,
+                api_key_id=api_key_id,
+                ip=client_ip(request),
+                metadata=metadata,
+            )
+        )
+    except Exception:
+        logger.exception("security.alert page failed action=%s", action)
+
+
 def _page(event: SecurityEvent) -> None:
     from origin.services import ops_alerts  # noqa: PLC0415 — imports models
 

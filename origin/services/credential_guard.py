@@ -12,6 +12,9 @@ Two detectors feed one reaction.
   minute, an hour, a day) are judged against thresholds derived from the person's plan, and so are
   the refusals themselves: hitting the daily limit, or being refused by the per-minute limit many
   times in an hour. These **alert only**: they never pause anything, in any mode.
+  `SECURITY_READ_PLAN_ALERTS` says who hears of them: `shadow` (default) the operator alone (an
+  `OpsAlert`, nothing in the member's security log); `member` also writes the `alert.read_volume`
+  row. `manage.py read_alert_counts` reads what they produced.
 - **Refused burst.** `security_events.note_forbidden` calls `on_burst` when a credential reaches
   `SECURITY_FORBIDDEN_BURST` refusals in a minute.
 
@@ -59,6 +62,9 @@ MODE_OFF = "off"
 MODE_SHADOW = "shadow"
 MODE_ENFORCE = "enforce"
 
+PLAN_ALERTS_SHADOW = "shadow"
+PLAN_ALERTS_MEMBER = "member"
+
 REASON_READ_VOLUME = "read_volume"
 REASON_FORBIDDEN_BURST = "forbidden_burst"
 
@@ -66,6 +72,12 @@ REASON_FORBIDDEN_BURST = "forbidden_burst"
 def mode() -> str:
     value = str(getattr(settings, "CREDENTIAL_AUTOSUSPEND_MODE", MODE_OFF) or MODE_OFF).lower()
     return value if value in (MODE_SHADOW, MODE_ENFORCE) else MODE_OFF
+
+
+def plan_alerts_mode() -> str:
+    """Who hears of the alerts under the plan limits (MIP-2636). Anything unknown is `shadow`."""
+    value = str(getattr(settings, "SECURITY_READ_PLAN_ALERTS", "") or "").strip().lower()
+    return PLAN_ALERTS_MEMBER if value == PLAN_ALERTS_MEMBER else PLAN_ALERTS_SHADOW
 
 
 def _int(name: str, default: int) -> int:
@@ -182,37 +194,61 @@ def _count(cache, key: str, amount: int, ttl: int) -> int:
         return int(cache.incr(key, amount))
 
 
+def _add_and_read(
+    cache, adds: list[tuple[str, int, int]], reads: list[str]
+) -> tuple[list[int], list[int]]:
+    """Add each (key, amount, ttl) and return the new totals, and the values of `reads`. On Redis
+    this is ONE round trip (a pipeline); another cache backend does it key by key. An amount of 0
+    only reads."""
+    client = getattr(cache, "client", None)
+    if client is None or not hasattr(client, "get_client"):
+        found = cache.get_many(reads)
+        totals = [
+            _count(cache, key, amount, ttl) if amount else int(cache.get(key) or 0)
+            for key, amount, ttl in adds
+        ]
+        return totals, [int(found.get(key) or 0) for key in reads]
+    pipe = client.get_client(write=True).pipeline(transaction=False)
+    pipe.mget([client.make_key(key) for key in reads])
+    for key, amount, ttl in adds:
+        if amount:
+            # Creates the key with its expiry only when it is new; the add keeps that expiry.
+            pipe.set(client.make_key(key), 0, ex=ttl, nx=True)
+            pipe.incrby(client.make_key(key), amount)
+        else:
+            pipe.get(client.make_key(key))
+    results = iter(pipe.execute())
+    found = [int(value or 0) for value in next(results)]
+    totals = []
+    for _key, amount, _ttl in adds:
+        if amount:
+            next(results)  # the SET
+        totals.append(int(next(results) or 0))
+    return totals, found
+
+
 def record_windows(
     pairs: list[tuple[str, str]], calls: int, chars: int, *, now: float | None = None
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """Add one request to each (subject, "hour"/"day") window and return its (calls, chars): the
     same sliding estimate as `window_total`, so a day does not reset at midnight with the plan
-    limit. The previous buckets are read in one round trip: this runs on every public API read."""
+    limit. All of it is one round trip to Redis: this runs on every public API read."""
     now = time.time() if now is None else now
     cache = throttles.throttle_cache()
-    keys = {}
-    for subject, window in pairs:
-        bucket = int(now // SUSTAINED[window][0])
-        for metric in ("calls", "chars"):
-            keys[subject, window, metric] = (
-                _long_key(subject, window, metric, bucket),
-                _long_key(subject, window, metric, bucket - 1),
-            )
-    previous = cache.get_many([before for _current, before in keys.values()])
-    totals = {}
+    adds, reads = [], []
     for subject, window in pairs:
         length = SUSTAINED[window][0]
-        carried = 1 - (now % length) / length
-        values = []
+        bucket = int(now // length)
         for metric, amount in (("calls", calls), ("chars", chars)):
-            current_key, before_key = keys[subject, window, metric]
-            current = (
-                _count(cache, current_key, amount, length * 2 + WINDOW)
-                if amount
-                else int(cache.get(current_key) or 0)
-            )
-            values.append(current + int(int(previous.get(before_key) or 0) * carried))
-        totals[subject, window] = (values[0], values[1])
+            adds.append((_long_key(subject, window, metric, bucket), amount, length * 2 + WINDOW))
+            reads.append(_long_key(subject, window, metric, bucket - 1))
+    current, previous = _add_and_read(cache, adds, reads)
+    totals = {}
+    for i, (subject, window) in enumerate(pairs):
+        length = SUSTAINED[window][0]
+        carried = 1 - (now % length) / length
+        calls_now, chars_now = (current[j] + int(previous[j] * carried) for j in (2 * i, 2 * i + 1))
+        totals[subject, window] = (calls_now, chars_now)
     return totals
 
 
@@ -350,14 +386,13 @@ def _alert_read_volume(
 ) -> None:
     from origin.services.security_events import record_security_event  # noqa: PLC0415
 
-    window = breach.get("window_seconds", WINDOW)
     logger.warning(
         "security.alert action=%s %s calls=%s chars=%s window_seconds=%s",
         SecurityAction.ALERT_READ_VOLUME,
         credential_or_user_ref,
         breach["calls"],
         breach["chars"],
-        window,
+        WINDOW,
     )
     record_security_event(
         SecurityAction.ALERT_READ_VOLUME,
@@ -368,13 +403,41 @@ def _alert_read_volume(
             "chars": breach["chars"],
             "calls_limit": breach["calls_limit"],
             "chars_limit": breach["chars_limit"],
-            "window_seconds": window,
-            **{k: breach[k] for k in ("window", "tier") if k in breach},
+            "window_seconds": WINDOW,
             "mode": mode(),
             "would_suspend": would_suspend,
             "path": getattr(request, "path", ""),
         },
     )
+
+
+def _plan_alert(request, metadata: dict) -> None:
+    """An alert under the plan limits (MIP-2636). In `shadow` the operator alone is told: no row in
+    the member's security log. Either way nothing is paused."""
+    from origin.services import security_events  # noqa: PLC0415
+
+    to_member = plan_alerts_mode() == PLAN_ALERTS_MEMBER
+    logger.warning(
+        "%s action=%s %s %s",
+        "security.alert" if to_member else "security.shadow",
+        SecurityAction.ALERT_READ_VOLUME,
+        metadata["caller"],
+        " ".join(
+            f"{k}={metadata[k]}"
+            for k in ("window", "reason", "tier", "calls", "chars", "limit_refusals")
+            if k in metadata
+        ),
+    )
+    metadata = {
+        **metadata,
+        "mode": mode(),
+        "would_suspend": False,
+        "path": getattr(request, "path", ""),
+    }
+    tell = (
+        security_events.record_security_event if to_member else security_events.page_operator_only
+    )
+    tell(SecurityAction.ALERT_READ_VOLUME, request=request, metadata=metadata)
 
 
 # ── entry points ────────────────────────────────────────────────────────
@@ -457,9 +520,10 @@ def _note_sustained(
             if said or (window == "minute" and minute_alerted):
                 continue  # the same reading, already alerted
             said = True
-            _alert_read_volume(
-                who,
+            _plan_alert(
+                request,
                 {
+                    "caller": who,
                     "calls": calls,
                     "chars": total,
                     "calls_limit": calls_limit,
@@ -468,8 +532,6 @@ def _note_sustained(
                     "window": window,
                     "tier": plan[0],
                 },
-                request,
-                False,
             )
 
 
@@ -497,28 +559,9 @@ def note_limit_refusal(request, credential, category: str | None) -> None:
 
 
 def _alert_limit(request, subject: str, reason: str, refused: int, window: int) -> None:
-    from origin.services.security_events import record_security_event  # noqa: PLC0415
-
-    logger.warning(
-        "security.alert action=%s %s reason=%s refused=%s window_seconds=%s",
-        SecurityAction.ALERT_READ_VOLUME,
-        subject,
-        reason,
-        refused,
-        window,
-    )
-    record_security_event(
-        SecurityAction.ALERT_READ_VOLUME,
-        request=request,
-        metadata={
-            "caller": subject,
-            "reason": reason,
-            "limit_refusals": refused,
-            "window_seconds": window,
-            "mode": mode(),
-            "would_suspend": False,
-            "path": getattr(request, "path", ""),
-        },
+    _plan_alert(
+        request,
+        {"caller": subject, "reason": reason, "limit_refusals": refused, "window_seconds": window},
     )
 
 

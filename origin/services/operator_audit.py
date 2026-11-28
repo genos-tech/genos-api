@@ -77,6 +77,7 @@ ALLOWED_INTERACTIVE = frozenset(
         "migrate",
         "operator_access_report",  # ids and counts about one credential; writes its own row
         "operator_cutoff",
+        "read_alert_counts",  # ALERTS.md: how often the read alerts fired; counts only
         "showmigrations",
         "sync_official_skills",  # publishes the catalog shipped in the image; prints slugs only
         "throttle_denials",  # RAILWAY_DEPLOY: 429 counts per scope

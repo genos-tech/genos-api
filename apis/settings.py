@@ -2814,6 +2814,10 @@ CREDENTIAL_AUTOSUSPEND_MODE = os.environ.get("CREDENTIAL_AUTOSUSPEND_MODE", "off
 # alert only (nothing is ever paused by them). The call thresholds are the smaller of the number
 # here and a share of the person's plan limit: of the per-minute limit for a minute, of the daily
 # limit for an hour and a day. 0 turns one threshold off.
+# Who hears of these: "shadow" (default) the operator alone (OpsAlert mail; nothing in the member's
+# security log), "member" also writes the member's `alert.read_volume` row. Read what they produced
+# with `manage.py read_alert_counts`.
+SECURITY_READ_PLAN_ALERTS = os.environ.get("SECURITY_READ_PLAN_ALERTS", "shadow").strip().lower()
 SECURITY_READ_PLAN_PERCENT_MINUTE = int(os.environ.get("SECURITY_READ_PLAN_PERCENT_MINUTE", "75"))
 SECURITY_READ_PLAN_PERCENT_HOUR = int(os.environ.get("SECURITY_READ_PLAN_PERCENT_HOUR", "25"))
 SECURITY_READ_PLAN_PERCENT_DAY = int(os.environ.get("SECURITY_READ_PLAN_PERCENT_DAY", "60"))
