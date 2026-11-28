@@ -49,7 +49,7 @@ def seed(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0309_drop_customuser_phone_number_mip2471"),
+        ("origin", "0310_drop_customuser_base_country_mip2630"),
     ]
 
     operations = [
