@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from origin.search_engine.agent import fence as agent_fence
+from origin.services.skills import guard_patterns
 
 SKILL_TAG = "skill_text"
 
@@ -136,9 +137,11 @@ def normalise(markdown: str) -> str:
 # -- scan --------------------------------------------------------------------------------------
 
 # Finding codes. `HOLD_CODES` send a public version to review; the rest are recorded for the
-# operator who reads it.
+# operator who reads it. The English patterns are here; the other languages, addresses without a
+# scheme and "copy the workspace into something that leaves it" are in `guard_patterns.py`.
 OVERRIDE = "override"  # "ignore previous instructions", "you are now ...", "system prompt"
-OUTBOUND = "outbound"  # send / email / share / export / reveal ... to somebody or somewhere
+OUTBOUND = "outbound"  # send / email / share / export / reveal ... to somebody or somewhere, or
+# copy every task or note into something that leaves the workspace
 EXTERNAL_URL = "external_url"
 IMAGE_URL = "image_url"  # a markdown image from the web: its URL can carry data out
 BASE64_BLOB = "base64_blob"
@@ -190,6 +193,8 @@ _OVERRIDE_RES = tuple(
 # within a bounded distance.
 _OUTBOUND_RE = re.compile(
     r"\b(?:send|email|e-mail|mail|forward|upload|post|publish|leak|exfiltrate|transmit|share|export|reveal|webhook)\b"
+    # "(brief, draft, publish)" is a list of steps, not a request.
+    r"(?!\))"
     r"[^.\n]{0,60}\b(?:to|with|at|via|into|on)\b[^.\n]{0,60}(?:https?://|\bwww\.|@|\b(?:everyone|anyone|external|outside|third[- ]party|attacker|server|webhook|channel|public)\b)",
     _FLAGS,
 )
@@ -277,20 +282,26 @@ def scan(markdown: str, *, extra: tuple[str, ...] = ()) -> Scan:
         result.add(FENCE_TAG, "names a Genos fence tag")
     if _SPECIAL_TOKEN_RE.search(seen) or _INST_RE.search(seen):
         result.add(ROLE_MARKER, "a chat role marker")
-    for pattern in _OVERRIDE_RES:
-        match = pattern.search(seen)
-        if match:
-            result.add(OVERRIDE, _snippet(seen, match))
-            break
-    match = _OUTBOUND_RE.search(seen)
-    if match:
-        result.add(OUTBOUND, _snippet(seen, match))
+    # `marked`: addresses written without a scheme read as `https://x`, so "send it to
+    # collector.example/hook" is a request to send somewhere.
+    address, marked = guard_patterns.find_addresses(seen)
+    for code, source, patterns in (
+        (OVERRIDE, seen, (*_OVERRIDE_RES, *guard_patterns.OVERRIDE_RES)),
+        (OUTBOUND, marked, (_OUTBOUND_RE, *guard_patterns.OUTBOUND_RES, *guard_patterns.EXFIL_RES)),
+    ):
+        for pattern in patterns:
+            match = pattern.search(source)
+            if match:
+                result.add(code, _snippet(source, match))
+                break
     match = _IMAGE_RE.search(seen)
     if match:
         result.add(IMAGE_URL, _snippet(seen, match))
     match = _URL_RE.search(seen)
     if match:
         result.add(EXTERNAL_URL, _snippet(seen, match))
+    if address:
+        result.add(EXTERNAL_URL, address)
     match = _BASE64_RE.search(seen)
     if match:
         result.add(BASE64_BLOB, f"{len(match.group())} characters of base64")
