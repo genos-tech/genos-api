@@ -769,9 +769,10 @@ def hold_if_flagged(skill: Skill) -> bool:
     skill.moderated_by = None
     skill.save(update_fields=["status", "moderation_reason", "moderated_at", "moderated_by"])
     logger.warning("skills: %s held for review (%s)", skill.pk, codes)
-    from origin.services.skills import notices  # noqa: PLC0415 - notices imports the models only
+    from origin.services.skills import notices, operator_alerts  # noqa: PLC0415
 
     notices.notify_author(skill, notices.HELD)
+    operator_alerts.tell(skill, operator_alerts.HELD)
     return True
 
 

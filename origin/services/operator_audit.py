@@ -89,6 +89,9 @@ ALLOWED_INTERACTIVE = frozenset(
 ALLOWED_WITHOUT_ARGS = frozenset(
     {
         "media_check",  # BACKUP_RESTORE: counts per field; `--list` prints file paths
+        # ALERTS.md "Skill moderation": the queue (ids, names, reasons, a staff count). `--show`
+        # prints a skill's text and the reports, and a decision changes it: both alert.
+        "skills_moderate",
         # Not typed by a person: the backend-django pre-deploy step and the reindexer cron's
         # entrypoint run it bare, without `--heartbeat`. `--recreate` destroys the index.
         "opensearch_setup",

@@ -56,6 +56,10 @@ _FACTS = (
     ("resource", "Resource"),
     ("percent", "Percent used"),
     ("documents", "Documents"),
+    ("skill_id", "Skill id"),
+    ("skill_event", "Skill event"),
+    ("visibility", "Visibility"),
+    ("report_reason", "Report reason"),
 )
 
 

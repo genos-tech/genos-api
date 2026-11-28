@@ -8,6 +8,7 @@ six reasons and up to 1,000 characters. One open report per account and skill (a
 same report). Three open reports from different accounts within 7 days HIDE the skill
 (`reported_hidden`) until an operator looks. An account may file at most 20 reports a day. The
 operator queue is the `skills_moderate` command (the Django admin is not installed in this project),
+and every report, hold and auto-hide opens an `OpsAlert` for the skill (`operator_alerts`, MIP-2643),
 and the staff API in `skill_views.py` does the same two things: TAKE DOWN and RESTORE.
 
 TAKEDOWN. A taken-down, held or hidden skill is not `active`, and every reader and every run checks
@@ -43,7 +44,7 @@ from origin.models.skills.skill_models import (
     Skill,
     SkillReport,
 )
-from origin.services.skills import notices, service
+from origin.services.skills import notices, operator_alerts, service
 
 logger = logging.getLogger(__name__)
 
@@ -117,15 +118,17 @@ def report(
         row = SkillReport.objects.create(
             skill=skill, version_no=version_no, reporter=user, reason=reason, text=text
         )
-        _maybe_hide(skill)
+        if not _maybe_hide(skill):
+            operator_alerts.tell(skill, operator_alerts.REPORTED, report_reason=reason)
     return row, True
 
 
-def _maybe_hide(skill: Skill) -> None:
-    """Hide an `active` skill once enough different accounts have an open report in the window.
-    Inside a transaction with the skill row locked."""
+def _maybe_hide(skill: Skill) -> bool:
+    """Hide an `active` skill once enough different accounts have an open report in the window,
+    and tell the operator; True when it was hidden now. Inside a transaction with the skill row
+    locked."""
     if skill.status != STATUS_ACTIVE:
-        return
+        return False
     since = timezone.now() - HIDE_WINDOW
     # An account whose earlier report on THIS skill an operator dismissed does not count toward
     # hiding it again (MIP-2192): three accounts could otherwise re-hide a restored skill at once.
@@ -152,6 +155,9 @@ def _maybe_hide(skill: Skill) -> None:
         skill.save(update_fields=["status", "moderation_reason", "moderated_at", "updated_at"])
         logger.warning("skills: %s hidden after %d reports", skill.pk, reporters)
         notices.notify_author(skill, notices.HIDDEN)
+        operator_alerts.tell(skill, operator_alerts.HIDDEN)
+        return True
+    return False
 
 
 # -- operator decisions ------------------------------------------------------------------------
@@ -177,6 +183,7 @@ def _decide(skill: Skill, operator: Any, status: str, reason: str, *, report_sta
     SkillReport.objects.filter(skill=skill, status=REPORT_OPEN).update(
         status=report_status, resolved_by=operator, resolved_at=timezone.now()
     )
+    operator_alerts.decided(skill)
 
 
 def take_down(operator: Any, skill_id: Any, reason: Any, *, harmful: bool = False) -> Skill:
