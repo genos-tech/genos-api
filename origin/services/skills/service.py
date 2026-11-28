@@ -757,26 +757,49 @@ def cut_version(skill: Skill, user: CustomUser, *, changelog: str = "") -> Skill
     return version
 
 
-def hold_if_flagged(skill: Skill) -> bool:
-    """A PUBLIC skill whose newest version the scan flagged goes `in_review`: nobody but the owner
-    reads or runs it until an operator decides (`moderation.restore` lets it out). Team and private
-    skills are only recorded: their readers are people the author works with, and the fence and the
-    caller's own permissions still apply. True when the skill was held. Inside a transaction."""
+def operator_restored(skill: Skill, version: SkillVersion) -> bool:
+    """Whether an operator looked at this version and let it out. Only `moderation.restore` leaves an
+    `active` skill with a moderation time (a hold, a hide and a takedown each leave another status),
+    and a held skill cannot cut a version, so a version cut before that time is one they judged."""
+    return (
+        skill.status == STATUS_ACTIVE
+        and skill.moderated_at is not None
+        and version.created_at <= skill.moderated_at
+    )
+
+
+def hold_finding(skill: Skill) -> tuple[SkillVersion, dict] | None:
+    """The newest version and its scan, when this PUBLIC skill is to be held for it; else None.
+    Reads only: `hold_if_flagged` and the operator's rescan (`skills_moderate --rescan`) decide the
+    same way. A version not recorded as held is scanned again with the patterns of today (MIP-2647):
+    its stored result may be older than the patterns, or absent (cut before the scan existed). A
+    version an operator restored is never held again."""
     if skill.visibility != VISIBILITY_PUBLIC or skill.status != STATUS_ACTIVE:
-        return False
+        return None
     newest = skill.versions.order_by("-version_no").first()
-    if newest is None:
-        return False
+    if newest is None or operator_restored(skill, newest):
+        return None
     result = newest.scan_result or {}
-    if not result:
-        # A version cut before the scan existed (migration 0272 shipped first): scan it now, and keep
-        # the result on the row (a queryset update: the instance itself is immutable).
+    if not result.get("held"):
         result = guard.scan(
             newest.body_markdown, extra=(newest.title, newest.description)
         ).as_json()
-        SkillVersion.objects.filter(pk=newest.pk).update(scan_result=result)
-    if not result.get("held"):
+    return (newest, result) if result["held"] else None
+
+
+def hold_if_flagged(skill: Skill) -> bool:
+    """A PUBLIC skill whose newest version the scan flags (`hold_finding`) goes `in_review`: nobody
+    but the owner reads or runs it until an operator decides (`moderation.restore` lets it out). Team
+    and private skills are only recorded: their readers are people the author works with, and the
+    fence and the caller's own permissions still apply. True when the skill was held. Inside a
+    transaction."""
+    found = hold_finding(skill)
+    if found is None:
         return False
+    newest, result = found
+    if result != newest.scan_result:
+        # Keep what held it on the row, for `--show` (a queryset update: the instance is immutable).
+        SkillVersion.objects.filter(pk=newest.pk).update(scan_result=result)
     codes = ", ".join(result.get("codes") or [])
     skill.status = STATUS_IN_REVIEW
     skill.moderation_reason = (
