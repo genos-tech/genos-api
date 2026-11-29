@@ -2,7 +2,7 @@
 
 An HTML note is an ordinary note row of any of the three families (`body_format="html"`) plus the
 page itself in `NoteHtmlRevision`, keyed `(note_type, note_id, rev)`. Its `body` is a short readable
-PLACEHOLDER (the summary and the page's visible text) so search, `get_note`, the version history
+PLACEHOLDER (the summary and the page's visible text; `html_hidden` leaves out hidden text) so search, `get_note`, the version history
 and exports keep working on text with no change to the chunkers (those files are on the billed
 eval list, and the placeholder is how they see an HTML note). The note's ACL is the note's own:
 `GET /api/v3/notes/<t>/<id>/html` reads the page with `get_effective_role`, nothing here widens it.
@@ -52,6 +52,7 @@ from origin.search_engine.quota import NOTE_CREATE_KEY, check_remaining_monthly,
 from origin.services import html_note_limits
 from origin.services.archive import archived_note_refusal
 from origin.services.collab_push import PushOutcome, push_note_body_now
+from origin.services.html_hidden import HiddenText
 from origin.services.html_note_limits import MAX_PAGE_BYTES, PLAN_PLACE
 
 log = logging.getLogger(__name__)
@@ -234,6 +235,7 @@ class _Scanner(HTMLParser):
         self.title_parts: list[str] = []
         self.text_parts: list[str] = []
         self._skip_depth = 0  # inside script/style/head/...: no visible text
+        self._unseen = HiddenText()  # inside an element the page hides (MIP-2694)
         self._in_title = False
         self._title_seen = False
         self._skipped_titles = 0
@@ -301,10 +303,11 @@ class _Scanner(HTMLParser):
     # -- the parser's events ----------------------------------------------------------------------
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k.lower(): (v or "") for k, v in attrs}
+        unseen = self._unseen.start(tag, a)
         if tag in _BLOCK_TAGS:
             self.text_parts.append("\n")
         if tag in ("svg", "canvas", "figure"):
-            self._open_described(tag, a.get("aria-label", ""))
+            self._open_described(tag, a.get("aria-label", ""), unseen)
         if tag == "figcaption" and self._figure_frames:
             self._figure_frames[-1][0] = True
         if tag == "desc" and self._svg_frames:
@@ -364,6 +367,7 @@ class _Scanner(HTMLParser):
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         # `<br/>`, `<img ... />`: no end tag will follow, so no skip depth to undo.
         self.handle_starttag(tag, attrs)
+        self._unseen.self_closed(tag)
         if tag in _NO_TEXT_TAGS and tag not in _VOID_TAGS:
             self._skip_depth -= 1
             if tag == "script":
@@ -372,6 +376,7 @@ class _Scanner(HTMLParser):
                 self._in_style = False
 
     def handle_endtag(self, tag: str) -> None:
+        self._unseen.end(tag)
         if tag == "svg" and self._svg_depth:
             self._svg_depth -= 1
             if self._svg_frames:
@@ -402,7 +407,7 @@ class _Scanner(HTMLParser):
         if self._in_svg_title:
             if data.strip() and self._svg_frames:
                 self._svg_frames[-1][0] = True
-            if not self._skip_depth and self.text_len < MAX_TEXT_CHARS * 2:
+            if not (self._skip_depth or self._unseen.hidden) and self.text_len < MAX_TEXT_CHARS * 2:
                 # A <title> is raw text to the parser, so one chunk can be the rest of the page.
                 self.text_parts.append(data[:MAX_DESCRIPTION_CHARS])
                 self.text_len += min(len(data), MAX_DESCRIPTION_CHARS)
@@ -415,15 +420,17 @@ class _Scanner(HTMLParser):
             return
         if self._skip_depth or self._skipped_titles or self.text_len >= MAX_TEXT_CHARS * 2:
             return
+        if self._unseen.hidden:
+            return
         self.text_parts.append(data)
         self.text_len += len(data)
 
     # -- helpers ----------------------------------------------------------------------------------
-    def _open_described(self, tag: str, label: str) -> None:
+    def _open_described(self, tag: str, label: str, unseen: bool) -> None:
         """An <svg>, <canvas> or <figure> opens: its aria-label is text, and may be its description."""
         label = " ".join(label.split())[:MAX_DESCRIPTION_CHARS]
         frame = [bool(label)]
-        if label and not self._skip_depth and self.text_len < MAX_TEXT_CHARS * 2:
+        if label and not (self._skip_depth or unseen) and self.text_len < MAX_TEXT_CHARS * 2:
             self.text_parts.append("\n" + label + "\n")
             self.text_len += len(label)
         if tag == "figure":
