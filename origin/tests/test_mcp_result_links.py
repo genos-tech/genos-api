@@ -12,13 +12,15 @@ import os
 import re
 from unittest import mock
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
 from origin.models.common.api_key_models import SCOPE_WRITE
+from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import search_kb
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.entity_chips import chip_resolver, resolve_chip
+from origin.services import html_note_limits
 from origin.views.public.mcp import core_rules, protocol
 from origin.views.public.mcp import result_links as links
 
@@ -135,6 +137,82 @@ class Rows(SimpleTestCase):
         self.assertEqual(out["custom_fields"], {"x": field})
 
 
+APP = "https://app.example"
+
+
+@override_settings(FRONTEND_BASE_URL=APP + "/")
+class Addresses(SimpleTestCase):
+    def url(self, row, projects=None, tool="a_tool"):
+        return links.add_links(tool, row, projects).get(links.URL_FIELD)
+
+    def test_a_task_is_named_by_id_and_title(self):
+        row = {"task_id": 8, "display_id": "MIP-9", "title": "Fix [it]", "project_id": 5}
+        self.assertEqual(self.url(row), f"[MIP-9 Fix it]({APP}/workspace/tasks/project/5/task/8)")
+
+    def test_the_project_comes_from_the_loaded_tasks_and_is_never_guessed(self):
+        row = {"task_id": 8, "display_id": "MIP-9"}
+        self.assertEqual(self.url(row, {8: 5}), f"[MIP-9]({APP}/workspace/tasks/project/5/task/8)")
+        self.assertIsNone(self.url(row, {7: 5}))
+        self.assertEqual(link_of(row), "[#MIP-9](task:8)")
+
+    def test_a_milestone_by_its_own_project_or_its_backing_task(self):
+        want = f"[Q3]({APP}/workspace/tasks/project/5/milestone/12)"
+        base = {"milestone_id": 12, "title": "Q3"}
+        self.assertEqual(self.url({**base, "project_id": 5}), want)
+        row = {**base, "task_id": 9, "display_id": "A-9", "tasks_total": 1}
+        self.assertEqual(self.url(row, {9: 5}), want)
+        self.assertIsNone(self.url(base))
+
+    def test_notes(self):
+        row = {"note_id": 3, "note_type": "personal", "title": "P"}
+        self.assertEqual(self.url(row), f"[P]({APP}/workspace/notes/my/3)")
+        self.assertEqual(self.url({**row, "space": "team"}), f"[P]({APP}/workspace/notes/team/3)")
+        want = f"[S]({APP}/workspace/notes/task/project/5/task/8/note/4)"
+        note = {"note_id": 4, "note_type": "task", "title": "S"}
+        self.assertEqual(self.url({**note, "task_id": 8, "project_id": 5}), want)
+        context = {"parent_context": {"task_id": "8", "project_id": 5}}
+        self.assertEqual(self.url({**note, **context}), want)
+        path = {"path": "/workspace/notes/task/project/5/task/8/note/4"}
+        self.assertEqual(self.url({**note, **path}), want)
+        self.assertIsNone(self.url(note))
+
+    def test_a_parent_shares_the_project_and_a_blocker_may_not(self):
+        out = links.add_links(
+            "t",
+            {
+                "project_id": 5,
+                "parent_task_id": 1,
+                "parent_display_id": "A-1",
+                "blocker_task_id": 2,
+                "blocker_display_id": "B-2",
+                "blocked_task_id": 3,
+                "blocked_display_id": "A-3",
+                "blocked_title": "Later",
+            },
+            {3: 5},
+        )
+        self.assertEqual(out["parent_url_md"], f"[A-1]({APP}/workspace/tasks/project/5/task/1)")
+        self.assertEqual(
+            out["blocked_url_md"], f"[A-3 Later]({APP}/workspace/tasks/project/5/task/3)"
+        )
+        self.assertNotIn("blocker_url_md", out)
+
+    def test_a_hostile_title_cannot_leave_the_web_label(self):
+        row = {"note_id": 2, "note_type": "personal", "title": "x](https://evil.example) [y"}
+        self.assertEqual(self.url(row), f"[x(https://evil.example) y]({APP}/workspace/notes/my/2)")
+
+
+class Collecting(McpBase):
+    def test_it_notes_tasks_loaded_inside_only_and_reads_nothing_more(self):
+        with links.collecting() as projects:
+            with self.assertNumQueries(1):
+                list(TaskMaster.objects.filter(task_id=self.task.task_id).only("title"))
+            self.assertEqual(projects, {})
+            list(TaskMaster.objects.filter(task_id=self.task.task_id))
+        self.assertEqual(projects, {self.task.task_id: self.project.project_id})
+        self.assertIsNone(links._LOADED.get())
+
+
 class Instructions(SimpleTestCase):
     def test_off_they_are_what_they_were(self):
         for core, text in (("", protocol.LEGACY_INSTRUCTIONS), ("1", core_rules.INSTRUCTIONS)):
@@ -154,6 +232,7 @@ class Instructions(SimpleTestCase):
             self.assertLessEqual(len(after), core_rules.MAX_CHARS)
 
 
+@override_settings(FRONTEND_BASE_URL=APP)
 class OverMcp(McpBase):
     def setUp(self):
         super().setUp()
@@ -219,6 +298,100 @@ class OverMcp(McpBase):
                 "get_milestone_summary", {"milestone_id": str(plan["milestone"]["milestone_id"])}
             )
             self.assertEqual(summary[links.FIELD], milestone)
+
+    def test_every_linked_row_of_these_tools_has_a_web_address_too(self):
+        project = self.project.project_id
+        base = f"{APP}/workspace/tasks/project/{project}/"
+        self.task.status = "WIP"
+        self.task.assignee = self.user
+        self.task.due_date = timezone.now().date()
+        self.task.save()
+
+        def rows(value):
+            if isinstance(value, list):
+                for item in value:
+                    yield from rows(item)
+            elif isinstance(value, dict):
+                yield value
+                for item in value.values():
+                    yield from rows(item)
+
+        def check(name, arguments):
+            answer = self._answer(name, arguments)
+            linked = 0
+            for row in rows(answer):
+                for key in [k for k in row if k.endswith(links.FIELD)]:
+                    linked += 1
+                    url_key = key.removesuffix(links.FIELD) + links.URL_FIELD
+                    self.assertIn(url_key, row, f"{name}: {row}")
+                    self.assertIn(f"]({base}", row[url_key], name)
+            self.assertTrue(linked, name)
+            return answer
+
+        with on():
+            plan = check(
+                "create_task_plan",
+                {
+                    "project_id": project,
+                    "milestone": {"title": "Q3 launch"},
+                    "tasks": [{"title": "One"}, {"title": "Two", "blocked_by_indexes": [0]}],
+                },
+            )
+            milestone = str(plan["milestone"]["milestone_id"])
+            second = plan["tasks"][1]["display_id"]
+            self.assertEqual(
+                plan["milestone"][links.URL_FIELD],
+                f"[Q3 launch]({base}milestone/{milestone})",
+            )
+            task = check("get_task", {"task_id": "WRD-7"})
+            self.assertEqual(
+                task[links.URL_FIELD],
+                f"[WRD-7 Fix the login redirect]({base}task/{self.task.task_id})",
+            )
+            check("create_task", {"title": "Sub", "project_id": project, "parent_task_id": "WRD-7"})
+            check("list_tasks", {"project_id": project})
+            check("list_my_tasks", {})
+            check("get_my_briefing", {})
+            check("list_milestones", {"project_id": project})
+            check("get_milestone_summary", {"milestone_id": milestone})
+            check("list_task_dependencies", {"project_id": project})
+            check("get_task_blockers", {"task_id": second})
+            check("get_task_history", {"task_id": "WRD-7"})
+
+    @override_settings(HTML_NOTES=True)
+    def test_note_writes_carry_both_links(self):
+        project, task_id = self.project.project_id, self.task.task_id
+        core = mock.patch.object(
+            html_note_limits,
+            "limits_for",
+            return_value=html_note_limits.HTML_NOTE_LIMITS["core"],
+        )
+        page = "<!doctype html><html><head><title>Page</title></head><body>x</body></html>"
+        where = {"note_type": "task", "project_id": project}
+        with on(), core:
+            for name, extra in (
+                ("create_note", {"title": "N"}),
+                ("save_html_note", {"html": page}),
+            ):
+                note = self._answer(name, {**where, "task_id": task_id, **extra})
+                url = f"{APP}/workspace/notes/task/project/{project}/task/{task_id}/note/"
+                self.assertEqual(
+                    note[links.FIELD], f"[#{note['title']}](note:task:{note['note_id']})"
+                )
+                self.assertEqual(
+                    note[links.URL_FIELD], f"[{note['title']}]({url}{note['note_id']})", name
+                )
+                personal = self._answer(name, {"note_type": "personal", **extra})
+                self.assertEqual(
+                    personal[links.URL_FIELD],
+                    f"[{personal['title']}]({APP}/workspace/notes/my/{personal['note_id']})",
+                    name,
+                )
+            # A replaced page names its note again; the answer then carries no task id.
+            saved = self._answer(
+                "save_html_note", {"note_type": "task", "note_id": note["note_id"], "html": page}
+            )
+            self.assertEqual(saved[links.URL_FIELD], note[links.URL_FIELD])
 
     def test_a_pasted_link_becomes_a_chip_whatever_the_title(self):
         title = "Fix `get_task` *paging* [v2] (draft) <b>"
@@ -293,3 +466,4 @@ class OverMcp(McpBase):
                 with mock.patch.object(links, "add_links", side_effect=AssertionError):
                     task = self._answer("get_task", {"task_id": "WRD-7"})
             self.assertNotIn(links.FIELD, json.dumps(task))
+            self.assertNotIn(links.URL_FIELD, json.dumps(task))
