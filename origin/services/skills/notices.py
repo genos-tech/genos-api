@@ -37,8 +37,10 @@ HELD = "held"
 HIDDEN = "hidden"
 TAKEN_DOWN = "taken_down"
 RESTORED = "restored"
-# Not an event: the copy of a HELD notice whose hold is the first public version review (MIP-2665).
+# Not events: the copy of a HELD notice whose hold is the first public version review (MIP-2665),
+# and of the RESTORED notice that ends such a hold by listing the skill (MIP-2676).
 FIRST_REVIEW = "first_review"
+FIRST_LISTED = "first_listed"
 EVENTS = (HELD, HIDDEN, TAKEN_DOWN, RESTORED)
 # Not an author's event: what the people who installed or ran a harmful skill are told (MIP-2644).
 REMOVED_HARMFUL = "removed_harmful"
@@ -74,6 +76,11 @@ _COPY: dict[str, dict[str, dict[str, str]]] = {
             "what": "An operator stopped it for everybody else. You can still read and edit it.",
             "next": "You cannot share it again until an operator restores it.",
         },
+        FIRST_LISTED: {
+            "title": "Your skill /{slug} is now listed in Genos Hub",
+            "what": "",
+            "next": "",
+        },
         RESTORED: {
             "title": "Your skill /{slug} is back",
             "what": "An operator looked at it and put it back, so people can use it again.",
@@ -101,6 +108,11 @@ _COPY: dict[str, dict[str, dict[str, str]]] = {
             "title": "スキル /{slug} は公開停止になりました",
             "what": "運営がほかの人への提供を止めました。あなたは引き続き読んで編集できます。",
             "next": "運営が復元するまで、再び共有することはできません。",
+        },
+        FIRST_LISTED: {
+            "title": "スキル /{slug} が Genos Hub に掲載されました",
+            "what": "",
+            "next": "",
         },
         RESTORED: {
             "title": "スキル /{slug} が復元されました",
@@ -140,13 +152,21 @@ def _paragraph(text: str, *, bold: bool = False) -> dict:
     }
 
 
-def compose(skill: Skill, event: str, user) -> tuple[str, list[dict]]:
-    """`(title, item_body)` in the author's language."""
+def compose(
+    skill: Skill, event: str, user, *, first_listing: bool = False
+) -> tuple[str, list[dict]]:
+    """`(title, item_body)` in the author's language. `first_listing`: the restore ended a first
+    public version review, so the skill is listed now rather than "back"."""
     locale = locale_for(user)
     first_review = event == HELD and service.is_first_review_hold(skill)
-    copy = _COPY[locale][FIRST_REVIEW if first_review else event]
+    key = FIRST_REVIEW if first_review else event
+    if event == RESTORED and first_listing:
+        key = FIRST_LISTED
+    copy = _COPY[locale][key]
     title = copy["title"].format(slug=skill.slug)
-    body = [_paragraph(title, bold=True), _paragraph(copy["what"])]
+    body = [_paragraph(title, bold=True)]
+    if copy["what"]:
+        body.append(_paragraph(copy["what"]))
     reason = (skill.moderation_reason or "").strip()
     # The reason of a restore is the operator's note to the author; of a hold or a takedown, why.
     # The first-review sentence is already the body, in the author's language.
@@ -157,7 +177,7 @@ def compose(skill: Skill, event: str, user) -> tuple[str, list[dict]]:
     return title, body
 
 
-def notify_author(skill: Skill, event: str) -> None:
+def notify_author(skill: Skill, event: str, *, first_listing: bool = False) -> None:
     """File the notice for `skill`'s owner when the current transaction commits. Never raises."""
     if event not in EVENTS or skill.is_official or skill.owner_id is None:
         return
@@ -165,14 +185,14 @@ def notify_author(skill: Skill, event: str) -> None:
 
     def _file() -> None:
         try:
-            _file_now(skill_id, owner_id, team_id, event)
+            _file_now(skill_id, owner_id, team_id, event, first_listing)
         except Exception:  # noqa: BLE001 - a notice never undoes a moderation decision
             logger.exception("skills: notice %s for skill=%s failed", event, skill_id)
 
     transaction.on_commit(_file)
 
 
-def _file_now(skill_id, owner_id, team_id, event: str) -> None:
+def _file_now(skill_id, owner_id, team_id, event: str, first_listing: bool) -> None:
     from origin.models.common.user_models import CustomUser  # noqa: PLC0415
     from origin.services.webpush_dispatch import schedule_push_for_inbox_item  # noqa: PLC0415
 
@@ -180,7 +200,7 @@ def _file_now(skill_id, owner_id, team_id, event: str) -> None:
     owner = CustomUser.objects.filter(pk=owner_id, is_active=True, is_deleted=False).first()
     if skill is None or owner is None:
         return
-    title, body = compose(skill, event, owner)
+    title, body = compose(skill, event, owner, first_listing=first_listing)
     item = InboxItems.objects.create(
         team_id=team_id,
         sender=None,  # system-authored

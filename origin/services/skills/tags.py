@@ -31,7 +31,7 @@ from django.db import IntegrityError, transaction
 from origin.models.common.user_models import CustomUser
 from origin.models.skills.skill_models import Skill, SkillTag
 from origin.services.skills import text
-from origin.services.skills.service import SkillError
+from origin.services.skills.service import SkillError, shared_as
 from origin.views.utils.scope_guards import is_team_member
 
 # The tag palette of the app (`TagColorPickerMenu`): hex values; a text colour that reads on each is
@@ -138,7 +138,7 @@ def color_map(rows: list[Skill], viewer_id: Any, editing_note_ids: set[Any] | No
     keys = {
         (str(s.team_id), str(s.owner_id))
         for s in rows
-        if s.visibility != "public" or str(s.owner_id) == str(viewer_id) or s.note_id in editing
+        if shared_as(s) != "public" or str(s.owner_id) == str(viewer_id) or s.note_id in editing
     }
     if not keys:
         return {}

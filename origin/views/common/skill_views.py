@@ -130,7 +130,11 @@ def _row(
     # `version_hint` is the published version a list already fetched for all its rows in one query.
     version = None if edits else (version_hint or service.version_for(skill, user_id))
     src = version if version is not None else skill
-    anonymous = skill.visibility == "public" and not edits
+    # A reader of a team skill that only waits for its Hub listing sees it as the team skill it
+    # was (MIP-2676); the owner and the co-editors see the hold.
+    held = "" if edits else service.held_audience(skill)
+    visibility = held or skill.visibility
+    anonymous = visibility == "public" and not edits
     hideable = (
         (
             (skill.visibility == "team" and skill.status == "active")
@@ -155,15 +159,15 @@ def _row(
                 if tag_colors is not None
                 else skill_tags.color_map([skill], user_id, {skill.note_id} if edits else None)
             ).get((str(skill.team_id), str(skill.owner_id))),
-            coloured=edits or skill.visibility != "public",
+            coloured=edits or visibility != "public",
         ),
         "icon": src.icon,
         "argumentHint": src.argument_hint,
         "toolLevel": src.tool_level,
         "effort": src.effort,
         "language": src.language,
-        "visibility": skill.visibility,
-        "status": skill.status,
+        "visibility": visibility,
+        "status": "active" if held else skill.status,
         "currentVersionNo": skill.current_version_no if edits else skill.published_version_no,
         "publishedVersionNo": skill.published_version_no,
         "source": skill.source,
@@ -192,9 +196,9 @@ def _row(
     }
     # Who wrote it: a teammate by name. An outside author of a public skill stays unnamed until
     # the Hub's public handle exists (MIP-2047): the account name is not theirs to publish.
-    if edits or skill.visibility in ("team", "specific"):
+    if edits or visibility in ("team", "specific"):
         out["ownerName"] = skill.owner.username if skill.owner_id else ""
-    if skill.visibility == "public":
+    if visibility == "public":
         # The byline of a public skill is the author's PUBLIC handle (MIP-2047), never the account
         # name or the email: `null` while the author has none (an official skill).
         out["author"] = hub.author_of(skill)
@@ -206,6 +210,9 @@ def _row(
             # Lets the app show this one in the reader's language (MIP-2665).
             if service.is_first_review_hold(skill):
                 out["moderationKind"] = "first_review"
+            # The team still uses it while it waits (MIP-2676): the app must not say nobody can.
+            if service.held_audience(skill):
+                out["teamStillUses"] = True
     if starred is not None:
         out["starred"] = starred
     return out
@@ -522,7 +529,11 @@ class SkillPublishView(_Base):
         )
         if problem:
             return problem
-        return Response({"version": _version_row(version)}, status=status.HTTP_201_CREATED)
+        # `status` "in_review": the scan held this version, so nobody has it yet (MIP-2676).
+        return Response(
+            {"version": _version_row(version), "status": version.skill.status},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class SkillCopyView(_Base):

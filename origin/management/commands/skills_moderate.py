@@ -138,6 +138,10 @@ class Command(BaseCommand):
         self.stdout.write(f"/{skill.slug}  {skill.title}  [{skill.visibility}, {skill.status}]")
         if service.is_first_review_hold(skill):
             self.stdout.write("Held for: first public version review (the scan flagged nothing).")
+            if service.held_audience(skill):
+                self.stdout.write(
+                    "The team or the chosen people who had it still read and run it (MIP-2676)."
+                )
         elif skill.moderation_reason:
             self.stdout.write(f"Last decision: {skill.moderation_reason}")
         if skill.takedown_harmful:

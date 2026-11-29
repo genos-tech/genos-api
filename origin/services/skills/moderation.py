@@ -41,6 +41,7 @@ from origin.models.skills.skill_models import (
     STATUS_ACTIVE,
     STATUS_REPORTED_HIDDEN,
     STATUS_TAKEN_DOWN,
+    VISIBILITY_PUBLIC,
     Skill,
     SkillReport,
 )
@@ -174,11 +175,19 @@ def _clean_reason(value: Any, *, required: bool) -> str:
 
 def _decide(skill: Skill, operator: Any, status: str, reason: str, *, report_status: str) -> None:
     skill.status = status
+    skill.review_audience = ""  # a decision ends the first-review hold (MIP-2676)
     skill.moderation_reason = reason
     skill.moderated_at = timezone.now()
     skill.moderated_by = operator
     skill.save(
-        update_fields=["status", "moderation_reason", "moderated_at", "moderated_by", "updated_at"]
+        update_fields=[
+            "status",
+            "review_audience",
+            "moderation_reason",
+            "moderated_at",
+            "moderated_by",
+            "updated_at",
+        ]
     )
     SkillReport.objects.filter(skill=skill, status=REPORT_OPEN).update(
         status=report_status, resolved_by=operator, resolved_at=timezone.now()
@@ -232,6 +241,13 @@ def restore(operator: Any, skill_id: Any, reason: Any = "") -> Skill:
             raise service.SkillNotFound
         if skill.status not in service.MODERATED_STATUSES:
             raise service.SkillConflict("This skill is not held, hidden or taken down.")
+        # A first-review hold that ends with the skill still public is its listing, not a return
+        # (MIP-2676). Asked before the decision, which overwrites the reason.
+        first_listing = (
+            service.is_first_review_hold(skill)
+            and skill.visibility == VISIBILITY_PUBLIC
+            and service.public_enabled()
+        )
         _decide(skill, operator, STATUS_ACTIVE, reason, report_status=REPORT_DISMISSED)
         if skill.takedown_harmful:
             # The operator un-judged it: the copies' warning goes with the mark.
@@ -240,7 +256,7 @@ def restore(operator: Any, skill_id: Any, reason: Any = "") -> Skill:
             Skill.objects.filter(pk__in=_copies_of(skill), source_harmful_at__isnull=False).update(
                 source_harmful_at=None
             )
-        notices.notify_author(skill, notices.RESTORED)
+        notices.notify_author(skill, notices.RESTORED, first_listing=first_listing)
     logger.warning("skills: %s restored by operator %s", skill.pk, operator.pk)
     return skill
 

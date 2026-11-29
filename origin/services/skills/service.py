@@ -285,8 +285,38 @@ def is_owner(skill: Skill, user_id: Any) -> bool:
     return str(skill.owner_id) == str(user_id)
 
 
+def held_audience(skill: Skill) -> str:
+    """ "team" or "specific" while a first-public-version review holds a skill that the team already
+    had (MIP-2676): those readers go on as before it was made public. Else "". A flagged text, a
+    report, a takedown, and a skill that was private before all stop everybody."""
+    if skill.visibility == VISIBILITY_PUBLIC and is_first_review_hold(skill):
+        return skill.review_audience
+    return ""
+
+
+def shared_as(skill: Skill) -> str:
+    """Who reads the skill: its visibility, except during `held_audience`."""
+    return held_audience(skill) or skill.visibility
+
+
+def open_to_readers(skill: Skill) -> bool:
+    """Whether somebody other than the author may be given it: not stopped, or held for the Hub
+    listing only. WHO that is, `shared_as` says."""
+    return skill.status == STATUS_ACTIVE or bool(held_audience(skill))
+
+
+def held_for_team_q() -> Q:
+    """`held_audience(skill) != ""` as a `Skill` filter."""
+    return Q(
+        visibility=VISIBILITY_PUBLIC,
+        status=STATUS_IN_REVIEW,
+        moderation_reason=FIRST_REVIEW_REASON,
+        review_audience__in=(VISIBILITY_TEAM, VISIBILITY_SPECIFIC),
+    )
+
+
 def _published(skill: Skill) -> bool:
-    return skill.published_version_no > 0 and skill.status == STATUS_ACTIVE
+    return skill.published_version_no > 0 and open_to_readers(skill)
 
 
 def _editor_rows(note_id: Any):
@@ -482,7 +512,7 @@ def granted_skill_ids(user_id: Any) -> QuerySet:
 
 def is_granted(skill: Skill, user_id: Any) -> bool:
     return (
-        skill.visibility == VISIBILITY_SPECIFIC
+        shared_as(skill) == VISIBILITY_SPECIFIC
         and user_id is not None
         and SkillGrant.objects.filter(skill_id=skill.pk).filter(_grant_match(user_id)).exists()
     )
@@ -490,12 +520,18 @@ def is_granted(skill: Skill, user_id: Any) -> bool:
 
 def shared_readers(user_id: Any) -> Q:
     """The skills a TEAMMATE reads from the team's side, as a `Skill` filter: every team skill, and
-    the `specific` skills this person is named for. The caller adds the team, the published and
-    active state, and "not mine": `visible_to`, the `/name` lookup and the picker all use this one
-    rule, so they cannot disagree about who a skill is shared with."""
-    return Q(visibility=VISIBILITY_TEAM) | Q(
-        visibility=VISIBILITY_SPECIFIC, pk__in=granted_skill_ids(user_id)
+    the `specific` skills this person is named for, active or held for the Hub listing only
+    (`held_audience`, MIP-2676). The caller adds the team, a published version and "not mine":
+    `visible_to` and the `/name` lookup use this one rule, so they cannot disagree about who a
+    skill is shared with."""
+    granted = granted_skill_ids(user_id)
+    active = Q(status=STATUS_ACTIVE) & (
+        Q(visibility=VISIBILITY_TEAM) | Q(visibility=VISIBILITY_SPECIFIC, pk__in=granted)
     )
+    held = held_for_team_q() & (
+        Q(review_audience=VISIBILITY_TEAM) | Q(review_audience=VISIBILITY_SPECIFIC, pk__in=granted)
+    )
+    return active | held
 
 
 def can_read(skill: Skill, user_id: Any) -> bool:
@@ -515,13 +551,14 @@ def can_read(skill: Skill, user_id: Any) -> bool:
         return True  # the team owner sees what they hid, to show it again
     if not _published(skill):
         return False
-    if skill.visibility == VISIBILITY_PUBLIC:
+    visibility = shared_as(skill)
+    if visibility == VISIBILITY_PUBLIC:
         # GENOS_SKILLS_PUBLIC is the kill switch: off, public skills are readable by their
         # owners only, whenever they were made public.
         return public_enabled()
-    if skill.visibility == VISIBILITY_TEAM:
+    if visibility == VISIBILITY_TEAM:
         return is_team_member(skill.team_id, user_id)
-    if skill.visibility == VISIBILITY_SPECIFIC:
+    if visibility == VISIBILITY_SPECIFIC:
         # Named by a grant AND still on the skill's team: a grant never reaches outside it.
         return is_team_member(skill.team_id, user_id) and is_granted(skill, user_id)
     return False
@@ -534,8 +571,10 @@ def visible_to(user_id: Any) -> Q:
             "team_id"
         )
     ) | Q(team_id__in=TeamMaster.objects.filter(owner_id=user_id).values("team_id"))
-    published = Q(published_version_no__gt=0, status=STATUS_ACTIVE)
-    public = Q(visibility=VISIBILITY_PUBLIC) if public_enabled() else Q(pk__in=[])
+    published = Q(published_version_no__gt=0)
+    public = (
+        Q(visibility=VISIBILITY_PUBLIC, status=STATUS_ACTIVE) if public_enabled() else Q(pk__in=[])
+    )
     # A co-editor (an Editor row on the body note, still on the team) reads the draft, private or
     # not; the team owner sees the team skills they hid. The same two rules as `can_read`.
     editing = (
@@ -850,14 +889,23 @@ def hold_if_flagged(skill: Skill) -> bool:
     return True
 
 
-def _hold(skill: Skill, reason: str, *, why: str = "") -> None:
+def _hold(skill: Skill, reason: str, *, why: str = "", audience: str = "") -> None:
     """Put the skill `in_review`, tell its author `reason` and alert the operator (`why` names a hold
-    that is not the scan's). Inside a transaction."""
+    that is not the scan's; `audience` is `Skill.review_audience`). Inside a transaction."""
     skill.status = STATUS_IN_REVIEW
+    skill.review_audience = audience
     skill.moderation_reason = reason[:500]
     skill.moderated_at = timezone.now()
     skill.moderated_by = None
-    skill.save(update_fields=["status", "moderation_reason", "moderated_at", "moderated_by"])
+    skill.save(
+        update_fields=[
+            "status",
+            "moderation_reason",
+            "moderated_at",
+            "moderated_by",
+            "review_audience",
+        ]
+    )
     from origin.services.skills import notices, operator_alerts  # noqa: PLC0415
 
     notices.notify_author(skill, notices.HELD)
@@ -885,15 +933,18 @@ def first_review_applies(skill: Skill) -> bool:
     )
 
 
-def hold_for_first_review(skill: Skill) -> bool:
+def hold_for_first_review(skill: Skill, *, shared_before: str = "") -> bool:
     """Hold a skill's first public version for the operator (MIP-2665). Called only on the way to
     public for the first time, after `hold_if_flagged`: a flagged text keeps the scan's reason.
     `operator_restored` is not asked: a restore before the first time public judged private or team
-    sharing, not a Hub listing. A restored first-review version is never "first" again. True when
-    the skill was held. Inside a transaction."""
+    sharing, not a Hub listing. A restored first-review version is never "first" again.
+    `shared_before` is the visibility it had: a team's or chosen people's skill keeps working for
+    them while it waits (`held_audience`, MIP-2676). True when the skill was held. Inside a
+    transaction."""
     if skill.status != STATUS_ACTIVE or not first_review_applies(skill):
         return False
-    _hold(skill, FIRST_REVIEW_REASON, why="first public version review")
+    audience = shared_before if shared_before in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC) else ""
+    _hold(skill, FIRST_REVIEW_REASON, why="first public version review", audience=audience)
     logger.warning("skills: %s held for its first public version review", skill.pk)
     return True
 
@@ -1316,7 +1367,7 @@ def _set_visibility(
         skill.public_from_version_no = skill.published_version_no
         skill.save(update_fields=["public_from_version_no"])
         if not hold_if_flagged(skill) and first_time_public:
-            hold_for_first_review(skill)
+            hold_for_first_review(skill, shared_before=previous)
         newest = skill.versions.filter(version_no=skill.published_version_no).first()
         if newest is not None:  # a version cut while team-only has no directory columns yet
             hub.refresh_listing(skill, newest)
@@ -1855,6 +1906,13 @@ def end_sharing_for_leaver(user_id: Any, team_id: Any) -> int:
         stopped = Skill.objects.filter(
             owner_id=user_id, team_id=team_id, visibility=VISIBILITY_SPECIFIC
         ).update(visibility=VISIBILITY_PRIVATE, updated_at=timezone.now())
+        # The same for one that waits for its Hub listing and still runs for them (MIP-2676).
+        stopped += Skill.objects.filter(
+            held_for_team_q(),
+            owner_id=user_id,
+            team_id=team_id,
+            review_audience=VISIBILITY_SPECIFIC,
+        ).update(review_audience="", updated_at=timezone.now())
         SkillGrant.objects.filter(user_id=user_id, skill__team_id=team_id).delete()
     return stopped
 
@@ -1962,10 +2020,10 @@ def attribution(skill: Skill, user_id: Any) -> dict[str, Any] | None:
         id=str(origin.pk),
         title=(version.title if version else origin.title),
         ownerName=(
-            origin.owner.username if origin.owner_id and origin.visibility != "public" else ""
+            origin.owner.username if origin.owner_id and shared_as(origin) != "public" else ""
         ),
     )
-    if origin.visibility == VISIBILITY_PUBLIC:
+    if shared_as(origin) == VISIBILITY_PUBLIC:
         # A public skill is credited by its public handle (never the account name); a copy keeps
         # the credit even after the original's author changes the text.
         from origin.services.skills import hub  # noqa: PLC0415 - hub imports this module
@@ -2002,7 +2060,7 @@ def _readable_versions(skill: Skill, user_id: Any) -> QuerySet[SkillVersion]:
     if reads_draft(skill, user_id):
         return qs
     qs = qs.filter(version_no__lte=skill.published_version_no)
-    if skill.visibility == VISIBILITY_PUBLIC:
+    if shared_as(skill) == VISIBILITY_PUBLIC:
         qs = qs.filter(version_no__gte=skill.public_from_version_no)
     return qs
 
@@ -2043,7 +2101,8 @@ def list_for(user: CustomUser, team_id: Any, tab: str) -> QuerySet[Skill]:
     if tab == "installed":
         installed = base.filter(visible_to(user.pk), installs__user=user)
         if team_id is not None:  # another team's skill does not run here
-            installed = installed.filter(Q(visibility=VISIBILITY_PUBLIC) | Q(team_id=team_id))
+            public = Q(visibility=VISIBILITY_PUBLIC) & ~held_for_team_q()
+            installed = installed.filter(public | Q(team_id=team_id))
         return (
             installed.exclude(owner=user)
             .annotate(shown_at=published_at)
@@ -2065,7 +2124,7 @@ def list_for(user: CustomUser, team_id: Any, tab: str) -> QuerySet[Skill]:
     return (
         base.filter(team_id=team_id)
         .filter(visible_to(user.pk))
-        .exclude(visibility=VISIBILITY_PUBLIC)
+        .exclude(Q(visibility=VISIBILITY_PUBLIC) & ~held_for_team_q())
         .exclude(owner=user)
         .annotate(shown_at=published_at)
         .order_by(F("shown_at").desc(nulls_last=True), "-updated_at")
@@ -2081,6 +2140,10 @@ def copy(user: CustomUser, skill_id: Any, team_id: Any) -> Skill:
     who can read a skill can copy it (the owner included: a fork of one's own)."""
     require_enabled()
     source = get_readable(user.pk, skill_id)
+    if held_audience(source) and not is_owner(source, user.pk):
+        # Reading and running go on during the review (MIP-2676); a copy would carry the text
+        # around it.
+        raise SkillForbidden("This skill is waiting for a review, so it cannot be copied yet.")
     refuse_if_moderated(
         source
     )  # the owner reads a stopped skill, but cannot copy it around the stop
@@ -2160,7 +2223,7 @@ def install(user: CustomUser, skill_id: Any) -> SkillInstall:
         raise SkillError("A private skill is not shared, so it cannot be installed.")
     if not _published(skill):
         raise SkillError("This skill cannot be installed right now: it has no shared version.")
-    if skill.visibility != VISIBILITY_PUBLIC and not is_team_member(skill.team_id, user.pk):
+    if shared_as(skill) != VISIBILITY_PUBLIC and not is_team_member(skill.team_id, user.pk):
         raise SkillNotFound
     with transaction.atomic():
         row, created = SkillInstall.objects.get_or_create(
@@ -2293,7 +2356,7 @@ def update_diff(user: CustomUser, skill_id: Any) -> dict[str, Any]:
         .only("version_no", "changelog")
     ]
     outside = (
-        skill.visibility == VISIBILITY_PUBLIC
+        shared_as(skill) == VISIBILITY_PUBLIC
         and not skill.is_official
         and not is_owner(skill, user.pk)
     )
