@@ -53,6 +53,7 @@
   },
   "Keyboard shortcuts, in full": {
    "sha256": [
+    "3535ee70e457488a2fe186ede67d2775223a620c8504f4063c46d8a9247a923a",
     "80311fd6672eae2f206e78713f60505a60e00b7008550f63bc00c42171a0924a",
     "8e32df5a65fbeab43a40b1f383f0619aa09eef16e0445e120f03abeadb9628d9"
    ]
@@ -116,6 +117,7 @@
   "Settings: every option, and where to find it": {
    "sha256": [
     "2595290008e12582c6968ecb7c26d67d94adb4d02bf5395597326bc81502f6a1",
+    "ba12abbccb13efb0b69cbd673798139bdb57ede9a08b162e59e611b71de499c7",
     "ccf2c6026d5f57003d4b5544abf0498615078648f00581fb9f7b62f408d3cf7f"
    ]
   },
@@ -204,6 +206,7 @@
   "キーボードショートカット一覧": {
    "sha256": [
     "6f03f486b2bb103bf1e0aae5b10604ef82fbfb6f49640a0c40737b2963e26570",
+    "78e6939e1a790d7f33cdcd341042dad2b1b68d4b9596e6b0ea3545d672fc115e",
     "e86cb8b272c13daacc49296098749624ec5788c8619d10ba1a6f4e057bdd4bad"
    ]
   },
@@ -299,7 +302,8 @@
   "設定: すべてのオプションと、その場所": {
    "sha256": [
     "2c99ef6f8039b302fee42b3a467b8909671cacebcf5a83f0e469f74bbfde7c67",
-    "38ed9a2e050d8859ed738de25e1be6d0fbc32d203040d82e85eb85b1bfcb8ca8"
+    "38ed9a2e050d8859ed738de25e1be6d0fbc32d203040d82e85eb85b1bfcb8ca8",
+    "9ae152b7b451392cd277997313de2cbd4448a3f6094237280df3c3ebebe73934"
    ]
   },
   "設定一覧(A〜Z)": {
