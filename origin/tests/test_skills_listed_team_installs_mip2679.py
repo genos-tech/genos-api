@@ -85,6 +85,14 @@ class TeammateAfterListingTests(ListedBase):
         moderation.restore(self.staff, skill.id)
         self.assertEqual(self.scheduled(skill, self.third).author, run.AUTHOR_TEAMMATE)
 
+    def test_reports_that_interrupt_the_wait_do_not_forget_it(self):
+        skill = self.old_team_skill()
+        self.make_public(skill, body_markdown="STEP: two")
+        service.install(self.third, skill.id)
+        moderation.take_down(self.staff, skill.id, "Checking.")
+        moderation.restore(self.staff, skill.id)
+        self.assertEqual(self.scheduled(skill, self.third).author, run.AUTHOR_TEAMMATE)
+
     def test_held_before_this_was_recorded(self):
         skill = self.old_team_skill()
         self.make_public(skill, body_markdown="STEP: two")
@@ -113,6 +121,18 @@ class EverybodyElseTests(ListedBase):
         self.assertEqual(self.versions(skill, self.third), [2])
         with self.assertRaises(service.SkillNeedsConfirmation):
             self.scheduled(skill, self.third)
+
+    def test_in_another_team_it_is_a_public_skill(self):
+        skill = self.old_team_skill()
+        self.list_it(skill)
+        TeamMembers.objects.create(team=self.other_team, attendee=self.user)
+        other = self.other_team.team_id
+        with self.assertRaises(service.SkillNeedsConfirmation) as caught:
+            run.resolve(self.user, other, {"id": str(skill.id)})
+        self.assertTrue(caught.exception.extra["outside"])
+        listed = mcp.list_runnable(self.user.pk, other)["skills"]
+        self.assertEqual([r["author"] for r in listed if r["slug"] == "report"], ["outside"])
+        self.assertIsNotNone(service.copy(self.user, skill.id, other).outside_source_at)
 
     def test_a_teammate_who_left_the_team(self):
         skill = self.old_team_skill()

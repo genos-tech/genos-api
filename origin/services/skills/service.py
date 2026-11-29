@@ -346,9 +346,13 @@ def kept_team_installs(user_id: Any) -> QuerySet[SkillInstall]:
     )
 
 
-def kept_from_team(skill: Skill, user_id: Any) -> bool:
-    """Whether `kept_team_installs` holds this skill. No query unless it is public."""
+def kept_from_team(skill: Skill, user_id: Any, team_id: Any = None) -> bool:
+    """Whether `kept_team_installs` holds this skill. `team_id`: the team it is run or copied in,
+    when there is one; in any other team it is a public skill like any other, so a teammate's trust
+    never carries to another team's data. No query unless it is public."""
     if shared_as(skill) != VISIBILITY_PUBLIC:
+        return False
+    if team_id is not None and str(team_id) != str(skill.team_id):
         return False
     return kept_team_installs(user_id).filter(skill_id=skill.pk).exists()
 
@@ -356,18 +360,17 @@ def kept_from_team(skill: Skill, user_id: Any) -> bool:
 def mark_team_installs(skill: Skill, audience: str) -> None:
     """Record which installs of a skill going public belong to the people it was shared with
     (`audience`: "team", or "specific" for the chosen people). Inside a transaction."""
-    kept = []
-    for user_id in skill.installs.values_list("user_id", flat=True):
-        if not is_team_member(skill.team_id, user_id):
-            continue  # a stranger's install from an earlier time it was public
-        if (
-            audience == VISIBILITY_SPECIFIC
-            and not SkillGrant.objects.filter(skill_id=skill.pk)
-            .filter(_grant_match(user_id))
-            .exists()
-        ):
-            continue
-        kept.append(user_id)
+    # Members only: a stranger's install from an earlier time it was public is left out.
+    members = TeamMembers.objects.filter(team_id=skill.team_id, is_deleted=False)
+    owners = TeamMaster.objects.filter(team_id=skill.team_id)
+    kept = list(
+        skill.installs.filter(
+            Q(user_id__in=members.values("attendee_id")) | Q(user_id__in=owners.values("owner_id"))
+        ).values_list("user_id", flat=True)
+    )
+    if audience == VISIBILITY_SPECIFIC:
+        grants = SkillGrant.objects.filter(skill_id=skill.pk)
+        kept = [user_id for user_id in kept if grants.filter(_grant_match(user_id)).exists()]
     skill.installs.update(from_team=Case(When(user_id__in=kept, then=True), default=False))
 
 
@@ -2269,7 +2272,7 @@ def copy(user: CustomUser, skill_id: Any, team_id: Any) -> Skill:
         source.visibility == VISIBILITY_PUBLIC
         and not source.is_official
         and not is_owner(source, user.pk)
-        and not kept_from_team(source, user.pk)
+        and not kept_from_team(source, user.pk, team_id)
     ):
         # A stranger's text stays a stranger's text in a copy, and in a copy of that (MIP-2646).
         marks["outside_source_at"] = source.outside_source_at or timezone.now()
@@ -2297,7 +2300,13 @@ def install(user: CustomUser, skill_id: Any) -> SkillInstall:
         raise SkillNotFound
     with transaction.atomic():
         row, created = SkillInstall.objects.get_or_create(
-            user=user, skill=skill, defaults={"version_no": skill.published_version_no}
+            user=user,
+            skill=skill,
+            # Installed while its listing waits: from the team (MIP-2679), whatever stops follow.
+            defaults={
+                "version_no": skill.published_version_no,
+                "from_team": bool(held_audience(skill)),
+            },
         )
         if created:
             Skill.objects.filter(pk=skill.pk).update(install_count=F("install_count") + 1)
