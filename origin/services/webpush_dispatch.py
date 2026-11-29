@@ -198,7 +198,7 @@ def _full_push_spec(act) -> dict | None:
         # switch per action (MIP-1452); the title says which app, the body names the
         # first item.
         from origin.services.ai_app_switches import key_for  # noqa: PLC0415
-        from origin.services.mcp_notice import sentence  # noqa: PLC0415
+        from origin.services.mcp_notice import push_title  # noqa: PLC0415
 
         meta = act.meta or {}
         items = meta.get("items") or []
@@ -208,7 +208,7 @@ def _full_push_spec(act) -> dict | None:
         category = "ai_app" if meta.get("bulk") else key_for(meta.get("verb"), meta.get("kind"))
         return {
             "category": category or "ai_app",
-            "title": f"{app} {sentence(meta)}",
+            "title": push_title(meta, app),
             "body": _truncate((items[0].get("title") if items else "") or ""),
             "url": meta.get("url") or "/workspace",
         }

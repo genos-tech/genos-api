@@ -571,11 +571,25 @@ def refusal_burst_notice(refused: int, window_seconds: int) -> Notice:
     )
 
 
+# The approved words (MIP-2271), shown alone: the key's name in front would read as if the key
+# had done something. The app words its own row, in the member's language, from the facts.
+KEY_LEAKED_SENTENCE = (
+    "GitHub found one of your API keys in a public place, so Genos revoked it. "
+    "Create a new key if you still need one."
+)
+
+
+def push_title(meta: dict[str, Any], app: str) -> str:
+    """The Web Push title of an AI-app notice: "<app> <sentence>", except the leaked key."""
+    if meta.get("verb") == "revoked" and meta.get("action") == "leaked_key":
+        return KEY_LEAKED_SENTENCE
+    return f"{app} {sentence(meta)}"
+
+
 def notify_key_leaked(key) -> list[Activity]:
     """An API key was found in public and revoked (MIP-2271). Unlike the other credential notices
     this ignores the member's switches: it is the one notice that says a secret of theirs leaked,
-    and it fires once per key. The client words an unknown verb with its generic line; `extra`
-    carries the facts. Never raises."""
+    and it fires once per key. The client words it from `verb` and `action`. Never raises."""
     try:
         user = key.user
         team_id = key.pinned_team_id or _owner_team_id(user.id)
