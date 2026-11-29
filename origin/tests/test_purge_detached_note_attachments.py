@@ -297,3 +297,33 @@ class TheCommand(DetachedBase):
         self.assertIn("1 file(s) removed", out)
         self.assertFalse(self.rows("task").filter(pk=row.pk).exists())
         self.assertIn("0 task note attachment(s) deleted", self.run_command("--apply", "--yes"))
+
+
+class TestLimit(DetachedBase):
+    """MIP-2281: the `file-purge` cron takes small batches."""
+
+    def detach(self, count):
+        names = []
+        for number in range(count):
+            note = self.make_note("personal")
+            row = PersonalNoteAttachmentFact.objects.create(
+                note=note,
+                note_attachment_url=ContentFile(b"x", name=f"f{number}.txt"),
+            )
+            names.append(row.note_attachment_url.name)
+            note.delete()
+        return names
+
+    def test_one_run_takes_at_most_the_limit_and_says_what_waits(self):
+        names = self.detach(3)
+
+        report = svc.purge_detached_note_attachments(apply=True, limit=2)
+
+        self.assertEqual((report.total, report.files_removed, report.waiting), (2, 2, 1))
+        self.assertEqual(sum(default_storage.exists(n) for n in names), 1)
+        again = svc.purge_detached_note_attachments(apply=True, limit=2)
+        self.assertEqual((again.total, again.waiting), (1, 0))
+
+    def test_a_limit_below_one_is_refused(self):
+        with self.assertRaises(CommandError):
+            call_command("purge_detached_note_attachments", "--limit", "0", stdout=StringIO())

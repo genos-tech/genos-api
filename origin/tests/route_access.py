@@ -474,6 +474,10 @@ REGISTRY = {
         "a cron outside Django reports its run; its own bearer token, 404 without it, and only "
         "a name in ops_alerts.EXTERNAL_CRONS is accepted"
     ),
+    "origin.views.common.file_purge_views.FilePurgeTriggerView": public(
+        "the file-purge cron asks for a run; its own bearer token (FILE_PURGE_TRIGGER_TOKEN), 404 without it, "
+        "and FILE_PURGE_MODE on this service decides what the run does"
+    ),
     # views.common.inbox_views
     "origin.views.common.inbox_views.GrantNoteAccessFromInboxView": checked("get_explicit_role"),
     "origin.views.common.inbox_views.InboxItemForJoinGMRequestView": checked("is_team_member"),

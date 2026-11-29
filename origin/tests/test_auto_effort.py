@@ -21,6 +21,7 @@ from origin.search_engine import quota
 from origin.search_engine.agent_views import _resolve_choice_for
 from origin.search_engine.llm import effort_router
 from origin.search_engine.llm.choice import resolve_user_effort
+from origin.tests.llm_hold import lift_llm_hold
 
 from .test_base import BaseAPITestCase
 from .test_quota_monthly import TEST_QUOTAS, _search_engine_with_quotas
@@ -86,6 +87,7 @@ def _se(auto_flag: bool, tier_auto: bool):
     return se
 
 
+@lift_llm_hold()
 class ResolveChoiceAutoTests(BaseAPITestCase):
     def setUp(self):
         super().setUp()
@@ -118,6 +120,7 @@ class ResolveChoiceAutoTests(BaseAPITestCase):
         self.assertEqual(choice.effort, "low")
 
 
+@lift_llm_hold()
 class PreferenceEndpointAutoTests(BaseAPITestCase):
     URL = "/api/v2/user/preferences/llm-model/"
 
