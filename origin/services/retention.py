@@ -76,6 +76,8 @@ from django.db.models import Exists, Model, OuterRef, Q, QuerySet
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
+from origin.search_engine.stale_runs import expired_card_q
+
 log = logging.getLogger(__name__)
 
 # The most rows one policy touches in one run. A cron that has not run for a
@@ -266,28 +268,11 @@ def _messages() -> QuerySet:
     return Message.objects.all()
 
 
-def _expired_card(run_id_column: str) -> Q:
-    """The run named by the outer `run_id_column` paused on a write longer ago than a card can be
-    decided (`APPROVAL_WINDOW`, counted from the pending step, as `/decide/` counts it).
-
-    A paused run with a newer step is a card that is still live, and one with no pending step at all
-    is left alone."""
-    from origin.search_engine.agent.controller import APPROVAL_WINDOW, PENDING_APPROVAL_MARKER
-    from origin.search_engine.models import AgentStep
-
-    cutoff = timezone.now() - APPROVAL_WINDOW
-    steps = AgentStep.objects.filter(run_id=OuterRef(run_id_column))
-    old_pause = steps.filter(summary=PENDING_APPROVAL_MARKER, created_at__lt=cutoff).exclude(
-        tool_name=""
-    )
-    return Q(Exists(old_pause)) & ~Q(Exists(steps.filter(created_at__gte=cutoff)))
-
-
 def _finished_runs() -> Q:
     # `running` is in flight, and so is `awaiting_approval` while a person can still approve the
     # write: the loop, or that person, needs the row. Once the card has expired nobody can.
     return ~Q(status__in=("running", "awaiting_approval")) | (
-        Q(status="awaiting_approval") & _expired_card("run_id")
+        Q(status="awaiting_approval") & expired_card_q("run_id")
     )
 
 
@@ -301,7 +286,7 @@ def _steps_of_finished_runs() -> Q:
     # `/decide/`, History and the `agent_runs` policy above).
     expired = (
         Q(run__status="awaiting_approval")
-        & _expired_card("run_id")
+        & expired_card_q("run_id")
         & ~Q(summary=PENDING_APPROVAL_MARKER, result_json__isnull=True)
     )
     finished = ~Q(run__status__in=("running", "awaiting_approval"))

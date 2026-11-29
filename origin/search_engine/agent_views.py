@@ -2255,7 +2255,7 @@ def _resume_context_for(
         themselves are earlier runs' `query` and `final_answer_text`, already in
         the table, and `/decide/` reads them again by these ids. Copying their text
         here would leave a second copy of other runs' answers on a row that an
-        abandoned card keeps until retention takes the expired run,
+        abandoned card keeps until it expires and the reaper clears the column,
         outliving the deletion of the runs they came from: a person's erasure and
         `agent_runs` retention would reach the originals and not the copy. The
         ids hold nothing, and a run that is gone is a turn that is simply not there.
