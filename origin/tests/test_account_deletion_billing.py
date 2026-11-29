@@ -228,6 +228,7 @@ class FailClosedTests(DeletionBillingBase):
         )
 
         self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(resp.json()["code"], "subscription_cancel_failed")
         self.assertNotIn("stripe", json.dumps(resp.json()).lower())  # Stripe's text is never shown
         self.user2.refresh_from_db()
         self.assertTrue(self.user2.is_active)
@@ -315,3 +316,43 @@ class TeamSubscriptionTests(DeletionBillingBase):
         delete_account(self.solo)
 
         self.assertEqual({c[0] for c in self.fake.cancelled}, {"sub_personal", "sub_team"})
+
+
+class EndsPaidPlanTests(DeletionBillingBase):
+    """`ends_paid_plan` on GET: whether the dialog must say a paid plan ends (MIP-2287)."""
+
+    def flag(self, user):
+        self.client.force_authenticate(user)
+        resp = self.client.get(URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.fake.listed, [])  # the dialog never costs a Stripe call
+        return resp.data["ends_paid_plan"]
+
+    def test_false_for_a_person_who_never_paid(self):
+        self.assertFalse(self.flag(self.user2))
+
+    def test_true_for_a_personal_paid_plan(self):
+        self.bind(self.user2, "cus_personal", tier="core")
+        self.assertTrue(self.flag(self.user2))
+
+    def test_false_once_the_paid_plan_lapsed(self):
+        self.bind(self.user2, "cus_personal", tier="free")
+        self.assertFalse(self.flag(self.user2))
+
+    def test_false_for_a_comped_tier_with_no_stripe_customer(self):
+        self.user2.tier = "pro"
+        self.user2.tier_set_by = "operator"
+        self.user2.save()
+        self.assertFalse(self.flag(self.user2))
+
+    def test_true_for_a_paid_team_that_closes_with_the_person(self):
+        self.bind(self.solo_team, "cus_team", plan="core")
+        self.assertTrue(self.flag(self.solo))
+
+    def test_false_for_a_free_team_that_closes_with_the_person(self):
+        self.bind(self.solo_team, "cus_team", plan="free")
+        self.assertFalse(self.flag(self.solo))
+
+    def test_false_for_a_paid_team_that_stays(self):
+        self.bind(self.team, "cus_shared", plan="pro")
+        self.assertFalse(self.flag(self.user2))

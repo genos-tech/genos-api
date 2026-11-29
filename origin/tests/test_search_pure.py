@@ -33,6 +33,7 @@ from origin.search_engine.friendly_titles import (
 )
 from origin.search_engine.llm.choice import LlmChoice, resolve_user_choice
 from origin.search_engine.llm.types import AgentMessage, FunctionCall
+from origin.tests.llm_hold import lift_llm_hold
 from origin.tests.test_base import BaseAPITestCase
 
 # Deterministic, self-contained tier-quota config so the assertions don't
@@ -321,6 +322,7 @@ def _choice_se():
     return cfg
 
 
+@lift_llm_hold()
 class ResolveUserChoiceTests(SimpleTestCase):
     """No DB needed — resolve_user_choice reads settings only."""
 

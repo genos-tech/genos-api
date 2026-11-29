@@ -84,6 +84,9 @@ NOT_READ_BY_A_JOB = {
     "making a skill public, done only in the web service's skills API (MIP-2665)": _names("""
         GENOS_SKILLS_PUBLIC_REVIEW
     """),
+    "the file purges, run only on backend-django, which has the media volume (MIP-2281)": _names("""
+        FILE_PURGE_MODE FILE_PURGE_TRIGGER_TOKEN
+    """),
     "email: a report is delivered to the Inbox and by web push, never by mail": _names("""
         ANYMAIL_RESEND_SIGNING_SECRET API_PUBLIC_BASE_URL DEFAULT_FROM_EMAIL EMAIL_BACKEND
         EMAIL_NOTIFICATIONS_ENABLED EMAIL_NOTIFY_AWAY_MINUTES EMAIL_NOTIFY_COOLDOWN_MINUTES

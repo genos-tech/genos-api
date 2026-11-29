@@ -589,6 +589,9 @@ _PUBLIC_DRF = {
     "api/v2/health/alerting/",
     # MIP-1858: a cron outside Django reports its run. Its own bearer token, not a user's; 404 without it.
     "api/v2/health/cron/<str:name>/",
+    # MIP-2281: the `file-purge` cron asks for a run. Its own bearer token
+    # (FILE_PURGE_TRIGGER_TOKEN), not a user's; 404 without it, and the call carries no choices.
+    "api/v2/internal/file-purge/",
     # MIP-1261: the public contact form. Mails support, stores nothing; throttled per IP and per sender.
     "api/v2/contact/",
     "api/v2/user/signup/",

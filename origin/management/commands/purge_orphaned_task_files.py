@@ -20,6 +20,8 @@ Files of a task that still exists are NOT deleted unless `--include-live-tasks` 
 
 from __future__ import annotations
 
+import logging
+
 from django.core.management.base import CommandError
 
 from origin.management.cron_command import CronCommand
@@ -28,6 +30,9 @@ from origin.services import orphaned_task_files as svc
 
 def _mb(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
+
+
+logger = logging.getLogger(__name__)
 
 
 class Command(CronCommand):
@@ -88,6 +93,7 @@ class Command(CronCommand):
         if apply_changes:
             say(f"  {report.removed} file(s) deleted ({_mb(report.removed_bytes)})")
             if report.errors:
+                logger.error("purge_orphaned_task_files: %d file(s) not deleted", report.errors)
                 say(self.style.WARNING(f"  {report.errors} file(s) could not be deleted (kept)"))
         else:
             say(f"  {report.selected} file(s) would be deleted by --apply --yes")
