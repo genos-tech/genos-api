@@ -250,7 +250,8 @@ def _revoke(request, key: ApiKey, *, by: str) -> None:
 class ApiKeyResumeView(AuthenticatedAPIView):
     """POST /api/v2/api-keys/<id>/resume/ (MIP-2259): the owner re-enables a key the detector paused.
     Only the key's own owner, JWT only (a key must not be able to re-enable itself); an unknown,
-    someone else's or revoked key is the same 404."""
+    someone else's or revoked key is the same 404. Asks for the password again, as making a key
+    does (MIP-2697): a stolen session must not be able to undo the pause."""
 
     authentication_classes = [JWTAuthentication]
 
@@ -258,6 +259,8 @@ class ApiKeyResumeView(AuthenticatedAPIView):
         key = ApiKey.objects.filter(id=key_id, user=request.user, revoked_at__isnull=True).first()
         if key is None:
             return Response({"error": "API key not found."}, status=status.HTTP_404_NOT_FOUND)
+        if refused := recent_auth.refusal(request):
+            return refused
         credential_guard.resume(key, request=request, actor=request.user)
         return Response(_serialize(key), status=status.HTTP_200_OK)
 

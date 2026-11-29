@@ -186,12 +186,15 @@ class McpConnectionDetailView(_Base):
 
 class McpConnectionResumeView(McpConnectionDetailView):
     """POST /api/v2/mcp/connections/<id>/resume/ (MIP-2259): re-enable an app the detector paused.
-    Same ownership rule and same 404 as the detail view."""
+    Same ownership rule and same 404 as the detail view. Asks for the password again
+    (MIP-2697): a stolen session must not be able to undo the pause."""
 
     http_method_names = ["post", "options"]
 
     def post(self, request, connection_id):
         connection = self._mine(request, connection_id)
+        if refused := recent_auth.refusal(request):
+            return refused
         credential_guard.resume(connection, request=request, actor=request.user)
         teams = self._team_names(request.user)
         return Response(
