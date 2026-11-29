@@ -16,7 +16,7 @@ from origin.models.common.team_models import TeamMembers
 from origin.models.note.common_note_models import NoteFolderPermission
 from origin.models.project.prj_models import ProjectMembers
 from origin.services.external_grants import add_external_participants
-from origin.services.team_membership import remove_team_member
+from origin.services.team_membership import add_team_member, remove_team_member
 from origin.tests.cross_team_fixtures import CrossTeamTestCase
 from origin.views.utils.note_folder_role import get_folder_role
 from origin.views.utils.note_role import ROLE_EDITOR
@@ -94,20 +94,19 @@ class LeaveTeamInTeamCascadeTests(CrossTeamTestCase):
     def test_a_grant_from_another_team_survives_leaving_the_host(self):
         """The provenance exception, and the only case that needs one.
 
-        Someone in both teams can hold a folder row that team B's roster
-        underwrites while also being a member of host team A. Leaving A
-        must not revoke what the grant to B pays for — B's managers
-        admitted them and still could.
+        Someone admitted through team B's grant who later joined host team A holds a folder
+        row that B's roster underwrites. Leaving A must not revoke what the grant to B pays for.
+        (A person already in A is not admitted at all, MIP-2707.)
         """
-        TeamMembers.objects.create(team=self.team_b, attendee=self.leaver)
         grant = self.active_folder_grant()
-        add_external_participants(grant, [self.leaver.id], self.b_owner)
+        add_external_participants(grant, [self.b_viewer.id], self.b_owner)
+        add_team_member(self.team_a.team_id, self.b_viewer.id, announce=False)
 
-        remove_team_member(self.team_a.team_id, self.leaver.id)
+        remove_team_member(self.team_a.team_id, self.b_viewer.id)
 
-        row = NoteFolderPermission.objects.get(folder=self.folder, user=self.leaver)
+        row = NoteFolderPermission.objects.get(folder=self.folder, user=self.b_viewer)
         self.assertEqual(row.via_group_type, "external_grant")
-        self.assertIsNotNone(get_folder_role(self.leaver.id, self.folder.folder_id))
+        self.assertIsNotNone(get_folder_role(self.b_viewer.id, self.folder.folder_id))
 
 
 class LeftTeamDisappearsFromTheSwitcherTests(CrossTeamTestCase):

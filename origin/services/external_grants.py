@@ -15,7 +15,7 @@ organizations that needed a signature per head would be unusable, and
 the host has already consented to the thing that matters — which team,
 which object, up to which role.
 
-Three bounds are what make that one-time consent sound:
+Four bounds are what make that one-time consent sound:
 
 1. **Only members of the guest team may be admitted.** Checked on every
    add against live membership, so the guest team cannot use its grant to
@@ -25,6 +25,10 @@ Three bounds are what make that one-time consent sound:
    allowed and cannot exceed it. A viewer ceiling also stops their writes
    (`services/share_roles`).
 3. **Either side can revoke, and revoking deletes rows** (see below).
+4. **A share gives and takes nothing from the host's own people** (MIP-2707). A person may be in
+   both teams. The rows do not record who wrote them, so a share never writes one for a member of
+   the host team, and never deletes one such a person holds from their own team
+   (`_is_hosts_own_row`).
 
 ## The grant is not the access
 
@@ -65,10 +69,11 @@ import uuid
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 
-from origin.models.common.team_models import ExternalGrant, ShareStatus, TeamMaster
+from origin.models.common.team_models import ExternalGrant, ShareStatus, TeamMaster, TeamMembers
 from origin.services import change_feed
 from origin.services.member_roles import (
     EDITOR,
+    GUEST,
     VIEWER,
     can_manage,
     member_role_to_channel_role,
@@ -514,6 +519,8 @@ def grant_admitting(object_type, object_id, user_id) -> ExternalGrant | None:
     if user_id is None or object_id is None:
         return None
     for grant in active_grants_for_object(object_type, object_id):
+        if is_team_member(grant.owner_team_id, user_id):
+            return None
         if is_team_member(grant.guest_team_id, user_id):
             return grant
     return None
@@ -650,8 +657,6 @@ def host_team_ids_for_user(user_id) -> set[str]:
     """
     if user_id is None:
         return set()
-    from origin.models.common.team_models import TeamMembers
-
     # Owned teams count. `TeamMaster.owner` is the source of truth for
     # ownership and the membership row is optional, so an owner without one
     # would hold grants their own team was offered and see none of them.
@@ -697,8 +702,6 @@ def presence_team_ids_for_user(user_id) -> set[str]:
     """
     if user_id is None:
         return set()
-    from origin.models.common.team_models import TeamMembers
-
     mine = {
         str(tid)
         for tid in TeamMembers.objects.filter(attendee_id=user_id, is_deleted=False).values_list(
@@ -845,13 +848,62 @@ def participant_ids(grant: ExternalGrant) -> list[str]:
 
     Derived from the participation rows rather than stored, so it cannot
     disagree with the access those rows actually confer. Narrowed to
-    members of the guest team so a host-team member who happens to be on
-    the object is never mistaken for someone the guest team admitted.
+    members of the guest team, and without the host's own people: someone
+    in both teams is on the object through their own team (MIP-2707).
     """
     if grant is None:
         return []
     candidates = rows_for_grant(grant)
-    return [str(uid) for uid in candidates if is_team_member(grant.guest_team_id, uid)]
+    return [
+        str(uid)
+        for uid in candidates
+        if is_team_member(grant.guest_team_id, uid) and not _is_hosts_own_row(grant, uid)
+    ]
+
+
+def _is_hosts_own_row(grant: ExternalGrant, user_id) -> bool:
+    """Is this row the host team's to keep, whatever happens to the share?
+
+    True for a member of the host team, unless the row is visibly one a share wrote for them
+    before they joined it (an admission now writes none for a host-team member):
+
+    * project: the `guest` role, which no team member can be given on a project;
+    * note folder: the grant's provenance on the row;
+    * chat: no provenance and no outsider role, so the row is older than their membership of the
+      host team.
+    """
+    if not is_team_member(grant.owner_team_id, user_id):
+        return False
+    if grant.object_type == ExternalGrant.ObjectType.PROJECT:
+        from origin.models.project.prj_models import ProjectMembers
+
+        return not ProjectMembers.objects.filter(
+            project_id=grant.object_id, attendee_id=user_id, member_role=GUEST
+        ).exists()
+    if grant.object_type == ExternalGrant.ObjectType.NOTE_FOLDER:
+        from origin.models.note.common_note_models import NoteFolderPermission
+
+        return not NoteFolderPermission.objects.filter(
+            folder_id=grant.object_id, user_id=user_id, via_group_type="external_grant"
+        ).exists()
+    if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
+        from origin.models.chat.unified_models import ChannelMember
+
+        member_since = (
+            TeamMembers.objects.filter(
+                team_id=grant.owner_team_id, attendee_id=user_id, is_deleted=False
+            )
+            .values_list("ts_created_at", flat=True)
+            .first()
+        )
+        # No membership row means the team's owner by `TeamMaster.owner`: theirs.
+        return (
+            member_since is None
+            or not ChannelMember.objects.filter(
+                channel_id=grant.object_id, user_id=user_id, ts_joined_at__lt=member_since
+            ).exists()
+        )
+    return True
 
 
 def rows_for_grant(grant: ExternalGrant) -> list:
@@ -1029,7 +1081,8 @@ def add_external_participants(grant: ExternalGrant, user_ids, actor, role: str |
     Refuses, in this order: an inactive grant, an actor who does not
     manage the guest team, a role above the ceiling, and any user who is
     not a live member of the guest team. That last check is what stops a
-    grant being re-shared onwards to a third party.
+    grant being re-shared onwards to a third party. A member of the HOST
+    team is skipped, not refused: their access is their own team's to give.
     """
     if grant is None:
         raise ExternalGrantError("not_found")
@@ -1051,8 +1104,8 @@ def add_external_participants(grant: ExternalGrant, user_ids, actor, role: str |
         for user_id in user_ids or []:
             if not is_team_member(grant.guest_team_id, user_id):
                 raise ExternalGrantError("not_guest_member")
-            _write_participant(grant, user_id, role)
-            admitted.append(str(user_id))
+            if _write_participant(grant, user_id, role):
+                admitted.append(str(user_id))
     return admitted
 
 
@@ -1148,7 +1201,8 @@ def cut_off_sockets(removed) -> None:
 # reads, which is why none of that code needed to change.
 
 
-def _write_participant(grant: ExternalGrant, user_id, role: str) -> None:
+def _write_participant(grant: ExternalGrant, user_id, role: str) -> bool:
+    """Write the row that lets a guest in. False when nothing was written."""
     if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
         from origin.models.chat.unified_models import ChannelMember
 
@@ -1156,6 +1210,14 @@ def _write_participant(grant: ExternalGrant, user_id, role: str) -> None:
         # ceiling), so a grant made before `offer_grant` refused a DM or a project chat
         # (MIP-1496), or a multi-person DM (MIP-2566), cannot admit anyone either.
         _channel_shareable_or_raise(grant.object_id)
+
+    # The one place every admission goes through (MIP-2707). Writing here would hand a host-team
+    # member something their team did not, or restamp the row it gave them.
+    if is_team_member(grant.owner_team_id, user_id):
+        return False
+
+    if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
+        from origin.models.chat.unified_models import ChannelMember
 
         # `role` maps onto the channel table's own older vocabulary
         # (`admin`/`member`) — see `member_roles` for why that mapping
@@ -1167,7 +1229,7 @@ def _write_participant(grant: ExternalGrant, user_id, role: str) -> None:
             user_id=user_id,
             defaults={"role": member_role_to_channel_role(role), "is_deleted": False},
         )
-        return
+        return True
 
     if grant.object_type == ExternalGrant.ObjectType.PROJECT:
         from origin.services.team_membership import add_project_guest
@@ -1180,7 +1242,7 @@ def _write_participant(grant: ExternalGrant, user_id, role: str) -> None:
         # from this column (`can_access_task` asks only about membership),
         # and a View only share is enforced on writes by `services/share_roles`.
         add_project_guest(grant.owner_team_id, grant.object_id, user_id)
-        return
+        return True
 
     if grant.object_type == ExternalGrant.ObjectType.NOTE_FOLDER:
         from origin.models.note.common_note_models import NoteFolderPermission
@@ -1199,16 +1261,23 @@ def _write_participant(grant: ExternalGrant, user_id, role: str) -> None:
                 "granted_by": grant.invited_by,
             },
         )
-        return
+        return True
+
+    return False
 
 
 def _remove_participant(grant: ExternalGrant, user_id) -> int:
     """Delete one person's participation row. Returns 1 if there was one.
 
+    A row the host team gave its own member is left alone (`_is_hosts_own_row`).
+
     Deleting, never flag-flipping, except where the table's own
     convention is a soft delete (channels). A row left behind keeps
     granting access — see the module docstring.
     """
+    if _is_hosts_own_row(grant, user_id):
+        return 0
+
     if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
         from origin.models.chat.unified_models import ChannelMember
         from origin.search_engine.acl_dirty import mark_channels_dirty
