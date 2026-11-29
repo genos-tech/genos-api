@@ -131,6 +131,10 @@ def list_runnable(user_id: Any, team_id: Any, query: str = "") -> dict[str, Any]
     user = _user(user_id)
     _require_member(user, team_id)
     rows = _guard(lambda: run.runnable(user, team_id))
+    # Public in the picker, still a teammate's skill to this person (MIP-2679). One query.
+    kept = {
+        str(pk) for pk in service.kept_team_installs(user.pk).values_list("skill_id", flat=True)
+    }
     out = []
     for r in rows:
         words = f"{r['slug']} {r['title']} {r['description']} {' '.join(r['tags'])}"
@@ -140,7 +144,13 @@ def list_runnable(user_id: Any, team_id: Any, query: str = "") -> dict[str, Any]
         author = {
             run.GROUP_MINE: run.AUTHOR_YOU,
             run.GROUP_TEAM: run.AUTHOR_TEAMMATE,
-        }.get(group) or (run.AUTHOR_OFFICIAL if r["isOfficial"] else run.AUTHOR_OUTSIDE)
+        }.get(group) or (
+            run.AUTHOR_OFFICIAL
+            if r["isOfficial"]
+            else run.AUTHOR_TEAMMATE
+            if r["id"] in kept
+            else run.AUTHOR_OUTSIDE
+        )
         out.append(
             {
                 "id": r["id"],

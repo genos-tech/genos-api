@@ -59,7 +59,17 @@ from typing import Any
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import (
+    Case,
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    When,
+)
 from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
@@ -313,6 +323,52 @@ def held_for_team_q() -> Q:
         moderation_reason=FIRST_REVIEW_REASON,
         review_audience__in=(VISIBILITY_TEAM, VISIBILITY_SPECIFIC),
     )
+
+
+def kept_team_installs(user_id: Any) -> QuerySet[SkillInstall]:
+    """This person's installs of public skills that stay a teammate's skill for them (MIP-2679):
+    made while it was shared with them in its team (`from_team`), and both they and its author are
+    still on that team. They run the version they had, older than the public ones included, and its
+    author is not an outside author to them. Everybody else gets the public rules."""
+    teams = TeamMembers.objects.filter(is_deleted=False)
+    mine = Q(skill__team_id__in=teams.filter(attendee_id=user_id).values("team_id")) | Q(
+        skill__team__owner_id=user_id
+    )
+    authors = Q(
+        Exists(
+            teams.filter(
+                team_id=OuterRef("skill__team_id"), attendee_id=OuterRef("skill__owner_id")
+            )
+        )
+    ) | Q(skill__team__owner_id=F("skill__owner_id"))
+    return SkillInstall.objects.filter(
+        mine, authors, user_id=user_id, from_team=True, skill__visibility=VISIBILITY_PUBLIC
+    )
+
+
+def kept_from_team(skill: Skill, user_id: Any) -> bool:
+    """Whether `kept_team_installs` holds this skill. No query unless it is public."""
+    if shared_as(skill) != VISIBILITY_PUBLIC:
+        return False
+    return kept_team_installs(user_id).filter(skill_id=skill.pk).exists()
+
+
+def mark_team_installs(skill: Skill, audience: str) -> None:
+    """Record which installs of a skill going public belong to the people it was shared with
+    (`audience`: "team", or "specific" for the chosen people). Inside a transaction."""
+    kept = []
+    for user_id in skill.installs.values_list("user_id", flat=True):
+        if not is_team_member(skill.team_id, user_id):
+            continue  # a stranger's install from an earlier time it was public
+        if (
+            audience == VISIBILITY_SPECIFIC
+            and not SkillGrant.objects.filter(skill_id=skill.pk)
+            .filter(_grant_match(user_id))
+            .exists()
+        ):
+            continue
+        kept.append(user_id)
+    skill.installs.update(from_team=Case(When(user_id__in=kept, then=True), default=False))
 
 
 def _published(skill: Skill) -> bool:
@@ -1361,6 +1417,8 @@ def _set_visibility(
             skill.slug, skill.team_id, skill.owner_id, visibility, skill.pk
         ) from exc
     if visibility == VISIBILITY_PRIVATE:
+        # Nobody keeps it, so nobody is a teammate reader if it goes public later (MIP-2679).
+        skill.installs.update(from_team=False)
         return
     cut_version(skill, user)  # None when the text is the newest version's already
     if visibility == VISIBILITY_PUBLIC:
@@ -1370,6 +1428,8 @@ def _set_visibility(
         # it never passed the public checklist.
         skill.public_from_version_no = skill.published_version_no
         skill.save(update_fields=["public_from_version_no"])
+        if previous in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC):
+            mark_team_installs(skill, previous)
         if not hold_if_flagged(skill) and first_time_public:
             hold_for_first_review(skill, shared_before=previous)
         newest = skill.versions.filter(version_no=skill.published_version_no).first()
@@ -2063,12 +2123,13 @@ def body_markdown_for(skill: Skill, user_id: Any) -> str:
 def _readable_versions(skill: Skill, user_id: Any) -> QuerySet[SkillVersion]:
     """The versions this member may open. The owner and the co-editors: all. A reader: up to the
     published one, never a draft cut ahead of it; and for a PUBLIC skill only from the version that
-    passed the public checklist (`public_from_version_no`), never the team-only history before it."""
+    passed the public checklist (`public_from_version_no`), never the team-only history before it,
+    except for a teammate who kept it from the team (`kept_from_team`, MIP-2679)."""
     qs = skill.versions.all()
     if reads_draft(skill, user_id):
         return qs
     qs = qs.filter(version_no__lte=skill.published_version_no)
-    if shared_as(skill) == VISIBILITY_PUBLIC:
+    if shared_as(skill) == VISIBILITY_PUBLIC and not kept_from_team(skill, user_id):
         qs = qs.filter(version_no__gte=skill.public_from_version_no)
     return qs
 
@@ -2208,6 +2269,7 @@ def copy(user: CustomUser, skill_id: Any, team_id: Any) -> Skill:
         source.visibility == VISIBILITY_PUBLIC
         and not source.is_official
         and not is_owner(source, user.pk)
+        and not kept_from_team(source, user.pk)
     ):
         # A stranger's text stays a stranger's text in a copy, and in a copy of that (MIP-2646).
         marks["outside_source_at"] = source.outside_source_at or timezone.now()
@@ -2367,6 +2429,7 @@ def update_diff(user: CustomUser, skill_id: Any) -> dict[str, Any]:
         shared_as(skill) == VISIBILITY_PUBLIC
         and not skill.is_official
         and not is_owner(skill, user.pk)
+        and not kept_from_team(skill, user.pk)
     )
     needs_outside, _, needs_copied = needed_confirmations(
         user.pk, skill, outside=outside, version_no=newest

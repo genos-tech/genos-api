@@ -365,11 +365,10 @@ def _author_of(user: Any, skill: Skill) -> str:
         return AUTHOR_YOU
     if _is_official(skill):
         return AUTHOR_OFFICIAL
-    return (
-        AUTHOR_TEAMMATE
-        if service.shared_as(skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC)
-        else AUTHOR_OUTSIDE
-    )
+    if service.shared_as(skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC):
+        return AUTHOR_TEAMMATE
+    # A teammate who had it before it was listed (MIP-2679).
+    return AUTHOR_TEAMMATE if service.kept_from_team(skill, user.pk) else AUTHOR_OUTSIDE
 
 
 def _load(

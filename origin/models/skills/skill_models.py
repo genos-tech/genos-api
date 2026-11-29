@@ -427,6 +427,9 @@ class SkillInstall(models.Model):
     # defaults and the ones kept for continuity, MIP-2589): the Hub's count is of people who chose
     # to install, and a default count would be a public count of every account.
     counted = models.BooleanField(default=True, db_default=True)
+    # MIP-2679. The skill went public while it was shared with this person in its team: for them
+    # it stays a teammate's skill (`service.kept_team_installs`). Cleared when it goes private.
+    from_team = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
