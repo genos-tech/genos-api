@@ -9,7 +9,8 @@ DRY RUN IS THE DEFAULT: it counts, writes nothing. `--apply` needs `--yes`. At m
 tasks (default 20) are purged per run, so a first run is small and a cron drains the rest over the
 following runs. Safe to run twice. Output is COUNTS ONLY: no title, id, file name or text.
 
-Runbook (owner), production, count first:
+Scheduled by the `file-purge` cron through `run_file_purge` (MIP-2281, off until switched on).
+Runbook (owner), production, by hand, count first:
 
     railway ssh --service backend-django
     python manage.py purge_deleted_tasks                       # counts only

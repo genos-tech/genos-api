@@ -35,6 +35,7 @@ from origin.views.common.changes_views import ChangesView
 from origin.views.common.client_perf_views import ClientPerfView
 from origin.views.common.contact_views import ContactView
 from origin.views.common.email_unsubscribe_views import email_unsubscribe
+from origin.views.common.file_purge_views import FilePurgeTriggerView
 from origin.views.common.gif_views import GifSearchView
 from origin.views.common.github_app_webhook_views import GithubAppWebhookView
 from origin.views.common.github_views import (
@@ -184,6 +185,13 @@ urlpatterns = [
     # A cron that runs outside Django reports its runs here (MIP-1858). Bearer
     # EXTERNAL_CRON_HEARTBEAT_TOKEN and a name in ops_alerts.EXTERNAL_CRONS, else 404.
     path("api/v2/health/cron/<str:name>/", ExternalCronHeartbeatView.as_view(), name="health_cron"),
+    # The `file-purge` cron asks this service to run the file-deleting purges (MIP-2281): a
+    # `signing` bearer token, else 404. The work runs in a child process, never here.
+    path(
+        "api/v2/internal/file-purge/",
+        FilePurgeTriggerView.as_view(),
+        name="internal_file_purge",
+    ),
     # Public contact form (MIP-1261): mailed to support, not stored.
     path("api/v2/contact/", ContactView.as_view(), name="contact"),
     # User

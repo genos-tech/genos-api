@@ -68,6 +68,8 @@ class DetachedReport:
     kept_note_alive: int = 0
     kept_file_shared: int = 0
     files_removed: int = 0
+    # Removable rows past this run's `limit`, left for a later one.
+    waiting: int = 0
     # Rows KEPT because their file could not be deleted; the next run retries them.
     file_errors: int = 0
 
@@ -100,11 +102,12 @@ def _classify(label: str, row_name: str, note_model, report: DetachedReport) -> 
     return True
 
 
-def purge_detached_note_attachments(*, apply: bool) -> DetachedReport:
+def purge_detached_note_attachments(*, apply: bool, limit: int | None = None) -> DetachedReport:
     """Find (and, with `apply`, delete) the attachment rows and files of notes that are gone.
 
-    Dry run by default: nothing is written; `removable` is what `apply` would remove. Safe to run
-    twice; the second run finds nothing."""
+    Dry run by default: nothing is written; `removable` is what `apply` would remove. With `limit`,
+    one run takes at most that many rows and counts the rest in `waiting`. Safe to run twice; the
+    second run finds nothing."""
     report = DetachedReport(removable={label: 0 for label in FAMILIES})
     for label, (model, note_model) in FAMILIES.items():
         # The pks once, up front: a row whose file failed must not be fetched again this run.
@@ -115,6 +118,9 @@ def purge_detached_note_attachments(*, apply: bool) -> DetachedReport:
         )
         for pk, name in rows:
             if not _classify(label, name, note_model, report):
+                continue
+            if limit is not None and report.total + report.file_errors >= limit:
+                report.waiting += 1
                 continue
             report.removable[label] += 1
             if not apply:

@@ -3052,6 +3052,13 @@ SOCKETS_INTERNAL_URL = os.environ.get("SOCKETS_INTERNAL_URL", "").rstrip("/")
 # differ from JWT_SECRET_KEY and COLLAB_INTERNAL_SECRET (`_validate_transport`).
 SOCKETS_INTERNAL_SECRET = os.environ.get("SOCKETS_INTERNAL_SECRET", "")
 
+# --- File-deleting purges (MIP-2281) ---
+# `purge_deleted_tasks`, `purge_detached_note_attachments` and `purge_orphaned_task_files` run on
+# THIS service (it has the media volume) when the `file-purge` cron asks. Unset or "off" does
+# nothing, "dry-run" counts only, "apply" deletes tasks and files for good; anything else is off.
+# Switch-on: genos-docs operations/FILE_PURGE.md.
+FILE_PURGE_MODE = os.environ.get("FILE_PURGE_MODE", "")
+
 # --- Size cap on bodies written by an agent (MIP-822) ---
 # The most UTF-8 bytes of ONE note, comment, task or to-do-note body that an
 # agent tool will accept (the in-app Spotlight agent, MCP, and anything else

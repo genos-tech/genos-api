@@ -1,0 +1,46 @@
+"""`POST /api/v2/internal/file-purge/`: the `file-purge` cron asks for a run (MIP-2281).
+
+Not for members: the caller proves it holds `SECRET_KEY` (`file_purge.make_token`), else 404 as if
+the route did not exist. The request carries no choices; `FILE_PURGE_MODE` on this service decides.
+The purge itself never runs here: this starts a child process and answers.
+"""
+
+import logging
+
+from rest_framework import status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apis.request_id import describe_exception
+from origin.services import file_purge, ops_alerts
+
+logger = logging.getLogger(__name__)
+
+
+class FilePurgeTriggerView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        header = request.META.get("HTTP_AUTHORIZATION", "")
+        token = header[len("Bearer ") :] if header.startswith("Bearer ") else ""
+        if not token or not file_purge.token_is_valid(token):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        mode = file_purge.mode()
+        if mode == file_purge.MODE_OFF:
+            # The cron did its job: nothing was asked of this service. A run records its own.
+            ops_alerts.cron_started(file_purge.CRON_NAME)
+            ops_alerts.cron_succeeded(file_purge.CRON_NAME)
+            return Response({"status": "off", "mode": mode})
+        try:
+            file_purge.start_run()
+        except Exception as exc:  # noqa: BLE001 - the heartbeat and the caller both hear of it
+            logger.warning("file purge could not start: %s", describe_exception(exc))
+            ops_alerts.cron_failed(file_purge.CRON_NAME, describe_exception(exc))
+            return Response(
+                {"status": "failed", "mode": mode},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"status": "started", "mode": mode}, status=status.HTTP_202_ACCEPTED)
