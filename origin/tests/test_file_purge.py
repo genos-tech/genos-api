@@ -3,27 +3,32 @@ in a child process, only as `FILE_PURGE_MODE` says."""
 
 from __future__ import annotations
 
-import time
+import re
+import subprocess
+import sys
 from io import StringIO
 from pathlib import Path
 from unittest import mock
 
 import requests
-from django.core import signing
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
-from origin.management.commands import run_file_purge, trigger_file_purge
+from origin.management.commands import run_file_purge
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
 from origin.services import file_purge, ops_alerts
 from origin.tests.test_base import BaseAPITestCase
+from scripts import trigger_file_purge
 
 URL = "/api/v2/internal/file-purge/"
 REPO = Path(__file__).resolve().parents[2]
 PURGES = ("purge_deleted_tasks", "purge_detached_note_attachments", "purge_orphaned_task_files")
+TOKEN = "test-purge-token-0123456789abcdef0123456789"
+SCRIPT = REPO / "scripts" / "trigger_file_purge.py"
 
 
 class BeatBase(BaseAPITestCase):
@@ -56,6 +61,7 @@ class ModeTests(BaseAPITestCase):
 
 
 @mock.patch.object(file_purge, "_spawn")
+@override_settings(FILE_PURGE_TRIGGER_TOKEN=TOKEN)
 class TriggerViewTests(BeatBase):
     def setUp(self):
         super().setUp()
@@ -73,32 +79,45 @@ class TriggerViewTests(BeatBase):
 
     @override_settings(FILE_PURGE_MODE="apply")
     def test_no_token_or_a_wrong_one_is_404(self, spawn):
-        wrong_salt = signing.dumps(file_purge.CRON_NAME, salt="something-else")
-        wrong_value = signing.dumps("other", salt=file_purge._SALT)
-        for token in (None, "", "nonsense", wrong_salt, wrong_value):
+        for token in (None, "", "nonsense", TOKEN[:-1], TOKEN + "x", TOKEN.upper(), "é" * 40):
             with self.subTest(token=token):
                 self.assertRefused(self.post(token), spawn)
 
     @override_settings(FILE_PURGE_MODE="apply")
-    def test_a_members_session_is_not_a_signature(self, spawn):
+    def test_an_unset_or_short_token_refuses_every_call(self, spawn):
+        for configured in ("", "short", "x" * (file_purge.MIN_TOKEN_LENGTH - 1)):
+            for presented in (None, "", configured, TOKEN):
+                cache.clear()
+                with (
+                    self.subTest(configured=configured, presented=presented),
+                    override_settings(FILE_PURGE_TRIGGER_TOKEN=configured),
+                ):
+                    self.assertRefused(self.post(presented), spawn)
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_the_master_secrets_do_not_open_the_route(self, spawn):
+        for secret in (settings.SECRET_KEY, settings.SIMPLE_JWT["SIGNING_KEY"]):
+            self.assertRefused(self.post(secret), spawn)
+
+    def test_the_token_is_compared_in_constant_time(self, spawn):
+        with mock.patch.object(file_purge.hmac, "compare_digest", return_value=False) as compare:
+            self.assertFalse(file_purge.token_is_valid(TOKEN))
+        compare.assert_called_once_with(TOKEN.encode(), TOKEN.encode())
+
+    def test_the_token_has_no_default(self, spawn):
+        self.assertIn(
+            'os.environ.get("FILE_PURGE_TRIGGER_TOKEN", "")',
+            (REPO / "apis/settings.py").read_text(),
+        )
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_a_members_session_is_not_the_token(self, spawn):
         response = self.client.post(URL)  # the test client's own JWT
         self.assertRefused(response, spawn)
 
-    @override_settings(FILE_PURGE_MODE="apply")
-    def test_an_old_token_is_refused(self, spawn):
-        with mock.patch("time.time", return_value=time.time() - file_purge.TOKEN_MAX_AGE - 5):
-            token = file_purge.make_token()
-        self.assertRefused(self.post(token), spawn)
-
-    @override_settings(FILE_PURGE_MODE="apply")
-    def test_a_token_of_another_secret_key_is_refused(self, spawn):
-        with override_settings(SECRET_KEY="another-key-another-key-another-key-xx"):
-            token = file_purge.make_token()
-        self.assertRefused(self.post(token), spawn)
-
     @override_settings(FILE_PURGE_MODE="")
     def test_off_starts_nothing_and_beats(self, spawn):
-        response = self.post(file_purge.make_token())
+        response = self.post(TOKEN)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "off", "mode": "off"})
         spawn.assert_not_called()
@@ -107,7 +126,7 @@ class TriggerViewTests(BeatBase):
     @override_settings(FILE_PURGE_MODE="dry-run")
     def test_on_starts_a_child_and_does_not_claim_success(self, spawn):
         spawn.return_value.wait.return_value = 0
-        response = self.post(file_purge.make_token())
+        response = self.post(TOKEN)
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json(), {"status": "started", "mode": "dry-run"})
         spawn.assert_called_once_with()
@@ -117,7 +136,7 @@ class TriggerViewTests(BeatBase):
     @override_settings(FILE_PURGE_MODE="apply")
     def test_a_spawn_that_fails_is_a_failed_run(self, spawn):
         spawn.side_effect = OSError("no memory")
-        response = self.post(file_purge.make_token())
+        response = self.post(TOKEN)
         self.assertEqual(response.status_code, 503)
         self.assertIsNotNone(CronHeartbeat.objects.get(name="file-purge").last_failed_at)
         self.assertTrue(OpsAlert.objects.filter(key="cron:file-purge").exists())
@@ -238,54 +257,84 @@ class RunnerTests(BeatBase):
                 lower.assert_called_once_with()
 
 
-@mock.patch.dict("os.environ", {"DJANGO_BASE_URL": "https://api.example.com/"})
-class TriggerCommandTests(BaseAPITestCase):
+class TriggerScriptTests(SimpleTestCase):
+    ENV = {"DJANGO_BASE_URL": "https://api.example.com/", "FILE_PURGE_TRIGGER_TOKEN": TOKEN}
+
     def answer(self, code=202, body=None):
         response = mock.Mock(status_code=code)
         response.json.return_value = body or {"status": "started", "mode": "apply"}
         return response
 
-    def test_posts_a_valid_token_and_deletes_nothing_itself(self):
-        out = StringIO()
+    def test_posts_the_token_to_the_route_and_follows_no_redirect(self):
         with mock.patch.object(trigger_file_purge.requests, "post") as post:
             post.return_value = self.answer()
-            with mock.patch.object(run_file_purge, "call_command") as purge:
-                call_command("trigger_file_purge", stdout=out)
-        purge.assert_not_called()
+            line = trigger_file_purge.trigger(self.ENV)
         self.assertEqual(post.call_args.args[0], "https://api.example.com" + URL)
+        self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": f"Bearer {TOKEN}"})
         self.assertFalse(post.call_args.kwargs["allow_redirects"])
-        token = post.call_args.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
-        self.assertTrue(file_purge.token_is_valid(token))
-        self.assertIn("started (mode apply)", out.getvalue())
+        self.assertEqual(line, "trigger_file_purge: started (mode apply)")
 
-    def test_a_refusal_or_an_unreachable_server_fails_the_cron(self):
-        for effect in (self.answer(404), self.answer(500), requests.ConnectionError()):
+    def test_it_agrees_with_the_server(self):
+        self.assertEqual(trigger_file_purge.TRIGGER_PATH, file_purge.TRIGGER_PATH)
+        self.assertEqual(trigger_file_purge.TRIGGER_PATH, URL)
+
+    def test_a_refusal_or_an_unreachable_server_fails_without_naming_the_token(self):
+        for effect in (
+            self.answer(404),
+            self.answer(500),
+            self.answer(301),
+            requests.ConnectionError(f"Bearer {TOKEN}"),
+            requests.exceptions.InvalidHeader(f"Bearer {TOKEN}"),
+        ):
             with self.subTest(effect=effect):
                 kwargs = (
                     {"side_effect": effect}
                     if isinstance(effect, Exception)
                     else {"return_value": effect}
                 )
-                with mock.patch.object(trigger_file_purge.requests, "post", **kwargs):
-                    with self.assertRaises(CommandError):
-                        call_command("trigger_file_purge", stdout=StringIO())
+                err = StringIO()
+                with (
+                    mock.patch.object(trigger_file_purge.requests, "post", **kwargs),
+                    mock.patch.dict("os.environ", self.ENV),
+                    mock.patch("sys.stderr", err),
+                ):
+                    self.assertEqual(trigger_file_purge.main(), 1)
+                self.assertIn("trigger_file_purge:", err.getvalue())
+                self.assertNotIn(TOKEN, err.getvalue())
 
-    def test_the_token_never_leaves_in_plaintext_to_a_public_host(self):
-        for url, ok in (
-            ("", False),
-            ("ftp://api.example.com", False),
-            ("http://api.example.com", False),
-            ("http://backend-django.railway.internal:8080", True),
+    def test_nothing_is_sent_without_a_token_or_in_plaintext_to_a_public_host(self):
+        for url, token, ok in (
+            ("", TOKEN, False),
+            ("ftp://api.example.com", TOKEN, False),
+            ("http://api.example.com", TOKEN, False),
+            ("https://api.example.com", "", False),
+            ("http://backend-django.railway.internal:8080", TOKEN, True),
         ):
-            with self.subTest(url=url), mock.patch.dict("os.environ", {"DJANGO_BASE_URL": url}):
-                with mock.patch.object(trigger_file_purge.requests, "post") as post:
-                    post.return_value = self.answer()
-                    if ok:
-                        call_command("trigger_file_purge", stdout=StringIO())
-                    else:
-                        with self.assertRaises(CommandError):
-                            call_command("trigger_file_purge", stdout=StringIO())
-                        post.assert_not_called()
+            env = {"DJANGO_BASE_URL": url, "FILE_PURGE_TRIGGER_TOKEN": token}
+            with (
+                self.subTest(url=url, token=bool(token)),
+                mock.patch.object(trigger_file_purge.requests, "post") as post,
+            ):
+                post.return_value = self.answer()
+                if ok:
+                    trigger_file_purge.trigger(env)
+                else:
+                    with self.assertRaises(trigger_file_purge.TriggerError):
+                        trigger_file_purge.trigger(env)
+                    post.assert_not_called()
+
+    def test_it_runs_as_a_script_with_no_django_and_none_of_the_apps_secrets(self):
+        # The cron's container holds two variables. `-I` and an empty environment: a settings
+        # import would fail or would need more than these.
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT)], env={}, capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DJANGO_BASE_URL", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        imports = re.findall(r"^(?:from|import) +([\w.]+)", SCRIPT.read_text(), re.M)
+        for module in imports:
+            self.assertNotIn(module.split(".")[0], {"django", "apis", "origin"})
 
 
 class CronTests(BeatBase):
@@ -296,12 +345,17 @@ class CronTests(BeatBase):
 
     def test_the_cron_only_asks_and_does_not_beat_itself(self):
         block = self.block()
-        self.assertIn('startCommand: "python /app/manage.py trigger_file_purge"', block)
+        self.assertIn('startCommand: "python /app/scripts/trigger_file_purge.py"', block)
         self.assertIn('cronSchedule: "50 4 * * *"', block)
-        for var in ("DJANGO_BASE_URL", "DJANGO_SECRET_KEY"):
-            self.assertIn(f"{var}: preserve()", block)
-        # The switch is on backend-django, never on the caller.
-        self.assertNotIn("FILE_PURGE_MODE", block)
+
+    def test_the_cron_holds_its_address_and_its_own_token_only(self):
+        # No master secret, no database, and the switch is on backend-django, never the caller.
+        env = re.search(r"env: \{(.*?)\}", self.block(), re.S).group(1)
+        self.assertEqual(
+            sorted(re.findall(r"(\w+): preserve\(\)", env)),
+            ["DJANGO_BASE_URL", "FILE_PURGE_TRIGGER_TOKEN"],
+        )
+        self.assertEqual(len(env.strip().splitlines()), 2)
 
     def test_it_is_watched_from_its_first_report_not_before(self):
         self.assertIn("file-purge", ops_alerts.CRON_SCHEDULES)

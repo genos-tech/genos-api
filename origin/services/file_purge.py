@@ -2,8 +2,8 @@
 
 `purge_deleted_tasks`, `purge_detached_note_attachments` and `purge_orphaned_task_files` delete
 uploaded files, and the media volume is mounted on `backend-django` only: a cron container would
-delete the rows and leave the files. So the `file-purge` cron (`manage.py trigger_file_purge`)
-only ASKS backend-django, with a signed call, and backend-django does the work in a CHILD PROCESS
+delete the rows and leave the files. So the `file-purge` cron (`scripts/trigger_file_purge.py`)
+only ASKS backend-django, with an authorized call, and backend-django does the work in a CHILD PROCESS
 (`manage.py run_file_purge`), never on a request thread: a heavy job inside the web process took
 production down on 2026-11-21. The child is the same out-of-band pattern as
 `search_engine/team_reindex.py`; it lowers its own CPU priority and makes itself the first process
@@ -13,20 +13,22 @@ THE SWITCH is `FILE_PURGE_MODE` on backend-django (read there, never sent by the
 unset or `off` does nothing, `dry-run` counts only, `apply` deletes for good. Any other value is
 off. So the caller can only say "now"; it cannot choose what happens.
 
-THE SIGNATURE is Django's `signing` (the `SECRET_KEY` both services already share, under a salt of
-its own, so it signs nothing else) with a timestamp: a call older than `TOKEN_MAX_AGE` is refused.
-Replaying a fresh one can only start the same bounded run again.
+THE TOKEN is `FILE_PURGE_TRIGGER_TOKEN`, a secret of its own that only this service and the cron
+hold, sent as a bearer token and compared in constant time. It opens this one route and nothing
+else, so the cron needs none of backend-django's keys. Unset (or shorter than `MIN_TOKEN_LENGTH`)
+refuses every call: the feature is off. Someone who has it can only start the same bounded run that
+`FILE_PURGE_MODE` allows.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 import subprocess
 import sys
 import threading
 
 from django.conf import settings
-from django.core import signing
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +40,8 @@ MODE_APPLY = "apply"
 CRON_NAME = "file-purge"
 TRIGGER_PATH = "/api/v2/internal/file-purge/"
 
-_SALT = "origin.services.file_purge.trigger"
-TOKEN_MAX_AGE = 300  # seconds: the clock difference between two containers, and no more
+# A shorter value is treated as unset: the route is unauthenticated otherwise.
+MIN_TOKEN_LENGTH = 32
 
 # Small batches: the daily run drains a backlog over several days.
 TASK_LIMIT = 20
@@ -56,15 +58,11 @@ def mode() -> str:
     return value if value in (MODE_DRY_RUN, MODE_APPLY) else MODE_OFF
 
 
-def make_token() -> str:
-    return signing.dumps(CRON_NAME, salt=_SALT)
-
-
-def token_is_valid(token: str) -> bool:
-    try:
-        return signing.loads(token, salt=_SALT, max_age=TOKEN_MAX_AGE) == CRON_NAME
-    except signing.BadSignature:  # also an expired one
+def token_is_valid(presented: str) -> bool:
+    expected = str(getattr(settings, "FILE_PURGE_TRIGGER_TOKEN", "") or "").strip()
+    if len(expected) < MIN_TOKEN_LENGTH:
         return False
+    return hmac.compare_digest(presented.encode(), expected.encode())
 
 
 def _spawn() -> subprocess.Popen:

@@ -1,7 +1,7 @@
 """`POST /api/v2/internal/file-purge/`: the `file-purge` cron asks for a run (MIP-2281).
 
-Not for members: the caller proves it holds `SECRET_KEY` (`file_purge.make_token`), else 404 as if
-the route did not exist. The request carries no choices; `FILE_PURGE_MODE` on this service decides.
+Not for members: the caller sends `FILE_PURGE_TRIGGER_TOKEN` (`file_purge.token_is_valid`), else 404
+as if the route did not exist, also while the token is unset. The request carries no choices; `FILE_PURGE_MODE` on this service decides.
 The purge itself never runs here: this starts a child process and answers.
 """
 
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class FilePurgeThrottle(RecordedThrottleMixin, AnonRateThrottle):
-    """Per address, on an unauthenticated route. With the cache down it allows: the signature is
+    """Per address, on an unauthenticated route. With the cache down it allows: the token is
     the control."""
 
     scope = "file_purge"
@@ -35,7 +35,7 @@ class FilePurgeTriggerView(APIView):
     def post(self, request):
         header = request.META.get("HTTP_AUTHORIZATION", "")
         token = header[len("Bearer ") :] if header.startswith("Bearer ") else ""
-        if not token or not file_purge.token_is_valid(token):
+        if not file_purge.token_is_valid(token):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
         mode = file_purge.mode()

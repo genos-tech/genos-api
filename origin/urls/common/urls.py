@@ -186,7 +186,7 @@ urlpatterns = [
     # EXTERNAL_CRON_HEARTBEAT_TOKEN and a name in ops_alerts.EXTERNAL_CRONS, else 404.
     path("api/v2/health/cron/<str:name>/", ExternalCronHeartbeatView.as_view(), name="health_cron"),
     # The `file-purge` cron asks this service to run the file-deleting purges (MIP-2281): a
-    # `signing` bearer token, else 404. The work runs in a child process, never here.
+    # FILE_PURGE_TRIGGER_TOKEN bearer token, else 404. The work runs in a child process, never here.
     path(
         "api/v2/internal/file-purge/",
         FilePurgeTriggerView.as_view(),

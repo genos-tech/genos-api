@@ -3060,6 +3060,9 @@ SOCKETS_INTERNAL_SECRET = os.environ.get("SOCKETS_INTERNAL_SECRET", "")
 # nothing, "dry-run" counts only, "apply" deletes tasks and files for good; anything else is off.
 # Switch-on: genos-docs operations/FILE_PURGE.md.
 FILE_PURGE_MODE = os.environ.get("FILE_PURGE_MODE", "")
+# The secret the cron's call carries, for that route only (never one of the master keys): the same
+# value here and on the `file-purge` service. Unset or under 32 characters refuses every call.
+FILE_PURGE_TRIGGER_TOKEN = os.environ.get("FILE_PURGE_TRIGGER_TOKEN", "").strip()
 
 # --- Size cap on bodies written by an agent (MIP-822) ---
 # The most UTF-8 bytes of ONE note, comment, task or to-do-note body that an
