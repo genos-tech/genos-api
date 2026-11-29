@@ -360,16 +360,16 @@ def _suggest_install(user: Any, team_id: str, slug: str, member: bool) -> None:
             raise InstallRequired(slug, WHERE_HUB, str(public))
 
 
-def _author_of(user: Any, skill: Skill) -> str:
+def _author_of(user: Any, skill: Skill, team_id: Any) -> str:
     if service.is_owner(skill, user.pk):
         return AUTHOR_YOU
     if _is_official(skill):
         return AUTHOR_OFFICIAL
-    return (
-        AUTHOR_TEAMMATE
-        if service.shared_as(skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC)
-        else AUTHOR_OUTSIDE
-    )
+    if service.shared_as(skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC):
+        return AUTHOR_TEAMMATE
+    # A teammate who had it before it was listed, running it in that team (MIP-2679).
+    kept = service.kept_from_team(skill, user.pk, team_id)
+    return AUTHOR_TEAMMATE if kept else AUTHOR_OUTSIDE
 
 
 def _load(
@@ -383,7 +383,7 @@ def _load(
     published_only: bool = False,
     check_confirmation: bool = True,
 ) -> ResolvedSkill:
-    author = _author_of(user, skill)
+    author = _author_of(user, skill, team_id)
     if author != AUTHOR_YOU and not service.open_to_readers(skill):
         # Every lookup above already asks `can_read`; checked again where the text is read, so a
         # taken-down skill cannot run through a path that forgot to (a takedown is immediate).

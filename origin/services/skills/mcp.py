@@ -117,8 +117,8 @@ def _require_member(user: CustomUser, team_id: Any) -> None:
         raise McpSkillError("Skills are available to team members, not to guests of this team.")
 
 
-def _author_of(skill: Any, user: CustomUser) -> str:
-    return run._author_of(user, skill)
+def _author_of(skill: Any, user: CustomUser, team_id: Any) -> str:
+    return run._author_of(user, skill, team_id)
 
 
 # -- list_my_skills ---------------------------------------------------------------------------
@@ -131,6 +131,13 @@ def list_runnable(user_id: Any, team_id: Any, query: str = "") -> dict[str, Any]
     user = _user(user_id)
     _require_member(user, team_id)
     rows = _guard(lambda: run.runnable(user, team_id))
+    # Public in the picker, still a teammate's skill to this person (MIP-2679). One query.
+    kept = {
+        str(pk)
+        for pk in service.kept_team_installs(user.pk)
+        .filter(skill__team_id=team_id)
+        .values_list("skill_id", flat=True)
+    }
     out = []
     for r in rows:
         words = f"{r['slug']} {r['title']} {r['description']} {' '.join(r['tags'])}"
@@ -140,7 +147,13 @@ def list_runnable(user_id: Any, team_id: Any, query: str = "") -> dict[str, Any]
         author = {
             run.GROUP_MINE: run.AUTHOR_YOU,
             run.GROUP_TEAM: run.AUTHOR_TEAMMATE,
-        }.get(group) or (run.AUTHOR_OFFICIAL if r["isOfficial"] else run.AUTHOR_OUTSIDE)
+        }.get(group) or (
+            run.AUTHOR_OFFICIAL
+            if r["isOfficial"]
+            else run.AUTHOR_TEAMMATE
+            if r["id"] in kept
+            else run.AUTHOR_OUTSIDE
+        )
         out.append(
             {
                 "id": r["id"],
@@ -217,7 +230,7 @@ def read_skill(user_id: Any, team_id: Any, ref: Any) -> dict[str, Any]:
     version, or the version they installed (the one a run would use)."""
     user = _user(user_id)
     skill, install = _guard(lambda: _find(user, team_id, ref))
-    author = _author_of(skill, user)
+    author = _author_of(skill, user, team_id)
     # The same gate as `run_skill` (MIP-2192): the text of a skill that still needs the person's
     # confirmation is not handed to the connected app either, or its model could read the steps
     # and follow them after the run was refused.
