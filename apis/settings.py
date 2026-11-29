@@ -286,6 +286,17 @@ PASSWORD_BREACH_CHECK = os.environ.get("PASSWORD_BREACH_CHECK", "").strip().lowe
     "on",
 }
 
+# Cloudflare Turnstile on sign-up, sign-in and password-reset request (MIP-2294). OFF unless
+# BOTH are set. The web app shows the widget only with its own `VITE_TURNSTILE_SITE_KEY`, so
+# that must be deployed BEFORE these, or every password sign-in is refused.
+TURNSTILE_ENFORCE = os.environ.get("TURNSTILE_ENFORCE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "").strip()
+
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.1/topics/i18n/

@@ -29,7 +29,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apis.request_id import describe_exception
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
-from origin.services import demo_v2, mfa, signin_backoff
+from origin.services import demo_v2, mfa, signin_backoff, turnstile
 from origin.services.credential_revocation import end_all_credentials, recent_webhooks
 from origin.services.demo_seeder import (
     DEMO_LANGUAGES,
@@ -218,6 +218,10 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
         link instead of issuing JWTs — the user must click the link before
         they can sign in. Non-email paths (none currently use this endpoint
         but kept defensively) still receive immediate tokens."""
+        # The human check first (MIP-2294): off unless configured.
+        if (refused := turnstile.refusal(request)) is not None:
+            return refused
+
         # Signing up is agreeing to the Terms and the Privacy Policy, and
         # the person says so on the signup screen. Refuse before anything
         # is validated or written, so a refusal leaves no account behind.
@@ -407,6 +411,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         locked = signin_backoff.check(email)
         if locked is not None:
             return locked
+        # The human check, before the password is looked at (MIP-2294). A refusal is not a
+        # password failure, so it neither counts toward the backoff nor says whether the
+        # address exists.
+        if (refused := turnstile.refusal(request)) is not None:
+            return refused
         # The serializer below reads a number as its text (`5` signs in as "5"), so the
         # gate has to check that text too: `check_password` raises (a 500) for a number,
         # and skipping the gate for one would let it past `email_not_verified`. Anything
@@ -1135,6 +1144,9 @@ class PasswordResetRequestView(APIView):
     throttle_classes = [PasswordResetRequestThrottle]
 
     def post(self, request: Request):
+        # Before the address is looked up (MIP-2294): the same answer for every address.
+        if (refused := turnstile.refusal(request)) is not None:
+            return refused
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"]
