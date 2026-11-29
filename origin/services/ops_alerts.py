@@ -62,6 +62,12 @@ PROBE_NAME = "uptime-probe"
 # start command passes no `--heartbeat`. Only these names are accepted there.
 EXTERNAL_CRONS = frozenset({"collab-orphan-sweep"})
 
+# Crons whose heartbeat backend-django writes itself, so their start command passes no
+# `--heartbeat`. `file-purge` (MIP-2281) only asks backend-django, which records the run it does.
+# Its Railway service is created by hand at switch-on, so it is watched from its first report and
+# is not paged for as "never reported".
+SERVER_BEAT_CRONS = frozenset({"file-purge"})
+
 # How long each cron may go without a successful run before it counts as
 # missed: its interval, plus enough slack that one skipped or slow run
 # doesn't page. Keyed by the Railway service name its start command passes
@@ -94,6 +100,8 @@ CRON_SCHEDULES: dict[str, timedelta] = {
     "housekeeping-prune": timedelta(hours=26),
     "tombstone-prune": timedelta(hours=26),
     "member-memory-sweep": timedelta(hours=26),
+    # Written by backend-django (SERVER_BEAT_CRONS), MIP-2281.
+    "file-purge": timedelta(hours=26),
     # genos-collab's orphan sweep, reporting through ExternalCronHeartbeatView (MIP-1858).
     "collab-orphan-sweep": timedelta(hours=26),
     # weekly, monthly
@@ -440,7 +448,7 @@ def _never_started(now) -> list[str]:
     seen = set(CronHeartbeat.objects.filter(name__in=CRON_SCHEDULES).values_list("name", flat=True))
     out = []
     for name, allowed in CRON_SCHEDULES.items():
-        if name in seen:
+        if name in seen or name in SERVER_BEAT_CRONS:
             continue
         since = max(tick_since, CRON_FIRST_EXPECTED.get(name, tick_since))
         if now - since <= allowed:

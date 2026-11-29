@@ -17,6 +17,7 @@ from origin.models.common.member_importance_models import (
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine.llm.choice import is_held_back
 from origin.search_engine.shared_answers import (
     purge_team_lane_for_user,
     reshare_team_lane_in_background,
@@ -512,7 +513,8 @@ class LlmModelPreferenceView(AuthenticatedAPIView):
 
     Both fields are optional strings; empty string means "use the
     server default" (env-driven `LLM_PROVIDER` / `GEMINI_MODEL` /
-    `CLAUDE_MODEL`). Validation here is lenient on purpose — the
+    `CLAUDE_MODEL`). A held-back provider (`llm.choice.is_held_back`,
+    Claude and GPT) is refused. Model validation is lenient on purpose — the
     request-time resolver in `llm/choice.py` falls back to the server
     default with a warning if the saved value isn't in the current
     `MODEL_CATALOG`, so removing a model from the catalog doesn't
@@ -573,6 +575,11 @@ class LlmModelPreferenceView(AuthenticatedAPIView):
         if provider and provider not in ("gemini", "claude", "openai"):
             return Response(
                 {"error": "provider must be 'gemini', 'claude', 'openai', or empty."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if is_held_back(provider):
+            return Response(
+                {"error": "Claude and GPT models are not offered yet. Use 'gemini' or empty."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         # Effort IS strictly validated (unlike model): it's a closed
@@ -866,7 +873,7 @@ class AccountDeletionView(AuthenticatedAPIView):
 
     GET reports whether deletion is currently possible, so the UI can
     explain the ownership blocker BEFORE the user commits rather than
-    after. DELETE performs it.
+    after, and whether deleting ends a paid plan. DELETE performs it.
 
     Two guards, both deliberate:
 
@@ -882,13 +889,14 @@ class AccountDeletionView(AuthenticatedAPIView):
     """
 
     def get(self, request):
-        from origin.services.account_deletion import blocking_owned_teams
+        from origin.services.account_deletion import blocking_owned_teams, ends_paid_plan
 
         blocking = blocking_owned_teams(request.user)
         return Response(
             {
                 "can_delete": not blocking,
                 "requires_password": request.user.has_usable_password(),
+                "ends_paid_plan": ends_paid_plan(request.user),
                 "blocking_teams": [
                     {"teamId": str(t.team_id), "teamName": t.team_name} for t in blocking
                 ],
@@ -935,7 +943,9 @@ class AccountDeletionView(AuthenticatedAPIView):
             return Response(
                 {
                     "error": "We could not cancel your subscription, so your account was not "
-                    "deleted. Please try again in a minute."
+                    "deleted. Please try again in a minute.",
+                    # Lets the app show its own translated "try again" line (MIP-2287).
+                    "code": "subscription_cancel_failed",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )

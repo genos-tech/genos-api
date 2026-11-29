@@ -29,6 +29,7 @@ from origin.models.common.usage_models import ModelUsageCounter
 from origin.search_engine import quota
 from origin.search_engine.agent_views import _resolve_quota_fallback
 from origin.search_engine.llm.choice import LlmChoice, cheaper_models_same_provider
+from origin.tests.llm_hold import lift_llm_hold
 from origin.tests.test_base import BaseAPITestCase
 
 ASK_URL = "/api/v2/agent/ask/"
@@ -196,6 +197,7 @@ class _AskFallbackBase(BaseAPITestCase):
 @override_settings(
     SEARCH_ENGINE=_se(model_daily={"c-opus": 1, "c-sonnet": 2, "c-haiku": 3}, fallback=False)
 )
+@lift_llm_hold()
 class AskFallbackFlagOffTests(_AskFallbackBase):
     def test_exhausted_model_still_429s_when_flag_off(self):
         self._use("c-opus", 1)  # opus exhausted; sonnet has room but flag OFF
@@ -209,6 +211,7 @@ class AskFallbackFlagOffTests(_AskFallbackBase):
 @override_settings(
     SEARCH_ENGINE=_se(model_daily={"c-opus": 1, "c-sonnet": 2, "c-haiku": 3}, fallback=True)
 )
+@lift_llm_hold()
 class AskFallbackFlagOnTests(_AskFallbackBase):
     def _consume(self, resp):
         raw = b"".join(resp.streaming_content).decode("utf-8")
@@ -258,6 +261,7 @@ class AskFallbackFlagOnTests(_AskFallbackBase):
 @override_settings(
     SEARCH_ENGINE=_se(model_daily={"c-haiku": 1}, fallback=True)
 )
+@lift_llm_hold()
 class AskFallbackCheapestModelTests(_AskFallbackBase):
     PREFERRED_MODEL = "c-haiku"  # already the cheapest — nothing below it
 

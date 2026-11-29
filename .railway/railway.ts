@@ -746,5 +746,29 @@ export default defineRailway(() => {
     },
   });
 
-  return project("genos", { resources: [agentCallPrune, agentJudgeSampler, aiAppNoticePrune, aiCostDashboardDaily, aiCostDashboardMonthly, aiCostDashboardWeekly, closedTeamPurge, collabOrphanSweep, demoUserCleanup, emailNotify, housekeepingPrune, memberMemorySweep, oauthClientPrune, opensearchMaintenance, opensearchReindexer, opsAlertTick, reapStaleAgentRuns, reconcilePrDeliveries, reminderTick, retentionPurge, scheduleReportPrune, scheduleTick, securityEventPrune, tombstonePrune, webhookDeliver] });
+  // MIP-2281: the three file-deleting purges. This container has no media volume, so it deletes
+  // nothing: it asks backend-django, which runs them in a child process. The start command is a plain
+  // script, not manage.py, so this service holds none of backend-django's keys: only the address and
+  // FILE_PURGE_TRIGGER_TOKEN, the same value as on backend-django (declared in genos-platform).
+  // FILE_PURGE_MODE on backend-django is the switch (unset = off).
+  // No `--heartbeat`: backend-django records the run (ops_alerts.SERVER_BEAT_CRONS).
+  // Runbook: genos-docs operations/FILE_PURGE.md.
+  const filePurge = service("file-purge", {
+    source: github("genos-tech/genos-api", { branch: "main", checkSuites: false }),
+    build: { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
+    replicas: { "asia-southeast1-eqsg3a": 1 },
+    env: {
+      DJANGO_BASE_URL: preserve(),
+      FILE_PURGE_TRIGGER_TOKEN: preserve(),
+    },
+    deploy: {
+      // 04:50 UTC, after agent-call-prune (04:40) and before opensearch-maintenance (05:00).
+      cronSchedule: "50 4 * * *",
+      startCommand: "python /app/scripts/trigger_file_purge.py",
+      restartPolicyType: "NEVER",
+      limitOverride: { containers: { cpu: 0.5, memoryBytes: 500000000 } },
+    },
+  });
+
+  return project("genos", { resources: [agentCallPrune, agentJudgeSampler, aiAppNoticePrune, aiCostDashboardDaily, aiCostDashboardMonthly, aiCostDashboardWeekly, closedTeamPurge, collabOrphanSweep, demoUserCleanup, emailNotify, filePurge, housekeepingPrune, memberMemorySweep, oauthClientPrune, opensearchMaintenance, opensearchReindexer, opsAlertTick, reapStaleAgentRuns, reconcilePrDeliveries, reminderTick, retentionPurge, scheduleReportPrune, scheduleTick, securityEventPrune, tombstonePrune, webhookDeliver] });
 });

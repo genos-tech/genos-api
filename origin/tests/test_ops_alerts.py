@@ -66,7 +66,7 @@ def _tomls():
 # `api/v2/health/cron/<name>/` instead (`ops_alerts.EXTERNAL_CRONS`), and its
 # start command carries no `--heartbeat`. Keep this set to exactly those
 # services. Pinned by test_the_collab_orphan_sweep_beats_from_outside_django.
-NO_HEARTBEAT_CRONS = ops_alerts.EXTERNAL_CRONS
+NO_HEARTBEAT_CRONS = ops_alerts.EXTERNAL_CRONS | ops_alerts.SERVER_BEAT_CRONS
 
 
 def _ts_crons() -> dict[str, str]:
@@ -219,7 +219,7 @@ class TestEveryCronReports(TestCase):
 
     def test_commands_that_delete_uploaded_files_are_not_crons(self):
         # The media volume is mounted on backend-django only: a cron container would delete
-        # the rows and leave the files. Revisit when uploads move to object storage.
+        # the rows and leave the files. The `file-purge` cron only asks backend-django (MIP-2281).
         text = (REPO / ".railway" / "railway.ts").read_text()
         for command in (
             "purge_deleted_tasks",
@@ -235,10 +235,11 @@ class TestEveryCronReports(TestCase):
         # The exemption is pinned to that one service, and its block is pinned too:
         # daily, dry run until COLLAB_SWEEP_DELETE is set by hand, no `--heartbeat`,
         # and nothing secret written in the file.
-        self.assertEqual(NO_HEARTBEAT_CRONS, {"collab-orphan-sweep"})
+        # `file-purge` (MIP-2281) is the other: backend-django records its heartbeat.
+        self.assertEqual(NO_HEARTBEAT_CRONS, {"collab-orphan-sweep", "file-purge"})
         text = (REPO / ".railway" / "railway.ts").read_text()
         every = {name for name, _start in _TS_SERVICE.findall(text)}
-        self.assertEqual(every - set(_ts_crons()), {"collab-orphan-sweep"})
+        self.assertEqual(every - set(_ts_crons()), {"collab-orphan-sweep", "file-purge"})
         block = _ts_blocks()["collab-orphan-sweep"]
         self.assertIn('cronSchedule: "20 4 * * *"', block)
         self.assertIn('startCommand: "node cron-sweep-orphans.js"', block)
@@ -271,7 +272,7 @@ class TestEveryCronReports(TestCase):
         # The probe beats through AlertingHealthView, not a cron.
         self.assertEqual(
             names - {ops_alerts.TICK_NAME},
-            set(ops_alerts.CRON_SCHEDULES) - {ops_alerts.PROBE_NAME} - ops_alerts.EXTERNAL_CRONS,
+            set(ops_alerts.CRON_SCHEDULES) - {ops_alerts.PROBE_NAME} - NO_HEARTBEAT_CRONS,
         )
 
     def test_the_web_service_has_no_heartbeat(self):

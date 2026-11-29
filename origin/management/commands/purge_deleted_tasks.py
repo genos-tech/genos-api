@@ -9,7 +9,8 @@ DRY RUN IS THE DEFAULT: it counts, writes nothing. `--apply` needs `--yes`. At m
 tasks (default 20) are purged per run, so a first run is small and a cron drains the rest over the
 following runs. Safe to run twice. Output is COUNTS ONLY: no title, id, file name or text.
 
-Runbook (owner), production, count first:
+Scheduled by the `file-purge` cron through `run_file_purge` (MIP-2281, off until switched on).
+Runbook (owner), production, by hand, count first:
 
     railway ssh --service backend-django
     python manage.py purge_deleted_tasks                       # counts only
@@ -20,6 +21,8 @@ after a purge, run genos-collab's `npm run sweep:orphans` (dry run), then with `
 """
 
 from __future__ import annotations
+
+import logging
 
 from django.core.management.base import CommandError
 
@@ -45,6 +48,8 @@ LEFT = (
     ("member counters", "per-member counter row(s) (ids and numbers only)"),
     ("chat replies that are not comments", "chat reply(ies) in the task card's thread"),
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Command(CronCommand):
@@ -99,6 +104,7 @@ class Command(CronCommand):
         if apply_changes:
             say(f"    {report.files_removed} stored file(s) deleted")
             if report.file_errors:
+                logger.error("purge_deleted_tasks: %d file(s) not deleted", report.file_errors)
                 say(
                     self.style.WARNING(
                         f"    {report.file_errors} stored file(s) could not be deleted "
