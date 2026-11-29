@@ -772,14 +772,6 @@ class LiveCutOffTests(Base):
         self.assertEqual(body["channels"], [{"kind": int(ChannelKind.GM), "id": str(self.gm.id)}])
         self.assertEqual(body["projectIds"], [])
 
-    def test_leaving_a_chat_yourself_sends_nothing(self):
-        self.auth(self.viewer)
-        res = self.run_removal(
-            lambda: self.client.delete(f"/api/v3/channels/{self.gm.id}/members/{self.viewer.id}/")
-        )
-        self.assertEqual(res.status_code, 204)
-        self.post.assert_not_called()
-
     def test_it_goes_to_the_membership_route_signed_with_the_secret(self):
         self.auth(self.owner)
         self.run_removal(lambda: self.remove_project(self.viewer))

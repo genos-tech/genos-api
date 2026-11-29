@@ -416,7 +416,8 @@ def push_membership_removed(
     channels=(),
 ) -> None:
     """Tell genos-sockets that `user_id` lost a team, project or chat (MIP-1371), so it takes
-    their open sockets out of those rooms now.
+    their open sockets out of those rooms now. Removed by someone else or leaving on their own
+    (MIP-2706): every path that ends a membership sends it.
 
     Removing a membership row does not end a socket that already joined a room: the person kept
     receiving that project's task events and that chat's messages until their browser

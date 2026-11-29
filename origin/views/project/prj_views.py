@@ -46,6 +46,7 @@ from origin.services.project_manage import (
     ProjectRefused,
     change_member_role,
     new_system_user,
+    project_chats,
     remove_member,
     set_project_code,
     set_project_name,
@@ -67,6 +68,7 @@ from origin.services.project_statuses import (
     serialize_status,
     update_status,
 )
+from origin.services.realtime_push import push_membership_removed
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import view_only_project_response
 from origin.services.workspace_changes import record as record_workspace_change
@@ -927,6 +929,15 @@ class LeaveProjectView(AuthenticatedAPIView):
                 else "You are not a member of this project."
             )
             return Response({"error": message}, status=status.HTTP_404_NOT_FOUND)
+        # Their open sockets leave the project's rooms now (MIP-2706): a second tab or device
+        # kept receiving task events and the project chat until it reconnected.
+        push_membership_removed(
+            user_id=attendee_id,
+            team_id=project.team_id,
+            scope="project",
+            project_ids=[project.project_id],
+            channels=project_chats(project.project_id),
+        )
         _record_project_member(
             SecurityAction.MEMBER_REMOVED, request, project, attendee_id, via="left"
         )

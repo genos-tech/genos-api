@@ -1736,15 +1736,15 @@ class ChannelMemberDetailView(AuthenticatedAPIView):
         revoke_membership_roles(
             user_id=user_id, channel_id=channel.id, joined_at=member.ts_joined_at
         )
+        # Their open sockets leave the chat's room now (MIP-1371), whether someone removed them
+        # or they left: a second tab or device kept receiving otherwise (MIP-2706).
+        push_membership_removed(
+            user_id=user_id,
+            team_id=channel.team_id,
+            scope="channel",
+            channels=[(int(channel.kind), str(channel.id))],
+        )
         if manager_may_remove:
-            # Their open browser leaves the chat's room now (MIP-1371). Leaving yourself is
-            # already handled by your own socket; this is for someone else being removed.
-            push_membership_removed(
-                user_id=user_id,
-                team_id=channel.team_id,
-                scope="channel",
-                channels=[(int(channel.kind), str(channel.id))],
-            )
             # A removal by someone else leaves a trace (MIP-1371); leaving does not.
             record_security_event(
                 SecurityAction.MEMBER_REMOVED,
