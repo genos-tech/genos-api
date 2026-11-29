@@ -2,7 +2,7 @@
 
 A stolen 24 h access token must not be enough to make something that outlives the victim's
 password reset: an API key, a webhook endpoint, a connected AI app. So those three creations
-ask for the password again. The member types it into `POST /api/v2/user/confirm-password/`,
+ask for the password again, and so does re-enabling a key or app that was paused (MIP-2697). The member types it into `POST /api/v2/user/confirm-password/`,
 which answers a short-lived signed token; the creating request carries it as
 `recent_auth_token`.
 
@@ -68,8 +68,8 @@ def is_valid(user, token) -> bool:
 
 def refusal(request) -> Response | None:
     """`None` when the request may go on; otherwise the 403 the pages answer with the password
-    prompt. Read from the body (`recent_auth_token`): the web app already sends JSON bodies on
-    these three calls, and a header would need a CORS change."""
+    prompt. Read from the body (`recent_auth_token`): the web app sends JSON bodies on these
+    calls, and a header would need a CORS change."""
     user = request.user
     if not required_for(user):
         return None

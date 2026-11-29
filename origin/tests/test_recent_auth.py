@@ -367,3 +367,78 @@ class TestWideningAnAppAsksForThePassword(ConnectionsBase):
         )
         self.assertEqual(self.patch({"scopes": ["mcp:read"]}).status_code, 200)
         self.assertEqual(self.patch({"scopes": ["mcp:read"]}).status_code, 200)
+
+
+class TestResumingAKeyAsksForThePassword(RecentAuthBase):
+    """MIP-2697: re-enabling a paused key would undo the automatic pause, so a stolen session
+    alone must not do it."""
+
+    def setUp(self):
+        super().setUp()
+        self.key = ApiKey.objects.create(
+            user=self.user,
+            name="ci",
+            key_hash="h" * 64,
+            prefix="gnos_x",
+            suspended_at=timezone.now(),
+            suspended_reason="read_volume",
+        )
+
+    def resume(self, **body):
+        return self.client.post(f"{KEYS}{self.key.id}/resume/", body or None, format="json")
+
+    def assert_still_paused(self, res):
+        self.assertEqual(res.status_code, 403, res.content)
+        self.assertEqual(res.json()["code"], "recent_auth_required")
+        self.key.refresh_from_db()
+        self.assertIsNotNone(self.key.suspended_at)
+
+    def test_no_token_stays_paused(self):
+        self.assert_still_paused(self.resume())
+
+    def test_a_forged_token_stays_paused(self):
+        self.assert_still_paused(self.resume(recent_auth_token="forged"))
+
+    def test_with_a_token_it_is_re_enabled(self):
+        res = self.resume(recent_auth_token=self.token())
+        self.assertEqual(res.status_code, 200, res.content)
+        self.key.refresh_from_db()
+        self.assertIsNone(self.key.suspended_at)
+
+    def test_an_account_with_no_password_is_not_asked(self):
+        self.user.set_unusable_password()
+        self.user.save()
+        self.authenticate()  # a session is bound to the password hash: sign in again
+        self.assertEqual(self.resume().status_code, 200)
+
+    def test_someone_elses_key_is_still_just_not_found(self):
+        self.authenticate(self.user2)
+        self.assertEqual(self.resume().status_code, 404)
+
+
+class TestResumingAnAppAsksForThePassword(ConnectionsBase):
+    recent_auth_gate = True
+
+    def setUp(self):
+        super().setUp()
+        self.conn.suspended_at = timezone.now()
+        self.conn.save()
+
+    def resume(self, **body):
+        return self.client.post(f"{detail(self.conn)}resume/", body or None, format="json")
+
+    def test_no_token_stays_paused(self):
+        res = self.resume()
+        self.assertEqual(res.status_code, 403, res.content)
+        self.assertEqual(res.json()["code"], "recent_auth_required")
+        self.conn.refresh_from_db()
+        self.assertIsNotNone(self.conn.suspended_at)
+
+    def test_with_a_token_it_is_re_enabled(self):
+        token = self.client.post(CONFIRM, {"password": "testpass123"}, format="json").json()[
+            "recent_auth_token"
+        ]
+        res = self.resume(recent_auth_token=token)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.conn.refresh_from_db()
+        self.assertIsNone(self.conn.suspended_at)

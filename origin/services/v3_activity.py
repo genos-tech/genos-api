@@ -213,6 +213,28 @@ def _backfill_task_routing_meta(meta: dict) -> None:
                 meta["projectId"] = task.project_id
 
 
+def _delete_removed_mentions(*, team_id, actor, ids) -> None:
+    """Delete the surface MENTION rows among `ids` that `actor` may take back (MIP-2685).
+
+    The ids are guessable (a uuid5 of surface, entity key and recipient), so the id alone proves
+    nothing. A row goes only when it belongs to `team_id` and the actor can open the task / note
+    the STORED row is about (the feed's own rule): the request's `meta` is the caller's words.
+    Anyone who can open the surface may clear it, so a second editor's removal still works.
+    """
+    # Imported here: `activity_surface_access` imports this module's surface constants.
+    from origin.services.activity_surface_access import unreadable_surface_activity_ids
+
+    rows = list(
+        Activity.objects.filter(
+            id__in=ids, team_id=team_id, activity_type=ActivityType.MENTION
+        ).values_list("id", "surface_type", "meta")
+    )
+    if not rows:
+        return
+    unreadable = unreadable_surface_activity_ids(actor.id if actor is not None else None, rows)
+    Activity.objects.filter(id__in=[i for i, _, _ in rows if i not in unreadable]).delete()
+
+
 def create_surface_mention_activities(
     *,
     team_id,
@@ -226,7 +248,8 @@ def create_surface_mention_activities(
     """Create / delete channel-less surface MENTION activities (task body
     + the three note types). Delta-driven so repeated body edits don't
     pile up rows: `newly_mentioned_user_ids` get a row,
-    `removed_user_ids` have theirs deleted.
+    `removed_user_ids` have theirs deleted (`_delete_removed_mentions`
+    says which rows the actor may delete).
 
     Unlike `create_mention_activities`, this does NOT skip the actor —
     tagging yourself in a task body / note is a deliberate reminder, and
@@ -256,7 +279,7 @@ def create_surface_mention_activities(
             surface_activity_id(surface_type=surface_type, entity_key=entity_key, recipient_id=r)
             for r in removed
         ]
-        Activity.objects.filter(id__in=del_ids).delete()
+        _delete_removed_mentions(team_id=team_id, actor=actor, ids=del_ids)
 
     targets = [str(u) for u in newly_mentioned_user_ids if u]
     if not targets:
