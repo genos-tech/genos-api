@@ -37,7 +37,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from origin.views.public.mcp import core_rules
+from origin.views.public.mcp import core_rules, result_links
 
 # Ordered newest-first: this is what we advertise in an
 # `UnsupportedProtocolVersionError`, and a client picks from the top.
@@ -231,7 +231,8 @@ def instructions() -> str:
     Off (the default): the text that was deployed before MIP-1619, byte for byte. On: the text in
     `core_rules.py`, with the safety rules first and the shared working rules after them.
     """
-    return core_rules.INSTRUCTIONS if core_rules_on() else LEGACY_INSTRUCTIONS
+    text = core_rules.INSTRUCTIONS if core_rules_on() else LEGACY_INSTRUCTIONS
+    return result_links.with_instruction(text)
 
 
 def initialize_result(params: dict[str, Any]) -> dict[str, Any]:
