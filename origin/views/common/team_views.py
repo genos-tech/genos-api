@@ -623,12 +623,13 @@ class LeaveTeamView(AuthenticatedAPIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        # Read BEFORE the rows go, for the live socket cut-off.
+        lost_projects, lost_channels = memberships_in_team(team.team_id, attendee_id)
+
         # Not a bare `is_deleted = True`: leaving also has to give up
         # whatever this team's cross-team shares granted this person in
         # OTHER teams. See `remove_team_member` for why that cascade
         # cannot be skipped.
-        # Read BEFORE the rows go, for the live socket cut-off.
-        lost_projects, lost_channels = memberships_in_team(team.team_id, attendee_id)
         try:
             remove_team_member(team_id, attendee_id)
         except TeamBillingCancelFailed:
