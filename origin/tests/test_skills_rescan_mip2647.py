@@ -156,6 +156,58 @@ class RescanPinnedVersionTests(RescanBase):
         self.assertIn("Older pinned versions to read: 0", self.rescan())
 
 
+class ShowVersionTests(RescanBase):
+    """MIP-2664: `--show <id> --version-no <n>` reads the older version the rescan names."""
+
+    pinned_then_published = RescanPinnedVersionTests.pinned_then_published
+
+    def show(self, skill, *args):
+        out = StringIO()
+        call_command("skills_moderate", "--show", str(skill.pk), *args, stdout=out)
+        return out.getvalue()
+
+    def test_it_prints_the_older_text_and_what_todays_scan_says(self):
+        skill = self.pinned_then_published(title="Old title")
+        out = self.show(skill, "--version-no", "1")
+        self.assertIn("--- the text of version 1 ---\n" + HOSTILE, out)
+        self.assertNotIn("still fine", out)
+        self.assertIn("Scan stored: {'held': False", out)
+        self.assertIn("Scan now: {'held': True", out)
+        self.assertIn("installs pinned to it: 1", out)
+        self.assertIn("Title: Old title", out)
+        # Reads only, and no account is named.
+        self.assertEqual(SkillVersion.objects.get(skill=skill, version_no=1).scan_result, CLEAN)
+        self.assertEqual(self.status(skill), STATUS_ACTIVE)
+        for person in (self.user2, self.outsider):
+            self.assertNotIn(person.username, out)
+            self.assertNotIn(person.email, out)
+
+    def test_without_it_show_prints_the_published_text_as_before(self):
+        out = self.show(self.pinned_then_published())
+        self.assertIn("STEP: still fine", out)
+        self.assertNotIn("evil.example", out)
+
+    def test_an_unknown_number_is_a_clear_error(self):
+        skill = self.pinned_then_published()
+        for number in ("7", "0"):
+            with self.assertRaisesMessage(
+                CommandError, f"No version {number} of this skill. Versions: 1, 2."
+            ):
+                self.show(skill, "--version-no", number)
+
+    def test_team_only_history_of_a_public_skill_is_not_printed(self):
+        skill = self.pinned_then_published()
+        Skill.objects.filter(pk=skill.pk).update(public_from_version_no=2)
+        with self.assertRaisesMessage(CommandError, "before the skill became public"):
+            self.show(skill, "--version-no", "1")
+
+    def test_it_goes_with_show_only(self):
+        skill = self.pinned_then_published()
+        for args in ((), ("--rescan",), ("--takedown", str(skill.pk))):
+            with self.assertRaisesMessage(CommandError, "--version-no goes with --show only."):
+                call_command("skills_moderate", *args, "--version-no", "1", stdout=StringIO())
+
+
 class HoldOnTheWayToPublicTests(RescanBase):
     def test_a_version_an_older_scan_passed_is_scanned_again(self):
         skill = self.skill(self.user, "team", body_markdown="STEP: fine")
