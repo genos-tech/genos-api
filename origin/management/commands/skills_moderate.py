@@ -11,11 +11,20 @@ makes the two decisions, through `services/skills/moderation.py` (the same funct
     python manage.py skills_moderate --show <skill-id>               # the text readers get, the scan, the reports
     python manage.py skills_moderate --takedown <skill-id> --reason "..." --operator <staff username> [--harmful]
     python manage.py skills_moderate --restore  <skill-id> [--reason "..."] --operator <staff username>
+    python manage.py skills_moderate --rescan [--apply]              # after the scan patterns change
+
+RESCAN (MIP-2647). A version is scanned when it is published, so a public skill listed before the
+patterns were widened keeps its old result. `--rescan` scans every active public skill's published
+version again and prints counts and the ids that would be held; `--apply` holds them exactly as a
+publish would (author told, operator alert). It needs no staff account: it is the automatic check,
+not a decision. A version an operator restored is skipped. Official skills are ours and are never
+held. Only the newest version is judged, not an older one an install is still pinned to. No skill
+text, name or account is printed.
 
 A DECISION NEEDS A STAFF ACCOUNT (`--operator <username>`, `is_staff`, active); the bare command prints how
 many there are. With none, create one before an incident, not during it.
 
-Dry-run by default: a decision is written only with `--apply`. A takedown stops installs, team runs
+Dry-run by default: a decision (or a rescan's holds) is written only with `--apply`. A takedown stops installs, team runs
 and the picker at once (every reader and every run checks the status on each request). The reason is
 shown to the author on their skill. Never prints an account's email.
 """
@@ -24,13 +33,16 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.db.models import Count, Q
 
 from origin.models.skills.skill_models import (
     REPORT_OPEN,
+    STATUS_ACTIVE,
     STATUS_IN_REVIEW,
     STATUS_REPORTED_HIDDEN,
     STATUS_TAKEN_DOWN,
+    VISIBILITY_PUBLIC,
     Skill,
     SkillInstall,
     SkillReport,
@@ -58,9 +70,18 @@ class Command(BaseCommand):
         parser.add_argument(
             "--operator", default="", help="Username of the staff account taking the decision."
         )
-        parser.add_argument("--apply", action="store_true", help="Write the decision.")
+        parser.add_argument(
+            "--rescan",
+            action="store_true",
+            help="Scan every public skill again with today's patterns; --apply holds what it flags.",
+        )
+        parser.add_argument("--apply", action="store_true", help="Write the decision or the holds.")
 
     def handle(self, *args, **options):
+        if options["rescan"]:
+            if options["show"] or options["takedown"] or options["restore"]:
+                raise CommandError("--rescan goes alone (with or without --apply).")
+            return self._rescan(apply=options["apply"])
         if options["show"]:
             return self._show(options["show"])
         if options["takedown"] or options["restore"]:
@@ -118,6 +139,36 @@ class Command(BaseCommand):
         self.stdout.write("--- open reports ---")
         for report in SkillReport.objects.filter(skill=skill, status=REPORT_OPEN):
             self.stdout.write(f"{report.created_at:%Y-%m-%d}  {report.reason}  {report.text}")
+
+    # -- rescan ----------------------------------------------------------------------------
+
+    def _rescan(self, *, apply):
+        public = Skill.objects.filter(
+            visibility=VISIBILITY_PUBLIC,
+            status=STATUS_ACTIVE,
+            is_official=False,
+            published_version_no__gt=0,
+        )
+        ids = list(public.order_by("pk").values_list("pk", flat=True))
+        flagged = []
+        for pk in ids:
+            if apply:
+                # One skill, one transaction, read again under the lock: its owner may publish or
+                # an operator decide while this runs, and one failure keeps the holds made before.
+                with transaction.atomic():
+                    skill = Skill.objects.select_for_update().filter(pk=pk).first()
+                    if skill is not None and service.hold_if_flagged(skill):
+                        flagged.append(pk)
+            else:
+                skill = Skill.objects.filter(pk=pk).first()
+                if skill is not None and service.hold_finding(skill) is not None:
+                    flagged.append(pk)
+        self.stdout.write(f"Public skills scanned: {len(ids)}")
+        self.stdout.write(f"{'Held' if apply else 'Would be held'}: {len(flagged)}")
+        for pk in flagged:
+            self.stdout.write(str(pk))
+        if flagged and not apply:
+            self.stdout.write("Dry run: nothing changed. Pass --apply to hold these.")
 
     # -- decisions -------------------------------------------------------------------------
 
