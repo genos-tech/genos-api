@@ -38,6 +38,8 @@ messaging and editor collaboration live in the sibling
 | `DATABASE_URL`          | **Yes**  | Postgres URL. With DEBUG off the process refuses to start without it. Outside DEBUG it connects with `sslmode=require` unless the URL names a stricter mode, and refuses `disable` / `allow` / `prefer`; a loopback host is exempt. |
 | `DJANGO_SETTINGS_MODULE`| —        | `apis.settings` (prod, default) or `apis.settings_test` (tests; the default of `manage.py test`). |
 | `DJANGO_SECRET_KEY`     | prod     | Django secret key.                                                 |
+| `DJANGO_SECRET_KEY_FALLBACKS` | no | Older Django keys that still verify (comma-separated), during a rotation (MIP-2687). backend-django only. |
+| `JWT_EXTRA_PUBLIC_KEYS` | no       | PEM public keys that only verify session tokens, during an RS256 key rotation (MIP-2687). |
 | `JWT_SECRET_KEY`        | prod     | Shared with genos-collab (as `JWT_SECRET`) for token verification. genos-sockets has none: it forwards the token here. |
 | `ALLOWED_HOSTS`         | web      | The API's public host. Not `*`, not just `localhost`.              |
 | `CORS_ALLOWED_ORIGINS`  | web      | The frontend's exact origin(s). No wildcards.                      |

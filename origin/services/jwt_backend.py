@@ -16,6 +16,8 @@ operations/AUTH_SECURITY_PLAN.md §3.3 and the PR body):
   public key used as an HMAC secret) is refused. The key is never chosen by the
   attacker: the algorithm list handed to PyJWT has one entry, and the HMAC key
   is never the public key.
+* Rotating the RS256 pair signs nobody out (MIP-2687): `JWT_EXTRA_PUBLIC_KEYS` holds
+  more public keys that only VERIFY. A token is tried against each, RS256 only.
 * When the transition window ends, `JWT_ACCEPT_HS256=false` makes every HS256
   token invalid, including one forged by a holder of the old secret.
 
@@ -25,6 +27,7 @@ backend (simplejwt 5.x has no `TOKEN_BACKEND_CLASS` setting any more).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import jwt
@@ -40,6 +43,28 @@ SIGNING_ALGORITHMS = (HS256, RS256)
 def _normalize_pem(value: str) -> str:
     """Railway variables are often one line with literal `\\n`: accept both."""
     return (value or "").replace("\\n", "\n").strip()
+
+
+_PEM_BLOCK = re.compile(r"-----BEGIN PUBLIC KEY-----.+?-----END PUBLIC KEY-----", re.DOTALL)
+
+
+def parse_public_keys(value: str) -> list[str]:
+    """The PEM public keys in one variable, one after the other. A block that is not a
+    public key stops the boot: a silently ignored key would sign people out later."""
+    from cryptography.hazmat.primitives import serialization
+
+    text = _normalize_pem(value)
+    if not text:
+        return []
+    blocks = _PEM_BLOCK.findall(text)
+    if not blocks or _PEM_BLOCK.sub("", text).strip(" \n\r\t,"):
+        raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS must hold PEM public keys only.")
+    for block in blocks:
+        try:
+            serialization.load_pem_public_key(block.encode())
+        except ValueError as e:
+            raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS has an unreadable key.") from e
+    return blocks
 
 
 def public_key_from_private(private_pem: str) -> str:
@@ -66,6 +91,7 @@ class DualTokenBackend(TokenBackend):
         public_key: str = "",
         accept_hs256: bool = True,
         key_id: str = "",
+        extra_public_keys: str = "",
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -92,6 +118,9 @@ class DualTokenBackend(TokenBackend):
         self.signing_algorithm = signing_algorithm
         self._private_key = private_key
         self._public_key = public_key
+        # Verify-only keys during a key rotation (MIP-2687): the new key before the api signs
+        # with it, then the old one until the last refresh token it signed has expired.
+        self._extra_public_keys = parse_public_keys(extra_public_keys)
         self.accept_hs256 = accept_hs256
         self.key_id = key_id
 
@@ -120,16 +149,23 @@ class DualTokenBackend(TokenBackend):
         except jwt.InvalidTokenError as e:
             raise TokenBackendError("Token is invalid") from e
         if alg == HS256 and self.accept_hs256:
-            key: Any = self.prepared_signing_key
-        elif alg == RS256 and self._public_key:
-            key = self._public_key
+            accepted: list[Any] = [self.prepared_signing_key]
+        elif alg == RS256 and (self._public_key or self._extra_public_keys):
+            accepted = [k for k in (self._public_key, *self._extra_public_keys) if k]
         else:
             raise TokenBackendError("Invalid algorithm specified")
         # `super().decode` would pick the key from `self.algorithm`, so run the
         # same checks here with the algorithm and key fixed by the branch above.
-        return self._decode_with(token, key, alg)
+        for key in accepted[:-1]:
+            try:
+                return self._decode_with(token, key, alg, other_key_next=True)
+            except jwt.InvalidSignatureError:
+                continue
+        return self._decode_with(token, accepted[-1], alg)
 
-    def _decode_with(self, token: Any, key: Any, alg: str) -> dict[str, Any]:
+    def _decode_with(
+        self, token: Any, key: Any, alg: str, *, other_key_next: bool = False
+    ) -> dict[str, Any]:
         from rest_framework_simplejwt.exceptions import TokenBackendExpiredToken
 
         try:
@@ -145,6 +181,9 @@ class DualTokenBackend(TokenBackend):
         except jwt.ExpiredSignatureError as e:
             raise TokenBackendExpiredToken("Token is expired") from e
         except jwt.InvalidTokenError as e:
+            # Only a wrong signature may try the next key; a bad claim is final.
+            if other_key_next and isinstance(e, jwt.InvalidSignatureError):
+                raise
             raise TokenBackendError("Token is invalid") from e
 
 
@@ -158,6 +197,7 @@ def build_backend(settings) -> DualTokenBackend:
         public_key=settings.JWT_PUBLIC_KEY,
         accept_hs256=settings.JWT_ACCEPT_HS256,
         key_id=settings.JWT_KEY_ID,
+        extra_public_keys=settings.JWT_EXTRA_PUBLIC_KEYS,
     )
 
 

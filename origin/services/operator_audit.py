@@ -80,6 +80,9 @@ ALLOWED_INTERACTIVE = frozenset(
         "migrate",
         "operator_access_report",  # ids and counts about one credential; writes its own row
         "operator_cutoff",
+        "record_rotation",  # SECRET_ROTATION.md: writes nothing but its own audit rows
+        "rotate_field_keys",  # SECRET_ROTATION.md: re-encrypts in place; prints ids and counts
+        "rotation_check",  # SECRET_ROTATION.md: fingerprints and booleans, never a value
         "read_alert_counts",  # ALERTS.md: how often the read alerts fired; counts only
         "showmigrations",
         "sync_official_skills",  # publishes the catalog shipped in the image; prints slugs only

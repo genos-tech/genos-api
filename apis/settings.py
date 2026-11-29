@@ -33,6 +33,13 @@ SECRET_KEY = os.environ.get(
     "django-insecure-1=c=z%cqhlgi$@+w8x3ees)q*q!hosc2lvv^=_dpln(%wipz08",
 )
 
+# Older signing keys that still VERIFY (MIP-2687): an unsubscribe link already in someone's
+# mailbox survives a DJANGO_SECRET_KEY rotation. Only for a key that did not leak, and only
+# needed on backend-django; nothing is signed with these. Comma-separated, empty by default.
+SECRET_KEY_FALLBACKS = [
+    k.strip() for k in os.environ.get("DJANGO_SECRET_KEY_FALLBACKS", "").split(",") if k.strip()
+]
+
 # Off unless asked for (MIP-719). DEBUG turns on open credentialed CORS,
 # drops Secure cookies and HSTS, and skips the boot checks below, so a
 # deploy that lost this variable used to come up wide open and signing
@@ -588,6 +595,7 @@ SIMPLE_JWT = {
 #                          ACCEPT RS256 tokens even while it still signs HS256
 #   JWT_ACCEPT_HS256       true (default) | false (the end of the window: HS256 refused)
 #   JWT_KEY_ID             optional `kid` header for later key rotation
+#   JWT_EXTRA_PUBLIC_KEYS  PEM public keys that only verify, during a rotation (MIP-2687)
 JWT_SIGNING_ALGORITHM = os.environ.get("JWT_SIGNING_ALGORITHM", "HS256").strip().upper() or "HS256"
 JWT_PRIVATE_KEY = os.environ.get("JWT_PRIVATE_KEY", "")
 JWT_PUBLIC_KEY = os.environ.get("JWT_PUBLIC_KEY", "")
@@ -598,10 +606,16 @@ JWT_ACCEPT_HS256 = os.environ.get("JWT_ACCEPT_HS256", "true").strip().lower() no
     "off",
 )
 JWT_KEY_ID = os.environ.get("JWT_KEY_ID", "").strip()
+JWT_EXTRA_PUBLIC_KEYS = os.environ.get("JWT_EXTRA_PUBLIC_KEYS", "")
 
 
 def _validate_prod_secrets(
-    *, debug: bool, secret_key: str, jwt_signing_key: str, database_url: str | None
+    *,
+    debug: bool,
+    secret_key: str,
+    jwt_signing_key: str,
+    database_url: str | None,
+    secret_key_fallbacks: list[str] | None = None,
 ) -> None:
     """Refuse to boot a production process on the known dev fallbacks.
 
@@ -631,6 +645,10 @@ def _validate_prod_secrets(
             "DJANGO_SECRET_KEY is unset (or the public dev fallback) with "
             "DJANGO_DEBUG=false. Set a real secret before deploying."
         )
+    if any(k.startswith("django-insecure-") for k in secret_key_fallbacks or []):
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY_FALLBACKS holds the public dev key: anyone could sign with it."
+        )
     if not jwt_signing_key or jwt_signing_key == "your_secret_key":
         raise ImproperlyConfigured(
             "JWT_SECRET_KEY is unset (or the public dev fallback) with "
@@ -648,6 +666,7 @@ _validate_prod_secrets(
     secret_key=SECRET_KEY,
     jwt_signing_key=SIMPLE_JWT["SIGNING_KEY"],
     database_url=DATABASE_URL,
+    secret_key_fallbacks=SECRET_KEY_FALLBACKS,
 )
 
 
