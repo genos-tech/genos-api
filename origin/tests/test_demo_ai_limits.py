@@ -26,6 +26,7 @@ from origin.search_engine import credit_ledger
 from origin.search_engine.agent_views import _credit_gate, _credits_block, _resolve_choice_for
 from origin.search_engine.quota import get_auto_effort, get_max_effort
 from origin.services import demo_ai_limits
+from origin.tests.llm_hold import lift_llm_hold
 from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 
@@ -133,6 +134,7 @@ class DemoCreditBudgetTests(_Base):
         self.assertEqual(pro_block["limit"], 70.0)
 
 
+@lift_llm_hold()
 class DemoModelPinTests(_Base):
     def _saved(self, user, provider="claude", effort="high", model="claude-opus"):
         user.preferred_llm_provider = provider

@@ -14,6 +14,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from origin.search_engine import quota
+from origin.tests.llm_hold import lift_llm_hold
 
 User = get_user_model()
 
@@ -39,6 +40,7 @@ def _daily_era_se():
 
 
 @override_settings(SEARCH_ENGINE=_daily_era_se())
+@lift_llm_hold()
 class AgentModelsEndpointTests(TestCase):
     def setUp(self):
         self.client = APIClient()

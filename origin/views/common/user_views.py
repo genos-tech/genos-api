@@ -17,6 +17,7 @@ from origin.models.common.member_importance_models import (
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine.llm.choice import is_held_back
 from origin.search_engine.shared_answers import (
     purge_team_lane_for_user,
     reshare_team_lane_in_background,
@@ -512,7 +513,8 @@ class LlmModelPreferenceView(AuthenticatedAPIView):
 
     Both fields are optional strings; empty string means "use the
     server default" (env-driven `LLM_PROVIDER` / `GEMINI_MODEL` /
-    `CLAUDE_MODEL`). Validation here is lenient on purpose — the
+    `CLAUDE_MODEL`). A held-back provider (`llm.choice.is_held_back`,
+    Claude and GPT) is refused. Model validation is lenient on purpose — the
     request-time resolver in `llm/choice.py` falls back to the server
     default with a warning if the saved value isn't in the current
     `MODEL_CATALOG`, so removing a model from the catalog doesn't
@@ -573,6 +575,11 @@ class LlmModelPreferenceView(AuthenticatedAPIView):
         if provider and provider not in ("gemini", "claude", "openai"):
             return Response(
                 {"error": "provider must be 'gemini', 'claude', 'openai', or empty."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if is_held_back(provider):
+            return Response(
+                {"error": "Claude and GPT models are not offered yet. Use 'gemini' or empty."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         # Effort IS strictly validated (unlike model): it's a closed
