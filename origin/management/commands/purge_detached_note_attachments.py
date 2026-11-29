@@ -6,7 +6,8 @@ what is checked before one is removed). MIP-1720 stops new ones on every note de
 removes the old ones, for personal, task and chat notes.
 
 DRY RUN IS THE DEFAULT: it counts, writes nothing. `--apply` needs `--yes`. Safe to run twice.
-Output is counts only: no file name, note id or title is printed.
+Output is counts only: no file name, note id or title is printed. `--limit` caps one run (the
+`file-purge` cron passes one, MIP-2281).
 
 Runbook (owner), production, count first:
 
@@ -35,12 +36,22 @@ class Command(BaseCommand):
             help="Confirm --apply (it deletes rows and uploaded files for good).",
         )
 
+        parser.add_argument(
+            "--limit",
+            type=int,
+            default=None,
+            help="The most rows one run takes (default: all).",
+        )
+
     def handle(self, *args, **options):
         apply_changes = options["apply"]
         if apply_changes and not options["yes"]:
             raise CommandError("--apply deletes rows and files for good: add --yes.")
 
-        report = purge_detached_note_attachments(apply=apply_changes)
+        if options["limit"] is not None and options["limit"] < 1:
+            raise CommandError("--limit must be at least 1.")
+
+        report = purge_detached_note_attachments(apply=apply_changes, limit=options["limit"])
 
         verb = "deleted" if apply_changes else "would be deleted"
         for label, count in report.removable.items():
@@ -50,6 +61,8 @@ class Command(BaseCommand):
             f"{report.kept_note_alive} whose note still exists, "
             f"{report.kept_file_shared} whose file another row uses"
         )
+        if report.waiting:
+            self.stdout.write(f"  {report.waiting} more waiting for a later run (limit)")
         if apply_changes:
             self.stdout.write(f"  {report.files_removed} file(s) removed")
             if report.file_errors:

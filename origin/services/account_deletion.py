@@ -135,6 +135,21 @@ def _teams_closing_with(user) -> list[TeamMaster]:
     return list(teams.values())
 
 
+def ends_paid_plan(user) -> bool:
+    """True when deleting this account would end a paid plan: the person's own, or that of a team
+    that closes with them (MIP-2287). The deletion dialog says so before the person confirms.
+
+    No Stripe call. Paid means a Stripe customer AND a paid tier: a lapsed customer is back on
+    `free`, and a comped or first-month plan has no customer to stop charging.
+    """
+    if user.stripe_customer_id and (user.tier or "free") != "free":
+        return True
+    return any(
+        team.stripe_customer_id and (team.plan or "free") != "free"
+        for team in _teams_closing_with(user)
+    )
+
+
 def _cancel_billing(user) -> set:
     """Cancel the person's own subscription and those of the teams that die with them (MIP-2254).
 
