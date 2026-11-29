@@ -119,6 +119,7 @@ class LeavingAChat(Base):
 
     def test_withdrawing_a_guest_from_a_shared_chat_ends_access_to_its_notes(self):
         """`remove_external_participants` soft-deletes the member row by queryset update."""
+        import uuid
         from types import SimpleNamespace
 
         from origin.models.common.team_models import ExternalGrant
@@ -127,7 +128,9 @@ class LeavingAChat(Base):
         grant = SimpleNamespace(
             object_type=ExternalGrant.ObjectType.CHANNEL,
             object_id=self.chat.id,
-            owner_team_id=self.team.team_id,
+            # Another team's chat as far as the person goes: a host-team member's row is not a
+            # share's to remove (MIP-2707).
+            owner_team_id=uuid.uuid4(),
         )
         self.assertEqual(_remove_participant(grant, self.reader.id), 1)
         self.assertIsNone(self.explicit(self.reader, self.note))
