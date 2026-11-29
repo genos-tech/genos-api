@@ -9,6 +9,7 @@ makes the two decisions, through `services/skills/moderation.py` (the same funct
 
     python manage.py skills_moderate                                 # the queue (reads only)
     python manage.py skills_moderate --show <skill-id>               # the text readers get, the scan, the reports
+    python manage.py skills_moderate --show <skill-id> --version-no <n>   # one version's text, scanned now
     python manage.py skills_moderate --takedown <skill-id> --reason "..." --operator <staff username> [--harmful]
     python manage.py skills_moderate --restore  <skill-id> [--reason "..."] --operator <staff username>
     python manage.py skills_moderate --rescan [--apply]              # after the scan patterns change
@@ -21,6 +22,11 @@ not a decision. A version an operator restored is skipped. Official skills are o
 held. Only the newest version can hold a skill. An older public version that an install is still
 pinned to and the scan flags is listed as `<skill-id> version <n>` and NOT held, with `--apply`
 too (MIP-2654): the operator reads it and decides. No skill text, name or account is printed.
+
+ONE VERSION (MIP-2664). `--show <skill-id> --version-no <n>` reads the older version the rescan
+names: its title, description and text, and what today's scan says about them. It reads only. On a
+public skill a version cut before the skill became public is refused: readers outside the team never
+got it. (`--version` itself is Django's own flag.)
 
 A DECISION NEEDS A STAFF ACCOUNT (`--operator <username>`, `is_staff`, active); the bare command prints how
 many there are. With none, create one before an incident, not during it.
@@ -49,7 +55,7 @@ from origin.models.skills.skill_models import (
     SkillReport,
     SkillRunLog,
 )
-from origin.services.skills import moderation, service
+from origin.services.skills import guard, moderation, service
 
 QUEUE_STATUSES = (STATUS_IN_REVIEW, STATUS_REPORTED_HIDDEN, STATUS_TAKEN_DOWN)
 
@@ -59,6 +65,12 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--show", metavar="SKILL_ID", help="Show one skill in full.")
+        parser.add_argument(
+            "--version-no",
+            type=int,
+            metavar="N",
+            help="With --show: print version N instead of the published one, and scan it now.",
+        )
         parser.add_argument("--takedown", metavar="SKILL_ID", help="Stop this skill for everybody.")
         parser.add_argument("--restore", metavar="SKILL_ID", help="Put a held skill back.")
         parser.add_argument(
@@ -79,12 +91,17 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true", help="Write the decision or the holds.")
 
     def handle(self, *args, **options):
+        version_no = options["version_no"]
+        if version_no is not None and (
+            not options["show"] or options["takedown"] or options["restore"] or options["rescan"]
+        ):
+            raise CommandError("--version-no goes with --show only.")
         if options["rescan"]:
             if options["show"] or options["takedown"] or options["restore"]:
                 raise CommandError("--rescan goes alone (with or without --apply).")
             return self._rescan(apply=options["apply"])
         if options["show"]:
-            return self._show(options["show"])
+            return self._show(options["show"], version_no=version_no)
         if options["takedown"] or options["restore"]:
             return self._decide(options)
         return self._queue()
@@ -110,7 +127,7 @@ class Command(BaseCommand):
                 f"open reports: {reports.count()} ({reasons})"
             )
 
-    def _show(self, raw_id):
+    def _show(self, raw_id, *, version_no=None):
         skill = Skill.objects.filter(pk=moderation.pk_of(raw_id)).first()
         if skill is None:
             raise CommandError("No such skill.")
@@ -119,6 +136,8 @@ class Command(BaseCommand):
             self.stdout.write(f"Last decision: {skill.moderation_reason}")
         if skill.takedown_harmful:
             self.stdout.write("Taken down as HARMFUL: copies need their owner's confirmation.")
+        if version_no is not None:
+            return self._show_version(skill, version_no)
         # Counts only (MIP-2644): who is told of a harmful takedown, never who they are.
         self.stdout.write(f"Installs: {SkillInstall.objects.filter(skill=skill).count()}")
         by_surface = (
@@ -140,6 +159,28 @@ class Command(BaseCommand):
         self.stdout.write("--- open reports ---")
         for report in SkillReport.objects.filter(skill=skill, status=REPORT_OPEN):
             self.stdout.write(f"{report.created_at:%Y-%m-%d}  {report.reason}  {report.text}")
+
+    def _show_version(self, skill, version_no):
+        version = skill.versions.filter(version_no=version_no).first()
+        if version is None:
+            numbers = skill.versions.order_by("version_no").values_list("version_no", flat=True)
+            known = ", ".join(str(n) for n in numbers) or "none"
+            raise CommandError(f"No version {version_no} of this skill. Versions: {known}.")
+        # The same line `_readable_versions` draws: team-only history is not for outside readers.
+        if skill.visibility == VISIBILITY_PUBLIC and version_no < skill.public_from_version_no:
+            raise CommandError(
+                f"Version {version_no} was cut before the skill became public, so readers outside "
+                f"the team never got it. Public from version {skill.public_from_version_no}."
+            )
+        pinned = SkillInstall.objects.filter(skill=skill, version_no=version_no).count()
+        self.stdout.write(f"Version {version_no}, installs pinned to it: {pinned}")
+        self.stdout.write(f"Scan stored: {version.scan_result}")
+        now = guard.scan(version.body_markdown, extra=(version.title, version.description))
+        self.stdout.write(f"Scan now: {now.as_json()}")
+        self.stdout.write(f"Title: {version.title}")
+        self.stdout.write(f"Description: {version.description}")
+        self.stdout.write(f"--- the text of version {version_no} ---")
+        self.stdout.write(version.body_markdown)
 
     # -- rescan ----------------------------------------------------------------------------
 
@@ -176,7 +217,10 @@ class Command(BaseCommand):
         for pk, version_no in older:
             self.stdout.write(f"{pk} version {version_no}")
         if older:
-            self.stdout.write("These are not held by this command: read each and decide.")
+            self.stdout.write(
+                "These are not held by this command: read each with "
+                "--show <skill-id> --version-no <n> and decide."
+            )
         if flagged and not apply:
             self.stdout.write("Dry run: nothing changed. Pass --apply to hold these.")
 
