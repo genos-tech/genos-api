@@ -27,8 +27,14 @@ import logging
 import subprocess
 import sys
 import threading
+from datetime import datetime
 
 from django.conf import settings
+from django.db import connection
+from django.utils import timezone
+
+from origin.models.common.ops_models import CronHeartbeat
+from origin.services import ops_alerts
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +57,9 @@ ORPHAN_FILE_LIMIT = 100
 # The child is killed after this. A kill is safe: each task purge is its own transaction, and a
 # file left by a kill between the commit and its removal is what the orphan purge removes.
 RUN_TIMEOUT_SECONDS = 900
+# The child's own limit (SIGALRM), for when the web worker that watches it was recycled first.
+# Later than the one above, so a watching worker kills it and records the failure.
+CHILD_DEADLINE_SECONDS = RUN_TIMEOUT_SECONDS + 60
 
 
 def mode() -> str:
@@ -86,21 +95,38 @@ def _spawn() -> subprocess.Popen:
 def start_run() -> None:
     """Start the child and return at once. The child takes a database lock, so a second run while
     one is going does nothing. Raises when the process cannot be created."""
+    started = timezone.now()
     proc = _spawn()
-    threading.Thread(target=_reap, args=(proc,), daemon=True, name="file-purge-reaper").start()
+    threading.Thread(
+        target=_watch, args=(proc, started), daemon=True, name="file-purge-reaper"
+    ).start()
 
 
-def _reap(proc: subprocess.Popen) -> None:
-    """Wait for the child (this releases the GIL) and kill it on timeout. If this web worker is
-    recycled first, the child runs on and gunicorn's master reaps it."""
+def _watch(proc: subprocess.Popen, started: datetime) -> None:
+    try:
+        _reap(proc, started)
+    finally:
+        connection.close()  # this thread's own, opened only to record a failure
+
+
+def _reap(proc: subprocess.Popen, started: datetime) -> None:
+    """Wait for the child (this releases the GIL), kill it on timeout, and record a run that ended
+    badly without saying so itself: killed, or dead before its heartbeat began. If this web worker
+    is recycled first, the child runs on to its own deadline and gunicorn's master reaps it."""
     try:
         try:
             code = proc.wait(timeout=RUN_TIMEOUT_SECONDS)
-            if code:
-                logger.warning("file purge run exited %s", code)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
             logger.error("file purge run killed after %ss", RUN_TIMEOUT_SECONDS)
+            ops_alerts.cron_failed(CRON_NAME, f"killed after {RUN_TIMEOUT_SECONDS}s")
+            return
+        if not code:
+            return
+        logger.warning("file purge run exited %s", code)
+        # A run that failed by itself has already recorded why: keep that.
+        if not CronHeartbeat.objects.filter(name=CRON_NAME, last_failed_at__gte=started).exists():
+            ops_alerts.cron_failed(CRON_NAME, f"run exited {code}")
     except Exception:  # noqa: BLE001 - nothing to answer to
         logger.warning("file purge reaper failed", exc_info=True)

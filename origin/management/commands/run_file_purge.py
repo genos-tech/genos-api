@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import signal
 
 from django.core.management import call_command
 from django.db import connection
@@ -41,6 +42,12 @@ def _lower_priority() -> None:
     with contextlib.suppress(OSError):
         with open("/proc/self/oom_score_adj", "w") as handle:
             handle.write("1000")
+
+
+def _set_deadline() -> None:
+    """End this process even if nothing is left watching it: SIGALRM's default action kills, also
+    while blocked on the database or the volume. A hung run would keep the lock for good."""
+    signal.alarm(file_purge.CHILD_DEADLINE_SECONDS)
 
 
 @contextlib.contextmanager
@@ -74,6 +81,7 @@ class Command(CronCommand):
             return
         if options["as_child"]:
             _lower_priority()
+            _set_deadline()
         apply_changes = mode == file_purge.MODE_APPLY
         say(f"run_file_purge: {mode}")
         flags = {"apply": apply_changes, "yes": apply_changes}

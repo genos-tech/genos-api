@@ -44,6 +44,7 @@ from dataclasses import dataclass
 
 from django.core.files.storage import default_storage
 
+from apis.request_id import describe_exception
 from origin.models.note.chat_note_models import ChatNoteAttachmentFact, ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteAttachmentFact, PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteAttachmentFact, TaskNoteMaster
@@ -119,7 +120,7 @@ def purge_detached_note_attachments(*, apply: bool, limit: int | None = None) ->
         for pk, name in rows:
             if not _classify(label, name, note_model, report):
                 continue
-            if limit is not None and report.total + report.file_errors >= limit:
+            if limit is not None and report.total >= limit:
                 report.waiting += 1
                 continue
             report.removable[label] += 1
@@ -128,11 +129,13 @@ def purge_detached_note_attachments(*, apply: bool, limit: int | None = None) ->
             try:
                 default_storage.delete(name)
                 report.files_removed += 1
-            except Exception:  # noqa: BLE001 - storage errors vary; keep the row, retry next run
-                # The directory only: a file name is the uploader's text.
-                logger.exception(
-                    "could not delete a detached note attachment file in %s",
+            except Exception as exc:  # noqa: BLE001 - storage errors vary; keep the row, retry
+                # The directory and the error's type only: a file name is the uploader's text, and
+                # a storage error's message and traceback quote the whole path.
+                logger.error(
+                    "could not delete a detached note attachment file in %s: %s",
                     posixpath.dirname(name),
+                    describe_exception(exc),
                 )
                 report.file_errors += 1
                 report.removable[label] -= 1

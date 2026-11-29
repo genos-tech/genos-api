@@ -56,11 +56,16 @@ def trigger(environ: Mapping[str, str]) -> str:
             allow_redirects=False,
         )
         code = response.status_code
-        answer = response.json() if code in (200, 202) else None
     except Exception as exc:  # noqa: BLE001 - the type only: an error's text can quote the header
         raise TriggerError(f"backend-django not reached: {type(exc).__name__}") from None
-    if answer is None:
+    if code not in (200, 202):
         raise TriggerError(f"backend-django answered {code}")
+    try:
+        answer = response.json()
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict) or answer.get("status") not in ("started", "off"):
+        raise TriggerError(f"answered {code} with something else: check {BASE_URL_ENV}")
     return f"trigger_file_purge: {answer.get('status')} (mode {answer.get('mode')})"
 
 

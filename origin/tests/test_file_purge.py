@@ -17,10 +17,11 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
 
 from origin.management.commands import run_file_purge
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
-from origin.services import file_purge, ops_alerts
+from origin.services import file_purge, ops_alerts, orphaned_task_files
 from origin.tests.test_base import BaseAPITestCase
 from scripts import trigger_file_purge
 
@@ -168,9 +169,29 @@ class SpawnTests(BaseAPITestCase):
     def test_a_child_that_overruns_is_killed(self):
         proc = mock.Mock()
         proc.wait.side_effect = [file_purge.subprocess.TimeoutExpired("x", 1), -9]
-        with self.assertLogs(file_purge.logger, "ERROR"):
-            file_purge._reap(proc)
+        with (
+            self.assertLogs(file_purge.logger, "ERROR"),
+            mock.patch.object(file_purge.ops_alerts, "cron_failed") as failed,
+        ):
+            file_purge._reap(proc, timezone.now())
         proc.kill.assert_called_once_with()
+        failed.assert_called_once_with("file-purge", mock.ANY)
+
+    def test_a_child_that_dies_without_saying_so_is_a_failed_run(self):
+        started = timezone.now()
+        with mock.patch("origin.services.ops_alerts.close_old_connections"):
+            file_purge._reap(mock.Mock(**{"wait.return_value": -9}), started)
+        beat = CronHeartbeat.objects.get(name="file-purge")
+        self.assertEqual(beat.last_error, "run exited -9")
+        self.assertTrue(OpsAlert.objects.filter(key="cron:file-purge").exists())
+
+    def test_a_run_that_recorded_its_own_failure_keeps_its_reason(self):
+        started = timezone.now()
+        with mock.patch("origin.services.ops_alerts.close_old_connections"):
+            ops_alerts.cron_failed("file-purge", "the real reason")
+            file_purge._reap(mock.Mock(**{"wait.return_value": 1}), started)
+            file_purge._reap(mock.Mock(**{"wait.return_value": 0}), started)
+        self.assertEqual(CronHeartbeat.objects.get(name="file-purge").last_error, "the real reason")
 
 
 class RunnerTests(BeatBase):
@@ -252,11 +273,28 @@ class RunnerTests(BeatBase):
 
     def test_only_a_child_lowers_its_priority(self):
         with override_settings(FILE_PURGE_MODE="dry-run"):
-            with mock.patch.object(run_file_purge, "_lower_priority") as lower:
+            # Both patched: a real alarm would kill the test process later.
+            with (
+                mock.patch.object(run_file_purge, "_lower_priority") as lower,
+                mock.patch.object(run_file_purge.signal, "alarm") as alarm,
+            ):
                 self.run_it()
                 lower.assert_not_called()
+                alarm.assert_not_called()
                 self.run_it(as_child=True)
                 lower.assert_called_once_with()
+                alarm.assert_called_once_with(file_purge.CHILD_DEADLINE_SECONDS)
+        self.assertGreater(file_purge.CHILD_DEADLINE_SECONDS, file_purge.RUN_TIMEOUT_SECONDS)
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_a_file_that_could_not_be_deleted_fails_the_run(self):
+        # The purge commands count such files and carry on; the run must still not read as done.
+        report = orphaned_task_files.OrphanReport(apply=True, limit=100)
+        report.errors = 2
+        with mock.patch.object(orphaned_task_files, "scan", return_value=report):
+            with self.assertRaises(CommandError):
+                call_command("run_file_purge", "--heartbeat", "file-purge", stdout=StringIO())
+        self.assertIsNotNone(CronHeartbeat.objects.get(name="file-purge").last_failed_at)
 
 
 class TriggerScriptTests(SimpleTestCase):
@@ -303,6 +341,17 @@ class TriggerScriptTests(SimpleTestCase):
                     self.assertEqual(trigger_file_purge.main(), 1)
                 self.assertIn("trigger_file_purge:", err.getvalue())
                 self.assertNotIn(TOKEN, err.getvalue())
+
+    def test_a_200_that_is_not_our_answer_is_a_failure(self):
+        html = self.answer(200)
+        html.json.side_effect = ValueError("not json")
+        for response in (html, self.answer(200, {"x": 1}), self.answer(200, ["started"])):
+            with (
+                self.subTest(response=response.json),
+                mock.patch.object(trigger_file_purge.requests, "post", return_value=response),
+                self.assertRaises(trigger_file_purge.TriggerError),
+            ):
+                trigger_file_purge.trigger(self.ENV)
 
     def test_nothing_is_sent_without_a_token_or_in_plaintext_to_a_public_host(self):
         for url, token, ok in (
