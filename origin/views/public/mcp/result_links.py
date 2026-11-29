@@ -1,4 +1,4 @@
-"""A ready-to-paste markdown link on every task, note and milestone an MCP answer names (MIP-2673).
+"""Ready-to-paste markdown links on every task, note and milestone an MCP answer names (MIP-2673).
 
 A connected app had to build the link from `task_id`, `display_id` and `title`, and mostly did not:
 replies named items by bare id. Each row of a result that IS a task, a note or a milestone now
@@ -6,6 +6,15 @@ carries `link_md`, in the form the comment and body tools already turn into a ch
 (`agent/chip_syntax.py`):
 
     [#MIP-123](task:3841)      [#Release plan](note:task:441)      [#Q3 launch](milestone:12)
+
+Those targets open only inside Genos text, so the row also carries `url_md`, the web address form
+for a reply read anywhere else (Ken, 2026-11-29):
+
+    [MIP-123 Long title](https://<app>/workspace/tasks/project/5/task/3841)
+
+An address needs the project, which many rows do not show. It comes from the row itself, else
+from the tasks the tool LOADED while it ran (`collecting`), so nothing extra is read. A row whose
+project is not known that way gets `link_md` only.
 
 The switch is `MCP_RESULT_LINKS` (env, default OFF, read on every call). Off, every answer, the
 instructions and the descriptions are what they were, byte for byte.
@@ -22,23 +31,32 @@ What makes a row an item:
   `milestone` key, or a column only a milestone row has). A TASK also carries `milestone_id`
   (where it sits), so the id alone proves nothing;
 * task: `task_id` + `display_id`, or a row typed "task" with a `title`;
-* a `<name>_task_id` + `<name>_display_id` pair (a parent, a blocker) gets `<name>_link_md`.
+* a `<name>_task_id` + `<name>_display_id` pair (a parent, a blocker) gets `<name>_link_md`
+  and `<name>_url_md`.
 """
 
 from __future__ import annotations
 
 import os
 import unicodedata
-from typing import Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator, NamedTuple
+
+from django.db.models.signals import post_init, post_save
+
+from origin.models.task.task_models import TaskMaster
+from origin.services import app_links
 
 FLAG_ENV = "MCP_RESULT_LINKS"
 FIELD = "link_md"
+URL_FIELD = "url_md"
 _TRUE = frozenset({"1", "true", "yes", "on"})
 #: A title in a label is cut here: the row already has the full one.
 LABEL_MAX_CHARS = 60
 
 #: Said once, in the server instructions, while the switch is on.
-INSTRUCTION = "Name a task, note or milestone by pasting its `link_md`."
+INSTRUCTION = "Paste `link_md` to name an item in Genos text, `url_md` in replies outside it."
 
 #: Rows of these tools are notes of one family and do not say so.
 _UNTYPED_NOTES = {"list_note_folders": "personal"}
@@ -47,6 +65,36 @@ _NOTE_FAMILIES = frozenset({"personal", "task"})
 _MILESTONE_COLUMNS = ("tasks_total", "total_tasks", "folder_id")
 #: Keys whose value is somebody's own data under names we must not read as ours.
 _OPAQUE_KEYS = frozenset({"custom_fields", "links", "suggested_arguments"})
+
+
+#: `{task_id: project_id}` of the tasks loaded during the current call; None outside one.
+_LOADED: ContextVar[dict[int, int] | None] = ContextVar("mcp_loaded_task_projects", default=None)
+
+
+def _note_loaded(sender: Any, instance: TaskMaster, **kwargs: Any) -> None:
+    projects = _LOADED.get()
+    if projects is None:
+        return
+    # `__dict__`, never the attribute: reading a deferred column would query.
+    task_id = instance.__dict__.get("task_id")
+    project_id = instance.__dict__.get("project_id")
+    if task_id and project_id:
+        projects[task_id] = project_id
+
+
+for _signal in (post_init, post_save):
+    _signal.connect(_note_loaded, sender=TaskMaster, dispatch_uid="mcp_result_links")
+
+
+@contextmanager
+def collecting() -> Iterator[dict[int, int]]:
+    """While the tool runs: remember the project of each task it loads or saves."""
+    projects: dict[int, int] = {}
+    token = _LOADED.set(projects)
+    try:
+        yield projects
+    finally:
+        _LOADED.reset(token)
 
 
 def links_on() -> bool:
@@ -95,6 +143,12 @@ def markdown_link(name: Any, target: str) -> str | None:
     return f"[#{label}]({target})" if label else None
 
 
+def web_link(name: Any, url: str) -> str | None:
+    # No `<` or `>` either: outside Genos, `<https://…>` in a label is a link of its own.
+    label = _label(str(name or "").translate(str.maketrans("", "", "<>")))
+    return f"[{label}]({url})" if label else None
+
+
 def _says_it_has_no_task(row: dict[str, Any]) -> bool:
     """A project-level task note has no task and no chip: it would paste as plain text. Only a row
     that carries where the task would be can say so."""
@@ -104,7 +158,25 @@ def _says_it_has_no_task(row: dict[str, Any]) -> bool:
     return isinstance(where, dict) and _id(where.get("task_id")) is None
 
 
-def _row_link(row: dict[str, Any], key: str, tool: str) -> str | None:
+class _Item(NamedTuple):
+    """What a row is: `kind` ("task", "milestone", "personal", "task_note"), its id, the name in
+    the chip and the name in the web link."""
+
+    kind: str
+    item_id: int
+    chip_name: Any
+    name: Any
+
+
+_TARGETS = {
+    "task": "task",
+    "milestone": "milestone",
+    "personal": "note:personal",
+    "task_note": "note:task",
+}
+
+
+def _row_item(row: dict[str, Any], key: str, tool: str) -> _Item | None:
     kind = row.get("entity_type") or row.get("type")
     if not isinstance(kind, str):
         kind = None
@@ -118,7 +190,8 @@ def _row_link(row: dict[str, Any], key: str, tool: str) -> str | None:
             return None
         if family == "task" and _says_it_has_no_task(row):
             return None
-        return markdown_link(row.get("title") or "Untitled", f"note:{family}:{note_id}")
+        title = row.get("title") or "Untitled"
+        return _Item("task_note" if family == "task" else family, note_id, title, title)
 
     # A search hit that is a chat, a to-do or a folder may name the task it hangs from.
     if row.get("entity_type") and kind not in ("task", "milestone"):
@@ -131,36 +204,83 @@ def _row_link(row: dict[str, Any], key: str, tool: str) -> str | None:
         or any(column in row for column in _MILESTONE_COLUMNS)
         or (row.get("task_id") is None and "title" in row and kind != "task")
     ):
-        return markdown_link(row.get("title"), f"milestone:{milestone_id}")
+        return _Item("milestone", milestone_id, row.get("title"), row.get("title"))
 
     task_id = _id(row.get("task_id"))
     if task_id is None:
         return None
-    if row.get("display_id"):
-        return markdown_link(row["display_id"], f"task:{task_id}")
+    if display_id := row.get("display_id"):
+        name = f"{display_id} {row.get('title') or ''}"
+        return _Item("task", task_id, display_id, name)
     if kind == "task":
-        return markdown_link(row.get("title"), f"task:{task_id}")
+        return _Item("task", task_id, row.get("title"), row.get("title"))
     return None
 
 
-def _walk(value: Any, key: str, tool: str) -> Any:
+def _row_url(row: dict[str, Any], item: _Item, projects: dict[int, int]) -> str | None:
+    """The web address of the row's item, or None when the answer and the loaded tasks do not say
+    where it is."""
+    if item.kind == "personal":
+        return app_links.note_url(item.item_id, team=row.get("space") == "team")
+    where = row.get("parent_context")
+    where = where if isinstance(where, dict) else {}
+    # `path` is the address `save_html_note` itself worked out.
+    if item.kind == "task_note" and str(row.get("path") or "").startswith("/workspace/"):
+        return app_links.app_url(row["path"])
+    task_id = item.item_id if item.kind == "task" else None
+    if task_id is None:
+        # A task note's task; a milestone's own row.
+        task_id = _id(row.get("task_id")) or _id(where.get("task_id"))
+    project_id = (
+        _id(row.get("project_id")) or _id(where.get("project_id")) or projects.get(task_id or 0)
+    )
+    if project_id is None:
+        return None
+    if item.kind == "task":
+        return app_links.task_url(project_id, item.item_id)
+    if item.kind == "milestone":
+        return app_links.milestone_url(project_id, item.item_id)
+    if task_id is None:
+        return None
+    return app_links.task_note_url(project_id, task_id, item.item_id)
+
+
+def _walk(value: Any, key: str, tool: str, projects: dict[int, int]) -> Any:
     if isinstance(value, list):
-        return [_walk(item, key, tool) for item in value]
+        return [_walk(item, key, tool, projects) for item in value]
     if not isinstance(value, dict):
         return value
-    out = {k: v if k in _OPAQUE_KEYS else _walk(v, k, tool) for k, v in value.items()}
-    if link := _row_link(value, key, tool):
-        out[FIELD] = link
+    out = {k: v if k in _OPAQUE_KEYS else _walk(v, k, tool, projects) for k, v in value.items()}
+    if item := _row_item(value, key, tool):
+        if link := markdown_link(item.chip_name, f"{_TARGETS[item.kind]}:{item.item_id}"):
+            out[FIELD] = link
+            if (url := _row_url(value, item, projects)) and (web := web_link(item.name, url)):
+                out[URL_FIELD] = web
     for name, display_id in value.items():
         if not (isinstance(name, str) and name.endswith("_display_id") and display_id):
             continue
         prefix = name.removesuffix("_display_id")
         task_id = _id(value.get(f"{prefix}_task_id"))
-        if task_id is not None and (link := markdown_link(display_id, f"task:{task_id}")):
-            out[f"{prefix}_{FIELD}"] = link
+        if task_id is None or not (link := markdown_link(display_id, f"task:{task_id}")):
+            continue
+        out[f"{prefix}_{FIELD}"] = link
+        # A parent is in its child's project; a blocker may be in any.
+        project_id = projects.get(task_id) or (
+            _id(value.get("project_id")) if prefix == "parent" else None
+        )
+        if project_id is not None:
+            web = web_link(
+                f"{display_id} {value.get(f'{prefix}_title') or ''}",
+                app_links.task_url(project_id, task_id),
+            )
+            if web:
+                out[f"{prefix}_{URL_FIELD}"] = web
     return out
 
 
-def add_links(tool: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """`payload` with `link_md` on every item row. A new structure; `payload` is not changed."""
-    return _walk(payload, "", tool)
+def add_links(
+    tool: str, payload: dict[str, Any], projects: dict[int, int] | None = None
+) -> dict[str, Any]:
+    """`payload` with `link_md`, and `url_md` where the address is known, on every item row.
+    `projects` is what `collecting` gathered. A new structure; `payload` is not changed."""
+    return _walk(payload, "", tool, projects or {})
