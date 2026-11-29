@@ -162,8 +162,15 @@ jobs:
   #   dispatch / schedule  no file list is needed: the gate answers "run" for both.
   gate:
     name: gate (which files changed)
+    # Never for Dependabot (MIP-2662): every pip bump edits Pipfile(.lock), which is in the paths
+    # above, so each weekly PR and each of its rebases would queue the billed run by itself. A bump
+    # that moves an AI or search library (google-genai, the Vertex client libraries, openai,
+    # anthropic, the OpenSearch client) gets ONE manual run on the master session's say, never an
+    # automatic one: `workflow_dispatch` on the branch, or the `run-evals` label (the actor is then
+    # the person). Skipping `gate` also skips `agent-evals` (`needs.gate.result != 'skipped'`).
     if: >-
-      (github.event_name != 'pull_request' || github.event.action != 'labeled'
+      github.actor != 'dependabot[bot]'
+      && (github.event_name != 'pull_request' || github.event.action != 'labeled'
        || github.event.label.name == 'run-evals')
       && (github.event_name == 'pull_request' || vars.RUN_AGENT_EVALS == 'true'
           || vars.DEPLOY_TO_GCP == 'true')
@@ -218,8 +225,10 @@ jobs:
     # output is empty, which reads as "run"). Only a `gate` that was skipped on purpose (an
     # unrelated label, or nothing enabled for a schedule / dispatch) skips this too.
     needs: gate
+    # Dependabot is excluded here too, so that this job does not rest on `gate`'s `if` alone.
     if: >-
-      !cancelled() && needs.gate.result != 'skipped'
+      github.actor != 'dependabot[bot]'
+      && !cancelled() && needs.gate.result != 'skipped'
       && (github.event_name == 'pull_request' || vars.RUN_AGENT_EVALS == 'true'
           || vars.DEPLOY_TO_GCP == 'true')
     runs-on: ubuntu-latest

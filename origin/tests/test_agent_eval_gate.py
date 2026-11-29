@@ -317,6 +317,15 @@ class WorkflowTextTests(PlainTestCase):
         self.assertIn("github.event.label.name == 'run-evals'", self.wf["jobs"]["gate"]["if"])
         self.assertIn("label-{0}", self.wf["concurrency"]["group"])
 
+    def test_a_dependabot_run_starts_nothing(self):
+        # MIP-2662: a pip bump edits Pipfile(.lock), which would start the billed run on its own.
+        # Both jobs name the actor, so neither rests on the other's `if`.
+        for name in ("gate", "agent-evals"):
+            condition = " ".join(self.wf["jobs"][name]["if"].split())
+            self.assertTrue(
+                condition.startswith("github.actor != 'dependabot[bot]' && "), (name, condition)
+            )
+
     def test_the_workflow_edit_itself_exercises_the_gate_but_a_script_edit_does_not_start_one(self):
         paths = self.on["pull_request"]["paths"]
         # listed so the PR that changes the gate runs it once: no retrieval file, so no billed step
