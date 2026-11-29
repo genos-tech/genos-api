@@ -29,6 +29,7 @@ from django.db import transaction
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.skills.skill_models import Skill, SkillInstall, SkillRunLog
+from origin.services.skills import service
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,8 @@ HELD = "held"
 HIDDEN = "hidden"
 TAKEN_DOWN = "taken_down"
 RESTORED = "restored"
+# Not an event: the copy of a HELD notice whose hold is the first public version review (MIP-2665).
+FIRST_REVIEW = "first_review"
 EVENTS = (HELD, HIDDEN, TAKEN_DOWN, RESTORED)
 # Not an author's event: what the people who installed or ran a harmful skill are told (MIP-2644).
 REMOVED_HARMFUL = "removed_harmful"
@@ -54,6 +57,12 @@ _COPY: dict[str, dict[str, dict[str, str]]] = {
             "title": "Your skill /{slug} is waiting for a review",
             "what": "The automatic check flagged it, so only you can use it until an operator has looked.",
             "next": "Nothing is lost. You can keep editing it.",
+        },
+        FIRST_REVIEW: {
+            "title": "Your skill /{slug} is waiting for a review",
+            "what": "Thanks! New public skills get a short review before they're listed in "
+            "Genos Hub. We'll list it once it's checked; nothing for you to do.",
+            "next": "",
         },
         HIDDEN: {
             "title": "Your skill /{slug} was hidden after reports",
@@ -76,6 +85,12 @@ _COPY: dict[str, dict[str, dict[str, str]]] = {
             "title": "スキル /{slug} は確認待ちです",
             "what": "自動チェックで指摘があったため、運営が確認するまで利用できるのはあなただけです。",
             "next": "内容は失われません。編集は続けられます。",
+        },
+        FIRST_REVIEW: {
+            "title": "スキル /{slug} は確認待ちです",
+            "what": "ありがとうございます。新しい公開スキルは、Genos Hub に掲載する前に短い確認を行います。"
+            "確認が済み次第掲載しますので、操作は必要ありません。",
+            "next": "",
         },
         HIDDEN: {
             "title": "スキル /{slug} は報告により非表示になりました",
@@ -128,12 +143,14 @@ def _paragraph(text: str, *, bold: bool = False) -> dict:
 def compose(skill: Skill, event: str, user) -> tuple[str, list[dict]]:
     """`(title, item_body)` in the author's language."""
     locale = locale_for(user)
-    copy = _COPY[locale][event]
+    first_review = event == HELD and service.is_first_review_hold(skill)
+    copy = _COPY[locale][FIRST_REVIEW if first_review else event]
     title = copy["title"].format(slug=skill.slug)
     body = [_paragraph(title, bold=True), _paragraph(copy["what"])]
     reason = (skill.moderation_reason or "").strip()
     # The reason of a restore is the operator's note to the author; of a hold or a takedown, why.
-    if reason and event in (HELD, TAKEN_DOWN, RESTORED):
+    # The first-review sentence is already the body, in the author's language.
+    if reason and not first_review and event in (HELD, TAKEN_DOWN, RESTORED):
         body.append(_paragraph(f"{_REASON_LABEL[locale]}{reason}"))
     if copy["next"]:
         body.append(_paragraph(copy["next"]))
