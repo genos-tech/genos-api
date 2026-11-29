@@ -9,10 +9,16 @@ The ownerless teams here are made the way that happened: the REAL seeder
 (`create_demo_environment`), then the demo user deleted without its team.
 
 MUST be a transactional test: the teardown's deferred FKs are only checked at a real COMMIT.
+
+MIP-2648: one test here errored once in a full `--parallel` run and was not reproduced. The cron
+fails a run on ANY error logged under `origin`, from any thread of the process, so `run_cleanup`
+adds each such record, with its thread and traceback, to the error. It changes nothing that passes
+or fails.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -33,6 +39,16 @@ from origin.services.demo_seeder import create_demo_environment, delete_demo_env
 from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 User = get_user_model()
+
+
+class _LoggedErrors(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.ERROR)
+        self.setFormatter(logging.Formatter("[thread %(threadName)s] %(name)s: %(message)s"))
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(self.format(record))  # `format` appends the traceback
 
 
 class OwnerlessBase(CheapFlushTransactionTestCase):
@@ -66,7 +82,15 @@ class OwnerlessBase(CheapFlushTransactionTestCase):
 
     def run_cleanup(self, *args):
         out = StringIO()
-        call_command("cleanup_demo_users", *args, stdout=out)
+        logged = _LoggedErrors()
+        logger = logging.getLogger("origin")
+        logger.addHandler(logged)
+        try:
+            call_command("cleanup_demo_users", *args, stdout=out)
+        except CommandError as exc:
+            raise CommandError("\n".join([str(exc), *logged.lines])) from exc
+        finally:
+            logger.removeHandler(logged)
         return out.getvalue()
 
     def alive(self, team):
@@ -246,8 +270,11 @@ class OneFailureDoesNotStopTheRest(OwnerlessBase):
 
         with mock.patch.object(demo_seeder, "delete_demo_team_data", side_effect=boom):
             # CronCommand turns a logged ERROR into a failed run, as for a failed user
-            with self.assertRaises(CommandError):
+            with self.assertRaises(CommandError) as raised:
                 self.run_cleanup()
+        # What a surprise failure would show (MIP-2648): the thread and the traceback.
+        self.assertIn("[thread MainThread] origin.", str(raised.exception))
+        self.assertIn("RuntimeError: storage down", str(raised.exception))
         self.assertTrue(self.alive(bad), "the failed team is rolled back whole")
         self.assertTrue(self.has_data(bad))
         self.assertFalse(self.alive(good))
