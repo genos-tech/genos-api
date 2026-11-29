@@ -218,7 +218,7 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
     deleting the derived `ChannelMember` / `ProjectMembers` /
     `NoteFolderPermission` rows would revoke precisely nothing.
     """
-    from origin.services.external_grants import revoke_grant
+    from origin.services.external_grants import cut_off_sockets, revoke_grant
 
     if connection is None:
         raise TeamConnectionError("not_found")
@@ -231,11 +231,14 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
         raise TeamConnectionError("not_the_owner")
 
     withdrawn = 0
+    removed: list = []
     with transaction.atomic():
         for grant in ExternalGrant.objects.filter(connection=connection).exclude(
             status=ShareStatus.REVOKED
         ):
-            withdrawn += revoke_grant(grant)
+            withdrawn += revoke_grant(grant, removed=removed)
+        # One push per person for the whole connection, not one per share (MIP-2684).
+        cut_off_sockets(removed)
         connection.status = ShareStatus.REVOKED
         connection.save(update_fields=["status", "ts_updated_at"])
     return withdrawn

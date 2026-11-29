@@ -28,10 +28,12 @@ import hmac
 import json
 import logging
 import time
+import uuid
 from typing import Any
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 
 from origin.models.task.task_models import TaskMaster
@@ -386,6 +388,25 @@ def push_messages_deleted(channel, messages) -> None:
 MAX_ROOMS = 500
 
 
+def _membership_payload(
+    *, user_id, team_id, scope: str, project_ids=(), channels=()
+) -> dict[str, Any]:
+    """The body genos-sockets' `/internal/membership/removed` takes."""
+    try:
+        # Sockets finds the person by room name, which is case sensitive, and `user_id` may be as
+        # a request spelled it: the database matches any spelling, the room only one (MIP-2684).
+        user_id = uuid.UUID(str(user_id))
+    except ValueError:
+        pass
+    return {
+        "userId": str(user_id),
+        "teamId": str(team_id),
+        "scope": scope,
+        "projectIds": [int(p) for p in project_ids][:MAX_ROOMS],
+        "channels": [{"kind": int(k), "id": str(i)} for k, i in channels][:MAX_ROOMS],
+    }
+
+
 def push_membership_removed(
     *,
     user_id,
@@ -405,23 +426,82 @@ def push_membership_removed(
     the removal is done whatever sockets says, and a sockets outage costs the live cut-off only.
     A no-op when `SOCKETS_INTERNAL_URL` is unset. Never raises.
     """
+    push_memberships_removed(
+        [
+            {
+                "user_id": user_id,
+                "team_id": team_id,
+                "scope": scope,
+                "project_ids": project_ids,
+                "channels": channels,
+            }
+        ]
+    )
+
+
+def _with_team_room(payload: dict[str, Any]) -> dict[str, Any]:
+    """The payload, asking sockets to take them out of the team's own room too when they now
+    have nothing at all in that team (MIP-2684).
+
+    A person from another team who switched into the team's workspace is in its room and hears
+    its members' presence. `leaveTeamRoom` is not scope "team": the app keeps treating the
+    notice as the loss of a project or chat. Asked after the commit, so it sees every removal of
+    the operation.
+    """
+    if payload["scope"] == "team":  # sockets leaves the room for this scope already
+        return payload
     try:
-        if not settings.SOCKETS_INTERNAL_URL:
+        from origin.views.utils.scope_guards import participates_in_team  # noqa: PLC0415
+
+        if participates_in_team(payload["teamId"], payload["userId"]):
+            return payload
+        # Sockets joins team rooms from `getMyTeams`, cached for 60 s: a reconnect inside that
+        # window would put them straight back.
+        cache.delete(f"team:my_teams:{payload['userId']}")
+    except Exception:  # noqa: BLE001 — the rooms listed are still cut
+        logger.warning("sockets team-room check failed user=%s", payload["userId"], exc_info=True)
+        return payload
+    return {**payload, "leaveTeamRoom": True}
+
+
+# A sockets outage costs a removal this many timeouts, however many people it removed. More than
+# one, so that one lost post does not leave everyone after it connected.
+GIVE_UP_AFTER_FAILURES = 3
+
+
+def push_memberships_removed(removals) -> None:
+    """`push_membership_removed` for several removals at once (MIP-2684): each item is its
+    keyword arguments. One signed post each, because the sockets route takes one `userId`, so
+    they go one after the other and stop after `GIVE_UP_AFTER_FAILURES` failures in a row.
+    Same rules otherwise: after commit, a no-op when sockets is not configured, never raises.
+    """
+    try:
+        if not removals or not settings.SOCKETS_INTERNAL_URL:
             return
         if not settings.SOCKETS_INTERNAL_SECRET:
             logger.warning(
                 "sockets membership push skipped user=%s: SOCKETS_INTERNAL_SECRET is unset",
-                user_id,
+                removals[0]["user_id"],
             )
             return
-        payload: dict[str, Any] = {
-            "userId": str(user_id),
-            "teamId": str(team_id),
-            "scope": scope,
-            "projectIds": [int(p) for p in project_ids][:MAX_ROOMS],
-            "channels": [{"kind": int(k), "id": str(i)} for k, i in channels][:MAX_ROOMS],
-        }
-        transaction.on_commit(lambda: _post(payload, MEMBERSHIP_PATH, "membership"), robust=True)
+        payloads = [_membership_payload(**removal) for removal in removals]
+
+        def send() -> None:
+            failures = 0
+            for sent, payload in enumerate(payloads, start=1):
+                ok = _post(_with_team_room(payload), MEMBERSHIP_PATH, "membership")
+                failures = 0 if ok else failures + 1
+                if failures >= GIVE_UP_AFTER_FAILURES and sent < len(payloads):
+                    # Who may still be connected, for an operator to disconnect.
+                    unsent = [p["userId"] for p in payloads[sent:]]
+                    logger.warning(
+                        "sockets membership push gave up, %s not sent users=%s",
+                        len(unsent),
+                        ",".join(unsent[:50]),
+                    )
+                    return
+
+        transaction.on_commit(send, robust=True)
     except Exception:  # noqa: BLE001 — the removal is done; an observer must not break it
         logger.warning("sockets membership push could not be scheduled", exc_info=True)
 
