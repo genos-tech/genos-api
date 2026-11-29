@@ -73,6 +73,22 @@ class LlmChoice:
 _current_choice: ContextVar[LlmChoice | None] = ContextVar("llm_choice", default=None)
 
 
+# Providers a member cannot choose until Genos offers them (MIP-2246). The picker greys them out
+# too (`HELD_BACK_PROVIDERS` in genos-frontend's SettingsModal.tsx), and the catalog keeps their
+# entries so it still shows them. To offer one again, remove it here and there.
+HELD_BACK_PROVIDERS: frozenset[str] = frozenset({"claude", "openai"})
+
+
+def is_held_back(provider: str) -> bool:
+    """True when a member may not choose `provider`.
+
+    The server's own `LLM_PROVIDER` is never held back: it is the operator's choice, and the
+    picker sends it back with every effort change.
+    """
+    server = (settings.SEARCH_ENGINE.get("LLM_PROVIDER") or "gemini").lower()
+    return provider in HELD_BACK_PROVIDERS and provider != server
+
+
 def set_llm_choice(choice: LlmChoice | None):
     """Bind `choice` to the current context; returns the reset token.
 
@@ -161,6 +177,8 @@ def resolve_user_choice(
 
     - Both fields blank → server default.
     - Provider UNKNOWN → server default + warning.
+    - Provider held back (`is_held_back`) → server default. A choice saved
+      before the hold stays stored and applies again when it is lifted.
     - Provider known but model blank or stale → that PROVIDER's default
       model. A stale model is the routine outcome of a catalog refresh,
       and it must not change which provider answers the user.
@@ -176,6 +194,9 @@ def resolve_user_choice(
             "User has unknown preferred_llm_provider=%r; falling back to server default",
             preferred_provider,
         )
+        return _server_default_choice()
+
+    if is_held_back(provider):
         return _server_default_choice()
 
     if not model or not _catalog_has(provider, model):
@@ -236,7 +257,8 @@ def resolve_user_effort(
 
     Resolution:
       provider — validated exactly as `resolve_user_choice` does;
-        unknown → the server default provider (+ warning).
+        unknown → the server default provider (+ warning); held back
+        (`is_held_back`) → the server default provider, keeping the effort.
       effort — the explicit field when valid; else DERIVED from the
         legacy saved model's rung (`effort_for_model`) so existing
         users keep the model they chose without any data migration;
@@ -270,6 +292,11 @@ def resolve_user_effort(
     if effort not in EFFORTS:
         derived = settings.LLM_CATALOG.effort_for_model(provider, (preferred_model or "").strip())
         effort = derived or DEFAULT_EFFORT
+    # After the derivation, so a saved Claude or GPT model still names the rung the member had.
+    if is_held_back(provider):
+        provider = (settings.SEARCH_ENGINE.get("LLM_PROVIDER") or "gemini").lower()
+        if provider not in ("gemini", "claude", "openai"):
+            provider = "gemini"
 
     ceiling = (max_effort or "").lower().strip()
     if ceiling not in EFFORTS:

@@ -28,6 +28,7 @@ from origin.search_engine.llm.choice import (
     set_llm_choice,
     subprocess_model_override,
 )
+from origin.tests.llm_hold import lift_llm_hold
 
 User = get_user_model()
 
@@ -42,6 +43,7 @@ def _se(**overrides):
     return cfg
 
 
+@lift_llm_hold()
 class ResolveUserEffortTests(SimpleTestCase):
     """Pure resolution against the SHIPPED catalog (no rigs — the rung
     indices are the contract under test)."""
@@ -98,6 +100,7 @@ class ResolveUserEffortTests(SimpleTestCase):
         self.assertEqual(choice.effort, "low")
 
 
+@lift_llm_hold()
 class MaxEffortClampTests(SimpleTestCase):
     """The tier ceiling (UX tier model §5). The contract: CLAMP, never
     reject — a saved preference outlives a downgrade, so the user keeps
@@ -228,6 +231,7 @@ class EffortSeamsTests(SimpleTestCase):
             self.assertIsNotNone(active_effort_profile())
 
 
+@lift_llm_hold()
 class PreferenceEndpointEffortTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -345,6 +349,7 @@ class LoopWiringTests(SimpleTestCase):
         self.assertEqual(n, 10)
 
 
+@lift_llm_hold()
 class ModelsEndpointEffortTests(TestCase):
     """`/agent/models/` under the flag — additive payload contract."""
 
