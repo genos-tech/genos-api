@@ -144,7 +144,8 @@ def markdown_link(name: Any, target: str) -> str | None:
 
 
 def web_link(name: Any, url: str) -> str | None:
-    label = _label(name)
+    # No `<` or `>` either: outside Genos, `<https://…>` in a label is a link of its own.
+    label = _label(str(name or "").translate(str.maketrans("", "", "<>")))
     return f"[{label}]({url})" if label else None
 
 

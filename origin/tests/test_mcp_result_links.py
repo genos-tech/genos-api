@@ -200,6 +200,10 @@ class Addresses(SimpleTestCase):
     def test_a_hostile_title_cannot_leave_the_web_label(self):
         row = {"note_id": 2, "note_type": "personal", "title": "x](https://evil.example) [y"}
         self.assertEqual(self.url(row), f"[x(https://evil.example) y]({APP}/workspace/notes/my/2)")
+        row["title"] = "Login <https://evil.example> <a href=x>"
+        self.assertEqual(
+            self.url(row), f"[Login https://evil.example a href=x]({APP}/workspace/notes/my/2)"
+        )
 
 
 class Collecting(McpBase):
