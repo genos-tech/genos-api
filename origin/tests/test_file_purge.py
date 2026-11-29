@@ -57,7 +57,9 @@ class ModeTests(BaseAPITestCase):
                 self.assertEqual(file_purge.mode(), expected)
 
     def test_off_is_the_default(self):
-        self.assertIn('os.environ.get("FILE_PURGE_MODE", "")', (REPO / "apis/settings.py").read_text())
+        self.assertIn(
+            'os.environ.get("FILE_PURGE_MODE", "")', (REPO / "apis/settings.py").read_text()
+        )
 
 
 @mock.patch.object(file_purge, "_spawn")
