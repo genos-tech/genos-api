@@ -17,7 +17,8 @@ from django.utils import timezone
 
 from origin.models.common.api_key_models import SCOPE_WRITE
 from origin.search_engine.agent.tools import search_kb
-from origin.search_engine.agent.tools.entity_chips import resolve_chip
+from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
+from origin.search_engine.agent.tools.entity_chips import chip_resolver, resolve_chip
 from origin.views.public.mcp import core_rules, protocol
 from origin.views.public.mcp import result_links as links
 
@@ -75,6 +76,14 @@ class Rows(SimpleTestCase):
         self.assertIsNone(link_of({"note_id": 1, "note_type": "task", "thread_id": "x"}))
         self.assertIsNone(link_of({"note_id": 1, "title": "T"}))
 
+    def test_a_task_note_with_no_task_has_none(self):
+        note = {"note_id": 9, "note_type": "task", "title": "Spec"}
+        self.assertIsNone(link_of({**note, "task_id": None}))
+        self.assertIsNone(link_of({**note, "parent_context": {"project_id": 1}}))
+        self.assertEqual(
+            link_of({**note, "parent_context": {"task_id": "3"}}), "[#Spec](note:task:9)"
+        )
+
     def test_a_folder_listing_note_is_a_personal_note(self):
         out = links.add_links(
             "list_note_folders", {"top_level_notes": [{"note_id": 3, "title": "A"}]}
@@ -109,7 +118,7 @@ class Rows(SimpleTestCase):
         self.assertNotIn("blocked_link_md", out)
 
     def test_a_hostile_title_cannot_leave_the_label(self):
-        title = "x](https://evil.example) [y\nz\\‮" + "a" * 200
+        title = "x](https://evil.example) [y\n`z`\\‮" + "a" * 200
         link = link_of({"note_id": 2, "note_type": "personal", "title": title})
         self.assertRegex(link, CHIP)
         label = link[2 : link.index("](")]
@@ -142,6 +151,7 @@ class Instructions(SimpleTestCase):
             self.assertEqual(after.count(links.INSTRUCTION), 1)
             self.assertEqual(len(after), len(before) + len(links.INSTRUCTION) + (2 if core else 1))
             self.assertLess(after.index(links.INSTRUCTION), 2000)
+            self.assertLessEqual(len(after), core_rules.MAX_CHARS)
 
 
 class OverMcp(McpBase):
@@ -210,6 +220,22 @@ class OverMcp(McpBase):
             )
             self.assertEqual(summary[links.FIELD], milestone)
 
+    def test_a_pasted_link_becomes_a_chip_whatever_the_title(self):
+        title = "Fix `get_task` *paging* [v2] (draft) <b>"
+        with on():
+            note = self._answer("create_note", {"title": title, "note_type": "personal"})
+        blocks = markdown_to_blocks(
+            f"See {note[links.FIELD]} and {note[links.FIELD]}.",
+            entity_chip_resolver=chip_resolver(team_id=self.team.team_id, user_id=self.user.id),
+        )
+        self.assertEqual([n["type"] for n in blocks[0]["content"]].count("hashNote"), 2, blocks)
+
+    def test_a_task_deleted_through_update_task_gets_none(self):
+        self._key(scope=SCOPE_WRITE, allow_destructive=True)
+        with on():
+            gone = self._answer("update_task", {"task_id": "WRD-7", "status": "Deleted"})
+        self.assertNotIn(links.FIELD, json.dumps(gone))
+
     def test_search_hits_carry_links(self):
         hit = {"snippet": "s", "chunks": [], "project_id": self.project.project_id}
         # The real `search()` rows carry only their own ids; the tool adds the others as null.
@@ -229,6 +255,7 @@ class OverMcp(McpBase):
                     "title": "Design",
                     "note_id": 4,
                     "note_type": "task",
+                    "task_id": "3",
                 },
                 {
                     **hit,

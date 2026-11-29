@@ -16,7 +16,8 @@ name the row already shows this caller.
 
 What makes a row an item:
 
-* note: `note_id` + `note_type` ("personal" or "task"; a chat note has no chip form) + `title`;
+* note: `note_id` + `note_type` ("personal" or "task"; a chat note has no chip form, and neither
+  has a project-level task note) + `title`;
 * milestone: `milestone_id` + `title`, and the row says it is one (`type` / `entity_type`, the
   `milestone` key, or a column only a milestone row has). A TASK also carries `milestone_id`
   (where it sits), so the id alone proves nothing;
@@ -37,10 +38,7 @@ _TRUE = frozenset({"1", "true", "yes", "on"})
 LABEL_MAX_CHARS = 60
 
 #: Said once, in the server instructions, while the switch is on.
-INSTRUCTION = (
-    "Results carry `link_md` for each task, note and milestone: paste it as it is whenever you "
-    "name that item, in replies and in Genos text."
-)
+INSTRUCTION = "Name a task, note or milestone by pasting its `link_md`."
 
 #: Rows of these tools are notes of one family and do not say so.
 _UNTYPED_NOTES = {"list_note_folders": "personal"}
@@ -67,15 +65,16 @@ def with_instruction(instructions: str) -> str:
 
 
 def _label(name: Any) -> str:
-    """`name` made safe inside `[#…]`: one line, no brackets or backslashes (a title is text
-    somebody typed and must not close the label early), no invisible characters, and short."""
+    """`name` made safe inside `[#…]`: one line, no brackets, backslashes or backticks (a title is
+    text somebody typed; it must not close the label early, and a code span would break the link),
+    no invisible characters, and short."""
     text = str(name or "")
     text = "".join(
         " " if ch.isspace() else ch
         for ch in text
         if ch.isspace() or unicodedata.category(ch) not in ("Cc", "Cf")
     )
-    text = " ".join(text.translate(str.maketrans("", "", "[]\\")).split())
+    text = " ".join(text.translate(str.maketrans("", "", "[]\\`")).split())
     if len(text) > LABEL_MAX_CHARS:
         text = text[: LABEL_MAX_CHARS - 1].rstrip() + "…"
     return text
@@ -96,6 +95,15 @@ def markdown_link(name: Any, target: str) -> str | None:
     return f"[#{label}]({target})" if label else None
 
 
+def _says_it_has_no_task(row: dict[str, Any]) -> bool:
+    """A project-level task note has no task and no chip: it would paste as plain text. Only a row
+    that carries where the task would be can say so."""
+    if "task_id" in row:
+        return _id(row["task_id"]) is None
+    where = row.get("parent_context")
+    return isinstance(where, dict) and _id(where.get("task_id")) is None
+
+
 def _row_link(row: dict[str, Any], key: str, tool: str) -> str | None:
     kind = row.get("entity_type") or row.get("type")
     if not isinstance(kind, str):
@@ -107,6 +115,8 @@ def _row_link(row: dict[str, Any], key: str, tool: str) -> str | None:
         family = row.get("note_type") or _UNTYPED_NOTES.get(tool)
         note_id = _id(row.get("note_id"))
         if note_id is None or family not in _NOTE_FAMILIES or "title" not in row:
+            return None
+        if family == "task" and _says_it_has_no_task(row):
             return None
         return markdown_link(row.get("title") or "Untitled", f"note:{family}:{note_id}")
 

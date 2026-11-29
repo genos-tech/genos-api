@@ -3536,7 +3536,7 @@ def call(
     # MIP-2673, behind `MCP_RESULT_LINKS` (default off): a paste-ready link on each item row.
     # After the fences came off, so a label is the name as written; before the limits, so the
     # size cap counts it. Not after a delete: its rows name what is gone.
-    if result_links.links_on() and not tool.destructive:
+    if result_links.links_on() and not (tool.destructive or deleting == "status=Deleted"):
         payload = result_links.add_links(tool.name, payload)
 
     # The notice goes ahead of everything, in the text the model actually reads, on every read and
