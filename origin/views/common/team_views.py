@@ -627,10 +627,22 @@ class LeaveTeamView(AuthenticatedAPIView):
         # whatever this team's cross-team shares granted this person in
         # OTHER teams. See `remove_team_member` for why that cascade
         # cannot be skipped.
+        # Read BEFORE the rows go, for the live socket cut-off.
+        lost_projects, lost_channels = memberships_in_team(team.team_id, attendee_id)
         try:
             remove_team_member(team_id, attendee_id)
         except TeamBillingCancelFailed:
             return _billing_cancel_refused()
+        # Their open sockets leave the team's rooms now (MIP-2706). Never scope "team": the app
+        # answers that with a hard load of /workspace, which would override the Leave button's own
+        # way out. The push helper asks sockets to leave the team's room too (`leaveTeamRoom`).
+        push_membership_removed(
+            user_id=attendee_id,
+            team_id=team.team_id,
+            scope="channel",
+            project_ids=lost_projects,
+            channels=lost_channels,
+        )
         record_security_event(
             SecurityAction.MEMBER_REMOVED,
             request=request,

@@ -262,6 +262,19 @@ def change_member_role(project: ProjectMaster, user_id, role, *, request=None, a
     return previous
 
 
+def project_chats(project_id) -> list[tuple[int, str]]:
+    """[(channel kind, channel id)] of the project's chat, for the live socket cut-off when a
+    person leaves or is removed from the project (`push_membership_removed`)."""
+    from origin.models.chat.unified_models import Channel, ChannelKind
+
+    return [
+        (int(ChannelKind.PM), str(cid))
+        for cid in Channel.objects.filter(kind=ChannelKind.PM, project_id=project_id).values_list(
+            "id", flat=True
+        )
+    ]
+
+
 def remove_member(
     project: ProjectMaster, user_id, *, actor_id, unassign: bool, request=None, actor=None
 ) -> dict:
@@ -289,15 +302,9 @@ def remove_member(
         raise ProjectRefused("The project owner cannot be removed. Transfer ownership first.", 400)
     if not can_remove_member(actor_role, target_role):
         raise ProjectRefused("Only the project owner can remove an editor.", 403)
-    from origin.models.chat.unified_models import Channel, ChannelKind
     from origin.services import change_feed
 
-    pm_channels = [
-        (int(ChannelKind.PM), str(cid))
-        for cid in Channel.objects.filter(
-            kind=ChannelKind.PM, project_id=project.project_id
-        ).values_list("id", flat=True)
-    ]
+    pm_channels = project_chats(project.project_id)
     with transaction.atomic():
         row.delete()
         unassigned = clean_up_after_removal(

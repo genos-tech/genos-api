@@ -196,7 +196,17 @@ class ShareEndSocketCutOffTests(CrossTeamTestCase):
             "/api/v2/team/leave/",
             {"team_id": str(self.team_b.team_id), "attendee_id": str(self.b_viewer.id)},
         )
-        self.assert_guest_told(self.b_viewer, self.chat_payload(self.b_viewer, channel))
+        sent = self.pushes()[str(self.b_viewer.id)]
+        # The host team's push for the shared chat, beside the one for the team they left
+        # (MIP-2706).
+        self.assertEqual(
+            [p for p in sent if p["teamId"] == str(self.team_a.team_id)],
+            [self.chat_payload(self.b_viewer, channel)],
+        )
+        self.assertEqual(
+            [p["teamId"] for p in sent if p["teamId"] != str(self.team_a.team_id)],
+            [str(self.team_b.team_id)],
+        )
 
     def test_stop_sharing_a_project_names_it_and_its_chat(self):
         pm, grant = self.project_share(self.b_viewer)
