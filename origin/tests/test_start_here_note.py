@@ -226,6 +226,17 @@ class ContentTests(TestCase):
         self.assertEqual(len(titles), 7)
         self.assertEqual(set(start_here_note.LOCALES), {"ar", "en", "es", "fr", "hi", "ja", "zh"})
 
+    def test_every_locale_links_the_quick_start_page(self):
+        # MIP-2692: the page with every step in pictures.
+        with override_settings(FRONTEND_BASE_URL="https://app.example.test/", **ON):
+            for locale in start_here_note.LOCALES:
+                with self.subTest(locale=locale):
+                    blocks = start_here_note.build(locale)[1]
+                    self.assertIn("https://app.example.test/docs/quick-start", str(blocks))
+                    self.assertIn(start_here_note._COPY[locale]["quick_start_label"], str(blocks))
+        with override_settings(FRONTEND_BASE_URL="", **ON):
+            self.assertNotIn("quick-start", str(start_here_note.build("en")[1]))
+
     def test_spanish_and_chinese_menu_paths_match_the_app_labels(self):
         # MIP-2333: the app shows "Desarrolladores" (es) and "开发者" (zh) in
         # Settings; the note used "Revelador" and "开发商".
