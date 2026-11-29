@@ -89,7 +89,13 @@ class CreateSurfaceMentionActivitiesTests(BaseAPITestCase):
         self.assertEqual(Activity.objects.count(), 1)
 
     def test_removed_user_ids_are_deleted(self):
-        self._surface(entity_key="task:5", newly_mentioned_user_ids=[str(self.user.id)])
+        # A removal reaches only a row whose task the actor can open (MIP-2685).
+        task = TaskMaster.objects.create(team=self.team, title="T", reporter=self.user)
+        self._surface(
+            entity_key="task:5",
+            newly_mentioned_user_ids=[str(self.user.id)],
+            meta={"taskId": task.task_id},
+        )
         self.assertEqual(Activity.objects.count(), 1)
         # newly=[] + removed=[user] -> the row is deleted by deterministic key.
         result = self._surface(
