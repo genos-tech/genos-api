@@ -492,6 +492,8 @@ REST_FRAMEWORK = {
         "mcp_oauth_authorize": os.environ.get("THROTTLE_MCP_OAUTH_AUTHORIZE", "60/min"),
         "mcp_oauth_consent": os.environ.get("THROTTLE_MCP_OAUTH_CONSENT", "30/min"),
         "mcp_connections": os.environ.get("THROTTLE_MCP_CONNECTIONS", "60/min"),
+        # Per address, on the `file-purge` cron's own route (MIP-2281): one call a day.
+        "file_purge": "10/min",
     },
     # Per-IP throttling behind a proxy: both prod edges (Railway, Cloud
     # Run's front end) sit exactly one hop in front of gunicorn and
@@ -3051,6 +3053,16 @@ SOCKETS_INTERNAL_URL = os.environ.get("SOCKETS_INTERNAL_URL", "").rstrip("/")
 # name. Required with DEBUG off whenever SOCKETS_INTERNAL_URL is set, and must
 # differ from JWT_SECRET_KEY and COLLAB_INTERNAL_SECRET (`_validate_transport`).
 SOCKETS_INTERNAL_SECRET = os.environ.get("SOCKETS_INTERNAL_SECRET", "")
+
+# --- File-deleting purges (MIP-2281) ---
+# `purge_deleted_tasks`, `purge_detached_note_attachments` and `purge_orphaned_task_files` run on
+# THIS service (it has the media volume) when the `file-purge` cron asks. Unset or "off" does
+# nothing, "dry-run" counts only, "apply" deletes tasks and files for good; anything else is off.
+# Switch-on: genos-docs operations/FILE_PURGE.md.
+FILE_PURGE_MODE = os.environ.get("FILE_PURGE_MODE", "")
+# The secret the cron's call carries, for that route only (never one of the master keys): the same
+# value here and on the `file-purge` service. Unset or under 32 characters refuses every call.
+FILE_PURGE_TRIGGER_TOKEN = os.environ.get("FILE_PURGE_TRIGGER_TOKEN", "").strip()
 
 # --- Size cap on bodies written by an agent (MIP-822) ---
 # The most UTF-8 bytes of ONE note, comment, task or to-do-note body that an
