@@ -379,6 +379,8 @@ def _signed_in_response(user_data: dict, access: str, refresh: str) -> dict:
         "current_location": user_data["current_location"],
         "about_me": user_data["about_me"],
         "custom_status": user_data["custom_status"],
+        # The client sends no analytics for a marked account (MIP-2653), from its first page.
+        "is_internal": user_data["is_internal"],
     }
 
 

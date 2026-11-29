@@ -127,6 +127,16 @@ class ProfilePayloadTests(_TwoAccounts):
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
         return self.client.get("/api/v2/user/me/").data
 
+    def test_the_sign_in_response_carries_the_mark(self):
+        type(self.user2)._default_manager.filter(pk=self.user2.pk).update(is_email_verified=True)
+        res = self.client.post(
+            "/api/v2/user/signin/",
+            {"email": "other@example.com", "password": "otherpass123"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIs(res.json()["is_internal"], True)
+
     def test_me_carries_the_mark(self):
         self.assertIs(self.me(self.user)["is_internal"], False)
         self.assertIs(self.me(self.user2)["is_internal"], True)
