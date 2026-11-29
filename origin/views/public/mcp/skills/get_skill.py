@@ -10,7 +10,7 @@ from typing import Any
 
 from origin.search_engine.agent.tools import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.base import wrap_workspace_content
-from origin.services.skills import guard
+from origin.services.skills import guard, service
 from origin.services.skills import mcp as skills_mcp
 
 
@@ -29,7 +29,7 @@ def _get(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "argument_hint": wrap_workspace_content(guard.normalise(meta.argument_hint or "")) or None,
         "tags": list(meta.tags or []),
         "tool_level": found["tool_level"],
-        "visibility": skill.visibility,
+        "visibility": skill.visibility if found["author"] == "you" else service.shared_as(skill),
         "official": bool(skill.is_official),
         # 0 = the owner's own draft (the live text); a teammate or a reader always gets a version.
         "version_no": found["version_no"],

@@ -154,6 +154,11 @@ class Skill(models.Model):
     # What an operator last decided about a held, reported or taken-down skill (MIP-2044): the
     # sentence the author is shown, who decided and when. Empty while the skill was never moderated.
     moderation_reason = models.CharField(max_length=500, blank=True, default="")
+    # MIP-2676. Set by a first-public-version review hold of a skill the team already had: the
+    # visibility it was shared with then ("team" or "specific"). While that hold lasts, those
+    # readers keep reading and running it (`service.shared_as`); only the Hub listing waits.
+    # "" for every other hold and while nothing holds it.
+    review_audience = models.CharField(max_length=8, blank=True, default="", db_default="")
     moderated_at = models.DateTimeField(null=True, blank=True)
     moderated_by = models.ForeignKey(
         CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"

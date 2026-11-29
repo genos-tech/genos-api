@@ -140,14 +140,6 @@ class FirstPublicVersionTests(FirstReviewBase):
         self.assertEqual(str(caught.exception), APPROVED)
         self.assertNotIn("Last decision", self.show(skill))
 
-    def test_a_team_skill_going_public_waits_and_teammates_wait_with_it(self):
-        skill = self.skill(self.user2, "team", body_markdown="STEP: fine")
-        self.assertEqual(service.get_readable(self.user.pk, skill.id).pk, skill.pk)
-        service.update(self.user2, skill.id, fields(visibility="public", accept_terms=True))
-        self.assertEqual(self.status(skill), STATUS_IN_REVIEW)
-        with self.assertRaises(service.SkillNotFound):
-            service.get_readable(self.user.pk, skill.id)
-
     def test_a_restore_made_before_it_was_ever_public_does_not_skip_the_review(self):
         skill = self.skill(self.user2, "team", body_markdown="STEP: fine")
         Skill.objects.filter(pk=skill.pk).update(status=STATUS_REPORTED_HIDDEN)

@@ -35,7 +35,6 @@ from typing import Any
 
 from origin.models.common.user_models import CustomUser
 from origin.models.skills.skill_models import (
-    STATUS_ACTIVE,
     TOOL_LEVEL_READ,
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
@@ -174,7 +173,7 @@ def _find(user: CustomUser, team_id: Any, ref: Any) -> tuple[Any, SkillInstall |
         skill = service.get_readable(user.pk, value)
         # A key bound to one team reads that team's skills only, as `/name` runs them: the
         # owner's own and a team skill name that team's work. A public skill belongs to no team.
-        if skill.visibility != VISIBILITY_PUBLIC and str(skill.team_id) != str(team_id):
+        if service.shared_as(skill) != VISIBILITY_PUBLIC and str(skill.team_id) != str(team_id):
             raise service.SkillNotFound
         if service.is_owner(skill, user.pk):
             return skill, None
@@ -183,7 +182,7 @@ def _find(user: CustomUser, team_id: Any, ref: Any) -> tuple[Any, SkillInstall |
         # a hidden one the team owner can still see, are the same "not found" as a missing one.
         if (
             skill.visibility == VISIBILITY_PRIVATE
-            or skill.status != STATUS_ACTIVE
+            or not service.open_to_readers(skill)
             or skill.published_version_no <= 0
         ):
             raise service.SkillNotFound

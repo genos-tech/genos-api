@@ -243,7 +243,7 @@ def _retry_version(raw: Any) -> int | None:
 
 
 def _where(skill: Skill) -> str:
-    return WHERE_HUB if skill.visibility == VISIBILITY_PUBLIC else WHERE_TEAM
+    return WHERE_HUB if service.shared_as(skill) == VISIBILITY_PUBLIC else WHERE_TEAM
 
 
 def _is_official(skill: Skill) -> bool:
@@ -264,16 +264,16 @@ def _by_id(user: Any, team_id: str, skill_id: str) -> tuple[Skill, SkillInstall 
         if str(skill.team_id) != team_id:
             raise service.SkillNotFound
         return skill, None
-    if skill.visibility in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC):
+    if service.shared_as(skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC):
         # A team skill runs in its own team: its text names that team's work. A skill shared with
         # chosen people is the same (`get_readable` already asked its grants, live).
         if str(skill.team_id) != team_id:
             raise service.SkillNotFound
         # `can_read` lets the team owner (and a co-editor) SEE a hidden team skill, to show it again;
         # that is not a licence to run it. Hidden or taken down is not runnable: the same 404.
-        if skill.status != STATUS_ACTIVE or not service.is_team_member(team_id, user.pk):
+        if not service.open_to_readers(skill) or not service.is_team_member(team_id, user.pk):
             raise service.SkillNotFound
-    elif skill.visibility != VISIBILITY_PUBLIC:
+    elif service.shared_as(skill) != VISIBILITY_PUBLIC:
         raise service.SkillNotFound
     install = _install_of(user, skill)
     if install is None:
@@ -301,9 +301,9 @@ def _by_name(user: Any, team_id: str, slug: str) -> tuple[Skill, SkillInstall | 
         i
         for i in installs
         if member
-        and i.skill.visibility in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC)
+        and service.shared_as(i.skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC)
         and str(i.skill.team_id) == team_id
-        and i.skill.status == STATUS_ACTIVE
+        and service.open_to_readers(i.skill)
         and service.can_read(i.skill, user.pk)
     ]
     if len(team) == 1:
@@ -322,7 +322,7 @@ def _by_name(user: Any, team_id: str, slug: str) -> tuple[Skill, SkillInstall | 
         )
     # 3. installed public skills. `can_read` applies the public switch and the status.
     for install in installs:
-        if install.skill.visibility == VISIBILITY_PUBLIC and service.can_read(
+        if service.shared_as(install.skill) == VISIBILITY_PUBLIC and service.can_read(
             install.skill, user.pk
         ):
             return install.skill, install
@@ -337,7 +337,10 @@ def _suggest_install(user: Any, team_id: str, slug: str, member: bool) -> None:
     published = {"slug": slug, "published_version_no__gt": 0, "status": STATUS_ACTIVE}
     if member:
         offered = Skill.objects.filter(
-            service.shared_readers(user.pk), team_id=team_id, **published
+            service.shared_readers(user.pk),
+            team_id=team_id,
+            slug=slug,
+            published_version_no__gt=0,
         )
         if not service.public_enabled():
             offered = offered.filter(outside_source_at__isnull=True)
@@ -364,7 +367,7 @@ def _author_of(user: Any, skill: Skill) -> str:
         return AUTHOR_OFFICIAL
     return (
         AUTHOR_TEAMMATE
-        if skill.visibility in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC)
+        if service.shared_as(skill) in (VISIBILITY_TEAM, VISIBILITY_SPECIFIC)
         else AUTHOR_OUTSIDE
     )
 
@@ -381,13 +384,13 @@ def _load(
     check_confirmation: bool = True,
 ) -> ResolvedSkill:
     author = _author_of(user, skill)
-    if author != AUTHOR_YOU and skill.status != STATUS_ACTIVE:
+    if author != AUTHOR_YOU and not service.open_to_readers(skill):
         # Every lookup above already asks `can_read`; checked again where the text is read, so a
         # taken-down skill cannot run through a path that forgot to (a takedown is immediate).
         raise service.SkillNotFound
     service.refuse_stopped_copy(skill)  # `_by_id` / `_by_name` do not ask `can_read` for the owner
     note = ""
-    if published_only and skill.status != STATUS_ACTIVE:
+    if published_only and not service.open_to_readers(skill):
         # An unattended run never carries a skill that was hidden or taken down, the OWNER's own
         # included (`service.can_read` lets an owner read theirs, so the check is here). A team or
         # public skill that is hidden or taken down is already refused in `_by_id` / `_by_name`.
@@ -766,21 +769,22 @@ def runnable(user: Any, team_id: Any) -> list[dict[str, Any]]:
     # Installs only (MIP-2589). Public ones from anywhere; team ones of THIS team, which
     # `visible_to` limits to the people they are still shared with. A skill the team owner hid is
     # not offered, even to the team owner.
-    installable = Q(visibility=VISIBILITY_PUBLIC) | Q(
-        visibility__in=(VISIBILITY_TEAM, VISIBILITY_SPECIFIC), team_id=team_id
+    held = service.held_for_team_q()
+    installable = (Q(visibility=VISIBILITY_PUBLIC) & ~held) | (
+        (Q(visibility__in=(VISIBILITY_TEAM, VISIBILITY_SPECIFIC)) | held) & Q(team_id=team_id)
     )
     installs = list(
         SkillInstall.objects.select_related("skill__owner")
         .filter(user=user)
         .filter(
             skill__in=Skill.objects.filter(
-                service.visible_to(user.pk), installable, status=STATUS_ACTIVE
+                service.visible_to(user.pk), installable, Q(status=STATUS_ACTIVE) | held
             ).exclude(owner=user)
         )
         .order_by("skill__slug", "created_at")[: PICKER_GROUP_CAP * 2]
     )
-    team = [i for i in installs if i.skill.visibility != VISIBILITY_PUBLIC]
-    public = [i for i in installs if i.skill.visibility == VISIBILITY_PUBLIC]
+    team = [i for i in installs if service.shared_as(i.skill) != VISIBILITY_PUBLIC]
+    public = [i for i in installs if service.shared_as(i.skill) == VISIBILITY_PUBLIC]
     team, public = team[:PICKER_GROUP_CAP], public[:PICKER_GROUP_CAP]
     # The metadata a reader sees is the version's, never the owner's draft: one query for all.
     wanted = {i.skill_id: i.version_no for i in [*team, *public]}
@@ -827,14 +831,14 @@ def runnable(user: Any, team_id: Any) -> list[dict[str, Any]]:
             "publishedVersionNo": (
                 skill.published_version_no if group == GROUP_MINE else src.version_no
             ),
-            "visibility": skill.visibility,
+            "visibility": (skill.visibility if group == GROUP_MINE else service.shared_as(skill)),
             "isOfficial": skill.is_official,
             # What the schedule's skill picker shows and filters by (MIP-2398).
             "tags": list(src.tags or []),
             "tagChips": skill_tags.chips(
                 list(src.tags or []),
                 colours.get((str(skill.team_id), str(skill.owner_id))),
-                coloured=group == GROUP_MINE or skill.visibility != "public",
+                coloured=group == GROUP_MINE or service.shared_as(skill) != "public",
             ),
             "mine": group == GROUP_MINE,
             "ownerName": (skill.owner.username if skill.owner_id else "")
