@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 
+from django.conf import settings
 from django.db import transaction
 
 from apis.request_id import describe_exception
@@ -83,6 +84,8 @@ _COPY: dict[str, dict] = {
             "You can let an AI app such as Claude work in Genos as you. When you approve "
             "the connection you see what it asks for; deleting stays off unless you tick it."
         ),
+        "quick_start": "Every step with pictures: {link}",
+        "quick_start_label": "Quick start: Genos with Claude",
         "url_label": "Your Genos address for AI apps:",
         "url_hint": "Type it exactly as shown: no slash at the end and nothing after it.",
         "url_missing": "(ask your Genos admin for the API address; it ends in {path})",
@@ -119,6 +122,8 @@ _COPY: dict[str, dict] = {
             "Claude などの AI アプリに、あなたとして Genos の中で作業させることができます。"
             "接続を承認するときに要求内容が表示され、削除はチェックしない限りオフのままです。"
         ),
+        "quick_start": "手順を画像つきで見る：{link}",
+        "quick_start_label": "クイックスタート：Claude で Genos を使う",
         "url_label": "AI アプリ用の Genos のアドレス：",
         "url_hint": "表示のとおりに入力してください。末尾にスラッシュや「?」以降は付けません。",
         "url_missing": "（API のアドレスは管理者に確認してください。末尾は {path} です）",
@@ -157,6 +162,8 @@ _COPY: dict[str, dict] = {
             "Puedes dejar que una app de IA como Claude trabaje en Genos como tú. Al aprobar "
             "la conexión ves lo que pide; borrar sigue desactivado salvo que lo marques."
         ),
+        "quick_start": "Todos los pasos, con imágenes: {link}",
+        "quick_start_label": "Inicio rápido: Genos con Claude",
         "url_label": "Tu dirección de Genos para apps de IA:",
         "url_hint": "Escríbela tal cual: sin barra al final y sin nada después.",
         "url_missing": "(pide a tu administrador de Genos la dirección de la API; termina en {path})",
@@ -196,6 +203,8 @@ _COPY: dict[str, dict] = {
             "En approuvant la connexion, vous voyez ce qu'elle demande ; la suppression reste "
             "désactivée sauf si vous la cochez."
         ),
+        "quick_start": "Toutes les étapes, avec images : {link}",
+        "quick_start_label": "Démarrage rapide : Genos avec Claude",
         "url_label": "Votre adresse Genos pour les apps d'IA :",
         "url_hint": "Saisissez-la exactement ainsi : sans barre oblique à la fin et rien après.",
         "url_missing": (
@@ -238,6 +247,8 @@ _COPY: dict[str, dict] = {
             "करते समय आपको दिखता है कि वह क्या माँगता है; डिलीट करना बंद रहता है जब तक आप उसे "
             "चुन न लें।"
         ),
+        "quick_start": "चित्रों के साथ हर चरण: {link}",
+        "quick_start_label": "क्विक स्टार्ट: Claude के साथ Genos",
         "url_label": "AI ऐप्स के लिए आपका Genos पता:",
         "url_hint": "इसे ठीक वैसे ही लिखें: अंत में स्लैश नहीं और उसके बाद कुछ नहीं।",
         "url_missing": "(API का पता अपने Genos एडमिन से पूछें; वह {path} पर खत्म होता है)",
@@ -272,6 +283,8 @@ _COPY: dict[str, dict] = {
             "你可以让 Claude 等 AI 应用以你的身份在 Genos 中工作。批准连接时会显示它请求的权限；"
             "除非你勾选，否则删除权限保持关闭。"
         ),
+        "quick_start": "图文步骤：{link}",
+        "quick_start_label": "快速入门：用 Claude 使用 Genos",
         "url_label": "供 AI 应用使用的 Genos 地址：",
         "url_hint": "请按原样输入：末尾不要加斜杠，后面也不要加任何内容。",
         "url_missing": "（请向 Genos 管理员询问 API 地址，它以 {path} 结尾）",
@@ -307,6 +320,8 @@ _COPY: dict[str, dict] = {
             "يمكنك السماح لتطبيق ذكاء اصطناعي مثل Claude بالعمل في Genos نيابةً عنك. عند الموافقة "
             "على الربط ترى ما يطلبه التطبيق، ويبقى الحذف معطّلاً ما لم تحدده."
         ),
+        "quick_start": "كل خطوة بالصور: {link}",
+        "quick_start_label": "البدء السريع: Genos مع Claude",
         "url_label": "عنوان Genos لتطبيقات الذكاء الاصطناعي:",
         "url_hint": "اكتبه تمامًا كما هو: بلا شرطة مائلة في النهاية ولا شيء بعده.",
         "url_missing": "(اطلب عنوان واجهة API من مسؤول Genos؛ وينتهي بـ {path})",
@@ -362,6 +377,12 @@ def mcp_url() -> str:
     return mcp_oauth.resource_identifier()
 
 
+def quick_start_url() -> str:
+    """The public quick start page (MIP-2692), or "" when the app's own address is not known."""
+    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").rstrip("/")
+    return f"{base}/docs/quick-start" if base else ""
+
+
 def _markdown(locale: str) -> str:
     copy = _COPY[locale]
     lines = [copy["intro"], ""]
@@ -369,6 +390,10 @@ def _markdown(locale: str) -> str:
 
     url = mcp_url()
     lines += ["", f"## {copy['h_connect']}", "", copy["connect_intro"], ""]
+    guide = quick_start_url()
+    if guide:
+        link = f"[{copy['quick_start_label']}]({guide})"
+        lines += [copy["quick_start"].format(link=link), ""]
     if url:
         lines += [copy["url_label"], "", f"`{url}`", "", copy["url_hint"], ""]
     lines += [f"### {copy['h_claude']}", ""]
