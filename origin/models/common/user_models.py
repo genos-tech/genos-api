@@ -254,6 +254,13 @@ class CustomUser(blind_index.BlindIndexMixin, AbstractBaseUser, PermissionsMixin
 
     is_demo = models.BooleanField(default=False, db_index=True)
 
+    # A team-internal or test account (MIP-2653). It changes nothing the account can do: usage and
+    # funnel reports leave it out, AI cost reports show it on its own line (its spend is real
+    # money), and the web client sends no analytics for it. Set only by the
+    # `mark_internal_account` operator command, never from a request. Not `is_demo`, which
+    # changes behaviour.
+    is_internal = models.BooleanField(default=False, db_default=False)
+
     # When True, the GitHub PR-merge webhook will auto-close tasks
     # assigned to this user that this PR head branch references via the
     # task's display ID (e.g. branch `feature/GEN-42-foo` closes task

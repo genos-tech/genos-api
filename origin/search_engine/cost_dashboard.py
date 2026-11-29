@@ -25,6 +25,9 @@ would be worse than no dashboard, because it looks authoritative:
   * `AgentLlmCall` is never read here. It describes the same calls from
     the latency side; adding the two would double count.
 
+Team-internal and test accounts (`CustomUser.is_internal`, MIP-2653) stay in every total, as in
+the report, and their share is named on its own line under the headline figures.
+
 Self-contained by design: no CDN, no external font, no fetch. The output
 is one file an operator can open over SSH, mail, or drop in a ticket.
 """
@@ -41,6 +44,7 @@ from django.utils import timezone
 
 from origin.search_engine.llm.spend import SURFACE_UNATTRIBUTED
 from origin.search_engine.models import AiRequestCost, AiSpendEvent
+from origin.services.internal_accounts import internal_user_ids
 
 # Keep the page readable rather than exhaustive; the report and the ORM
 # are there for the long tail.
@@ -109,6 +113,7 @@ def collect(
         return data
 
     data["totals"] = _totals(events, requests)
+    data["internal"] = _internal(events)
     data["daily"] = _daily(events, cutoff, until)
     data["providers"] = _group(events, "provider", with_usd=True)
     data["models"] = _models(events)
@@ -120,6 +125,18 @@ def collect(
     data["users"] = _group(events, "user_id")[:_TOP_USERS] if by_user else []
     data["shadow"] = _shadow(requests)
     return data
+
+
+def _internal(events) -> dict:
+    """The marked accounts' share of the spend above. Counts only, no ids."""
+    agg = events.filter(user_id__in=internal_user_ids()).aggregate(
+        n=Count("id"), jpy=Sum("cost_jpy_milli"), usd=Sum("cost_usd_micro")
+    )
+    return {
+        "calls": int(agg["n"] or 0),
+        "jpy_milli": int(agg["jpy"] or 0),
+        "usd_micro": int(agg["usd"] or 0),
+    }
 
 
 def _shadow(requests) -> dict:
@@ -660,6 +677,15 @@ def _kpis(data: dict) -> str:
             "computed, never enforced",
         ),
     ]
+    internal = data.get("internal") or {}
+    if internal.get("calls"):
+        cards.append(
+            (
+                "Internal and test accounts",
+                yen(internal["jpy_milli"]),
+                f"{usd(internal['usd_micro'])} · {internal['calls']:,} call(s), in the totals",
+            )
+        )
     return (
         "<div class='kpis'>"
         + "".join(

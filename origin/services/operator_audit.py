@@ -74,6 +74,9 @@ ALLOWED_INTERACTIVE = frozenset(
         "check",
         "collectstatic",
         "help",
+        # Only changes what reports count and whether the web app sends analytics: no access,
+        # no data out, nothing destroyed. Writes its own row (ids and the operator).
+        "mark_internal_account",
         "migrate",
         "operator_access_report",  # ids and counts about one credential; writes its own row
         "operator_cutoff",

@@ -29,6 +29,10 @@ and only runs. This ledger covers every paid call on every surface. They
 describe overlapping calls from two tables, and adding them would double
 count. Neither supersedes the other.
 
+INTERNAL AND TEST ACCOUNTS (`CustomUser.is_internal`, MIP-2653) stay IN every total, because
+their spend is on the invoices, and the budget alarm counts it. The Totals section names their
+share on its own line, and `--by-user` tags them.
+
 RECONCILIATION is the point of the § Providers section: those USD totals
 are what you compare against the Anthropic, OpenAI and GCP invoices.
 Reconcile in USD — that is the currency the invoices are in and it
@@ -49,6 +53,7 @@ from origin.management.cron_command import CronCommand
 from origin.search_engine.llm.spend import SURFACE_UNATTRIBUTED
 from origin.search_engine.models import AiRequestCost, AiSpendEvent
 from origin.search_engine.spend_limits import month_spend_jpy_milli
+from origin.services.internal_accounts import internal_user_ids
 
 log = logging.getLogger(__name__)
 
@@ -176,6 +181,14 @@ class Command(CronCommand):
         out.append("\n-- Totals --")
         out.append(f"  spend: {_yen(total_jpy)}  ({_usd(int(agg['usd'] or 0))})")
         out.append(f"  paid calls: {agg['n'] or 0}   logical requests: {req['n'] or 0}")
+        mine = events.filter(user_id__in=internal_user_ids()).aggregate(
+            n=Count("id"), jpy=Sum("cost_jpy_milli"), usd=Sum("cost_usd_micro")
+        )
+        if mine["n"]:
+            out.append(
+                f"  of which internal and test accounts: {_yen(int(mine['jpy'] or 0))}  "
+                f"({_usd(int(mine['usd'] or 0))}), {mine['n']} paid call(s)"
+            )
         if n_ok:
             out.append(f"  cost per SUCCESSFUL request: {_yen(total_jpy // max(n_ok, 1))}")
         # What we deliberately ate: failures, and anything over a quote.
@@ -407,10 +420,12 @@ class Command(CronCommand):
     def _user_section(self, events, out: list[str]) -> None:
         out.append("\n-- By user --")
         rows = events.values("user_id").annotate(n=Count("id"), jpy=Sum("cost_jpy_milli"))
+        internal = internal_user_ids()
         for r in sorted(rows, key=lambda x: -(x["jpy"] or 0))[:20]:
+            tag = "  (internal)" if r["user_id"] in internal else ""
             out.append(
                 f"  {(r['user_id'] or '(none)'):<40} {r['n']:>6} calls  "
-                f"{_yen(int(r['jpy'] or 0)):>14}"
+                f"{_yen(int(r['jpy'] or 0)):>14}{tag}"
             )
 
     # ---------------------------------------------------------------- #

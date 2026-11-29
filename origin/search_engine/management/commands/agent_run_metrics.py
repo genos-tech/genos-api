@@ -15,6 +15,10 @@ project, so like `agent_judge_sample` it's a plain management command:
     python manage.py agent_run_metrics --days 30 --team <id>
     python manage.py agent_run_metrics --top-tools 25
 
+Team-internal and test accounts (`CustomUser.is_internal`, MIP-2653) are left out of every
+section, so the figures are about members. Their LLM calls and estimated cost get one line of
+their own under Totals: the money is real.
+
 What it answers:
   * Which LLM call is the latency/cost bottleneck — per model AND per
     purpose (loop / planning / synthesis), so a B3 planning split is
@@ -45,6 +49,7 @@ from django.db.models import Count, Sum
 from django.utils import timezone
 
 from origin.search_engine.models import AgentLlmCall, AgentRun, AgentStep
+from origin.services.internal_accounts import internal_user_ids
 
 
 def _cost_usd(model: str, prompt: int, cached: int, cache_write: int, output: int) -> float | None:
@@ -130,12 +135,19 @@ class Command(BaseCommand):
             runs = runs.filter(team_id=team_id)
             tool_steps = tool_steps.filter(run__team_id=team_id)
 
+        internal = internal_user_ids()
+        internal_calls = calls.filter(run__user_id__in=internal)
+        calls = calls.exclude(run__user_id__in=internal)
+        runs = runs.exclude(user_id__in=internal)
+        tool_steps = tool_steps.exclude(run__user_id__in=internal)
+
         header = f"=== Agent run metrics — last {days} day(s)" + (
             f", team {team_id}" if team_id else ""
         )
         self.stdout.write(header + " ===")
 
         if not calls.exists() and not runs.exists():
+            self._internal_line(internal_calls)
             self.stdout.write(
                 self.style.WARNING(
                     "No telemetry in this window. Runs capture it automatically "
@@ -150,6 +162,7 @@ class Command(BaseCommand):
         self._per_purpose_section(calls)
         self._tool_section(tool_steps, top_tools)
         self._totals_section(calls)
+        self._internal_line(internal_calls)
 
     # ---------------------------------------------------------------- #
     # Sections                                                         #
@@ -245,6 +258,41 @@ class Command(BaseCommand):
                 f"  {name[:32]:<32} {r['n']:>5} "
                 f"{_pct(lat, 50):>6}/{_pct(lat, 95)}/{max(lat) if lat else 0}"
             )
+
+    def _internal_line(self, calls) -> None:
+        """What the left-out accounts used. Silent when they used nothing."""
+        rows = calls.values("model").annotate(
+            n=Count("id"),
+            prompt=Sum("prompt_tokens"),
+            cached=Sum("cached_tokens"),
+            cache_write=Sum("cache_write_tokens"),
+            output=Sum("output_tokens"),
+            thought=Sum("thought_tokens"),
+            tool_prompt=Sum("tool_prompt_tokens"),
+        )
+        n = 0
+        cost = 0.0
+        unpriced = 0
+        for r in rows:
+            n += r["n"]
+            c = _cost_usd(
+                r["model"] or "",
+                (r["prompt"] or 0) + (r["tool_prompt"] or 0),
+                r["cached"] or 0,
+                r["cache_write"] or 0,
+                (r["output"] or 0) + (r["thought"] or 0),
+            )
+            if c is None:
+                unpriced += r["n"]
+            else:
+                cost += c
+        if not n:
+            return
+        extra = f", {unpriced} unpriced" if unpriced else ""
+        self.stdout.write(
+            f"  internal and test accounts (not in the figures above): {n} llm call(s), "
+            f"~${cost:.2f}{extra}"
+        )
 
     def _totals_section(self, calls) -> None:
         agg = calls.aggregate(

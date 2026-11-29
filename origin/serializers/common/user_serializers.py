@@ -51,6 +51,9 @@ class UserSerializer(serializers.ModelSerializer):
             # demo-only UI on it (MIP-837) instead of a localStorage flag
             # that outlives the session.
             "is_demo",
+            # A team-internal or test account (MIP-2653). Read-only: the client sends no
+            # analytics for it. Only the operator command sets it.
+            "is_internal",
         ]
 
         read_only_fields = [
@@ -82,6 +85,7 @@ class UserSerializer(serializers.ModelSerializer):
             "profile_image_file_name",
             # Set when the demo account is provisioned, never from a request.
             "is_demo",
+            "is_internal",
         ]
 
     def validate_current_location(self, value):
