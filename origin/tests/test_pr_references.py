@@ -12,9 +12,14 @@ from django.test import SimpleTestCase, override_settings
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import GithubWebhookRegistration
-from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliveryState
+from origin.models.task.task_delivery_models import (
+    TaskDelivery,
+    TaskDeliverySource,
+    TaskDeliveryState,
+)
 from origin.models.task.task_models import TaskComments
 from origin.services.pr_references import CLOSES, PART_OF, parse_pr_references
+from origin.services.task_delivery import record_delivery
 from origin.tests.test_github_webhook import WEBHOOK_SECRET, _sign
 from origin.tests.test_pr_merge_comment import _text
 from origin.tests.test_task_delivery import DeliveryBase, _pr_event
@@ -165,6 +170,24 @@ class PrReferenceWebhookTests(DeliveryBase):
         self._merge(ref="feature/HK-42-x", body="Part of HK-42")
 
         self.assertEqual(self._status(self.task), "Open")
+
+    def test_part_of_keeps_the_task_open_when_a_delivery_row_names_this_pr(self):
+        """MIP-2667: `add_task_delivery` linked the PR itself; "Part of" still wins."""
+        record_delivery(
+            task=self.task,
+            owner="owner",
+            repo="repo",
+            branch="",
+            pr_number=42,
+            state=TaskDeliveryState.OPEN,
+            source=TaskDeliverySource.MANUAL,
+        )
+
+        self._merge(body="Part of HK-42")
+
+        self.assertEqual(self._status(self.task), "Open")
+        row = TaskDelivery.objects.get(task=self.task)
+        self.assertEqual(row.state, TaskDeliveryState.MERGED)
 
     def test_part_of_pr_still_open_holds_the_close_of_another_pr(self):
         self._post(self._event("opened", number=50, body="Part of HK-42"))
