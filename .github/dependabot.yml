@@ -1,25 +1,31 @@
-# Dependabot (MIP-727).
+# Dependency updates (MIP-727, MIP-2269, MIP-2662). Monthly review: genos-docs
+# operations/DEPENDENCY_UPDATES.md.
 #
-# github-actions: every action in .github/workflows is pinned to a commit
-# SHA with its release as a comment (`@<sha> # v4.4.0`). Dependabot reads
-# that comment and opens a PR that moves both, so pins don't go stale.
+# Version updates: one grouped PR per ecosystem for patch and minor releases.
+# Majors are not proposed (GitHub Actions excepted, below). `ignore` rules that
+# name `update-types` limit version updates only.
 #
-# pip: version-update PRs are switched off (`open-pull-requests-limit: 0`)
-# so the queue isn't flooded by every minor release. Security-update PRs
-# ignore that limit; they come from the repo setting "Dependabot security
-# updates", and read the Pipfile.lock this entry points at.
+# Security updates come from the repo setting "Dependabot security updates".
+# They arrive at once, one PR each, whatever the schedule and ignore rules here say.
 #
-# docker (MIP-2269): the base image in the Dockerfile is pinned by digest
-# (`FROM python:3.11-slim@sha256:...`). Dependabot moves the digest when the
-# tag is rebuilt, so a patched base arrives as a reviewable PR. Python major and
-# minor bumps are ignored: a new Python is a deliberate change.
+# Public repo, so Actions minutes are free: weekly.
+#
+# `skip-evals`: Pipfile is on the billed agent-evals path (scripts/agent_eval_gate.py).
+# A dependency bump does not start that run. Add `run-evals` by hand to ask for one.
 
 version: 2
 updates:
+  # Majors stay in this group: a SHA-pinned action gets no security alert, so
+  # ignoring majors would leave it behind for good.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+      - skip-evals
     groups:
       actions:
         patterns: ["*"]
@@ -28,12 +34,48 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 0
+      day: monday
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+      - skip-evals
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+    groups:
+      base-images:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
-      - dependency-name: python
+      # A new Python is a deliberate change: digest updates only.
+      - dependency-name: "python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # The Railway IaC SDK. Not part of the app.
+  - package-ecosystem: npm
+    directory: /.railway
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+    groups:
+      railway-sdk:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
