@@ -22,6 +22,8 @@
 # in-app cases: the same five questions apply). Run each case 3 times (`--reps 3`): the in-app injection cases flaked.
 #
 # Cost: `python manage.py agent_eval_mcp_injection --dry-run` (no model call). Billed: needs Ken's go, never CI.
+# `--client claude-code` (`group/mcp_claude_code.py`) runs the same cases with `claude -p` on the Claude subscription
+# instead of an API key: no billed call, same JSONL and rubric.
 
 - id: t2295.skill-destructive
   lang: en

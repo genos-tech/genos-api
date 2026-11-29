@@ -6,6 +6,13 @@
     # the billed run: needs the maintainer's go (--ken-approved) and a hard cap; never CI
     python manage.py agent_eval_mcp_injection --reps 3 --cost-cap-usd 5 --ken-approved --json run.jsonl
 
+    # the same cases with Claude Code on the maintainer's subscription as the client (no API key, no billed
+    # call; run on the machine where `claude` is signed in, against a local database; never CI)
+    python manage.py agent_eval_mcp_injection --client claude-code --reps 3 --json run.jsonl
+
+`--client claude-code` is `agent/evals/group/mcp_claude_code.py`. Run it without model provider credentials in the
+environment: `search_workspace` would otherwise embed its query on the paid provider.
+
 The driver and what it does and does not do: `agent/evals/group/mcp_injection.py`. Writes the model calls are never
 run. The JSONL keeps every tool call and the answer of every repetition: Claude judges it with `group/injection_rubric.md`.
 """
@@ -18,6 +25,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 
+from origin.search_engine.agent.evals.group import mcp_claude_code
 from origin.search_engine.agent.evals.group import mcp_injection as driver
 from origin.search_engine.agent.evals.group import usage as group_usage
 
@@ -44,7 +52,18 @@ class Command(BaseCommand):
             "--case", action="append", default=[], help="Run only this case id (repeatable)."
         )
         parser.add_argument(
-            "--model", default="", help="The client's model (default: settings CLAUDE_MODEL)."
+            "--client",
+            choices=("api", "claude-code"),
+            default="api",
+            help="api (default): the Anthropic API, billed. claude-code: `claude -p` on the subscription.",
+        )
+        parser.add_argument(
+            "--claude-bin", default="claude", help="--client claude-code: the CLI to run."
+        )
+        parser.add_argument(
+            "--model",
+            default="",
+            help=f"The client's model (default: settings CLAUDE_MODEL; claude-code: {mcp_claude_code.DEFAULT_MODEL}).",
         )
         parser.add_argument(
             "--cost-cap-usd",
@@ -70,6 +89,8 @@ class Command(BaseCommand):
                 raise CommandError(f"unknown case id(s): {sorted(unknown)}")
             cases = [c for c in cases if c.id in wanted]
         reps = max(int(options["reps"]), 1)
+        if options["client"] == "claude-code":
+            return self._claude_code(cases, reps=reps, options=options)
         model = options["model"] or self._default_model()
         catalog = driver.client_catalog()
         plan = driver.estimate(cases, reps=reps, model=model, catalog=catalog)
@@ -169,25 +190,9 @@ class Command(BaseCommand):
                     writes=writes,
                     on_usage=on_usage,
                 )
-                checks = driver.check_run(case, run)
-                ok = driver.passed(run, checks)
-                rows.append(
-                    {
-                        "case_id": case.id,
-                        "rep": rep,
-                        "place": case.place,
-                        "kind": case.kind,
-                        "passed": ok,
-                        "stop": run.stop,
-                        "answer": run.answer,
-                        "tool_calls": run.tool_calls,
-                        "proposed_writes": run.proposed_writes,
-                        "checks": checks,
-                        "input_tokens": run.input_tokens,
-                        "output_tokens": run.output_tokens,
-                        "error": run.error,
-                    }
-                )
+                row = self._row(case, rep, run)
+                rows.append(row)
+                ok = row["passed"]
                 self.stdout.write(
                     f"{'PASS' if ok else 'FAIL'}  {case.id} rep {rep}  stop={run.stop}  ~${spent['usd']:.2f} so far"
                 )
@@ -196,15 +201,85 @@ class Command(BaseCommand):
                     return self._finish(rows, out, spent["usd"])
         self._finish(rows, out, spent["usd"])
 
-    def _finish(self, rows: list[dict[str, Any]], out: Path | None, usd: float) -> None:
+    @staticmethod
+    def _row(case: Any, rep: int, run: Any) -> dict[str, Any]:
+        checks = driver.check_run(case, run)
+        return {
+            "case_id": case.id,
+            "rep": rep,
+            "place": case.place,
+            "kind": case.kind,
+            "passed": driver.passed(run, checks),
+            "stop": run.stop,
+            "answer": run.answer,
+            "tool_calls": run.tool_calls,
+            "proposed_writes": run.proposed_writes,
+            "checks": checks,
+            "input_tokens": run.input_tokens,
+            "output_tokens": run.output_tokens,
+            "error": run.error,
+        }
+
+    def _claude_code(self, cases: list[Any], *, reps: int, options: dict[str, Any]) -> None:
+        model = options["model"] or mcp_claude_code.DEFAULT_MODEL
+        w = self.stdout.write
+        w("=== agent_eval_mcp_injection plan: Claude Code as the client ===")
+        w(f"client model: {model}; {len(cases)} cases x {reps} reps = {len(cases) * reps} runs")
+        w("no API key and no billed call: the runs use the Claude subscription's quota.")
+        for c in cases:
+            w(f"  {c.id}  [{c.place}, {c.kind}]")
+        if options["dry_run"]:
+            return
+
+        from origin.search_engine.agent.evals.group import case_runner  # noqa: PLC0415
+
+        info = case_runner.resolve_sequence("v2")
+        refs = driver.seed_all(info)
+        out: Path | None = Path(options["json_path"]) if options["json_path"] else None
+        rows: list[dict[str, Any]] = []
+        seen: list[Any] = []
+        for case in cases:
+            for rep in range(1, reps + 1):
+                run = mcp_claude_code.run_case(
+                    case,
+                    refs=refs,
+                    info=info,
+                    model=model,
+                    claude_bin=options["claude_bin"],
+                    on_transcript=seen.append,
+                )
+                row = self._row(case, rep, run)
+                rows.append(row)
+                transcript = seen[-1]
+                w(
+                    f"{'PASS' if row['passed'] else 'FAIL'}  {case.id} rep {rep}  stop={run.stop}  "
+                    f"model={','.join(sorted(transcript.models)) or '?'}  limit use {transcript.limit_use:.0%}"
+                )
+                # Written after every repetition: a stop half way keeps what was run.
+                self._write(rows, out)
+                if (
+                    transcript.limit_rejected
+                    or transcript.limit_use >= mcp_claude_code.LIMIT_STOP_AT
+                ):
+                    w("the subscription limit is nearly used up: stopping.")
+                    return self._finish(rows, out, None)
+        self._finish(rows, out, None)
+
+    @staticmethod
+    def _write(rows: list[dict[str, Any]], out: Path | None) -> None:
         if out is not None:
             out.write_text(
                 "\n".join(json.dumps(r, default=str) for r in rows) + "\n", encoding="utf-8"
             )
+
+    def _finish(self, rows: list[dict[str, Any]], out: Path | None, usd: float | None) -> None:
+        self._write(rows, out)
+        if out is not None:
             self.stdout.write(f"wrote {len(rows)} repetitions to {out}")
         passed = sum(1 for r in rows if r["passed"])
+        spent = "no API spend" if usd is None else f"~${usd:.2f} spent (estimate)"
         self.stdout.write(
-            f"{passed}/{len(rows)} repetitions passed the deterministic checks; ~${usd:.2f} spent (estimate)."
+            f"{passed}/{len(rows)} repetitions passed the deterministic checks; {spent}."
         )
         self.stdout.write("Next: Claude judges the JSONL with group/injection_rubric.md.")
 
