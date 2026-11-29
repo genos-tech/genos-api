@@ -222,6 +222,11 @@ fail the command and are left out of the `Gated` pass count and metrics that the
 70 other cases, mrr 0.78, recall 0.84; the derivation is in `scripts/retrieval_gate.py`). Mark a case only
 with that kind of evidence; `origin.tests.test_retrieval_documented_red` pins the exact set.
 
+A run whose actor is `dependabot[bot]` never starts (both jobs skip). A bump that moves an AI or search
+library (google-genai, the Vertex client libraries, openai, anthropic, the OpenSearch client) gets one
+manual run when the master session asks for it (`workflow_dispatch` on the branch, or the `run-evals`
+label). A person's own push to a Dependabot branch is that person's run: keep its `skip-evals` label.
+
 There is no run on a push to `main` and no behaviour smoke. `skip-evals` forces a skip. A cheap `gate` job
 (no secrets, no Vertex, no Python dependencies) lists the PR's changed files and runs
 `scripts/agent_eval_gate.py`: a changed retrieval file, the `run-evals` label, a dispatch or the weekly
