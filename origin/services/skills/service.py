@@ -787,6 +787,33 @@ def hold_finding(skill: Skill) -> tuple[SkillVersion, dict] | None:
     return (newest, result) if result["held"] else None
 
 
+def flagged_pinned_versions(skill: Skill) -> list[int]:
+    """Older versions of a PUBLIC skill that an install is pinned to and today's scan flags
+    (MIP-2654), for the operator's rescan to name. Reads only, holds nothing: the newest version
+    is `hold_finding`'s, and a hold would stop that one too. Only versions a reader can still run
+    (from `public_from_version_no` on). A version recorded as held and then restored by an operator
+    is not named again. A retried answer's version with no install pinned to it is not looked at."""
+    if skill.visibility != VISIBILITY_PUBLIC or skill.status != STATUS_ACTIVE:
+        return []
+    newest = skill.versions.order_by("-version_no").first()
+    if newest is None:
+        return []
+    pinned = skill.versions.filter(
+        version_no__in=SkillInstall.objects.filter(skill=skill).values("version_no"),
+        version_no__gte=skill.public_from_version_no,
+        version_no__lt=newest.version_no,
+    ).order_by("version_no")
+    flagged = []
+    for version in pinned:
+        held = (version.scan_result or {}).get("held")
+        if held and operator_restored(skill, version):
+            continue
+        extra = (version.title, version.description)
+        if held or guard.scan(version.body_markdown, extra=extra).held:
+            flagged.append(version.version_no)
+    return flagged
+
+
 def hold_if_flagged(skill: Skill) -> bool:
     """A PUBLIC skill whose newest version the scan flags (`hold_finding`) goes `in_review`: nobody
     but the owner reads or runs it until an operator decides (`moderation.restore` lets it out). Team
