@@ -203,6 +203,9 @@ def _row(
         # An operator's decision about the author's own skill: shown so they know why it stopped.
         if skill.status in service.MODERATED_STATUSES:
             out["moderationReason"] = skill.moderation_reason
+            # Lets the app show this one in the reader's language (MIP-2665).
+            if service.is_first_review_hold(skill):
+                out["moderationKind"] = "first_review"
     if starred is not None:
         out["starred"] = starred
     return out
