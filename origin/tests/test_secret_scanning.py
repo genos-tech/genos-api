@@ -14,7 +14,7 @@ from django.utils import timezone
 from origin.models.chat.unified_models import Activity, ActivityType
 from origin.models.common.api_key_models import ApiKey, generate_key, hash_key
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
-from origin.services import secret_scanning
+from origin.services import mcp_notice, secret_scanning
 from origin.tests.test_base import BaseAPITestCase
 
 URL = "/api/public/v1/secret-scanning/"
@@ -99,6 +99,19 @@ class SecretScanningTests(BaseAPITestCase):
                 meta__action="leaked_key",
             ).exists()
         )
+
+    def test_the_push_title_is_the_approved_sentence_without_the_key_name(self):
+        raw, _ = self._make_key()
+        self._post([self._match(raw)])
+        meta = Activity.objects.get(meta__action="leaked_key").meta
+        self.assertEqual(
+            mcp_notice.push_title(meta, meta["app"]),
+            "GitHub found one of your API keys in a public place, so Genos revoked it. "
+            "Create a new key if you still need one.",
+        )
+        # Every other notice keeps "<app> <sentence>".
+        other = {"verb": "created", "kind": "task", "count": 1, "items": [{"displayId": "QR-1"}]}
+        self.assertEqual(mcp_notice.push_title(other, "Claude"), "Claude created task QR-1")
 
     def test_unknown_revoked_and_expired_keys_are_false_positives(self):
         raw_revoked, key = self._make_key()
