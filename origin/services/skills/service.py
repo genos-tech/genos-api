@@ -124,6 +124,17 @@ SKILLS_MAX_BY_TIER: dict[str, int | None] = {
 # cannot share it again, until an operator restores it (MIP-2044, `moderation.py`).
 MODERATED_STATUSES = frozenset({STATUS_IN_REVIEW, STATUS_REPORTED_HIDDEN, STATUS_TAKEN_DOWN})
 
+# `settings.GENOS_SKILLS_PUBLIC_REVIEW` (MIP-2665), and what the author of a version held by it is
+# told. The sentence is the owner's approved wording; it is also how such a hold is recognised
+# (`is_first_review_hold`), so change it only together with a data fix of the rows that carry it.
+REVIEW_FIRST_VERSION = "first_public_version"
+REVIEW_AUTHOR_FIRST_SKILL = "author_first_skill"
+REVIEW_OFF = "off"
+FIRST_REVIEW_REASON = (
+    "Thanks! New public skills get a short review before they're listed in Genos Hub. "
+    "We'll list it once it's checked; nothing for you to do."
+)
+
 _VISIBILITIES = (VISIBILITY_PRIVATE, VISIBILITY_TEAM, VISIBILITY_SPECIFIC, VISIBILITY_PUBLIC)
 
 # How many grants one skill may carry (people and groups together).
@@ -258,6 +269,8 @@ def refuse_stopped_copy(skill: Skill) -> None:
 
 def refuse_if_moderated(skill: Skill) -> None:
     """The owner of a held, hidden or taken-down skill may not share it again themselves."""
+    if is_first_review_hold(skill):
+        raise SkillForbidden(FIRST_REVIEW_REASON)  # nothing is wrong with it: no "Reason:"
     if skill.status in MODERATED_STATUSES:
         raise SkillForbidden(
             "This skill is waiting for a Genos operator, so it cannot be shared right now."
@@ -828,20 +841,66 @@ def hold_if_flagged(skill: Skill) -> bool:
         # Keep what held it on the row, for `--show` (a queryset update: the instance is immutable).
         SkillVersion.objects.filter(pk=newest.pk).update(scan_result=result)
     codes = ", ".join(result.get("codes") or [])
-    skill.status = STATUS_IN_REVIEW
-    skill.moderation_reason = (
+    _hold(
+        skill,
         f"The automatic check flagged version {newest.version_no} ({codes}). "
-        "An operator will look at it before it is shared."
-    )[:500]
+        "An operator will look at it before it is shared.",
+    )
+    logger.warning("skills: %s held for review (%s)", skill.pk, codes)
+    return True
+
+
+def _hold(skill: Skill, reason: str, *, why: str = "") -> None:
+    """Put the skill `in_review`, tell its author `reason` and alert the operator (`why` names a hold
+    that is not the scan's). Inside a transaction."""
+    skill.status = STATUS_IN_REVIEW
+    skill.moderation_reason = reason[:500]
     skill.moderated_at = timezone.now()
     skill.moderated_by = None
     skill.save(update_fields=["status", "moderation_reason", "moderated_at", "moderated_by"])
-    logger.warning("skills: %s held for review (%s)", skill.pk, codes)
     from origin.services.skills import notices, operator_alerts  # noqa: PLC0415
 
     notices.notify_author(skill, notices.HELD)
-    operator_alerts.tell(skill, operator_alerts.HELD)
+    operator_alerts.tell(skill, operator_alerts.HELD, hold_reason=why)
+
+
+def first_review_applies(skill: Skill) -> bool:
+    """Whether a skill going public for the FIRST time waits for the operator even with a clean scan
+    (MIP-2665, `settings.GENOS_SKILLS_PUBLIC_REVIEW`). The caller knows it is the first time."""
+    rule = settings.GENOS_SKILLS_PUBLIC_REVIEW
+    if skill.is_official or rule == REVIEW_OFF:
+        return False
+    if rule != REVIEW_AUTHOR_FIRST_SKILL:
+        return True  # the default, and an unknown value: review rather than list
+    # Let out before: another skill of the author that has been public and is not stopped.
+    return not (
+        Skill.objects.filter(
+            owner_id=skill.owner_id,
+            is_official=False,
+            public_from_version_no__gt=0,
+            status=STATUS_ACTIVE,
+        )
+        .exclude(pk=skill.pk)
+        .exists()
+    )
+
+
+def hold_for_first_review(skill: Skill) -> bool:
+    """Hold a skill's first public version for the operator (MIP-2665). Called only on the way to
+    public for the first time, after `hold_if_flagged`: a flagged text keeps the scan's reason.
+    `operator_restored` is not asked: a restore before the first time public judged private or team
+    sharing, not a Hub listing. A restored first-review version is never "first" again. True when
+    the skill was held. Inside a transaction."""
+    if skill.status != STATUS_ACTIVE or not first_review_applies(skill):
+        return False
+    _hold(skill, FIRST_REVIEW_REASON, why="first public version review")
+    logger.warning("skills: %s held for its first public version review", skill.pk)
     return True
+
+
+def is_first_review_hold(skill: Skill) -> bool:
+    """Whether the skill waits only because it is new to the Hub: nothing was flagged."""
+    return skill.status == STATUS_IN_REVIEW and skill.moderation_reason == FIRST_REVIEW_REASON
 
 
 def public_problems(skill: Skill, blocks: list[dict]) -> list[str]:
@@ -1205,6 +1264,12 @@ def _set_visibility(
     if visibility == VISIBILITY_PUBLIC:
         if not public_enabled():
             raise SkillForbidden("Public skills are not available yet.")
+        # Nobody reads a hidden skill, and no hold applies to one: going public now would spend
+        # its first public time without a review (MIP-2665).
+        if skill.status == STATUS_HIDDEN_BY_TEAM:
+            raise SkillForbidden(
+                "The team owner hid this skill, so it cannot be made public until they show it."
+            )
         problems = public_problems(skill, _live_blocks(skill))
         if problems:
             raise SkillError(
@@ -1244,11 +1309,14 @@ def _set_visibility(
         return
     cut_version(skill, user)  # None when the text is the newest version's already
     if visibility == VISIBILITY_PUBLIC:
+        # Set on the way to public and never cleared: 0 means the skill has never been public.
+        first_time_public = skill.public_from_version_no == 0
         # The version just checked is the first a stranger may open; the team-only history before
         # it never passed the public checklist.
         skill.public_from_version_no = skill.published_version_no
         skill.save(update_fields=["public_from_version_no"])
-        hold_if_flagged(skill)
+        if not hold_if_flagged(skill) and first_time_public:
+            hold_for_first_review(skill)
         newest = skill.versions.filter(version_no=skill.published_version_no).first()
         if newest is not None:  # a version cut while team-only has no directory columns yet
             hub.refresh_listing(skill, newest)

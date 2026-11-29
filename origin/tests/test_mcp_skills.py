@@ -40,7 +40,9 @@ from origin.views.public.mcp.skills.list_my_skills import LIST_MY_SKILLS
 SKILL_TOOLS = ("list_my_skills", "get_skill", "run_skill")
 
 
-@override_settings(GENOS_SKILLS=True, GENOS_SKILLS_PUBLIC=True)
+@override_settings(
+    GENOS_SKILLS=True, GENOS_SKILLS_PUBLIC=True, GENOS_SKILLS_PUBLIC_REVIEW="off"
+)
 class McpSkillBase(McpBase, RunBase):
     def setUp(self):
         super().setUp()

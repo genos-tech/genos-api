@@ -3070,6 +3070,15 @@ AGENT_MAX_BODY_BYTES = int(os.environ.get("AGENT_MAX_BODY_BYTES") or "262144")
 # report and takedown: MIP-2044): the design forbids a public directory before it.
 GENOS_SKILLS = os.environ.get("GENOS_SKILLS", "false").lower() == "true"
 GENOS_SKILLS_PUBLIC = os.environ.get("GENOS_SKILLS_PUBLIC", "false").lower() == "true"
+# Which public versions wait for the operator's review even when the scan passes (MIP-2665, decided
+# 2026-11-29, while authors are few). Never an official skill; private and team skills never wait.
+#   "first_public_version" (default): the first time each skill is made public.
+#   "author_first_skill": only while the author has no public skill that was let out.
+#   "off": the scan alone holds.
+# Any other value is read as the default (`service.first_review_applies`).
+GENOS_SKILLS_PUBLIC_REVIEW = (
+    os.environ.get("GENOS_SKILLS_PUBLIC_REVIEW", "").strip().lower() or "first_public_version"
+)
 
 # --- HTML notes (MIP-2214) ---
 # HTML_NOTES turns on saving an HTML page as a read-only note: the MCP tool `save_html_note`, its

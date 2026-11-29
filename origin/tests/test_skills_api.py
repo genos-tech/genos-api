@@ -34,7 +34,11 @@ def detail(skill_id, suffix=""):
     return f"{LIST}{skill_id}/{suffix}"
 
 
-@override_settings(GENOS_SKILLS=True, GENOS_SKILLS_PUBLIC=True)
+# The first-public-version review (MIP-2665) is off for the suites built on this base: they are
+# about what a listed skill does. `test_skills_first_review_mip2665` turns it on.
+@override_settings(
+    GENOS_SKILLS=True, GENOS_SKILLS_PUBLIC=True, GENOS_SKILLS_PUBLIC_REVIEW="off"
+)
 class SkillBase(BaseAPITestCase):
     # The confirmation before a run (MIP-2192: the first-run card of an outside author's version, the
     # warning on a copy of a harmful skill) is tested in `test_skills_confirm.py`. Everywhere else the

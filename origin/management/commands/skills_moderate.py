@@ -13,6 +13,10 @@ makes the two decisions, through `services/skills/moderation.py` (the same funct
     python manage.py skills_moderate --restore  <skill-id> [--reason "..."] --operator <staff username>
     python manage.py skills_moderate --rescan [--apply]              # after the scan patterns change
 
+FIRST PUBLIC VERSION (MIP-2665). A non-official skill made public for the first time is held even
+with a clean scan (`GENOS_SKILLS_PUBLIC_REVIEW`); `--show` says so, and `--restore` lets it out.
+`--rescan` is about scan findings only.
+
 RESCAN (MIP-2647). A version is scanned when it is published, so a public skill listed before the
 patterns were widened keeps its old result. `--rescan` scans every active public skill's published
 version again and prints counts and the ids that would be held; `--apply` holds them exactly as a
@@ -115,7 +119,9 @@ class Command(BaseCommand):
         if skill is None:
             raise CommandError("No such skill.")
         self.stdout.write(f"/{skill.slug}  {skill.title}  [{skill.visibility}, {skill.status}]")
-        if skill.moderation_reason:
+        if service.is_first_review_hold(skill):
+            self.stdout.write("Held for: first public version review (the scan flagged nothing).")
+        elif skill.moderation_reason:
             self.stdout.write(f"Last decision: {skill.moderation_reason}")
         if skill.takedown_harmful:
             self.stdout.write("Taken down as HARMFUL: copies need their owner's confirmation.")
