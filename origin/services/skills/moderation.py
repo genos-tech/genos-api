@@ -125,10 +125,10 @@ def report(
 
 
 def _maybe_hide(skill: Skill) -> bool:
-    """Hide an `active` skill once enough different accounts have an open report in the window,
+    """Hide a skill somebody runs (`active`, or held for the Hub listing only, MIP-2676) once enough different accounts have an open report in the window,
     and tell the operator; True when it was hidden now. Inside a transaction with the skill row
     locked."""
-    if skill.status != STATUS_ACTIVE:
+    if not service.open_to_readers(skill):
         return False
     since = timezone.now() - HIDE_WINDOW
     # An account whose earlier report on THIS skill an operator dismissed does not count toward
@@ -151,9 +151,18 @@ def _maybe_hide(skill: Skill) -> bool:
     )
     if reporters >= HIDE_AFTER_REPORTERS:
         skill.status = STATUS_REPORTED_HIDDEN
+        skill.review_audience = ""
         skill.moderation_reason = f"Hidden after {reporters} reports, waiting for an operator."
         skill.moderated_at = timezone.now()
-        skill.save(update_fields=["status", "moderation_reason", "moderated_at", "updated_at"])
+        skill.save(
+            update_fields=[
+                "status",
+                "review_audience",
+                "moderation_reason",
+                "moderated_at",
+                "updated_at",
+            ]
+        )
         logger.warning("skills: %s hidden after %d reports", skill.pk, reporters)
         notices.notify_author(skill, notices.HIDDEN)
         operator_alerts.tell(skill, operator_alerts.HIDDEN)

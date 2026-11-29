@@ -8,9 +8,11 @@ from __future__ import annotations
 from django.test import override_settings
 
 from origin.models.common.inbox_models import InboxItems
+from origin.models.common.team_models import TeamMembers
 from origin.models.skills.skill_models import (
     STATUS_ACTIVE,
     STATUS_IN_REVIEW,
+    STATUS_REPORTED_HIDDEN,
     Skill,
 )
 from origin.services.skills import hub, mcp, moderation, notices, run, service
@@ -153,6 +155,33 @@ class FirstReviewHoldTests(TeamKeepsItBase):
         with self.assertRaises(service.SkillNotFound):
             self.resolve({"id": str(skill.id)})
         self.assertEqual(self.picker(self.user), [])
+
+    def test_reports_still_hide_it_from_the_team(self):
+        skill = self.team_skill_made_public()
+        fourth = type(self.user).objects.create_user(
+            username="fourth", email="fourth@example.com", password="x-pass-123"
+        )
+        TeamMembers.objects.create(team=self.team, attendee=fourth)
+        for reporter in (self.user, self.third, fourth):
+            moderation.report(reporter, skill.id, "spam", "")
+        skill.refresh_from_db()
+        self.assertEqual((skill.status, skill.review_audience), (STATUS_REPORTED_HIDDEN, ""))
+        with self.assertRaises(service.SkillNotFound):
+            service.get_readable(self.user.pk, skill.id)
+
+    def test_its_name_stays_taken_in_the_team(self):
+        self.team_skill_made_public()
+        with self.assertRaises(service.SkillNameTaken):
+            self.skill(self.third, "team")
+        other = self.skill(self.third, "team", slug="other")
+        with self.assertRaises(service.SkillNameTaken):
+            service.update(self.third, other.id, service.Fields(slug="report"))
+
+    def test_renaming_it_cannot_take_a_teammates_name(self):
+        skill = self.team_skill_made_public()
+        self.skill(self.third, "team", slug="other")
+        with self.assertRaises(service.SkillNameTaken):
+            service.update(self.user2, skill.id, service.Fields(slug="other"))
 
     def test_a_leaver_stops_sharing_with_their_chosen_people(self):
         skill = self.skill(

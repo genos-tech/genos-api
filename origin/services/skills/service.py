@@ -1057,15 +1057,19 @@ def name_conflict(
     A private skill is never compared with anybody else's skills, so the answer cannot reveal that
     someone else's private skill exists. `exclude` is the skill being renamed or shared."""
 
-    def taken(**where: Any) -> bool:
-        qs = Skill.objects.filter(slug=slug, **where)
+    def taken(*conditions: Q, **where: Any) -> bool:
+        qs = Skill.objects.filter(*conditions, slug=slug, **where)
         if exclude is not None:
             qs = qs.exclude(pk=exclude)
         return qs.exists()
 
     if taken(team_id=team_id, owner_id=owner_id):
         return f"You already have a skill named `{slug}`. Choose another name."
-    if visibility == VISIBILITY_TEAM and taken(team_id=team_id, visibility=VISIBILITY_TEAM):
+    # A team skill that waits for its Hub listing is still a team skill to its team (MIP-2676).
+    if visibility == VISIBILITY_TEAM and (
+        taken(team_id=team_id, visibility=VISIBILITY_TEAM)
+        or taken(held_for_team_q(), team_id=team_id, review_audience=VISIBILITY_TEAM)
+    ):
         return f"Your team already shares a skill named `{slug}`. Choose another name."
     if visibility == VISIBILITY_PUBLIC and taken(visibility=VISIBILITY_PUBLIC):
         return f"A public skill is already named `{slug}`. Choose another name to publish this one."
@@ -1408,6 +1412,10 @@ def update(user: CustomUser, skill_id: Any, fields: Fields) -> Skill:
                 require_name_free(
                     skill.team_id, skill.owner_id, slug, skill.visibility, exclude=skill.pk
                 )
+                if held_audience(skill) == VISIBILITY_TEAM:  # the team still reads it by name
+                    require_name_free(
+                        skill.team_id, skill.owner_id, slug, VISIBILITY_TEAM, exclude=skill.pk
+                    )
                 skill.slug = slug
         if fields.description is not None:
             skill.description = _wrap(lambda: text.clean_description(fields.description))
