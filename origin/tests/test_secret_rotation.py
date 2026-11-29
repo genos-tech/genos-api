@@ -5,6 +5,8 @@ import json
 import os
 from unittest import mock
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ImproperlyConfigured
@@ -105,6 +107,16 @@ class ParsePublicKeys(SimpleTestCase):
         for value in (PRIVATE, "nonsense", PUBLIC + "tail", PUBLIC + PRIVATE):
             with self.subTest(value=value[:30]), self.assertRaises(ImproperlyConfigured):
                 parse_public_keys(value)
+        ec_pem = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+            .decode()
+        )
+        with self.assertRaises(ImproperlyConfigured):
+            parse_public_keys(ec_pem)
         broken = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"
         with self.assertRaises(ImproperlyConfigured):
             parse_public_keys(broken)

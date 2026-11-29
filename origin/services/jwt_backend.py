@@ -52,6 +52,7 @@ def parse_public_keys(value: str) -> list[str]:
     """The PEM public keys in one variable, one after the other. A block that is not a
     public key stops the boot: a silently ignored key would sign people out later."""
     from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
 
     text = _normalize_pem(value)
     if not text:
@@ -61,9 +62,12 @@ def parse_public_keys(value: str) -> list[str]:
         raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS must hold PEM public keys only.")
     for block in blocks:
         try:
-            serialization.load_pem_public_key(block.encode())
+            key = serialization.load_pem_public_key(block.encode())
         except ValueError as e:
             raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS has an unreadable key.") from e
+        # An EC key loads, then makes every RS256 check raise a TypeError (a 500).
+        if not isinstance(key, rsa.RSAPublicKey):
+            raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS must hold RSA keys only.")
     return blocks
 
 
