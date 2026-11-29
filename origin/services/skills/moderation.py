@@ -257,7 +257,11 @@ def restore(operator: Any, skill_id: Any, reason: Any = "") -> Skill:
             and skill.visibility == VISIBILITY_PUBLIC
             and service.public_enabled()
         )
+        waited_for = skill.review_audience  # cleared by the decision
         _decide(skill, operator, STATUS_ACTIVE, reason, report_status=REPORT_DISMISSED)
+        if waited_for and skill.visibility == VISIBILITY_PUBLIC:
+            # Also the installs made while it waited (MIP-2679).
+            service.mark_team_installs(skill, waited_for)
         if skill.takedown_harmful:
             # The operator un-judged it: the copies' warning goes with the mark.
             skill.takedown_harmful = False

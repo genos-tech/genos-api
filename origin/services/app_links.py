@@ -32,3 +32,16 @@ def message_url(item_url: str, seq: int) -> str:
 def task_url(project_id: int, task_id: int, comment_id: int | None = None) -> str:
     comment = f"/comment/{comment_id}" if comment_id else ""
     return _url(f"/workspace/tasks/project/{project_id}/task/{task_id}{comment}")
+
+
+def milestone_url(project_id: int, milestone_id: int) -> str:
+    return _url(f"/workspace/tasks/project/{project_id}/milestone/{milestone_id}")
+
+
+def note_url(note_id: int, *, team: bool = False) -> str:
+    """A personal or Team Notes note. `team` picks the section whose sidebar shows it."""
+    return _url(f"/workspace/notes/{'team' if team else 'my'}/{note_id}")
+
+
+def task_note_url(project_id: int, task_id: int, note_id: int) -> str:
+    return _url(f"/workspace/notes/task/project/{project_id}/task/{task_id}/note/{note_id}")

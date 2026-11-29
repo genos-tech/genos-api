@@ -3482,11 +3482,15 @@ def call(
         # wrapper's unescape an exact inverse (the way the approval card does for typed text), so
         # the tool gets the client's bytes. Only the call into `run`; `args` stays as sent for the
         # checks above and `augment`/`record_use` below.
-        payload = (
-            runner(args, ctx) if runner else _registered(tool).run(escape_user_arguments(args), ctx)
-        )
-        if tool.augment is not None:
-            payload = tool.augment(dict(payload or {}), args, mcp_args, ctx)
+        # MIP-2673: notes which project each task the tool loads is in, for the web addresses.
+        with result_links.collecting() as projects:
+            payload = (
+                runner(args, ctx)
+                if runner
+                else _registered(tool).run(escape_user_arguments(args), ctx)
+            )
+            if tool.augment is not None:
+                payload = tool.augment(dict(payload or {}), args, mcp_args, ctx)
     except ToolError as exc:
         # The tool's own vocabulary — not authorized, not found, invalid
         # argument. Exactly the feedback a model can retry against.
@@ -3533,11 +3537,11 @@ def call(
     # context asks, and this surface never does; dropped anyway so that none can
     # ever reach an external client.
     payload.pop("__undo__", None)
-    # MIP-2673, behind `MCP_RESULT_LINKS` (default off): a paste-ready link on each item row.
+    # MIP-2673, behind `MCP_RESULT_LINKS` (default off): paste-ready links on each item row.
     # After the fences came off, so a label is the name as written; before the limits, so the
     # size cap counts it. Not after a delete: its rows name what is gone.
     if result_links.links_on() and not (tool.destructive or deleting == "status=Deleted"):
-        payload = result_links.add_links(tool.name, payload)
+        payload = result_links.add_links(tool.name, payload, projects)
 
     # The notice goes ahead of everything, in the text the model actually reads, on every read and
     # on a write that carries someone else's text (see below).
