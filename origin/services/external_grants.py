@@ -42,6 +42,10 @@ revokes nothing whatsoever. Every path that ends consent must delete
 rows, which is why `revoke_grant` exists and why the two cascades below
 are not optional.
 
+Deleting the rows ends REST access only: an open socket stays in the rooms
+it joined and keeps receiving. So every public function here that removes
+participants also calls `cut_off_sockets` (MIP-2684).
+
 ## Two cascades
 
 - **Consent withdrawn** — `revoke_grant`, and `revoke_connection` above
@@ -70,7 +74,8 @@ from origin.services.member_roles import (
     member_role_to_channel_role,
     resolve_team_role,
 )
-from origin.views.utils.scope_guards import is_team_member
+from origin.services.realtime_push import push_memberships_removed
+from origin.views.utils.scope_guards import is_team_member, participates_in_team
 
 # Note-permission role ids (`views/utils/note_role.py`): 1 owner,
 # 2 editor, 3 viewer. Externals are never owners of a host's folder.
@@ -430,7 +435,7 @@ def set_role_ceiling(grant: ExternalGrant, role_ceiling: str, actor) -> External
     return grant
 
 
-def revoke_grant(grant: ExternalGrant, actor=None) -> int:
+def revoke_grant(grant: ExternalGrant, actor=None, *, removed: list | None = None) -> int:
     """Withdraw a grant and delete every participation row it authorized.
 
     Returns the number of rows withdrawn.
@@ -442,6 +447,10 @@ def revoke_grant(grant: ExternalGrant, actor=None) -> int:
     Either team's managers may revoke: the host is withdrawing what it
     lent, and the guest is declining to keep holding it. Neither needs
     the other's agreement to stop.
+
+    `removed` is for a caller revoking several grants: the `(grant, user id)`
+    pairs are added to it instead of being cut off here, and the caller
+    passes them all to `cut_off_sockets` at once.
     """
     if grant is None:
         raise ExternalGrantError("not_found")
@@ -451,12 +460,15 @@ def revoke_grant(grant: ExternalGrant, actor=None) -> int:
         raise ExternalGrantError("not_a_manager")
 
     with transaction.atomic():
-        withdrawn = 0
-        for user_id in list(participant_ids(grant)):
-            withdrawn += _remove_participant(grant, user_id)
+        gone = [uid for uid in participant_ids(grant) if _remove_participant(grant, uid)]
         grant.status = ShareStatus.REVOKED
         grant.save(update_fields=["status", "ts_updated_at"])
-    return withdrawn
+        pairs = [(grant, uid) for uid in gone]
+        if removed is None:
+            cut_off_sockets(pairs)
+        else:
+            removed.extend(pairs)
+    return len(gone)
 
 
 # ── lookups used by the surfaces ───────────────────────────────────────
@@ -1057,11 +1069,10 @@ def remove_external_participants(grant: ExternalGrant, user_ids, actor) -> int:
     if not (_is_manager(grant.guest_team_id, actor) or _is_manager(grant.owner_team_id, actor)):
         raise ExternalGrantError("not_a_manager")
 
-    removed = 0
     with transaction.atomic():
-        for user_id in user_ids or []:
-            removed += _remove_participant(grant, user_id)
-    return removed
+        gone = [uid for uid in user_ids or [] if _remove_participant(grant, uid)]
+        cut_off_sockets([(grant, uid) for uid in gone])
+    return len(gone)
 
 
 def drop_team_member_participation(team_id, user_id) -> int:
@@ -1078,12 +1089,56 @@ def drop_team_member_participation(team_id, user_id) -> int:
     """
     if team_id is None or user_id is None:
         return 0
-    removed = 0
     grants = ExternalGrant.objects.filter(guest_team_id=team_id, status=ShareStatus.ACTIVE)
     with transaction.atomic():
-        for grant in grants:
-            removed += _remove_participant(grant, user_id)
-    return removed
+        lost = [grant for grant in grants if _remove_participant(grant, user_id)]
+        cut_off_sockets([(grant, user_id) for grant in lost])
+    return len(lost)
+
+
+def cut_off_sockets(removed) -> None:
+    """Take removed guests' open sockets out of the rooms of what they lost (MIP-2684).
+
+    `removed` is `[(grant, user id), ...]`, one per row actually deleted. One push per person
+    and host team, sent after commit. The scope is never "team", which would make their app
+    treat it as leaving a workspace; the push itself asks for the host team's room to be left
+    once they have nothing there. A folder share has no sockets room of its own (collab
+    re-checks access), so it is only named when it was the last thing they had in that team.
+    """
+    from origin.models.chat.unified_models import Channel, ChannelKind
+
+    rooms: dict = {}  # grant id -> (project ids, channels), read once per grant
+    lost: dict = {}  # (user id, host team id) -> (project ids, channels)
+    for grant, user_id in removed:
+        if grant.id not in rooms:
+            projects, chats = [], Channel.objects.none()
+            if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
+                chats = Channel.objects.filter(id=grant.object_id)
+            elif grant.object_type == ExternalGrant.ObjectType.PROJECT:
+                # The project and its chat: losing the membership ends both.
+                projects = [int(grant.object_id)]
+                chats = Channel.objects.filter(kind=ChannelKind.PM, project_id=grant.object_id)
+            # Ids as stored, not as `object_id` spells them: room names are case sensitive.
+            channels = [(int(kind), str(cid)) for kind, cid in chats.values_list("kind", "id")]
+            rooms[grant.id] = (projects, channels)
+        projects, channels = rooms[grant.id]
+        if projects or channels or not participates_in_team(grant.owner_team_id, user_id):
+            held = lost.setdefault((str(user_id), str(grant.owner_team_id)), (set(), set()))
+            held[0].update(projects)
+            held[1].update(channels)
+
+    push_memberships_removed(
+        [
+            {
+                "user_id": user_id,
+                "team_id": team_id,
+                "scope": "project" if projects else "channel",
+                "project_ids": sorted(projects),
+                "channels": sorted(channels),
+            }
+            for (user_id, team_id), (projects, channels) in lost.items()
+        ]
+    )
 
 
 # ── participation-row writers ──────────────────────────────────────────
