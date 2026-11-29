@@ -1,0 +1,268 @@
+"""`link_md`: a paste-ready link on every task, note and milestone an MCP answer names (MIP-2673).
+
+The pure walker (`views/public/mcp/result_links.py`) on the shapes the tools answer with, then the
+real endpoint: each link must be one the chip resolver accepts, and with `MCP_RESULT_LINKS` off an
+answer, the instructions and the in-app tools are what they were.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from unittest import mock
+
+from django.test import SimpleTestCase
+from django.utils import timezone
+
+from origin.models.common.api_key_models import SCOPE_WRITE
+from origin.search_engine.agent.tools import search_kb
+from origin.search_engine.agent.tools.entity_chips import resolve_chip
+from origin.views.public.mcp import core_rules, protocol
+from origin.views.public.mcp import result_links as links
+
+from .test_mcp_endpoint import McpBase
+
+CHIP = re.compile(r"^\[#[^\[\]\n]+\]\(((?:task|milestone|note:personal|note:task):\d+)\)$")
+
+
+def on():
+    return mock.patch.dict(os.environ, {links.FLAG_ENV: "1"})
+
+
+def off():
+    return mock.patch.dict(os.environ, {links.FLAG_ENV: ""})
+
+
+def link_of(row, tool="a_tool"):
+    return links.add_links(tool, row).get(links.FIELD)
+
+
+class Rows(SimpleTestCase):
+    def test_a_task_is_linked_by_its_display_id_even_when_it_sits_in_a_milestone(self):
+        row = {"task_id": 3841, "display_id": "MIP-2673", "title": "Long", "milestone_id": 172}
+        self.assertEqual(link_of(row), "[#MIP-2673](task:3841)")
+
+    def test_a_milestone_row_is_linked_as_a_milestone_by_name(self):
+        wanted = "[#Q3 launch](milestone:12)"
+        base = {"milestone_id": 12, "title": "Q3 launch"}
+        for row in (
+            base,
+            {**base, "task_id": 9, "display_id": "MIP-9", "tasks_total": 4},
+            {**base, "task_id": 9, "display_id": "MIP-9", "folder_id": None},
+            {**base, "entity_type": "milestone"},
+            {**base, "type": "milestone"},
+        ):
+            with self.subTest(row=row):
+                self.assertEqual(link_of(row), wanted)
+        created = {"milestone": {**base, "task_id": 9, "display_id": "MIP-9"}}
+        self.assertEqual(
+            links.add_links("create_task_plan", created)["milestone"][links.FIELD], wanted
+        )
+
+    def test_a_note_is_linked_by_title_in_its_family_never_as_its_task(self):
+        row = {"note_id": 441, "note_type": "task", "task_id": "3725", "title": "Scorecard"}
+        self.assertEqual(link_of(row), "[#Scorecard](note:task:441)")
+        row = {"note_id": "7", "note_type": "personal", "title": ""}
+        self.assertEqual(link_of(row), "[#Untitled](note:personal:7)")
+
+    def test_a_null_id_is_no_id(self):
+        row = {"task_id": 5, "display_id": "A-5", "note_id": None, "milestone_id": None}
+        self.assertEqual(link_of(row), "[#A-5](task:5)")
+
+    def test_a_chat_note_and_a_note_without_a_name_get_none(self):
+        self.assertIsNone(link_of({"note_id": 1, "note_type": "chat", "title": "T"}))
+        self.assertIsNone(link_of({"note_id": 1, "note_type": "task", "thread_id": "x"}))
+        self.assertIsNone(link_of({"note_id": 1, "title": "T"}))
+
+    def test_a_folder_listing_note_is_a_personal_note(self):
+        out = links.add_links(
+            "list_note_folders", {"top_level_notes": [{"note_id": 3, "title": "A"}]}
+        )
+        self.assertEqual(out["top_level_notes"][0][links.FIELD], "[#A](note:personal:3)")
+
+    def test_a_hit_that_is_not_an_item_is_not_linked_to_the_task_it_names(self):
+        for kind in ("chat", "todo", "note_folder"):
+            row = {"entity_type": kind, "task_id": 5, "display_id": "A-5", "title": "T"}
+            self.assertIsNone(link_of(row), kind)
+
+    def test_what_only_mentions_a_task_is_not_a_task(self):
+        self.assertIsNone(link_of({"task_id": 5}))
+        self.assertIsNone(link_of({"todo_id": 1, "task_id": 5, "title": "buy milk"}))
+        self.assertIsNone(link_of({"display_id": "A-5", "title": "no id"}))
+        self.assertIsNone(link_of({"task_id": True, "display_id": "A-5"}))
+
+    def test_a_parent_and_a_dependency_pair_get_their_own_field(self):
+        out = links.add_links(
+            "t",
+            {
+                "parent_task_id": 3110,
+                "parent_display_id": "MIP-2018",
+                "blocker_task_id": 1,
+                "blocker_display_id": "A-1",
+                "blocked_task_id": None,
+                "blocked_display_id": "A-2",
+            },
+        )
+        self.assertEqual(out["parent_link_md"], "[#MIP-2018](task:3110)")
+        self.assertEqual(out["blocker_link_md"], "[#A-1](task:1)")
+        self.assertNotIn("blocked_link_md", out)
+
+    def test_a_hostile_title_cannot_leave_the_label(self):
+        title = "x](https://evil.example) [y\nz\\‮" + "a" * 200
+        link = link_of({"note_id": 2, "note_type": "personal", "title": title})
+        self.assertRegex(link, CHIP)
+        label = link[2 : link.index("](")]
+        self.assertLessEqual(len(label), links.LABEL_MAX_CHARS)
+        self.assertNotIn("‮", label)
+        self.assertTrue(label.startswith("x(https://evil.example) y z"), label)
+
+    def test_the_input_is_not_changed_and_a_members_own_fields_are_not_read(self):
+        field = {"task_id": 1, "display_id": "A-1"}
+        payload = {"rows": [dict(field)], "custom_fields": {"x": dict(field)}}
+        out = links.add_links("t", payload)
+        self.assertEqual(payload["rows"], [field])
+        self.assertEqual(out["rows"][0][links.FIELD], "[#A-1](task:1)")
+        self.assertEqual(out["custom_fields"], {"x": field})
+
+
+class Instructions(SimpleTestCase):
+    def test_off_they_are_what_they_were(self):
+        for core, text in (("", protocol.LEGACY_INSTRUCTIONS), ("1", core_rules.INSTRUCTIONS)):
+            with off(), mock.patch.dict(os.environ, {core_rules.FLAG_ENV: core}):
+                self.assertEqual(protocol.instructions(), text)
+
+    def test_on_the_sentence_is_said_once_and_early(self):
+        for core in ("", "1"):
+            with mock.patch.dict(os.environ, {core_rules.FLAG_ENV: core}):
+                with off():
+                    before = protocol.instructions()
+                with on():
+                    after = protocol.instructions()
+            self.assertEqual(after.count(links.INSTRUCTION), 1)
+            self.assertEqual(len(after), len(before) + len(links.INSTRUCTION) + (2 if core else 1))
+            self.assertLess(after.index(links.INSTRUCTION), 2000)
+
+
+class OverMcp(McpBase):
+    def setUp(self):
+        super().setUp()
+        self._key(scope=SCOPE_WRITE)
+
+    def _answer(self, name, arguments):
+        result = self._result(self._call(name, arguments))
+        self.assertFalse(result["isError"], result["content"][0]["text"])
+        # Text and structured content say the same.
+        text = result["content"][0]["text"]
+        self.assertEqual(
+            text.count(f'"{links.FIELD}"'),
+            json.dumps(result["structuredContent"]).count(f'"{links.FIELD}"'),
+        )
+        return result["structuredContent"]
+
+    def _opens(self, link):
+        """The chip resolver, which the comment and body tools use, takes the target."""
+        match = CHIP.match(link)
+        self.assertIsNotNone(match, link)
+        chip = resolve_chip(match.group(1), team_id=self.team.team_id, user_id=self.user.id)
+        self.assertIsNotNone(chip, link)
+
+    def test_tasks_notes_and_milestones_carry_links_that_resolve(self):
+        project = self.project.project_id
+        task_link = f"[#WRD-7](task:{self.task.task_id})"
+        with on():
+            task = self._answer("get_task", {"task_id": "WRD-7"})
+            self.assertEqual(task[links.FIELD], task_link)
+            self._opens(task[links.FIELD])
+
+            listed = self._answer("list_tasks", {"project_id": project})
+            self.assertIn(task_link, [t[links.FIELD] for t in listed["tasks"]])
+
+            made = self._answer("create_task", {"title": "New one", "project_id": project})
+            self.assertEqual(made[links.FIELD], f"[#{made['display_id']}](task:{made['task_id']})")
+            self._opens(made[links.FIELD])
+
+            note = self._answer("create_note", {"title": "Plan [v2]", "note_type": "personal"})
+            self.assertEqual(note[links.FIELD], f"[#Plan v2](note:personal:{note['note_id']})")
+            self._opens(note[links.FIELD])
+            read = self._answer(
+                "get_note", {"note_type": "personal", "note_id": str(note["note_id"])}
+            )
+            self.assertEqual(read[links.FIELD], note[links.FIELD])
+
+            plan = self._answer(
+                "create_task_plan",
+                {
+                    "project_id": project,
+                    "milestone": {"title": "Q3 launch"},
+                    "tasks": [{"title": "Step one"}],
+                },
+            )
+            milestone = f"[#Q3 launch](milestone:{plan['milestone']['milestone_id']})"
+            self.assertEqual(plan["milestone"][links.FIELD], milestone)
+            self._opens(milestone)
+            self.assertTrue(plan["tasks"][0][links.FIELD].startswith("[#WRD-"))
+
+            rows = self._answer("list_milestones", {"project_id": project})["milestones"]
+            self.assertEqual([m[links.FIELD] for m in rows], [milestone])
+            summary = self._answer(
+                "get_milestone_summary", {"milestone_id": str(plan["milestone"]["milestone_id"])}
+            )
+            self.assertEqual(summary[links.FIELD], milestone)
+
+    def test_search_hits_carry_links(self):
+        hit = {"snippet": "s", "chunks": [], "project_id": self.project.project_id}
+        # The real `search()` rows carry only their own ids; the tool adds the others as null.
+        results = {
+            "results": [
+                {
+                    **hit,
+                    "entity_type": "task",
+                    "entity_id": "a",
+                    "title": "Retries",
+                    "task_id": self.task.task_id,
+                },
+                {
+                    **hit,
+                    "entity_type": "note",
+                    "entity_id": "b",
+                    "title": "Design",
+                    "note_id": 4,
+                    "note_type": "task",
+                },
+                {
+                    **hit,
+                    "entity_type": "milestone",
+                    "entity_id": "milestone:12",
+                    "title": "Launch",
+                },
+                {**hit, "entity_type": "chat", "entity_id": "c", "title": "general"},
+            ]
+        }
+        with on(), mock.patch.object(search_kb, "search", return_value=results):
+            matches = self._answer("search_workspace", {"query": "retries"})["matches"]
+        self.assertEqual(
+            [m.get(links.FIELD) for m in matches],
+            [
+                f"[#Retries](task:{self.task.task_id})",
+                "[#Design](note:task:4)",
+                "[#Launch](milestone:12)",
+                None,
+            ],
+        )
+
+    def test_the_briefing_links_its_rows(self):
+        self.task.assignee = self.user
+        self.task.status = "WIP"
+        self.task.due_date = timezone.now().date()
+        self.task.save()
+        with on():
+            briefing = self._answer("get_my_briefing", {})
+        self.assertIn(f"[#WRD-7](task:{self.task.task_id})", json.dumps(briefing))
+
+    def test_off_no_answer_carries_a_link(self):
+        for value in ("", "0", "off"):
+            with mock.patch.dict(os.environ, {links.FLAG_ENV: value}):
+                with mock.patch.object(links, "add_links", side_effect=AssertionError):
+                    task = self._answer("get_task", {"task_id": "WRD-7"})
+            self.assertNotIn(links.FIELD, json.dumps(task))

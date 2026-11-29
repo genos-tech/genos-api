@@ -149,6 +149,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     note_threads,
     progress,
     result_limits,
+    result_links,
     secretary,
     skills,
     surfaces,
@@ -3532,6 +3533,11 @@ def call(
     # context asks, and this surface never does; dropped anyway so that none can
     # ever reach an external client.
     payload.pop("__undo__", None)
+    # MIP-2673, behind `MCP_RESULT_LINKS` (default off): a paste-ready link on each item row.
+    # After the fences came off, so a label is the name as written; before the limits, so the
+    # size cap counts it. Not after a delete: its rows name what is gone.
+    if result_links.links_on() and not tool.destructive:
+        payload = result_links.add_links(tool.name, payload)
 
     # The notice goes ahead of everything, in the text the model actually reads, on every read and
     # on a write that carries someone else's text (see below).
