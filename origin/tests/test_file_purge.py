@@ -10,6 +10,7 @@ from unittest import mock
 
 import requests
 from django.core import signing
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
@@ -56,6 +57,10 @@ class ModeTests(BaseAPITestCase):
 
 @mock.patch.object(file_purge, "_spawn")
 class TriggerViewTests(BeatBase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()  # the route's per-address throttle
+
     def post(self, token=None):
         self.client.credentials()  # no member signs this call
         headers = {} if token is None else {"HTTP_AUTHORIZATION": f"Bearer {token}"}
@@ -116,6 +121,14 @@ class TriggerViewTests(BeatBase):
         self.assertEqual(response.status_code, 503)
         self.assertIsNotNone(CronHeartbeat.objects.get(name="file-purge").last_failed_at)
         self.assertTrue(OpsAlert.objects.filter(key="cron:file-purge").exists())
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_the_route_is_throttled_per_address(self, spawn):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        codes = [self.post("nonsense").status_code for _ in range(11)]
+        self.assertEqual(codes, [404] * 10 + [429])
+        spawn.assert_not_called()
 
     def test_get_is_not_a_way_in(self, spawn):
         self.client.credentials()

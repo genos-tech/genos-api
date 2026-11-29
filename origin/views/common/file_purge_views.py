@@ -10,17 +10,27 @@ import logging
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apis.request_id import describe_exception
 from origin.services import file_purge, ops_alerts
+from origin.services.throttles import RecordedThrottleMixin
 
 logger = logging.getLogger(__name__)
+
+
+class FilePurgeThrottle(RecordedThrottleMixin, AnonRateThrottle):
+    """Per address, on an unauthenticated route. With the cache down it allows: the signature is
+    the control."""
+
+    scope = "file_purge"
 
 
 class FilePurgeTriggerView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [FilePurgeThrottle]
 
     def post(self, request):
         header = request.META.get("HTTP_AUTHORIZATION", "")

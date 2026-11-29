@@ -492,6 +492,8 @@ REST_FRAMEWORK = {
         "mcp_oauth_authorize": os.environ.get("THROTTLE_MCP_OAUTH_AUTHORIZE", "60/min"),
         "mcp_oauth_consent": os.environ.get("THROTTLE_MCP_OAUTH_CONSENT", "30/min"),
         "mcp_connections": os.environ.get("THROTTLE_MCP_CONNECTIONS", "60/min"),
+        # Per address, on the `file-purge` cron's own route (MIP-2281): one call a day.
+        "file_purge": "10/min",
     },
     # Per-IP throttling behind a proxy: both prod edges (Railway, Cloud
     # Run's front end) sit exactly one hop in front of gunicorn and
