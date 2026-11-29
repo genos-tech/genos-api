@@ -18,8 +18,9 @@ patterns were widened keeps its old result. `--rescan` scans every active public
 version again and prints counts and the ids that would be held; `--apply` holds them exactly as a
 publish would (author told, operator alert). It needs no staff account: it is the automatic check,
 not a decision. A version an operator restored is skipped. Official skills are ours and are never
-held. Only the newest version is judged, not an older one an install is still pinned to. No skill
-text, name or account is printed.
+held. Only the newest version can hold a skill. An older public version that an install is still
+pinned to and the scan flags is listed as `<skill-id> version <n>` and NOT held, with `--apply`
+too (MIP-2654): the operator reads it and decides. No skill text, name or account is printed.
 
 A DECISION NEEDS A STAFF ACCOUNT (`--operator <username>`, `is_staff`, active); the bare command prints how
 many there are. With none, create one before an incident, not during it.
@@ -151,7 +152,12 @@ class Command(BaseCommand):
         )
         ids = list(public.order_by("pk").values_list("pk", flat=True))
         flagged = []
+        older = []  # (skill id, version number) an install is pinned to: listed, never held
         for pk in ids:
+            # Read before the hold below, which changes the status the check looks at.
+            skill = Skill.objects.filter(pk=pk).first()
+            if skill is not None:
+                older += [(pk, n) for n in service.flagged_pinned_versions(skill)]
             if apply:
                 # One skill, one transaction, read again under the lock: its owner may publish or
                 # an operator decide while this runs, and one failure keeps the holds made before.
@@ -160,13 +166,17 @@ class Command(BaseCommand):
                     if skill is not None and service.hold_if_flagged(skill):
                         flagged.append(pk)
             else:
-                skill = Skill.objects.filter(pk=pk).first()
                 if skill is not None and service.hold_finding(skill) is not None:
                     flagged.append(pk)
         self.stdout.write(f"Public skills scanned: {len(ids)}")
         self.stdout.write(f"{'Held' if apply else 'Would be held'}: {len(flagged)}")
         for pk in flagged:
             self.stdout.write(str(pk))
+        self.stdout.write(f"Older pinned versions to read: {len(older)}")
+        for pk, version_no in older:
+            self.stdout.write(f"{pk} version {version_no}")
+        if older:
+            self.stdout.write("These are not held by this command: read each and decide.")
         if flagged and not apply:
             self.stdout.write("Dry run: nothing changed. Pass --apply to hold these.")
 
