@@ -265,6 +265,7 @@ origin.CustomUser:
   terms_accepted_at: none
   terms_version: none
   is_demo: none
+  is_internal: none
   auto_close_on_pr_merge: none
   auto_sync_tasks_to_calendar: none
   spotlight_web_search_enabled: none

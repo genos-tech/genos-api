@@ -13,6 +13,10 @@ the alarm (its exit code pages); this is the ANALYSIS page, and a
 rendering change here must not be able to red a cron. Same split as
 the cost dashboard, same reason.
 
+Team-internal and test accounts (`CustomUser.is_internal`, MIP-2653) are left out of every
+section: this page asks what MEMBERS would run into. Their real cost and credits get one line
+of their own, because the money is real.
+
 `--compare-policy` is V2 §5.1's dual calculation: replay every stored
 request under a CANDIDATE policy file and diff the outcome against
 what was actually posted. It can only exist because the credit math is
@@ -30,6 +34,7 @@ from django.utils import timezone
 
 from origin.search_engine import credit_ledger, credits, money
 from origin.search_engine.models import AiCreditEntry, AiRequestCost
+from origin.services.internal_accounts import internal_user_ids
 
 # Allowance milestones reported per plan (V2 §8.3).
 _MILESTONES = (50, 80, 100)
@@ -120,9 +125,18 @@ class Command(BaseCommand):
 
         requests = AiRequestCost.objects.filter(started_at__gte=start, started_at__lt=end)
         entries = AiCreditEntry.objects.filter(period=period)
+        internal = internal_user_ids()
+        internal_requests = requests.filter(user_id__in=internal)
+        requests = requests.exclude(user_id__in=internal)
+        entries = entries.exclude(user_id__in=internal)
 
         self.stdout.write(f"=== AI credits (shadow) — {period} ===")
+        self._internal_line(internal_requests)
         if not entries.exists() and not requests.filter(shadow_credits_milli__gt=0).exists():
+            if internal_requests.exists():
+                # The line above is why: the switches are on, only marked accounts asked.
+                self.stdout.write("  No member shadow-credit data in this period.")
+                return
             self.stdout.write(
                 self.style.WARNING(
                     "  No shadow-credit data in this period.\n"
@@ -142,6 +156,21 @@ class Command(BaseCommand):
             self._compare_policy(requests, options["compare_policy"])
 
     # ------------------------------------------------------------------ #
+
+    def _internal_line(self, requests) -> None:
+        """The left-out accounts' share. Silent when they asked nothing."""
+        agg = requests.aggregate(
+            n=Count("id"),
+            real=Sum("computed_usd_micro"),
+            credits=Sum("shadow_credits_milli"),
+        )
+        if not agg["n"]:
+            return
+        self.stdout.write(
+            f"  internal and test accounts (not in the figures below): "
+            f"{requests.values('user_id').distinct().count()} user(s), {agg['n']} request(s), "
+            f"actual cost {self._money(int(agg['real'] or 0))}, {_cr(int(agg['credits'] or 0))}"
+        )
 
     def _policy_regime_section(self, requests) -> None:
         """Flag a window spanning more than one credit policy.

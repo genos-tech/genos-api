@@ -614,6 +614,8 @@ class DemoSignInView(APIView):
             "team_id": team_info["team_id"],
             "team_name": team_info["team_name"],
             "is_demo": True,
+            # Lets a browser marked by an earlier internal sign-in measure the demo again.
+            "is_internal": False,
             # Echoed so the client knows which language it actually got —
             # the request is a preference, not a guarantee (an unknown
             # code degrades to "en"), and the UI should follow the

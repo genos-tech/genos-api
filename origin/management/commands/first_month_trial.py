@@ -50,14 +50,20 @@ class Command(BaseCommand):
 
     def _status(self):
         now = timezone.now()
-        total = CoreTrial.objects.count()
-        running = CoreTrial.objects.filter(ends_at__gt=now).count()
+        # Funnel numbers are about members: team-internal and test accounts are left out
+        # (MIP-2653) and counted on their own line.
+        trials = CoreTrial.objects.exclude(user__is_internal=True)
+        internal = CoreTrial.objects.filter(user__is_internal=True).count()
+        total = trials.count()
+        running = trials.filter(ends_at__gt=now).count()
         self.stdout.write(
             f"offer: {'ON' if first_month_trial.offer_is_open() else 'off'} "
             f"({first_month_trial.SWITCH_ENV})"
         )
         self.stdout.write(f"trials: {total} started, {running} running, {total - running} ended")
-        soonest = CoreTrial.objects.filter(ends_at__gt=now).order_by("ends_at").first()
+        if internal:
+            self.stdout.write(f"internal and test accounts (not counted): {internal} trial(s)")
+        soonest = trials.filter(ends_at__gt=now).order_by("ends_at").first()
         if soonest:
             self.stdout.write(f"next one ends: {soonest.ends_at:%Y-%m-%d %H:%M} UTC")
 
