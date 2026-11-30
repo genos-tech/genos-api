@@ -46,11 +46,15 @@ crash a query.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
+from django import db
 from django.conf import settings
 
 from apis.request_id import describe_upstream
@@ -190,6 +194,40 @@ def _fuse_by_score(
     return [candidates[i] for i in order[: max(output_k, 0)]]
 
 
+class _RerankDeadline(Exception):
+    """The rerank model did not answer in time (MIP-2730)."""
+
+
+def _run_with_deadline(fn, seconds: float):
+    """`fn()` with a deadline. 0 (or less) runs it inline, with none.
+
+    The model client has no timeout of its own and streams, so the call runs on a helper thread and
+    the request thread stops waiting after `seconds`. The helper is left to finish (a thread cannot
+    be killed): it no longer holds the user's request, and it closes the database connection it may
+    have opened for the spend row. The request's context (the spend purpose, the request id) goes
+    with it.
+    """
+    if seconds <= 0:
+        return fn()
+    ctx = contextvars.copy_context()
+
+    def _in_helper():
+        try:
+            return ctx.run(fn)
+        finally:
+            db.connections.close_all()
+
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rerank")
+    future = pool.submit(_in_helper)
+    try:
+        return future.result(timeout=seconds)
+    except FutureTimeout:
+        raise _RerankDeadline from None
+    finally:
+        # Do not wait for the helper: it is the thing that was too slow.
+        pool.shutdown(wait=False)
+
+
 def rerank(
     *,
     query: str,
@@ -266,7 +304,7 @@ def _rerank_llm(
         settings.SEARCH_ENGINE.get("RAG_RERANKER_MODEL") or None
     ) or subprocess_model_override("rerank", get_llm_choice())
 
-    try:
+    def _ask_model() -> str:
         chunks: list[str] = []
         for text, fc in client.generate_step(
             messages=msgs,
@@ -284,7 +322,16 @@ def _rerank_llm(
                     "(name=%s) — ignoring",
                     fc.name,
                 )
-        raw = "".join(chunks).strip()
+        return "".join(chunks).strip()
+
+    deadline_s = float(settings.SEARCH_ENGINE.get("RAG_RERANK_TIMEOUT_S") or 0)
+    try:
+        raw = _run_with_deadline(_ask_model, deadline_s)
+    except _RerankDeadline:
+        log.warning(
+            "Reranker gave no answer within %.1fs; falling back to pre-rerank order", deadline_s
+        )
+        return candidates[:output_k]
     except Exception:  # noqa: BLE001 — surface as a fallback, not a crash
         log.exception("Reranker LLM call failed; falling back to pre-rerank order")
         return candidates[:output_k]

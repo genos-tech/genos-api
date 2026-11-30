@@ -100,6 +100,40 @@ def get_client():
     return _client
 
 
+class _DeadlineClient:
+    """A read-only view of the shared client whose `search` and `msearch` give up after `seconds`.
+
+    MIP-2730: opensearch-py's default is 10 s per call. Everything else passes straight through,
+    so a caller that holds this keeps using it like the client. It is only for the request path:
+    indexing and maintenance take `get_client()` and keep the default.
+    """
+
+    def __init__(self, client, seconds: float):
+        self._client = client
+        self._seconds = seconds
+
+    def search(self, *args, **kwargs):
+        kwargs.setdefault("request_timeout", self._seconds)
+        return self._client.search(*args, **kwargs)
+
+    def msearch(self, *args, **kwargs):
+        kwargs.setdefault("request_timeout", self._seconds)
+        return self._client.msearch(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def with_query_timeout(client, *, for_agent: bool):
+    """`client` limited to the request-path timeout (typeahead or agent). Anything that is not a
+    real OpenSearch client (a test double) is returned as it is."""
+    if not isinstance(client, OpenSearch):
+        return client
+    key = "OPENSEARCH_AGENT_TIMEOUT_S" if for_agent else "OPENSEARCH_QUERY_TIMEOUT_S"
+    seconds = settings.SEARCH_ENGINE.get(key)
+    return _DeadlineClient(client, seconds) if seconds and seconds > 0 else client
+
+
 def get_index_alias():
     return settings.SEARCH_ENGINE["OPENSEARCH_ALIAS"]
 

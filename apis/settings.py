@@ -229,6 +229,36 @@ def _is_private_host(host: str | None) -> bool:
 # Database
 # https://docs.djangoproject.com/en/5.1/ref/settings/#databases
 
+# MIP-2730: how long a request thread may wait on Postgres. Without these a dead or overloaded
+# database held one of the web service's 8 threads until gunicorn's 60 s `--timeout` killed the
+# whole worker (gthread does not kill a stuck thread).
+#   * `connect_timeout` (all processes): a connection that cannot be made in 5 s is an error, not a
+#     wait. A URL that sets its own value keeps it.
+#   * `statement_timeout` (only under gunicorn, so the web request path): Postgres cancels a
+#     statement that runs longer. `manage.py` commands, the crons, migrations, the reindex and
+#     run-now child processes are other processes and keep no limit, because a reindex or a
+#     backfill legitimately runs for minutes. `DB_STATEMENT_TIMEOUT_MS` changes it; 0 turns it off.
+DB_CONNECT_TIMEOUT_S = int(os.environ.get("DB_CONNECT_TIMEOUT_S", "5"))
+DB_STATEMENT_TIMEOUT_MS = int(os.environ.get("DB_STATEMENT_TIMEOUT_MS", "30000"))
+
+
+def _running_under_gunicorn() -> bool:
+    return os.path.basename(sys.argv[0] or "") == "gunicorn"
+
+
+def db_timeout_options(
+    base: dict | None, *, under_gunicorn: bool, connect_s: int, statement_ms: int
+) -> dict:
+    """`base` (a database's OPTIONS) with the timeouts above added. Never overrides a value the
+    URL already carries, and never sets a statement limit outside the web process."""
+    options = dict(base or {})
+    if connect_s > 0:
+        options.setdefault("connect_timeout", connect_s)
+    if under_gunicorn and statement_ms > 0 and "statement_timeout" not in options.get("options", ""):
+        options["options"] = (options.get("options", "") + f" -c statement_timeout={statement_ms}").strip()
+    return options
+
+
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if DATABASE_URL:
     DATABASES = {
@@ -247,6 +277,12 @@ if DATABASE_URL:
     _db = DATABASES["default"]
     if not DEBUG and "sslmode" not in _db.get("OPTIONS", {}) and not _is_loopback(_db["HOST"]):
         _db.setdefault("OPTIONS", {})["sslmode"] = "require"
+    _db["OPTIONS"] = db_timeout_options(
+        _db.get("OPTIONS"),
+        under_gunicorn=_running_under_gunicorn(),
+        connect_s=DB_CONNECT_TIMEOUT_S,
+        statement_ms=DB_STATEMENT_TIMEOUT_MS,
+    )
 else:
     DATABASES = {
         "default": {
@@ -258,6 +294,12 @@ else:
             "PORT": "5432",
             "CONN_MAX_AGE": 600,
             "CONN_HEALTH_CHECKS": True,
+            "OPTIONS": db_timeout_options(
+                None,
+                under_gunicorn=_running_under_gunicorn(),
+                connect_s=DB_CONNECT_TIMEOUT_S,
+                statement_ms=DB_STATEMENT_TIMEOUT_MS,
+            ),
         }
     }
 
@@ -1009,6 +1051,17 @@ SEARCH_ENGINE = {
     "OPENSEARCH_HOST": os.environ.get("OPENSEARCH_HOST", "opensearch"),
     "OPENSEARCH_PORT": int(os.environ.get("OPENSEARCH_PORT", "9200")),
     "OPENSEARCH_USE_SSL": os.environ.get("OPENSEARCH_USE_SSL", "false").lower() == "true",
+    # MIP-2730: how long a QUERY waits on OpenSearch (seconds). The client's own default is 10 s per
+    # call and a typeahead makes 4-5 calls in a row, so a slow node held a request thread for about
+    # 50 s. Typeahead (Spotlight) gets a short limit, the agent and MCP search a longer one. Indexing,
+    # bulk writes and maintenance use the plain client and keep the default.
+    "OPENSEARCH_QUERY_TIMEOUT_S": float(os.environ.get("OPENSEARCH_QUERY_TIMEOUT_S", "3")),
+    "OPENSEARCH_AGENT_TIMEOUT_S": float(os.environ.get("OPENSEARCH_AGENT_TIMEOUT_S", "8")),
+    # MIP-2730: the QUERY embedding (one Vertex call on the typing path): a timeout, and no sleeping
+    # retry. A miss falls back to keyword-only. Index-time embedding keeps its own retries.
+    "EMBED_QUERY_TIMEOUT_S": float(os.environ.get("SEARCH_EMBED_QUERY_TIMEOUT_S", "3")),
+    # MIP-2730: the LLM rerank's deadline (seconds). Past it the pre-rerank order is used.
+    "RAG_RERANK_TIMEOUT_S": float(os.environ.get("RAG_RERANK_TIMEOUT_S", "10")),
     # Basic auth as the node's one user (genos-platform docker/opensearch).
     # With DEBUG off, `get_client` refuses to connect without TLS and both of
     # these. The local compose node runs with security off and needs none.
