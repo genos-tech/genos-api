@@ -47,7 +47,11 @@ from origin.search_engine.embeddings import embed_one
 from origin.search_engine.llm.choice import active_effort_profile
 from origin.search_engine.llm.spend import spend_purpose
 from origin.search_engine.milestone_mirrors import resolve_milestone_mirrors
-from origin.search_engine.opensearch_client import get_client, get_index_alias
+from origin.search_engine.opensearch_client import (
+    get_client,
+    get_index_alias,
+    with_query_timeout,
+)
 from origin.search_engine.quota import (
     get_agent_history_retention_days,
     get_agent_memory,
@@ -361,7 +365,8 @@ def search(
     if min_score == DEFAULT_MIN_SCORE:
         min_score = float(settings.SEARCH_ENGINE.get("RAG_MIN_SCORE", DEFAULT_MIN_SCORE))
 
-    client = get_client()
+    # MIP-2730: the request path gives up on a slow OpenSearch (typeahead 3 s, agent 8 s a call).
+    client = with_query_timeout(get_client(), for_agent=for_agent)
     index = get_index_alias()
 
     # Tier retention: the viewer's chat-history window also bounds RAG

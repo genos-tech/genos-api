@@ -114,16 +114,24 @@ class VertexEmbedder:
         dims = self.dimensions
         batch_size = settings.SEARCH_ENGINE["EMBEDDING_BATCH_SIZE"]
         sdk_task_type = _SDK_TASK_TYPE[task_type]
-        config = types.EmbedContentConfig(
-            task_type=sdk_task_type,
-            output_dimensionality=dims,
-        )
+        # MIP-2730: a QUERY embedding is one call on the typing path, with a person (and a gunicorn
+        # thread) waiting. It gets a deadline and no sleeping retry: a failure is a keyword-only
+        # search, which the callers already handle, not a 3 s stall that then fails anyway. Index-time
+        # ("document") embedding keeps the retries.
+        config_kwargs: dict = {"task_type": sdk_task_type, "output_dimensionality": dims}
+        max_retries = 3
+        if task_type == "query":
+            timeout_s = float(settings.SEARCH_ENGINE.get("EMBED_QUERY_TIMEOUT_S") or 0)
+            if timeout_s > 0:
+                config_kwargs["http_options"] = types.HttpOptions(timeout=int(timeout_s * 1000))
+            max_retries = 1
+        config = types.EmbedContentConfig(**config_kwargs)
 
         client = _get_client()
         results: list[list[float]] = []
         for start in range(0, len(texts), batch_size):
             batch = texts[start : start + batch_size]
-            results.extend(_embed_with_retry(client, batch, model, config))
+            results.extend(_embed_with_retry(client, batch, model, config, max_retries))
         return results
 
 

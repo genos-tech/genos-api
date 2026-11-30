@@ -112,6 +112,11 @@ SEARCH_ENGINE = {  # noqa: F405
 # EMBEDDING_PROVIDER=vertex without GEMINI_USE_VERTEX, and every ingestion-touching test logged a
 # caught "requires GEMINI_USE_VERTEX" error. Pinned to what CI runs.
 SEARCH_ENGINE = {**SEARCH_ENGINE, "EMBEDDING_PROVIDER": "openai"}  # noqa: F405
+# MIP-2730: the LLM rerank has a deadline that runs it on a helper thread. That thread has a database
+# connection of its own, which cannot see a test's uncommitted rows (the spend row's user), so a test
+# that asserts on what the rerank recorded would find nothing. Inline here, like the other threads
+# below; `origin/tests/test_request_path_timeouts.py` turns the deadline on where it tests it.
+SEARCH_ENGINE = {**SEARCH_ENGINE, "RAG_RERANK_TIMEOUT_S": 0}  # noqa: F405
 # Tests never start a child process to index a team (MIP-2374); they call the pieces directly.
 SEARCH_TEAM_REINDEX_MODE = "off"
 # Nor one to run a schedule (MIP-2457): "Run now" runs in the call unless a test asks otherwise,
