@@ -69,7 +69,7 @@ CTX = {"cores": 8, "homes_mounted": 2, "viewport_w": 1500, "build": "abc1234"}
 EXAMPLE_LINE = (
     "perf.client kind=task_switch paint_ms=120 settle_ms=1500 blocked_ms=900 "
     "longest_ms=250 requests=11 window_ms=3200 content_ms=1200 cores=8 homes=2 vw=1500 "
-    "build=abc1234"
+    "build=abc1234 shell_ms=- warm=-"
 )
 
 
@@ -164,9 +164,12 @@ class TestTheLogLine(ClientPerfCase):
                 "task_switch",
                 "note_open",
                 "note_switch",
+                "chat_open",
+                "chat_switch",
                 "project_switch",
                 "service_switch",
                 "idle_minute",
+                "boot",
             },
         )
         for kind in sorted(KINDS):
@@ -193,8 +196,43 @@ class TestTheLogLine(ClientPerfCase):
                 "homes",
                 "vw",
                 "build",
+                "shell_ms",
+                "warm",
             ],
         )
+
+    def test_a_boot_sample_logs_its_shell_time_and_warm_flag_after_build(self):
+        # MIP-2717: the only kind with `shell_ms` and `warm`, appended after `build`.
+        boot = _sample(kind="boot", window_ms=12000, shell_ms=1800, warm=1)
+        lines, response = self.logged({"samples": [boot], "ctx": CTX})
+        self.assertEqual(response.json(), {"accepted": 1, "dropped": 0})
+        self.assertEqual(
+            lines,
+            [
+                "perf.client kind=boot paint_ms=120 settle_ms=1500 blocked_ms=900 "
+                "longest_ms=250 requests=11 window_ms=12000 content_ms=1200 cores=8 homes=2 "
+                "vw=1500 build=abc1234 shell_ms=1800 warm=1"
+            ],
+        )
+
+    def test_the_chat_kinds_are_accepted(self):
+        for kind in ("chat_open", "chat_switch"):
+            with self.subTest(kind=kind):
+                lines, response = self.logged({"samples": [_sample(kind=kind)], "ctx": CTX})
+                self.assertEqual(response.json(), {"accepted": 1, "dropped": 0})
+                self.assertIn(f"kind={kind} ", lines[0])
+
+    def test_warm_is_a_flag_whatever_the_client_sends(self):
+        for sent, logged in ((0, "0"), (1, "1"), (7, "1"), (600000, "1"), (None, "-")):
+            with self.subTest(sent=sent):
+                lines, _ = self.logged({"samples": [_sample(kind="boot", warm=sent)]})
+                self.assertTrue(lines[0].endswith(f"warm={logged}"), lines[0])
+
+    def test_a_bad_shell_ms_or_warm_drops_the_sample(self):
+        for field, bad in (("shell_ms", -1), ("shell_ms", "fast"), ("warm", True), ("warm", [1])):
+            with self.subTest(field=field, bad=bad):
+                response = self.nothing_logged({"samples": [_sample(kind="boot", **{field: bad})]})
+                self.assertEqual(response.json(), {"accepted": 0, "dropped": 1})
 
     def test_a_client_that_does_not_send_content_ms_still_logs_a_full_line(self):
         # A browser one release behind the server: nothing breaks, the new
@@ -231,7 +269,7 @@ class TestTheLogLine(ClientPerfCase):
             lines,
             [
                 "perf.client kind=idle_minute paint_ms=- settle_ms=- blocked_ms=- longest_ms=- "
-                "requests=4 window_ms=- content_ms=- cores=- homes=- vw=- build=-"
+                "requests=4 window_ms=- content_ms=- cores=- homes=- vw=- build=- shell_ms=- warm=-"
             ],
         )
 
@@ -239,7 +277,7 @@ class TestTheLogLine(ClientPerfCase):
         for ctx in ("x", 5, [1, 2], None, True):
             with self.subTest(ctx=ctx):
                 lines, response = self.logged({"samples": [SAMPLE], "ctx": ctx})
-                self.assertTrue(lines[0].endswith("cores=- homes=- vw=- build=-"))
+                self.assertTrue(lines[0].endswith("cores=- homes=- vw=- build=- shell_ms=- warm=-"))
                 self.assertEqual(response.json()["accepted"], 1)
 
     def test_an_empty_batch_is_accepted(self):
@@ -384,7 +422,7 @@ class TestClampingAndRounding(ClientPerfCase):
         ctx = {"cores": "8", "homes_mounted": True, "viewport_w": [1], "build": "ok1"}
         lines, response = self.logged({"samples": [SAMPLE], "ctx": ctx})
         self.assertEqual(response.json()["accepted"], 1)
-        self.assertTrue(lines[0].endswith("cores=- homes=- vw=- build=ok1"))
+        self.assertTrue(lines[0].endswith("cores=- homes=- vw=- build=ok1 shell_ms=- warm=-"))
 
 
 class TestBuildIsSanitised(ClientPerfCase):
@@ -392,7 +430,7 @@ class TestBuildIsSanitised(ClientPerfCase):
         lines, _ = self.logged({"samples": [SAMPLE], "ctx": {"build": build}})
         self.assertEqual(len(lines), 1)
         self.assertNotIn("\n", lines[0])
-        return lines[0].rsplit(" build=", 1)[1]
+        return lines[0].rsplit(" build=", 1)[1].rsplit(" shell_ms=", 1)[0]
 
     def test_only_letters_digits_dot_underscore_and_hyphen_survive(self):
         self.assertEqual(self.build_of("v1.2.3-rc_4"), "v1.2.3-rc_4")
@@ -483,7 +521,7 @@ class TestWholeRequestErrors(ClientPerfCase):
         body = {"samples": [SAMPLE], "ctx": {"build": "a" * 8000}}
         self.assertLess(len(json.dumps(body)), MAX_BODY_BYTES)
         lines, _ = self.logged(body)
-        self.assertTrue(lines[0].endswith("build=" + "a" * 40))
+        self.assertTrue(lines[0].endswith("build=" + "a" * 40 + " shell_ms=- warm=-"))
 
     def test_an_oversized_body_is_refused_before_it_is_parsed(self):
         # Declared length, not the parsed size: the cap holds for a body

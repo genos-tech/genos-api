@@ -17,9 +17,20 @@ Contract:
      "ctx": {"cores": 8, "homes_mounted": 2, "viewport_w": 1500,
              "build": "abc1234"}}
 
+    Kinds: task_open, task_switch, note_open, note_switch, chat_open,
+    chat_switch, project_switch, service_switch, idle_minute and boot.
+
     Response (202): {"accepted": <n>, "dropped": <m>}
 
-    perf.client kind=task_switch paint_ms=120 settle_ms=1500 blocked_ms=900 longest_ms=250 requests=11 window_ms=3200 content_ms=1200 cores=8 homes=2 vw=1500 build=abc1234
+    perf.client kind=task_switch paint_ms=120 settle_ms=1500 blocked_ms=900 longest_ms=250 requests=11 window_ms=3200 content_ms=1200 cores=8 homes=2 vw=1500 build=abc1234 shell_ms=- warm=-
+
+`boot` (MIP-2717) is one sample per page load that landed in the app, with
+its window starting at the navigation start. It is the only kind with
+`shell_ms` (navigation start to the app shell drawn) and `warm` (1 when the
+local cache already held the team's data, 0 when cold, clamped to 0..1);
+`paint_ms` is the first contentful paint. They are the last two keys of the
+line, after `build`, so a reader that splits on keys is unaffected; a client
+that does not send them logs `shell_ms=- warm=-`.
 
 `content_ms` (MIP-989) is `settle_ms` without the requests that are never
 what a click waits for (GitHub, presence, the access check, runtime config),
@@ -77,9 +88,12 @@ KINDS = frozenset(
         "task_switch",
         "note_open",
         "note_switch",
+        "chat_open",
+        "chat_switch",
         "project_switch",
         "service_switch",
         "idle_minute",
+        "boot",
     }
 )
 SAMPLE_FIELDS = (
@@ -90,7 +104,11 @@ SAMPLE_FIELDS = (
     "requests",
     "window_ms",
     "content_ms",
+    "shell_ms",
+    "warm",
 )
+# A field with a ceiling below `MAX_VALUE`: `warm` is a flag.
+SAMPLE_UPPER = {"warm": 1}
 CTX_LIMITS = {"cores": 256, "homes_mounted": 3, "viewport_w": 20000}
 
 MAX_SAMPLES = 20
@@ -141,6 +159,8 @@ def _sample(raw) -> dict | None:
         value = _sample_number(raw.get(field))
         if value is _DROP:
             return None
+        if value is not None and field in SAMPLE_UPPER:
+            value = min(value, SAMPLE_UPPER[field])
         sample[field] = value
     return sample
 
@@ -163,7 +183,8 @@ def _text(value) -> str:
 def _log_sample(sample: dict, ctx: dict) -> None:
     log.info(
         "perf.client kind=%s paint_ms=%s settle_ms=%s blocked_ms=%s longest_ms=%s "
-        "requests=%s window_ms=%s content_ms=%s cores=%s homes=%s vw=%s build=%s",
+        "requests=%s window_ms=%s content_ms=%s cores=%s homes=%s vw=%s build=%s "
+        "shell_ms=%s warm=%s",
         sample["kind"],
         _text(sample["paint_ms"]),
         _text(sample["settle_ms"]),
@@ -176,6 +197,8 @@ def _log_sample(sample: dict, ctx: dict) -> None:
         _text(ctx["homes_mounted"]),
         _text(ctx["viewport_w"]),
         _text(ctx["build"]),
+        _text(sample["shell_ms"]),
+        _text(sample["warm"]),
     )
 
 
