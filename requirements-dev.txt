@@ -7,7 +7,7 @@
 # production versions (see the Pipfile header for targeted upgrades).
 #
 # Used by .github/workflows/backend-flask.yml and backend-django.yml.
-pytest>=8,<10
+pytest>=9.2.0,<10
 pytest-cov>=5
 pytest-timeout>=2
 coverage>=7.17.5
