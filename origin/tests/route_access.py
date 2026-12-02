@@ -139,6 +139,8 @@ REGISTRY = {
     "origin.views.chat.activity_views_v3.ActivitySurfaceView": checked("is_team_member"),
     # views.chat.channel_views
     "origin.views.chat.channel_restore_views.ChannelRestoreView": checked("restorable_channels_qs"),
+    # Which of the caller's OWN chats changed since `since` (MIP-2734): a subset of `user_channels_qs`, ids only.
+    "origin.views.chat.channels_changed_views.ChannelsChangedView": checked("user_channels_qs"),
     "origin.views.chat.channel_restore_views.DeletedChannelListView": checked(
         "restorable_channels_qs"
     ),
