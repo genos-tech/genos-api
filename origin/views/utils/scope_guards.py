@@ -47,7 +47,7 @@ delete — so project queries must not filter on one. `TeamMembers` does.
 from __future__ import annotations
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from rest_framework import status
@@ -93,6 +93,49 @@ def _no_such(query, default=False):
         return default
 
 
+def team_standing(team_id, user_id) -> tuple[bool, bool]:
+    """`(team_is_live, user_is_member)` for a team and a user, in ONE query.
+
+    Every team-scoped request used to ask three: does the (undeleted) team exist, does this user own
+    it, does this user have an active membership row (MIP-2727). The answers are the same; they now
+    come from one SELECT, so a request pays one database round trip for the check, not three.
+
+    * `team_is_live`: the team row exists and is not soft-deleted.
+    * `user_is_member`: the user owns the team (deleted or not, as before: ownership is the source of
+      truth and the `TeamMembers` row is optional) OR has a `TeamMembers` row that is not deleted.
+    * An id that names no team, or cannot be parsed, is `(False, False)`: nobody belongs to it.
+    """
+    if team_id is None:
+        return False, False
+    if user_id is None:
+        # Nobody is a member (and `owner=None` must never match a team whose owner was removed), but
+        # the team's own liveness is still answered: the refusal counter depends on it.
+        live = _no_such(
+            lambda: TeamMaster.objects.filter(team_id=team_id, is_deleted=False).exists()
+        )
+        return live, False
+    row = _no_such(
+        lambda: (
+            TeamMaster.objects.filter(team_id=team_id)
+            .annotate(
+                _owned=ExpressionWrapper(Q(owner=user_id), output_field=BooleanField()),
+                _member=Exists(
+                    TeamMembers.objects.filter(
+                        team=OuterRef("pk"), attendee=user_id, is_deleted=False
+                    )
+                ),
+            )
+            .values_list("is_deleted", "_owned", "_member")
+            .first()
+        ),
+        default=None,
+    )
+    if row is None:
+        return False, False
+    is_deleted, owned, member = row
+    return (not is_deleted), bool(owned or member)
+
+
 def is_team_member(team_id, user_id) -> bool:
     """True if `user_id` owns or actively belongs to `team_id`.
 
@@ -102,13 +145,7 @@ def is_team_member(team_id, user_id) -> bool:
     """
     if team_id is None or user_id is None:
         return False
-    if _no_such(lambda: TeamMaster.objects.filter(team_id=team_id, owner=user_id).exists()):
-        return True
-    return _no_such(
-        lambda: TeamMembers.objects.filter(
-            team=team_id, attendee=user_id, is_deleted=False
-        ).exists()
-    )
+    return team_standing(team_id, user_id)[1]
 
 
 def is_project_member(project_id, user_id, *, live_only: bool = False) -> bool:
@@ -818,8 +855,8 @@ def require_team_member_or_response(user, team_id):
         if res := require_team_member_or_response(request.user, team_id):
             return res
     """
-    exists = _no_such(lambda: TeamMaster.objects.filter(team_id=team_id, is_deleted=False).exists())
-    if not is_team_member(team_id, getattr(user, "id", None)):
+    exists, is_member = team_standing(team_id, getattr(user, "id", None))
+    if not is_member:
         # The team is real and the caller is outside it: a refusal, not a
         # typo. The answer stays the same 404 (a 403 would confirm the id),
         # but it counts toward the refusal burst (MIP-744).

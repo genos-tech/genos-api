@@ -27,6 +27,7 @@ from origin.views.utils.scope_guards import (
     require_project_member_or_response,
     require_team_member,
     require_team_member_or_response,
+    team_standing,
 )
 
 User = get_user_model()
@@ -103,6 +104,51 @@ class TestTeamMembership(ScopeGuardBase):
         self.assertFalse(is_team_member(self.team.team_id, None))
         with self.assertRaises(Http404):
             require_team_member(self.member, None)
+
+    def test_team_standing_answers_live_and_member_in_one_query(self):
+        # MIP-2727: this guard sat in front of every team-scoped view and cost three queries.
+        cases = [
+            (self.owner.id, (True, True)),  # owner with no membership row
+            (self.member.id, (True, True)),  # active member
+            (self.stranger.id, (True, False)),  # real team, not theirs
+            (self.other_owner.id, (True, False)),  # owner of ANOTHER team
+        ]
+        for user_id, expected in cases:
+            with self.subTest(user=user_id), self.assertNumQueries(1):
+                self.assertEqual(team_standing(self.team.team_id, user_id), expected)
+        with self.assertNumQueries(1):
+            self.assertTrue(is_team_member(self.team.team_id, self.owner.id))
+        with self.assertNumQueries(1):
+            self.assertIsNone(require_team_member_or_response(self.member, self.team.team_id))
+        with self.assertNumQueries(1):
+            self.assertEqual(
+                require_team_member_or_response(self.stranger, self.team.team_id).status_code, 404
+            )
+
+    def test_team_standing_edge_cases_match_the_three_query_version(self):
+        # A soft-deleted membership: the team is live, the user is out.
+        row = TeamMembers.objects.get(team=self.team, attendee=self.member)
+        row.is_deleted = True
+        row.save(update_fields=["is_deleted"])
+        self.assertEqual(team_standing(self.team.team_id, self.member.id), (True, False))
+        # A deleted team: not live, but its owner still counts as the owner (as `is_team_member` always did).
+        self.team.is_deleted = True
+        self.team.save(update_fields=["is_deleted"])
+        self.assertEqual(team_standing(self.team.team_id, self.owner.id), (False, True))
+        self.assertTrue(is_team_member(self.team.team_id, self.owner.id))
+        # Unknown, malformed and missing ids.
+        self.assertEqual(
+            team_standing("00000000-0000-0000-0000-000000000000", self.owner.id), (False, False)
+        )
+        self.assertEqual(team_standing("not-a-uuid", self.owner.id), (False, False))
+        self.assertEqual(team_standing(None, self.owner.id), (False, False))
+        # No user: never a member, and an ownerless team must not match `owner=None`.
+        other = TeamMaster.objects.create(
+            team_name="Ownerless", team_email="o@test.com", owner=None
+        )
+        self.assertEqual(team_standing(other.team_id, None), (True, False))
+        self.assertFalse(is_team_member(other.team_id, None))
+        self.assertEqual(team_standing(other.team_id, self.stranger.id), (True, False))
 
     def test_response_variant_returns_404_never_403(self):
         self.assertIsNone(require_team_member_or_response(self.member, self.team.team_id))
