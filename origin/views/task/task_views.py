@@ -2364,6 +2364,44 @@ def _scoped_project_payload(rows, wanted):
     }
 
 
+# What `GetProjectTasksView` reads from each task, and nothing else (MIP-2728).
+#
+# ADDING A FIELD TO ITS ROW? Add it here too. A field read that is not listed is not a bug in the
+# response, it is one extra query per row; `test_project_tasks_query_count` fails when that happens.
+_PROJECT_TASK_ROW_FIELDS = (
+    "task_id",
+    "project_task_number",
+    "title",
+    "priority",
+    "effort_level",
+    "ts_created_at",
+    "ts_updated_at",
+    "last_progress_at",
+    "due_date",
+    "start_date",
+    "status",
+    "custom_status",
+    "assignee",
+    "parent_task_id",
+    "root_task_id",
+    "thread_id",
+    "tags",
+    "team",
+    "project",
+    "is_milestone",
+    "milestone",
+    "sprint",
+    "custom_field_values",
+    "is_deleted",
+    "assignee__id",
+    "assignee__email",
+    "assignee__username",
+    "assignee__profile_image_file_name",
+    "project__project_id",
+    "project__code",
+)
+
+
 class GetProjectTasksView(AuthenticatedAPIView):
     """One project's whole task list — the rows the table, board and
     dashboard are drawn from.
@@ -2452,9 +2490,14 @@ class GetProjectTasksView(AuthenticatedAPIView):
         # reads `project.code`, which cost one query per task (3,004 for a
         # 3,000-task project) on every cache miss (MIP-1416,
         # test_project_tasks_query_count).
+        # Only the columns the row below reads (MIP-2728), the way `getTeamTasksPage` does (MIP-966):
+        # a task also carries its whole body (`content`, a JSON document, parsed per row), and joining
+        # the assignee brings in the user's encrypted personal fields, decrypted per row, for fields
+        # this response never shows. No `task_tags` prefetch either: `tags` here is the JSON column on
+        # the task itself, and nothing below reads the related rows.
         qs = (
             TaskMaster.objects.select_related("assignee", "project")
-            .prefetch_related("task_tags")
+            .only(*_PROJECT_TASK_ROW_FIELDS)
             .filter(team=team_id, project=project_id, is_init_task=False)
         )
         if since is None:
