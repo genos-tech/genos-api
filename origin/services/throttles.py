@@ -277,6 +277,13 @@ class WindowRateThrottle(BaseThrottle):
 
     def _hit(self, key, cost: int) -> int:
         cache = self.cache
+        # The key almost always exists (every request but the first of a window), so ask for the INCR
+        # first: one Redis round trip, not the add-then-incr pair this used to cost on every request
+        # (MIP-2727: two throttles on every request, two trips each).
+        try:
+            return cache.incr(key, cost)
+        except ValueError:
+            pass  # no such key: the first request of this window
         # A second past the window so a request at its last instant
         # can't find the key gone before its own INCR lands.
         if cache.add(key, cost, self.duration + 1):
