@@ -76,6 +76,7 @@ from origin.views.chat.channel_views import (
     ChannelProfileImageView,
     ChannelSharesView,
 )
+from origin.views.chat.channels_changed_views import ChannelsChangedView
 from origin.views.chat.message_pin_views import ChannelMessagePinListView, MessagePinView
 from origin.views.chat.message_views import (
     MessageAttachmentsView,
@@ -121,6 +122,11 @@ urlpatterns = [
         "api/v3/channels/",
         ChannelListView.as_view(),
         name="v3_channel_list",
+    ),
+    path(
+        "api/v3/channels/changed/",
+        ChannelsChangedView.as_view(),
+        name="v3_channels_changed",
     ),
     path(
         "api/v3/channels/directory/",
