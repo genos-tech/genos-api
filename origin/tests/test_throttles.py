@@ -140,6 +140,77 @@ class TestDefaultPerUserThrottle(_ThrottleCase):
         # The new window holds its own budget of 3, one already spent.
         self.assertEqual(again, [200, 200, 429])
 
+    def test_a_request_in_an_open_window_costs_one_cache_round_trip(self):
+        # MIP-2727: every request passes two of these, so the old add-then-incr pair was four Redis
+        # trips on every request. Only the first request of a window needs the add.
+        calls = []
+        real = cache
+
+        class _Recorder:
+            def __getattr__(self, name):
+                fn = getattr(real, name)
+
+                def wrapped(*args, **kwargs):
+                    calls.append(name)
+                    return fn(*args, **kwargs)
+
+                return wrapped
+
+        throttle = UserBurstThrottle()
+        with mock.patch.object(throttles, "throttle_cache", lambda **kw: _Recorder()):
+            first = throttle._hit("throttle:test:window", 1)
+            second = throttle._hit("throttle:test:window", 1)
+            third = throttle._hit("throttle:test:window", 2)
+        self.assertEqual((first, second, third), (1, 2, 4))
+        self.assertEqual(calls, ["incr", "add", "incr", "incr"])
+
+    def test_two_first_requests_of_a_window_both_count(self):
+        # Both saw no key; one add wins, the other falls back to an incr: nobody's request is lost.
+        class _Racing:
+            def __init__(self):
+                self.value = None
+
+            def incr(self, key, cost):
+                if self.value is None:
+                    raise ValueError(key)
+                self.value += cost
+                return self.value
+
+            def add(self, key, cost, timeout):
+                if self.value is None:
+                    self.value = cost
+                    return True
+                return False
+
+        racing = _Racing()
+        throttle = UserBurstThrottle()
+        with mock.patch.object(throttles, "throttle_cache", lambda **kw: racing):
+            with mock.patch.object(racing, "incr", wraps=racing.incr) as incr:
+                # Request A and B both get "no such key" from their first incr, before A's add lands.
+                incr.side_effect = [ValueError("k"), ValueError("k"), 2]
+                a = throttle._hit("k", 1)  # incr -> ValueError, add wins
+                b = throttle._hit("k", 1)  # incr -> ValueError, add loses, incr -> 2
+        self.assertEqual((a, b), (1, 2))
+
+    def test_a_key_that_expires_between_the_add_and_the_incr_restarts_the_window(self):
+        class _Expiring:
+            sets = []
+
+            def incr(self, key, cost):
+                raise ValueError(key)
+
+            def add(self, key, cost, timeout):
+                return False
+
+            def set(self, key, cost, timeout):
+                self.sets.append((key, cost, timeout))
+
+        gone = _Expiring()
+        throttle = UserBurstThrottle()
+        with mock.patch.object(throttles, "throttle_cache", lambda **kw: gone):
+            self.assertEqual(throttle._hit("k", 3), 3)
+        self.assertEqual(gone.sets, [("k", 3, throttle.duration + 1)])
+
     def test_the_budget_is_per_user(self):
         with mock.patch.object(UserBurstThrottle, "rate", "2/min"):
             self.authenticate(self.user)
