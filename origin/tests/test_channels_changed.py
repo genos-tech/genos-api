@@ -73,6 +73,13 @@ class ChannelsChangedTests(BaseAPITestCase):
         self.assertEqual((body["all"], body["channel_ids"]), (False, []))
         self.assertTrue(body["server_time"])
 
+    def test_known_ids_are_every_chat_the_caller_is_in_changed_or_not(self):
+        self._message(self.a, timezone.now())
+        body = self._get(self.since)
+        self.assertEqual(set(body["known_ids"]), {str(self.a.id), str(self.b.id)})
+        self.assertEqual(body["channel_ids"], [str(self.a.id)])
+        self.assertNotIn(str(self.theirs.id), body["known_ids"])
+
     def test_names_a_chat_with_a_newer_message_and_only_that_chat(self):
         self._message(self.a, timezone.now())
         self._message(self.b, self.long_ago)

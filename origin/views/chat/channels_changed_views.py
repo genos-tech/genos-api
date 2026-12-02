@@ -14,6 +14,9 @@ chat when ANY of the things those delta views read moved after `since`:
   * a message that left the chat (`MessageMovedAway.moved_at`, with the same 5-minute overlap the delta view
     uses, so its tombstone is never missed).
 
+`known_ids` lists every chat the caller is in, so a caller can tell "unchanged" (named in `known_ids`, not in
+`channel_ids`) from "not one of yours" (named in neither: ask the per-chat view, which answers 404).
+
 `all: true` means "do not trust the list": no `since`, an unparseable one, or one older than the catastrophic-delta
 age (the per-chat views answer those as a full reload). The caller then asks about every chat, as before.
 
@@ -21,7 +24,7 @@ age (the per-chat views answer those as a full reload). The caller then asks abo
 commits during the query is later than it, so the next sync, which uses it, sees the write.
 """
 
-from django.db.models import Exists, OuterRef
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from rest_framework.response import Response
 
 from origin.models.chat.unified_models import Message, MessageMovedAway, MessageReaction
@@ -47,17 +50,27 @@ class ChannelsChangedView(AuthenticatedAPIView):
         moved_away = MessageMovedAway.objects.filter(
             channel=OuterRef("pk"), moved_at__gt=since - _COMMIT_OVERLAP
         )
-        ids = (
+        rows = (
             user_channels_qs(request.user)
             .select_related(None)
-            .filter(Exists(newer_message) | Exists(newer_reaction) | Exists(moved_away))
+            .annotate(
+                changed=ExpressionWrapper(
+                    Q(Exists(newer_message)) | Q(Exists(newer_reaction)) | Q(Exists(moved_away)),
+                    output_field=BooleanField(),
+                )
+            )
             .order_by()
-            .values_list("id", flat=True)
+            .values_list("id", "changed")
         )
+        known = [(str(pk), bool(changed)) for pk, changed in rows]
         return Response(
             {
                 "server_time": server_time.isoformat(),
                 "all": False,
-                "channel_ids": [str(pk) for pk in ids],
+                "channel_ids": [pk for pk, changed in known if changed],
+                # Every chat the caller is in, changed or not. The realtime service may skip only a chat
+                # named here and unchanged; one it is not named in (the caller left it, it was deleted)
+                # still goes to the per-chat view, whose 404 tells the client to drop it.
+                "known_ids": [pk for pk, _ in known],
             }
         )
