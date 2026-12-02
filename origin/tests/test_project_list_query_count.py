@@ -54,11 +54,11 @@ PROJECTS = "/api/v2/project/projects/"
 # Query budgets for a plain team member who is not the owner, counted through
 # the test client the way production `db_n` counts (authentication included).
 #
-#   miss  = 1 auth + 2 membership (owner check, member check) + 1 team-not-deleted
-#           + 1 shared-project grants + 1 projects + 1 tags + 1 labels
-#   hit   = 1 auth + 2 membership + 1 team-not-deleted
-MISS_BUDGET = 8
-HIT_BUDGET = 4
+#   miss  = 1 auth + 1 team standing (exists, owner and member in one query: MIP-2727; it was 2
+#           for a member) + 1 team-not-deleted + 1 shared-project grants + 1 projects + 1 tags + 1 labels
+#   hit   = 1 auth + 1 team standing + 1 team-not-deleted
+MISS_BUDGET = 7
+HIT_BUDGET = 3
 
 
 def _stamp(model, pk_field, pk, when):
