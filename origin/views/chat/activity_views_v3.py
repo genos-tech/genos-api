@@ -41,7 +41,7 @@ from origin.models.chat.unified_models import Activity, Channel, Message
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
-from origin.serializers.chat.unified_serializers import ActivitySerializer
+from origin.serializers.chat.unified_serializers import ActivitySerializer, attachments_prefetch
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_readable_comment_row_ids,
@@ -341,7 +341,7 @@ class ActivityListView(AuthenticatedAPIView):
             .prefetch_related(
                 "message__reactions__user",
                 "message__mentions",
-                "message__attachments",
+                attachments_prefetch("message__attachments"),
             )
             .order_by("-ts_created_at", "-id")
         )
