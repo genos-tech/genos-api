@@ -34,7 +34,6 @@ from origin.models.chat.unified_models import (
     ChannelKind,
     ChannelMember,
     Message,
-    MessageAttachment,
     MessageReaction,
     ReadCursor,
     main_timeline_q,
@@ -46,6 +45,7 @@ from origin.serializers.chat.unified_serializers import (
     ChannelMemberSerializer,
     ChannelSerializer,
     MessageSerializer,
+    attachments_prefetch,
 )
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
@@ -478,9 +478,7 @@ class ChannelListView(AuthenticatedAPIView):
                 # relation instead of one per attachment.
                 Prefetch("reactions", queryset=MessageReaction.objects.select_related("user")),
                 "mentions",
-                Prefetch(
-                    "attachments", queryset=MessageAttachment.objects.select_related("uploader")
-                ),
+                attachments_prefetch(),
             )
         )
         latest_by_channel = {m.channel_id: m for m in latest_messages}
@@ -870,7 +868,7 @@ class ChannelDetailView(AuthenticatedAPIView):
                     seq=annotated._latest_seq,
                 )
                 .select_related("sender", "channel", "task", "task__project")
-                .prefetch_related("reactions__user", "mentions", "attachments")
+                .prefetch_related("reactions__user", "mentions", attachments_prefetch())
             ).first()
             channel._latest_message = latest
             # `_unread_count` is the exact correlated-COUNT annotation from

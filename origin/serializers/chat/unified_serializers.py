@@ -13,7 +13,7 @@ calls were a regression that this rewrite eliminates by going back to the
 DRF default.
 """
 
-from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models import Count, IntegerField, OuterRef, Prefetch, Subquery
 from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
@@ -88,6 +88,37 @@ class MessageMentionSerializer(serializers.ModelSerializer):
     class Meta:
         model = MessageMention
         fields = ["id", "mentionedUserId", "viaGroupId", "tsCreated"]
+
+
+def attachments_prefetch(lookup: str = "attachments") -> Prefetch:
+    """What every read path that serializes messages prefetches for their attachments (MIP-2729).
+
+    `MessageAttachmentSerializer` reads each attachment's uploader, so a bare `"attachments"` prefetch left
+    one query per attachment. This loads attachments and uploaders together, and only the columns the
+    serializer reads (the uploader's email is encrypted: a whole user row would decrypt every personal
+    field of every uploader). `lookup` is the path from the queryset's model, e.g. `message__attachments`.
+
+    ADDING A FIELD TO `MessageAttachmentSerializer` or `UserLiteSerializer`? Add it here too: a field read
+    that is not loaded is one query per attachment again (`test_chat_attachment_uploader_queries` fails).
+    """
+    return Prefetch(
+        lookup,
+        queryset=MessageAttachment.objects.select_related("uploader").only(
+            "id",
+            "message",
+            "uploader",
+            "file",
+            "original_name",
+            "mime",
+            "size_bytes",
+            "ts_created_at",
+            "uploader__id",
+            "uploader__username",
+            "uploader__email",
+            "uploader__profile_image_file_name",
+            "uploader__is_system_user",
+        ),
+    )
 
 
 class MessageAttachmentSerializer(serializers.ModelSerializer):

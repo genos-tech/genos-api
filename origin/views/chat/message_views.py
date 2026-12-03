@@ -51,6 +51,7 @@ from origin.search_engine.quota import get_message_retention_days
 from origin.serializers.chat.unified_serializers import (
     MessageAttachmentSerializer,
     MessageSerializer,
+    attachments_prefetch,
 )
 from origin.services import (
     message_tombstone,
@@ -587,7 +588,7 @@ def _prefetched_messages(qs):
     ).prefetch_related(
         "reactions__user",
         "mentions",
-        "attachments",
+        attachments_prefetch(),
     )
     # PM bubble "N comments" chip: the authoritative live comment count,
     # so it matches the thread's Comments tab instead of `reply_count`
@@ -898,7 +899,7 @@ class MessageDetailView(AuthenticatedAPIView):
         """
         qs = Message.objects.select_related("channel", "sender")
         if with_prefetch:
-            qs = qs.prefetch_related("reactions__user", "mentions", "attachments")
+            qs = qs.prefetch_related("reactions__user", "mentions", attachments_prefetch())
         try:
             message = qs.get(id=message_id)
         except Message.DoesNotExist:
