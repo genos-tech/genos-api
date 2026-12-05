@@ -136,7 +136,6 @@ def notify_task_body_mentions(task, *, actor_id: str, previous_body=None) -> int
     try:
         full = mentioned_user_ids(task.content, task.team_id)
         prev = {str(u) for u in (task.mentioned_user_ids or [])}
-        prev |= _in_tables(previous_body, task.team_id)
         if full == prev:
             return 0
         project = getattr(task, "project", None)
@@ -155,7 +154,7 @@ def notify_task_body_mentions(task, *, actor_id: str, previous_body=None) -> int
             actor_id=actor_id,
             surface_type=SURFACE_TASK_BODY,
             entity_key=f"task:{int(task.task_id)}",
-            newly=full - prev,
+            newly=full - prev - _in_tables(previous_body, task.team_id),
             removed=prev - full,
             meta=meta,
         )
@@ -183,10 +182,9 @@ def notify_note_mentions(note, *, note_type: int, actor_id: str, previous_body=N
     try:
         full = mentioned_user_ids(note.body, note.team_id)
         prev = {str(u) for u in (note.mentioned_user_ids or [])}
-        prev |= _in_tables(previous_body, note.team_id)
         if full == prev:
             return 0
-        newly = full - prev
+        newly = full - prev - _in_tables(previous_body, note.team_id)
         if note_type == 1 and not is_team_folder(note.folder_id):
             newly &= reachable_mentions(full, personal_note_id=note.note_id)
         meta: dict[str, Any] = {
