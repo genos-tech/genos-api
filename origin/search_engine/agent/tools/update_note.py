@@ -429,7 +429,9 @@ def _apply_changes(
         live_editor = push_note_body_now(note_type, note_id, note.body or [])
         # `@` chips ping their people, diffed against the stored set
         # (MIP-708) — the hop the editor's `note_mention` socket makes.
-        notify_note_mentions(note, note_type=note_type_code, actor_id=ctx.user_id)
+        notify_note_mentions(
+            note, note_type=note_type_code, actor_id=ctx.user_id, previous_body=body_before
+        )
 
     summary = f"Updated {note_type} note #{note_id}: {', '.join(changed)}"
     result = {

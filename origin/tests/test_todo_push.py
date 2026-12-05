@@ -46,7 +46,7 @@ class PushRecorder:
     """Mocks the one outgoing call and reads what was sent."""
 
     def start(self, test):
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         test.addCleanup(patcher.stop)

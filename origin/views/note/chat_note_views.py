@@ -26,6 +26,7 @@ from origin.views.utils.mention_handler import (
     extractMentionedUsers,
     mention_delta_for_viewer,
     mention_ids_filter,
+    mentions_in_tables,
     resolve_mentions,
 )
 from origin.views.utils.mention_membership import non_member_mentions
@@ -40,7 +41,12 @@ from origin.views.utils.note_version import (
     snapshot_note_version,
 )
 from origin.views.utils.quota_guards import check_monthly_creation_quota
-from origin.views.utils.request_validators import validate_request_data, validate_request_user
+from origin.views.utils.request_validators import (
+    as_int,
+    validate_request_data,
+    validate_request_user,
+)
+from origin.views.utils.scope_guards import require_team_participant_or_response
 from origin.views.utils.upload_validation import check_attachment_upload
 
 logger = logging.getLogger(__name__)
@@ -402,6 +408,9 @@ class ChatNoteMasterView(AuthenticatedAPIView):
         if res := validate_request_user(str(request_user_id), str(data["owner"])):
             return res
 
+        if res := require_team_participant_or_response(request.user, data["team"]):
+            return res
+
         # Assigned AFTER validate_request_data: `is_thread` coerces to a
         # Python bool and `thread_root_id` is None for non-thread notes —
         # validate_request_data 400s on any None value, so these must not
@@ -440,6 +449,20 @@ class ChatNoteMasterView(AuthenticatedAPIView):
         data["is_thread"] = is_thread_bool
         data["thread_root_id"] = target.thread_root_id
         data["parent_note_id"] = request.data.get("parent_note_id")
+        # A sub-note stays in its parent's conversation.
+        if data["parent_note_id"] is not None:
+            parent_id = as_int(data["parent_note_id"])
+            if (
+                not ChatNoteMaster.objects.filter(
+                    note_id=parent_id,
+                    channel=target.channel,
+                    thread_root_id=target.thread_root_id,
+                ).exists()
+                or get_effective_role(request_user_id, NOTE_TYPE, parent_id) is None
+            ):
+                return Response(
+                    {"error": "Parent note not found."}, status=status.HTTP_400_BAD_REQUEST
+                )
 
         serializer = ChatNoteMasterSerializer(data=data)
         if serializer.is_valid():
@@ -563,7 +586,9 @@ class ChatNoteMasterView(AuthenticatedAPIView):
             update_data["mentioned_user_ids"] = list(full_mentioned)
 
             prev_set = set(note.mentioned_user_ids or [])
-            newly_mentioned_user_ids = list(full_mentioned - prev_set)
+            # Only for what is new: a retraction goes by the stored set alone.
+            in_tables = mentions_in_tables(previous_body, team_id=note.team_id)
+            newly_mentioned_user_ids = list(full_mentioned - prev_set - in_tables)
             removed_user_ids = list(prev_set - full_mentioned)
             all_mentioned_user_ids = list(full_mentioned)
 

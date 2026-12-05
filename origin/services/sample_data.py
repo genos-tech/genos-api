@@ -690,13 +690,11 @@ def _remove_channel(team, entry: Entry, planner: _Planner) -> None:
 
 
 def _remove_project(team, entry: Entry, planner: _Planner) -> None:
-    from origin.models.chat.unified_models import Channel
     from origin.models.project.prj_models import ProjectMaster
     from origin.models.task.milestone_models import MilestoneMaster
     from origin.models.task.sprint_models import Sprint
     from origin.models.task.task_models import TaskMaster
     from origin.services.project_delete import delete_project
-    from origin.services.realtime_push import push_membership_removed
 
     project = ProjectMaster.objects.filter(project_id=entry.id, team_id=team.team_id).first()
     if project is None:
@@ -708,24 +706,13 @@ def _remove_project(team, entry: Entry, planner: _Planner) -> None:
         MilestoneMaster.objects.filter(project=project).values_list("milestone_id", flat=True)
     )
     sprint_ids = list(Sprint.objects.filter(project=project).values_list("sprint_id", flat=True))
-    chats = list(Channel.objects.filter(project=project).values_list("id", "kind"))
-    owner_id = project.owner_id
-    project_id = project.project_id  # a deleted instance forgets its id
     with transaction.atomic():
         delete_project(project)
         _forget_markers(team.team_id, PROJECT, [entry.id])
         _forget_markers(team.team_id, TASK, task_ids)
         _forget_markers(team.team_id, MILESTONE, milestone_ids)
         _forget_markers(team.team_id, SPRINT, sprint_ids)
-        if owner_id:
-            push_membership_removed(
-                user_id=owner_id,
-                team_id=team.team_id,
-                scope="project",
-                project_ids=[project_id],
-                channels=[(kind, channel_id) for channel_id, kind in chats],
-            )
-    # The search chunks of what went are dropped by `delete_project`, after its commit.
+    # The search chunks of what went are dropped, and the members told, by `delete_project`.
 
 
 def _remove_note(team, entry: Entry, planner: _Planner) -> None:

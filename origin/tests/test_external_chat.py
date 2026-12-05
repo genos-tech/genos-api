@@ -21,7 +21,7 @@ Three properties this suite exists to protect:
 """
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
-from origin.models.common.team_models import ExternalGrant, ShareStatus
+from origin.models.common.team_models import ExternalGrant, ShareStatus, TeamMembers
 from origin.services.external_grants import (
     add_external_participants,
     offer_grant,
@@ -442,6 +442,17 @@ class ExternalChatSharesEndpointTests(ExternalChatTestCase):
         share = res.data["shares"][0]
         self.assertEqual(share["side"], "received")
         self.assertTrue(share["canAdmit"])
+
+    def test_the_picker_is_told_who_already_belongs_to_the_owning_team(self):
+        channel, _grant = self.shared_chat()
+        TeamMembers.objects.create(team=self.team_a, attendee=self.b_viewer)
+        self.authenticate(self.b_owner)
+        share = self.client.get(self.shares_url(channel)).data["shares"][0]
+        self.assertEqual(share["ownerTeamMemberIds"], [str(self.b_viewer.id)])
+        # Nobody who cannot add people is told.
+        self.authenticate(self.a_owner)
+        share = self.client.get(self.shares_url(channel)).data["shares"][0]
+        self.assertEqual(share["ownerTeamMemberIds"], [])
 
     def test_a_guest_viewer_is_told_they_cannot_admit(self):
         channel, grant = self.shared_chat()

@@ -115,6 +115,7 @@ class SecurityAction(models.TextChoices):
     MFA_RECOVERY_REGENERATED = "mfa.recovery_regenerated", "Recovery codes replaced"
     OPERATOR_MFA_RESET = "operator.mfa_reset", "Operator: two-factor reset"
     OPERATOR_INTERNAL_MARK = "operator.internal_mark_changed", "Operator: internal mark changed"
+    OPERATOR_TEAM_RESET = "operator.test_team_reset", "Operator: test team emptied"
     # Every management command run at a production shell (MIP-2260). Command name and redacted
     # arguments only; `shell` rows say a shell was open, never what ran in it.
     OPS_COMMAND = "ops.command", "Operator: command run"

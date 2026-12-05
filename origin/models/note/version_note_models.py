@@ -44,6 +44,10 @@ class NoteVersionMaster(models.Model):
     # this existed. The key's or app's NAME is its owner's: read it through `via_for_viewer`,
     # the `editor` being the actor.
     via = models.JSONField(blank=True, null=True)
+    # True for a row no later save may be folded into: the in-app AI's write (MIP-2839). It has
+    # no `via` and is made as the person, so nothing else tells it from their own typing. Never
+    # shown: it is not a label.
+    no_fold = models.BooleanField(default=False, db_default=False)
     ts_created_at = models.DateTimeField(auto_now_add=True)
     ts_updated_at = models.DateTimeField(auto_now=True)
 

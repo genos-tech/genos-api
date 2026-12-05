@@ -182,9 +182,9 @@ class PublishGateTests(HubBase):
         start. A 12,000-character run with no @ must cost about one pass, and real addresses
         (long ones included) are still found."""
         run_text = "%" * 12000 + "a." * 3000
-        started = time.monotonic()
+        started = time.process_time()
         self.assertIsNone(hub._EMAIL_RE.search(run_text))
-        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertLess(time.process_time() - started, 0.5)
         self.assertIsNotNone(hub._EMAIL_RE.search("write ana.lopez@example.co.jp now"))
         self.assertIsNotNone(hub._EMAIL_RE.search("x" * 100 + "@example.com"))
 

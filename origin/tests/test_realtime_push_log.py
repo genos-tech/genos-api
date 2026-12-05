@@ -25,7 +25,7 @@ LOGGER = "origin.services.realtime_push"
 @override_settings(SOCKETS_INTERNAL_URL=SOCKETS, SOCKETS_INTERNAL_SECRET=SECRET)
 class RefusedLineTests(SimpleTestCase):
     def setUp(self):
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -149,7 +149,7 @@ class ThroughTheRealCallerTests(TestCase):
 
     def test_the_channel_push_logs_which_chat_was_refused(self):
         with (
-            mock.patch.object(realtime_push.requests, "post") as post,
+            mock.patch.object(realtime_push.session, "post") as post,
             self.assertLogs(LOGGER, level="WARNING") as logs,
             self.captureOnCommitCallbacks(execute=True),
         ):

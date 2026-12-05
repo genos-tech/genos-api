@@ -591,6 +591,13 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             "__summary__": f"No changes applied to {_label(payload)}.",
         }
 
+    # What the mention diff below counts as already there (MIP-2854).
+    previous_description = (
+        TaskMaster.objects.filter(task_id=milestone.task_id).values_list("content", flat=True).first()
+        if "description" in fields and milestone.task_id
+        else None
+    )
+
     added_assignees: list[str] = []
     report: dict[str, Any] = {}
     try:
@@ -652,7 +659,9 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # ping their people, as a typed one does (MIP-708).
         backing = TaskMaster.objects.select_related("project").get(task_id=milestone.task_id)
         push_task_body(backing.task_id, backing.content or [])
-        notify_task_body_mentions(backing, actor_id=ctx.user_id)
+        notify_task_body_mentions(
+            backing, actor_id=ctx.user_id, previous_body=previous_description
+        )
 
     payload = _milestone_payload(milestone.milestone_id)
     custom_status.add_to_milestones([payload])

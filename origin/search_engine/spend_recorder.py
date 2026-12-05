@@ -272,6 +272,9 @@ def record(rec: spend.SpendRecord) -> None:
             ctx.cost_jpy_milli += jpy_milli
             ctx.cost_usd_micro += usd_micro
 
+        if ctx is not None:
+            open_if_pending(ctx)
+
         AiSpendEvent.objects.create(
             request_id=rec.request_id,
             run_id=rec.run_id or None,
@@ -319,6 +322,7 @@ def open_request(
     *,
     quoted_max_usd_micro: int = 0,
     quoted_max_jpy_milli: int | None = None,
+    started_at=None,
 ) -> None:
     """Write the request's rollup row at START, with its quote.
 
@@ -355,7 +359,7 @@ def open_request(
                 "credit_policy_version": policy.version if policy else "",
                 "plan_entitlement_version": policy.entitlement_version if policy else "",
                 "rate_card_version": card.version if card else "",
-                "started_at": timezone.now(),
+                "started_at": started_at or timezone.now(),
                 # The shadow decision is part of the OPEN, not the
                 # close: quote and balance are what stood BEFORE any
                 # spend, unprovable after the fact — the same argument
@@ -465,6 +469,31 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
         )
     except Exception:  # noqa: BLE001
         log.debug("Failed to close AiRequestCost", exc_info=True)
+
+
+#: `SpendContext.extra` key of a rollup row that is written only if something is spent.
+PENDING_OPEN = "pending_open"
+
+
+def open_if_pending(ctx: spend.SpendContext) -> None:
+    """Write a deferred rollup row, once, before the request's first spend event.
+
+    The lock is for a request whose worker threads share the context.
+    """
+    pending = ctx.extra.get(PENDING_OPEN)
+    if pending is None:
+        return
+    lock, open_row = pending
+    with lock:
+        if PENDING_OPEN in ctx.extra:
+            open_row()
+            del ctx.extra[PENDING_OPEN]
+
+
+def may_open_late(surface: str) -> bool:
+    """A billable surface records its quote against the balance at the start, so it never waits."""
+    policy = _credit_policy()
+    return policy is not None and surface not in policy.billable_surfaces
 
 
 def install() -> None:

@@ -432,6 +432,24 @@ class DocumentBuilder(PageBase):
         self.assertLess(sentinel_end, doc.index("window.preHead"))
         self.assertEqual(doc.lower().count("<!doctype"), 1)
 
+    def test_the_sentinel_passes_modifier_chords_to_the_viewer(self):
+        doc = html_note_pages.document(PRE_HEAD, "abc123")
+        sentinel = doc[: doc.index("</script>")]
+        self.assertIn(f"{{{html_note_pages.KEY_KEY}:{{key:", sentinel)
+        keydown = sentinel[sentinel.index('addEventListener("keydown"') :]
+        self.assertIn("if(!e.isTrusted)return", keydown)
+        self.assertIn("if(!M&&!T)return", keydown)
+
+    def test_the_app_scrollbar_style_comes_once_after_the_sentinel_and_before_the_page(self):
+        for script_nonce in ("", "cd" * 16):
+            with self.subTest(script_nonce=script_nonce):
+                doc = html_note_pages.document(PRE_HEAD, "abc123", script_nonce)
+                self.assertEqual(doc.count("::-webkit-scrollbar-thumb{"), 1)
+                style = doc.index("<style>::-webkit-scrollbar")
+                self.assertLess(doc.index("</script>"), style)
+                self.assertLess(style, doc.index("window.preHead"))
+                self.assertIn("@supports not selector(::-webkit-scrollbar)", doc)
+
     def test_the_sentinel_removes_itself_and_posts_only_the_nonce(self):
         doc = html_note_pages.document(PRE_HEAD, "abc123")
         self.assertIn("removeChild(s)", doc)
@@ -455,9 +473,9 @@ class DocumentBuilder(PageBase):
         self.assertTrue(doc.endswith("<p>a</p>"))
 
     def test_a_page_that_is_many_comments_is_linear(self):
-        started = time.perf_counter()
+        started = time.process_time()
         html_note_pages.strip_leading_doctype("<!--a-->" * 200_000 + "<!doctype html><p>")
-        self.assertLess(time.perf_counter() - started, 2.0)
+        self.assertLess(time.process_time() - started, 2.0)
 
     def test_a_nonce_cannot_break_out_of_the_script(self):
         # nonces are hex; even a hostile string is a JSON string literal, never markup

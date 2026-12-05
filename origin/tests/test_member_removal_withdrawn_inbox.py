@@ -26,7 +26,7 @@ INBOX = "/api/v2/inbox/"
 class WithdrawnRequestInboxTests(Base):
     def setUp(self):
         super().setUp()
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         self.addCleanup(patcher.stop)

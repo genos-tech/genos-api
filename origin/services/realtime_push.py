@@ -37,8 +37,12 @@ from django.core.cache import cache
 from django.db import transaction
 
 from origin.models.task.task_models import TaskMaster
+from origin.services import after_save
+from origin.services.internal_http import new_session
 
 logger = logging.getLogger(__name__)
+
+session = new_session()
 
 BROADCAST_PATH = "/internal/broadcast/task-comment"
 ACTIVITY_PATH = "/internal/broadcast/activity"
@@ -126,7 +130,7 @@ def _post(payload: dict[str, Any], path: str = BROADCAST_PATH, what: str = "task
     # a stale timestamp, and on commit this can run after a slow request.
     timestamp = str(int(time.time()))
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.SOCKETS_INTERNAL_URL}{path}",
             data=body,
             headers={
@@ -195,7 +199,10 @@ def push_task_comment(
         if action == DELETED:
             payload["taskCommentCount"] = int(task_comment_count or 0)
         # robust: a failure inside the push is logged, never raised out of the commit.
-        transaction.on_commit(lambda: _post(payload), robust=True)
+        transaction.on_commit(
+            lambda: after_save.submit(after_save.LIVE, f"task:{task_id}", _post, payload),
+            robust=True,
+        )
     except Exception:  # noqa: BLE001 — the comment is saved; an observer must not break it
         logger.warning("sockets task-comment push could not be scheduled", exc_info=True)
 
@@ -226,7 +233,17 @@ def push_activity(activity) -> None:
             "userId": str(activity.recipient_id),
             "activity": json.loads(JSONRenderer().render(ActivitySerializer(activity).data)),
         }
-        transaction.on_commit(lambda: _post(payload, ACTIVITY_PATH, "activity"), robust=True)
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE,
+                f"user:{payload['userId']}",
+                _post,
+                payload,
+                ACTIVITY_PATH,
+                "activity",
+            ),
+            robust=True,
+        )
     except Exception:  # noqa: BLE001 — the activity is saved; an observer must not break it
         logger.warning("sockets activity push could not be scheduled", exc_info=True)
 
@@ -251,7 +268,12 @@ def push_inbox_changed(user_id, team_id=None) -> None:
         payload: dict[str, Any] = {"userId": str(user_id)}
         if team_id:
             payload["teamId"] = str(team_id)
-        transaction.on_commit(lambda: _post(payload, INBOX_PATH, "inbox"), robust=True)
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE, f"user:{user_id}", _post, payload, INBOX_PATH, "inbox"
+            ),
+            robust=True,
+        )
     except Exception:  # noqa: BLE001 — the row is saved; an observer must not break it
         logger.warning("sockets inbox push could not be scheduled", exc_info=True)
 
@@ -293,7 +315,14 @@ def push_activities(activities) -> None:
 
         def send_all() -> None:
             for payload in payloads:
-                _post(payload, ACTIVITY_PATH, "activity")
+                after_save.submit(
+                    after_save.LIVE,
+                    f"user:{payload['userId']}",
+                    _post,
+                    payload,
+                    ACTIVITY_PATH,
+                    "activity",
+                )
 
         if payloads:
             transaction.on_commit(send_all, robust=True)
@@ -352,7 +381,10 @@ def push_messages(message_ids, event) -> None:
             }
             # A lambda, not a `partial`: Django's robust handler reads the callback's name.
             transaction.on_commit(
-                lambda payload=payload: _post(payload, MESSAGE_PATH, "message"), robust=True
+                lambda payload=payload, key=f"chat:{row.channel_id}": after_save.submit(
+                    after_save.LIVE, key, _post, payload, MESSAGE_PATH, "message"
+                ),
+                robust=True,
             )
         except Exception:  # noqa: BLE001 — one row that cannot be sent costs only itself
             logger.warning("sockets message push could not be scheduled", exc_info=True)
@@ -375,8 +407,17 @@ def push_messages_deleted(channel, messages) -> None:
             "channelKind": int(channel.kind),
             "messageIds": [str(m.pk) for m in messages],
         }
+        # Same key as the messages' own pushes: a delete must not overtake an earlier one.
         transaction.on_commit(
-            lambda: _post(payload, MESSAGES_DELETED_PATH, "messages-deleted"), robust=True
+            lambda: after_save.submit_removal(
+                after_save.LIVE,
+                f"chat:{channel.id}",
+                _post,
+                payload,
+                MESSAGES_DELETED_PATH,
+                "messages-deleted",
+            ),
+            robust=True,
         )
     except Exception:  # noqa: BLE001 — the rows are erased; an observer must not break it
         logger.warning("sockets messages-deleted push could not be scheduled", exc_info=True)
@@ -648,7 +689,9 @@ def push_channel_appeared(*, user_ids, team_id, channel_id, kind) -> None:
                     )
                     return
 
-        transaction.on_commit(send, robust=True)
+        transaction.on_commit(
+            lambda: after_save.submit(after_save.LIVE, f"chat:{channel_id}", send), robust=True
+        )
     except Exception:  # noqa: BLE001 — the chat is saved; an observer must not break it
         logger.warning("sockets channel push could not be scheduled", exc_info=True)
 
@@ -680,6 +723,11 @@ def push_todo_changed(user_id, team_id=None) -> None:
         payload: dict[str, Any] = {"userId": str(user_id)}
         if team_id is not None:
             payload["teamId"] = str(team_id)
-        transaction.on_commit(lambda: _post(payload, TODO_PATH, "todo"), robust=True)
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE, f"user:{user_id}", _post, payload, TODO_PATH, "todo"
+            ),
+            robust=True,
+        )
     except Exception:  # noqa: BLE001 — the to-do is saved; an observer must not break it
         logger.warning("sockets todo push could not be scheduled", exc_info=True)

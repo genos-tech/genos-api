@@ -873,6 +873,11 @@ class UndoingCreateNote(UndoBase):
         def edited_in_the_app_within_five_minutes(note):
             # The editor's own autosave coalesces into the newest version row IN PLACE:
             # the version number does not move, and a guard on it alone would pass.
+            # An autosave no longer folds into the agent's row (MIP-2839). A row written
+            # before `no_fold` still can be, and the content guard is what catches it.
+            NoteVersionMaster.objects.filter(note_type=PERSONAL, note_id=note.note_id).update(
+                no_fold=False
+            )
             PersonalNoteMaster.objects.filter(pk=note.pk).update(body=blocks("typed since"))
             snapshot_note_version(
                 team=self.team,
@@ -1008,6 +1013,11 @@ class UndoingUpdateNote(UndoBase):
 
     def test_it_is_refused_once_the_note_has_changed(self):
         def autosave(note):
+            # An autosave no longer folds into the agent's row (MIP-2839). A row written
+            # before `no_fold` still can be, and the content guard is what catches it.
+            NoteVersionMaster.objects.filter(note_type=PERSONAL, note_id=note.note_id).update(
+                no_fold=False
+            )
             PersonalNoteMaster.objects.filter(pk=note.pk).update(body=blocks("typed since"))
             snapshot_note_version(
                 team=self.team,

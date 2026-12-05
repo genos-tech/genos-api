@@ -157,9 +157,9 @@ class CostTests(SimpleTestCase):
         alphabet = string.ascii_letters + string.digits + "-_"
         blob = "".join(rng.choice(alphabet) for _ in range(200_000))
         for text in (blob, "a." * 100_000, "x@" + "a." * 100_000):
-            started = time.perf_counter()
+            started = time.process_time()
             redact(text)
-            self.assertLess(time.perf_counter() - started, 2.0)
+            self.assertLess(time.process_time() - started, 2.0)
 
 
 class UnsubscribeTokenTests(TestCase):
@@ -275,6 +275,6 @@ class IsAddressTests(SimpleTestCase):
         from origin.services.pii_mask import is_address  # noqa: PLC0415
 
         for text in ("%" * 200_000, "a@" + "a." * 100_000, "@" * 100_000):
-            started = time.perf_counter()
+            started = time.process_time()
             self.assertFalse(is_address(text))
-            self.assertLess(time.perf_counter() - started, 0.5)
+            self.assertLess(time.process_time() - started, 0.5)

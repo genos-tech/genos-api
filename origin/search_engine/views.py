@@ -137,7 +137,9 @@ class SearchView(AuthenticatedAPIView):
         # `search_kb` tool calls the same function) the bind is a no-op
         # and the spend stays grouped under the ask's request_id —
         # that's `metered_request`'s re-entrancy, not an accident.
-        with metered_request(surface="search", user_id=user_id, team_id=team_id):
+        with metered_request(
+            surface="search", user_id=user_id, team_id=team_id, open_on_first_spend=True
+        ):
             result = search(
                 query=query,
                 team_id=str(team_id),
@@ -154,7 +156,7 @@ class SearchView(AuthenticatedAPIView):
                 # tier until the flip.
                 exclude_lanes=memory_exclude_lanes(user_id),
                 # A soft-deleted project's tasks, comments and notes are not found (MIP-1621).
-                exclude_project_ids=[str(p) for p in sorted(gone_project_ids())] or None,
+                exclude_project_ids=[str(p) for p in sorted(gone_project_ids(team_id))] or None,
                 **extra_kwargs,
             )
         # MIP-1852: archived items stay found and ranked as before; the row says it is archived.

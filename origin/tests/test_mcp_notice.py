@@ -741,7 +741,7 @@ class LiveDeliveryTests(NoticeBase):
         with (
             self.settings(**self.SETTINGS),
             mock.patch(
-                "origin.services.realtime_push.requests.post",
+                "origin.services.realtime_push.session.post",
                 side_effect=requests.ConnectionError("down"),
             ),
         ):

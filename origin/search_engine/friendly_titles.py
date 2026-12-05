@@ -24,7 +24,84 @@ single API keeps the call sites symmetric.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
+
+# `chat_type` label on an index row → `Channel.kind`.
+_KIND_BY_LABEL = {"dm": 1, "gm": 2, "pm": 3, "mdm": 4}
+
+
+def friendly_chat_titles(viewer_user_id: str, chats: list[tuple[Any, Any]]) -> list[str | None]:
+    """`friendly_chat_title` for many `(chat_type_label, chat_id)` pairs at once, in order.
+
+    At most four queries however many chats are asked for: channels, DM members, DM partners,
+    projects. Chat identity is the v3 `Channel.id` UUID the index/search rows carry.
+    """
+    wanted: list[tuple[int, uuid.UUID] | None] = []
+    for label, chat_id in chats:
+        kind = _KIND_BY_LABEL.get(str(label).lower()) if label and chat_id else None
+        try:
+            wanted.append((kind, uuid.UUID(str(chat_id))) if kind else None)
+        except ValueError:
+            wanted.append(None)
+    channel_ids = {pair[1] for pair in wanted if pair}
+    if not channel_ids:
+        return [None] * len(wanted)
+
+    # Lazy imports — keep this module dependency-free at import time and
+    # avoid circular-import surprises during Django startup.
+    from origin.models.chat.unified_models import Channel, ChannelMember
+    from origin.models.common.user_models import CustomUser
+    from origin.models.project.prj_models import ProjectMaster
+
+    channels = {c.id: c for c in Channel.objects.filter(id__in=channel_ids, is_deleted=False)}
+    of_kind = [
+        channels[i] for k, i in filter(None, wanted) if i in channels and channels[i].kind == k
+    ]
+
+    # The DM partner is the *other* member; self-DM falls back to self.
+    members: dict[uuid.UUID, list] = {}
+    dm_ids = {c.id for c in of_kind if c.kind == _KIND_BY_LABEL["dm"]}
+    if dm_ids:
+        rows = ChannelMember.objects.filter(channel_id__in=dm_ids, is_deleted=False)
+        for channel_id, user_id in rows.values_list("channel_id", "user_id"):
+            members.setdefault(channel_id, []).append(user_id)
+    partners = {}
+    for channel_id, ids in members.items():
+        partners[channel_id] = next((u for u in ids if str(u) != viewer_user_id), ids[0])
+    partner_ids = {u for u in partners.values() if u}
+    names = (
+        dict(CustomUser.objects.filter(id__in=partner_ids).values_list("id", "username"))
+        if partner_ids
+        else {}
+    )
+
+    project_ids = {c.project_id for c in of_kind if c.kind == _KIND_BY_LABEL["pm"] and c.project_id}
+    projects = (
+        dict(
+            ProjectMaster.objects.filter(project_id__in=project_ids).values_list(
+                "project_id", "project_name"
+            )
+        )
+        if project_ids
+        else {}
+    )
+
+    def title(pair) -> str | None:
+        if pair is None:
+            return None
+        kind, channel_id = pair
+        channel = channels.get(channel_id)
+        if channel is None or channel.kind != kind:
+            return None
+        if kind == _KIND_BY_LABEL["dm"]:
+            return names.get(partners.get(channel_id)) or None
+        if kind == _KIND_BY_LABEL["pm"]:
+            return projects.get(channel.project_id) or None
+        # v3 `Channel.title` holds the group / MDM display name.
+        return channel.title or None
+
+    return [title(pair) for pair in wanted]
 
 
 def friendly_chat_title(
@@ -39,66 +116,7 @@ def friendly_chat_title(
     partner / soft-deleted chat / unknown chat-type label all return
     None silently.
     """
-    if not chat_type_label or not chat_id:
-        return None
-
-    label = str(chat_type_label).lower()
-
-    # Lazy imports — keep this module dependency-free at import time and
-    # avoid circular-import surprises during Django startup. Chat identity
-    # is the v3 `Channel.id` UUID the index/search rows carry; we resolve
-    # the channel directly (the legacy integer bridge no longer applies).
-    from django.core.exceptions import ValidationError
-
-    from origin.models.chat.unified_models import Channel
-
-    def _channel(kind: int) -> Channel | None:
-        try:
-            return Channel.objects.filter(id=chat_id, kind=kind, is_deleted=False).first()
-        except (ValidationError, ValueError, TypeError):
-            return None
-
-    if label == "dm":
-        from origin.models.chat.unified_models import ChannelMember
-        from origin.models.common.user_models import CustomUser
-
-        channel = _channel(1)  # CHAT_TYPE_DM
-        if channel is None:
-            return None
-        member_ids = list(
-            ChannelMember.objects.filter(channel=channel, is_deleted=False).values_list(
-                "user_id", flat=True
-            )
-        )
-        # The DM partner is the *other* member; self-DM falls back to self.
-        partner_id = next((uid for uid in member_ids if str(uid) != viewer_user_id), None)
-        if partner_id is None and member_ids:
-            partner_id = member_ids[0]
-        if not partner_id:
-            return None
-        try:
-            return CustomUser.objects.get(id=partner_id).username or None
-        except CustomUser.DoesNotExist:
-            return None
-
-    if label == "gm" or label == "mdm":
-        # v3 `Channel.title` holds the group / MDM display name.
-        channel = _channel(2 if label == "gm" else 4)
-        return (channel.title or None) if channel else None
-
-    if label == "pm":
-        from origin.models.project.prj_models import ProjectMaster
-
-        # chat_id is the PM channel's UUID; resolve it to its project.
-        channel = _channel(3)  # CHAT_TYPE_PM
-        if channel is None or not channel.project_id:
-            return None
-        try:
-            return ProjectMaster.objects.get(project_id=channel.project_id).project_name or None
-        except ProjectMaster.DoesNotExist:
-            return None
-
-    return None
+    return friendly_chat_titles(viewer_user_id, [(chat_type_label, chat_id)])[0]
 
 
 def apply_friendly_titles(rows: list[dict[str, Any]], viewer_user_id: str) -> list[dict[str, Any]]:
@@ -108,10 +126,11 @@ def apply_friendly_titles(rows: list[dict[str, Any]], viewer_user_id: str) -> li
     "chat"` are touched. Lookup failures leave the row's existing title
     in place.
     """
-    for row in rows:
-        if row.get("entity_type") != "chat":
-            continue
-        title = friendly_chat_title(viewer_user_id, row.get("chat_type"), row.get("chat_id"))
+    chat_rows = [row for row in rows if row.get("entity_type") == "chat"]
+    titles = friendly_chat_titles(
+        viewer_user_id, [(row.get("chat_type"), row.get("chat_id")) for row in chat_rows]
+    )
+    for row, title in zip(chat_rows, titles):
         if title:
             row["title"] = title
     return rows

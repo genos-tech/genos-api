@@ -125,11 +125,11 @@ class TestMarkdownToBlocks(SimpleTestCase):
             # 0.03s with it, ~18s without.
             "_a " * 20_000 + "a* " * 20_000,
         )
-        started = time.monotonic()
+        started = time.process_time()
         for line in lines:
             text = "".join(t for t, _ in self._runs(line))
             self.assertTrue(text == line.strip(), line[:20])  # no 60k-char diff
-        self.assertLess(time.monotonic() - started, 3)
+        self.assertLess(time.process_time() - started, 3)
 
     def test_url_link_becomes_link_node_but_citation_degrades_to_prose(self):
         [para] = markdown_to_blocks("see [docs](https://x.com) and [that task](task:5)")
@@ -504,9 +504,9 @@ class TestInlineMath(SimpleTestCase):
         # opener, must not cost more than a pass over it (a regex here was flagged for
         # polynomial backtracking; this is a scanner, and this pins it).
         for text in ("$a" * 100_000, "$" + "a " * 100_000, "\\" * 200_000 + "$", "$a $" * 50_000):
-            started = time.perf_counter()
+            started = time.process_time()
             self.content(text)
-            self.assertLess(time.perf_counter() - started, 2.0, text[:12])
+            self.assertLess(time.process_time() - started, 2.0, text[:12])
 
     def test_escaped_dollar_is_literal(self):
         self.assertEqual(self.content("\\$5 and \\$6"), [_text("\\$5 and \\$6")])

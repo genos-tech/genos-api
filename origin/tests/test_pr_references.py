@@ -72,13 +72,13 @@ class ParsePrReferencesTests(SimpleTestCase):
     def test_adversarial_html_comment_openers_finish_fast(self):
         import time
 
-        start = time.monotonic()
+        start = time.process_time()
         body = "<!--" * 16_000 + " Closes HK-9"
         self.assertEqual(parse_pr_references("", body), {"HK-9": CLOSES})
         self.assertEqual(
             parse_pr_references("", "<!-- a " * 9_000 + "Closes HK-8"), {"HK-8": CLOSES}
         )
-        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertLess(time.process_time() - start, 1.0)
         # terminated comments still hide ids, several in a row
         self.assertEqual(
             parse_pr_references("", "<!-- Closes HK-1 --> x <!--\nPart of HK-2\n--> Closes HK-3"),

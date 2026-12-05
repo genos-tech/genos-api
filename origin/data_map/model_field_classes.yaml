@@ -709,6 +709,7 @@ origin.NoteVersionMaster:
   body: content
   restored_from_version_no: none
   via: none
+  no_fold: none
   ts_created_at: none
   ts_updated_at: none
 origin.NotificationPreference:

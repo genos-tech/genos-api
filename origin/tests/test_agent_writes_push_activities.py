@@ -49,7 +49,7 @@ class Base(TaskFixture):
         # The colleague on the project, and `self.member`: on the team, NOT on the project.
         ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user2)
         self.ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user2.id))
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         self.addCleanup(patcher.stop)

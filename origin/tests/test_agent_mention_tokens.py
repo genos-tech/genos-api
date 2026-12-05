@@ -111,21 +111,21 @@ class ReplaceTokensTests(SimpleTestCase):
     def test_a_long_query_of_one_character_tokens_is_linear(self):
         # 60,000 tokens, the label sent 40 times: one scan, not 40.
         query = "#a " * 60_000
-        started = time.monotonic()
+        started = time.process_time()
         out = replace_tokens(query, [("#a", "[x]")] * 40)
         self.assertEqual(out, "[x] " * 60_000)
-        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertLess(time.process_time() - started, 2.0)
 
     def test_twenty_distinct_labels_over_a_long_query_stay_fast(self):
         labels = [chr(ord("a") + n) for n in range(20)]
         query = " ".join(f"#{label}" for label in labels) * 1 + " "
         query = query * 4_000
         slots = [(f"#{label}", f"[t:{label}]") for label in labels]
-        started = time.monotonic()
+        started = time.process_time()
         out = replace_tokens(query, slots)
         self.assertEqual(out.count("[t:"), 20 * 4_000)
         self.assertNotIn("#", out)
-        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertLess(time.process_time() - started, 2.0)
 
     def test_two_mentions_with_the_same_label_are_paired_in_order_as_the_picker_pairs_them(self):
         slots = [("#Fix login", "[task:1]"), ("#Fix login", "[task:2]"), ("#Fix login", "[task:1]")]

@@ -993,6 +993,16 @@ def require_team_member_or_response(user, team_id):
     return None
 
 
+def require_team_participant_or_response(user, team_id):
+    """As `require_team_member_or_response`, for the writes a guest may make too
+    (`participates_in_team`): the same 404 for a team that is unknown or not theirs."""
+    if not participates_in_team(team_id, getattr(user, "id", None)):
+        if team_standing(team_id, None)[0]:
+            note_refusal()
+        return Response({"error": _TEAM_MISSING}, status=status.HTTP_404_NOT_FOUND)
+    return None
+
+
 def require_project_member_or_response(user, project_id):
     """`None` when allowed, else a 404 `Response`."""
     exists = _no_such(

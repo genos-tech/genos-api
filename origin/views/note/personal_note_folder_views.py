@@ -43,6 +43,7 @@ from origin.views.utils.request_validators import (
     validate_request_data,
     validate_request_user,
 )
+from origin.views.utils.scope_guards import require_team_participant_or_response
 
 NOTE_TYPE = 1  # Personal Notes
 SCOPE = PersonalNoteFolder.SCOPE_PERSONAL
@@ -127,6 +128,9 @@ class PersonalNoteFolderView(AuthenticatedAPIView):
             return res
 
         if res := validate_request_user(str(request_user_id), str(data["user_id"])):
+            return res
+
+        if res := require_team_participant_or_response(request.user, data["team_id"]):
             return res
 
         try:

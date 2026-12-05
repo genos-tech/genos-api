@@ -155,3 +155,7 @@ DEMO_PROVISION_IN_BACKGROUND = False
 # MIP-2232: the account emails (reset, verify, "you already have an account") go out after the
 # response in production. Inline here so a test can assert on the send; the timing tests turn it off.
 EMAIL_SEND_AFTER_RESPONSE = False
+
+# Tests run after-save work on the calling thread: a worker thread has its own database
+# connection and cannot see a TestCase's uncommitted rows.
+AFTER_SAVE_THREADS = False
