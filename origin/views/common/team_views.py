@@ -651,7 +651,11 @@ class LeaveTeamView(AuthenticatedAPIView):
         # OTHER teams. See `remove_team_member` for why that cascade
         # cannot be skipped.
         try:
-            remove_team_member(team_id, attendee_id)
+            with transaction.atomic():
+                remove_team_member(team_id, attendee_id)
+                # As after a removal: search access and connected apps follow at once
+                # (MIP-2847). Open work stays in their name; leaving asks nothing about it.
+                clean_up_after_removal(team.team_id, attendee_id, unassign=False)
         except TeamBillingCancelFailed:
             return _billing_cancel_refused()
         # Their open sockets leave the team's rooms now (MIP-2706). Never scope "team": the app
