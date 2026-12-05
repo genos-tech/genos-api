@@ -24,6 +24,7 @@ from origin.views.common.billing_views import (
     TeamBillingConfigView,
     TeamBillingPortalView,
 )
+from origin.views.common.bootstrap_views import BootstrapView
 from origin.views.common.briefing_today_views import BriefingTodayView
 from origin.views.common.calendar_views import (
     CalendarEventDetailView,
@@ -407,6 +408,9 @@ urlpatterns = [
         RuntimeConfigView.as_view(),
         name="runtime_config",
     ),
+    # The small reads of a page load in one request (MIP-2720): each part runs
+    # that endpoint's own view, so its checks are the endpoint's.
+    path("api/v2/bootstrap/", BootstrapView.as_view(), name="bootstrap"),
     # Interaction timings the browser measured (MIP-957): logged as
     # `perf.client` lines, never stored.
     path("api/v2/client-perf/", ClientPerfView.as_view(), name="client_perf"),
