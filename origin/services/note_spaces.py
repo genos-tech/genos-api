@@ -63,6 +63,42 @@ def team_space_note_ids(team_ids) -> set[int]:
     return out
 
 
+def team_space_ids_among(notes, team_id) -> set[int]:
+    """`team_space_note_ids` asked the other way round: which of `notes`, given as
+    `(note_id, folder_id, parent_note_id)`, are in `team_id`'s Team Notes space. For a list of one
+    person's notes: it walks up from them (one query per level of parents not already in the
+    list), so its cost does not grow with the team's shared notes."""
+    known = {note_id: (folder_id, parent_id) for note_id, folder_id, parent_id in notes}
+    origins = list(known)
+    missing = {p for _f, p in known.values() if p is not None} - known.keys()
+    while missing:
+        found = {
+            note_id: (folder_id, parent_id)
+            for note_id, folder_id, parent_id in PersonalNoteMaster.objects.filter(
+                team=team_id, note_id__in=missing
+            ).values_list("note_id", "folder_id", "parent_note_id")
+        }
+        known.update(found)
+        missing = {p for _f, p in found.values() if p is not None} - known.keys()
+    team_folders = set(
+        PersonalNoteFolder.objects.filter(
+            team=team_id, scope=PersonalNoteFolder.SCOPE_TEAM
+        ).values_list("folder_id", flat=True)
+    )
+
+    def filed_in_one(note_id) -> bool:
+        seen: set[int] = set()
+        while note_id in known and note_id not in seen:
+            seen.add(note_id)
+            folder_id, parent_id = known[note_id]
+            if folder_id in team_folders:
+                return True
+            note_id = parent_id
+        return False
+
+    return {note_id for note_id in origins if filed_in_one(note_id)}
+
+
 @dataclass
 class ErasurePlan:
     """What erasing one person does with the notes and folders they own."""

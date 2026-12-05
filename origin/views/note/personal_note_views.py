@@ -10,7 +10,7 @@ from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
 from origin.services.note_delete import DeleteRefused, delete_note
-from origin.services.note_spaces import team_space_note_ids
+from origin.services.note_spaces import team_space_ids_among
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.forged_fields import refuse_forged_fields, stored_values
 from origin.views.utils.html_note_refusal import html_note_put_refusal
@@ -57,17 +57,20 @@ def _my_notes(team_id, owner_id):
     """The notes that belong in the caller's My Notes sidebar, for both list endpoints."""
     # Notes the caller filed in a TEAM folder belong to the Team Notes space and are served by
     # `/note/team/meta/`; excluding them keeps one note out of two sidebar sections. A sub-note
-    # has no folder of its own, so it follows its root (`team_space_note_ids`).
+    # has no folder of its own, so it follows its root (`team_space_ids_among`).
     # A Genos Skill's body note lives in a hidden "skill" folder (MIP-2040): it belongs to the
     # Skills page, never to My Notes, and so does a sub-note anywhere under one (MIP-2191).
     skill_folder_ids = PersonalNoteFolder.objects.filter(
         team=team_id, scope=PersonalNoteFolder.SCOPE_SKILL
     ).values_list("folder_id", flat=True)
+    mine = PersonalNoteMaster.objects.filter(team=team_id, owner=owner_id)
+    team_space = team_space_ids_among(
+        mine.values_list("note_id", "folder_id", "parent_note_id"), team_id
+    )
     return (
-        PersonalNoteMaster.objects.filter(team=team_id, owner=owner_id)
-        .exclude(folder_id__in=skill_folder_ids)
+        mine.exclude(folder_id__in=skill_folder_ids)
         .exclude(note_id__in=PersonalNoteMaster.skill_subtree_ids(owner_id=owner_id))
-        .exclude(note_id__in=team_space_note_ids([team_id]))
+        .exclude(note_id__in=team_space)
     )
 
 

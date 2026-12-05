@@ -26,11 +26,14 @@ class MyNotesListScopeTests(BaseAPITestCase):
         self._note("shared grandchild", parent=child)
         mine = self._note("my root")
         self._note("my child", parent=mine)
+        # Under a teammate's note in the team folder: the same space, whoever wrote the root.
+        theirs = self._note("their root", folder_id=folder.folder_id, owner=self.user2)
+        self._note("shared child of theirs", parent=theirs)
 
-    def _note(self, title, *, folder_id=None, parent=None):
+    def _note(self, title, *, folder_id=None, parent=None, owner=None):
         return PersonalNoteMaster.objects.create(
             team=self.team,
-            owner=self.user,
+            owner=owner or self.user,
             title=title,
             body=[],
             folder_id=folder_id,
