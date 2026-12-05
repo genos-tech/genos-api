@@ -79,6 +79,7 @@ from origin.views.utils.incremental import (
 from origin.views.utils.mention_handler import resolve_group_members
 from origin.views.utils.mention_membership import non_member_mentions
 from origin.views.utils.request_validators import as_uuid, body_object
+from origin.views.utils.scope_guards import is_team_member
 from origin.views.utils.upload_validation import check_attachment_upload
 
 
@@ -776,10 +777,16 @@ class MessagesDeltaView(AuthenticatedAPIView):
         # Mentions of people outside the channel are dropped above and
         # never reach anyone — report them so the sender can offer to
         # add the person instead of the mention silently going nowhere.
+        skipped = _split_mentions_by_membership(channel, msg_body)[1]
+        if skipped and not is_team_member(channel.team_id, request.user.id):
+            # A guest sees no mention groups (MIP-1030), so a group id they wrote into a
+            # body must not name its members back to them: direct mentions only.
+            skipped &= {str(u) for u in extract_mentioned_user_ids(msg_body)}
         response_data["nonMemberMentions"] = non_member_mentions(
-            _split_mentions_by_membership(channel, msg_body)[1],
+            skipped,
             channel_id=channel.id,
             exclude_user_ids=[request.user.id],
+            actor_id=request.user.id,
         )
         return Response(response_data, status=status.HTTP_201_CREATED)
 
@@ -804,8 +811,7 @@ class OlderMessagesView(AuthenticatedAPIView):
         if before is None:
             raise Http404("Message not found.")
         qs = Message.objects.filter(
-            Q(ts_sent_at__lt=before.ts_sent_at)
-            | Q(ts_sent_at=before.ts_sent_at, id__lt=before.id),
+            Q(ts_sent_at__lt=before.ts_sent_at) | Q(ts_sent_at=before.ts_sent_at, id__lt=before.id),
             main_timeline_q(),
             channel=channel,
             deleted_at__isnull=True,

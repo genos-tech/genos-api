@@ -33,6 +33,8 @@ from origin.models.common.user_models import CustomUser
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.services.channel_scope import chat_member_rows
+from origin.services.share_roles import is_view_only_channel
+from origin.views.utils.scope_guards import is_project_member, is_team_member
 
 # Wire values for `scopeKind`, so the client can word the prompt ("Add
 # to project X" vs "Add to chat Y") and pick the right add endpoint.
@@ -71,6 +73,19 @@ def _members_of_channel(channel_id) -> set[str]:
         for uid in chat_member_rows(channel).values_list("user_id", flat=True)
         if uid is not None
     }
+
+
+def _can_add_to_chat(channel, actor_id) -> bool:
+    """May `actor_id`, a member of `channel`, add people to it? The rules of the endpoints that
+    do the add: `JoinProjectView` for a project chat, `ChannelMembersView.post` otherwise."""
+    if channel.kind == ChannelKind.DM or is_view_only_channel(channel, actor_id):
+        return False
+    if channel.kind == ChannelKind.PM:
+        return is_team_member(channel.team_id, actor_id) and is_project_member(
+            channel.project_id, actor_id
+        )
+    # A cross-team chat's host-side people are added by the host team only.
+    return not channel.is_external or is_team_member(channel.team_id, actor_id)
 
 
 def is_team_folder(folder_id) -> bool:
@@ -120,6 +135,7 @@ def non_member_mentions(
     folder_id=None,
     personal_note_id=None,
     exclude_user_ids=None,
+    actor_id=None,
 ):
     """Mentioned users who can't reach the surface, with the scope they'd
     need adding to.
@@ -130,6 +146,10 @@ def non_member_mentions(
 
         {"scopeKind", "scopeId", "scopeName",
          "users": [{"userId", "userName"}]}
+
+    A project chat reports the PROJECT as its scope: its people are the project's, and the
+    channel add endpoint refuses it. With `actor_id` (the person being told), a chat answer
+    also carries `canAdd`: whether they may add people there (MIP-2759).
 
     The scope id and name ride along because the CLIENT is the one that
     has to act on this: it needs the id to call the add endpoint and the
@@ -145,6 +165,15 @@ def non_member_mentions(
         ids.discard(str(skip))
     if not ids:
         return None
+
+    can_add = None
+    if project_id is None and channel_id is not None:
+        channel = Channel.objects.filter(id=channel_id).first()
+        if channel is not None:
+            if actor_id is not None:
+                can_add = _can_add_to_chat(channel, actor_id)
+            if channel.kind == ChannelKind.PM and channel.project_id is not None:
+                project_id = channel.project_id
 
     if project_id is not None:
         scope_kind = SCOPE_PROJECT
@@ -204,12 +233,15 @@ def non_member_mentions(
     if not users:
         return None
 
-    return {
+    report = {
         "scopeKind": scope_kind,
         "scopeId": scope_id,
         "scopeName": scope_name or "",
         "users": users,
     }
+    if can_add is not None:
+        report["canAdd"] = can_add
+    return report
 
 
 def reachable_mentions(mentioned_user_ids, *, folder_id=None, personal_note_id=None):

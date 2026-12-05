@@ -588,6 +588,7 @@ class ChatNoteMasterView(AuthenticatedAPIView):
                         newly_mentioned_user_ids,
                         channel_id=note.channel_id,
                         exclude_user_ids=[request_user_id],
+                        actor_id=request_user_id,
                     ),
                 },
                 status=status.HTTP_200_OK,
