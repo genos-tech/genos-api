@@ -132,6 +132,10 @@ class ResolveChipTests(ChipTestBase):
         self.task.refresh_from_db()
         self.assertEqual(_chips(self.task.content), kept)
 
+        # An id written in capitals names the same stored mention.
+        resolve = chip_resolver(team_id=self.tid, user_id=str(guest.id), stored=self.task.content)
+        self.assertIsNotNone(resolve(f"user:{str(self.user2.id).upper()}"))
+
     def test_a_guest_writer_gets_no_group_chip(self):
         """MIP-2825: the chip would copy the group's name and size into a body the guest reads."""
         group = MentionGroupMaster.objects.create(team=self.team, group_name="design")

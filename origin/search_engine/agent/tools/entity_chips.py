@@ -72,7 +72,7 @@ def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipReso
         if token not in cache:
             cache[token] = resolve_chip(token, team_id=team_id, user_id=user_id)
             if cache[token] is None and (_GROUP_RE.match(token) or _USER_RE.match(token)):
-                cache[token] = _stored_mention_chips(stored).get(token)
+                cache[token] = _stored_mention_chips(stored).get(token.lower())
         chip = cache[token]
         # A fresh copy per use: blocks are mutated downstream (ids).
         return {"type": chip["type"], "props": dict(chip["props"])} if chip else None
