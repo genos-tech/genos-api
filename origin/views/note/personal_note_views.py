@@ -10,6 +10,7 @@ from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
 from origin.services.note_delete import DeleteRefused, delete_note
+from origin.services.note_spaces import team_space_ids_among
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.forged_fields import refuse_forged_fields, stored_values
 from origin.views.utils.html_note_refusal import html_note_put_refusal
@@ -52,6 +53,27 @@ PERSONAL_NOTE_SERVER_OWNED_FIELDS = (
 )
 
 
+def _my_notes(team_id, owner_id):
+    """The notes that belong in the caller's My Notes sidebar, for both list endpoints."""
+    # Notes the caller filed in a TEAM folder belong to the Team Notes space and are served by
+    # `/note/team/meta/`; excluding them keeps one note out of two sidebar sections. A sub-note
+    # has no folder of its own, so it follows its root (`team_space_ids_among`).
+    # A Genos Skill's body note lives in a hidden "skill" folder (MIP-2040): it belongs to the
+    # Skills page, never to My Notes, and so does a sub-note anywhere under one (MIP-2191).
+    skill_folder_ids = PersonalNoteFolder.objects.filter(
+        team=team_id, scope=PersonalNoteFolder.SCOPE_SKILL
+    ).values_list("folder_id", flat=True)
+    mine = PersonalNoteMaster.objects.filter(team=team_id, owner=owner_id)
+    team_space = team_space_ids_among(
+        mine.values_list("note_id", "folder_id", "parent_note_id"), team_id
+    )
+    return (
+        mine.exclude(folder_id__in=skill_folder_ids)
+        .exclude(note_id__in=PersonalNoteMaster.skill_subtree_ids(owner_id=owner_id))
+        .exclude(note_id__in=team_space)
+    )
+
+
 class AllPersonalNotesView(AuthenticatedAPIView):
     def get(self, request):
         request_user_id = request.user.id
@@ -64,21 +86,8 @@ class AllPersonalNotesView(AuthenticatedAPIView):
         if res := validate_request_user(str(request_user_id), str(data["user_id"])):
             return res
 
-        # See AllPersonalNoteMetaView — notes in a TEAM folder belong to
-        # the Team Notes space, not to My Notes.
-        # A Genos Skill's body note lives in a hidden "skill" folder (MIP-2040): it belongs to the
-        # Skills page, never to My Notes.
-        team_folder_ids = PersonalNoteFolder.objects.filter(
-            team=data["team_id"],
-            scope__in=[PersonalNoteFolder.SCOPE_TEAM, PersonalNoteFolder.SCOPE_SKILL],
-        ).values_list("folder_id", flat=True)
-        # ... and so does a sub-note anywhere under one (MIP-2191): it has no folder of its own.
-        skill_subtree = PersonalNoteMaster.skill_subtree_ids(owner_id=data["user_id"])
-
         personal_notes = (
-            PersonalNoteMaster.objects.filter(team=data["team_id"], owner=data["user_id"])
-            .exclude(folder_id__in=team_folder_ids)
-            .exclude(note_id__in=skill_subtree)
+            _my_notes(data["team_id"], data["user_id"])
             .annotate(
                 noteType=Value(NOTE_TYPE, output_field=IntegerField()),
                 roleId=Value(ROLE_OWNER, output_field=IntegerField()),
@@ -124,22 +133,8 @@ class AllPersonalNoteMetaView(AuthenticatedAPIView):
         if res := validate_request_user(str(request_user_id), str(data["user_id"])):
             return res
 
-        # Notes the caller filed in a TEAM folder belong to the Team
-        # Notes space and are served by `/note/team/meta/`. Excluding
-        # them here keeps one note out of two sidebar sections.
-        # A Genos Skill's body note lives in a hidden "skill" folder (MIP-2040): it belongs to the
-        # Skills page, never to My Notes.
-        team_folder_ids = PersonalNoteFolder.objects.filter(
-            team=data["team_id"],
-            scope__in=[PersonalNoteFolder.SCOPE_TEAM, PersonalNoteFolder.SCOPE_SKILL],
-        ).values_list("folder_id", flat=True)
-        # ... and so does a sub-note anywhere under one (MIP-2191): it has no folder of its own.
-        skill_subtree = PersonalNoteMaster.skill_subtree_ids(owner_id=data["user_id"])
-
         personal_notes = (
-            PersonalNoteMaster.objects.filter(team=data["team_id"], owner=data["user_id"])
-            .exclude(folder_id__in=team_folder_ids)
-            .exclude(note_id__in=skill_subtree)
+            _my_notes(data["team_id"], data["user_id"])
             .annotate(
                 noteType=Value(NOTE_TYPE, output_field=IntegerField()),
                 noteId=F("note_id"),
