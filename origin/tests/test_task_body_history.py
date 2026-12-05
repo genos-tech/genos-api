@@ -25,8 +25,8 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ToolContext
-from origin.search_engine.agent.undo import BodyCapture
 from origin.search_engine.agent.tools.get_task_history import GET_TASK_HISTORY
+from origin.search_engine.agent.undo import BodyCapture
 from origin.services.task_body_restore import restore_task_body
 from origin.tests.test_base import BaseAPITestCase
 
