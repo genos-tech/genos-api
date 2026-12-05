@@ -14,6 +14,7 @@ code-side discipline never writes). We send only GETs here.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -1763,8 +1764,20 @@ def _branch_match_re(display_id: str, *former_ids: str) -> re.Pattern[str]:
 #
 # A miss fetches the registered repos in parallel (`_get_all_for`), so it costs
 # about one GitHub round trip however many repos are registered.
+#
+# A pulls list older than `_PULL_CACHE_TTL` is still SERVED for `_PULL_STALE_TTL`
+# while one background thread fetches the new one (MIP-2754): a lookup took 4-6 s
+# of a request thread, every time the minute had passed. A webhook event bumps the
+# generation, which orphans the stale copy too, so an announced change is never
+# served old. `fresh=1` skips the cache as before.
 
 _PULL_CACHE_TTL = 60  # matches the frontend prStatusCache; also a repo's pulls list
+_PULL_STALE_TTL = 10 * 60  # how long a pulls list may be served while it is refreshed
+_PULL_REFRESH_LOCK_TTL = 60  # one refresh per list at a time
+# A repo whose first page was full has its open list asked for in the same round trip.
+_PULL_FULL_HINT_TTL = 24 * 60 * 60
+# Background refreshes running at once in one process; past it the stale copy is just served.
+_REFRESH_SLOTS = threading.BoundedSemaphore(2)
 # The pulls list reads this many of a repo's most recently updated PRs, one page. A PR
 # older than that is found through the task's persisted auto-links (`task.links`) instead.
 _PULLS_PER_REPO = 100
@@ -1832,7 +1845,12 @@ def _scoped_key(
 
 
 def _pull_list_cache_key(account, owner: str, repo: str, *, gen: int | None = None) -> str:
-    return _scoped_key("pull_list", _PRS, account, owner, repo, gen=gen)
+    # `pull_list2`: the value is `{"at": epoch seconds, "pulls": [...]}` (MIP-2754).
+    return _scoped_key("pull_list2", _PRS, account, owner, repo, gen=gen)
+
+
+def _full_page_key(owner: str, repo: str) -> str:
+    return f"gh:v2:pull_page_full:{owner.lower()}:{repo.lower()}"
 
 
 def _pr_by_number_cache_key(account, owner: str, repo: str, number: int) -> str:
@@ -2043,6 +2061,8 @@ def _pull_lists(
     live_keys = [k for k in keys if k is not None]
     cached = {} if bypass_cache else (cache.get_many(live_keys) or {})
     misses: list[int] = []
+    stale: list[int] = []
+    now = time.time()
     for i, key in enumerate(keys):
         if key is None:
             continue  # no credential for this repo: nothing to read it with
@@ -2050,39 +2070,115 @@ def _pull_lists(
         if value is None:
             misses.append(i)
         elif not _is_denied(value):
-            out[i] = value
-    if not misses:
-        return out
-    answers = _get_all_for(
-        [
-            (
-                accounts[i],
-                f"/repos/{repos[i][0]}/{repos[i][1]}/pulls",
-                {
-                    "state": "all",
-                    "sort": "updated",
-                    "direction": "desc",
-                    "per_page": _PULLS_PER_REPO,
-                },
-            )
-            for i in misses
-        ]
-    )
-    full: list[int] = []  # repos whose page was full: older PRs may be off it
-    for i, resp in zip(misses, answers):
+            out[i] = value["pulls"]
+            if now - value["at"] > _PULL_CACHE_TTL:
+                stale.append(i)
+    if misses:
+        fetched = _fetch_pull_lists(
+            [accounts[i] for i in misses], [repos[i] for i in misses], [keys[i] for i in misses]
+        )
+        for i, pulls in zip(misses, fetched):
+            out[i] = pulls
+    if stale:
+        _refresh_pull_lists(
+            [accounts[i] for i in stale], [repos[i] for i in stale], [keys[i] for i in stale]
+        )
+    return out
+
+
+def _spawn(target) -> None:
+    threading.Thread(target=target, name="gh-refresh", daemon=True).start()
+
+
+def _refresh_pull_lists(accounts: list, repos: list, keys: list[str]) -> None:
+    """Fetch these lists again off the request thread. The thread only calls GitHub and the
+    cache: tokens are resolved here first, and nothing it does touches the database. A refresh
+    that fails keeps the stale copy; a refusal replaces it with the refusal marker."""
+    jobs = []  # (credential copy, repo, key)
+    for account, repo, key in zip(accounts, repos, keys):
+        try:
+            account.resolve()
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - ReauthRequired, a failed refresh
+            logger.warning("GitHub token unavailable: %s", type(exc).__name__)
+            continue
+        if not cache.add(f"{key}:refreshing", 1, _PULL_REFRESH_LOCK_TTL):
+            continue
+        # A copy, so the thread's call and failure tallies stay out of the request's.
+        own = copy.copy(account)
+        own.upstream, own.failed_lookups, own.failed_repos = 0, 0, set()
+        jobs.append((own, repo, key))
+    if not jobs:
+        return
+    locks = [f"{key}:refreshing" for _, _, key in jobs]
+    if not _REFRESH_SLOTS.acquire(blocking=False):
+        cache.delete_many(locks)
+        return
+
+    def run():
+        try:
+            _fetch_pull_lists(*[list(column) for column in zip(*jobs)])
+        except Exception as exc:  # noqa: BLE001 - the stale copy stays
+            logger.warning("GitHub background refresh failed: %s", type(exc).__name__)
+        finally:
+            _REFRESH_SLOTS.release()
+            cache.delete_many(locks)
+
+    _spawn(run)
+
+
+def _fetch_pull_lists(accounts: list, repos: list, keys: list[str]) -> list[list[dict] | None]:
+    """Ask GitHub for these repos' lists and cache what it says."""
+    out: list[list[dict] | None] = [None] * len(repos)
+    hinted = cache.get_many([_full_page_key(*repo) for repo in repos]) or {}
+    # (index, state) of every call. A repo known to fill its first page is asked for its open
+    # PRs at the same time, so it costs one round trip instead of two.
+    wanted = [(i, "all") for i in range(len(repos))]
+    wanted += [(i, "open") for i, repo in enumerate(repos) if _full_page_key(*repo) in hinted]
+
+    def ask(calls):
+        answers = _get_all_for(
+            [
+                (
+                    accounts[i],
+                    f"/repos/{repos[i][0]}/{repos[i][1]}/pulls",
+                    {
+                        "state": state,
+                        "sort": "updated",
+                        "direction": "desc",
+                        "per_page": _PULLS_PER_REPO,
+                    },
+                )
+                for i, state in calls
+            ]
+        )
+        return dict(zip(calls, answers))
+
+    answers = ask(wanted)
+
+    def slims(i, items):
         owner, repo = repos[i]
+        return [
+            _slim_pull(owner, repo, pr)
+            for pr in items
+            if isinstance(pr, dict) and _is_same_repo_pull(owner, repo, pr)
+        ]
+
+    def keep(i):
+        cache.set(keys[i], {"at": time.time(), "pulls": out[i]}, _PULL_STALE_TTL)
+
+    full: list[int] = []  # repos whose page was full: older PRs may be off it
+    for i in range(len(repos)):
+        resp = answers[(i, "all")]
         if resp.ok:
             items = resp.json()
             items = items if isinstance(items, list) else []
-            out[i] = [
-                _slim_pull(owner, repo, pr)
-                for pr in items
-                if isinstance(pr, dict) and _is_same_repo_pull(owner, repo, pr)
-            ]
+            out[i] = slims(i, items)
             if len(items) >= _PULLS_PER_REPO:
                 full.append(i)
             else:
-                cache.set(keys[i], out[i], _PULL_CACHE_TTL)
+                keep(i)
         elif _is_refusal(resp):
             cache.set(keys[i], _DENIED, _DENIED_CACHE_TTL)
         else:
@@ -2090,34 +2186,21 @@ def _pull_lists(
     if full:
         # A busy repo (bots, a monorepo): an open PR untouched for a while can sit past the
         # newest page. Open PRs are few, so ask for them too and merge by number.
-        extra = _get_all_for(
-            [
-                (
-                    accounts[i],
-                    f"/repos/{repos[i][0]}/{repos[i][1]}/pulls",
-                    {
-                        "state": "open",
-                        "sort": "updated",
-                        "direction": "desc",
-                        "per_page": _PULLS_PER_REPO,
-                    },
-                )
-                for i in full
-            ]
-        )
-        for i, resp in zip(full, extra):
-            owner, repo = repos[i]
+        unasked = [(i, "open") for i in full if (i, "open") not in answers]
+        if unasked:
+            answers.update(ask(unasked))
+        for i in full:
+            cache.set(_full_page_key(*repos[i]), 1, _PULL_FULL_HINT_TTL)
+            resp = answers[(i, "open")]
             if resp.ok:
                 items = resp.json()
                 have = {p["number"] for p in out[i]}
                 out[i] += [
                     slim
-                    for pr in (items if isinstance(items, list) else [])
-                    if isinstance(pr, dict)
-                    and _is_same_repo_pull(owner, repo, pr)
-                    and (slim := _slim_pull(owner, repo, pr))["number"] not in have
+                    for slim in slims(i, items if isinstance(items, list) else [])
+                    if slim["number"] not in have
                 ]
-                cache.set(keys[i], out[i], _PULL_CACHE_TTL)
+                keep(i)
             else:
                 # The open list is missing: the answer may be short, so say so and do not keep it.
                 accounts[i].failed_repos.add(repos[i])

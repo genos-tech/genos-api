@@ -11,6 +11,7 @@ repos, per-repo delays and a record of which thread made each call.
 import re
 import threading
 import time
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import requests
@@ -264,17 +265,101 @@ class TestWorkersStayOutOfTheDatabase(FleetBase):
 
 
 class TestTTLs(FleetBase):
-    def test_a_pulls_list_lives_one_minute(self):
+    """A pulls list is fresh for a minute, then served as it is while one background thread
+    fetches the new one (MIP-2754), for at most ten minutes."""
+
+    def setUp(self):
+        super().setUp()
+        self.refreshes = []
+        self.enterContext(patch.object(github_views, "_spawn", self.refreshes.append))
+
+    @contextmanager
+    def clock(self):
+        """The cache's clock and the view's, moved together."""
+        now = [1_000_000.0]
+        with super().clock() as advance, patch.object(github_views.time, "time", lambda: now[0]):
+
+            def both(seconds):
+                now[0] += seconds
+                advance(seconds)
+
+            yield both
+
+    def run_refreshes(self):
+        """Run what was handed to the background, on a real other thread."""
+        while self.refreshes:
+            thread = threading.Thread(target=self.refreshes.pop(0))
+            thread.start()
+            thread.join()
+
+    def calls(self):
+        return self.world.calls_by(TOK_A, "pulls")
+
+    def test_a_stale_list_is_served_and_refreshed_once_off_the_request(self):
         with self.clock() as advance:
             self.pulls(self.client_a)
-            self.assertEqual(self.world.calls_by(TOK_A, "pulls"), 1)
             advance(59)
             self.pulls(self.client_a)
             self.branches(self.client_a)  # the branches route reads the same list
-            self.assertEqual(self.world.calls_by(TOK_A, "pulls"), 1)
-            advance(2)  # now past a minute
-            self.branches(self.client_a)
-            self.assertEqual(self.world.calls_by(TOK_A, "pulls"), 2)
+            self.assertEqual((self.calls(), len(self.refreshes)), (1, 0))
+
+            advance(2)
+            self.world.pr_state = "closed"
+            self.assertEqual(self.pulls(self.client_a)[0]["state"], "open")
+            self.branches(self.client_a)  # the refresh is already on its way
+            self.assertEqual((self.calls(), len(self.refreshes)), (1, 1))
+
+            self.run_refreshes()
+            self.assertEqual(self.calls(), 2)
+            self.assertEqual(self.pulls(self.client_a)[0]["state"], "closed")
+            self.assertEqual((self.calls(), len(self.refreshes)), (2, 0))
+
+    def test_after_ten_minutes_the_request_asks_github_itself(self):
+        with self.clock() as advance:
+            self.pulls(self.client_a)
+            advance(10 * 60 + 1)
+            self.pulls(self.client_a)
+            self.assertEqual((self.calls(), len(self.refreshes)), (2, 0))
+
+    def test_a_failed_refresh_keeps_the_list_and_a_refusal_drops_it(self):
+        with self.clock() as advance:
+            self.pulls(self.client_a)
+            advance(61)
+            with patch.object(github_views, "_github_get", side_effect=requests.Timeout):
+                self.pulls(self.client_a)
+                self.run_refreshes()
+            self.assertEqual(len(self.pulls(self.client_a)), 1)
+            with patch.object(github_views, "_github_get", return_value=_resp(404, {})):
+                self.run_refreshes()  # the request above asked for another one
+            self.assertEqual(self.pulls(self.client_a), [])
+
+    def test_a_refresh_never_touches_the_database(self):
+        with self.clock() as advance:
+            self.pulls(self.client_a)
+            advance(61)
+            self.pulls(self.client_a)
+            with patch.object(
+                BaseDatabaseWrapper, "cursor", side_effect=AssertionError("query in the thread")
+            ), self.assertNoLogs(LOG, "WARNING"):
+                self.run_refreshes()
+            self.assertEqual(self.calls(), 2)
+
+    def test_a_full_page_repo_is_asked_for_both_lists_at_once_next_time(self):
+        asked = []
+        real = github_views._get_all_for
+
+        def record(calls):
+            asked.append([params["state"] for _, _, params in calls])
+            return real(calls)
+
+        with patch.object(github_views, "_PULLS_PER_REPO", 1), patch.object(
+            github_views, "_get_all_for", record
+        ):
+            self.pulls(self.client_a)
+            self.client_a.get(
+                f"/api/v2/github/pulls/for-task/?task_id={self.task.task_id}&fresh=1"
+            )
+        self.assertEqual(asked, [["all"], ["open"], ["all", "open"]])
 
 
 class TestWhichEventsDropWhat(FleetBase):
