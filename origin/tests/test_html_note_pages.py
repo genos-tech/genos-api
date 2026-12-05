@@ -440,6 +440,16 @@ class DocumentBuilder(PageBase):
         self.assertIn("if(!e.isTrusted)return", keydown)
         self.assertIn("if(!M&&!T)return", keydown)
 
+    def test_the_app_scrollbar_style_comes_once_after_the_sentinel_and_before_the_page(self):
+        for script_nonce in ("", "cd" * 16):
+            with self.subTest(script_nonce=script_nonce):
+                doc = html_note_pages.document(PRE_HEAD, "abc123", script_nonce)
+                self.assertEqual(doc.count("::-webkit-scrollbar-thumb{"), 1)
+                style = doc.index("<style>::-webkit-scrollbar")
+                self.assertLess(doc.index("</script>"), style)
+                self.assertLess(style, doc.index("window.preHead"))
+                self.assertIn("@supports not selector(::-webkit-scrollbar)", doc)
+
     def test_the_sentinel_removes_itself_and_posts_only_the_nonce(self):
         doc = html_note_pages.document(PRE_HEAD, "abc123")
         self.assertIn("removeChild(s)", doc)
