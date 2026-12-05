@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
@@ -5,12 +6,15 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.project.prj_models import ProjectMaster
+from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint, SprintConfig
 from origin.services.archive import archived_project_response
 from origin.services.sprint_manage import (
     SprintRefused,
     create_sprint,
     delete_sprint,
+    overlapping_sprints,
+    refresh_sprint_cards,
     update_sprint,
 )
 from origin.services.sprint_status import (
@@ -26,6 +30,10 @@ from origin.views.utils.scope_guards import is_project_member
 
 DEFAULT_SPRINT_DURATION_DAYS = 14
 DEFAULT_SPRINT_UPCOMING_HORIZON = 6
+
+# The name the roller writes. Only a name of this shape is ever rewritten: renaming a
+# sprint in the app leaves `is_auto_generated` on, and that name is the person's.
+_AUTO_NAME = re.compile(r"Sprint \d+ \(\d{4}\)")
 
 
 def _deny_not_found(kind: str):
@@ -103,14 +111,15 @@ def _year_sequence(sprint: Sprint, all_sprints) -> int:
 
 
 def _ensure_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> None:
-    """Materialize enough auto-rolled `Sprint` rows for the project.
+    """Materialize enough auto-rolled `Sprint` rows for the project, and keep
+    the auto names true (`_stale_auto_names`).
 
     Idempotent: only creates rows that don't exist yet. The horizon
     (`config.upcoming_horizon`) is interpreted as "keep at least N
     upcoming sprints (including the active one) on hand at any moment".
     The cadence anchors on `config.anchor_date` and uses
-    `config.duration_days`. Existing sprints (auto or ad-hoc) are never
-    rewritten by this function.
+    `config.duration_days`. No new sprint overlaps a live one, and of an
+    existing sprint only an auto-generated name is ever rewritten.
 
     Sprint *display* numbers reset to 1 each calendar year (Jan 1st);
     the underlying `sequence_number` stays globally monotonic per
@@ -132,13 +141,14 @@ def _ensure_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> No
     # overwhelmingly common case (sprints already materialised) takes no lock
     # at all — only an actual bootstrap pays for one. The work is re-derived
     # inside the lock because the winner may have just created these rows.
-    if not _needs_upcoming_sprints(project, config):
+    if not _needs_upcoming_sprints(project, config) and not _stale_auto_names(project):
         return
     with transaction.atomic():
         locked = SprintConfig.objects.select_for_update().filter(pk=config.pk).first()
         if locked is None:
             return
         _create_upcoming_sprints(project, locked)
+        _rename_auto_sprints(project)
 
 
 def _needs_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> bool:
@@ -150,6 +160,52 @@ def _needs_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> boo
         project=project, is_deleted=False, start_date__gte=cycle_start
     ).count()
     return sprints_in_window < horizon
+
+
+def _stale_auto_names(project: ProjectMaster) -> list:
+    """`(sprint, name it should have)` for the auto sprints whose name is out of date.
+
+    The name is `Sprint {n} ({year})`, n being the sprint's place among the live sprints
+    that start that year (what `_year_sequence` shows). A date shift, or a sprint added or
+    deleted before it, moves that place. A number already used by a name somebody chose is
+    skipped, so two live sprints never share one.
+    """
+    sprints = list(
+        Sprint.objects.filter(project=project, is_deleted=False).order_by(
+            "start_date", "sequence_number"
+        )
+    )
+    ours = {s.pk for s in sprints if s.is_auto_generated and _AUTO_NAME.fullmatch(s.name)}
+    reserved = {s.name for s in sprints if s.pk not in ours}
+    place: dict = {}
+    last_number: dict = {}
+    stale = []
+    for sprint in sprints:
+        year = sprint.start_date.year
+        place[year] = place.get(year, 0) + 1
+        if sprint.pk not in ours:
+            continue
+        number = max(place[year], last_number.get(year, 0) + 1)
+        while f"Sprint {number} ({year})" in reserved:
+            number += 1
+        last_number[year] = number
+        name = f"Sprint {number} ({year})"
+        if sprint.name != name:
+            stale.append((sprint, name))
+    return stale
+
+
+def _rename_auto_sprints(project: ProjectMaster) -> None:
+    """Write the names `_stale_auto_names` finds. Callers MUST hold the config row lock."""
+    renamed = []
+    for sprint, name in _stale_auto_names(project):
+        sprint.name = name
+        # `.save()`, so the change reaches browsers that already hold the row.
+        sprint.save(update_fields=["name", "ts_updated_at"])
+        renamed.append(sprint.pk)
+    if renamed:
+        # Their chat cards name the sprint (MIP-2483).
+        refresh_sprint_cards(MilestoneMaster.objects.filter(sprint_id__in=renamed))
 
 
 def _current_cycle_start(config: SprintConfig, today: date) -> date:
@@ -185,9 +241,6 @@ def _create_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> No
     )
     max_seq = max((seq for seq, _ in taken), default=0)
     occupied_starts = {start for _, start in taken}
-    sprints_per_year: dict = {}
-    for s in existing_sprints:
-        sprints_per_year[s.start_date.year] = sprints_per_year.get(s.start_date.year, 0) + 1
 
     horizon = max(1, config.upcoming_horizon)
     cursor = cycle_start
@@ -198,16 +251,23 @@ def _create_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> No
         return
 
     while created + sprints_in_window < target_count:
+        end = cursor + duration - timedelta(days=1)
+        # The rule manual create has: no overlap with a live sprint (MIP-2782).
+        blocker = overlapping_sprints(project.project_id, cursor, end).order_by("-end_date").first()
+        if blocker is not None:
+            # A sprint that ends near the last date there is leaves no room to go on.
+            if date.max - blocker.end_date < duration * 2:
+                return
+            # On to the first slot of the cadence after it.
+            cursor += duration * (max((blocker.end_date - cursor).days, 0) // duration.days + 1)
+            continue
         if cursor not in occupied_starts:
             max_seq += 1
-            end = cursor + duration - timedelta(days=1)
-            year = cursor.year
-            sprints_per_year[year] = sprints_per_year.get(year, 0) + 1
-            display_n = sprints_per_year[year]
             Sprint.objects.create(
                 project=project,
                 team=project.team,
-                name=f"Sprint {display_n} ({year})",
+                # `_rename_auto_sprints` gives it its number, under the same lock.
+                name=f"Sprint {max_seq} ({cursor.year})",
                 sequence_number=max_seq,
                 start_date=cursor,
                 end_date=end,
