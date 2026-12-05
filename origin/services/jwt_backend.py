@@ -18,6 +18,10 @@ operations/AUTH_SECURITY_PLAN.md §3.3 and the PR body):
   is never the public key.
 * Rotating the RS256 pair signs nobody out (MIP-2687): `JWT_EXTRA_PUBLIC_KEYS` holds
   more public keys that only VERIFY. A token is tried against each, RS256 only.
+* PEM text is parsed ONCE, when the backend is built (MIP-2772). PyJWT given a PEM string
+  reloads it on every call, and loading a 3072-bit RSA private key runs a consistency
+  check of about 77 ms of CPU per signature. The environment is read at boot, so a rotated
+  variable arrives with a new process and a new backend.
 * When the transition window ends, `JWT_ACCEPT_HS256=false` makes every HS256
   token invalid, including one forged by a holder of the old secret.
 
@@ -51,9 +55,6 @@ _PEM_BLOCK = re.compile(r"-----BEGIN PUBLIC KEY-----.+?-----END PUBLIC KEY-----"
 def parse_public_keys(value: str) -> list[str]:
     """The PEM public keys in one variable, one after the other. A block that is not a
     public key stops the boot: a silently ignored key would sign people out later."""
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
     text = _normalize_pem(value)
     if not text:
         return []
@@ -61,22 +62,45 @@ def parse_public_keys(value: str) -> list[str]:
     if not blocks or _PEM_BLOCK.sub("", text).strip(" \n\r\t,"):
         raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS must hold PEM public keys only.")
     for block in blocks:
-        try:
-            key = serialization.load_pem_public_key(block.encode())
-        except ValueError as e:
-            raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS has an unreadable key.") from e
-        # An EC key loads, then makes every RS256 check raise a TypeError (a 500).
-        if not isinstance(key, rsa.RSAPublicKey):
-            raise ImproperlyConfigured("JWT_EXTRA_PUBLIC_KEYS must hold RSA keys only.")
+        _load_public_key(block, "JWT_EXTRA_PUBLIC_KEYS")
     return blocks
 
 
-def public_key_from_private(private_pem: str) -> str:
+def _load_private_key(pem: str):
+    """The loaded RSA private key. The error never carries the PEM (it is the secret)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    try:
+        key = serialization.load_pem_private_key(pem.encode(), password=None)
+    except (ValueError, TypeError):
+        raise ImproperlyConfigured(
+            "JWT_PRIVATE_KEY is not a valid unencrypted PEM private key."
+        ) from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise ImproperlyConfigured("JWT_PRIVATE_KEY must be an RSA key.")
+    return key
+
+
+def _load_public_key(pem: str, name: str):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    try:
+        key = serialization.load_pem_public_key(pem.encode())
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} has an unreadable key.") from None
+    # An EC key loads, then makes every RS256 check raise a TypeError (a 500).
+    if not isinstance(key, rsa.RSAPublicKey):
+        raise ImproperlyConfigured(f"{name} must hold RSA keys only.")
+    return key
+
+
+def _public_pem(private_key) -> str:
     from cryptography.hazmat.primitives import serialization
 
-    key = serialization.load_pem_private_key(private_pem.encode(), password=None)
     return (
-        key.public_key()
+        private_key.public_key()
         .public_bytes(
             serialization.Encoding.PEM,
             serialization.PublicFormat.SubjectPublicKeyInfo,
@@ -105,14 +129,18 @@ class DualTokenBackend(TokenBackend):
             )
         private_key = _normalize_pem(private_key)
         public_key = _normalize_pem(public_key)
-        if private_key and not public_key:
-            public_key = public_key_from_private(private_key)
+        # Loaded here, once; `encode` and `decode` use the objects, never the PEM text.
+        private = None
+        if private_key and (signing_algorithm == RS256 or not public_key):
+            private = _load_private_key(private_key)
+            if not public_key:
+                public_key = _public_pem(private)
         if signing_algorithm == RS256:
-            if not private_key:
+            if private is None:
                 raise ImproperlyConfigured(
                     "JWT_SIGNING_ALGORITHM=RS256 needs JWT_PRIVATE_KEY (PEM)."
                 )
-            if public_key_from_private(private_key) != public_key:
+            if _public_pem(private) != public_key:
                 raise ImproperlyConfigured("JWT_PUBLIC_KEY does not match JWT_PRIVATE_KEY.")
         if signing_algorithm == HS256 and not accept_hs256:
             raise ImproperlyConfigured(
@@ -120,11 +148,14 @@ class DualTokenBackend(TokenBackend):
                 "mints. Switch JWT_SIGNING_ALGORITHM to RS256 first."
             )
         self.signing_algorithm = signing_algorithm
-        self._private_key = private_key
-        self._public_key = public_key
+        self._private_key = private if signing_algorithm == RS256 else None
+        self._public_key = _load_public_key(public_key, "JWT_PUBLIC_KEY") if public_key else None
         # Verify-only keys during a key rotation (MIP-2687): the new key before the api signs
         # with it, then the old one until the last refresh token it signed has expired.
-        self._extra_public_keys = parse_public_keys(extra_public_keys)
+        self._extra_public_keys = [
+            _load_public_key(pem, "JWT_EXTRA_PUBLIC_KEYS")
+            for pem in parse_public_keys(extra_public_keys)
+        ]
         self.accept_hs256 = accept_hs256
         self.key_id = key_id
 
