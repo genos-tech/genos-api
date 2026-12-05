@@ -57,7 +57,8 @@ _STATUSES = {
 }
 
 
-def _overlapping(project_id, start: date, end: date, *, exclude: int | None = None):
+def overlapping_sprints(project_id, start: date, end: date, *, exclude: int | None = None):
+    """The live sprints whose window meets this one: the rule for create, edit and auto-roll."""
     qs = Sprint.objects.filter(project_id=project_id, is_deleted=False).filter(
         Q(start_date__lte=end) & Q(end_date__gte=start)
     )
@@ -70,7 +71,7 @@ def create_sprint(*, project: ProjectMaster, name: str, start: date, end: date) 
     ensure_project_writable(project.project_id, SprintRefused)
     if end < start:
         raise SprintRefused("start_date / end_date must be valid ISO dates with end >= start.", 400)
-    if _overlapping(project.project_id, start, end).exists():
+    if overlapping_sprints(project.project_id, start, end).exists():
         raise SprintRefused("Sprint window overlaps an existing sprint.", 409)
     with transaction.atomic():
         max_seq = (
@@ -114,6 +115,8 @@ def update_sprint(
     if name is not None and name != sprint.name:
         sprint.name = name
         changed.append("name")
+        # A name somebody gave is theirs: the roller no longer rewrites it (MIP-2782).
+        sprint.is_auto_generated = False
     if start is not None and start != sprint.start_date:
         sprint.start_date = start
         changed.append("start_date")
@@ -125,7 +128,7 @@ def update_sprint(
     if status in _STATUSES and status != sprint.status:
         sprint.status = status
         changed.append("status")
-    if _overlapping(
+    if overlapping_sprints(
         sprint.project_id, sprint.start_date, sprint.end_date, exclude=sprint.sprint_id
     ).exists():
         raise SprintRefused("Updated window overlaps another sprint.", 409)
@@ -133,7 +136,7 @@ def update_sprint(
         sprint.save()
         if "name" in changed:
             # Their chat cards name the sprint (MIP-2483).
-            _refresh_cards(MilestoneMaster.objects.filter(sprint=sprint))
+            refresh_sprint_cards(MilestoneMaster.objects.filter(sprint=sprint))
         if changed:
             record_workspace_change(
                 team_id=sprint.team_id,
@@ -146,7 +149,7 @@ def update_sprint(
     return sprint
 
 
-def _refresh_cards(milestones) -> None:
+def refresh_sprint_cards(milestones) -> None:
     """Bring these milestones' chat cards up to date once the write commits."""
     for milestone_id in milestones.values_list("milestone_id", flat=True):
         schedule_refresh(milestone_id=milestone_id)
@@ -184,5 +187,5 @@ def delete_sprint(sprint: Sprint) -> int:
         TaskMaster.objects.filter(sprint=sprint), cascade="sprint_delete", sprint=None
     )
     invalidate_project_tasks_cache(sprint.team_id, sprint.project_id)
-    _refresh_cards(MilestoneMaster.objects.filter(pk__in=leaving))
+    refresh_sprint_cards(MilestoneMaster.objects.filter(pk__in=leaving))
     return detached
