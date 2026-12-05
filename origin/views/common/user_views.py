@@ -306,6 +306,18 @@ class UiSettingsPreferenceView(AuthenticatedAPIView):
             settings_blob = {}
         return Response({"ui_settings": settings_blob}, status=status.HTTP_200_OK)
 
+    # Sort rules are an ordered list of {field, direction} (MIP-2763). Only these
+    # keys may hold a list of objects, and only a short one.
+    _OBJECT_LIST_KEYS = frozenset({"taskTableSortTiers", "sprintBoardSortTiers"})
+    _MAX_OBJECT_LIST = 10
+
+    def _object_list_ok(self, value) -> bool:
+        return (
+            isinstance(value, list)
+            and len(value) <= self._MAX_OBJECT_LIST
+            and all(isinstance(v, dict) and self._value_ok(v) for v in value)
+        )
+
     def _value_ok(self, value) -> bool:
         """A value is storable if it's a JSON scalar, or a flat list /
         dict whose members are all scalars. One level deep only — the
@@ -340,7 +352,10 @@ class UiSettingsPreferenceView(AuthenticatedAPIView):
                     {"error": f"Invalid settings key: {key!r}."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if not self._value_ok(value):
+            if not (
+                self._value_ok(value)
+                or (key in self._OBJECT_LIST_KEYS and self._object_list_ok(value))
+            ):
                 return Response(
                     {
                         "error": f"Unsupported value for {key!r} — use JSON scalars or a flat list/object."

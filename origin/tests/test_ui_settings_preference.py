@@ -106,3 +106,24 @@ class TestUiSettingsPreference(TestCase):
         other.refresh_from_db()
         self.assertEqual(self.user.ui_settings, {"theme": "dark"})
         self.assertEqual(other.ui_settings, {})
+
+    def test_sort_tier_keys_accept_a_short_list_of_flat_objects(self):
+        tiers = [{"field": "priority", "direction": "desc"}]
+        for key in ("taskTableSortTiers", "sprintBoardSortTiers"):
+            resp = self.client.patch(URL, {key: tiers}, format="json")
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.json()["ui_settings"][key], tiers)
+
+    def test_object_lists_stay_refused_elsewhere_and_when_long_or_nested(self):
+        tier = {"field": "priority", "direction": "desc"}
+        for body in (
+            {"other": [tier]},
+            {"taskTableSortTiers": [tier] * 11},
+            {"taskTableSortTiers": [{"field": {"a": 1}}]},
+            {"taskTableSortTiers": [[tier]]},
+        ):
+            self.assertEqual(self.client.patch(URL, body, format="json").status_code, 400)
+
+    def test_object_lists_still_count_against_the_size_limit(self):
+        body = {"taskTableSortTiers": [{"field": "x" * (17 * 1024)}]}
+        self.assertEqual(self.client.patch(URL, body, format="json").status_code, 400)
