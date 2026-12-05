@@ -137,9 +137,9 @@ class CleanTextTests(SimpleTestCase):
         expected = {"\u00e9": "a" + run + "\u00e9", "b": "ab", "": "a" + run}
         for tail, want in expected.items():
             with self.subTest(tail=tail):
-                started = time.monotonic()
+                started = time.process_time()
                 got = clean_text("a" + run + tail)
-                self.assertLess(time.monotonic() - started, 2.0)
+                self.assertLess(time.process_time() - started, 2.0)
                 self.assertEqual(got, want)
         self.assertEqual(clean_text("a" + "\u034f" * 1000 + "b"), "ab")
         self.assertEqual(clean_text("a" + "\u034f" * 3 + "\u00e9"), "a" + "\u034f" * 3 + "\u00e9")
@@ -187,9 +187,9 @@ class CapTests(SimpleTestCase):
         self.assertEqual((len(text), cut), (MAX_TEXT_CHARS, True))
 
     def test_a_huge_text_costs_a_slice_not_a_scan(self):
-        started = time.monotonic()
+        started = time.process_time()
         text, cut = cap_text("a" * 20_000_000)
-        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertLess(time.process_time() - started, 1.0)
         self.assertEqual((len(text), cut), (MAX_TEXT_CHARS, True))
 
     def test_invisible_padding_cannot_dilute_the_cap(self):

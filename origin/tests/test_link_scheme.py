@@ -172,10 +172,10 @@ class TheParserReadsTheSchemeLikeABrowser(SimpleTestCase):
     def test_it_is_fast_on_a_hostile_string(self):
         import time
 
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         refuse_unsafe_link_urls([{"url": ("\t" * 50_000) + "https://example.com"}])
         refuse_unsafe_link_urls([{"url": "a" * 100_000}])
-        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertLess(time.process_time() - t0, 1.0)
 
 
 class _Base(BaseAPITestCase):

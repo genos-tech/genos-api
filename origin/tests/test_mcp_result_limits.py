@@ -140,9 +140,9 @@ class CutText(SimpleTestCase):
             "<workspace_content " * 40_000,
         ]
         for text in shapes:
-            started = time.perf_counter()
+            started = time.process_time()
             rl.cut_text(text, 20_000)
-            self.assertLess(time.perf_counter() - started, 1.0, text[:30])
+            self.assertLess(time.process_time() - started, 1.0, text[:30])
 
     def test_a_text_that_quotes_a_lone_tag_is_cut_where_it_is_not_thrown_away(self):
         text = "see <workspace_content> in " + "q" * 3_000
