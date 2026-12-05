@@ -9,7 +9,7 @@ from origin.tests.test_task_endpoint_access import MENTION, TaskEndpointAccessBa
 class CommentMentionAuthorOnlyTests(TaskEndpointAccessBase):
     def setUp(self):
         super().setUp()
-        self._comment(self.user)
+        self._comment(self.user, mentions=[self.user, self.user2])
         TaskCommentMentionFact.objects.create(
             team=self.team, task=self.task, comment_id=1, mentioned_user=self.user2
         )

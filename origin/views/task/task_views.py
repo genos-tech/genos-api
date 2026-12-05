@@ -54,6 +54,10 @@ from origin.services.channel_scope import chat_member_q
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
 from origin.services.github_webhooks import ensure_webhooks_for_links
 from origin.services.live_projects import not_in_gone_project
+from origin.services.mention_extractor import (
+    extract_mention_group_ids,
+    extract_mentioned_user_ids,
+)
 from origin.services.project_statuses import (
     StatusError,
     is_same_status_id,
@@ -128,12 +132,14 @@ from origin.views.utils.mention_handler import (
     mention_delta_for_viewer,
     mention_ids_filter,
     mention_reader,
+    resolve_group_members,
     resolve_mentions,
 )
 from origin.views.utils.mention_membership import non_member_mentions
 from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
     as_int,
+    as_uuid,
     body_object,
     missing_fields,
     refuse_unsafe_link_urls,
@@ -3376,6 +3382,23 @@ class TaskCommentReactionView(AuthenticatedAPIView):
         )
 
 
+def _mentionable_ids(body, *, team_id, author_id) -> set[str]:
+    """The people a comment's mention rows may name: those its stored body mentions, directly
+    or through a group. Groups count only for an author who is a member of the team: nobody
+    else sees them (MIP-1030), so for anyone else the answer must not depend on them."""
+    users, groups = extract_mentioned_user_ids(body), extract_mention_group_ids(body)
+    if not is_team_member(team_id, author_id):
+        groups = set()
+    return resolve_mentions(users, groups, team_id=team_id)
+
+
+def _hidden_group_ids(body, *, team_id) -> set[str]:
+    """Rows a group in `body` accounts for that an author who is not a member of the team is
+    not told about (`author_mention_ids`, which filters the same people out of the GET)."""
+    users, groups = extract_mentioned_user_ids(body), extract_mention_group_ids(body)
+    return resolve_group_members(groups, team_id=team_id) - {str(as_uuid(u)) for u in users}
+
+
 class TaskCommentMentionView(AuthenticatedAPIView):
     def post(self, request):
         body = body_object(request)
@@ -3384,38 +3407,53 @@ class TaskCommentMentionView(AuthenticatedAPIView):
         if res := archived_task_response(body.get("task_id"), request.user.id):
             return res
         mentioned = body.get("mentioned_user_ids")
-        if isinstance(mentioned, list) and (
+        if "mentioned_user_ids" in body and not isinstance(mentioned, list):
+            return Response(
+                {"error": "Failed to create mentions."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        if mentioned and (
             too_many := check_batch_size(mentioned, MAX_MENTIONS_PER_COMMENT, "mentioned_user_ids")
         ):
             return too_many
         # The author only (MIP-2823): genos-sockets writes the rows with the author's token.
         # Nothing to save, or no comment named, keeps this view's earlier answers.
-        if (
-            mentioned
-            and "comment_id" in body
-            and not _own_comment(request, body.get("task_id"), body["comment_id"])
-        ):
-            return _no_comment()
+        comment = None
+        if mentioned and "comment_id" in body:
+            comment = _own_comment(request, body.get("task_id"), body["comment_id"])
+            if not comment:
+                return _no_comment()
         res = []
         try:
             # A missing field is a KeyError here, answered by the `except` below with this
             # view's own 400 ("Failed to create mentions."), and only once there is a
             # mention to save: an empty list saves nothing and answers 201 whatever else
             # the body lacks. Kept as it was (a change here is a change in what 201 means).
-            for mentioned_user_id in list(body["mentioned_user_ids"]):
-                data = {
-                    "team": body["team_id"],
-                    "task": body["task_id"],
-                    "comment_id": int(body["comment_id"]),
-                    "mentioned_user": mentioned_user_id,
-                }
-
-                serializer = TaskCommentMentionFactSerializer(data=data)
-                if serializer.is_valid():
+            wanted = list(body["mentioned_user_ids"])
+            if wanted:
+                comment_id = int(body["comment_id"])
+                body["team_id"]  # still required of the caller, though not what is stored
+                # The team is the task's own, and only people the stored comment mentions
+                # get a row (MIP-2849): the request names neither.
+                team_id = task_team_id(body["task_id"])
+                allowed = _mentionable_ids(
+                    comment.comment_body, team_id=team_id, author_id=request.user.id
+                )
+                wanted = [u for u in wanted if str(as_uuid(u)) in allowed]
+            with transaction.atomic():
+                for mentioned_user_id in wanted:
+                    serializer = TaskCommentMentionFactSerializer(
+                        data={
+                            "team": team_id,
+                            "task": body["task_id"],
+                            "comment_id": comment_id,
+                            "mentioned_user": mentioned_user_id,
+                        }
+                    )
+                    if not serializer.is_valid():
+                        transaction.set_rollback(True)
+                        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
                     serializer.save()
                     res.append(serializer.data)
-                else:
-                    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception:
             return Response(
                 {"error": "Failed to create mentions."}, status=status.HTTP_400_BAD_REQUEST
@@ -3437,8 +3475,9 @@ class TaskCommentMentionView(AuthenticatedAPIView):
         if not can_access_task(task_id, request.user.id):
             return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
 
+        # Task and comment name the rows, as in POST and DELETE: the caller's selected team can
+        # differ from the task's.
         mentions = TaskCommentMentionFact.objects.filter(
-            team=team_id,
             task=task_id,
             comment_id=comment_id,
         ).values()
@@ -3486,27 +3525,46 @@ class TaskCommentMentionView(AuthenticatedAPIView):
             return res
         # The author only (MIP-2823). Anyone else gets the missing-comment answer whether or not
         # the person is mentioned, so the status tells nothing about the rows.
-        if not _own_comment(request, task_id, comment_id):
+        comment = _own_comment(request, task_id, comment_id)
+        if not comment:
             return _no_comment()
 
-        try:
-            for mentioned_user_id in list(str(mentioned_user_ids).split(",")):
-                reaction = TaskCommentMentionFact.objects.get(
-                    team=team_id,
-                    task=int(task_id),
-                    comment_id=comment_id,
-                    mentioned_user=mentioned_user_id,
-                )
-                reaction.delete()
+        ids = [as_uuid(raw) for raw in str(mentioned_user_ids).split(",")]
+        if None in ids:
             return Response(
-                {"message": "Mention deleted successfully."},
-                status=status.HTTP_204_NO_CONTENT,
+                {"error": "`mentioned_user_ids` must be user ids."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
+        # For an author outside the team every id is answered as done, row or no row, so the
+        # answer says nothing about a group's members (MIP-2849).
+        team_id = task_team_id(task_id)
+        member = is_team_member(team_id, request.user.id)
+        hidden = set() if member else _hidden_group_ids(comment.comment_body, team_id=team_id)
+
+        try:
+            with transaction.atomic():
+                for mentioned_user_id in ids:
+                    if str(mentioned_user_id) in hidden:
+                        continue
+                    # The task and comment name the row; the team is not the request's to say.
+                    row = TaskCommentMentionFact.objects.filter(
+                        task=int(task_id),
+                        comment_id=comment.comment_id,
+                        mentioned_user=mentioned_user_id,
+                    ).first()
+                    if row is not None:
+                        row.delete()
+                    elif member:
+                        raise TaskCommentMentionFact.DoesNotExist
         except TaskCommentMentionFact.DoesNotExist:
             return Response(
                 {"error": "Mention not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        return Response(
+            {"message": "Mention deleted successfully."},
+            status=status.HTTP_204_NO_CONTENT,
+        )
 
 
 class TaskBodyAttachmentView(AuthenticatedAPIView):
