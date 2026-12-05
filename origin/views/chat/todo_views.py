@@ -3,6 +3,7 @@ from datetime import date as date_cls
 from datetime import datetime, timedelta
 
 from django.db import transaction
+from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import dateparse, timezone
 from rest_framework import status
@@ -17,7 +18,7 @@ from origin.serializers.chat.todo_serializers import (
     ToDoScheduleSerializer,
 )
 from origin.services import todo_items, todo_reminders
-from origin.services.user_time import user_today
+from origin.services.user_time import user_today, user_zone
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import body_object, validate_request_data
 
@@ -84,8 +85,28 @@ def _get_team_category(category_id, user_id, team_id):
     ).first()
 
 
+def _full_since(request, today):
+    """The day the caller wants every group from, `False` if neither parameter was sent, or
+    `None` if the one sent is not usable. `full_since` wins over `recent_days`."""
+    raw_since = request.GET.get("full_since")
+    if raw_since is not None:
+        return _parse_date(raw_since)
+    raw_days = request.GET.get("recent_days")
+    if raw_days is None:
+        return False
+    if not (raw_days.isdigit() and 1 <= int(raw_days) <= DEFAULT_LOOKBACK_DAYS):
+        return None
+    return today - timedelta(days=int(raw_days))
+
+
 class ToDoGroupListView(AuthenticatedAPIView):
-    """GET /api/v2/todo/groups/?team_id=&from=&to=  → list groups with items."""
+    """GET /api/v2/todo/groups/?team_id=&from=&to=  → list groups with items.
+
+    With `recent_days=N` or `full_since=YYYY-MM-DD` (MIP-2842) the answer holds every group from
+    that day on, plus older ones with an open item or an item completed since then, and says how
+    much was left out: `{groups, fullSince, from, older: {groups, items}}`. Without either it is
+    the bare list of the whole window, as before.
+    """
 
     def get(self, request):
         team_id = request.GET.get("team_id")
@@ -109,18 +130,47 @@ class ToDoGroupListView(AuthenticatedAPIView):
         # next fetch. One day of slack covers every real timezone.
         date_to = _parse_date(request.GET.get("to"), today + timedelta(days=1))
 
-        groups = (
-            ToDoGroup.objects.filter(
-                team_id=team_id,
-                user_id=request.user.id,
-                local_date__gte=date_from,
-                local_date__lte=date_to,
+        full_since = _full_since(request, today)
+        if full_since is None:
+            return Response(
+                {"error": "full_since must be a date and recent_days a number from 1 to 365."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-            .prefetch_related("items", "items__category")
-            .order_by("-local_date")
+
+        window = ToDoGroup.objects.filter(
+            team_id=team_id,
+            user_id=request.user.id,
+            local_date__gte=date_from,
+            local_date__lte=date_to,
+        )
+        groups = window
+        if full_since:
+            # An item finished lately keeps its old day, so "completed today" stays whole.
+            cutoff = datetime.combine(full_since, datetime.min.time(), user_zone(request.user))
+            live = ToDoItem.objects.filter(group=OuterRef("pk")).filter(
+                Q(is_completed=False) | Q(ts_completed_at__gte=cutoff)
+            )
+            kept = Q(local_date__gte=full_since) | Q(Exists(live))
+            groups = window.filter(kept)
+
+        data = ToDoGroupSerializer(
+            groups.prefetch_related("items", "items__category").order_by("-local_date"),
+            many=True,
+            context=_viewer(request),
+        ).data
+        if not full_since:
+            return Response(data, status=status.HTTP_200_OK)
+
+        older = window.exclude(kept).aggregate(
+            groups=Count("group_id", distinct=True), items=Count("items")
         )
         return Response(
-            ToDoGroupSerializer(groups, many=True, context=_viewer(request)).data,
+            {
+                "groups": data,
+                "fullSince": full_since.isoformat(),
+                "from": date_from.isoformat(),
+                "older": older,
+            },
             status=status.HTTP_200_OK,
         )
 
