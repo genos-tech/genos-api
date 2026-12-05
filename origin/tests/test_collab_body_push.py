@@ -59,7 +59,7 @@ class UpdateTaskCollabPushTests(BaseAPITestCase):
             status="Open",
             priority="Normal",
         )
-        patcher = mock.patch.object(collab_push.requests, "post")
+        patcher = mock.patch.object(collab_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200, text='{"ok":true}')
         self.addCleanup(patcher.stop)
@@ -219,7 +219,7 @@ class UpdateNoteCollabPushTests(BaseAPITestCase):
         self.task_note = TaskNoteMaster.objects.create(
             team=self.team, project=self.project, owner=self.user, title="shared", body=[]
         )
-        patcher = mock.patch.object(collab_push.requests, "post")
+        patcher = mock.patch.object(collab_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200, text='{"ok":true}')
         self.addCleanup(patcher.stop)

@@ -66,7 +66,7 @@ def _comment(user_id, text, at="2026-11-20T10:00:00.000Z"):
 class TaskBodyBase(McpBase):
     def setUp(self):
         super().setUp()
-        patcher = mock.patch.object(collab_push.requests, "post")
+        patcher = mock.patch.object(collab_push.session, "post")
         self.post = patcher.start()
         self.addCleanup(patcher.stop)
 

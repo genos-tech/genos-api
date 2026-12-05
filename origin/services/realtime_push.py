@@ -37,8 +37,11 @@ from django.core.cache import cache
 from django.db import transaction
 
 from origin.models.task.task_models import TaskMaster
+from origin.services.internal_http import new_session
 
 logger = logging.getLogger(__name__)
+
+session = new_session()
 
 BROADCAST_PATH = "/internal/broadcast/task-comment"
 ACTIVITY_PATH = "/internal/broadcast/activity"
@@ -126,7 +129,7 @@ def _post(payload: dict[str, Any], path: str = BROADCAST_PATH, what: str = "task
     # a stale timestamp, and on commit this can run after a slow request.
     timestamp = str(int(time.time()))
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.SOCKETS_INTERNAL_URL}{path}",
             data=body,
             headers={

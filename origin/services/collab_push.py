@@ -43,7 +43,11 @@ import requests
 from django.conf import settings
 from django.db import transaction
 
+from origin.services.internal_http import new_session
+
 logger = logging.getLogger(__name__)
+
+session = new_session()
 
 REPLACE_BLOCKS_PATH = "/internal/documents/replace-blocks"
 FORGET_PATH = "/internal/documents/forget"
@@ -78,7 +82,7 @@ def _post(document_name: str, blocks: list[dict[str, Any]]) -> bool:
     """One push to genos-collab. True only when collab applied it (HTTP 200)."""
     url = f"{settings.COLLAB_INTERNAL_URL}{REPLACE_BLOCKS_PATH}"
     try:
-        resp = requests.post(
+        resp = session.post(
             url,
             json={"documentName": document_name, "blocks": blocks},
             headers={"Authorization": f"Bearer {_internal_token()}"},
@@ -106,7 +110,7 @@ def forget_document(document_name: str) -> bool:
     if not settings.COLLAB_INTERNAL_URL or not settings.COLLAB_INTERNAL_SECRET:
         return False
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.COLLAB_INTERNAL_URL}{FORGET_PATH}",
             json={"documentName": document_name},
             headers={"Authorization": f"Bearer {_internal_token()}"},
@@ -262,7 +266,7 @@ def _read_threads(document_name: str, *, timeout: float) -> list[dict[str, Any]]
     if not settings.COLLAB_INTERNAL_URL or not settings.COLLAB_INTERNAL_SECRET:
         return None
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.COLLAB_INTERNAL_URL}{READ_THREADS_PATH}",
             json={"documentName": document_name},
             headers={"Authorization": f"Bearer {_internal_token()}"},
@@ -323,7 +327,7 @@ def _write_thread(path: str, payload: dict[str, Any], expect: str) -> dict[str, 
         raise ThreadWriteError("unavailable", "collab is not configured")
     document = payload.get("documentName")
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.COLLAB_INTERNAL_URL}{path}",
             json=payload,
             headers={"Authorization": f"Bearer {_internal_token()}"},
@@ -541,7 +545,7 @@ def read_note_blocks(
         return None
     document_name = f"{_NOTE_DOCUMENT_PREFIX[note_type]}:{note_id}"
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.COLLAB_INTERNAL_URL}{READ_BLOCKS_PATH}",
             json={"documentName": document_name},
             headers={"Authorization": f"Bearer {_internal_token()}"},
@@ -611,7 +615,7 @@ def edit_note_block(
     if base_block_hash:
         payload["baseBlockHash"] = base_block_hash
     try:
-        resp = requests.post(
+        resp = session.post(
             f"{settings.COLLAB_INTERNAL_URL}{EDIT_BLOCK_PATH}",
             json=payload,
             headers={"Authorization": f"Bearer {_internal_token()}"},

@@ -91,7 +91,7 @@ class InAppThreadReadTimeoutTests(NoteBase):
                 COLLAB_INTERNAL_URL="http://collab.invalid", COLLAB_INTERNAL_SECRET="s"
             ),
             mock.patch.object(
-                collab_push.requests, "post", side_effect=requests.ReadTimeout("slow")
+                collab_push.session, "post", side_effect=requests.ReadTimeout("slow")
             ) as post,
         ):
             out = self.note("task")
@@ -174,7 +174,7 @@ class McpKeepsItsWaitTests(NoteBase):
                 COLLAB_INTERNAL_URL="http://collab.invalid", COLLAB_INTERNAL_SECRET="s"
             ),
             mock.patch.object(
-                collab_push.requests, "post", side_effect=requests.ReadTimeout("slow")
+                collab_push.session, "post", side_effect=requests.ReadTimeout("slow")
             ) as post,
         ):
             out = note_comment_fields("task", self.task_note.note_id, self.ctx(surface="mcp"))

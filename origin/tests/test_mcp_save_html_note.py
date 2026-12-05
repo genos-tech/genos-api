@@ -77,7 +77,7 @@ class HtmlBase(McpBase):
         tier_patcher = mock.patch(TIER_PATH, return_value="core")
         self.tier = tier_patcher.start()
         self.addCleanup(tier_patcher.stop)
-        patcher = mock.patch.object(collab_push.requests, "post")
+        patcher = mock.patch.object(collab_push.session, "post")
         self.collab = patcher.start()
         self.addCleanup(patcher.stop)
         self.collab.return_value = mock.Mock(

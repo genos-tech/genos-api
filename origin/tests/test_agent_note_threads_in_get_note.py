@@ -226,7 +226,7 @@ class FlagOnTests(NoteBase):
 
     def test_the_real_reader_without_collab_configured_makes_no_request(self):
         with on(), override_settings(COLLAB_INTERNAL_URL="", COLLAB_INTERNAL_SECRET=""):
-            with mock.patch("origin.services.collab_push.requests.post") as post:
+            with mock.patch("origin.services.collab_push.session.post") as post:
                 out = self.note("task")
         post.assert_not_called()
         self.assertIsNone(out["comment_threads"])
@@ -439,7 +439,7 @@ class SeedTests(NoteBase):
         served = note_comments.read_note_threads("task", note.note_id)
         self.assertEqual([t["id"] for t in served], ["thread-open-1", "thread-done-2"])
         self.assertIs(self.seeds._ORIGINAL_READER["reader"], original)
-        with mock.patch("origin.services.collab_push.requests.post"):
+        with mock.patch("origin.services.collab_push.session.post"):
             # the story's own note and every other note still go to the real reader
             self.assertIsNone(note_comments.read_note_threads("task", self.task_note.note_id))
             self.assertIsNone(note_comments.read_note_threads("personal", self.personal.note_id))
@@ -457,7 +457,7 @@ class SeedTests(NoteBase):
 
     def test_another_note_does_not_get_the_comments_not_even_with_the_stub_installed(self):
         self.seeded_note()
-        with on(), mock.patch("origin.services.collab_push.requests.post"):
+        with on(), mock.patch("origin.services.collab_push.session.post"):
             out = self.note("task")  # the story's note
         self.assertIsNone(out["comment_threads"])
         self.assertNotIn("staging", json.dumps(out))
