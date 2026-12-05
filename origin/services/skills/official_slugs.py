@@ -46,5 +46,6 @@ OFFICIAL_SLUGS = frozenset(
         "weekly-review",
         "wrapup",
         "write-spec",
+        "write-summary",
     }
 )
