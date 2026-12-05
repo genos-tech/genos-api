@@ -5,7 +5,7 @@ Why. Claude Skills reach Claude only. ChatGPT, Cursor and other MCP clients get 
 to ask). The handshake `instructions` reach every client that reads them, with no setup by the person.
 
 What. A full replacement of the live text (`protocol.LEGACY_INSTRUCTIONS`, 1,430 characters), about
-2,000 characters in four paragraphs, in this order on purpose: a client may cut the tail (Claude Code
+3,000 characters in four paragraphs, in this order on purpose: a client may cut the tail (Claude Code
 at 4,096 characters, 2,048 before v2.1.296; ChatGPT asks for the important part in the first 512), so
 the safety rules come first and "Catching up" last.
 
@@ -40,8 +40,9 @@ import hashlib
 #: change to that file starts the billed `agent-evals` workflow.
 FLAG_ENV = "MCP_CORE_RULES"
 
-#: Hard budget for the whole text, in characters (about 2,600 now; Claude Code cuts at 4,096).
-MAX_CHARS = 2_800
+#: Hard budget for the whole text, in characters (about 3,070 now, with the "check what changed" rule of MIP-2801;
+#: Claude Code cuts at 4,096).
+MAX_CHARS = 3_200
 #: The safety paragraph must end inside this many characters.
 SAFETY_WITHIN = 512
 
@@ -59,7 +60,12 @@ WORKING_RULES = (
     "Working rules. Search (`search_workspace`) before you create a task or a note: a "
     "duplicate is worse than a missing one. Work to do goes in a task, what happened in a "
     "comment, anything worth finding again in a note; separate work gets a new task, not "
-    "a wider one. Every decision, the user's or yours, gets its own note titled "
+    "a wider one. Before you work on a task or milestone, and again before you close or "
+    "report it, check what changed since you last looked: the few latest entries of "
+    "`get_task_history`, or `get_progress_history` with `since`. People and other AI apps "
+    "change the same work. Read only what a new entry points to (the comment, the "
+    "decision, the edited description). "
+    "Every decision, the user's or yours, gets its own note titled "
     '"Decision: ..." with the reason, who decided and the date; update an existing one '
     "instead of writing a second. When you finish work, leave one comment: ready or not, "
     "what was done, what is left. Editing a description or a note replaces the whole body "
@@ -77,7 +83,7 @@ WORKING_RULES = (
 )
 
 #: sha256 of `canonical(WORKING_RULES)`. The genos-docs check reads this line from `main`.
-WORKING_RULES_SHA256 = "035a92a9be4f4161d7f30dfb52806fb8c50b4f72e5a7b437c8bb9365cee5c1a6"
+WORKING_RULES_SHA256 = "642bf42cee93fc8b689a7e880c16dc16bd228458579d02acf949c2933282b656"
 
 READING = (
     "Reading. Read a task's description from `content_markdown` when it is present, and "

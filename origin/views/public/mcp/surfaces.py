@@ -77,6 +77,9 @@ CORE_TOOLS: tuple[str, ...] = (
     "list_my_skills",
     "get_skill",
     "run_skill",
+    # MIP-2801: the core rules every client gets name it ("check what changed"), so a client on
+    # `core` must have it.
+    "get_progress_history",
 )
 
 # Domain endpoints. Each name here is in exactly one domain, and every catalog tool is in one.
