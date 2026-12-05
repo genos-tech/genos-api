@@ -39,6 +39,9 @@ from origin.tests.transaction_support import CheapFlushTransactionTestCase
 User = get_user_model()
 BODY = [{"type": "paragraph", "content": [{"type": "text", "text": "x"}]}]
 _MEDIA_ROOT = tempfile.mkdtemp(prefix="test-note-attachments-")
+# For a test that picks the note id itself. Far above anything a sequence hands out: sequences are
+# not reset between tests, and an explicit id does not move them.
+_SHARED_NOTE_ID = 900_000_001
 
 
 def attach(model, note, uploader, **extra):
@@ -73,13 +76,14 @@ class NoteAttachmentsBase(Files, BaseAPITestCase):
         super().tearDownClass()
         remove_media_root(_MEDIA_ROOT)
 
-    def personal(self, title="p", owner=None, folder=None):
+    def personal(self, title="p", owner=None, folder=None, **extra):
         return PersonalNoteMaster.objects.create(
             team=self.team,
             owner=owner or self.user,
             title=title,
             body=BODY,
             folder_id=folder.folder_id if folder else None,
+            **extra,
         )
 
     def project_task_note(self, name="P"):
@@ -143,7 +147,7 @@ class PageAndAgentDeletes(NoteAttachmentsBase):
 
     def test_a_note_with_the_same_number_in_another_family_keeps_its_file(self):
         """The three tables number their notes separately, so ids collide."""
-        personal = self.personal()
+        personal = self.personal(note_id=_SHARED_NOTE_ID)
         project, task, _ = self.project_task_note()
         task_note = TaskNoteMaster.objects.create(
             team=self.team,
