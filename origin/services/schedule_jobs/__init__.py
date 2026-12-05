@@ -114,6 +114,8 @@ class ReportItem(TypedDict):
     display_id: NotRequired[str]
     title: NotRequired[str]
     status: NotRequired[str]
+    # The project's own status behind `status` (MIP-2757); absent when there is none.
+    custom_status_id: NotRequired[int]
     priority: NotRequired[str]
     due_date: NotRequired[str]
     overdue_days: NotRequired[int]

@@ -152,7 +152,13 @@ def _links(payload: dict[str, Any], ctx: ToolContext) -> None:
     found_tasks = {
         t["task_id"]: t
         for t in TaskMaster.objects.filter(task_id__in=task_ids, team_id=ctx.team_id).values(
-            "task_id", "project_id", "is_milestone", "assignee_id", "assignee__username", "tags"
+            "task_id",
+            "project_id",
+            "is_milestone",
+            "assignee_id",
+            "assignee__username",
+            "tags",
+            "custom_status_id",
         )
     }
     for r in (*task_rows, *note_rows):
@@ -167,6 +173,7 @@ def _links(payload: dict[str, Any], ctx: ToolContext) -> None:
         if found is None or r.get("type") or r.get("source"):
             continue
         r["is_milestone"] = bool(found["is_milestone"])
+        r["custom_status_id"] = found["custom_status_id"]
         r["assignee_id"] = str(found["assignee_id"]) if found["assignee_id"] else None
         r["assignee_name"] = found["assignee__username"]
         r["tags"] = _tags_of(found["tags"])

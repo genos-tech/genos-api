@@ -16,7 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from origin.models.common.briefing_models import MemberBriefingState
-from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectStatus
 from origin.models.task.task_models import TaskMaster
 from origin.tests.test_briefing import BriefingBase
 
@@ -228,6 +228,19 @@ class BriefingTodayStructuredTests(BriefingBase):
         self.assertEqual(
             row["tags"], [{"tagName": "ux", "tagColor": "#111", "tagTextColor": "#fff"}]
         )
+
+    def test_rows_carry_the_projects_own_status(self):
+        today = timezone.now().date()
+        ready = ProjectStatus.objects.create(
+            team=self.team, project=self.project, name="Next up", category="Open"
+        )
+        own = self.make_task("Own status", due_date=today, custom_status=ready)
+        plain = self.make_task("Plain", due_date=today)
+
+        rows = {r["taskId"]: r for r in self.get().json()["dueToday"]}
+
+        self.assertEqual(rows[own.task_id]["customStatusId"], ready.status_id)
+        self.assertIsNone(rows[plain.task_id]["customStatusId"])
 
     def test_done_today_counts_my_tasks_closed_today_that_stay_closed(self):
         mine = self.make_task("Done now", status="Closed")
