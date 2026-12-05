@@ -50,13 +50,15 @@ def _can_edit_vocabulary(tag: NoteFolderTag, team_id, user_id) -> bool:
     return TeamMaster.objects.filter(team_id=team_id, owner=user_id).exists()
 
 
-def _get_tag(tag_id, team_id):
-    """One of the team's tags. Raises DoesNotExist.
+def _get_tag(tag_id, team_id, user_id):
+    """One of the tags of a team the user belongs to. Raises DoesNotExist.
 
     A tag id is a number and a team id a UUID. One that is not parses to None, and `= None`
     is `IS NULL`, which matches no row: the same DoesNotExist as an id that names nothing
     (the views' 404), not a ValueError or ValidationError (500).
     """
+    if not is_team_member(as_uuid(team_id), user_id):
+        raise NoteFolderTag.DoesNotExist
     return NoteFolderTag.objects.get(tag_id=as_int(tag_id), team=as_uuid(team_id))
 
 
@@ -161,7 +163,7 @@ class NoteFolderTagView(AuthenticatedAPIView):
             return res
 
         try:
-            tag = _get_tag(data["tag_id"], data["team_id"])
+            tag = _get_tag(data["tag_id"], data["team_id"], request_user_id)
         except NoteFolderTag.DoesNotExist:
             return Response({"error": "Tag not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -212,7 +214,7 @@ class NoteFolderTagView(AuthenticatedAPIView):
             return res
 
         try:
-            tag = _get_tag(data["tag_id"], data["team_id"])
+            tag = _get_tag(data["tag_id"], data["team_id"], request_user_id)
         except NoteFolderTag.DoesNotExist:
             return Response({"error": "Tag not found."}, status=status.HTTP_404_NOT_FOUND)
 

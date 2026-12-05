@@ -81,6 +81,42 @@ class NoteFolderTagTests(BaseAPITestCase):
         res = self.client.get(f"{TAG_URL}?{urlencode({'team_id': self.team.team_id})}")
         self.assertEqual(res.status_code, 403)
 
+    def test_creator_who_is_no_longer_a_member_gets_not_found(self):
+        from origin.models.common.team_models import TeamMembers
+
+        tag = self._tag(user=self.user2)
+        TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)
+        self.authenticate(self.user2)
+
+        renamed = self.client.put(
+            TAG_URL,
+            {"team_id": self.team.team_id, "tag_id": tag.tag_id, "name": "other"},
+            format="json",
+        )
+        deleted = self.client.delete(
+            f"{TAG_URL}?{urlencode({'team_id': self.team.team_id, 'tag_id': tag.tag_id})}"
+        )
+
+        self.assertEqual(renamed.status_code, 404)
+        self.assertEqual(deleted.status_code, 404)
+        self.assertEqual(NoteFolderTag.objects.get(tag_id=tag.tag_id).name, "eng")
+
+    def test_current_creator_can_rename_and_delete(self):
+        tag = self._tag(user=self.user2)
+        self.authenticate(self.user2)
+
+        renamed = self.client.put(
+            TAG_URL,
+            {"team_id": self.team.team_id, "tag_id": tag.tag_id, "name": "other"},
+            format="json",
+        )
+        deleted = self.client.delete(
+            f"{TAG_URL}?{urlencode({'team_id': self.team.team_id, 'tag_id': tag.tag_id})}"
+        )
+
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(deleted.status_code, 200)
+
     def test_only_creator_or_team_owner_can_delete(self):
         tag = self._tag(user=self.user2)
 
