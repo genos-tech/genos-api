@@ -643,7 +643,12 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         # request is delivered to the GM owner; the owner-id check also
         # covers any GM whose owner lacks an explicit member row). 404 —
         # don't leak existence.
-        is_authorized = str(gm_channel.owner_id) == str(request.user.id) or (
+        # The owner counts only while still on the chat's team (MIP-2829): a departure keeps
+        # nothing else of theirs here, and a kept owner FK let a removed owner admit people.
+        is_authorized = (
+            str(gm_channel.owner_id) == str(request.user.id)
+            and is_team_member(gm_channel.team_id, request.user.id)
+        ) or (
             ChannelMember.objects.filter(
                 channel=gm_channel, user=request.user, is_deleted=False
             ).exists()
@@ -840,6 +845,11 @@ def _note_and_owner(note_type, note_id):
         if not ProjectMembers.objects.filter(
             project_id=note.project_id, attendee_id=fallback
         ).exists():
+            fallback = None
+    elif note_type == 1 and fallback is not None:
+        # A personal / Team Notes note's author answers only while still on its team (MIP-2829):
+        # their grant rows went with the departure, and approving writes a folder-wide grant.
+        if not is_team_member(note.team_id, fallback):
             fallback = None
     elif note_type == 3 and fallback is not None:
         # The one rule (an explicit row, else `chat_note_member_q`), not `owner_id` alone.
