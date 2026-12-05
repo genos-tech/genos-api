@@ -102,7 +102,8 @@ class PushSubscription(models.Model):
     encrypted with the `p256dh` / `auth` keys the browser generated. A
     user can have several (one per browser/device); `endpoint` is globally
     unique. Rows are deleted when the push service reports the endpoint
-    gone (HTTP 404/410) — see `webpush_sender`.
+    gone (HTTP 404/410), and marked inactive when the push service says
+    they were made with another key — see `webpush_sender`.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

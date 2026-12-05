@@ -1,4 +1,13 @@
-"""Sends a single Web Push via VAPID, and prunes dead subscriptions.
+"""Sends a single Web Push via VAPID, and retires dead subscriptions.
+
+What happens to a subscription after a refusal:
+
+* 404 / 410: the endpoint is gone. The row is deleted.
+* The push service says the subscription belongs to another VAPID key
+  (see `_made_with_another_key`): it cannot be delivered to with ours.
+  The row is kept and marked inactive, so nothing is lost; the browser
+  registering again reactivates it, and housekeeping deletes idle rows.
+* Anything else: kept as it is. It may be temporary, or ours to fix.
 
 `pywebpush` is imported lazily so the rest of Django keeps working if the
 dependency isn't installed yet (the dispatch simply no-ops with a warning)
@@ -10,6 +19,8 @@ Designed to be safe to call from a worker thread: it takes plain fields
 
 import json
 import logging
+import re
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import close_old_connections
@@ -27,6 +38,40 @@ def vapid_configured() -> bool:
     )
 
 
+# FCM's wording for a 403 on a subscription created with a different key.
+_FCM_OTHER_KEY = "do not correspond to the credentials used to create the subscription"
+# Apple's `reason` for the same, sent with a 400.
+_APPLE_OTHER_KEY = "VapidPkHashMismatch"
+
+
+def _refusal_reason(response) -> str:
+    """A short, safe-to-log code from the push service's answer; never its text."""
+    try:
+        body = response.text or ""
+        if _FCM_OTHER_KEY in body:
+            return "other-vapid-key"
+        data = json.loads(body)
+        # Apple answers {"reason": "..."}, Mozilla {"errno": 109, ...}.
+        reason = data.get("reason")
+        if isinstance(reason, str) and re.fullmatch(r"[A-Za-z]{1,40}", reason):
+            return reason
+        errno = data.get("errno")
+        if isinstance(errno, int):
+            return f"errno-{errno}"
+    except Exception:  # noqa: BLE001 — an unreadable body is just "no reason"
+        pass
+    return "-"
+
+
+def _made_with_another_key(host: str, status_code, reason: str) -> bool:
+    """True only for the two answers that name a key mismatch. A bare 400 or 403 is not enough."""
+    if host == "fcm.googleapis.com":
+        return status_code == 403 and reason == "other-vapid-key"
+    if host.endswith(".push.apple.com"):
+        return status_code == 400 and reason == _APPLE_OTHER_KEY
+    return False
+
+
 def send_web_push(
     *, subscription_id, endpoint: str, p256dh: str, auth: str, payload: dict
 ) -> None:
@@ -34,7 +79,7 @@ def send_web_push(
 
     Runs in a worker thread (see webpush_dispatch), so it manages its own
     DB connection lifecycle: pool threads aren't request threads, so Django
-    won't auto-close the connection the prune-on-410 opens. Bracketing with
+    won't auto-close the connection a prune or deactivation opens. Bracketing with
     `close_old_connections()` clears a stale connection on entry and closes
     this run's on exit, preventing a connection leak / stale-connection
     errors under load.
@@ -62,15 +107,30 @@ def send_web_push(
             timeout=10,
         )
     except WebPushException as exc:
-        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
         if status_code in (404, 410):
             # Endpoint permanently gone — prune so we stop trying.
             PushSubscription.objects.filter(pk=subscription_id).delete()
             logger.info("[webpush] pruned dead subscription %s (%s)", subscription_id, status_code)
+            return
+        # The host and a short code only: the error's text embeds the push
+        # service's response, and the full endpoint is a device identifier (MIP-622).
+        host = urlsplit(endpoint).hostname or "-"
+        reason = _refusal_reason(response)
+        if _made_with_another_key(host, status_code, reason):
+            PushSubscription.objects.filter(pk=subscription_id).update(is_active=False)
+            logger.info(
+                "[webpush] deactivated subscription %s (%s %s %s)",
+                subscription_id,
+                status_code,
+                host,
+                reason,
+            )
         else:
-            # The status only: the error's text embeds the push service's
-            # response, and the endpoint URL is a device identifier (MIP-622).
-            logger.warning("[webpush] send failed (%s)", status_code)
+            logger.warning(
+                "[webpush] send failed (%s) host=%s reason=%s", status_code, host, reason
+            )
     except Exception as exc:  # noqa: BLE001 — a push must never break the caller
         logger.warning("[webpush] unexpected send error: %s", describe_exception(exc))
     finally:
