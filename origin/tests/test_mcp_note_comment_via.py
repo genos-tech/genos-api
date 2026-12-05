@@ -70,7 +70,7 @@ class CommentViaOverMcp(McpBase):
                 team=self.team, user=user, note_id=self.note.note_id, note_type=1, role_id=role
             )
         self.uid = str(self.user.id)
-        patcher = mock.patch.object(collab_push.session, "post")
+        patcher = mock.patch.object(collab_push.requests, "post")
         self.post = patcher.start()
         self.addCleanup(patcher.stop)
 

@@ -224,7 +224,7 @@ class TheVersionFunctions(NoteVersionBase):
 class ThePushSaysWhetherItWorked(NoteVersionBase):
     def setUp(self):
         super().setUp()
-        patcher = mock.patch.object(collab_push.session, "post")
+        patcher = mock.patch.object(collab_push.requests, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200, text="{}")
         self.addCleanup(patcher.stop)

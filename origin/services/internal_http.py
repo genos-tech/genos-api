@@ -1,8 +1,7 @@
 """A kept-alive HTTP session for calls to our own services (MIP-2731).
 
-`requests.post` opens a new TCP connection for every call. A module that calls genos-sockets or
-genos-collab holds one of these instead, so the connection is reused. The pool is shared by a
-worker's threads.
+`requests.post` opens a new TCP connection for every call. The sockets pushes go through one of
+these instead, so the connection is reused. The pool is shared by a worker's threads.
 """
 
 from http.cookiejar import DefaultCookiePolicy

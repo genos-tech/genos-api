@@ -52,7 +52,7 @@ class NoteThreadWriteBase(McpBase):
             team=self.team, owner=self.user, title="Plan", body=[]
         )
         self._grant(self.user, OWNER_ROLE)
-        patcher = mock.patch.object(collab_push.session, "post")
+        patcher = mock.patch.object(collab_push.requests, "post")
         self.post = patcher.start()
         self.addCleanup(patcher.stop)
         self.answer({"ok": True, "commentId": "c-9", "commentCount": 2, "threadResolved": False})

@@ -77,7 +77,7 @@ class BlockBase(McpBase):
         self._grant(self.user, OWNER_ROLE)
         # The opt-in a delete needs (see `DeletingABlockNeedsTheOptInTests`, which uses a key without it).
         self._key(scope=SCOPE_WRITE, allow_destructive=True)
-        patcher = mock.patch.object(collab_push.session, "post")
+        patcher = mock.patch.object(collab_push.requests, "post")
         self.post = patcher.start()
         self.addCleanup(patcher.stop)
 

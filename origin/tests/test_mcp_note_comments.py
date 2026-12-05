@@ -93,7 +93,7 @@ class TestGetNoteComments(McpBase):
                 resolved_by=self.uid,
             ),
         ]
-        patcher = mock.patch.object(collab_push.session, "post")
+        patcher = mock.patch.object(collab_push.requests, "post")
         self.post = patcher.start()
         self._collab_answers({"threads": self.threads})
         self.addCleanup(patcher.stop)

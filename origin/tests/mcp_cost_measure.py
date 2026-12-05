@@ -348,7 +348,7 @@ class MeasureMcpCost(McpBase):
                 "origin.search_engine.agent.tools.search_kb.search",
                 return_value=_typical_search_hit(),
             ),
-            mock.patch.object(collab_push.session, "post", return_value=no_doc),
+            mock.patch.object(collab_push.requests, "post", return_value=no_doc),
         ):
             for name, args in self.reads().items():
                 if name in published:
