@@ -42,6 +42,7 @@ from origin.views.utils.request_validators import (
     validate_request_data,
     validate_request_user,
 )
+from origin.views.utils.scope_guards import require_team_participant_or_response
 from origin.views.utils.upload_validation import check_attachment_upload
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,8 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
             return res
 
         data["parent_note_id"] = request.data.get("parent_note_id")
+        # The note's team is the client's until a team folder or a parent names it.
+        team_from_request = True
         # A skill's text belongs to the Skills editor (MIP-2040): nothing is nested under its body
         # note, whose sub-pages would be indexed and listed as ordinary notes (MIP-2191).
         if data["parent_note_id"] is not None and PersonalNoteMaster.skill_body_ids(
@@ -258,6 +261,7 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
                         status=status.HTTP_403_FORBIDDEN,
                     )
                 data["team"] = str(folder["team_id"])
+                team_from_request = False
             elif not PersonalNoteFolder.objects.filter(
                 folder_id=folder_id, team=data["team"], owner=data["owner"]
             ).exists():
@@ -288,6 +292,13 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 data["team"] = str(parent["team_id"])
+                # Under a note of their own, the caller still has to take part in its team.
+                team_from_request = str(parent["owner_id"]) == str(request_user_id)
+
+        if team_from_request and (
+            res := require_team_participant_or_response(request.user, data["team"])
+        ):
+            return res
 
         serializer = PersonalNoteMasterSerializer(data=data)
         if serializer.is_valid():
