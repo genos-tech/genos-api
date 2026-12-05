@@ -17,6 +17,28 @@ RECENT_TASKS_CAP = 300
 # The sidebar shows at most this many per project.
 RECENT_TASKS_PER_PROJECT = 20
 
+# What a row of the list reads, and nothing else (MIP-2843). A task also carries its whole
+# body, and the assignee their encrypted personal fields, decrypted as the row is loaded.
+_ROW_FIELDS = (
+    "id",
+    "ts_opened_at",
+    "task",
+    "task__task_id",
+    "task__title",
+    "task__status",
+    "task__tags",
+    "task__is_milestone",
+    "task__project_task_number",
+    "task__ts_updated_at",
+    "task__project",
+    "task__project__project_id",
+    "task__project__project_name",
+    "task__project__code",
+    "task__assignee",
+    "task__assignee__id",
+    "task__assignee__username",
+)
+
 
 def can_open(user_id, task: TaskMaster) -> bool:
     """Same door as reading the task: a live task of a project the caller is in."""
@@ -56,7 +78,9 @@ def visible_recents(user_id, team_id, statuses) -> list[TaskRecent]:
     reachable = reachable_project_ids(user_id, team_id)
     if not reachable:
         return []
-    rows = (
+    # Choose on ids first: the stored rows are many times what is shown, so only the
+    # shown ones are read in full.
+    candidates = (
         TaskRecent.objects.filter(
             user_id=user_id,
             task__project__in=reachable,
@@ -65,15 +89,19 @@ def visible_recents(user_id, team_id, statuses) -> list[TaskRecent]:
             task__is_init_task=False,
             task__is_deleted=False,
         )
-        .select_related("task", "task__project", "task__assignee")
         .order_by("-ts_opened_at", "-id")
+        .values_list("id", "task__project_id")
     )
     kept: dict[int, int] = {}
-    out = []
-    for row in rows:
-        pid = row.task.project_id
+    chosen = []
+    for row_id, pid in candidates:
         if kept.get(pid, 0) >= RECENT_TASKS_PER_PROJECT:
             continue
         kept[pid] = kept.get(pid, 0) + 1
-        out.append(row)
-    return out
+        chosen.append(row_id)
+    return list(
+        TaskRecent.objects.filter(id__in=chosen)
+        .select_related("task", "task__project", "task__assignee")
+        .only(*_ROW_FIELDS)
+        .order_by("-ts_opened_at", "-id")
+    )
