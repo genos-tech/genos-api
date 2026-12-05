@@ -344,9 +344,10 @@ class TeamTasksPageCostTests(TeamTasksPageBase):
     #   1 the caller   2 the team's standing: it exists, and the caller owns it or is a member
     #     (one query since MIP-2727; it was two, "exists" and "is a member")
     #   3-4 the projects they belong to / own   5 the projects shared with their team
-    #   6 the tasks, with assignee and project joined
+    #   6 the tasks   7 their distinct assignees   8 their distinct projects (MIP-2758: one object
+    #     each, not one per row from a join)
     # Before: 10 (two more membership checks inside `_team_task_scope`, a `task_tags` prefetch).
-    BUDGET = 6
+    BUDGET = 8
 
     def test_the_query_count_does_not_grow_with_the_number_of_tasks(self):
         self.make_tasks(20)
