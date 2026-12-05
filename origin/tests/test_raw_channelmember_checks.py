@@ -26,7 +26,7 @@ from origin.models.common.team_models import TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.tests.test_task_assignment_notice import AssignmentNoticeBase
 from origin.views.utils.mention_membership import (
-    SCOPE_CHANNEL,
+    SCOPE_PROJECT,
     _members_of_channel,
     non_member_mentions,
 )
@@ -76,7 +76,8 @@ class RawChannelMemberChecks(AssignmentNoticeBase):
         out = non_member_mentions(
             [self.stray.id, self.user3.id, self.user2.id], channel_id=self.channel.id
         )
-        self.assertEqual(out["scopeKind"], SCOPE_CHANNEL)
+        # A project chat is staffed through the project (MIP-2759).
+        self.assertEqual(out["scopeKind"], SCOPE_PROJECT)
         self.assertEqual([u["userId"] for u in out["users"]], [str(self.stray.id)])
 
     def test_a_live_group_chat_row_is_still_a_member_and_a_removed_one_is_not(self):
