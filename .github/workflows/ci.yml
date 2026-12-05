@@ -64,16 +64,16 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The test suite, split across three jobs (MIP-1095). It was one job that ran
+  # The test suite, split across five jobs (MIP-1095, MIP-2856). It was one job that ran
   # 9,700 tests in a row: ~13 minutes, with 11.8 of them in the test run, and
   # every PR waited for all of it. Each shard installs the same locked deps and
-  # runs a third of the test modules (scripts/ci_test_shard.py: every module in
+  # runs a fifth of the test modules (scripts/ci_test_shard.py: every module in
   # exactly one shard, balanced by test count). Inside a shard the tests run in
   # 4 processes, one per vCPU of the runner, each with its own copy of the test
   # database (MIP-2856). Coverage is not collected here: it gates nothing and has
   # its own nightly workflow (coverage.yml).
   backend-django-shards:
-    name: backend-django shard ${{ matrix.shard }}/3
+    name: backend-django shard ${{ matrix.shard }}/5
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -81,7 +81,7 @@ jobs:
       # Report every failing shard, not just the first to go red.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     # Dockerfile is python:3.11-slim and the code has no 3.12+ syntax, so 3.11
     # is the correct prod-parity version here.
     env:
@@ -150,23 +150,23 @@ jobs:
           pipenv sync
           pipenv run pip install -r requirements-dev.txt
       # Once per run, not per shard: both are fast, and a failure in one
-      # would be the same in all three.
+      # would be the same in all of them.
       - name: Django system check
         if: matrix.shard == 1
         run: pipenv run python manage.py check --settings=apis.settings_test
       - name: Migration drift check
         if: matrix.shard == 1
         run: pipenv run python manage.py makemigrations --check --dry-run --settings=apis.settings_test
-      - name: Tests (shard ${{ matrix.shard }}/3)
+      - name: Tests (shard ${{ matrix.shard }}/5)
         run: |
-          pipenv run python scripts/ci_test_shard.py --report 3
-          pipenv run python manage.py test $(pipenv run python scripts/ci_test_shard.py ${{ matrix.shard }} 3) --settings=apis.settings_test --parallel 4
+          pipenv run python scripts/ci_test_shard.py --report 5
+          pipenv run python manage.py test $(pipenv run python scripts/ci_test_shard.py ${{ matrix.shard }} 5) --settings=apis.settings_test --parallel 4
 
   # Single stable check context for the shards above.
   #
   # This job exists for its NAME: `backend-django (required-first)` is listed as
   # a required-check context in the (currently disabled) branch ruleset, and a
-  # matrix reports three differently named contexts instead, which would leave
+  # matrix reports five differently named contexts instead, which would leave
   # the required one "Expected" forever. Same shape as `frontend-test` in the
   # frontend repo.
   backend-django:
