@@ -218,6 +218,10 @@ class _CredentialSet:
         return sum(c.failed_lookups for c in self._by_account.values())
 
     @property
+    def timed_out(self) -> bool:
+        return any(c.timed_out for c in self._by_account.values())
+
+    @property
     def failed_repos(self) -> set[tuple[str, str]]:
         return {r for c in self._by_account.values() for r in c.failed_repos}
 
@@ -2528,6 +2532,10 @@ class GithubBranchesForTaskView(APIView):
                     }
                 )
         _log_links("branches_for_task", credentials)
+        if credentials.timed_out:
+            # The app reads an empty list as "no branch" and drops what it shows; an error
+            # keeps it. This route has no way to say "short", so it does not answer at all.
+            return Response({"detail": "github_timeout"}, status=status.HTTP_504_GATEWAY_TIMEOUT)
         return Response({"branches": matches})
 
 

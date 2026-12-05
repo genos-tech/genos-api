@@ -55,6 +55,13 @@ class SlowGithubTests(FleetBase):
             self.pulls(self.client_a)
         self.assertEqual(len(self.timeouts), 1)
 
+    def test_the_branch_list_is_an_error_not_an_empty_answer(self):
+        with patch.object(requests, "get", self.slow):
+            resp = self.client_a.get(
+                "/api/v2/github/branches/for-task/", {"task_id": self.task.task_id}
+            )
+        self.assertEqual(resp.status_code, 504)
+
     def test_the_batch_names_the_tasks_it_could_not_look_at(self):
         with patch.object(requests, "get", self.slow):
             resp = self.client_a.get(
