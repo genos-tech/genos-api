@@ -81,10 +81,10 @@ from origin.views.utils.scope_guards import (
     external_people_for_member,
     external_visible_user_ids,
     guest_visible_user_ids,
-    shell_visible_user_ids,
     is_project_member,
     is_team_member,
     require_team_member_or_response,
+    shell_visible_user_ids,
 )
 from origin.views.utils.upload_validation import check_image_upload
 
