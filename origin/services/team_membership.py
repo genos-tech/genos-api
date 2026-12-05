@@ -279,6 +279,8 @@ def remove_team_member(team_id, attendee_id) -> int:
             member.save(update_fields=["is_deleted", "ts_updated_at"])
         # An invite still pending from before must not bring them back (MIP-2830).
         revoke_pending_invites_to(team_id, attendee_id)
+        # Nor does one they sent stay open once they are gone (MIP-2845).
+        revoke_pending_invites_from(team_id, attendee_id)
         # What the person shared with the team stays with the team (Genos Skills, MIP-2043): their
         # team skills move to the team owner. A failure here must not keep the person on the team.
         try:
@@ -423,4 +425,15 @@ def revoke_pending_invites_to(team_id, user_id) -> int:
         return 0
     return TeamInvite.objects.filter(
         blind_index.INVITE_EMAIL.matches(user.email), team_id=team_id, status="pending"
+    ).update(status="revoked", ts_updated_at=timezone.now())
+
+
+def revoke_pending_invites_from(team_id, user_id) -> int:
+    """Revoke every invite of `team_id` still pending that `user_id` sent (MIP-2845). Returns how
+    many. Called when they leave the team: an invite is a member's act on the team's behalf, so it
+    does not outlast the membership. A manager sends again the ones still wanted."""
+    from origin.models.common.invite_models import TeamInvite
+
+    return TeamInvite.objects.filter(
+        team_id=team_id, invited_by_id=user_id, status="pending"
     ).update(status="revoked", ts_updated_at=timezone.now())
