@@ -577,19 +577,24 @@ def _resolve_group(entry: dict[str, Any], ctx) -> ResolvedMention | None:
         MentionGroupMaster,
         MentionGroupMembers,
     )
+    from origin.views.utils.mention_handler import resolve_group_members  # noqa: PLC0415
+    from origin.views.utils.scope_guards import is_team_member  # noqa: PLC0415
 
     group = MentionGroupMaster.objects.filter(group_id=entry["group_id"], is_deleted=False).first()
     if group is None:
         return None
-    # Mention groups are team-visible (any member can @ them in the
-    # editors; the chat fan-out resolver has no requester check either),
-    # so tenancy is the whole ACL.
+    # Mention groups are for the team's members: any member can @ them in the editors, and a
+    # guest sees none (MIP-1030). Group ids are small numbers, so the asker is checked here
+    # and not only by what their app offers (MIP-2811).
     if str(getattr(group, "team_id", "") or "") != ctx.team_id:
         return None
+    if not is_team_member(ctx.team_id, ctx.user_id):
+        return None
+    current = resolve_group_members([group.group_id], team_id=ctx.team_id)
     member_ids: list[str] = []
     member_names: list[str] = []
     rows = (
-        MentionGroupMembers.objects.filter(group_id=group.group_id)
+        MentionGroupMembers.objects.filter(group_id=group.group_id, user_id__in=current)
         .select_related("user")
         .order_by("ts_created_at")
     )
@@ -990,8 +995,8 @@ def mention_audit_sources(mentions_json: Any, *, team_id: str) -> list[dict[str,
     to-do to its owner.
 
     A user or a mention group is a NAME, visible to the team directory
-    (`_resolve_group`: tenancy is the whole ACL; `_resolve_user` needs a team
-    membership) and refused to guests, who have no `TeamMembers` row. They add
+    (`_resolve_group` needs the asker to be a team member; `_resolve_user` the
+    named person) and refused to guests, who have no `TeamMembers` row. They add
     one `team_directory` pseudo-source: no narrowing among team members, but a
     guest who can read the other sources is not shown a name from a directory
     that is hidden from them.
