@@ -178,6 +178,7 @@ def notify_note_mentions(note, *, note_type: int, actor_id: str, previous_body=N
         is_team_folder,
         reachable_mentions,
     )
+    from origin.views.utils.note_folder_role import effective_folder_id  # noqa: PLC0415
 
     try:
         full = mentioned_user_ids(note.body, note.team_id)
@@ -185,7 +186,7 @@ def notify_note_mentions(note, *, note_type: int, actor_id: str, previous_body=N
         if full == prev:
             return 0
         newly = full - prev - _in_tables(previous_body, note.team_id)
-        if note_type == 1 and not is_team_folder(note.folder_id):
+        if note_type == 1 and not is_team_folder(effective_folder_id(note.note_id)):
             newly &= reachable_mentions(full, personal_note_id=note.note_id)
         meta: dict[str, Any] = {
             "firstLineContent": f"Mentioned in the {_NOTE_LABEL[note_type]}: {note.title}",

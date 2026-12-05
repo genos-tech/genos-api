@@ -51,6 +51,7 @@ from origin.search_engine.note_context import (
     task_note_contexts,
 )
 from origin.search_engine.text_extraction import extract_sections
+from origin.views.utils.note_folder_role import effective_folder_ids
 
 # ----------------------------- ChatNote -----------------------------
 
@@ -288,6 +289,8 @@ def iter_personal_note_chunks(
 
     grants_by_note = _load_grants(NOTE_TYPE_PERSONAL, [n.note_id for n in notes])
     contexts = personal_note_contexts(notes)
+    # A sub-note's folder is its root's (MIP-2872).
+    folder_of = effective_folder_ids([n.note_id for n in notes])
     folder_acl_cache: dict[int, set[str]] = {}
 
     for note in notes:
@@ -298,12 +301,13 @@ def iter_personal_note_chunks(
         if note.owner_id:
             acl.add(str(note.owner_id))
         acl.update(grants_by_note.get(note.note_id, []))
-        if note.folder_id is not None:
+        folder_id = folder_of[note.note_id]
+        if folder_id is not None:
             # Cached per folder: a folder's chain resolves identically
             # for every note filed in it.
-            if note.folder_id not in folder_acl_cache:
-                folder_acl_cache[note.folder_id] = team_folder_acl_user_ids(note.folder_id)
-            acl.update(folder_acl_cache[note.folder_id])
+            if folder_id not in folder_acl_cache:
+                folder_acl_cache[folder_id] = team_folder_acl_user_ids(folder_id)
+            acl.update(folder_acl_cache[folder_id])
 
         related = []
         if note.parent_note_id:

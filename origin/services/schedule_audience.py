@@ -408,21 +408,24 @@ def saved_note_readers(user_id: Any, team_id: Any, note_id: int) -> set[str]:
     row = PersonalNoteMaster.objects.filter(note_id=note_id, team_id=team_id).first()
     if row is None:
         raise NoteTargetError(NOTE_PLACE_NOT_FOUND)
+    from origin.views.utils.note_folder_role import effective_folder_id  # noqa: PLC0415
+
+    folder_id = effective_folder_id(row.note_id)
     kind = "me"
-    if row.folder_id is not None:
+    if folder_id is not None:
         scope = (
-            PersonalNoteFolder.objects.filter(folder_id=row.folder_id)
+            PersonalNoteFolder.objects.filter(folder_id=folder_id)
             .values_list("scope", flat=True)
             .first()
         )
         kind = "team_folder" if scope == PersonalNoteFolder.SCOPE_TEAM else "personal_folder"
-    out = _owner_reads(user_id, team_id, row.folder_id, note_id)
+    out = _owner_reads(user_id, team_id, folder_id, note_id)
     if kind == "team_folder":
         from origin.views.utils.note_folder_role import (  # noqa: PLC0415
             team_folder_reader_user_ids,
         )
 
-        out |= team_folder_reader_user_ids(row.folder_id)
+        out |= team_folder_reader_user_ids(folder_id)
     return out
 
 

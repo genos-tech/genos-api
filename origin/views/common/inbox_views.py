@@ -1082,6 +1082,7 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
             NotePermissionMaster,
         )
         from origin.views.utils.mention_membership import is_team_folder
+        from origin.views.utils.note_folder_role import effective_folder_id
         from origin.views.utils.note_role import ROLE_VIEWER, get_explicit_role
 
         note_title = optionals.get("note_title") or note.title or "Untitled note"
@@ -1092,11 +1093,8 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         # open the note, but the folder's members dialog didn't list
         # them, the Team Notes sidebar showed them nothing (both read
         # folder grants), and the note opened under the My/Shared bucket.
-        team_folder_id = (
-            note.folder_id
-            if note_type == 1 and is_team_folder(getattr(note, "folder_id", None))
-            else None
-        )
+        folder_id = effective_folder_id(note.note_id) if note_type == 1 else None
+        team_folder_id = folder_id if is_team_folder(folder_id) else None
         with transaction.atomic():
             if team_folder_id is not None:
                 # get_or_create, not update_or_create: never downgrade a

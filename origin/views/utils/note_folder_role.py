@@ -34,7 +34,11 @@ re-walking per folder.
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.common_note_models import NoteFolderPermission
-from origin.models.note.personal_note_models import PersonalNoteFolder
+from origin.models.note.personal_note_models import (
+    MAX_NOTE_DEPTH,
+    PersonalNoteFolder,
+    PersonalNoteMaster,
+)
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER
 
 SCOPE_TEAM = PersonalNoteFolder.SCOPE_TEAM
@@ -55,6 +59,50 @@ def is_team_member(team_id, user_id) -> bool:
     if TeamMaster.objects.filter(team_id=team_id, owner=user_id).exists():
         return True
     return TeamMembers.objects.filter(team=team_id, attendee=user_id, is_deleted=False).exists()
+
+
+def effective_folder_ids(note_ids, first_rows=None) -> dict[int, int | None]:
+    """The folder each PERSONAL note is filed in: its own, else the nearest one up its
+    `parent_note_id` chain, since a sub-note carries no folder of its own (MIP-2872). None for a
+    note in no folder, and for a chain that is broken, loops, crosses teams or is too deep.
+    One query per level of parents, however many notes; none for the first level when the caller
+    already holds `(note_id, team_id, folder_id, parent_note_id)` of every one (`first_rows`)."""
+    found: dict[int, int | None] = {}
+    pending: dict[int, set[int]] = {}  # the note to look at -> the notes it decides
+    for note_id in note_ids:
+        pending.setdefault(int(note_id), set()).add(int(note_id))
+    team_of: dict[int, object] = {}
+    for depth in range(MAX_NOTE_DEPTH + 1):
+        if not pending:
+            break
+        if depth == 0 and first_rows is not None:
+            rows = first_rows
+        else:
+            rows = PersonalNoteMaster.objects.filter(note_id__in=pending).values_list(
+                "note_id", "team_id", "folder_id", "parent_note_id"
+            )
+        above: dict[int, set[int]] = {}
+        for note_id, team_id, folder_id, parent_id in rows:
+            for origin_id in pending[note_id]:
+                if depth == 0:
+                    team_of[origin_id] = team_id
+                if team_id != team_of[origin_id]:
+                    continue
+                if folder_id is not None:
+                    found[origin_id] = folder_id
+                elif parent_id is not None:
+                    above.setdefault(parent_id, set()).add(origin_id)
+        pending = above
+    return {int(n): found.get(int(n)) for n in note_ids}
+
+
+def effective_folder_id(note_id) -> int | None:
+    """`effective_folder_ids` for one note."""
+    try:
+        note_id = int(note_id)
+    except (TypeError, ValueError):
+        return None
+    return effective_folder_ids([note_id])[note_id]
 
 
 def load_team_folder_index(team_id):

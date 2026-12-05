@@ -288,6 +288,7 @@ def _personal_note_chip(note_id: int, team_id: str, user_id: str) -> dict[str, A
         PersonalNoteFolder,
         PersonalNoteMaster,
     )
+    from origin.views.utils.note_folder_role import effective_folder_id  # noqa: PLC0415
 
     note = PersonalNoteMaster.objects.filter(note_id=note_id, team_id=team_id).first()
     if note is None:
@@ -304,10 +305,11 @@ def _personal_note_chip(note_id: int, team_id: str, user_id: str) -> dict[str, A
         return None
     # The same three kinds the editor's menu tags a note_type-1 note with;
     # each opens a different sidebar route.
+    folder_id = effective_folder_id(note.note_id)  # a sub-note: its root's
     in_team_folder = (
-        note.folder_id is not None
+        folder_id is not None
         and PersonalNoteFolder.objects.filter(
-            folder_id=note.folder_id, scope=PersonalNoteFolder.SCOPE_TEAM
+            folder_id=folder_id, scope=PersonalNoteFolder.SCOPE_TEAM
         ).exists()
     )
     if in_team_folder:

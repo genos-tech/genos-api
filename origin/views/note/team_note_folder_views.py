@@ -30,6 +30,7 @@ alone, never on owner.
 
 from collections import defaultdict
 
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -40,7 +41,11 @@ from origin.models.note.common_note_models import (
     NoteFolderTagLink,
 )
 from origin.models.note.note_template_models import NoteTemplate
-from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
+from origin.models.note.personal_note_models import (
+    MAX_NOTE_DEPTH,
+    PersonalNoteFolder,
+    PersonalNoteMaster,
+)
 from origin.services.external_grants import external_objects_for_member, externally_shared
 from origin.services.group_expansion import expand_groups
 from origin.services.note_delete import DeleteRefused, delete_team_folder
@@ -685,21 +690,40 @@ class TeamNoteMetaView(AuthenticatedAPIView):
         for team_id, roles in scopes:
             if not roles:
                 continue
-            notes = (
-                PersonalNoteMaster.objects.filter(team=team_id, folder_id__in=list(roles.keys()))
-                .select_related("owner")
-                .order_by("-ts_updated_at")
-                .values(
-                    "note_id",
-                    "parent_note_id",
-                    "folder_id",
-                    "title",
-                    "body_format",
-                    "ts_updated_at",
-                    "owner__id",
-                    "owner__username",
-                )
+            fields = (
+                "note_id",
+                "parent_note_id",
+                "folder_id",
+                "title",
+                "body_format",
+                "ts_updated_at",
+                "owner__id",
+                "owner__username",
             )
+            # One query: the filed notes, and the team's sub-notes, which carry no folder and
+            # take their root's role (MIP-2872). Only those under a listed note are kept.
+            rows = list(
+                PersonalNoteMaster.objects.filter(
+                    Q(folder_id__in=list(roles.keys()))
+                    | Q(folder_id__isnull=True, parent_note_id__isnull=False),
+                    team=team_id,
+                ).values(*fields)
+            )
+            notes = [n for n in rows if n["folder_id"] is not None]
+            role_of = {n["note_id"]: roles.get(n["folder_id"]) for n in notes}
+            children = {}
+            for n in rows:
+                if n["folder_id"] is None:
+                    children.setdefault(n["parent_note_id"], []).append(n)
+            above = list(role_of)
+            for _ in range(MAX_NOTE_DEPTH):
+                found = [n for parent in above for n in children.get(parent, [])]
+                found = [n for n in found if n["note_id"] not in role_of]
+                for n in found:
+                    role_of[n["note_id"]] = role_of[n["parent_note_id"]]
+                notes += found
+                above = [n["note_id"] for n in found]
+            notes.sort(key=lambda n: n["ts_updated_at"], reverse=True)
             payload += [
                 {
                     "noteType": NOTE_TYPE,
@@ -711,7 +735,7 @@ class TeamNoteMetaView(AuthenticatedAPIView):
                     "tsUpdated": n["ts_updated_at"],
                     "ownerId": n["owner__id"],
                     "ownerName": n["owner__username"],
-                    "roleId": roles.get(n["folder_id"]),
+                    "roleId": role_of[n["note_id"]],
                 }
                 for n in notes
             ]
