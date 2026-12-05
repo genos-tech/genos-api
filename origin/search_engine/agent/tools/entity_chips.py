@@ -58,20 +58,43 @@ _GM_CHAT_RE = re.compile(rf"^chat:gm:({_UUID})$")
 ChipResolver = Callable[[str], "dict[str, Any] | None"]
 
 
-def chip_resolver(*, team_id: str, user_id: str) -> ChipResolver:
+def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipResolver:
     """A resolver bound to the writer, caching per token for one body (a
-    body that names the same task five times reads it once)."""
+    body that names the same task five times reads it once).
+
+    `stored` is the body an edit is replacing. A writer who may not make a
+    group chip keeps the ones already in it, exactly as stored (MIP-2852):
+    an edit elsewhere must not turn a member's mention into text and retract it."""
     cache: dict[str, dict[str, Any] | None] = {}
 
     def resolve(token: str) -> dict[str, Any] | None:
         token = (token or "").strip()
         if token not in cache:
             cache[token] = resolve_chip(token, team_id=team_id, user_id=user_id)
+            if cache[token] is None and _GROUP_RE.match(token):
+                cache[token] = _stored_group_chips(stored).get(token)
         chip = cache[token]
         # A fresh copy per use: blocks are mutated downstream (ids).
         return {"type": chip["type"], "props": dict(chip["props"])} if chip else None
 
     return resolve
+
+
+def _stored_group_chips(node: Any) -> dict[str, dict[str, Any]]:
+    """`group:<id>` → the group chip node found anywhere in a stored body."""
+    found: dict[str, dict[str, Any]] = {}
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            props = item.get("props")
+            if item.get("type") == "mentionGroup" and isinstance(props, dict):
+                found[f"group:{props.get('groupId')}"] = item
+            else:
+                pending.extend(item.values())
+    return found
 
 
 def resolve_chip(token: str, *, team_id: str, user_id: str) -> dict[str, Any] | None:

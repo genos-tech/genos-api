@@ -51,7 +51,7 @@ def _paragraph(text: str) -> dict[str, Any]:
     }
 
 
-def _wrap_blocknote(text: str, ctx: ToolContext) -> list[dict[str, Any]]:
+def _wrap_blocknote(text: str, ctx: ToolContext, stored: Any = None) -> list[dict[str, Any]]:
     """Parse the comment's markdown into BlockNote blocks, the same way
     `update_task` and `update_note` do. Splitting it into one plain
     paragraph per line stored `#`, `**`, `` ` `` and `|` as literal text,
@@ -72,7 +72,7 @@ def _wrap_blocknote(text: str, ctx: ToolContext) -> list[dict[str, Any]]:
         ),
         # A `mention` chip here also notifies: the comment fan-out reads
         # mention nodes off the saved body (MIP-708).
-        entity_chip_resolver=chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id),
+        entity_chip_resolver=chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id, stored=stored),
     )
     return blocks + [_paragraph("")]
 

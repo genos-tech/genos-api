@@ -112,6 +112,37 @@ class ResolveChipTests(ChipTestBase):
         self.assertNotIn("design", str(body))
         self.assertEqual(_chips(body), [])
 
+    def test_a_guest_edit_keeps_the_group_chips_already_there(self):
+        """MIP-2852: or an edit elsewhere turns the mention into text and retracts it."""
+        group = MentionGroupMaster.objects.create(team=self.team, group_name="design")
+        other = MentionGroupMaster.objects.create(team=self.team, group_name="secret")
+        guest = CustomUser.objects.create_user(
+            username="guest2852", email="g@2852.test", password="pw123456"
+        )
+        ProjectMembers.objects.create(team=self.team, project=self.project, attendee=guest)
+        token = f"[@design](group:{group.group_id})"
+        self.task.content = markdown_to_blocks(
+            f"{token} please look",
+            entity_chip_resolver=chip_resolver(team_id=self.tid, user_id=self.uid),
+        )
+        self.task.save(update_fields=["content"])
+        kept = _chips(self.task.content)
+
+        ctx = ToolContext(team_id=self.tid, user_id=str(guest.id))
+        for args in (
+            {"body_replace": {"old_text": "please look", "new_text": "done"}},
+            {"content_text": f"{token} done again [@x](group:{other.group_id})"},
+        ):
+            update_task_run({"task_id": self.task.task_id, **args}, ctx)
+            self.task.refresh_from_db()
+            self.assertEqual(_chips(self.task.content), kept, args)
+            self.assertNotIn("secret", str(self.task.content))
+
+        # The comment and note tools hand their stored body to the same resolver.
+        resolve = chip_resolver(team_id=self.tid, user_id=str(guest.id), stored=self.task.content)
+        self.assertEqual(resolve(f"group:{group.group_id}")["props"], kept[0]["props"])
+        self.assertIsNone(resolve(f"group:{other.group_id}"))
+
     def test_group_mention_counts_members_and_is_team_scoped(self):
         group = MentionGroupMaster.objects.create(team=self.team, group_name="design")
         for u in (self.user, self.user2):

@@ -270,10 +270,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if "content_text" in args and args["content_text"] is not None:
         new_content = task_body_blocks(
             args.get("content_text") or "",
-            entity_chip_resolver=chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id),
+            entity_chip_resolver=chip_resolver(
+                team_id=ctx.team_id, user_id=ctx.user_id, stored=task.content
+            ),
         )
     elif edit_modes:
-        resolver = chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id)
+        resolver = chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id, stored=task.content)
         mode = edit_modes[0]
         if mode == "body_append":
             new_content = append_blocks(task.content, args["body_append"], resolver)

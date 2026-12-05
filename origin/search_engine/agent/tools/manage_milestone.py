@@ -186,7 +186,7 @@ def _check_arguments(action: str, args: dict[str, Any]) -> None:
 
 
 def _parse_fields(
-    args: dict[str, Any], project, ctx: ToolContext, *, creating: bool
+    args: dict[str, Any], project, ctx: ToolContext, *, creating: bool, stored: Any = None
 ) -> tuple[dict[str, Any], list[str]]:
     """The milestone arguments that were sent, validated and turned into what
     the service takes, plus every problem found (so one refusal names them all).
@@ -211,7 +211,9 @@ def _parse_fields(
         else:
             out["description"] = task_body_blocks(
                 args["description_markdown"],
-                entity_chip_resolver=chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id),
+                entity_chip_resolver=chip_resolver(
+                    team_id=ctx.team_id, user_id=ctx.user_id, stored=stored
+                ),
             )
 
     for key, valid in (("priority", VALID_PRIORITIES), ("effort_level", VALID_EFFORTS)):
@@ -471,7 +473,13 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     milestone = load_milestone(args["milestone_id"], ctx)
     destination = _destination(args, milestone, ctx)
     # The people are judged against the project the milestone ends up in, as the PATCH judges them.
-    parsed, errors = _parse_fields(args, destination or milestone.project, ctx, creating=False)
+    parsed, errors = _parse_fields(
+        args,
+        destination or milestone.project,
+        ctx,
+        creating=False,
+        stored=milestone.description,
+    )
     if errors:
         raise _refuse(errors, "Nothing was changed")
     # The people already on the milestone and its tasks are judged against the destination too, as
