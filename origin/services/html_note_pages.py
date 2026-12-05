@@ -261,12 +261,29 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
     )
 
 
+# The app's scrollbar (genos-frontend `src/App.css`) for the page in the viewer, which the app's CSS
+# cannot reach. Light values in both app themes: an author page is shown on white. It comes before
+# any author markup with no more specificity than a bare rule, so a page's own scrollbar style wins.
+# The `@supports` guard: in Chrome, `scrollbar-width` / `scrollbar-color` would switch the
+# `::-webkit-scrollbar` rules off.
+_SCROLLBAR_STYLE = (
+    "<style>"
+    "::-webkit-scrollbar{width:8px;height:8px}"
+    "::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}"
+    "::-webkit-scrollbar-thumb{background:#bfbfbf;border-radius:10px}"
+    "::-webkit-scrollbar-thumb:hover{background:#626262}"
+    "@supports not selector(::-webkit-scrollbar)"
+    "{:where(*){scrollbar-width:thin;scrollbar-color:#bfbfbf transparent}}"
+    "</style>"
+)
+
+
 def document(html: str, nonce: str, script_nonce: str = "") -> str:
-    """The page as served: our doctype and sentinel first, then the author's page without its own
-    doctype (ours keeps it in standards mode). The header policy is in force before byte one, so
+    """The page as served: our doctype and sentinel first, then our scrollbar style and the author's
+    page without its own doctype (ours keeps it in standards mode). The header policy is in force before byte one, so
     unlike the old `<meta>` policy no author markup can run ahead of it. A server-drawn page (it
     has a `script_nonce`) also gets the interactive parts' script, after the sentinel."""
     without_bom = html[1:] if html[:1] == "﻿" else html
     sentinel = _sentinel(nonce, script_nonce)
     ui = f'<script nonce="{script_nonce}">{DASHBOARD_UI}</script>' if script_nonce else ""
-    return "<!doctype html>" + sentinel + ui + strip_leading_doctype(without_bom)
+    return "<!doctype html>" + sentinel + ui + _SCROLLBAR_STYLE + strip_leading_doctype(without_bom)
