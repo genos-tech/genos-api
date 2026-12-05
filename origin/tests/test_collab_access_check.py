@@ -176,3 +176,42 @@ class CollabAccessCheckTests(BaseAPITestCase):
             format="json",
         )
         self.assertEqual(res.status_code, 404)
+
+    # ── the batched re-check (MIP-2735) ───────────────────────────────
+
+    def _batch(self, names, user=None):
+        self.authenticate(user or self.user)
+        return self.client.post(URL + "batch/", {"document_names": names}, format="json")
+
+    def test_batch_answers_each_name_as_the_single_check_does(self):
+        names = [f"task-body:{self.task.task_id}", "some-future-surface:1", "nonsense", "my-note:99"]
+        for user in (self.user, self.outsider):
+            res = self._batch(names, user=user)
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(list(res.data["results"]), names)
+            for name in names:
+                single = self._check(name, user=user)
+                entry = res.data["results"][name]
+                self.assertEqual(
+                    (entry["status"], entry["body"]), (single.status_code, single.data), name
+                )
+
+    def test_batch_sees_a_removed_member_at_once(self):
+        name = f"task-body:{self.task.task_id}"
+        self.assertEqual(self._batch([name]).data["results"][name]["status"], 200)
+        ProjectMembers.objects.filter(project=self.project, attendee=self.user).delete()
+        self.project.owner = self.outsider
+        self.project.save(update_fields=["owner"])
+        self.task.reporter = self.outsider
+        self.task.save(update_fields=["reporter"])
+        self.assertEqual(self._batch([name]).data["results"][name]["status"], 404)
+
+    def test_batch_refuses_a_malformed_or_oversized_list(self):
+        for names in (None, "task-body:1", [], [1], ["task-body:1"] * 101):
+            self.assertEqual(self._batch(names).status_code, 400, names)
+
+    def test_batch_needs_authentication(self):
+        self.client.force_authenticate(user=None)
+        self.client.credentials()
+        res = self.client.post(URL + "batch/", {"document_names": ["task-body:1"]}, format="json")
+        self.assertEqual(res.status_code, 401)

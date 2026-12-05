@@ -645,6 +645,7 @@ REGISTRY = {
     "origin.views.note.chat_note_views.ChatSubNotesView": checked("get_effective_role"),
     "origin.views.note.chat_note_views.SingleChatNoteView": checked("require_read_role"),
     # views.note.collab_access_views
+    "origin.views.note.collab_access_views.CollabAccessCheckBatchView": checked("can_access_task"),
     "origin.views.note.collab_access_views.CollabAccessCheckView": checked("can_access_task"),
     # views.note.favorite_note_views
     "origin.views.note.favorite_note_views.AllFavoriteNotesMetaView": checked("readable_note_ids"),
