@@ -56,6 +56,10 @@ class CommentMentionRowsTests(TaskEndpointAccessBase):
         res = self._post([str(self.user2.id)], team_id=other.team_id)
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(self._rows(), {(self.team.team_id, self.user2.id)})
+        listed = self.client.get(
+            f"{MENTION}?team_id={other.team_id}&task_id={self.task.task_id}&comment_id=1"
+        )
+        self.assertEqual([str(u) for u in listed.data], [str(self.user2.id)])
         self.assertEqual(self._delete(self.user2.id, team_id=other.team_id).status_code, 204)
         self.assertEqual(self._rows(), set())
 
@@ -109,5 +113,6 @@ class CommentMentionRowsTests(TaskEndpointAccessBase):
         post = self._post([str(self.user2.id)])
         self.assertEqual((post.status_code, post.data), (201, []))
         self.assertEqual(self._delete(self.user2.id).status_code, 204)
-        self.assertEqual(self._delete(self.user.id).status_code, 404)
+        for no_row in (self.user.id, self.outsider.id):
+            self.assertEqual(self._delete(no_row).status_code, 204)
         self.assertEqual(self._rows(), {(self.team.team_id, self.user2.id)})

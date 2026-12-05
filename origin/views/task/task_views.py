@@ -3392,11 +3392,9 @@ def _mentionable_ids(body, *, team_id, author_id) -> set[str]:
     return resolve_mentions(users, groups, team_id=team_id)
 
 
-def _hidden_group_ids(body, *, team_id, author_id) -> set[str]:
+def _hidden_group_ids(body, *, team_id) -> set[str]:
     """Rows a group in `body` accounts for that an author who is not a member of the team is
     not told about (`author_mention_ids`, which filters the same people out of the GET)."""
-    if is_team_member(team_id, author_id):
-        return set()
     users, groups = extract_mentioned_user_ids(body), extract_mention_group_ids(body)
     return resolve_group_members(groups, team_id=team_id) - {str(as_uuid(u)) for u in users}
 
@@ -3477,8 +3475,9 @@ class TaskCommentMentionView(AuthenticatedAPIView):
         if not can_access_task(task_id, request.user.id):
             return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
 
+        # Task and comment name the rows, as in POST and DELETE: the caller's selected team can
+        # differ from the task's.
         mentions = TaskCommentMentionFact.objects.filter(
-            team=team_id,
             task=task_id,
             comment_id=comment_id,
         ).values()
@@ -3536,10 +3535,11 @@ class TaskCommentMentionView(AuthenticatedAPIView):
                 {"error": "`mentioned_user_ids` must be user ids."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        # Answered as done, whether or not there is a row (MIP-2849).
-        hidden = _hidden_group_ids(
-            comment.comment_body, team_id=task_team_id(task_id), author_id=request.user.id
-        )
+        # For an author outside the team every id is answered as done, row or no row, so the
+        # answer says nothing about a group's members (MIP-2849).
+        team_id = task_team_id(task_id)
+        member = is_team_member(team_id, request.user.id)
+        hidden = set() if member else _hidden_group_ids(comment.comment_body, team_id=team_id)
 
         try:
             with transaction.atomic():
@@ -3547,11 +3547,15 @@ class TaskCommentMentionView(AuthenticatedAPIView):
                     if str(mentioned_user_id) in hidden:
                         continue
                     # The task and comment name the row; the team is not the request's to say.
-                    TaskCommentMentionFact.objects.get(
+                    row = TaskCommentMentionFact.objects.filter(
                         task=int(task_id),
                         comment_id=comment.comment_id,
                         mentioned_user=mentioned_user_id,
-                    ).delete()
+                    ).first()
+                    if row is not None:
+                        row.delete()
+                    elif member:
+                        raise TaskCommentMentionFact.DoesNotExist
         except TaskCommentMentionFact.DoesNotExist:
             return Response(
                 {"error": "Mention not found."},
