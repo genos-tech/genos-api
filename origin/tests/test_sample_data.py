@@ -592,7 +592,7 @@ class RemovalTests(SampleDataTestCase):
     def test_the_people_affected_are_told_live(self):
         with (
             mock.patch("origin.services.channel_delete.push_channel_deleted") as chat_push,
-            mock.patch("origin.services.realtime_push.push_membership_removed") as project_push,
+            mock.patch("origin.services.project_delete.push_memberships_removed") as project_push,
             mock.patch("origin.services.realtime_push.push_todo_changed") as todo_push,
         ):
             self._execute_with_index(self.team)
@@ -600,7 +600,7 @@ class RemovalTests(SampleDataTestCase):
         self.assertEqual(chat_push.call_count, 2)
         for call in chat_push.call_args_list:
             self.assertEqual(call.kwargs["user_ids"], [str(self.user.id)])
-        removed_projects = [c.kwargs for c in project_push.call_args_list]
+        removed_projects = [one for c in project_push.call_args_list for one in c.args[0]]
         self.assertEqual(len(removed_projects), 4)
         for kwargs in removed_projects:
             self.assertEqual(kwargs["scope"], "project")
