@@ -29,12 +29,14 @@ is already bound, this helper yields and does nothing else.
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Iterator
 
 from django.conf import settings
+from django.utils import timezone
 
 from origin.search_engine import spend_recorder
 from origin.search_engine.llm import spend
@@ -102,7 +104,7 @@ def spend_kwargs_for(
     return kwargs
 
 
-def open_request(spend_kwargs: dict) -> None:
+def open_request(spend_kwargs: dict, started_at=None) -> None:
     """Write the request's rollup row up front, with its quoted ceiling.
 
     The quote must be written BEFORE any spend: it is the maximum we
@@ -118,6 +120,7 @@ def open_request(spend_kwargs: dict) -> None:
             quoted_max_jpy_milli=int(
                 settings.SEARCH_ENGINE.get("AI_REQUEST_MAX_JPY_MILLI", 0) or 0
             ),
+            started_at=started_at,
         )
     except Exception:  # noqa: BLE001 — accounting never breaks a request
         log.debug("Failed to open spend request", exc_info=True)
@@ -149,6 +152,7 @@ def metered_request(
     chosen=None,
     run_id=None,
     credit_budget_usd_micro: int = 0,
+    open_on_first_spend: bool = False,
 ) -> Iterator[RequestOutcome]:
     """Bind, open and close one logical request on a non-streaming surface.
 
@@ -161,6 +165,10 @@ def metered_request(
     `credit_budget_usd_micro` (default 0 = none) is what the loop may spend before it stops itself
     on the member's balance (`spend.credit_budget_exhausted`): only a surface that runs the agent
     loop passes one (a scheduled skill run, MIP-2045); the others stay exactly as they were.
+
+    `open_on_first_spend` is for a request that often costs nothing (typeahead search): the rollup
+    row is written just before the first spend event, and a request that spends nothing writes no
+    row at all. Ignored on a billable surface.
     """
     if spend.current_context() is not None:
         # Already inside a logical request — see the module docstring.
@@ -170,10 +178,19 @@ def metered_request(
     spend_kwargs = spend_kwargs_for(
         surface, user_id, team_id, chosen, run_id, credit_budget_usd_micro
     )
-    open_request(spend_kwargs)
+    later = open_on_first_spend and spend_recorder.may_open_late(surface)
+    if not later:
+        open_request(spend_kwargs)
     outcome = RequestOutcome()
+    ctx = None
     try:
-        with spend.spend_context(**spend_kwargs):
+        with spend.spend_context(**spend_kwargs) as ctx:
+            if later:
+                started_at = timezone.now()
+                ctx.extra[spend_recorder.PENDING_OPEN] = (
+                    threading.Lock(),
+                    lambda: open_request(spend_kwargs, started_at),
+                )
             yield outcome
     except BaseException:
         # BaseException, not Exception: a client disconnect on a streaming
@@ -181,4 +198,6 @@ def metered_request(
         outcome.mark(AiRequestCost.RESULT_APPLICATION_FAILURE)
         raise
     finally:
-        close_request(spend_kwargs, outcome.result)
+        # Still pending: nothing was spent and there is no row to close.
+        if ctx is None or spend_recorder.PENDING_OPEN not in ctx.extra:
+            close_request(spend_kwargs, outcome.result)
