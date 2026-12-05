@@ -65,7 +65,8 @@ class TestTheSurfaceLists(McpBase):
         # the shipped general skills call; MIP-2327 made it 35 (get_genos_help, user-guide milestone MIP-2304);
         # MIP-2343 made it 36 (save_html_note, Ken 2026-11-24; still gated by HTML_NOTES).
         # 36 + the two reads of `unread-summary` and `comments-waiting-on-me` (MIP-2485).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 38)
+        # 38 + the three skill tools (MIP-2764, MIP-2789).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 41)
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (
@@ -113,6 +114,11 @@ class TestTheSurfaceLists(McpBase):
         self.assertEqual(reverse("public_v1_mcp"), MCP)
 
 
+# On core but published only while their switch is on (off by default in tests).
+GATED_ON_CORE = ("save_html_note", "list_my_skills", "get_skill", "run_skill")
+
+
+@override_settings(GENOS_SKILLS=False)
 class TestWhatEachEndpointLists(McpBase):
     def _list(self, url):
         self._key(scope=SCOPE_WRITE)
@@ -125,8 +131,7 @@ class TestWhatEachEndpointLists(McpBase):
 
     def test_core_lists_exactly_the_core_names(self):
         listed = _names(self._list(self._core_url()))
-        # `save_html_note` is on core but published only while HTML_NOTES is on (off by default).
-        expected = [n for n in surfaces.CORE_TOOLS if n != "save_html_note"]
+        expected = [n for n in surfaces.CORE_TOOLS if n not in GATED_ON_CORE]
         self.assertEqual(sorted(listed), sorted(expected))
 
     def test_save_html_note_is_on_core_only_while_html_notes_is_on(self):
@@ -152,7 +157,7 @@ class TestWhatEachEndpointLists(McpBase):
         full = {t["name"]: t for t in self._list(self._url())}
         core = {t["name"]: t for t in self._list(self._core_url())}
         for name in surfaces.CORE_TOOLS:
-            if name == "save_html_note":  # gated by HTML_NOTES: absent from both while it is off
+            if name in GATED_ON_CORE:  # absent from both while their switch is off
                 continue
             self.assertEqual(full[name], core[name], name)
 

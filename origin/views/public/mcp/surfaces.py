@@ -71,6 +71,12 @@ CORE_TOOLS: tuple[str, ...] = (
     # every tool a shipped general skill calls).
     "list_my_unread",
     "list_my_waiting_comments",
+    # MIP-2764: saved Genos skills run in any AI app (ChatGPT, Codex, Gemini connect to `core`), at no
+    # Genos AI credits. Reverses the MIP-2049 "not on core" choice (Ken, 2026-12-05). Exist only while
+    # `GENOS_SKILLS` is on (`McpTool.setting`).
+    "list_my_skills",
+    "get_skill",
+    "run_skill",
 )
 
 # Domain endpoints. Each name here is in exactly one domain, and every catalog tool is in one.
@@ -200,7 +206,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "list_pr_commits",
     ),
     # MIP-2046: the Genos Skills tools. They exist only while `GENOS_SKILLS` is on (`McpTool.setting`);
-    # off, this endpoint lists nothing. NOT on `core` on purpose: core is what the general skills call.
+    # off, this endpoint lists nothing. Also on `core` (MIP-2764).
     "skills": (
         "list_my_skills",
         "get_skill",
