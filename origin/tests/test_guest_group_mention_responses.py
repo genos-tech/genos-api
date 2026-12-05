@@ -220,3 +220,31 @@ class GuestGroupMentionResponseTests(BaseAPITestCase):
             self.assertEqual(res.status_code, 201, res.data)
             report = res.data["nonMemberMentions"]
             self.assertEqual({u["userId"] for u in (report or {}).get("users", [])}, expected)
+
+    def test_a_save_does_not_say_who_is_already_in_a_named_group(self):
+        # The group is already in the body; a guest adds, then removes, a direct mention of
+        # one of its members. Both changes are reported like anyone else's.
+        note = TaskNoteMaster.objects.create(
+            team=self.team,
+            project=self.project,
+            task=self.task,
+            owner=self.user,
+            title="n",
+            body=self.group_body,
+            mentioned_user_ids=list(self.everyone),
+        )
+        self._grant(2, note.note_id, self.guest)
+        self.authenticate(self.guest)
+        chip = {"type": "mention", "props": {"userId": str(self.user2.id)}}
+        with_member = self.group_body + [{"type": "paragraph", "content": [chip]}]
+        for body, key in (
+            (with_member, "newly_mentioned_user_ids"),
+            (self.group_body, "removed_user_ids"),
+        ):
+            res = self.client.put(
+                "/api/v2/note/task/",
+                {"note_id": note.note_id, "title": "n", "body": body},
+                format="json",
+            )
+            self.assertEqual(res.status_code, 200, res.data)
+            self.assertEqual(res.data[key], [str(self.user2.id)], key)

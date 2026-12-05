@@ -24,6 +24,7 @@ from origin.views.utils.forged_fields import refuse_forged_fields, stored_values
 from origin.views.utils.html_note_refusal import html_note_put_refusal
 from origin.views.utils.mention_handler import (
     extractMentionedUsers,
+    mention_delta_for_viewer,
     mention_ids_filter,
     resolve_mentions,
 )
@@ -585,17 +586,24 @@ class ChatNoteMasterView(AuthenticatedAPIView):
             shown = mention_ids_filter(
                 team_id=note.team_id, viewer_id=request.user.id, body=note.body
             )
-            shown_before = mention_ids_filter(
-                team_id=note.team_id, viewer_id=request.user.id, body=previous_body
+            newly_mentioned_user_ids, all_mentioned_user_ids, removed_user_ids = (
+                mention_delta_for_viewer(
+                    team_id=note.team_id,
+                    viewer_id=request.user.id,
+                    previous_body=previous_body,
+                    body=note.body,
+                    newly=newly_mentioned_user_ids,
+                    current=all_mentioned_user_ids,
+                    removed=removed_user_ids,
+                )
             )
-            newly_mentioned_user_ids = shown(newly_mentioned_user_ids)
             return Response(
                 {
                     **serializer.data,
                     "mentioned_user_ids": shown(serializer.data["mentioned_user_ids"]),
                     "newly_mentioned_user_ids": newly_mentioned_user_ids,
-                    "all_mentioned_user_ids": shown(all_mentioned_user_ids),
-                    "removed_user_ids": shown_before(removed_user_ids),
+                    "all_mentioned_user_ids": all_mentioned_user_ids,
+                    "removed_user_ids": removed_user_ids,
                     # A chat note is readable by CHANNEL members, so a
                     # mention outside the chat 403s on open.
                     "nonMemberMentions": non_member_mentions(

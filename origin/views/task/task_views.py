@@ -121,6 +121,7 @@ from origin.views.utils.incremental import (
 )
 from origin.views.utils.mention_handler import (
     extractMentionedUsers,
+    mention_delta_for_viewer,
     mention_ids_filter,
     resolve_mentions,
 )
@@ -1346,14 +1347,20 @@ class TaskMasterView(AuthenticatedAPIView):
             shown = mention_ids_filter(
                 team_id=mention_team_id, viewer_id=request.user.id, body=task.content
             )
-            shown_before = mention_ids_filter(
-                team_id=mention_team_id, viewer_id=request.user.id, body=previous_content
-            )
             task_data = dict(task_data)
             task_data["mentioned_user_ids"] = shown(task_data["mentioned_user_ids"])
-            newly_mentioned_user_ids = shown(newly_mentioned_user_ids)
-            all_mentioned_user_ids = shown(all_mentioned_user_ids)
-            removed_user_ids = shown_before(removed_user_ids)
+            # A save that did not touch the body has three empty lists already.
+            newly_mentioned_user_ids, all_mentioned_user_ids, removed_user_ids = (
+                mention_delta_for_viewer(
+                    team_id=mention_team_id,
+                    viewer_id=request.user.id,
+                    previous_body=previous_content,
+                    body=task.content,
+                    newly=newly_mentioned_user_ids,
+                    current=all_mentioned_user_ids,
+                    removed=removed_user_ids,
+                )
+            )
             return Response(
                 {
                     **move_report,
