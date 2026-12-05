@@ -63,16 +63,16 @@ def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipReso
     body that names the same task five times reads it once).
 
     `stored` is the body an edit is replacing. A writer who may not make a
-    group chip keeps the ones already in it, exactly as stored (MIP-2852):
-    an edit elsewhere must not turn a member's mention into text and retract it."""
+    mention chip keeps the ones already in it, exactly as stored (MIP-2852,
+    MIP-2850): an edit elsewhere must not turn a mention into text and retract it."""
     cache: dict[str, dict[str, Any] | None] = {}
 
     def resolve(token: str) -> dict[str, Any] | None:
         token = (token or "").strip()
         if token not in cache:
             cache[token] = resolve_chip(token, team_id=team_id, user_id=user_id)
-            if cache[token] is None and _GROUP_RE.match(token):
-                cache[token] = _stored_group_chips(stored).get(token)
+            if cache[token] is None and (_GROUP_RE.match(token) or _USER_RE.match(token)):
+                cache[token] = _stored_mention_chips(stored).get(token.lower())
         chip = cache[token]
         # A fresh copy per use: blocks are mutated downstream (ids).
         return {"type": chip["type"], "props": dict(chip["props"])} if chip else None
@@ -80,12 +80,13 @@ def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipReso
     return resolve
 
 
-def _stored_group_chips(body: Any) -> dict[str, dict[str, Any]]:
-    """`group:<id>` → the group chip node of a stored body, from the places a mention counts.
+def _stored_mention_chips(body: Any) -> dict[str, dict[str, Any]]:
+    """`user:<uuid>` / `group:<id>` → the mention node of a stored body, from the places a
+    mention counts.
 
     Inline content and child blocks only, as the mention extractor reads them. A chip in a
     table notifies no one, so keeping it would let a writer copy it into a paragraph and
-    notify the whole group."""
+    notify people."""
     found: dict[str, dict[str, Any]] = {}
     pending = [body]
     while pending:
@@ -96,11 +97,15 @@ def _stored_group_chips(body: Any) -> dict[str, dict[str, Any]]:
             pending.append(block.get("children"))
             inline = block.get("content")
             for node in inline if isinstance(inline, list) else []:
-                if not isinstance(node, dict) or node.get("type") != "mentionGroup":
+                if not isinstance(node, dict):
                     continue
                 props = node.get("props")
-                if isinstance(props, dict):
+                if not isinstance(props, dict):
+                    continue
+                if node.get("type") == "mentionGroup":
                     found[f"group:{props.get('groupId')}"] = node
+                elif node.get("type") == "mention":
+                    found[f"user:{props.get('userId')}"] = node
     return found
 
 
@@ -110,7 +115,7 @@ def resolve_chip(token: str, *, team_id: str, user_id: str) -> dict[str, Any] | 
 
     m = _USER_RE.match(token)
     if m:
-        return _user_chip(m.group(1), team_id)
+        return _user_chip(m.group(1), team_id, user_id)
     m = _GROUP_RE.match(token)
     if m:
         return _group_chip(int(m.group(1)), team_id, user_id)
@@ -142,8 +147,13 @@ def _chip(node_type: str, **props: Any) -> dict[str, Any]:
     return {"type": node_type, "props": {k: "" if v is None else str(v) for k, v in props.items()}}
 
 
-def _user_chip(member_id: str, team_id: str) -> dict[str, Any] | None:
+def _user_chip(member_id: str, team_id: str, user_id: str) -> dict[str, Any] | None:
     from origin.models.common.team_models import TeamMembers  # noqa: PLC0415
+    from origin.views.utils.scope_guards import (  # noqa: PLC0415
+        external_visible_user_ids,
+        guest_visible_user_ids,
+        is_team_member,
+    )
 
     member = (
         TeamMembers.objects.filter(team_id=team_id, attendee_id=member_id, is_deleted=False)
@@ -152,6 +162,14 @@ def _user_chip(member_id: str, team_id: str) -> dict[str, Any] | None:
     )
     if member is None or member.attendee is None:
         return None
+    # A writer who is not a member names only the people `get_team_members` lists for them:
+    # the chip carries the username (MIP-2850).
+    if not is_team_member(team_id, user_id):
+        visible = guest_visible_user_ids(team_id, user_id) | external_visible_user_ids(
+            team_id, user_id
+        )
+        if str(member.attendee_id) not in visible:
+            return None
     return _chip("mention", userId=member.attendee.id, userName=member.attendee.username)
 
 

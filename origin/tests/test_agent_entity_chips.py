@@ -95,6 +95,47 @@ class ResolveChipTests(ChipTestBase):
             self.chip(f"user:{self.user2.id}"), "a departed member is not mentionable"
         )
 
+    def _guest(self, name):
+        guest = CustomUser.objects.create_user(
+            username=name, email=f"{name}@example.com", password="pw123456"
+        )
+        ProjectMembers.objects.create(team=self.team, project=self.project, attendee=guest)
+        return guest
+
+    def test_a_guest_writer_chips_only_the_people_they_can_see(self):
+        """MIP-2850: the same people `get_team_members` lists for them."""
+        guest = self._guest("guest2850")
+        seen = self.chip(f"user:{self.user.id}", user=guest)
+        self.assertEqual(seen, self.chip(f"user:{self.user.id}"))
+        self.assertIsNone(self.chip(f"user:{self.user2.id}", user=guest))
+        self.assertIsNotNone(self.chip(f"user:{self.user2.id}"))
+
+    def test_a_guest_edit_keeps_the_mentions_already_there(self):
+        """MIP-2850: or an edit elsewhere turns a member's mention into text and retracts it."""
+        guest = self._guest("guest2850b")
+        token = f"[@other](user:{self.user2.id})"
+        self.task.content = markdown_to_blocks(
+            f"{token} please look",
+            entity_chip_resolver=chip_resolver(team_id=self.tid, user_id=self.uid),
+        )
+        self.task.save(update_fields=["content"])
+        kept = _chips(self.task.content)
+
+        ctx = ToolContext(team_id=self.tid, user_id=str(guest.id))
+        update_task_run(
+            {
+                "task_id": self.task.task_id,
+                "body_replace": {"old_text": "please look", "new_text": "done"},
+            },
+            ctx,
+        )
+        self.task.refresh_from_db()
+        self.assertEqual(_chips(self.task.content), kept)
+
+        # An id written in capitals names the same stored mention.
+        resolve = chip_resolver(team_id=self.tid, user_id=str(guest.id), stored=self.task.content)
+        self.assertIsNotNone(resolve(f"user:{str(self.user2.id).upper()}"))
+
     def test_a_guest_writer_gets_no_group_chip(self):
         """MIP-2825: the chip would copy the group's name and size into a body the guest reads."""
         group = MentionGroupMaster.objects.create(team=self.team, group_name="design")
