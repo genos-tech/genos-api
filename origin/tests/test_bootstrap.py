@@ -1,5 +1,7 @@
 """`GET /api/v2/bootstrap/` (MIP-2720): every part is the endpoint's own answer, to the same caller."""
 
+from unittest import mock
+
 from django.urls import resolve
 from rest_framework.settings import api_settings
 
@@ -67,6 +69,18 @@ class BootstrapTests(CrossTeamTestCase):
     def test_a_refused_part_is_left_out(self):
         got = {part["url"].split("?")[0] for part in self.bootstrap(self.c_owner, **self.params())}
         self.assertNotIn("/api/v2/sprint/config/", got)
+
+    def test_a_part_that_raises_is_left_out_and_counted_as_a_server_error(self):
+        with (
+            mock.patch(
+                "origin.views.common.team_views.CheckTeamExistsView.get", side_effect=RuntimeError
+            ),
+            mock.patch.object(bv, "note_server_error") as counted,
+        ):
+            urls = [part["url"] for part in self.bootstrap(self.a_owner, **self.params())]
+        self.assertFalse([u for u in urls if u.startswith("/api/v2/team/exist/")])
+        self.assertIn("/api/v2/user/me/", urls)
+        counted.assert_called_once_with(mock.ANY, 500)
 
     def test_signing_in_is_required(self):
         self.client.force_authenticate(user=None)

@@ -5,6 +5,9 @@ authentication, the connection and a place in the queue for the API's threads. T
 those endpoints' OWN view inside one request, so the permission checks, throttles, team alignment and
 answers are the endpoint's by construction: nothing here reads data or decides access.
 
+The emoji catalogue is not listed: the browser keeps it and revalidates it with an ETag (a 304), which
+a copy inside this answer would defeat.
+
 The list is fixed here. The caller names only their team and the open project, which each endpoint
 checks as it always does; it cannot name a URL. An endpoint that does not answer 200 is left out and
 the client asks it directly, so errors look exactly as before.
@@ -19,6 +22,7 @@ from django.urls import resolve
 from rest_framework import status
 from rest_framework.response import Response
 
+from origin.services.ops_alerts import note_server_error
 from origin.services.security_events import note_forbidden
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
@@ -42,7 +46,6 @@ USER_PARTS = (
 )
 TEAM_PARTS = (
     ("/api/v2/team/exist/", {"team_id": None}),
-    ("/api/v2/team-emoji/", {"team_id": None}),
     ("/api/v2/mention-group/", {"team_id": None}),
     ("/api/v2/todo/groups/", {"team_id": None}),
     ("/api/v2/todo/categories/", {"team_id": None}),
@@ -84,12 +87,15 @@ def _read(request, path, query):
         match = resolve(path)
         sub.resolver_match = match
         response = match.func(sub, *match.args, **match.kwargs)
+        # The middleware that counts refusals and errors only sees the outer answer.
         if response.status_code == 403:
-            # The middleware that counts refusals only sees the outer answer.
             note_forbidden(sub)
+        elif response.status_code >= 500:
+            note_server_error(sub, response.status_code)
         return response
     except Exception:
         logger.exception("bootstrap part failed path=%s", path)
+        note_server_error(request, 500)
         return None
 
 
