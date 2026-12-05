@@ -95,9 +95,13 @@ class TaskEndpointAccessBase(BaseAPITestCase):
             reporter=self.outsider,
         )
 
-    def _comment(self, sender, comment_id=1, text="original"):
+    def _comment(self, sender, comment_id=1, text="original", mentions=()):
+        body = _body(text)
+        body[0]["content"] += [
+            {"type": "mention", "props": {"userId": str(user.id)}} for user in mentions
+        ]
         return TaskComments.objects.create(
-            task=self.task, sender=sender, comment_id=comment_id, comment_body=_body(text)
+            task=self.task, sender=sender, comment_id=comment_id, comment_body=body
         )
 
 
@@ -455,6 +459,8 @@ class MentionAccessTests(TaskEndpointAccessBase):
         self.assertTrue(TaskCommentMentionFact.objects.filter(pk=mention.pk).exists())
 
     def test_member_can_still_create_and_delete_mentions(self):
+        TaskComments.objects.filter(task=self.task).delete()
+        self._comment(self.user, mentions=[self.user2])
         self.authenticate(self.user)
         res = self.client.post(
             MENTION,

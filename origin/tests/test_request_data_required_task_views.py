@@ -185,6 +185,13 @@ class TaskCreateRequiredTests(TaskRequestDataRequiredBase):
 
 
 class TaskCommentMentionRequiredTests(TaskRequestDataRequiredBase):
+    def setUp(self):
+        super().setUp()
+        # A row is saved only for someone the stored comment mentions.
+        chip = {"type": "mention", "props": {"userId": str(self.user2.id)}}
+        self.comment.comment_body = [{"type": "paragraph", "content": [chip]}]
+        self.comment.save()
+
     def body(self, **over):
         body = {
             "team_id": str(self.team.team_id),
