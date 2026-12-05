@@ -193,6 +193,20 @@ def _accessible_task_note_ids(team_id, user_id):
     return project_note_ids | explicit_note_ids
 
 
+def _accessible_task_notes_q(team_id, user_id):
+    """The same notes as `_accessible_task_note_ids`, as a filter on `TaskNoteMaster`: subqueries
+    in the list's own query, instead of three reads and the ids sent back as parameters."""
+    return Q(
+        project__in=ProjectMembers.objects.filter(team=team_id, attendee=user_id).values(
+            "project_id"
+        )
+    ) | Q(
+        note_id__in=NotePermissionMaster.objects.filter(
+            team=team_id, user=user_id, note_type=NOTE_TYPE
+        ).values("note_id")
+    )
+
+
 def _role_map(user_id, note_ids):
     """Map note_id -> role_id from explicit NotePermissionMaster rows."""
     return {
@@ -267,7 +281,7 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
         if res := validate_request_user(str(request_user_id), str(data["user_id"])):
             return res
 
-        accessible = _accessible_task_note_ids(data["team_id"], request_user_id)
+        accessible = _accessible_task_notes_q(data["team_id"], request_user_id)
 
         # The five fields (parentTaskId, isMilestone, milestoneId,
         # milestoneTitle, plus parentTaskTitle resolved below) let the
@@ -280,7 +294,7 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
         # so shared-out task notes show up even if the user isn't a
         # project member.
         notes = list(
-            TaskNoteMaster.objects.filter(team=data["team_id"], note_id__in=accessible)
+            TaskNoteMaster.objects.filter(accessible, team=data["team_id"])
             .select_related("project", "task", "task__milestone")
             .annotate(
                 noteType=Value(NOTE_TYPE, output_field=IntegerField()),

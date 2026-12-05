@@ -710,7 +710,7 @@ REGISTRY = {
     "origin.views.note.recent_note_views.AllRecentNotesMetaView": checked("readable_note_ids"),
     "origin.views.note.recent_note_views.RecordNoteOpenView": checked("get_effective_role"),
     # views.note.task_note_views
-    "origin.views.note.task_note_views.AllTaskNoteMetaView": checked("_accessible_task_note_ids"),
+    "origin.views.note.task_note_views.AllTaskNoteMetaView": checked("_accessible_task_notes_q"),
     "origin.views.note.task_note_views.AllTaskNotesView": checked("_accessible_task_note_ids"),
     "origin.views.note.task_note_views.SingleTaskNoteView": checked("require_read_role"),
     "origin.views.note.task_note_views.TaskNoteAttachmentView": checked("require_write_role"),

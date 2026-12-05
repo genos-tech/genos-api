@@ -75,6 +75,15 @@ _MAX_TOMBSTONES = 2000
 # The most ids `read_state=1` lists: the client's own ceiling for a full load (50 pages of
 # `_MAX_ROWS`). Past it the lists are left out and the client reloads the window instead.
 _MAX_LISTED_IDS = 10_000
+# The large columns of a PM message's task that the feed never serializes. Read per row, they were
+# fetched and JSON-decoded for every task message on the page.
+_UNSENT_TASK_FIELDS = (
+    "content",
+    "links",
+    "tags",
+    "custom_field_values",
+    "mentioned_user_ids",
+)
 
 
 # The surfaces a client may file an activity on: a task body and the three note types (the sockets
@@ -346,14 +355,14 @@ class ActivityListView(AuthenticatedAPIView):
             .select_related(
                 "actor",
                 "channel",
-                "channel__team",
-                "channel__project",
                 "message",
                 "message__sender",
                 "message__channel",
                 "message__task",
                 "message__task__project",
             )
+            # The row says of its task only `displayId` and `taskStatus` (MIP-2748).
+            .defer(*(f"message__task__{field}" for field in _UNSENT_TASK_FIELDS))
             .prefetch_related(
                 "message__reactions__user",
                 "message__mentions",
