@@ -457,8 +457,9 @@ class TestTransientFailuresAreNotRemembered(GithubLinkCacheBase):
                 self.world.forced[(TOK_A, kind)] = make
                 try:
                     request()
-                except requests.RequestException:
-                    pass
+                except KeyError:
+                    # The branches route answers a timeout with an error, not a list.
+                    self.assertEqual(name, "timeout")
                 first = self.world.calls_by(TOK_A, kind)
                 self.assertGreaterEqual(first, 1)
                 # GitHub recovers: the very next request asks again and shows it.
