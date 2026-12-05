@@ -11,7 +11,9 @@ import tempfile
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from origin.models.common.team_emoji_models import TeamEmojiMaster
 from origin.search_engine.text_extraction import extract_text
@@ -249,3 +251,41 @@ class TeamEmojiViewTests(BaseAPITestCase):
             }
         ]
         self.assertEqual(extract_text(body), "ship it :party-blob:")
+
+    # -- revalidation (MIP-2748) ----------------------------------------
+
+    def _list(self, etag=None, team_id=None):
+        headers = {"HTTP_IF_NONE_MATCH": etag} if etag else {}
+        return self.client.get(URL, {"team_id": str(team_id or self.team.team_id)}, **headers)
+
+    def test_an_unchanged_catalog_is_a_304_without_reading_the_rows(self):
+        self._post()
+        first = self._list()
+        self.assertEqual(first["Cache-Control"], "private, no-cache")
+        with CaptureQueriesContext(connection) as queries:
+            again = self._list(first["ETag"])
+        self.assertEqual((again.status_code, again.content), (304, b""))
+        self.assertEqual(again["ETag"], first["ETag"])
+        self.assertFalse(
+            [q for q in queries.captured_queries if '"origin_teamemojimaster"."name"' in q["sql"]]
+        )
+        # A proxy may weaken the tag; it still matches.
+        self.assertEqual(self._list("W/" + first["ETag"]).status_code, 304)
+
+    def test_every_change_moves_the_etag(self):
+        seen = [self._list()["ETag"]]
+        emoji_id = self._post().json()["emojiId"]
+        seen.append(self._list()["ETag"])
+        TeamEmojiMaster.objects.create(team=None, name="global-one", image="team_emoji/g.gif")
+        seen.append(self._list()["ETag"])
+        self.client.delete(f"{URL}?emoji_id={emoji_id}")
+        seen.append(self._list()["ETag"])
+        TeamEmojiMaster.objects.filter(name="global-one").delete()
+        seen.append(self._list()["ETag"])
+        for before, after in zip(seen, seen[1:]):
+            self.assertNotEqual(before, after)
+
+    def test_a_non_member_gets_no_304(self):
+        etag = self._list()["ETag"]
+        self.authenticate(self.outsider)
+        self.assertEqual(self._list(etag).status_code, 404)

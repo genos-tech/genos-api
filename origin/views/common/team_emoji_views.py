@@ -1,6 +1,9 @@
+import hashlib
 import re
 
+from django.db.models import Count, Max, Q
 from django.http import Http404
+from django.utils.cache import get_conditional_response
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
@@ -96,6 +99,24 @@ def _serialize_emoji(request, emoji: TeamEmojiMaster) -> dict:
     }
 
 
+# Bump when `_serialize_emoji` changes shape, so no browser keeps the old one.
+_CATALOG_FORMAT = 1
+
+
+def _catalog_etag(request, team) -> str:
+    """A version of the team's catalog from one query: every upload, delete (soft: it moves
+    `ts_updated_at`), purge and default sync changes it. The URLs carry the request's host, so
+    that is part of it."""
+    rows = TeamEmojiMaster.objects.filter(Q(team=team) | Q(team__isnull=True)).aggregate(
+        total=Count("emoji_id"),
+        live=Count("emoji_id", filter=Q(is_deleted=False)),
+        newest=Max("emoji_id"),
+        changed=Max("ts_updated_at"),
+    )
+    parts = (_CATALOG_FORMAT, team.team_id, _absolute_https_url(request, "/"), *rows.values())
+    return f'"{hashlib.sha256(repr(parts).encode()).hexdigest()[:32]}"'
+
+
 class TeamEmojiView(AuthenticatedAPIView):
     """Team custom emoji catalog. POST uploads (any team member), GET
     lists active emoji, DELETE soft-deletes (uploader only — the file is
@@ -177,6 +198,16 @@ class TeamEmojiView(AuthenticatedAPIView):
             )
         team = _verify_team_member(request.user, team_id)
 
+        # The catalog is about 740 rows and 170 KB, asked on every page load (MIP-2748). The
+        # browser keeps it and revalidates each time; unchanged is a 304 with no rows read.
+        etag = _catalog_etag(request, team)
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        unchanged = get_conditional_response(request, etag=etag)
+        if unchanged is not None:
+            for name, value in headers.items():
+                unchanged[name] = value
+            return unchanged
+
         # Team catalog + the global defaults (team=NULL, the curated
         # bundle synced by `seed_default_emoji`). A team emoji with the
         # same name overrides the global one, so a team can "replace" a
@@ -190,6 +221,7 @@ class TeamEmojiView(AuthenticatedAPIView):
         return Response(
             {"teamEmoji": [_serialize_emoji(request, e) for e in combined]},
             status=status.HTTP_200_OK,
+            headers=headers,
         )
 
     def delete(self, request):
