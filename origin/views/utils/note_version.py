@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from origin.middleware.current_user import get_current_source
 from origin.models.note.version_note_models import NoteVersionMaster
 from origin.services.write_via import recorded_via
 
@@ -13,6 +14,11 @@ def _latest_version(note_type, note_id):
         .order_by("-version_no")
         .first()
     )
+
+
+def _is_agent_write():
+    source = get_current_source()
+    return isinstance(source, dict) and source.get("kind") == "agent"
 
 
 def keep_current_state(*, team, note_type, note_id, title, body):
@@ -77,15 +83,21 @@ def snapshot_note_version(
     AI app wrote (it would show the AI app's chip on the person's typing), and the AI app
     never takes over a person's.
 
+    The in-app AI records no `via` and writes as the person, so its row carries `no_fold`
+    instead (MIP-2839): it is always a new row, and no later save is folded into it.
+
     Returns the resulting `NoteVersionMaster` instance.
     """
 
     latest = _latest_version(note_type, note_id)
     via = recorded_via() if editor is not None else None
+    no_fold = editor is not None and _is_agent_write()
 
     if (
         latest is not None
         and not force_new
+        and not no_fold
+        and not latest.no_fold
         and restored_from_version_no is None
         # Never overwrite a restore marker — the next edit forces a
         # fresh row so the "restored from vN" label stays accurate.
@@ -119,6 +131,7 @@ def snapshot_note_version(
                     body=body,
                     restored_from_version_no=restored_from_version_no,
                     via=via,
+                    no_fold=no_fold,
                 )
         except IntegrityError:
             if attempt == 1:
