@@ -530,8 +530,11 @@ class TaskNoteMasterView(AuthenticatedAPIView):
         data = {
             "note_id": request.data.get("note_id"),
             "title": request.data.get("title"),
-            "body": request.data.get("body"),
         }
+        # No `body` key at all: a rename, which leaves the stored body as it is. The app's
+        # copy can be older than an agent's write (MIP-2819).
+        if "body" in request.data:
+            data["body"] = request.data.get("body")
 
         if res := validate_request_data(data):
             return res
@@ -561,7 +564,7 @@ class TaskNoteMasterView(AuthenticatedAPIView):
             request.data, stored_values(note, TASK_NOTE_SERVER_OWNED_FIELDS)
         ):
             return res
-        update_data = {"title": data["title"], "body": data["body"]}
+        update_data = {key: data[key] for key in ("title", "body") if key in data}
         previous_body = note.body
 
         # Mirror personal/task body PUT: walk BlockNote body, dedupe
