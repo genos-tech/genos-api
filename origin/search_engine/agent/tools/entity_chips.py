@@ -80,20 +80,27 @@ def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipReso
     return resolve
 
 
-def _stored_group_chips(node: Any) -> dict[str, dict[str, Any]]:
-    """`group:<id>` → the group chip node found anywhere in a stored body."""
+def _stored_group_chips(body: Any) -> dict[str, dict[str, Any]]:
+    """`group:<id>` → the group chip node of a stored body, from the places a mention counts.
+
+    Inline content and child blocks only, as the mention extractor reads them. A chip in a
+    table notifies no one, so keeping it would let a writer copy it into a paragraph and
+    notify the whole group."""
     found: dict[str, dict[str, Any]] = {}
-    pending = [node]
+    pending = [body]
     while pending:
-        item = pending.pop()
-        if isinstance(item, list):
-            pending.extend(item)
-        elif isinstance(item, dict):
-            props = item.get("props")
-            if item.get("type") == "mentionGroup" and isinstance(props, dict):
-                found[f"group:{props.get('groupId')}"] = item
-            else:
-                pending.extend(item.values())
+        blocks = pending.pop()
+        for block in blocks if isinstance(blocks, list) else []:
+            if not isinstance(block, dict):
+                continue
+            pending.append(block.get("children"))
+            inline = block.get("content")
+            for node in inline if isinstance(inline, list) else []:
+                if not isinstance(node, dict) or node.get("type") != "mentionGroup":
+                    continue
+                props = node.get("props")
+                if isinstance(props, dict):
+                    found[f"group:{props.get('groupId')}"] = node
     return found
 
 

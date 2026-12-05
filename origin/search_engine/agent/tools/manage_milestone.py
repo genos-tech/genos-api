@@ -478,7 +478,8 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         destination or milestone.project,
         ctx,
         creating=False,
-        stored=milestone.description,
+        # The body the editor shows and mentions are diffed against, as the PATCH reads it.
+        stored=milestone.task.content if milestone.task else milestone.description,
     )
     if errors:
         raise _refuse(errors, "Nothing was changed")
