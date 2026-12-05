@@ -599,6 +599,12 @@ def delete_account(user) -> dict:
         # them. Nothing re-checks a grant at read time, so a row left here is access nobody sees.
         from origin.services.external_grants import drop_team_member_participation
 
+        # Nor do the invites they sent into a team that goes on stay open (MIP-2845).
+        from origin.services.team_membership import revoke_pending_invites_from
+
+        for team_id in left_team_ids:
+            revoke_pending_invites_from(team_id, user.pk)
+
         withdrawn = sum(
             drop_team_member_participation(team_id, user.pk)
             for team_id in {*solo_team_ids, *left_team_ids}

@@ -1754,7 +1754,7 @@ class TeamInviteRevokeView(AuthenticatedAPIView):
     """POST /api/v2/team/invite/revoke/ {team_id, invite_id} — cancel a pending invitation.
 
     The link in the email stops working at once (`accept_invite` refuses anything that is not
-    `pending`). Owner or editor, or the person who sent that invite. Revoking one that is not
+    `pending`). Owner or editor, or the person who sent that invite while still on the team. Revoking one that is not
     pending changes nothing and says so (409), and an unknown invite is the same 404 as a team
     the caller does not manage.
     """
@@ -1776,7 +1776,11 @@ class TeamInviteRevokeView(AuthenticatedAPIView):
         if invite is None:
             return not_found
         manager = can_manage(resolve_team_role(team, request.user.id))
-        if not (manager or str(invite.invited_by_id) == str(request.user.id)):
+        # The sender's say lasts as long as their membership (MIP-2845).
+        sender = str(invite.invited_by_id) == str(request.user.id) and is_team_member(
+            team.team_id, request.user.id
+        )
+        if not (manager or sender):
             return not_found
         if invite.status != "pending":
             return Response(
