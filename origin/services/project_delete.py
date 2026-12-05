@@ -31,6 +31,7 @@ from origin.services.activity_suppression import suppress_task_activity
 from origin.services.chat_note_access import revoke_membership_roles
 from origin.services.note_delete import forget_deleted_notes, forget_note_attachments
 from origin.services.note_satellites import batched_note_cleanup
+from origin.services.realtime_push import push_memberships_removed
 from origin.services.task_files import remove_after_commit, stored_files_of_tasks
 from origin.services.workspace_changes import record as record_workspace_change
 from origin.views.utils.note_role import NOTE_TYPE_TASK
@@ -86,6 +87,13 @@ def delete_project(project: ProjectMaster) -> None:
             MilestoneMaster.objects.filter(project=project).values_list("milestone_id", flat=True)
         )
         chats = list(Channel.objects.filter(project=project).values_list("id", "kind"))
+        # Who loses it, for the live notice below (MIP-2710). The owner may hold no row.
+        member_ids = set(
+            ProjectMembers.objects.filter(project=project, attendee_id__isnull=False).values_list(
+                "attendee_id", flat=True
+            )
+        ) | ({project.owner_id} - {None})
+        team_id, project_id = project.team_id, project.project_id
         _revoke_chat_note_roles(project)
         Channel.objects.filter(project=project).update(is_deleted=True, project=None)
         # The project chat's cached thread summaries hold its text and key it by a bare uuid, so
@@ -123,6 +131,19 @@ def delete_project(project: ProjectMaster) -> None:
         forget_deleted_notes(NOTE_TYPE_TASK, note_ids)
         collab_push.forget_task_bodies_after_commit(task_ids)  # MIP-1937
         remove_after_commit(task_files, family="task")
+        # Their open apps leave the rooms and refresh their lists, as for a removal.
+        push_memberships_removed(
+            [
+                {
+                    "user_id": user_id,
+                    "team_id": team_id,
+                    "scope": "project",
+                    "project_ids": [project_id],
+                    "channels": [(kind, channel_id) for channel_id, kind in chats],
+                }
+                for user_id in sorted(member_ids, key=str)
+            ]
+        )
         # After the commit, so a delete that rolls back never touches the index.
         transaction.on_commit(
             lambda: _forget_search(task_ids, milestone_ids, note_ids, chats), robust=True
