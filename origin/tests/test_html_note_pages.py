@@ -473,9 +473,9 @@ class DocumentBuilder(PageBase):
         self.assertTrue(doc.endswith("<p>a</p>"))
 
     def test_a_page_that_is_many_comments_is_linear(self):
-        started = time.perf_counter()
+        started = time.process_time()
         html_note_pages.strip_leading_doctype("<!--a-->" * 200_000 + "<!doctype html><p>")
-        self.assertLess(time.perf_counter() - started, 2.0)
+        self.assertLess(time.process_time() - started, 2.0)
 
     def test_a_nonce_cannot_break_out_of_the_script(self):
         # nonces are hex; even a hostile string is a JSON string literal, never markup

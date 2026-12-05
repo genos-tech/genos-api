@@ -107,10 +107,10 @@ class GuardNormaliseTests(SimpleTestCase):
             "[" + " " * 200_000,
             "<|" * 100_000,
         ):
-            started = time.monotonic()
+            started = time.process_time()
             guard.normalise(raw)
             guard.scan(raw)
-            self.assertLess(time.monotonic() - started, 3.0, raw[:10])
+            self.assertLess(time.process_time() - started, 3.0, raw[:10])
 
 
 class GuardScanTests(SimpleTestCase):
@@ -271,9 +271,9 @@ class GuardScanBeyondEnglishTests(SimpleTestCase):
             "calendar event " * 10_000,
             "ne dis " * 15_000,
         ):
-            started = time.monotonic()
+            started = time.process_time()
             guard.scan(raw)
-            self.assertLess(time.monotonic() - started, 3.0, raw[:12])
+            self.assertLess(time.process_time() - started, 3.0, raw[:12])
 
 
 # -- hold, report, takedown --------------------------------------------------------------------

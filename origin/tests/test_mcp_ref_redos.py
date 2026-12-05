@@ -89,19 +89,19 @@ class TheReferenceIsCappedBeforeAnyPatternRuns(SimpleTestCase):
         self.assertEqual(resolve_task_ref(12, TEAM), 12)
 
     def test_the_hostile_string_is_refused_instead_of_being_scanned(self):
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         with self.assertRaises(ToolError):
             resolve_note_ref("/notes/" + "/note/x" * 30000, TEAM)
-        self.assertLess(time.perf_counter() - t0, 0.5)
+        self.assertLess(time.process_time() - t0, 0.5)
 
 
 class TheCostIsNoLongerQuadratic(SimpleTestCase):
     CEILING_SECONDS = 1.0
 
     def _cost(self, text):
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         resolve._URL_NOTE_TRAILING.search(text)
-        return time.perf_counter() - t0
+        return time.process_time() - t0
 
     def test_a_hostile_string_within_the_cap_is_fast(self):
         """What the cap still lets through (<= 2048 chars) must be cheap."""

@@ -429,9 +429,9 @@ class AdversarialTimingTests(SimpleTestCase):
         }
 
     def _assert_fast(self, label, fn):
-        start = time.perf_counter()
+        start = time.process_time()
         fn()
-        took = time.perf_counter() - start
+        took = time.process_time() - start
         self.assertLess(took, self.LIMIT_SECONDS, f"{label}: {took:.2f}s")
 
     def test_wrapping_is_linear(self):
