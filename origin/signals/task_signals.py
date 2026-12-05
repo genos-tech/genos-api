@@ -51,6 +51,7 @@ from origin.models.task.task_activity_models import TaskActivity, TaskActivityAc
 from origin.models.task.task_models import TaskAttachments, TaskComments, TaskMaster
 from origin.services import automation_engine, task_progress, webhook_enqueue
 from origin.services.activity_suppression import activity_suppressed
+from origin.services.body_equivalence import same_readable_body
 from origin.services.calendar_sync import (
     LINK_ONLY_FIELDS,
     delete_task_event,
@@ -852,7 +853,9 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
     # only the new text. A mistaken or injected rewrite of a long spec was
     # unrecoverable (MIP-738). So for those surfaces the previous body is kept
     # on the row as `old_value`, and `TaskBodyRestoreView` can put it back.
-    if original.get("content") != instance.content:
+    # Compared as read, not as stored: the editor writes a tool's body back with its own ids and
+    # default props, and that is not an edit (MIP-2806).
+    if not same_readable_body(original.get("content"), instance.content):
         keep = _keeps_previous_body(instance) and isinstance(original.get("content"), list)
         _record(
             task=instance,

@@ -1,0 +1,758 @@
+{
+ "stored_by_tool": [
+  {
+   "id": "18eaab7f-e41b-4964-8eae-26225f648b25",
+   "type": "heading",
+   "props": {
+    "level": 3,
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "Goal",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "e1b72cef-1262-40ac-85b0-1b3d3a821442",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "Ship the ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "thing",
+     "type": "text",
+     "styles": {
+      "bold": true
+     }
+    },
+    {
+     "text": " with ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "code",
+     "type": "text",
+     "styles": {
+      "code": true
+     }
+    },
+    {
+     "text": " and a ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "href": "https://example.com/a",
+     "type": "link",
+     "content": [
+      {
+       "text": "link",
+       "type": "text",
+       "styles": {}
+      }
+     ]
+    },
+    {
+     "text": ".",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "771b186c-4e85-4490-9633-1502c17f1d78",
+   "type": "checkListItem",
+   "props": {
+    "checked": false,
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "first check",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "35bb6798-5a11-4789-a981-f344357d6940",
+   "type": "checkListItem",
+   "props": {
+    "checked": true,
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "second check",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "5f804509-2dc2-4757-b2e0-073f550b68cb",
+   "type": "numberedListItem",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "one",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "9980fde3-a954-4a7f-b56e-ac3b55968b6d",
+   "type": "numberedListItem",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "two",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "be0ce92d-04c8-4431-9f34-addbfc622f1e",
+   "type": "table",
+   "props": {
+    "textColor": "default"
+   },
+   "content": {
+    "rows": [
+     {
+      "cells": [
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "text": "A",
+          "type": "text",
+          "styles": {}
+         }
+        ]
+       },
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "text": "B",
+          "type": "text",
+          "styles": {}
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "cells": [
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "text": "1",
+          "type": "text",
+          "styles": {}
+         }
+        ]
+       },
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "href": "https://example.com",
+          "type": "link",
+          "content": [
+           {
+            "text": "x",
+            "type": "text",
+            "styles": {}
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "type": "tableContent",
+    "headerRows": 1,
+    "columnWidths": [
+     null,
+     null
+    ]
+   },
+   "children": []
+  },
+  {
+   "id": "dfd39adf-b899-4105-adff-01281e69ac28",
+   "type": "codeBlock",
+   "props": {
+    "language": "python"
+   },
+   "content": [
+    {
+     "text": "print(1)",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "1f72bffe-fd79-4ccc-a904-3749d31655f3",
+   "type": "diagram",
+   "props": {},
+   "content": [
+    {
+     "text": "graph TD; A-->B",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "34cc182f-2739-41c5-abcf-9795c36a07db",
+   "type": "quote",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "a quote",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "87ff3372-3635-472c-902c-f0a994df7410",
+   "type": "divider",
+   "props": {},
+   "children": []
+  },
+  {
+   "id": "4fd2eeca-8573-4234-94d3-806a27e7fc18",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "!",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "href": "https://example.com/i.png",
+     "type": "link",
+     "content": [
+      {
+       "text": "alt",
+       "type": "text",
+       "styles": {}
+      }
+     ]
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "3d17aa1c-b202-4e4b-92d8-51a4120abd85",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "See #FAKE-1 and ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "italics",
+     "type": "text",
+     "styles": {
+      "italic": true
+     }
+    },
+    {
+     "text": " ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "gone",
+     "type": "text",
+     "styles": {
+      "strike": true
+     }
+    },
+    {
+     "text": ".",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "b187ea1f-cec5-4cd8-847e-357cc7ef527d",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [],
+   "children": []
+  }
+ ],
+ "written_back_by_editor": [
+  {
+   "id": "18eaab7f-e41b-4964-8eae-26225f648b25",
+   "type": "heading",
+   "props": {
+    "level": 3,
+    "textColor": "default",
+    "isToggleable": false,
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "Goal",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "e1b72cef-1262-40ac-85b0-1b3d3a821442",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "Ship the ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "thing",
+     "type": "text",
+     "styles": {
+      "bold": true
+     }
+    },
+    {
+     "text": " with ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "code",
+     "type": "text",
+     "styles": {
+      "code": true
+     }
+    },
+    {
+     "text": " and a ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "href": "https://example.com/a",
+     "type": "link",
+     "content": [
+      {
+       "text": "link",
+       "type": "text",
+       "styles": {}
+      }
+     ]
+    },
+    {
+     "text": ".",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "771b186c-4e85-4490-9633-1502c17f1d78",
+   "type": "checkListItem",
+   "props": {
+    "checked": false,
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "first check",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "35bb6798-5a11-4789-a981-f344357d6940",
+   "type": "checkListItem",
+   "props": {
+    "checked": true,
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "second check",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "5f804509-2dc2-4757-b2e0-073f550b68cb",
+   "type": "numberedListItem",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "one",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "9980fde3-a954-4a7f-b56e-ac3b55968b6d",
+   "type": "numberedListItem",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "two",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "be0ce92d-04c8-4431-9f34-addbfc622f1e",
+   "type": "table",
+   "props": {
+    "textColor": "default"
+   },
+   "content": {
+    "rows": [
+     {
+      "cells": [
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "text": "A",
+          "type": "text",
+          "styles": {}
+         }
+        ]
+       },
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "text": "B",
+          "type": "text",
+          "styles": {}
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "cells": [
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "text": "1",
+          "type": "text",
+          "styles": {}
+         }
+        ]
+       },
+       {
+        "type": "tableCell",
+        "props": {
+         "colspan": 1,
+         "rowspan": 1,
+         "textColor": "default",
+         "textAlignment": "left",
+         "backgroundColor": "default"
+        },
+        "content": [
+         {
+          "href": "https://example.com",
+          "type": "link",
+          "content": [
+           {
+            "text": "x",
+            "type": "text",
+            "styles": {}
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "type": "tableContent",
+    "headerRows": 1,
+    "columnWidths": [
+     null,
+     null
+    ]
+   },
+   "children": []
+  },
+  {
+   "id": "dfd39adf-b899-4105-adff-01281e69ac28",
+   "type": "codeBlock",
+   "props": {
+    "language": "python"
+   },
+   "content": [
+    {
+     "text": "print(1)",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "1f72bffe-fd79-4ccc-a904-3749d31655f3",
+   "type": "diagram",
+   "props": {},
+   "content": [
+    {
+     "text": "graph TD; A-->B",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "34cc182f-2739-41c5-abcf-9795c36a07db",
+   "type": "quote",
+   "props": {
+    "textColor": "default",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "a quote",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "87ff3372-3635-472c-902c-f0a994df7410",
+   "type": "divider",
+   "props": {},
+   "children": []
+  },
+  {
+   "id": "4fd2eeca-8573-4234-94d3-806a27e7fc18",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "!",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "href": "https://example.com/i.png",
+     "type": "link",
+     "content": [
+      {
+       "text": "alt",
+       "type": "text",
+       "styles": {}
+      }
+     ]
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "3d17aa1c-b202-4e4b-92d8-51a4120abd85",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [
+    {
+     "text": "See #FAKE-1 and ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "italics",
+     "type": "text",
+     "styles": {
+      "italic": true
+     }
+    },
+    {
+     "text": " ",
+     "type": "text",
+     "styles": {}
+    },
+    {
+     "text": "gone",
+     "type": "text",
+     "styles": {
+      "strike": true
+     }
+    },
+    {
+     "text": ".",
+     "type": "text",
+     "styles": {}
+    }
+   ],
+   "children": []
+  },
+  {
+   "id": "b187ea1f-cec5-4cd8-847e-357cc7ef527d",
+   "type": "paragraph",
+   "props": {
+    "textColor": "default",
+    "textAlignment": "left",
+    "backgroundColor": "default"
+   },
+   "content": [],
+   "children": []
+  }
+ ]
+}
