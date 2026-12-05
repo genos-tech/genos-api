@@ -17,12 +17,15 @@ The awkward part of closing this is that four legitimate callers share
 cannot silently break team creation, team switching, or project creation.
 """
 
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.services.member_roles import EDITOR
 from origin.tests.test_base import BaseAPITestCase
+from origin.views.common.team_views import TeamMembersView
 
 User = get_user_model()
 
@@ -111,11 +114,21 @@ class TeamJoinAuthorizationTests(BaseAPITestCase):
         self.assertEqual(res.status_code, 201)
         self.assertEqual(TeamMembers.objects.filter(team=self.team, attendee=self.user2).count(), 1)
 
-    def test_departed_member_may_rejoin(self):
-        """Caller 2b — LeaveTeamView soft-deletes; rejoin un-deletes."""
+    def _depart(self, route):
+        self.authenticate(self.user if route == "remove" else self.user2)
+        res = self.client.post(
+            f"/api/v2/team/{'leave' if route == 'leave' else 'member/remove'}/",
+            {
+                "team_id": str(self.team.team_id),
+                "attendee_id" if route == "leave" else "user_id": str(self.user2.id),
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def _assert_self_rejoin_is_refused(self):
         row = TeamMembers.objects.get(team=self.team, attendee=self.user2)
-        row.is_deleted = True
-        row.save(update_fields=["is_deleted"])
+        self.assertTrue(row.is_deleted)
 
         self.authenticate(self.user2)
         res = self.client.post(
@@ -123,9 +136,38 @@ class TeamJoinAuthorizationTests(BaseAPITestCase):
             {"team_id": str(self.team.team_id), "attendee_id": str(self.user2.id)},
             format="json",
         )
-        self.assertEqual(res.status_code, 201)
-        row.refresh_from_db()
-        self.assertFalse(row.is_deleted)
+        self.assertEqual(res.status_code, 403)
+        after = TeamMembers.objects.get(pk=row.pk)
+        self.assertTrue(after.is_deleted)
+        self.assertEqual(after.ts_updated_at, row.ts_updated_at)
+
+    def test_a_removed_member_cannot_add_themselves_back(self):
+        """MIP-2820: removal needs no cooperation from the person removed."""
+        self._depart("remove")
+        self._assert_self_rejoin_is_refused()
+
+    def test_a_member_who_left_cannot_add_themselves_back(self):
+        """Caller 2b, closed: leaving writes the same row as removal."""
+        self._depart("leave")
+        self._assert_self_rejoin_is_refused()
+
+    def test_a_removal_during_a_switch_is_not_undone(self):
+        """The row goes after `_authorize` answered: the switch must not restore it."""
+        original = TeamMembersView._authorize
+
+        def authorize_then_remove(request, team_id, attendee_id):
+            answer = original(request, team_id, attendee_id)
+            TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)
+            return answer
+
+        self.authenticate(self.user2)
+        with mock.patch.object(TeamMembersView, "_authorize", staticmethod(authorize_then_remove)):
+            self.client.post(
+                TEAM_JOIN,
+                {"team_id": str(self.team.team_id), "attendee_id": str(self.user2.id)},
+                format="json",
+            )
+        self.assertTrue(TeamMembers.objects.get(team=self.team, attendee=self.user2).is_deleted)
 
     def test_any_member_may_attach_a_system_user(self):
         """Caller 3 — project creation joins its `is_system_user` account

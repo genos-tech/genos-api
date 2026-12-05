@@ -633,17 +633,18 @@ class TestTeamMembership(SecurityEventCase):
         self.assertEqual(row.target_label, mask_email("new@example.com"))
         self.assertEqual(row.metadata["via"], "direct")
 
-    def test_rejoining_by_yourself_is_labelled_as_such(self):
-        TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)
-        self.authenticate(self.user2)
+    def test_joining_by_yourself_is_labelled_as_such(self):
+        """Only the owner can still join themselves without a live row (MIP-2820)."""
+        TeamMembers.objects.filter(team=self.team, attendee=self.user).delete()
+        self.authenticate(self.user)
         self.client.post(
             "/api/v2/team/join/",
-            {"team_id": str(self.team.team_id), "attendee_id": str(self.user2.id)},
+            {"team_id": str(self.team.team_id), "attendee_id": str(self.user.id)},
             format="json",
         )
         row = self.one(SecurityAction.MEMBER_ADDED)
         self.assertEqual(row.metadata["via"], "self")
-        self.assertEqual(row.actor_id, self.user2.id)
+        self.assertEqual(row.actor_id, self.user.id)
 
     def test_re_adding_someone_who_left(self):
         TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)

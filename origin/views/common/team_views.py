@@ -481,10 +481,12 @@ class TeamMembersView(AuthenticatedAPIView):
         1. **Fresh team creation.** `TeamMasterView.post` does NOT write
            a membership row, so the creator has none — the client calls
            here immediately afterwards. Allowed via the owner FK.
-        2. **Team switch / re-join.** The client calls this on every team
-           switch (that is also the Genos Guide seeding hook below), and
-           after `LeaveTeamView` soft-deletes a row. Allowed because a
-           row already exists, in either state.
+        2. **Team switch.** The client calls this on every team switch
+           (that is also the Genos Guide seeding hook below). Allowed for
+           a LIVE row only, and `post` writes no membership for it. A
+           soft-deleted row is refused (MIP-2820): removal and leaving
+           write the same row, so honouring it let a removed person add
+           themselves back.
         3. **The project system user.** Project creation signs up an
            `is_system_user` account and joins it to the team. That is a
            join of somebody *else*, performed by whoever created the
@@ -492,21 +494,22 @@ class TeamMembersView(AuthenticatedAPIView):
         4. **Deliberately adding a person.** Owner/editor only, matching
            the gate on `InviteTeamMembersView`.
 
-        Anything else — notably a stranger self-joining a team they were
-        never invited to — is refused. Genuine first-time joins have
-        their own vetted routes: `/team/invite/accept/` (token) and
-        `/team/join/fromInbox/` (approved request).
+        Anything else — a stranger, or someone who left or was removed —
+        is refused. Joining and coming back have their own vetted routes:
+        `/team/invite/accept/` (token) and `/team/join/fromInbox/`
+        (approved request).
         """
         actor_id = str(request.user.id)
         is_self = str(attendee_id) == actor_id
 
         if is_self:
-            # (1) and (2): the owner FK covers a team whose creator has
-            # no row yet; an existing row (soft-deleted or not) covers
-            # switch and re-join.
+            # (1) the owner FK covers a team whose creator has no row
+            # yet; (2) a live row covers the team switch.
             if TeamMaster.objects.filter(team_id=team_id, owner=request.user).exists():
                 return None
-            if TeamMembers.objects.filter(team_id=team_id, attendee_id=attendee_id).exists():
+            if TeamMembers.objects.filter(
+                team_id=team_id, attendee_id=attendee_id, is_deleted=False
+            ).exists():
                 return None
             return Response(
                 {"error": "Join this team through an invitation."},
@@ -551,6 +554,15 @@ class TeamMembersView(AuthenticatedAPIView):
 
         data = {"team": team_id, "attendee": attendee_id}
 
+        # A non-owner's self-join is a team switch and writes no membership. Not calling
+        # `join_team` also means a removal that lands after `_authorize` is not undone (MIP-2820).
+        if (
+            self._via(request) == "self"
+            and not TeamMaster.objects.filter(team_id=team_id, owner=request.user).exists()
+        ):
+            self._seed_guide_notes_best_effort(request, team_id)
+            return Response(data, status=status.HTTP_201_CREATED)
+
         # A previously soft-deleted membership is brought back in place, a new one is created
         # and the default chats are joined, in one transaction (`join_team`).
         try:
@@ -582,9 +594,9 @@ class LeaveTeamView(AuthenticatedAPIView):
 
     Owners cannot leave (would orphan the team); the frontend hides the
     Leave button when ownerId matches the user, but we re-check here so
-    a hand-crafted request can't bypass that. Soft-delete preserves the
-    rejoin path: `TeamMembersView.post` un-deletes the row instead of
-    inserting a duplicate (which would violate the unique constraint).
+    a hand-crafted request can't bypass that. Soft-delete keeps the row
+    for a later invite or approved request, which `join_team` brings back
+    in place. The person cannot bring it back alone (MIP-2820).
     """
 
     def post(self, request):
