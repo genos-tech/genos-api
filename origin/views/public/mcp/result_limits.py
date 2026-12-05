@@ -555,8 +555,9 @@ def _lists(node: Any, path: str, out: list[tuple[list, str]]) -> None:
 
 def _from_start(tool: str, work: Any, path: str) -> bool:
     """Does this list lose its FIRST items? A chat's main channel lists the oldest message first,
-    and it is the newest the reader wants; a thread is listed by sequence and has no older page."""
-    return (
+    and it is the newest the reader wants; a thread is listed by sequence and has no older page.
+    A timeline page is ascending too, and its cursor walks back to older events (MIP-2808)."""
+    return (tool == "get_timeline" and path == "events") or (
         tool in DROP_FROM_START
         and path == "messages"
         and isinstance(work, dict)
@@ -575,8 +576,8 @@ def _weight(item: Any, depth: int) -> int:
 def _resume_cursor(tool: str, work: Any, path: str, items: list) -> str | None:
     """The tool's own cursor for "everything after the last row SHOWN", or None when it cannot be
     rebuilt from that row (MIP-2783). Only the two lists whose order key is one row's own: tasks by
-    (last update, id), chats by (last message, id). `get_timeline` signs a state of its own, so a
-    trimmed answer of it still carries no cursor."""
+    (last update, id), chats by (last message, id). `get_timeline` signs its own, see
+    `_drop_items`."""
     last = items[-1] if items else None
     if not isinstance(last, dict):
         return None
@@ -628,13 +629,18 @@ def _drop_items(work: Any, excess: int, tool: str, cuts: Cuts) -> bool:
         gone += _weight(item, depth)
         dropped += 1
     cuts.drop(path, dropped)
-    if from_start and items and isinstance(items[0], dict) and items[0].get("message_id"):
+    if tool == "get_timeline" and path == "events":
+        from origin.services import timeline  # noqa: PLC0415
+
+        # The oldest went: the tool signs a cursor at the oldest event still shown (MIP-2808).
+        work["next_cursor"] = timeline.cursor_after_trim(len(items))
+    elif from_start and items and isinstance(items[0], dict) and items[0].get("message_id"):
         # What the tool itself says about older messages: they start before the oldest shown.
         work["has_more"] = True
         work["next_cursor"] = items[0]["message_id"]
         cuts.next_cursor = None
     elif not from_start and isinstance(work, dict) and path in work:
-        # The tool's own cursor (`list_tasks`, `list_my_chats`, `get_timeline`) points past the
+        # The tool's own cursor (`list_tasks`, `list_my_chats`) points past the
         # items it listed, and the ones just dropped came before it: left as it is, a client that
         # pages on would skip them without a word. It is rebuilt from the last row still shown
         # (MIP-2783); where that cannot be done, better none than a cursor that skips, and the
