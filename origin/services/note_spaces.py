@@ -223,7 +223,7 @@ def heir_of_folder(folder: PersonalNoteFolder, user_id):
     return None, False
 
 
-def hand_over_folder(folder_id, user_id) -> str | None:
+def hand_over_folder(folder_id, user_id, *, via: str = "account_deleted") -> str | None:
     """Give a kept team folder a live owner. Returns the new owner's id, or None (left as is)."""
     from django.utils import timezone  # noqa: PLC0415
 
@@ -257,8 +257,25 @@ def hand_over_folder(folder_id, user_id) -> str | None:
         metadata={
             "from_user_id": str(user_id),
             "to_user_id": str(heir),
-            "via": "account_deleted",
+            "via": via,
             "co_owner": was_co_owner,
         },
     )
     return str(heir)
+
+
+def hand_over_team_folders_of_leaver(team_id, user_id) -> int:
+    """Give every Team Notes folder `user_id` created in `team_id` a live owner, as account
+    deletion does (MIP-2829). Called when they leave the team or are removed from it, BEFORE their
+    grant rows go: the creator fallback (`note_folder_role.resolve_role_in_index`) now answers for
+    a team member only, so without this a folder whose one owner left would have nobody who can
+    manage it. Nothing is deleted: the folders and the notes in them are the team's.
+    Returns how many were handed over (a folder with no live heir is left as is)."""
+    folder_ids = list(
+        PersonalNoteFolder.objects.filter(
+            team=team_id, scope=PersonalNoteFolder.SCOPE_TEAM, owner=user_id
+        ).values_list("folder_id", flat=True)
+    )
+    return sum(
+        1 for f in folder_ids if hand_over_folder(f, user_id, via="member_left_team") is not None
+    )

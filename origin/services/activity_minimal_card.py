@@ -152,7 +152,7 @@ def task_reader_pairs(
     from origin.models.project.prj_models import ProjectMaster, ProjectMembers
     from origin.models.task.task_models import TaskMaster
     from origin.services.live_projects import not_in_gone_project
-    from origin.views.utils.scope_guards import active_team_pairs
+    from origin.views.utils.scope_guards import active_team_pairs, owner_on_project_team_q
 
     who = {str(r) for r in recipient_ids if r}
     wanted = {t for t in (_as_int(i) for i in task_ids) if t is not None}
@@ -175,9 +175,13 @@ def task_reader_pairs(
             ).values_list("attendee_id", "project_id")
         } | {
             (str(owner), project)
+            # The owner only while on the project's team (MIP-2829, as `can_access_task`).
             for owner, project in ProjectMaster.objects.filter(
                 owner_id__in=who, project_id__in=projects
-            ).values_list("owner_id", "project_id")
+            )
+            .annotate(_on_team=owner_on_project_team_q())
+            .filter(_on_team=True)
+            .values_list("owner_id", "project_id")
         }
     # The holders who are not on the project are readers only while they are on the task's team.
     held: list[tuple[str, dict]] = []

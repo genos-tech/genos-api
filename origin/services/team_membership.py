@@ -228,6 +228,23 @@ def _stop_billing_of_closed_team(team_id) -> None:
     stripe_billing.end_team_plan_after_cancel(team)
 
 
+def _hand_over_owned_groups(team_id, attendee_id) -> int:
+    """Give each group chat of the team that `attendee_id` owns to its longest-standing remaining
+    member on the team, or leave it ownerless (any host-side member then acts as owner): the rule
+    account deletion applies (`deleted_account_channel_owners`). Returns how many were looked at."""
+    from origin.models.chat.unified_models import Channel, ChannelKind
+    from origin.services.deleted_account_channel_owners import reassign_owner_after_leave
+
+    groups = list(
+        Channel.objects.filter(
+            team_id=team_id, owner_id=attendee_id, kind=ChannelKind.GM, is_deleted=False
+        )
+    )
+    for channel in groups:
+        reassign_owner_after_leave(channel, attendee_id)
+    return len(groups)
+
+
 def remove_team_member(team_id, attendee_id) -> int:
     """Soft-delete a membership row and strip the access it underwrote.
 
@@ -269,6 +286,33 @@ def remove_team_member(team_id, attendee_id) -> int:
                 skills_service.hand_over_team_skills(team_id, attendee_id)
         except Exception:  # noqa: BLE001
             logger.exception("skills: hand-over failed for user=%s team=%s", attendee_id, team_id)
+        # Their projects pass to the team owner (MIP-2829): a kept owner FK let a removed owner
+        # back into the project (and invite themselves in as its guest). Before
+        # `drop_in_team_access`, so nothing is left without an owner who can act on it.
+        # The same for what else they own in the team: their Team Notes folders (the creator
+        # fallback no longer answers for a non-member) and their group chats (a kept
+        # `Channel.owner` still received and approved the group's join requests). Each is
+        # best-effort, like the skills above: the owner checks refuse a departed holder on their
+        # own (`member_roles`, `scope_guards`, `acts_as_owner`), so a failed hand-over leaves an
+        # owner FK nobody can use, never the person on the team.
+        from origin.services.departed_owners import hand_over_owned_projects
+        from origin.services.note_spaces import hand_over_team_folders_of_leaver
+
+        for hand_over in (
+            hand_over_owned_projects,
+            hand_over_team_folders_of_leaver,
+            _hand_over_owned_groups,
+        ):
+            try:
+                with transaction.atomic():
+                    hand_over(team_id, attendee_id)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "hand-over %s failed for user=%s team=%s",
+                    hand_over.__name__,
+                    attendee_id,
+                    team_id,
+                )
         drop_in_team_access(team_id, attendee_id)
         withdrawn = drop_team_member_participation(team_id, attendee_id)
         # The last live member going closes the team; its data is purged by the cron (MIP-1958).

@@ -15,7 +15,7 @@ from origin.search_engine.chunkers.note_chunker import refresh_personal_notes
 from origin.search_engine.llm import spend
 from origin.services import change_feed
 from origin.views.utils.note_acl_resync import collect_note_subtree_ids, purge_notes_from_index
-from origin.views.utils.note_folder_role import get_folder_role
+from origin.views.utils.note_folder_role import get_folder_role, is_team_member
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_VIEWER
 
 
@@ -62,11 +62,12 @@ def authorize_personal_note_move(
     is owner-only even for a team-folder editor: it would pull shared
     content into one person's private sidebar.
     """
-    is_owner = str(note.owner_id) == str(user_id)
-    source_team_role = (
-        get_folder_role(user_id, note.folder_id, team_id)
-        if is_team_folder(note.folder_id, team_id)
-        else None
+    in_team_space = is_team_folder(note.folder_id, team_id)
+    source_team_role = get_folder_role(user_id, note.folder_id, team_id) if in_team_space else None
+    # Authorship of a note in the team space counts only while its author is on the team
+    # (MIP-2829): a removed author could otherwise pull the team's note into their own sidebar.
+    is_owner = str(note.owner_id) == str(user_id) and (
+        not in_team_space or is_team_member(team_id, user_id)
     )
     target_is_team = is_team_folder(target_folder_id, team_id)
 

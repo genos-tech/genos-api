@@ -105,9 +105,13 @@ def resolve_role_in_index(folder_id, *, folders, grants, member, user_id):
         granted = grants.get(current)
         if granted is not None:
             return granted
-        if folder.owner_id is not None and str(folder.owner_id) == str(user_id):
+        if member and folder.owner_id is not None and str(folder.owner_id) == str(user_id):
             # Creator fallback, so a folder can never be orphaned by a
-            # revoked owner row.
+            # revoked owner row. A MEMBER's only (MIP-2829): a departure
+            # deletes the creator's grant rows, and the bare FK handed a
+            # removed creator Owner of the folder and every note in it.
+            # Departure hands the folder to a live owner instead
+            # (`note_spaces.hand_over_team_folders_of_leaver`).
             return ROLE_OWNER
 
         if folder.visibility is not None:
@@ -270,7 +274,9 @@ def folder_ancestor_grant_user_ids(folder_id, folders_by_id):
             )
             if uid is not None
         )
-        if folder.owner_id is not None:
+        # The creator, while still on the team: the same rule as the creator fallback in
+        # `resolve_role_in_index` (MIP-2829), so search and notifications agree with it.
+        if folder.owner_id is not None and is_team_member(folder.team_id, folder.owner_id):
             out.add(str(folder.owner_id))
 
         if folder.visibility is not None:

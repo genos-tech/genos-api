@@ -780,6 +780,13 @@ class InviteTeamMembersView(AuthenticatedAPIView):
                     {"error": "Only a project owner or editor can invite guests."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
+            # And only a member of the team brings a guest into its projects (MIP-2829). A project
+            # role alone is not enough: it was written while the person was on the team, and a
+            # removed project owner kept theirs (`ProjectMaster.owner`), so they could invite
+            # themselves back. Same 404 as a project that is not theirs; a guest
+            # is refused above with the 403 it always had.
+            if not is_team_member(team.team_id, request.user.id):
+                return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
         # Owner OR editor — mirrors TeamMasterView.put. This gate used to
         # be owner-only, which made a single person the bottleneck for
         # every new hire; the editor role exists precisely to lift it.

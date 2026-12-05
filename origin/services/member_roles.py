@@ -155,12 +155,43 @@ def resolve_team_role(team, user_id, member_row_role: str | None = None) -> str:
     return row.member_role if row else VIEWER
 
 
+def _owner_still_on_team(project, user_id) -> bool:
+    """The project owner FK counts only while its holder is on the project's team, or still holds a
+    seat on the project (ownership can be handed to any member, a guest too) (MIP-2829). A departure
+    deletes the seat and hands the project over; this covers owners who left before that. One
+    query, asked only of the owner. A project with no team (none in practice) keeps the old
+    answer."""
+    if project.team_id is None:
+        return True
+    from django.db.models import Exists, OuterRef, Q
+
+    from origin.models.common.team_models import TeamMaster, TeamMembers
+    from origin.models.project.prj_models import ProjectMembers
+
+    return (
+        TeamMaster.objects.filter(team_id=project.team_id)
+        .filter(
+            Q(owner_id=user_id)
+            | Exists(
+                TeamMembers.objects.filter(
+                    team_id=OuterRef("team_id"), attendee_id=user_id, is_deleted=False
+                )
+            )
+            | Exists(
+                ProjectMembers.objects.filter(project_id=project.project_id, attendee_id=user_id)
+            )
+        )
+        .exists()
+    )
+
+
 def resolve_project_role(project, user_id, member_row_role: str | None = None) -> str:
     """Effective role of `user_id` in `project`. Mirrors `resolve_team_role`."""
     if (
         project is not None
         and project.owner_id is not None
         and str(project.owner_id) == str(user_id)
+        and _owner_still_on_team(project, user_id)
     ):
         return OWNER
     if member_row_role is not None:
