@@ -39,7 +39,7 @@ _LOCMEM_CACHE = {
         "LOCATION": "test-user-socket-disconnect",
     }
 }
-POST = "origin.services.realtime_push.requests.post"
+POST = "origin.services.realtime_push.session.post"
 
 
 def _ok():

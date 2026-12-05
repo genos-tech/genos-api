@@ -688,7 +688,7 @@ PUSH_URL = f"{SOCKETS}/internal/membership/removed"
 class LiveCutOffTests(Base):
     def setUp(self):
         super().setUp()
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         self.addCleanup(patcher.stop)

@@ -62,7 +62,7 @@ class RealtimePushTests(BaseAPITestCase):
             status="WIP",
         )
         self.ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user.id))
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         self.addCleanup(patcher.stop)

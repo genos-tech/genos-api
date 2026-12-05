@@ -45,7 +45,7 @@ class MessagePushTests(BaseAPITestCase):
             ProjectMembers.objects.create(team=self.team, project=self.project, attendee=member)
         self.channel = Channel.objects.get(kind=ChannelKind.PM, legacy_chat_id=self.project.pk)
         self.ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user.id))
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         self.addCleanup(patcher.stop)
@@ -181,7 +181,7 @@ class CardPushTests(BaseAPITestCase):
         for member in (self.user, self.user2):
             ProjectMembers.objects.create(team=self.team, project=self.project, attendee=member)
         self.ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user.id))
-        patcher = mock.patch.object(realtime_push.requests, "post")
+        patcher = mock.patch.object(realtime_push.session, "post")
         self.post = patcher.start()
         self.post.return_value = mock.Mock(status_code=200)
         self.addCleanup(patcher.stop)

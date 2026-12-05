@@ -501,7 +501,7 @@ class LiveNoticeTests(RestoreTestCase):
 
     def test_an_older_sockets_with_no_route_does_not_fail_the_restore(self):
         self.soft_delete()
-        with mock.patch.object(realtime_push.requests, "post") as post:
+        with mock.patch.object(realtime_push.session, "post") as post:
             post.return_value = mock.Mock(status_code=404)
             resp = self.restore(self.user)
         self.assertEqual(resp.status_code, 200)
@@ -552,7 +552,7 @@ class LiveNoticeTests(RestoreTestCase):
 
     def test_the_wire_body_is_facts_only(self):
         self.soft_delete()
-        with mock.patch.object(realtime_push.requests, "post") as post:
+        with mock.patch.object(realtime_push.session, "post") as post:
             post.return_value = mock.Mock(status_code=200)
             self.restore(self.user)
         self.assertEqual(post.call_count, 3)
