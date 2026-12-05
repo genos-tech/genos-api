@@ -127,6 +127,73 @@ class GuestChatGroupMentionTests(BaseAPITestCase):
             )
             self.assertEqual(self.mentioned(activity["message"]), expected)
 
+    def edit(self, message_id, **extra):
+        return self.client.patch(
+            f"/api/v3/messages/{message_id}/",
+            {"body": self.body, "body_text": "y", **extra},
+            format="json",
+        )
+
+    def test_member_copy_for_the_members_the_room_copy_left_out(self):
+        res = self.send(self.user, member_copy=True)
+        edited = self.edit(res.data["id"], member_copy=True)
+        for response in (res, edited):
+            # The room copy itself is still direct-only.
+            self.assertEqual(self.mentioned(response.data), self.direct)
+            copy = response.data["_member_mentions"]
+            self.assertEqual(copy["userIds"], [str(self.grouped.id)])
+            self.assertEqual(self.mentioned(copy), self.everyone)
+            self.assertFalse(copy["actor"])
+        self.assertTrue(self.send(self.grouped, member_copy=True).data["_member_mentions"]["actor"])
+
+    def test_a_guest_is_never_handed_the_member_copy(self):
+        with patch("origin.services.realtime_push.push_activities"):
+            res = self.send(self.guest, member_copy=True)
+            edited = self.edit(res.data["id"], member_copy=True)
+        for response in (res, edited):
+            self.assertNotIn("_member_mentions", response.data)
+            self.assertNotIn(str(self.grouped.id), str(response.data["mentions"]))
+            self.assertNotIn(str(self.grouped.id), str(response.data.get("_v3_activities")))
+
+    def test_member_copy_skips_a_member_who_has_left_before_a_resend(self):
+        # A re-sent correlation id answers with the stored message and its stored mention rows.
+        self.send(self.user, member_copy=True, correlation_id="c-1")
+        ChannelMember.objects.filter(channel=self.channel, user=self.grouped).delete()
+        self.authenticate(self.user)
+        res = self.client.post(
+            self.url,
+            {"body": self.body, "body_text": "x", "member_copy": True, "correlation_id": "c-1"},
+            format="json",
+        )
+        self.assertNotIn("_member_mentions", res.data)
+
+    def test_member_copy_only_when_asked_and_only_in_a_chat_with_a_guest(self):
+        for extra in ({}, {"member_copy": "true"}):
+            res = self.send(self.user, **extra)
+            self.assertNotIn("_member_mentions", res.data)
+            self.assertNotIn("_member_mentions", self.edit(res.data["id"], **extra).data)
+        channel = self.make_channel(self.user, self.grouped, self.named)
+        self.url = f"/api/v3/channels/{channel.id}/messages/"
+        self.assertNotIn("_member_mentions", self.send(self.user, member_copy=True).data)
+
+    def test_member_copy_queries_do_not_grow_with_the_group(self):
+        counts = []
+        group = MentionGroupMembers.objects.get(user=self.grouped).group
+        for more in (0, 4):
+            for i in range(more):
+                member = User.objects.create_user(
+                    username=f"m{i}", email=f"m{i}@2809.test", password="x"
+                )
+                self.join_team(member)
+                ChannelMember.objects.create(channel=self.channel, user=member, role="member")
+                MentionGroupMembers.objects.create(group=group, user=member)
+            with CaptureQueriesContext(connection) as plain:
+                self.send(self.user)
+            with CaptureQueriesContext(connection) as asked:
+                self.send(self.user, member_copy=True)
+            counts.append(len(asked.captured_queries) - len(plain.captured_queries))
+        self.assertEqual(counts[0], counts[1], counts)
+
     def test_guest_reaction_and_task_comment_hand_over_the_rows(self):
         message = self.send(self.user).data["id"]
         project = ProjectMaster.objects.create(
