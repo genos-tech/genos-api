@@ -565,6 +565,11 @@ def visible_shares_for_object(object_type, object_id, user) -> list[dict]:
         mine = is_team_member(team.team_id, user_id)
         if not (host_side or mine):
             continue
+        can_admit = (
+            mine
+            and grant.status == ShareStatus.ACTIVE
+            and can_manage(resolve_team_role(team, user_id))
+        )
         rows.append(
             {
                 "grantId": str(grant.id),
@@ -581,16 +586,32 @@ def visible_shares_for_object(object_type, object_id, user) -> list[dict]:
                 "roleCeiling": grant.role_ceiling,
                 "status": grant.status,
                 "side": "given" if host_side else "received",
-                "canAdmit": (
-                    mine
-                    and grant.status == ShareStatus.ACTIVE
-                    and can_manage(resolve_team_role(team, user_id))
+                "canAdmit": can_admit,
+                # Colleagues an add would skip (their access is the owning team's to give),
+                # so the picker can leave them out. Only for whoever may add.
+                "ownerTeamMemberIds": (
+                    _members_of_both(team.team_id, owner_team_id) if can_admit else []
                 ),
                 "canSetCeiling": host_manager and grant.status == ShareStatus.ACTIVE,
                 "participants": _participant_profiles(grant),
             }
         )
     return rows
+
+
+def _members_of_both(team_id, other_team_id) -> list[str]:
+    """Ids of the people who own or belong to both teams (`is_team_member` for each)."""
+
+    def people(tid) -> set[str]:
+        ids = set(
+            TeamMembers.objects.filter(team_id=tid, is_deleted=False).values_list(
+                "attendee_id", flat=True
+            )
+        )
+        ids |= set(TeamMaster.objects.filter(team_id=tid).values_list("owner_id", flat=True))
+        return {str(i) for i in ids if i is not None}
+
+    return sorted(people(team_id) & people(other_team_id))
 
 
 def _team_name(team_id) -> str:
