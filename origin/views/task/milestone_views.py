@@ -754,8 +754,9 @@ class MilestoneView(AuthenticatedAPIView):
             )
             backing = milestone.task
             prev_set: set[str] = set(backing.mentioned_user_ids or []) if backing else set()
-            prev_set |= mentions_in_tables(previous_body, team_id=milestone.team_id)
-            newly_mentioned = list(new_set - prev_set)
+            # Only for what is new: a retraction goes by the stored set alone.
+            in_tables = mentions_in_tables(previous_body, team_id=milestone.team_id)
+            newly_mentioned = list(new_set - prev_set - in_tables)
             removed_mentioned = list(prev_set - new_set)
             all_mentioned = list(new_set)
             # Mirror the new mention set onto the backing task so future edits

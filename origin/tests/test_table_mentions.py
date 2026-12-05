@@ -97,3 +97,14 @@ class TableMentionSaveTests(BaseAPITestCase):
         self.assertEqual(self._save([*body, {"type": "paragraph", "content": []}]), [])
         self.note.refresh_from_db()
         self.assertEqual(self.note.mentioned_user_ids, [str(self.user2.id)])
+
+    def test_removing_an_old_table_retracts_nothing(self):
+        PersonalNoteMaster.objects.filter(note_id=self.note.note_id).update(
+            body=[_table([self.mention])], mentioned_user_ids=[]
+        )
+        res = self.client.put(
+            "/api/v2/note/personal/",
+            {"note_id": self.note.note_id, "title": "n", "body": []},
+            format="json",
+        )
+        self.assertEqual(res.data["removed_user_ids"], [])
