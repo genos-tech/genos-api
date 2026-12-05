@@ -875,7 +875,15 @@ class TaskNoteMoveView(AuthenticatedAPIView):
             moves = [(note.note_id, note.project_id)]
             note.task = target_task
             note.project = target_task.project
-            note.save(update_fields=["task", "project", "ts_updated_at"])
+            # A parent that is not on the target task is left behind.
+            if (
+                note.parent_note_id is not None
+                and not TaskNoteMaster.objects.filter(
+                    note_id=note.parent_note_id, task=target_task
+                ).exists()
+            ):
+                note.parent_note_id = None
+            note.save(update_fields=["task", "project", "parent_note_id", "ts_updated_at"])
 
             # Cascade to the whole descendant subtree (parent_note_id is
             # a plain int — walk level by level). Children must follow

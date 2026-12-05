@@ -359,7 +359,10 @@ def _create_chat_note(
     channel_id, thread_id = parse_chat_ref(args.get("chat_id"), args.get("thread_id"))
     try:
         target = resolve_chat_note_target(
-            user_id=ctx.user_id, channel_id=channel_id, thread_root_id=thread_id
+            user_id=ctx.user_id,
+            team_id=ctx.team_id,
+            channel_id=channel_id,
+            thread_root_id=thread_id,
         )
     except ChatNoteTargetNotFound as e:
         raise ToolError(f"{e} You can only add notes to chats you are a member of.")

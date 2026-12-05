@@ -15,6 +15,7 @@ from django.core.exceptions import ValidationError
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
 from origin.services.channel_scope import chat_member_q
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER
+from origin.views.utils.scope_guards import is_team_member
 
 
 class ChatNoteTargetNotFound(Exception):
@@ -32,12 +33,15 @@ class ChatNoteTarget:
     thread_root_id: str | None
 
 
-def resolve_chat_note_target(*, user_id, channel_id, thread_root_id=None) -> ChatNoteTarget:
+def resolve_chat_note_target(
+    *, user_id, team_id, channel_id, thread_root_id=None
+) -> ChatNoteTarget:
     """The channel a new chat note attaches to, checked for `user_id`.
 
     Requires a live channel the caller is a member of (`chat_member_q`);
-    a guest in a channel shared from another team is a member too, so the
-    channel's team isn't compared with the caller's. A thread note's root
+    a guest in a channel shared from another team is a member too. `team_id`,
+    the team the note is filed under, is the channel's team or one the caller
+    is a member of. A thread note's root
     must be a message in that same channel. The note's `chat_type` is the
     channel's kind, never a value the client sent.
     """
@@ -48,6 +52,8 @@ def resolve_chat_note_target(*, user_id, channel_id, thread_root_id=None) -> Cha
     # a member by the one rule (`chat_member_q`): a project chat is the project's people, and a
     # stray channel-member row on it is nobody (MIP-1474)
     if not Channel.objects.filter(chat_member_q(user_id), id=channel.id).exists():
+        raise ChatNoteTargetNotFound("Chat not found.")
+    if str(team_id) != str(channel.team_id) and not is_team_member(team_id, user_id):
         raise ChatNoteTargetNotFound("Chat not found.")
 
     root = None
