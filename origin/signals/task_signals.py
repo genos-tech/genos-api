@@ -417,17 +417,37 @@ def _resolve_actor() -> Optional[Any]:
 
 
 # Surfaces whose body rewrite keeps the previous body. The editor's own autosave
-# (`app`) does not: it is a stream of small changes, not a replacement. A connected
+# (`app`) does not, except over one of these (see below): it is a stream of small
+# changes, not a replacement. A connected
 # app (`oauth`, MCP) rewrites the whole body exactly as an API key does, by the
 # same author and at the same risk, so it is kept too (MIP-1487). A credential kind
 # added later keeps nothing until it is listed here on purpose.
 _BODY_SNAPSHOT_KINDS = {"agent", "api_key", "oauth"}
 
 
+def _body_was_written_unattended(task_id) -> bool:
+    """Was the stored body last written by the agent, an API key or a connected app?
+
+    Read from the newest row that says who wrote it: a description edit, or the creation.
+    """
+    metadata = (
+        TaskActivity.objects.filter(
+            task_id=task_id,
+            action_type__in=[TaskActivityActionType.DESCRIPTION, TaskActivityActionType.CREATED],
+        )
+        .order_by("-ts_created_at", "-activity_id")
+        .values_list("metadata", flat=True)
+        .first()
+    )
+    return ((metadata or {}).get("via") or {}).get("kind") in _BODY_SNAPSHOT_KINDS
+
+
 def _keeps_previous_body(instance=None) -> bool:
     """Should the body being replaced be kept on the history row?
 
-    True for an unattended whole-body rewrite (the agent, an API key, a connected app), and for a
+    True for an unattended whole-body rewrite (the agent, an API key, a connected app), for the
+    app's save that replaces a body one of those wrote (the editor may show an outdated copy,
+    MIP-2818; the saves after it replace the person's own text and keep nothing), and for a
     write that asks for it by setting `_keep_previous_body` on the instance. A
     restore from the history does, so a mistaken restore can be undone too
     although it arrives as the app, whose own autosave is deliberately not kept.
@@ -435,7 +455,17 @@ def _keeps_previous_body(instance=None) -> bool:
     if instance is not None and getattr(instance, "_keep_previous_body", False):
         return True
     source = get_current_source()
-    return bool(source) and source.get("kind") in _BODY_SNAPSHOT_KINDS
+    if not source:
+        return False
+    if source.get("kind") in _BODY_SNAPSHOT_KINDS:
+        return True
+    # An Undo click also says `app`, but replaces the agent's text on purpose.
+    return (
+        instance is not None
+        and source.get("kind") == "app"
+        and "undo_of" not in source
+        and _body_was_written_unattended(instance.pk)
+    )
 
 
 def _record(
@@ -846,7 +876,7 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
     # Description edits are tracked as a single "edited" event, with no diff:
     # comparing BlockNote documents is noisy, and the editor's own autosave
     # (surface `app`) is a stream of tiny changes the live Yjs doc already
-    # holds the history of.
+    # holds the history of. Its first save over an unattended body is the exception.
     #
     # But an unattended rewrite (the in-app agent, an API key, which is also
     # MCP) replaces the WHOLE body in one write, and after it the row holds
