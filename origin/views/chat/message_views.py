@@ -570,6 +570,19 @@ def _allocate_seq_and_create_message(
         return msg
 
 
+def _add_member_copy(response_data, message, request, request_body) -> None:
+    """`_member_mentions` on a send or edit response (MIP-2821), only when asked for with
+    `member_copy`: genos-sockets that knows the key sends it and strips it from the room copy.
+    One that does not would relay it to the room, guest included."""
+    if request_body.get("member_copy") is not True:
+        return
+    copy = message_mention_view.member_copy(
+        message, response_data["mentions"], actor_id=request.user.id
+    )
+    if copy:
+        response_data["_member_mentions"] = copy
+
+
 def _prefetched_messages(qs):
     """Apply the prefetch set every messages serializer needs.
 
@@ -785,6 +798,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         ):
             activities = []
         response_data["_v3_activities"] = ActivitySerializer(activities, many=True).data
+        _add_member_copy(response_data, msg, request, body)
         # Mentions of people outside the channel are dropped above and
         # never reach anyone — report them so the sender can offer to
         # add the person instead of the mention silently going nowhere.
@@ -1015,7 +1029,9 @@ class MessageDetailView(AuthenticatedAPIView):
 
         # Re-fetch with prefetches for the response.
         message = _prefetched_messages(Message.objects.filter(pk=message.pk)).first()
-        return Response(MessageSerializer(message).data)
+        response_data = MessageSerializer(message).data
+        _add_member_copy(response_data, message, request, data)
+        return Response(response_data)
 
     def delete(self, request, message_id):
         """Soft-delete a message.

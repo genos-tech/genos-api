@@ -14,6 +14,9 @@ Two readers:
   who is not a member of the team, otherwise every row. This is the default, so a new
   caller that names no reader cannot leak.
 
+So that the team's members in such a chat are still told live, genos-sockets may ask for
+their copy as well (`member_copy`, MIP-2821).
+
 A message whose body has no group mention costs no query. Otherwise the answer is asked
 once per (team, reader) or per chat and kept in `cache` for the whole serialisation.
 """
@@ -63,6 +66,56 @@ def visible_mentions(message, mentions: list, *, viewer_id, cache: dict) -> list
         return mentions
     direct = {str(as_uuid(u)) for u in extract_mentioned_user_ids(message.body) if as_uuid(u)}
     return [m for m in mentions if str(m["mentionedUserId"]) in direct]
+
+
+def member_copy(message, room_mentions: list, *, actor_id):
+    """The full mentions for the members the room copy left out, or None if it left out nobody.
+
+    `{"userIds": [...], "mentions": [...], "actor": bool}`: the team members who are mentioned
+    only through a group, the `mentions[]` they read, and whether the actor is one of them.
+    genos-sockets sends them their own copy instead of the room's (MIP-2821). Never built for
+    an actor outside the team, so a response cannot name a group's members to a guest.
+    """
+    from origin.serializers.chat.unified_serializers import MessageSerializer
+    from origin.services.channel_scope import chat_member_rows
+    from origin.views.utils.scope_guards import is_team_member
+
+    # The room copy already holds every (prefetched) row, as in any chat without a guest.
+    if len(room_mentions) == len(message.mentions.all()):
+        return None
+    team_id = message.channel.team_id
+    if not extract_mention_group_ids(message.body) or not is_team_member(team_id, actor_id):
+        return None
+    full = MessageSerializer(message, context={"mention_viewer_id": actor_id}).data["mentions"]
+    in_room = {str(m["mentionedUserId"]) for m in room_mentions}
+    dropped = {str(m["mentionedUserId"]) for m in full} - in_room
+    if not dropped:
+        return None
+    # Chat members only: they are sent the message itself, and a re-sent correlation id answers
+    # with the stored rows, whose people may have left since.
+    in_chat = {
+        str(u)
+        for u in chat_member_rows(message.channel)
+        .filter(user_id__in=dropped)
+        .values_list("user_id", flat=True)
+    }
+    left_out = sorted(in_chat & _team_users(team_id, in_chat))
+    if not left_out:
+        return None
+    return {"userIds": left_out, "mentions": full, "actor": str(actor_id) in left_out}
+
+
+def _team_users(team_id, user_ids) -> set:
+    """Which of `user_ids` own or belong to the team, in two queries however many there are."""
+    from origin.models.common.team_models import TeamMaster, TeamMembers
+
+    members = TeamMembers.objects.filter(
+        team_id=team_id, is_deleted=False, attendee_id__in=user_ids
+    ).values_list("attendee_id", flat=True)
+    owners = TeamMaster.objects.filter(team_id=team_id, owner_id__in=user_ids).values_list(
+        "owner_id", flat=True
+    )
+    return {str(u) for u in members} | {str(u) for u in owners}
 
 
 def hand_over_activities(activities, *, actor_id, team_id, body) -> bool:
