@@ -1,3 +1,6 @@
+from origin.services.mention_extractor import table_cells
+
+
 class extractMentionedUsers:
     """BlockNote-body walker for the Django side. Originally only
     collected `type: "mention"` user ids; extended to also collect
@@ -35,6 +38,8 @@ class extractMentionedUsers:
             if isinstance(m, dict):
                 if "content" in m and isinstance(m["content"], list):
                     self._check(m["content"])
+                for nodes in table_cells(m.get("content")):
+                    self._check(nodes)
                 if m.get("children"):
                     self.extract(m["children"])
 
@@ -128,6 +133,24 @@ def resolve_mentions(user_ids, group_ids, *, team_id) -> set[str]:
     how they find out it exists); a stranger does not."""
     return people_of_team(user_ids, team_id=team_id, include_guests=True) | resolve_group_members(
         group_ids, team_id=team_id
+    )
+
+
+def mentions_in_tables(previous_body, *, team_id) -> set[str]:
+    """Everyone a table of `previous_body` mentions. A save adds them to the set it diffs
+    against: tables were not read before MIP-2854, so a mention already sitting in one is in no
+    stored set, and must not notify as if it were new."""
+    from origin.services.mention_extractor import (
+        extract_mention_group_ids,
+        extract_mentioned_user_ids,
+        table_nodes,
+    )
+
+    nodes = table_nodes(previous_body)
+    if not nodes:
+        return set()
+    return resolve_mentions(
+        extract_mentioned_user_ids(nodes), extract_mention_group_ids(nodes), team_id=team_id
     )
 
 

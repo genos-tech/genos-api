@@ -53,6 +53,12 @@ def mentioned_user_ids(body: Any, team_id) -> set[str]:
     )
 
 
+def _in_tables(previous_body, team_id) -> set[str]:
+    from origin.views.utils.mention_handler import mentions_in_tables  # noqa: PLC0415
+
+    return mentions_in_tables(previous_body, team_id=team_id)
+
+
 def _file(
     *,
     team_id,
@@ -122,7 +128,7 @@ def store_note_mention_baseline(note) -> None:
         log.exception("note mention baseline failed note=%s", getattr(note, "note_id", None))
 
 
-def notify_task_body_mentions(task, *, actor_id: str) -> int:
+def notify_task_body_mentions(task, *, actor_id: str, previous_body=None) -> int:
     """File the mention activities for `task.content` and store its new
     mention set. Call after the body is saved. A milestone's mention set
     lives on its backing task (`MilestonePatchView` does the same), so
@@ -148,7 +154,7 @@ def notify_task_body_mentions(task, *, actor_id: str) -> int:
             actor_id=actor_id,
             surface_type=SURFACE_TASK_BODY,
             entity_key=f"task:{int(task.task_id)}",
-            newly=full - prev,
+            newly=full - prev - _in_tables(previous_body, task.team_id),
             removed=prev - full,
             meta=meta,
         )
@@ -159,7 +165,7 @@ def notify_task_body_mentions(task, *, actor_id: str) -> int:
         return 0
 
 
-def notify_note_mentions(note, *, note_type: int, actor_id: str) -> int:
+def notify_note_mentions(note, *, note_type: int, actor_id: str, previous_body=None) -> int:
     """File the mention activities for a personal (1) or task (2) note's
     body and store its new mention set. Call after the body is saved.
 
@@ -178,7 +184,7 @@ def notify_note_mentions(note, *, note_type: int, actor_id: str) -> int:
         prev = {str(u) for u in (note.mentioned_user_ids or [])}
         if full == prev:
             return 0
-        newly = full - prev
+        newly = full - prev - _in_tables(previous_body, note.team_id)
         if note_type == 1 and not is_team_folder(note.folder_id):
             newly &= reachable_mentions(full, personal_note_id=note.note_id)
         meta: dict[str, Any] = {

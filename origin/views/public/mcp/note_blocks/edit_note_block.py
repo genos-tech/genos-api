@@ -182,6 +182,7 @@ def run_edit(
             title=note.title,
             body=note.body,
         )
+        previous_body = note.body
         note.body = body_after
         note.save(update_fields=["body"])
     except Exception as exc:  # noqa: BLE001
@@ -208,7 +209,9 @@ def run_edit(
     except Exception:  # noqa: BLE001
         log.exception("edit_note_block: version snapshot failed for note %s", ref.note_id)
     # `@` chips ping their people, diffed against the stored set (MIP-708).
-    notify_note_mentions(note, note_type=ref.code, actor_id=ctx.user_id)
+    notify_note_mentions(
+        note, note_type=ref.code, actor_id=ctx.user_id, previous_body=previous_body
+    )
 
     verb = {"replace": "Replaced", "insert_after": "Inserted after", "delete": "Deleted"}[op]
     return {

@@ -132,6 +132,7 @@ from origin.views.utils.mention_handler import (
     mention_delta_for_viewer,
     mention_ids_filter,
     mention_reader,
+    mentions_in_tables,
     resolve_group_members,
     resolve_mentions,
 )
@@ -915,13 +916,15 @@ class TaskMasterView(AuthenticatedAPIView):
 
             current_mentioned_user_ids = task.mentioned_user_ids if task.mentioned_user_ids else []
             prev_set = set(current_mentioned_user_ids)
+            # Only for what is new: a retraction goes by the stored set alone.
+            in_tables = mentions_in_tables(task.content, team_id=task.team_id)
             # `newly` drives the per-user broadcast loop (real-time toasts);
             # `all` is what gets written to the ActivityFact row so prior
             # recipients keep their feed entry on next reload; `removed`
             # lets the handler delete the row when the body has zero
             # mentions left. Keeping all three explicit avoids the bug
             # where the activity row was overwritten with just the delta.
-            newly_mentioned_user_ids = list(full_mentioned - prev_set)
+            newly_mentioned_user_ids = list(full_mentioned - prev_set - in_tables)
             removed_user_ids = list(prev_set - full_mentioned)
             all_mentioned_user_ids = list(full_mentioned)
 
