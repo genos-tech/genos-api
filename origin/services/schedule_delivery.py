@@ -225,6 +225,8 @@ def clean_typed_fields(entry: dict[str, Any]) -> dict[str, Any]:
         out["title"] = title
     if status := _enum(entry.get("status"), TASK_STATUSES):
         out["status"] = status
+    if (custom := _int(entry.get("custom_status_id"), 1, MAX_TASK_ID)) is not None:
+        out["custom_status_id"] = custom
     if priority := _enum(entry.get("priority"), TASK_PRIORITIES):
         out["priority"] = priority
     if due := _iso_date(entry.get("due_date")):

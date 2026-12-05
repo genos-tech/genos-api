@@ -18,6 +18,7 @@ from datetime import date, timedelta
 
 from django.test import SimpleTestCase
 
+from origin.models.project.prj_models import ProjectStatus
 from origin.services import schedule_delivery
 from origin.services.schedule_jobs import (
     EMOJI,
@@ -180,6 +181,13 @@ class TestTheKit(SimpleTestCase):
         bare = TaskFacts(42, None, None, "", "", None, "", "", "")
         self.assertEqual(_typed_fields(bare, date(2026, 11, 8)), {"display_id": "#42"})
 
+    def test_the_projects_own_status_is_carried_and_checked(self):
+        facts = TaskFacts(1, 7, 3, "Genos", "MIP", None, "Open", "High", custom_status_id=12)
+        self.assertEqual(_typed_fields(facts, date(2026, 11, 8))["custom_status_id"], 12)
+        self.assertEqual(one({"custom_status_id": 12})["custom_status_id"], 12)
+        for bad in (None, 0, "12", True):
+            self.assertNotIn("custom_status_id", one({"custom_status_id": bad}), bad)
+
     def test_the_closing_line_of_a_capped_list_says_what_it_is(self):
         self.assertEqual(more(3, "tasks"), {"text": "and 3 more tasks", "kind": "more"})
 
@@ -262,6 +270,17 @@ class TestSectionsAndStats(SimpleTestCase):
 class TestWhatTheJobsFill(Base):
     def stored_report(self, key, **params):
         return schedule_delivery.clean_report(self.run_job(key, **params), key)
+
+    def test_a_report_line_carries_the_task_rows_custom_status_id(self):
+        ready = ProjectStatus.objects.create(
+            team=self.team, project=self.alpha, name="Next up", category="Open"
+        )
+        self.make_task(
+            "Named", project=self.alpha, custom_status=ready, due_date=self.local_today()
+        )
+        body = self.stored_report("what_to_do_today")
+        lines = [i for s in body["sections"] for i in s["items"] if i.get("title") == "Named"]
+        self.assertEqual([i["custom_status_id"] for i in lines], [ready.status_id])
 
     def test_a_task_line_carries_its_own_fields_and_still_reads_as_text(self):
         task = self.make_task(

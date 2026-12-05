@@ -163,6 +163,8 @@ def _typed_fields(facts: TaskFacts, today: date) -> dict[str, Any]:
         out["title"] = clip(facts.title)
     if facts.status:
         out["status"] = facts.status
+    if facts.custom_status_id is not None:
+        out["custom_status_id"] = facts.custom_status_id
     if facts.priority:
         out["priority"] = facts.priority
     if facts.due_date is not None:
@@ -290,6 +292,8 @@ class TaskFacts:
     title: str = ""
     # In a sprint that is active now (MIP-1211: with a due date it is always worth a report).
     in_active_sprint: bool = False
+    # The project's own status, when the task has one (MIP-2757).
+    custom_status_id: int | None = None
 
 
 class Links:
@@ -320,6 +324,7 @@ class Links:
                     project_code=row["project__code"] or "",
                     due_date=row["due_date"],
                     status=row["status"] or "",
+                    custom_status_id=row["custom_status_id"],
                     priority=row["priority"] or "",
                     title=row["title"] or "",
                     in_active_sprint=(
@@ -341,6 +346,7 @@ class Links:
                     "project__code",
                     "due_date",
                     "status",
+                    "custom_status_id",
                     "priority",
                     "title",
                     "sprint__status",
