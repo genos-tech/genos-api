@@ -1,6 +1,7 @@
 """MIP-2243: dual HS256/RS256 session tokens, inert until a switch is set."""
 
 from contextlib import contextmanager
+from unittest import mock
 
 import jwt
 from cryptography.hazmat.primitives import serialization
@@ -248,3 +249,35 @@ class BadConfigurationFailsClosed(SimpleTestCase):
     def test_unknown_algorithm(self):
         with self.assertRaisesMessage(ImproperlyConfigured, "JWT_SIGNING_ALGORITHM"):
             _backend(signing_algorithm="none")
+
+
+class KeysAreLoadedOnce(SimpleTestCase):
+    """MIP-2772: parsing a PEM costs about 77 ms for a 3072-bit key, so it happens at
+    construction and never on a token."""
+
+    def _spy(self, name):
+        return mock.patch.object(serialization, name, wraps=getattr(serialization, name))
+
+    def test_signing_and_verifying_do_not_parse_pem_again(self):
+        with self._spy("load_pem_private_key") as private, self._spy("load_pem_public_key") as pub:
+            backend = _backend(
+                signing_algorithm="RS256", private_key=PRIVATE, extra_public_keys=OTHER_PUBLIC
+            )
+            self.assertEqual(private.call_count, 1)
+            built = pub.call_count
+            with mock.patch(
+                "jwt.algorithms.load_pem_private_key", side_effect=AssertionError("re-parsed")
+            ), mock.patch(
+                "jwt.algorithms.load_pem_public_key", side_effect=AssertionError("re-parsed")
+            ):
+                for _ in range(3):
+                    self.assertEqual(backend.decode(backend.encode({"a": 1}))["a"], 1)
+            self.assertEqual((private.call_count, pub.call_count), (1, built))
+
+    def test_an_unreadable_key_stops_the_boot_without_echoing_it(self):
+        broken = PRIVATE[:200] + "SECRETMARKER" + PRIVATE[260:]
+        with self.assertRaises(ImproperlyConfigured) as caught:
+            _backend(signing_algorithm="RS256", private_key=broken)
+        self.assertNotIn("SECRETMARKER", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
