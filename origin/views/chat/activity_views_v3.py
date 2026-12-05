@@ -72,6 +72,9 @@ _MAX_ROWS = 200
 # The most ids one response lists as tombstones (newest first). Ids only, so this is ~80 KB; a
 # member with more rows than this in chats they lost gets the rest on the next full reload.
 _MAX_TOMBSTONES = 2000
+# The most unread ids `read_state=1` lists: the client's own ceiling for a full load (50 pages of
+# `_MAX_ROWS`). Past it the list is left out and the client reloads the window instead.
+_MAX_UNREAD_IDS = 10_000
 
 
 # The surfaces a client may file an activity on: a task body and the three note types (the sockets
@@ -222,6 +225,15 @@ class ActivityListView(AuthenticatedAPIView):
     about the TASK, so for a task the caller can open (`can_access_task`'s rule) the row is kept
     though the project chat is not theirs (an assignee or reporter who is not on the project).
     Channel-less surface rows (task body, notes) are not chat rows and are unchanged.
+
+    **`?read_state=1` lets a delta replace a full reload (MIP-2722).** `since` is on
+    `ts_created_at` and a row has no update time, so a delta cannot say what was read on another
+    device, and the client used to re-download the whole window on every boot and wake to find
+    out. With it, a first page also carries `unread_ids`: the ids of the caller's rows in the
+    window that are still unread (ids only; `null` above `_MAX_UNREAD_IDS`). A row only ever goes
+    from unread to read, so a cached unread row missing from the list has been read. The same
+    flag re-serves a cached row whose message was edited or reacted to since `since`, not only a
+    deleted one.
     """
 
     def get(self, request):
@@ -261,6 +273,7 @@ class ActivityListView(AuthenticatedAPIView):
             "id"
         )
         position = _decode_cursor(request.GET.get("cursor"))
+        read_state = request.GET.get("read_state") == "1"
         # Over the whole retention window on a first page (the rows the client already holds are
         # older than `since`, and they are the ones to drop), from `since` on a later page.
         window = (
@@ -304,17 +317,20 @@ class ActivityListView(AuthenticatedAPIView):
         # not from the user's rows; the window is the feed's own, the same on every page, so a
         # later page still finds them. No query on a first load (`since` is already the start).
         feed_start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
-        deleted_since: tuple = ()
+        # With `read_state` any update counts (an edit, a reaction), not only a delete: the
+        # client no longer reloads the window to pick those up (MIP-2722).
+        changed = {} if read_state else {"deleted_at__isnull": False}
+        changed_since: tuple = ()
         if since > feed_start:
-            deleted_since = tuple(
+            changed_since = tuple(
                 Activity.objects.filter(
                     recipient=request.user,
                     ts_created_at__gte=feed_start,
                     ts_created_at__lt=since,
                     message_id__in=Message.objects.filter(
                         channel_id__in=readable,
-                        deleted_at__isnull=False,
                         ts_updated_at__gte=since,
+                        **changed,
                     ).values("id"),
                     **narrowing,
                 ).values_list("id", flat=True)
@@ -322,7 +338,7 @@ class ActivityListView(AuthenticatedAPIView):
         qs = (
             Activity.objects.filter(
                 Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
-                Q(ts_created_at__gte=since) | Q(id__in=deleted_since),
+                Q(ts_created_at__gte=since) | Q(id__in=changed_since),
                 recipient=request.user,
                 **narrowing,
             )
@@ -370,8 +386,23 @@ class ActivityListView(AuthenticatedAPIView):
             )
             newest_first = sorted(lost.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)
             tombstones = [str(row_id) for row_id, _ in newest_first[:_MAX_TOMBSTONES]]
+        extra = {}
+        if read_state and position is None:
+            unread = list(
+                Activity.objects.filter(
+                    recipient=request.user,
+                    is_read=False,
+                    ts_created_at__gte=feed_start,
+                    **narrowing,
+                )
+                .order_by("-ts_created_at", "-id")
+                .values_list("id", flat=True)[: _MAX_UNREAD_IDS + 1]
+            )
+            complete = len(unread) <= _MAX_UNREAD_IDS
+            extra["unread_ids"] = [str(i) for i in unread] if complete else None
         return Response(
             {
+                **extra,
                 "activities": ActivitySerializer(rows, many=True).data,
                 "tombstones": tombstones,
                 "since": since.isoformat(),
