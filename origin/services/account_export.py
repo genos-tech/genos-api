@@ -372,6 +372,7 @@ def build_export(user) -> dict:
     from origin.search_engine.models import AgentSession
     from origin.services import importance, item_activity
     from origin.services.member_roles import resolve_team_role
+    from origin.views.utils.scope_guards import is_team_member
 
     prefs = NotificationPreference.objects.filter(user=user).first()
 
@@ -394,11 +395,18 @@ def build_export(user) -> dict:
 
     # Their notes in BOTH spaces, each labelled with the space account deletion uses
     # (`note_spaces`): the person wrote them either way, but only the personal ones go when the
-    # account does; a team note stays with the team (MIP-1782).
+    # account does; a team note stays with the team (MIP-1782). So the team notes of a team they
+    # have left are not in the export: the text is the team's, as it stands now (MIP-2848).
     from origin.services.note_spaces import SPACE_PERSONAL, SPACE_TEAM, team_space_note_ids
 
     owned = list(PersonalNoteMaster.objects.filter(owner=user).order_by("note_id"))
     team_notes = team_space_note_ids({n.team_id for n in owned})
+    still_in = {
+        team_id
+        for team_id in {n.team_id for n in owned if n.note_id in team_notes}
+        if is_team_member(team_id, user.id)
+    }
+    owned = [n for n in owned if n.note_id not in team_notes or n.team_id in still_in]
     folders = dict(
         PersonalNoteFolder.objects.filter(
             folder_id__in={n.folder_id for n in owned if n.folder_id is not None}
