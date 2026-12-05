@@ -72,9 +72,9 @@ _MAX_ROWS = 200
 # The most ids one response lists as tombstones (newest first). Ids only, so this is ~80 KB; a
 # member with more rows than this in chats they lost gets the rest on the next full reload.
 _MAX_TOMBSTONES = 2000
-# The most unread ids `read_state=1` lists: the client's own ceiling for a full load (50 pages of
-# `_MAX_ROWS`). Past it the list is left out and the client reloads the window instead.
-_MAX_UNREAD_IDS = 10_000
+# The most ids `read_state=1` lists: the client's own ceiling for a full load (50 pages of
+# `_MAX_ROWS`). Past it the lists are left out and the client reloads the window instead.
+_MAX_LISTED_IDS = 10_000
 
 
 # The surfaces a client may file an activity on: a task body and the three note types (the sockets
@@ -227,11 +227,11 @@ class ActivityListView(AuthenticatedAPIView):
     Channel-less surface rows (task body, notes) are not chat rows and are unchanged.
 
     **`?read_state=1` lets a delta replace a full reload (MIP-2722).** `since` is on
-    `ts_created_at` and a row has no update time, so a delta cannot say what was read on another
-    device, and the client used to re-download the whole window on every boot and wake to find
-    out. With it, a first page also carries `unread_ids`: the ids of the caller's rows in the
-    window that are still unread (ids only; `null` above `_MAX_UNREAD_IDS`). A row only ever goes
-    from unread to read, so a cached unread row missing from the list has been read. The same
+    `ts_created_at` and a row has no update time, so a delta cannot say what was read or deleted
+    since, and the client used to re-download the whole window on every boot and wake to find
+    out. With it, a first page also carries `ids` (every row the feed would list for the window)
+    and `unread_ids` (those still unread): ids only, both `null` above `_MAX_LISTED_IDS`. A
+    cached row missing from `ids` is gone; one missing from `unread_ids` has been read. The same
     flag re-serves a cached row whose message was edited or reacted to since `since`, not only a
     deleted one.
     """
@@ -388,18 +388,21 @@ class ActivityListView(AuthenticatedAPIView):
             tombstones = [str(row_id) for row_id, _ in newest_first[:_MAX_TOMBSTONES]]
         extra = {}
         if read_state and position is None:
-            unread = list(
+            # Every row the feed would list for the whole window, under the same access rules.
+            held = list(
                 Activity.objects.filter(
+                    Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
                     recipient=request.user,
-                    is_read=False,
                     ts_created_at__gte=feed_start,
                     **narrowing,
                 )
+                .exclude(id__in=lost_ids)
                 .order_by("-ts_created_at", "-id")
-                .values_list("id", flat=True)[: _MAX_UNREAD_IDS + 1]
+                .values_list("id", "is_read")[: _MAX_LISTED_IDS + 1]
             )
-            complete = len(unread) <= _MAX_UNREAD_IDS
-            extra["unread_ids"] = [str(i) for i in unread] if complete else None
+            complete = len(held) <= _MAX_LISTED_IDS
+            extra["ids"] = [str(i) for i, _ in held] if complete else None
+            extra["unread_ids"] = [str(i) for i, read in held if not read] if complete else None
         return Response(
             {
                 **extra,

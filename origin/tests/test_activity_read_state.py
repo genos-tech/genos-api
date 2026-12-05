@@ -11,7 +11,7 @@ from unittest import mock
 
 from django.utils import timezone
 
-from origin.models.chat.unified_models import Activity, Message
+from origin.models.chat.unified_models import Activity, ChannelMember, Message
 from origin.tests.test_activity_feed_tombstone import FeedBase
 from origin.views.chat import activity_views_v3
 
@@ -59,9 +59,11 @@ class ReadStateTests(FeedBase):
         self.assertNotIn("unread_ids", second)
 
     def test_too_many_unread_says_so_instead_of_a_short_list(self):
-        with mock.patch.object(activity_views_v3, "_MAX_UNREAD_IDS", 1):
-            self.assertIsNone(self.delta(read_state="1")["unread_ids"])
-        with mock.patch.object(activity_views_v3, "_MAX_UNREAD_IDS", 2):
+        with mock.patch.object(activity_views_v3, "_MAX_LISTED_IDS", 1):
+            data = self.delta(read_state="1")
+            self.assertIsNone(data["ids"])
+            self.assertIsNone(data["unread_ids"])
+        with mock.patch.object(activity_views_v3, "_MAX_LISTED_IDS", 2):
             self.assertEqual(len(self.delta(read_state="1")["unread_ids"]), 2)
 
     def test_an_edited_message_is_served_again(self):
@@ -71,3 +73,16 @@ class ReadStateTests(FeedBase):
         self.assertEqual(self.ids(self.delta(read_state="1")), {str(self.old.id)})
         # An older client keeps today's answer: only a delete re-serves the row.
         self.assertEqual(self.ids(self.delta()), set())
+
+    def test_ids_name_every_listed_row_so_a_deleted_one_can_be_dropped(self):
+        Activity.objects.filter(pk=self.old.pk).update(is_read=True)
+        self.assertEqual(
+            set(self.delta(read_state="1")["ids"]), {str(self.old.id), str(self.other.id)}
+        )
+        Activity.objects.filter(pk=self.other.pk).delete()
+        self.assertEqual(self.delta(read_state="1")["ids"], [str(self.old.id)])
+
+    def test_a_chat_the_caller_left_is_not_listed(self):
+        ChannelMember.objects.filter(channel=self.chat, user=self.user).delete()
+        data = self.delta(read_state="1")
+        self.assertEqual((data["ids"], data["unread_ids"]), ([], []))
