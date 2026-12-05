@@ -28,6 +28,7 @@ from origin.views.utils.mention_handler import (
     extractMentionedUsers,
     mention_delta_for_viewer,
     mention_ids_filter,
+    mentions_in_tables,
     resolve_mentions,
 )
 from origin.views.utils.mention_membership import non_member_mentions
@@ -584,7 +585,9 @@ class TaskNoteMasterView(AuthenticatedAPIView):
             update_data["mentioned_user_ids"] = list(full_mentioned)
 
             prev_set = set(note.mentioned_user_ids or [])
-            newly_mentioned_user_ids = list(full_mentioned - prev_set)
+            # Only for what is new: a retraction goes by the stored set alone.
+            in_tables = mentions_in_tables(previous_body, team_id=note.team_id)
+            newly_mentioned_user_ids = list(full_mentioned - prev_set - in_tables)
             removed_user_ids = list(prev_set - full_mentioned)
             all_mentioned_user_ids = list(full_mentioned)
 

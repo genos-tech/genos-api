@@ -179,14 +179,13 @@ class ResolveChipTests(ChipTestBase):
             self.assertEqual(_chips(self.task.content), kept, args)
             self.assertNotIn("secret", str(self.task.content))
 
-        # A chip in a table counts as no mention, so it is not one to keep: copied into a
-        # paragraph it would notify the group.
+        # A chip in a child block or a table cell counts as a mention, so it is one to keep.
         chip = kept[0]
         nested = [{"type": "paragraph", "content": [], "children": [{"content": [chip]}]}]
         cells = {"type": "tableContent", "rows": [{"cells": [[chip]]}]}
-        for stored, found in ((nested, True), ([{"type": "table", "content": cells}], False)):
+        for stored in (nested, [{"type": "table", "content": cells}]):
             resolve = chip_resolver(team_id=self.tid, user_id=str(guest.id), stored=stored)
-            self.assertEqual(resolve(f"group:{group.group_id}") is not None, found)
+            self.assertIsNotNone(resolve(f"group:{group.group_id}"))
 
         # The comment and note tools hand their stored body to the same resolver.
         resolve = chip_resolver(team_id=self.tid, user_id=str(guest.id), stored=self.task.content)

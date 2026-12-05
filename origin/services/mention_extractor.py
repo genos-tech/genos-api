@@ -66,6 +66,39 @@ def extract_mention_group_ids(body) -> Set[str]:
     return _walk_for_props(body, node_type="mentionGroup", prop_key="groupId")
 
 
+# ---- Tables ---------------------------------------------------------------
+
+
+def table_cells(content) -> list[list]:
+    """The inline-node lists of a table block's `content` (an object, not a list:
+    `{"rows": [{"cells": [...]}]}`; a cell is a list of nodes or a `tableCell` object).
+    Anything else has no cells."""
+    rows = content.get("rows") if isinstance(content, dict) else None
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        cells = row.get("cells") if isinstance(row, dict) else None
+        for cell in cells if isinstance(cells, list) else []:
+            nodes = cell.get("content") if isinstance(cell, dict) else cell
+            if isinstance(nodes, list):
+                out.append(nodes)
+    return out
+
+
+def table_nodes(body) -> list:
+    """Every inline node that sits in a table of `body`, child blocks included."""
+    found: list = []
+    pending = [body]
+    while pending:
+        blocks = pending.pop()
+        for block in blocks if isinstance(blocks, list) else []:
+            if not isinstance(block, dict):
+                continue
+            pending.append(block.get("children"))
+            for nodes in table_cells(block.get("content")):
+                found.extend(nodes)
+    return found
+
+
 # ---- Internals ------------------------------------------------------------
 
 
@@ -104,6 +137,8 @@ def _walk(node_or_list, node_type: str, prop_key: str, sink: Set[str]) -> None:
     # (nested blocks). Use `.get(...)` so missing keys are skipped
     # cheaply.
     inner_content = node_or_list.get("content")
+    if isinstance(inner_content, dict):
+        inner_content = table_cells(inner_content)
     if isinstance(inner_content, (list, tuple)):
         for c in inner_content:
             _walk(c, node_type, prop_key, sink)
@@ -148,6 +183,8 @@ def _walk_two(node_or_list, users: Set[str], groups: Set[str]) -> None:
             groups.add(str(gid))
 
     inner_content = node_or_list.get("content")
+    if isinstance(inner_content, dict):
+        inner_content = table_cells(inner_content)
     if isinstance(inner_content, (list, tuple)):
         for c in inner_content:
             _walk_two(c, users, groups)
