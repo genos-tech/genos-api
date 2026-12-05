@@ -46,6 +46,9 @@ from origin.views.utils.scope_guards import can_access_task
 
 logger = logging.getLogger(__name__)
 
+# One re-check batch names at most this many documents (genos-collab sends more in chunks).
+MAX_BATCH_DOCUMENTS = 100
+
 # The document-name grammar, in the one place that can enforce it.
 # Mirrors the prefixes genos-collab's editors use; see
 # `frontend/src/components/editors/bn*Editor.tsx`.
@@ -129,7 +132,10 @@ class CollabAccessCheckView(AuthenticatedAPIView):
     """
 
     def post(self, request):
-        document_name = request.data.get("document_name")
+        return self._check(request.user.id, request.data.get("document_name"))
+
+    def _check(self, user_id, document_name) -> Response:
+        """The verdict on one document: the only place it is decided, single or batched."""
         parsed = parse_document_name(document_name)
         if parsed is None:
             return Response(
@@ -137,7 +143,6 @@ class CollabAccessCheckView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         prefix, entity_id = parsed
-        user_id = request.user.id
 
         if prefix in _NOTE_PREFIXES:
             return self._check_note(user_id, _NOTE_PREFIXES[prefix], entity_id)
@@ -182,3 +187,30 @@ class CollabAccessCheckView(AuthenticatedAPIView):
         if archived_task_response(task_id) is not None:
             return _archived_answer()
         return Response({"role_id": None}, status=status.HTTP_200_OK)
+
+
+class CollabAccessCheckBatchView(CollabAccessCheckView):
+    """`POST {"document_names": [...]}` -> 200 `{"results": {name: {"status", "body"}}}` (MIP-2735).
+
+    genos-collab's periodic re-check asked once per open document; this asks about all of one
+    token's documents in one request. Each entry is exactly what the single check answers for
+    that name, for the same JWT user, computed now (nothing is cached), so a revocation is seen
+    as fast as before.
+    """
+
+    def post(self, request):
+        names = request.data.get("document_names")
+        if (
+            not isinstance(names, list)
+            or not 0 < len(names) <= MAX_BATCH_DOCUMENTS
+            or not all(isinstance(name, str) for name in names)
+        ):
+            return Response(
+                {"error": f"document_names must be a list of 1 to {MAX_BATCH_DOCUMENTS} strings."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        results = {}
+        for name in dict.fromkeys(names):
+            answer = self._check(request.user.id, name)
+            results[name] = {"status": answer.status_code, "body": answer.data}
+        return Response({"results": results}, status=status.HTTP_200_OK)

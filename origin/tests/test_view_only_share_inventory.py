@@ -76,6 +76,7 @@ NOT_A_SHARED_WRITE = {
     "todo_views.ToDoCategoryDetailView patch delete": "own to-dos",
     "todo_views.ToDoScheduleListView post": "own to-dos",
     "todo_views.ToDoScheduleDetailView patch delete": "own to-dos",
+    "collab_access_views.CollabAccessCheckBatchView post": "the single check, per name",
     "collab_access_views.CollabAccessCheckView post": "the archived_* guards answer read-only",
     "favorite_note_views.NoteFolderFavoriteView post delete": "own favorites",
     "favorite_note_views.NoteFavoriteView post delete": "own favorites",

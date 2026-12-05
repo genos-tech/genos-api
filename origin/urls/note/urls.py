@@ -1,7 +1,10 @@
 from django.urls import path
 
 from origin.views.note.chat_note_views import *
-from origin.views.note.collab_access_views import CollabAccessCheckView
+from origin.views.note.collab_access_views import (
+    CollabAccessCheckBatchView,
+    CollabAccessCheckView,
+)
 from origin.views.note.favorite_note_views import *
 from origin.views.note.html_note_views import (
     HtmlNoteFrameView,
@@ -187,6 +190,11 @@ urlpatterns = [
         "api/v2/collab/access/check/",
         CollabAccessCheckView.as_view(),
         name="collab_access_check",
+    ),
+    path(
+        "api/v2/collab/access/check/batch/",
+        CollabAccessCheckBatchView.as_view(),
+        name="collab_access_check_batch",
     ),
     # Version / history endpoints
     path(
