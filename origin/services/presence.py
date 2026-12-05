@@ -55,9 +55,14 @@ def mark_visible(user_id, device_id: str = "") -> None:
     per-device presence have no device of their own, and that key is what
     still suppresses them.
     """
-    cache.set(_key(user_id), "1", timeout=PRESENCE_TTL_SECONDS)
+    cache.set_many(_visible_entries(user_id, device_id), timeout=PRESENCE_TTL_SECONDS)
+
+
+def _visible_entries(user_id, device_id) -> dict:
+    entries = {_key(user_id): "1"}
     if device_id:
-        cache.set(_device_key(user_id, device_id), "1", timeout=PRESENCE_TTL_SECONDS)
+        entries[_device_key(user_id, device_id)] = "1"
+    return entries
 
 
 def clear_visible(user_id, device_id: str = "") -> None:
@@ -129,7 +134,8 @@ def is_device_visible(user_id, device_id: str) -> bool:
 # it left (`_viewing_device_key` remembers which one that was) instead of
 # waiting out the TTL. A Redis outage reads as "not viewing" → the row is
 # written, which is the safe direction.
-VIEWING_TTL_SECONDS = 90
+# The same lifetime as visibility: one beat writes both in one command (`mark_beat`).
+VIEWING_TTL_SECONDS = PRESENCE_TTL_SECONDS
 
 # Surfaces are client-supplied and become part of a cache key, so anything
 # outside the token grammar above is refused: no unbounded keys, and no
@@ -166,21 +172,39 @@ def _viewing_device_key(user_id, device_id) -> str:
 
 
 def mark_viewing(user_id, surface: str, device_id: str = "") -> None:
-    """Record that the user is looking at `surface` (call on each heartbeat).
+    """Record that the user is looking at `surface`.
 
     An empty surface means "in the app but not in any conversation", which
     retracts whatever this device claimed before.
     """
+    entries = _viewing_entries(user_id, surface, device_id)
+    if entries:
+        cache.set_many(entries, timeout=VIEWING_TTL_SECONDS)
+
+
+def mark_beat(user_id, surface: str, device_id: str = "") -> None:
+    """One heartbeat: `mark_visible` and `mark_viewing`, with every key it
+    refreshes written together (MIP-2756). Every open tab beats about once a
+    minute, and each cache command is a network hop on a held API thread."""
+    entries = _visible_entries(user_id, device_id)
+    entries.update(_viewing_entries(user_id, surface, device_id))
+    cache.set_many(entries, timeout=PRESENCE_TTL_SECONDS)
+
+
+def _viewing_entries(user_id, surface, device_id) -> dict:
+    """The keys that claim `surface`, still to be written. Retracts the
+    surface this device claimed before FIRST, when it is another one."""
     surface = clean_surface(surface)
     if not surface:
         clear_viewing(user_id, device_id)
-        return
+        return {}
+    entries = {_viewing_key(user_id, surface): "1"}
     if device_id:
         previous = cache.get(_viewing_device_key(user_id, device_id))
         if previous and previous != surface:
             cache.delete(_viewing_key(user_id, previous))
-        cache.set(_viewing_device_key(user_id, device_id), surface, timeout=VIEWING_TTL_SECONDS)
-    cache.set(_viewing_key(user_id, surface), "1", timeout=VIEWING_TTL_SECONDS)
+        entries[_viewing_device_key(user_id, device_id)] = surface
+    return entries
 
 
 def clear_viewing(user_id, device_id: str = "") -> None:
@@ -189,13 +213,16 @@ def clear_viewing(user_id, device_id: str = "") -> None:
     Needs the `device_id` to know WHICH surface to retract; without one
     there is nothing to look up and the TTL is the only backstop. That
     matches the caller: the frontend sends its device id on every beat.
+    A device that claims nothing costs the one read: a tab outside any
+    conversation beats this way.
     """
     if not device_id:
         return
     previous = cache.get(_viewing_device_key(user_id, device_id))
     if previous:
-        cache.delete(_viewing_key(user_id, previous))
-    cache.delete(_viewing_device_key(user_id, device_id))
+        cache.delete_many(
+            [_viewing_key(user_id, previous), _viewing_device_key(user_id, device_id)]
+        )
 
 
 def is_viewing(user_id, surface: str) -> bool:
