@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0316_skill_install_from_team_mip2679"),
+        ("origin", "0317_test_team_reset_action_mip2699"),
     ]
 
     operations = [
