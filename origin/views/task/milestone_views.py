@@ -55,7 +55,7 @@ from origin.services.thread_link import (
     thread_link_is_unreadable,
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.mention_handler import resolve_mentions
+from origin.views.utils.mention_handler import mention_ids_filter, resolve_mentions
 from origin.views.utils.request_validators import (
     refuse_unsafe_link_urls,
     validate_request_data,
@@ -652,6 +652,9 @@ class MilestoneView(AuthenticatedAPIView):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
+        # Read before the save mirrors the new description onto it (MIP-2798).
+        previous_body = milestone.task.content if milestone.task_id else None
+
         added_assignee_ids: list[str] = []
         move_report: dict = {}
         with transaction.atomic():
@@ -790,6 +793,16 @@ class MilestoneView(AuthenticatedAPIView):
                 "reporters_outside_destination", 0
             )
         if newly_mentioned or removed_mentioned:
+            # A guest is told only of the people mentioned directly (MIP-2798).
+            shown = mention_ids_filter(
+                team_id=milestone.team_id, viewer_id=request.user.id, body=new_body
+            )
+            shown_before = mention_ids_filter(
+                team_id=milestone.team_id, viewer_id=request.user.id, body=previous_body
+            )
+            newly_mentioned = shown(newly_mentioned)
+            all_mentioned = shown(all_mentioned)
+            removed_mentioned = shown_before(removed_mentioned)
             response_data["newly_mentioned_user_ids"] = newly_mentioned
             response_data["all_mentioned_user_ids"] = all_mentioned
             response_data["removed_user_ids"] = removed_mentioned

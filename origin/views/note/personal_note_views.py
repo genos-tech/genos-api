@@ -13,7 +13,11 @@ from origin.services.note_delete import DeleteRefused, delete_note
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.forged_fields import refuse_forged_fields, stored_values
 from origin.views.utils.html_note_refusal import html_note_put_refusal
-from origin.views.utils.mention_handler import extractMentionedUsers, resolve_mentions
+from origin.views.utils.mention_handler import (
+    extractMentionedUsers,
+    mention_ids_filter,
+    resolve_mentions,
+)
 from origin.views.utils.mention_membership import (
     is_team_folder,
     non_member_mentions,
@@ -341,6 +345,7 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
         ):
             return res
         update_data = {"title": data["title"], "body": data["body"]}
+        previous_body = note.body
 
         # Walk the BlockNote body and compute the three mention lists,
         # mirroring task_views.py PUT. `newly_*` drives the per-user
@@ -407,12 +412,21 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
                     note.note_id,
                     describe_exception(e),
                 )
+            # A guest is told only of the people mentioned directly (MIP-2798).
+            shown = mention_ids_filter(
+                team_id=note.team_id, viewer_id=request.user.id, body=note.body
+            )
+            shown_before = mention_ids_filter(
+                team_id=note.team_id, viewer_id=request.user.id, body=previous_body
+            )
+            newly_mentioned_user_ids = shown(newly_mentioned_user_ids)
             return Response(
                 {
                     **serializer.data,
+                    "mentioned_user_ids": shown(serializer.data["mentioned_user_ids"]),
                     "newly_mentioned_user_ids": newly_mentioned_user_ids,
-                    "all_mentioned_user_ids": all_mentioned_user_ids,
-                    "removed_user_ids": removed_user_ids,
+                    "all_mentioned_user_ids": shown(all_mentioned_user_ids),
+                    "removed_user_ids": shown_before(removed_user_ids),
                     # Team-folder notes carry an ACL, so a mention can
                     # land on someone who'll 403 on open. Unfiled and
                     # personal-folder notes resolve to [] — sharing

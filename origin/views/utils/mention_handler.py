@@ -129,3 +129,27 @@ def resolve_mentions(user_ids, group_ids, *, team_id) -> set[str]:
     return people_of_team(user_ids, team_id=team_id, include_guests=True) | resolve_group_members(
         group_ids, team_id=team_id
     )
+
+
+def mention_ids_filter(*, team_id, viewer_id, body):
+    """What a save response may name to `viewer_id` out of a body's expanded mentions.
+
+    Returns a function over a list of user ids (`None` stays `None`). Someone who is not a
+    member of `team_id` (a guest) sees no mention groups (MIP-1030), so a group id they, or
+    anyone else, wrote into a body must not name its members back to them: only the people
+    `body` mentions directly are kept. A member of the team gets the list unchanged. This is
+    for responses only: what is stored and who is notified do not change.
+    """
+    # Lazy imports, as in `resolve_group_members`.
+    from origin.services.mention_extractor import extract_mentioned_user_ids
+    from origin.views.utils.request_validators import as_uuid
+    from origin.views.utils.scope_guards import is_team_member
+
+    if is_team_member(team_id, viewer_id):
+        return lambda ids: ids
+    direct = {str(u) for u in map(as_uuid, extract_mentioned_user_ids(body)) if u is not None}
+
+    def keep(ids):
+        return None if ids is None else [i for i in ids if str(i) in direct]
+
+    return keep
