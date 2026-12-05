@@ -564,6 +564,96 @@ def external_visible_user_ids(team_id, user_id) -> set:
     return _no_such(_query, default=set())
 
 
+
+def shell_visible_user_ids(team_ids, user_id) -> dict:
+    """`guest_visible_user_ids | external_visible_user_ids` for many teams at once.
+
+    Returns `{str(team_id): set of user ids}` with an entry for every id asked about. The rules are
+    those two functions' (a test compares them team by team); only the query count differs: it no
+    longer grows with the number of teams (MIP-2748, `getMyTeams` on every page load).
+    """
+    visible: dict = {str(tid): set() for tid in team_ids}
+    if not visible or user_id is None:
+        return visible
+    from origin.models.common.team_models import ExternalGrant, ShareStatus
+    from origin.services.external_grants import rosters_of_held_objects
+
+    ids = list(visible)
+
+    def teams_of_user(among) -> set:
+        """Those of `among` the user owns or actively belongs to (`team_standing`), in one
+        query."""
+        member = TeamMembers.objects.filter(team=OuterRef("pk"), attendee=user_id, is_deleted=False)
+        return {
+            str(tid)
+            for tid in TeamMaster.objects.filter(team_id__in=among)
+            .filter(Q(owner=user_id) | Exists(member))
+            .values_list("team_id", flat=True)
+        }
+
+    # The guest half: the people on the projects a guest was invited to.
+    def guest_projects() -> dict:
+        member_of = teams_of_user(ids)
+        rows = ProjectMembers.objects.filter(attendee=user_id, team_id__in=ids).values_list(
+            "team_id", "project_id"
+        )
+        projects: dict = {}  # project id → team
+        for tid, pid in rows:
+            if str(tid) not in member_of:
+                projects[pid] = str(tid)
+        guest_of = set(projects.values())
+        if guest_of:
+            for tid, pid in ProjectMaster.objects.filter(
+                owner=user_id, is_deleted=False, team_id__in=guest_of
+            ).values_list("team_id", "project_id"):
+                projects[pid] = str(tid)
+        return projects
+
+    projects = _no_such(guest_projects, default={})
+    if projects:
+        for pid, uid in ProjectMembers.objects.filter(project_id__in=projects).values_list(
+            "project_id", "attendee_id"
+        ):
+            if uid:
+                visible[projects[pid]].add(str(uid))
+        # Project owners need not hold a ProjectMembers row.
+        for pid, uid in ProjectMaster.objects.filter(project_id__in=projects).values_list(
+            "project_id", "owner_id"
+        ):
+            if uid:
+                visible[projects[pid]].add(str(uid))
+        for tid in set(projects.values()):
+            visible[tid].add(str(user_id))
+
+    # The external half: co-participants of the shared channels and note folders held.
+    def external() -> None:
+        grants = list(
+            ExternalGrant.objects.filter(owner_team_id__in=ids, status=ShareStatus.ACTIVE)
+        )
+        if not grants:
+            return
+        mine = teams_of_user({grant.guest_team_id for grant in grants})
+        held = [
+            grant
+            for grant in grants
+            if str(grant.guest_team_id) in mine
+            and grant.object_type
+            in (ExternalGrant.ObjectType.CHANNEL, ExternalGrant.ObjectType.NOTE_FOLDER)
+        ]
+        rosters = rosters_of_held_objects(held, user_id)
+        for grant in held:
+            people = {str(uid) for uid in rosters.get(grant.id, ()) if uid}
+            if str(user_id) in people:
+                visible.setdefault(str(grant.owner_team_id), set()).update(people)
+
+    try:
+        external()
+    except (DjangoValidationError, ValueError, TypeError):
+        # One team's unreadable grant must not take the others' answer down: ask team by team.
+        for tid in ids:
+            visible[tid] |= external_visible_user_ids(tid, user_id)
+    return visible
+
 def can_access_task(
     task_id, user_id, *, include_deleted: bool = False, include_gone_project: bool = False
 ) -> bool:

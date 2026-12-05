@@ -578,7 +578,7 @@ REGISTRY = {
         "join-by-id looks a team up before you belong to it; a non-member gets only the join"
         " card (name, contact address, image) for a UUID they already hold"
     ),
-    "origin.views.common.team_views.GetMyTeamsView": checked("is_team_member"),
+    "origin.views.common.team_views.GetMyTeamsView": checked("shell_visible_user_ids"),
     "origin.views.common.team_views.GetTeamMemberInfoView": checked(
         "require_team_member_or_response"
     ),
