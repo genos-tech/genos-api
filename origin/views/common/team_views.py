@@ -83,6 +83,7 @@ from origin.views.utils.scope_guards import (
     guest_visible_user_ids,
     is_project_member,
     is_team_member,
+    participates_in_team,
     require_team_member_or_response,
     shell_visible_user_ids,
 )
@@ -497,7 +498,10 @@ class TeamMembersView(AuthenticatedAPIView):
         Anything else — a stranger, or someone who left or was removed —
         is refused. Joining and coming back have their own vetted routes:
         `/team/invite/accept/` (token) and `/team/join/fromInbox/`
-        (approved request).
+        (approved request). A refused self-join says in `has_access` whether
+        the caller can still read something in the team (a project guest or a
+        cross-team participant), so the app does not take them for departed
+        (MIP-2832). Read from the rows, not from the cached team list.
         """
         actor_id = str(request.user.id)
         is_self = str(attendee_id) == actor_id
@@ -512,7 +516,10 @@ class TeamMembersView(AuthenticatedAPIView):
             ).exists():
                 return None
             return Response(
-                {"error": "Join this team through an invitation."},
+                {
+                    "error": "Join this team through an invitation.",
+                    "has_access": participates_in_team(team_id, request.user.id),
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
 

@@ -137,6 +137,7 @@ class TeamJoinAuthorizationTests(BaseAPITestCase):
             format="json",
         )
         self.assertEqual(res.status_code, 403)
+        self.assertIs(res.data["has_access"], False)
         after = TeamMembers.objects.get(pk=row.pk)
         self.assertTrue(after.is_deleted)
         self.assertEqual(after.ts_updated_at, row.ts_updated_at)
@@ -150,6 +151,33 @@ class TeamJoinAuthorizationTests(BaseAPITestCase):
         """Caller 2b, closed: leaving writes the same row as removal."""
         self._depart("leave")
         self._assert_self_rejoin_is_refused()
+
+    def test_a_new_guest_is_refused_but_told_they_have_access(self):
+        """MIP-2832: the cached team list can still miss the host team at this point."""
+        self.authenticate(self.outsider)
+
+        def listed():
+            url = f"/api/v2/team/getMyTeams/?user_id={self.outsider.id}"
+            return [str(t["teamId"]) for t in self.client.get(url).data]
+
+        self.assertNotIn(str(self.team.team_id), listed())
+        project = ProjectMaster.objects.create(
+            team=self.team, project_name="Shared", owner=self.user
+        )
+        ProjectMembers.objects.create(team=self.team, project=project, attendee=self.outsider)
+        # Still the cached answer: this is the state the app can boot in.
+        self.assertNotIn(str(self.team.team_id), listed())
+
+        res = self.client.post(
+            TEAM_JOIN,
+            {"team_id": str(self.team.team_id), "attendee_id": str(self.outsider.id)},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertIs(res.data["has_access"], True)
+        self.assertFalse(
+            TeamMembers.objects.filter(team=self.team, attendee=self.outsider).exists()
+        )
 
     def test_a_removal_during_a_switch_is_not_undone(self):
         """The row goes after `_authorize` answered: the switch must not restore it."""
