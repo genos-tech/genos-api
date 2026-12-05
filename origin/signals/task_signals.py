@@ -49,7 +49,7 @@ from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMas
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskAttachments, TaskComments, TaskMaster
-from origin.services import automation_engine, task_progress, webhook_enqueue
+from origin.services import after_save, automation_engine, task_progress, webhook_enqueue
 from origin.services.activity_suppression import activity_suppressed
 from origin.services.body_equivalence import same_readable_body
 from origin.services.calendar_sync import (
@@ -1343,10 +1343,9 @@ def milestone_assignee_record_remove(sender, instance: MilestoneAssignees, **kwa
 # deletes the linked event on Google we clear the link on the next 404
 # and never re-create.
 #
-# Calendar API calls are deferred via `transaction.on_commit` so the
-# request transaction commits before any Google round-trip. This keeps
-# task-save latency tied to the DB write only, and naturally drops the
-# sync if the transaction rolls back.
+# Calendar API calls are queued from `transaction.on_commit` onto the
+# after-save pool (MIP-2731): a rolled-back save syncs nothing, and the
+# request does not wait for Google.
 
 
 def _sync_save(task: TaskMaster) -> None:
@@ -1410,6 +1409,13 @@ def _run_delete(task_pk: int) -> None:
         _calendar_logger.warning("auto-sync delete failed task=%s err=%s", task_pk, exc)
 
 
+def _queue_calendar(run, task_pk: int) -> None:
+    """Run a sync step after commit, off the request thread (MIP-2731). The calendar lane has
+    one thread, so within a process two saves of a task do not both create an event."""
+    submit = after_save.submit_removal if run is _run_delete else after_save.submit
+    transaction.on_commit(lambda: submit(after_save.CALENDAR, f"task:{task_pk}", run, task_pk))
+
+
 @receiver(post_save, sender=TaskMaster)
 def task_auto_sync_to_calendar(sender, instance: TaskMaster, created: bool, **kwargs):
     """Opt-in auto-sync of task changes to the assignee's Google
@@ -1419,9 +1425,9 @@ def task_auto_sync_to_calendar(sender, instance: TaskMaster, created: bool, **kw
       - Recursion guard: when the sync helpers save link columns with
         `update_fields=LINK_ONLY_FIELDS`, the re-fired post_save
         early-returns here so we don't loop.
-      - Defer the API call to `on_commit` so a rolled-back request
-        doesn't trigger a phantom Google write, and request latency
-        isn't gated on the Google round-trip.
+      - Queue the API call from `on_commit` (see `_queue_calendar`), so
+        a rolled-back request doesn't trigger a phantom Google write and
+        the request doesn't wait for the Google round-trip.
       - Init-task placeholders never sync — they're empty rows the
         Create Task form uses pre-save.
       - Past-due tasks DO sync on edit (only the backfill endpoint
@@ -1438,13 +1444,13 @@ def task_auto_sync_to_calendar(sender, instance: TaskMaster, created: bool, **kw
     # Soft-delete: drop the upstream event if one exists.
     if instance.is_deleted:
         if instance.linked_calendar_event_id:
-            transaction.on_commit(lambda pk=instance.pk: _run_delete(pk))
+            _queue_calendar(_run_delete, instance.pk)
         return
 
     # No due_date: if a link exists, clear it; otherwise nothing to do.
     if instance.due_date is None:
         if instance.linked_calendar_event_id:
-            transaction.on_commit(lambda pk=instance.pk: _run_delete(pk))
+            _queue_calendar(_run_delete, instance.pk)
         return
 
     # Assignee opt-in check is repeated in `_run_upsert` since the user
@@ -1454,7 +1460,7 @@ def task_auto_sync_to_calendar(sender, instance: TaskMaster, created: bool, **kw
     if not getattr(instance.assignee, "auto_sync_tasks_to_calendar", False):
         return
 
-    transaction.on_commit(lambda pk=instance.pk: _run_upsert(pk))
+    _queue_calendar(_run_upsert, instance.pk)
 
 
 # ---------------------------------------------------------------------------

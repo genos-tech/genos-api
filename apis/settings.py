@@ -246,6 +246,12 @@ def _running_under_gunicorn() -> bool:
     return os.path.basename(sys.argv[0] or "") == "gunicorn"
 
 
+# Live-update posts, Web Push gating and calendar sync run on a small thread pool in the web
+# process (`services/after_save.py`, MIP-2731). Management commands run them inline: they would
+# exit with the work still queued.
+AFTER_SAVE_THREADS = _running_under_gunicorn()
+
+
 def db_timeout_options(
     base: dict | None, *, under_gunicorn: bool, connect_s: int, statement_ms: int
 ) -> dict:

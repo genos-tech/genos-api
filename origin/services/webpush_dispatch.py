@@ -13,6 +13,7 @@ thread replies, task-comment replies, and reactions. Plain-`chats`
 fan-out and full per-object mute parity land in later phases.
 """
 
+import copy
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,7 +23,7 @@ from django.db import transaction
 from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
 from origin.models.common.notification_models import PushSubscription
-from origin.services import presence
+from origin.services import after_save, presence
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     minimal_title,
@@ -399,15 +400,25 @@ def _queue_push(
         "[webpush] queue push user=%s category=%s subs=%d", recipient_id, category, len(subs)
     )
     for sub in subs:
-        _executor.submit(
-            send_web_push,
+        send = dict(
             subscription_id=sub["id"],
             endpoint=sub["endpoint"],
             p256dh=sub["p256dh"],
             auth=sub["auth"],
             payload=payload,
         )
+        try:
+            _executor.submit(send_web_push, **send)
+        except RuntimeError:
+            # The process is exiting and the executor takes no more work: send from here.
+            send_web_push(**send)
     return True
+
+
+def _off_request(key: str, fn, *args, **kwargs) -> None:
+    """Run a gating-and-send step on the after-save pool (MIP-2731). The email enqueue is not
+    queued there: its outbox row is what makes the email durable."""
+    after_save.submit(after_save.WEBPUSH, key, lambda: fn(*args, **kwargs))
 
 
 def dispatch_push_for_activities(activities) -> None:
@@ -479,7 +490,8 @@ def schedule_push_for_activities(activities) -> None:
         return
 
     def _run():
-        dispatch_push_for_activities(acts)
+        # Copies: the caller may go on using its own rows while the pool reads these.
+        _off_request("activities", dispatch_push_for_activities, [copy.copy(a) for a in acts])
         from origin.services.email_enqueue import enqueue_email_for_activities
 
         enqueue_email_for_activities(acts)
@@ -564,7 +576,7 @@ def schedule_push_for_inbox_item(item, *, title: str | None = None) -> None:
         return
 
     def _run():
-        dispatch_push_for_inbox_item(item, title=title)
+        _off_request("inbox", dispatch_push_for_inbox_item, copy.copy(item), title=title)
         from origin.services.email_enqueue import enqueue_email_for_inbox_item
 
         enqueue_email_for_inbox_item(item, title=title)
@@ -609,8 +621,9 @@ def schedule_push_for_reminder(
     if not recipient_id:
         return
     rid = str(recipient_id)
+    actor = copy.copy(actor)  # read later, on the pool
 
-    def _run():
+    def _send():
         if not vapid_configured():
             return
         try:
@@ -628,7 +641,7 @@ def schedule_push_for_reminder(
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] reminder push error for %s: %s", rid, exc)
 
-    transaction.on_commit(_run)
+    transaction.on_commit(lambda: _off_request("reminder", _send))
 
 
 def schedule_push_to_user(
@@ -652,14 +665,10 @@ def schedule_push_to_user(
     if not recipient_id:
         return
     rid = str(recipient_id)
+    actor = copy.copy(actor)  # read later, on the pool
     resolved_tag = tag or f"{category}:{rid}"
 
-    def _run():
-        # Email first, BEFORE the VAPID guard — the guard belongs to the
-        # push transport only.
-        from origin.services.email_enqueue import enqueue_email_to_user
-
-        enqueue_email_to_user(recipient_id=rid, category=category, title=title, url=url)
+    def _send():
         if not vapid_configured():
             return
         try:
@@ -676,6 +685,13 @@ def schedule_push_to_user(
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] user push error for %s: %s", rid, exc)
+
+    def _run():
+        # Email whether or not Web Push is set up: it has its own transport.
+        from origin.services.email_enqueue import enqueue_email_to_user
+
+        enqueue_email_to_user(recipient_id=rid, category=category, title=title, url=url)
+        _off_request("user", _send)
 
     transaction.on_commit(_run)
 
@@ -728,7 +744,7 @@ def schedule_push_for_message(message, recipient_ids) -> None:
         return
 
     def _run():
-        dispatch_push_for_message(message, ids)
+        _off_request("message", dispatch_push_for_message, copy.copy(message), ids)
         from origin.services.email_enqueue import enqueue_email_for_message
 
         enqueue_email_for_message(message, ids)
