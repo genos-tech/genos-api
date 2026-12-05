@@ -117,6 +117,29 @@ class NoteFolderTagTests(BaseAPITestCase):
         self.assertEqual(renamed.status_code, 200)
         self.assertEqual(deleted.status_code, 200)
 
+    def test_setting_a_folders_tags_takes_team_membership(self):
+        from origin.models.common.team_models import TeamMembers
+
+        tag = self._tag()
+        NoteFolderPermission.objects.create(
+            team=self.team, folder=self.folder, user=self.user2, role_id=ROLE_OWNER
+        )
+        TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)
+        self.authenticate(self.user2)
+
+        res = self.client.put(
+            FOLDER_TAG_URL,
+            {
+                "team_id": self.team.team_id,
+                "folder_id": self.folder.folder_id,
+                "tag_ids": [tag.tag_id],
+            },
+            format="json",
+        )
+
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(NoteFolderTagLink.objects.filter(folder=self.folder).exists())
+
     def test_only_creator_or_team_owner_can_delete(self):
         tag = self._tag(user=self.user2)
 

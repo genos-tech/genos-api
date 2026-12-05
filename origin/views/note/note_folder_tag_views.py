@@ -261,7 +261,13 @@ class NoteFolderTagLinkView(AuthenticatedAPIView):
             return Response({"error": "Folder not found."}, status=status.HTTP_404_NOT_FOUND)
 
         role = get_folder_role(request_user_id, folder.folder_id, data["team_id"])
-        if role is None or role > ROLE_EDITOR:
+        # The tags are the team's own vocabulary: setting them takes membership as well as
+        # the folder role.
+        if (
+            role is None
+            or role > ROLE_EDITOR
+            or not is_team_member(data["team_id"], request_user_id)
+        ):
             return Response(
                 {"error": "You do not have permission to tag this folder."},
                 status=status.HTTP_403_FORBIDDEN,
