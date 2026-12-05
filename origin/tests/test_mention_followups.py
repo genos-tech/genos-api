@@ -720,4 +720,6 @@ class TaskReaderPairsAreCanAccessTask(Cards):
         # and the rule is not vacuous: someone who left is refused a task they hold
         self.assertFalse(can_access_task(tasks[0].task_id, gone_assignee.id))
         self.assertTrue(can_access_task(tasks[5].task_id, guest.id))
-        self.assertTrue(can_access_task(tasks[2].task_id, gone_owner.id))
+        # A project owner who left is refused too since MIP-2829 (the owner FK counts only while
+        # on the team; a departure hands the project over).
+        self.assertFalse(can_access_task(tasks[2].task_id, gone_owner.id))

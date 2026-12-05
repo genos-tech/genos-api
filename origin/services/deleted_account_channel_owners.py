@@ -244,7 +244,17 @@ def host_side_member(channel: Channel, user_id) -> bool:
 def acts_as_owner(channel: Channel, user_id) -> bool:
     """The owner; or, for a group with no live owner, any host-side member."""
     if channel.owner_id is not None and str(channel.owner_id) == str(user_id):
-        return True
+        # Only while still on the chat's team or in the chat (MIP-2829): a departure hands the
+        # group over and ends the seat; this covers a group whose owner left before that.
+        return (
+            TeamMembers.objects.filter(
+                team_id=channel.team_id, attendee_id=user_id, is_deleted=False
+            ).exists()
+            or TeamMaster.objects.filter(team_id=channel.team_id, owner_id=user_id).exists()
+            or ChannelMember.objects.filter(
+                channel=channel, user_id=user_id, is_deleted=False
+            ).exists()
+        )
     if channel.kind != ChannelKind.GM or not owner_is_gone(channel):
         return False
     return host_side_member(channel, user_id)

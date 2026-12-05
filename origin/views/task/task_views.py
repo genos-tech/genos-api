@@ -2841,6 +2841,10 @@ def _own_comment(request, task_id, comment_id, *, allow_deleted=False):
     return comment
 
 
+def _no_comment() -> Response:
+    return Response({"error": "Comment not found."}, status=status.HTTP_404_NOT_FOUND)
+
+
 def _comment_broadcast_context(task_id) -> dict:
     """The task's own project, for the socket layer's live broadcast.
 
@@ -3384,6 +3388,14 @@ class TaskCommentMentionView(AuthenticatedAPIView):
             too_many := check_batch_size(mentioned, MAX_MENTIONS_PER_COMMENT, "mentioned_user_ids")
         ):
             return too_many
+        # The author only (MIP-2823): genos-sockets writes the rows with the author's token.
+        # Nothing to save, or no comment named, keeps this view's earlier answers.
+        if (
+            mentioned
+            and "comment_id" in body
+            and not _own_comment(request, body.get("task_id"), body["comment_id"])
+        ):
+            return _no_comment()
         res = []
         try:
             # A missing field is a KeyError here, answered by the `except` below with this
@@ -3472,6 +3484,10 @@ class TaskCommentMentionView(AuthenticatedAPIView):
             return _no_task()
         if res := archived_task_response(task_id, request.user.id):
             return res
+        # The author only (MIP-2823). Anyone else gets the missing-comment answer whether or not
+        # the person is mentioned, so the status tells nothing about the rows.
+        if not _own_comment(request, task_id, comment_id):
+            return _no_comment()
 
         try:
             for mentioned_user_id in list(str(mentioned_user_ids).split(",")):

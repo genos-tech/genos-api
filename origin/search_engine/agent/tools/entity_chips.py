@@ -83,7 +83,7 @@ def resolve_chip(token: str, *, team_id: str, user_id: str) -> dict[str, Any] | 
         return _user_chip(m.group(1), team_id)
     m = _GROUP_RE.match(token)
     if m:
-        return _group_chip(int(m.group(1)), team_id)
+        return _group_chip(int(m.group(1)), team_id, user_id)
     m = _TASK_RE.match(token)
     if m:
         return _task_chip({"task_id": int(m.group(1))}, team_id, user_id)
@@ -125,11 +125,17 @@ def _user_chip(member_id: str, team_id: str) -> dict[str, Any] | None:
     return _chip("mention", userId=member.attendee.id, userName=member.attendee.username)
 
 
-def _group_chip(group_id: int, team_id: str) -> dict[str, Any] | None:
+def _group_chip(group_id: int, team_id: str, user_id: str) -> dict[str, Any] | None:
     from origin.models.common.mention_group_models import (  # noqa: PLC0415
         MentionGroupMaster,
         MentionGroupMembers,
     )
+    from origin.views.utils.scope_guards import is_team_member  # noqa: PLC0415
+
+    # Mention groups are for team members only, as in the app (MIP-2825): the chip carries the
+    # group's name and size, and a guest could read them back from the body they wrote.
+    if not is_team_member(team_id, user_id):
+        return None
 
     group = MentionGroupMaster.objects.filter(
         group_id=group_id, team_id=team_id, is_deleted=False

@@ -418,10 +418,10 @@ class TwoRulesTests(Base):
         self.assertTrue(can_access_task(self.task.task_id, self.user.id))
         self.assertIn(str(self.user.id), self.acl())  # MIP-1591: no longer a difference
 
-    def test_a_project_owner_who_left_the_team_is_still_a_difference(self):
-        # The owner's member row goes with the team membership (`drop_in_team_access`); the
-        # project keeps its `owner`. REST still opens the task; search, rightly, does not.
-        # NOT changed by MIP-1592 (a different, riskier case: see its PR).
+    def test_a_project_owner_who_left_the_team_is_no_longer_a_difference(self):
+        # The owner's member row goes with the team membership (`drop_in_team_access`); a project
+        # whose `owner` was kept (a departure before MIP-2829, which hands it over now) no longer
+        # opens the task to them over REST either: the owner counts only while on the team.
         owner = _user("projowner")
         TeamMembers.objects.create(team=self.team, attendee=owner)
         project = self._project("Theirs")
@@ -429,7 +429,7 @@ class TwoRulesTests(Base):
         task = self._task(project)
         self.assertIn(str(owner.id), self.acl(task))
         TeamMembers.objects.filter(attendee=owner).update(is_deleted=True)
-        self.assertTrue(can_access_task(task.task_id, owner.id))
+        self.assertFalse(can_access_task(task.task_id, owner.id))
         self.assertNotIn(str(owner.id), self.acl(task))
 
     def test_a_task_in_no_project_is_where_search_is_wider(self):

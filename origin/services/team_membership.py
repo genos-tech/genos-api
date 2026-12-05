@@ -228,6 +228,23 @@ def _stop_billing_of_closed_team(team_id) -> None:
     stripe_billing.end_team_plan_after_cancel(team)
 
 
+def _hand_over_owned_groups(team_id, attendee_id) -> int:
+    """Give each group chat of the team that `attendee_id` owns to its longest-standing remaining
+    member on the team, or leave it ownerless (any host-side member then acts as owner): the rule
+    account deletion applies (`deleted_account_channel_owners`). Returns how many were looked at."""
+    from origin.models.chat.unified_models import Channel, ChannelKind
+    from origin.services.deleted_account_channel_owners import reassign_owner_after_leave
+
+    groups = list(
+        Channel.objects.filter(
+            team_id=team_id, owner_id=attendee_id, kind=ChannelKind.GM, is_deleted=False
+        )
+    )
+    for channel in groups:
+        reassign_owner_after_leave(channel, attendee_id)
+    return len(groups)
+
+
 def remove_team_member(team_id, attendee_id) -> int:
     """Soft-delete a membership row and strip the access it underwrote.
 
@@ -260,6 +277,8 @@ def remove_team_member(team_id, attendee_id) -> int:
         if member is not None:
             member.is_deleted = True
             member.save(update_fields=["is_deleted", "ts_updated_at"])
+        # An invite still pending from before must not bring them back (MIP-2830).
+        revoke_pending_invites_to(team_id, attendee_id)
         # What the person shared with the team stays with the team (Genos Skills, MIP-2043): their
         # team skills move to the team owner. A failure here must not keep the person on the team.
         try:
@@ -269,7 +288,39 @@ def remove_team_member(team_id, attendee_id) -> int:
                 skills_service.hand_over_team_skills(team_id, attendee_id)
         except Exception:  # noqa: BLE001
             logger.exception("skills: hand-over failed for user=%s team=%s", attendee_id, team_id)
+        # Their projects pass to the team owner (MIP-2829): a kept owner FK let a removed owner
+        # back into the project (and invite themselves in as its guest). Before
+        # `drop_in_team_access`, so nothing is left without an owner who can act on it.
+        # The same for what else they own in the team: their Team Notes folders (the creator
+        # fallback no longer answers for a non-member) and their group chats (a kept
+        # `Channel.owner` still received and approved the group's join requests). Each is
+        # best-effort, like the skills above: the owner checks refuse a departed holder on their
+        # own (`member_roles`, `scope_guards`, `acts_as_owner`), so a failed hand-over leaves an
+        # owner FK nobody can use, never the person on the team.
+        from origin.services.departed_owners import hand_over_owned_projects
+        from origin.services.note_spaces import hand_over_team_folders_of_leaver
+
+        for hand_over in (
+            hand_over_owned_projects,
+            hand_over_team_folders_of_leaver,
+            _hand_over_owned_groups,
+        ):
+            try:
+                with transaction.atomic():
+                    hand_over(team_id, attendee_id)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "hand-over %s failed for user=%s team=%s",
+                    hand_over.__name__,
+                    attendee_id,
+                    team_id,
+                )
         drop_in_team_access(team_id, attendee_id)
+        # Their pending requests close too, for a leave as for a removal (MIP-2831): approving one
+        # later would put them back into a group chat or give them a note grant.
+        from origin.services.member_removal import withdraw_join_requests
+
+        withdraw_join_requests(team_id, attendee_id)
         withdrawn = drop_team_member_participation(team_id, attendee_id)
         # The last live member going closes the team; its data is purged by the cron (MIP-1958).
         from origin.services.team_purge import close_team_if_empty
@@ -349,3 +400,27 @@ def accept_invite(invite, user, *, announce: bool = True):
         invite.ts_accepted_at = timezone.now()
         invite.save(update_fields=["status", "accepted_by", "ts_accepted_at", "ts_updated_at"])
     return team
+
+
+def revoke_pending_invites_to(team_id, user_id) -> int:
+    """Revoke every invite of `team_id` still pending for `user_id`'s address: team and guest
+    invites alike (MIP-2830). Returns how many.
+
+    `accept_invite` checks the invite (status, expiry, address, live team and project), not who the
+    person has become since it was sent, so an invite left pending when they joined another way
+    (an approved request, a manager adding them) let them back in after a removal or a leave, for
+    as long as it had left to run (7 days by default). Revoked, the link answers `invalid`, as
+    when a manager revokes it. An invite sent AFTER the departure is a new decision and works.
+    Matched by the address's blind index: an invite is locked to the address it was sent to, and
+    only the person's current address can accept one.
+    """
+    from origin.models.common.invite_models import TeamInvite
+    from origin.models.common.user_models import CustomUser
+    from origin.services import blind_index
+
+    user = CustomUser.objects.filter(pk=user_id).only("email").first()
+    if user is None or not user.email:
+        return 0
+    return TeamInvite.objects.filter(
+        blind_index.INVITE_EMAIL.matches(user.email), team_id=team_id, status="pending"
+    ).update(status="revoked", ts_updated_at=timezone.now())

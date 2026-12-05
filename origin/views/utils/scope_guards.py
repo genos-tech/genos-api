@@ -47,7 +47,7 @@ delete — so project queries must not filter on one. `TeamMembers` does.
 from __future__ import annotations
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
+from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from rest_framework import status
@@ -148,6 +148,22 @@ def is_team_member(team_id, user_id) -> bool:
     return team_standing(team_id, user_id)[1]
 
 
+def owner_on_project_team_q():
+    """An annotation over `ProjectMaster`: its owner is on its team (a live `TeamMembers` row, or
+    the team's owner), or it has no team (MIP-2829). For the bulk readers that list a project's
+    owner among its readers, so they agree with `is_project_member`."""
+    return ExpressionWrapper(
+        Q(team__isnull=True)
+        | Q(team__owner_id=F("owner_id"))
+        | Exists(
+            TeamMembers.objects.filter(
+                team_id=OuterRef("team_id"), attendee_id=OuterRef("owner_id"), is_deleted=False
+            )
+        ),
+        output_field=BooleanField(),
+    )
+
+
 def is_project_member(project_id, user_id, *, live_only: bool = False) -> bool:
     """True if `user_id` owns or belongs to `project_id`.
 
@@ -161,7 +177,19 @@ def is_project_member(project_id, user_id, *, live_only: bool = False) -> bool:
     """
     if project_id is None or user_id is None:
         return False
-    owned = ProjectMaster.objects.filter(project_id=project_id, owner=user_id)
+    # The owner FK counts only while its holder is on the project's team (MIP-2829), in the same
+    # one query: a departure hands the project over, and this covers what was not (owners who left
+    # before, or a team with no live owner to take it). An owner off the team who still holds a
+    # seat (ownership handed to a guest) passes on the member query below.
+    owned = ProjectMaster.objects.filter(project_id=project_id, owner=user_id).filter(
+        Q(team__isnull=True)
+        | Q(team__owner_id=user_id)
+        | Exists(
+            TeamMembers.objects.filter(
+                team_id=OuterRef("team_id"), attendee_id=user_id, is_deleted=False
+            )
+        )
+    )
     member = ProjectMembers.objects.filter(project=project_id, attendee=user_id)
     if live_only:
         owned = owned.filter(is_deleted=False)
@@ -564,7 +592,6 @@ def external_visible_user_ids(team_id, user_id) -> set:
     return _no_such(_query, default=set())
 
 
-
 def shell_visible_user_ids(team_ids, user_id) -> dict:
     """`guest_visible_user_ids | external_visible_user_ids` for many teams at once.
 
@@ -654,6 +681,7 @@ def shell_visible_user_ids(team_ids, user_id) -> dict:
             visible[tid] |= external_visible_user_ids(tid, user_id)
     return visible
 
+
 def can_access_task(
     task_id, user_id, *, include_deleted: bool = False, include_gone_project: bool = False
 ) -> bool:
@@ -673,12 +701,11 @@ def can_access_task(
 
     Close to `search_engine/agent/acl.task_acl_user_ids`, which decides whether the task
     appears in search, and never narrower than it for a member of a project (the project's
-    owner is on both since MIP-1591). It still differs in two cases, pinned by
-    `tests/test_task_collaborator_cleanup.py`, on purpose: the project's owner who has left the
-    team (their member row goes, `owner` stays: REST lets them in, search does not) and, in a
-    task with no project, a holder who left (search applies no team test without a project, so
-    it is the wider one there). Making either follow the other would change who can open a task
-    or which tasks search returns.
+    owner is on both since MIP-1591; a project owner who has left the team is on neither since
+    MIP-2829). It still differs in one case, pinned by `tests/test_task_collaborator_cleanup.py`,
+    on purpose: in a task with no project, a holder who left (search applies no team test without
+    a project, so it is the wider one there). Making it follow would change which tasks search
+    returns.
 
     Note this is the READ audience and the WRITE audience at once. Task
     editing has always been open to anyone who can see the task; adding
@@ -755,7 +782,14 @@ def readable_tasks_q(user_id, prefix: str = "") -> Q:
         on_team |= q(project__team_id__in=teams) | q(
             project__team_id__isnull=True, team_id__in=teams
         )
-    on_project = q(project_id__in=on_projects) | q(project__owner_id=user_id)
+    # The project's owner only while on its team (MIP-2829, as `is_project_member`); an owner with
+    # a seat passes on `on_projects`.
+    owner_on_team = (
+        q(project__team_id__in=member_teams)
+        | q(project__team_id__in=owned_teams)
+        | q(project__team_id__isnull=True)
+    )
+    on_project = q(project_id__in=on_projects) | (q(project__owner_id=user_id) & owner_on_team)
     holder = q(assignee_id=user_id) | q(reporter_id=user_id)
     return not_in_gone_project(prefix) & (on_project | (holder & on_team))
 
@@ -773,10 +807,11 @@ def _project_readers_and_team(project_id, wanted):
                 project=project_id, attendee__in=wanted
             ).values_list("attendee_id", flat=True)
         }
-        owner, team = ProjectMaster.objects.filter(project_id=project_id).values_list(
-            "owner_id", "team_id"
-        ).first() or (None, None)
-        if owner is not None and str(owner) in wanted:
+        owner, team, owner_on_team = ProjectMaster.objects.filter(project_id=project_id).annotate(
+            _owner_on_team=owner_on_project_team_q()
+        ).values_list("owner_id", "team_id", "_owner_on_team").first() or (None, None, False)
+        # The owner only while on the project's team (MIP-2829, as `is_project_member`).
+        if owner is not None and str(owner) in wanted and owner_on_team:
             found.add(str(owner))
         return found, team
 

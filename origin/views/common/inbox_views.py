@@ -21,6 +21,7 @@ from origin.views.utils.inbox_approval import (
     JOIN_PROJECT_REQUEST,
     JOIN_TEAM_REQUEST,
     NOTE_ACCESS_REQUEST,
+    REQUEST_PENDING,
     already_answered,
     is_still_open,
     load_approvable_item,
@@ -605,6 +606,20 @@ def _gm_channel_by_uuid(gm_id):
         return None
 
 
+def _requester_still_in_team(item, team_id, *, allow_guest: bool) -> bool:
+    """Is the request's sender still a member (or, with `allow_guest`, a guest) of `team_id`?
+    When not, the request is closed here (rejected, read) and False is returned: a departure
+    withdraws pending requests (`member_removal.withdraw_join_requests`), and this covers one
+    still pending from before that or by any path that missed it (MIP-2831)."""
+    sender = item.sender_id
+    if is_team_member(team_id, sender) or (allow_guest and is_guest(team_id, sender)):
+        return True
+    InboxItems.objects.filter(item_id=item.item_id, request_status=REQUEST_PENDING).update(
+        request_status="rejected", is_read=True, ts_updated_at=timezone.now()
+    )
+    return False
+
+
 class JoinGMFromInboxView(AuthenticatedAPIView):
     """POST /api/v2/gm/join/fromInbox/ — approve a GM-join request.
 
@@ -643,7 +658,12 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         # request is delivered to the GM owner; the owner-id check also
         # covers any GM whose owner lacks an explicit member row). 404 —
         # don't leak existence.
-        is_authorized = str(gm_channel.owner_id) == str(request.user.id) or (
+        # The owner counts only while still on the chat's team (MIP-2829): a departure keeps
+        # nothing else of theirs here, and a kept owner FK let a removed owner admit people.
+        is_authorized = (
+            str(gm_channel.owner_id) == str(request.user.id)
+            and is_team_member(gm_channel.team_id, request.user.id)
+        ) or (
             ChannelMember.objects.filter(
                 channel=gm_channel, user=request.user, is_deleted=False
             ).exists()
@@ -657,6 +677,11 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         if res := view_only_channel_response(gm_channel, request.user.id):
             return res
         if not is_still_open(item):
+            return already_answered()
+        # The requester must still be someone who may ask (MIP-2831): the rule the request was
+        # filed under (`_require_team`, a member or a guest of the team). Someone who has left
+        # since is refused, and their request closes.
+        if not _requester_still_in_team(item, gm_channel.team_id, allow_guest=True):
             return already_answered()
 
         # Idempotent: re-activate a soft-deleted membership rather than
@@ -840,6 +865,11 @@ def _note_and_owner(note_type, note_id):
         if not ProjectMembers.objects.filter(
             project_id=note.project_id, attendee_id=fallback
         ).exists():
+            fallback = None
+    elif note_type == 1 and fallback is not None:
+        # A personal / Team Notes note's author answers only while still on its team (MIP-2829):
+        # their grant rows went with the departure, and approving writes a folder-wide grant.
+        if not is_team_member(note.team_id, fallback):
             fallback = None
     elif note_type == 3 and fallback is not None:
         # The one rule (an explicit row, else `chat_note_member_q`), not `owner_id` alone.
@@ -1041,6 +1071,10 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         if res := view_only_note_response(note_type, note_id, request.user.id):
             return res
         if not is_still_open(item):
+            return already_answered()
+        # Note access is asked by a team member only (`InboxItemForNoteAccessRequestView`); one who
+        # has left since gets nothing (MIP-2831).
+        if not _requester_still_in_team(item, note.team_id or item.team_id, allow_guest=False):
             return already_answered()
 
         from origin.models.note.common_note_models import (

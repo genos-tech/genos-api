@@ -37,7 +37,9 @@ from origin.services import realtime_push
 log = logging.getLogger(__name__)
 
 # `InboxItems.item_type`s of the join requests a person sends.
-_JOIN_REQUEST_TYPES = (1, 2, 3)  # team, project, group chat
+# Team, project, group chat, and note access (MIP-2831): an approved note-access request writes a
+# grant, which would outlive the departure like a join would.
+_JOIN_REQUEST_TYPES = (1, 2, 3, 4)
 _PROJECT_JOIN = 2
 
 

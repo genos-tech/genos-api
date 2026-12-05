@@ -95,6 +95,23 @@ class ResolveChipTests(ChipTestBase):
             self.chip(f"user:{self.user2.id}"), "a departed member is not mentionable"
         )
 
+    def test_a_guest_writer_gets_no_group_chip(self):
+        """MIP-2825: the chip would copy the group's name and size into a body the guest reads."""
+        group = MentionGroupMaster.objects.create(team=self.team, group_name="design")
+        guest = CustomUser.objects.create_user(
+            username="guest2825", email="g@2825.test", password="pw123456"
+        )
+        ProjectMembers.objects.create(team=self.team, project=self.project, attendee=guest)
+        self.assertIsNone(self.chip(f"group:{group.group_id}", user=guest))
+        self.assertIsNotNone(self.chip(f"group:{group.group_id}"))
+        add_comment_run(
+            {"task_id": self.task.task_id, "body_text": f"[@x](group:{group.group_id}) hi"},
+            ToolContext(team_id=self.tid, user_id=str(guest.id)),
+        )
+        body = TaskComments.objects.get(task=self.task, sender=guest).comment_body
+        self.assertNotIn("design", str(body))
+        self.assertEqual(_chips(body), [])
+
     def test_group_mention_counts_members_and_is_team_scoped(self):
         group = MentionGroupMaster.objects.create(team=self.team, group_name="design")
         for u in (self.user, self.user2):
