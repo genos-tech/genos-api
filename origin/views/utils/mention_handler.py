@@ -161,6 +161,32 @@ def mention_ids_filter(*, team_id, viewer_id, body):
     return keep
 
 
+def mention_reader(viewer_id):
+    """`mention_ids_filter` for a read that tells many bodies' mentions to one person.
+
+    Returns `keep(ids, *, team_id, body)`: `ids` unchanged for a member of `team_id`, otherwise
+    only the people `body` mentions directly. A body with no group mention costs no query;
+    otherwise membership is asked once per team, so a list costs the same however long it is
+    (MIP-2810)."""
+    from origin.services.mention_extractor import extract_mention_group_ids
+    from origin.views.utils.scope_guards import is_team_member
+
+    member: dict[str, bool] = {}
+
+    def keep(ids, *, team_id, body):
+        if not ids or not extract_mention_group_ids(body):
+            return ids
+        key = str(team_id)
+        if key not in member:
+            member[key] = is_team_member(team_id, viewer_id)
+        if member[key]:
+            return ids
+        direct = _direct_ids(body)
+        return [i for i in ids if str(i) in direct]
+
+    return keep
+
+
 def mention_delta_for_viewer(*, team_id, viewer_id, previous_body, body, newly, current, removed):
     """The `(newly, current, removed)` lists of a save, as `viewer_id` may read them.
 
