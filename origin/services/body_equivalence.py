@@ -26,7 +26,7 @@ _DEFAULT_PROPS = {
 #: Defaults that only hold for one block type.
 _DEFAULT_PROPS_BY_TYPE = {
     "heading": {"level": 1},
-    "codeBlock": {"language": "text"},
+    "codeBlock": {"language": "javascript"},
     "image": {"showPreview": True},
 }
 

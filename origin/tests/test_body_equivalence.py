@@ -115,6 +115,13 @@ class SameReadableBodyTests(SimpleTestCase):
 
         self.assertFalse(same_readable_body(chip("1"), chip("2")))
 
+    def test_a_code_block_defaults_to_javascript_not_text(self):
+        def code(**props):
+            return [{"type": "codeBlock", "props": props, "content": "x"}]
+
+        self.assertTrue(same_readable_body(code(), code(language="javascript")))
+        self.assertFalse(same_readable_body(code(), code(language="text")))
+
     def test_empty_and_missing_bodies(self):
         self.assertTrue(same_readable_body(None, []))
         self.assertFalse(same_readable_body([], STORED))
