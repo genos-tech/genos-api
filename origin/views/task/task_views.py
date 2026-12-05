@@ -120,6 +120,7 @@ from origin.views.utils.incremental import (
     check_since,
 )
 from origin.views.utils.mention_handler import (
+    author_mention_ids,
     extractMentionedUsers,
     mention_delta_for_viewer,
     mention_ids_filter,
@@ -3424,20 +3425,24 @@ class TaskCommentMentionView(AuthenticatedAPIView):
         for mention in mentions:
             mentioned_user_ids.append(mention["mentioned_user_id"])
 
-        # A guest is told only of the people mentioned directly (MIP-2810). Not the comment's
-        # author: genos-sockets diffs their edit against this list, with the new body already
-        # saved, so a removed mention must still be listed. Their rows were resolved with their
-        # own token, which resolves no group they cannot see.
+        # A guest is told only of the people mentioned directly (MIP-2810). The comment's author
+        # has their own rule: genos-sockets diffs their edit against this list.
         comment = (
             TaskComments.objects.filter(task=task_id, comment_id=comment_id)
             .values("sender_id", "comment_body")
             .first()
         )
-        if comment is None or str(comment["sender_id"]) != str(request.user.id):
-            mentioned_user_ids = mention_reader(request.user.id)(
+        body = comment and comment["comment_body"]
+        if comment is not None and str(comment["sender_id"]) == str(request.user.id):
+            mentioned_user_ids = author_mention_ids(
                 mentioned_user_ids,
                 team_id=task_team_id(task_id),
-                body=comment and comment["comment_body"],
+                author_id=request.user.id,
+                body=body,
+            )
+        else:
+            mentioned_user_ids = mention_reader(request.user.id)(
+                mentioned_user_ids, team_id=task_team_id(task_id), body=body
             )
 
         return Response(mentioned_user_ids, status=status.HTTP_200_OK)

@@ -2,10 +2,11 @@
 `get_item_line` must not name the people a body mentions only through a group."""
 
 from origin.models.chat.unified_models import MessageMention
+from origin.models.common.mention_group_models import MentionGroupMaster, MentionGroupMembers
 from origin.models.common.team_models import TeamMembers
 from origin.models.common.user_models import CustomUser as User
 from origin.models.project.prj_models import ProjectMembers
-from origin.models.task.task_models import TaskCommentMentionFact
+from origin.models.task.task_models import TaskCommentMentionFact, TaskComments
 from origin.services import item_lines, timeline
 from origin.tests.test_item_lines import LineBase, chip
 
@@ -27,8 +28,12 @@ class GuestGroupMentionReadTests(LineBase):
         for member in (self.guest, self.grouped, self.named):
             ProjectMembers.objects.create(team=self.team, project=self.project, attendee=member)
         self.task = self.make_task()
+        group = MentionGroupMaster.objects.create(
+            team=self.team, group_name="design", created_by=self.user
+        )
+        MentionGroupMembers.objects.create(group=group, user=self.grouped)
         self.content = [
-            {"type": "mentionGroup", "props": {"groupId": "1"}},
+            {"type": "mentionGroup", "props": {"groupId": str(group.group_id)}},
             {"type": "mention", "props": {"userId": str(self.named.id)}},
         ]
         comment = self.comment(
@@ -92,13 +97,11 @@ class GuestGroupMentionReadTests(LineBase):
         for name, result in self.results(self.user).items():
             self.assertIn("grouped2810", str(result), name)
 
-    def test_author_outside_the_team_reads_their_own_rows(self):
+    def test_author_outside_the_team(self):
         # genos-sockets diffs an edit against this list with the author's token, after the body
-        # has changed: narrowing it would keep a removed mention for ever.
-        from origin.models.task.task_models import TaskComments
-
+        # has changed: a removed mention must still be listed. A group still in the body does
+        # not name its members.
         TaskComments.objects.filter(task=self.task).update(
-            sender=self.guest,
-            comment_body=[{"type": "paragraph", "content": [self.content[0]]}],
+            sender=self.guest, comment_body=[{"type": "paragraph", "content": [self.content[0]]}]
         )
-        self.assertEqual(self.mention_list(self.guest), {str(self.named.id), str(self.grouped.id)})
+        self.assertEqual(self.mention_list(self.guest), {str(self.named.id)})

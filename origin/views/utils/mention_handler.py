@@ -187,6 +187,21 @@ def mention_reader(viewer_id):
     return keep
 
 
+def author_mention_ids(ids, *, team_id, author_id, body):
+    """The rows of a comment as its AUTHOR reads them, for the diff genos-sockets takes after an
+    edit: everything stored, so a removed mention is still listed and can be deleted. An author
+    who is no longer a member of `team_id` is not told who a group still in the body reaches
+    (MIP-2810): they wrote those rows when they could see the group."""
+    from origin.services.mention_extractor import extract_mention_group_ids
+    from origin.views.utils.scope_guards import is_team_member
+
+    group_ids = extract_mention_group_ids(body)
+    if not ids or not group_ids or is_team_member(team_id, author_id):
+        return ids
+    hidden = resolve_group_members(group_ids, team_id=team_id) - _direct_ids(body)
+    return [i for i in ids if str(i) not in hidden]
+
+
 def mention_delta_for_viewer(*, team_id, viewer_id, previous_body, body, newly, current, removed):
     """The `(newly, current, removed)` lists of a save, as `viewer_id` may read them.
 
