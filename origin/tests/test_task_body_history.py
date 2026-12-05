@@ -26,6 +26,7 @@ from origin.models.task.task_activity_models import TaskActivity, TaskActivityAc
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ToolContext
 from origin.search_engine.agent.tools.get_task_history import GET_TASK_HISTORY
+from origin.search_engine.agent.undo import BodyCapture
 from origin.services.task_body_restore import restore_task_body
 from origin.tests.test_base import BaseAPITestCase
 
@@ -161,6 +162,108 @@ class WhatIsKeptTests(_Base):
         self.assertEqual(second.old_value, REWRITE)
 
 
+class AppSaveOverAnUnattendedBodyTests(_Base):
+    """The editor can show an outdated copy and save it over an agent's write
+    (MIP-2818). The save that replaces such a body keeps it."""
+
+    APP = {"kind": "app"}
+    KEY = {"kind": "api_key", "key_id": 1}
+    TYPED = [{"type": "paragraph", "content": [{"type": "text", "text": "My stale copy, typed"}]}]
+    MORE = [{"type": "paragraph", "content": [{"type": "text", "text": "My stale copy, typed on"}]}]
+
+    def test_the_agents_text_stays_restorable(self):
+        for via in ({"kind": "agent"}, self.KEY, {"kind": "oauth", "app": "claude"}):
+            with self.subTest(via=via["kind"]):
+                TaskActivity.objects.filter(task=self.task).delete()
+                self.task.content = ORIGINAL
+                self.task.save(update_fields=["content"])
+                self._write(REWRITE, via=via)
+                self._write(self.TYPED, via=self.APP)
+
+                row = self._body_rows()[-1]
+                self.assertEqual(row.old_value, REWRITE)
+                self.assertTrue(row.metadata["previousBodyKept"])
+                restore_task_body(
+                    task=self.task, activity_id=row.activity_id, actor_id=self.user.id
+                )
+                self.task.refresh_from_db()
+                self.assertEqual(self.task.content, REWRITE)
+
+    def test_only_the_first_app_save_keeps_it(self):
+        self._write(REWRITE, via=self.KEY)
+        self._write(self.TYPED, via=self.APP)
+        self._write(self.MORE, via=self.APP)
+
+        self.assertIsNone(self._body_rows()[-1].old_value)
+        self.assertEqual(len([r for r in self._body_rows() if r.old_value]), 2)
+
+    def test_an_empty_body_a_tool_left_is_not_offered_for_restore(self):
+        for empty in ([], [{"type": "paragraph", "content": []}]):
+            with self.subTest(empty=empty):
+                self._write(empty, via=self.KEY)
+                self._write(self.TYPED, via=self.APP)
+
+                self.assertIsNone(self._body_rows()[-1].old_value)
+
+    def test_an_app_save_during_an_agent_write_does_not_take_its_undo(self):
+        capture = BodyCapture(self.task)
+        set_current_user(self.user, via={"kind": "agent"})
+        self.task.content = REWRITE
+        self.task.save(update_fields=["content"])
+        clear_current_user()
+        agent_row = self._body_rows()[-1]
+        self.task._keep_previous_body = False
+        self._write(self.TYPED, via=self.APP)
+
+        self.assertEqual(capture.finish()["activity_id"], agent_row.activity_id)
+
+    def test_a_persons_edit_over_their_own_text_keeps_nothing(self):
+        self._write(self.TYPED, via=self.APP)
+        self._write(self.MORE, via=self.APP)
+
+        self.assertEqual([r.old_value for r in self._body_rows()], [None, None])
+
+    def test_the_first_app_edit_of_a_task_an_api_key_created_keeps_it(self):
+        set_current_user(self.user, via=self.KEY)
+        self.task = TaskMaster.objects.create(
+            team=self.team,
+            project=self.project,
+            reporter=self.user,
+            title="Filed by a tool",
+            status="Open",
+            content=ORIGINAL,
+        )
+        clear_current_user()
+        self._write(self.TYPED, via=self.APP)
+
+        self.assertEqual(self._body_rows()[-1].old_value, ORIGINAL)
+
+    def test_the_first_app_edit_of_a_task_a_person_created_keeps_nothing(self):
+        set_current_user(self.user, via=self.APP)
+        self.task = TaskMaster.objects.create(
+            team=self.team,
+            project=self.project,
+            reporter=self.user,
+            title="Mine",
+            status="Open",
+            content=ORIGINAL,
+        )
+        clear_current_user()
+        self._write(self.TYPED, via=self.APP)
+
+        self.assertIsNone(self._body_rows()[-1].old_value)
+
+    def test_other_changes_in_between_do_not_hide_who_wrote_the_body(self):
+        self._write(REWRITE, via=self.KEY)
+        set_current_user(self.user, via=self.APP)
+        self.task.title = "Renamed by hand"
+        self.task.save()
+        clear_current_user()
+        self._write(self.TYPED, via=self.APP)
+
+        self.assertEqual(self._body_rows()[-1].old_value, REWRITE)
+
+
 class TheKeptBodyDoesNotLeakTests(_Base):
     def setUp(self):
         super().setUp()
@@ -200,13 +303,14 @@ class TheKeptBodyDoesNotLeakTests(_Base):
         self.assertIs(entry["restorable"], True)
 
     def test_an_autosave_row_is_not_restorable(self):
-        self._write(REWRITE, via={"kind": "app"})
+        self._write(REWRITE, via={"kind": "app"})  # over the agent's text: kept
+        self._write(ORIGINAL, via={"kind": "app"})
         ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user.id))
 
         out = GET_TASK_HISTORY.run({"task_id": self.task.task_id}, ctx)
 
         by_restorable = [e["restorable"] for e in out["history"] if e["action"] == DESC]
-        self.assertEqual(sorted(by_restorable), [False, True])
+        self.assertEqual(sorted(by_restorable), [False, True, True])
 
 
 class TheFeedKeepsTheRestorableRowTests(_Base):
@@ -240,11 +344,16 @@ class TheFeedKeepsTheRestorableRowTests(_Base):
         self._write(REWRITE, via={"kind": "agent"})
         rewrite_row = self._body_rows()[0]
         self._write(REWRITE + INJECTED, via={"kind": "app"})
+        over_the_rewrite = self._body_rows()[-1]
+        self._write(REWRITE + INJECTED + ORIGINAL, via={"kind": "app"})
 
         rows = self._feed_body_rows()
         restorable = [r for r in rows if r["metadata"].get("previousBodyKept")]
 
-        self.assertEqual([r["activityId"] for r in restorable], [rewrite_row.activity_id])
+        self.assertEqual(
+            [r["activityId"] for r in restorable],
+            [over_the_rewrite.activity_id, rewrite_row.activity_id],
+        )
 
     def test_plain_autosaves_still_fold_together(self):
         """The folding exists for a reason: an edit session floods the tab."""
@@ -435,6 +544,7 @@ class RestoreTests(_Base):
         self.assertEqual(self._restore().status_code, 401)
 
     def test_a_row_that_kept_no_body_is_a_400(self):
+        self._write(INJECTED, via={"kind": "app"})
         self._write(REWRITE + INJECTED, via={"kind": "app"})
         autosave = self._body_rows()[-1]
 

@@ -10,7 +10,7 @@ fold a run into ONE row with a count, by this rule, so they agree on what a run 
     (`via_identity`), each no more than `DESCRIPTION_EDIT_GROUP_WINDOW` after the one before;
   * anything else between two edits (a status change, a comment) closes the run;
   * an edit that kept the previous body (`previousBodyKept`: an agent or API-key rewrite,
-    MIP-738) is never folded into a run and never has one folded into it, because it is the one
+    MIP-738, or the app save over one, MIP-2818) is never folded into a run and never has one folded into it, because it is the one
     place a restore is offered (see `task_activity_views._collapse_description_edits`).
 
 The functions here take the facts through small accessors, so the feed passes its

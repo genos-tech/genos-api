@@ -553,17 +553,16 @@ class BodyCapture:
             return {"mode": "none", "activity_id": None, "after_hash": after_hash}
         if not isinstance(self.before, list):
             return None
-        row = (
-            TaskActivity.objects.filter(
-                task_id=self.task_id,
-                action_type=TaskActivityActionType.DESCRIPTION,
-                activity_id__gt=self.mark,
-                metadata__previousBodyKept=True,
-            )
-            .order_by("-activity_id")
-            .first()
-        )
-        if row is None or state_hash(row.old_value) != state_hash(self.before):
+        rows = TaskActivity.objects.filter(
+            task_id=self.task_id,
+            action_type=TaskActivityActionType.DESCRIPTION,
+            activity_id__gt=self.mark,
+            metadata__previousBodyKept=True,
+        ).order_by("activity_id")
+        # Not simply the newest: a person's save over this write keeps a body too (MIP-2818).
+        before_hash = state_hash(self.before)
+        row = next((r for r in rows if state_hash(r.old_value) == before_hash), None)
+        if row is None:
             return None
         return {"mode": "row", "activity_id": row.activity_id, "after_hash": after_hash}
 

@@ -552,6 +552,8 @@ class TaskBodyRestoreView(AuthenticatedAPIView):
     someone else's body. It must be a description row that kept its body; any
     other row is a 400.
 
+    The app's first save over such a rewrite keeps the rewrite too (MIP-2818).
+
     A restore is itself a body rewrite, and `app` autosave does not keep the
     previous body. So that a mistaken restore can be undone too, the body it
     replaces is recorded explicitly on the row it writes.
