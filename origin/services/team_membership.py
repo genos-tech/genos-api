@@ -228,30 +228,6 @@ def _stop_billing_of_closed_team(team_id) -> None:
     stripe_billing.end_team_plan_after_cancel(team)
 
 
-def revoke_pending_invites_to(team_id, user_id) -> int:
-    """Revoke every invite of `team_id` still pending for `user_id`'s address: team and guest
-    invites alike (MIP-2830). Returns how many.
-
-    `accept_invite` checks the invite (status, expiry, address, live team and project), not who the
-    person has become since it was sent, so an invite left pending when they joined another way
-    (an approved request, a manager adding them) let them back in after a removal or a leave, for
-    as long as it had left to run (7 days by default). Revoked, the link answers `invalid`, as
-    when a manager revokes it. An invite sent AFTER the departure is a new decision and works.
-    Matched by the address's blind index: an invite is locked to the address it was sent to, and
-    only the person's current address can accept one.
-    """
-    from origin.models.common.invite_models import TeamInvite
-    from origin.models.common.user_models import CustomUser
-    from origin.services import blind_index
-
-    user = CustomUser.objects.filter(pk=user_id).only("email").first()
-    if user is None or not user.email:
-        return 0
-    return TeamInvite.objects.filter(
-        blind_index.INVITE_EMAIL.matches(user.email), team_id=team_id, status="pending"
-    ).update(status="revoked", ts_updated_at=timezone.now())
-
-
 def remove_team_member(team_id, attendee_id) -> int:
     """Soft-delete a membership row and strip the access it underwrote.
 
@@ -375,3 +351,27 @@ def accept_invite(invite, user, *, announce: bool = True):
         invite.ts_accepted_at = timezone.now()
         invite.save(update_fields=["status", "accepted_by", "ts_accepted_at", "ts_updated_at"])
     return team
+
+
+def revoke_pending_invites_to(team_id, user_id) -> int:
+    """Revoke every invite of `team_id` still pending for `user_id`'s address: team and guest
+    invites alike (MIP-2830). Returns how many.
+
+    `accept_invite` checks the invite (status, expiry, address, live team and project), not who the
+    person has become since it was sent, so an invite left pending when they joined another way
+    (an approved request, a manager adding them) let them back in after a removal or a leave, for
+    as long as it had left to run (7 days by default). Revoked, the link answers `invalid`, as
+    when a manager revokes it. An invite sent AFTER the departure is a new decision and works.
+    Matched by the address's blind index: an invite is locked to the address it was sent to, and
+    only the person's current address can accept one.
+    """
+    from origin.models.common.invite_models import TeamInvite
+    from origin.models.common.user_models import CustomUser
+    from origin.services import blind_index
+
+    user = CustomUser.objects.filter(pk=user_id).only("email").first()
+    if user is None or not user.email:
+        return 0
+    return TeamInvite.objects.filter(
+        blind_index.INVITE_EMAIL.matches(user.email), team_id=team_id, status="pending"
+    ).update(status="revoked", ts_updated_at=timezone.now())
