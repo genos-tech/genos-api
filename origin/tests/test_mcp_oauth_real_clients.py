@@ -58,10 +58,14 @@ class TestWhatTheRealClientsSend(FlowBase):
             current = res.json()
         self.assertEqual(self.mcp(current["access_token"]).status_code, 200)
 
-    def test_the_metadata_lists_the_three_scopes_and_not_offline_access(self):
+    def test_the_metadata_lists_the_three_scopes_and_offline_access(self):
+        want = {"mcp:read", "mcp:write", "mcp:destructive", "offline_access"}
         doc = self.app.get("/.well-known/oauth-authorization-server").json()
-        self.assertEqual(set(doc["scopes_supported"]), {"mcp:read", "mcp:write", "mcp:destructive"})
+        self.assertEqual(set(doc["scopes_supported"]), want)
         self.assertIn("refresh_token", doc["grant_types_supported"])
+        for path in ("", "/core"):
+            res = self.app.get(f"/.well-known/oauth-protected-resource/api/public/v1/mcp{path}")
+            self.assertEqual(set(res.json()["scopes_supported"]), want, path)
 
     def test_asking_for_every_listed_scope_is_what_both_clients_do(self):
         doc = self.app.get("/.well-known/oauth-authorization-server").json()
@@ -69,12 +73,40 @@ class TestWhatTheRealClientsSend(FlowBase):
         tokens = self.tokens(params=params)
         self.assertEqual(set(tokens["scope"].split()), set(doc["scopes_supported"]))
 
-    def test_offline_access_is_refused_today(self):
-        """Known risk, pinned. If a client adds `offline_access` on its own, the request does
-        not reach the consent page. The probe's logs cannot say whether ChatGPT adds it itself
-        (it sent `offline_access read write`, which is also alphabetical) or copied it from the
-        probe's metadata, which listed it. Decide from the real-client run (MIP-1080)."""
+    def test_offline_access_is_carried_on_the_token_and_survives_a_refresh(self):
+        """MIP-2786. ChatGPT sends `offline_access` when the metadata lists it."""
+        asked = "mcp:read mcp:write offline_access"
+        first = self.tokens(params=self.authorize_params(scope=asked))
+        self.assertEqual(set(first["scope"].split()), set(asked.split()))
+        res = self.refresh(first["refresh_token"], scope=asked)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(set(res.json()["scope"].split()), set(asked.split()))
+
+    def test_offline_access_opens_no_tool_and_is_no_permission(self):
+        plain = self.tokens(params=self.authorize_params(scope="mcp:read"))
+        before = self._result(self.mcp(plain["access_token"]))["tools"]
+        stay = self.tokens(params=self.authorize_params(scope="mcp:read offline_access"))
+        self.assertEqual(self._result(self.mcp(stay["access_token"]))["tools"], before)
+        connection = self.connection()
+        self.assertEqual((connection.scope, connection.allow_destructive), ("read", False))
+
+    def test_a_member_who_narrows_the_scopes_keeps_offline_access(self):
         params = self.authorize_params(scope="mcp:read mcp:write offline_access")
+        tokens = self.tokens(params=params, scopes=["mcp:read"])
+        self.assertEqual(set(tokens["scope"].split()), {"mcp:read", "offline_access"})
+
+    def test_a_member_cannot_add_offline_access_a_client_did_not_ask_for(self):
+        tokens = self.tokens(params=self.authorize_params(scope="mcp:read"))
+        self.assertEqual(tokens["scope"], "mcp:read")
+        self.assertTrue(tokens["refresh_token"])  # issued without it, as before
+
+    def test_a_refresh_cannot_add_it_to_a_grant_without_it(self):
+        first = self.tokens(params=self.authorize_params(scope="mcp:read"))
+        res = self.refresh(first["refresh_token"], scope="mcp:read offline_access")
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_an_unknown_scope_is_still_refused(self):
+        params = self.authorize_params(scope="mcp:read offline_access everything")
         res = self.app.get("/oauth/authorize/", params)
         self.assertEqual(res.status_code, 302)
         location = res["Location"]
