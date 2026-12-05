@@ -166,11 +166,10 @@ class AllPersonalNoteMetaView(AuthenticatedAPIView):
 
 
 def _may_nest_under(user_id, parent: dict) -> bool:
-    """May `user_id` add a sub-note under `parent`? Writing it is enough; so is being the owner
+    """May `user_id` add a sub-note under `parent`? Reading it is enough; so is being the owner
     of a note of their own My Notes, which needs no role row."""
-    role = get_effective_role(user_id, NOTE_TYPE, parent["note_id"])
-    if role is not None:
-        return role <= ROLE_EDITOR
+    if get_effective_role(user_id, NOTE_TYPE, parent["note_id"]) is not None:
+        return True
     if str(parent["owner_id"]) != str(user_id):
         return False
     node = (parent["note_id"], parent["folder_id"], parent["parent_note_id"])
@@ -269,7 +268,7 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
 
         # A sub-note follows its root's space, and every walk over that space stays within
         # one team: it is stored in its parent's team, whichever team the client is viewing,
-        # and adding it takes the right to write the parent (MIP-2857).
+        # and adding it takes the right to read the parent (MIP-2857).
         if data["parent_note_id"] is not None:
             parent = (
                 PersonalNoteMaster.objects.filter(note_id=as_int(data["parent_note_id"]))

@@ -67,7 +67,7 @@ class SubNoteTeamSpaceTests(CrossTeamTestCase):
             ).exists()
         )
 
-    def test_a_parent_the_caller_cannot_write_is_not_found(self):
+    def test_a_parent_the_caller_cannot_read_is_not_found(self):
         before = PersonalNoteMaster.objects.count()
 
         res = self._post(self.c_owner, self.team_c, self.root.note_id)
