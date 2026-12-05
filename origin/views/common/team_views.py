@@ -84,6 +84,7 @@ from origin.views.utils.scope_guards import (
     is_project_member,
     is_team_member,
     require_team_member_or_response,
+    shell_visible_user_ids,
 )
 from origin.views.utils.upload_validation import check_image_upload
 
@@ -1189,11 +1190,12 @@ class GetMyTeamsView(AuthenticatedAPIView):
         # the people they actually share a project with. Applied after
         # grouping so a user who is a full member of team A and a guest
         # in team B gets the whole roster for A and the narrow one for B.
+        # Union, not either/or: the same person can be a guest on a project AND
+        # an external participant in a chat in the same host team, and each
+        # source discloses a different slice. Read for all those teams at once.
+        shell_visible = shell_visible_user_ids(guest_team_ids, user_id)
         for gid in guest_team_ids:
-            # Union, not either/or: the same person can be a guest on a
-            # project AND an external participant in a chat in the same
-            # host team, and each source discloses a different slice.
-            visible = guest_visible_user_ids(gid, user_id) | external_visible_user_ids(gid, user_id)
+            visible = shell_visible[str(gid)]
             members_by_team[gid] = [
                 m for m in members_by_team.get(gid, []) if str(m["userId"]) in visible
             ]
