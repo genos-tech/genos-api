@@ -225,7 +225,10 @@ class ScanTests(SimpleTestCase):
         # The report-only coverage job traces every line in one process, which makes the
         # parser paths several times slower (4.1s on main, 2026-11-23). A quadratic scan still
         # takes minutes, so a looser limit under a tracer keeps the test meaningful.
-        limit = 3 if sys.gettrace() is None else 15
+        # Timed in CPU seconds of this process: CI runs the suite in 4 processes on 4 vCPUs
+        # (MIP-2856), where wall time also counts the neighbours, and a shared core is slower
+        # per CPU second too (3.5s for one case there).
+        limit = 8 if sys.gettrace() is None else 15
         style, script = "<style>", "<script>"
         cases = {
             "url( then spaces": style + "url(" + " " * n,
@@ -254,9 +257,9 @@ class ScanTests(SimpleTestCase):
         slowest = ("", 0.0)
         for name, markup in cases.items():
             with self.subTest(case=name):
-                started = time.monotonic()
+                started = time.process_time()
                 html_notes.scan_html(markup)
-                took = time.monotonic() - started
+                took = time.process_time() - started
                 if took > slowest[1]:
                     slowest = (name, took)
                 self.assertLess(took, limit, f"{name} took {took:.1f}s")

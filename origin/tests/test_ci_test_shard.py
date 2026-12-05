@@ -1,6 +1,6 @@
 """The CI test split must never drop or double-run a test (MIP-1095).
 
-CI runs the suite as three jobs, each given a list of test modules by
+CI runs the suite as several jobs, each given a list of test modules by
 `scripts/ci_test_shard.py`. A module missing from every list is a test that silently
 never runs while every check is green, so the properties that matter are pinned here:
 every module is in exactly one shard, the split is the same every time, a new test
