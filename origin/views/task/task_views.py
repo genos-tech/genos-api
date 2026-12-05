@@ -17,6 +17,7 @@ from django.db.models import (
     F,
     IntegerField,
     OuterRef,
+    Prefetch,
     Q,
     Subquery,
     Sum,
@@ -30,6 +31,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from origin.models.chat.unified_models import Channel, Message
+from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import *
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import *
@@ -1626,8 +1628,25 @@ def _team_task_row(t) -> dict:
     }
 
 
+def _with_row_relations(tasks):
+    """The assignee and the project of a task list's rows: each DISTINCT one read once and shared
+    by its rows (MIP-2758). A join builds a user and a project object per row, and decrypts the
+    same assignee's email once for every task they hold.
+
+    `_base_manager`, as a join does: no default-manager filter may hide an assignee."""
+    return tasks.prefetch_related(
+        Prefetch(
+            "assignee",
+            queryset=CustomUser._base_manager.only(
+                "id", "email", "username", "profile_image_file_name"
+            ),
+        ),
+        Prefetch("project", queryset=ProjectMaster._base_manager.only("project_id", "code")),
+    )
+
+
 # What `_team_task_row` reads, and nothing else (MIP-966). A task row also carries its
-# whole body (`content`, a JSON document), and joining the assignee brings in the
+# whole body (`content`, a JSON document), and reading the assignee whole brings in the
 # user's encrypted personal fields, which are decrypted as the row is loaded: for a
 # page of 500 that was most of the time the request took, for fields the response does
 # not use. The assignee's `email` is the one encrypted field the response needs.
@@ -1660,26 +1679,20 @@ _TEAM_TASK_ROW_FIELDS = (
     "sprint",
     "links",
     "custom_field_values",
-    "assignee__id",
-    "assignee__email",
-    "assignee__username",
-    "assignee__profile_image_file_name",
-    "project__project_id",
-    "project__code",
 )
 
 
 def _team_task_rows(scope):
     """The tasks of a team-wide list as a queryset, with exactly the columns and
-    the two joins (assignee, and project for `displayId`) that `_team_task_row` uses.
+    the two relations (assignee, and project for `displayId`) that `_team_task_row` uses.
 
     Soft-deleted tasks are left out (MIP-984): a row carries nothing to tell a
     deleted task from a live one, and the client replaces its local list from
     this response, so a deleted task used to come back as a live one."""
-    return (
-        TaskMaster.objects.filter(scope, is_init_task=False, is_deleted=False)
-        .select_related("assignee", "project")
-        .only(*_TEAM_TASK_ROW_FIELDS)
+    return _with_row_relations(
+        TaskMaster.objects.filter(scope, is_init_task=False, is_deleted=False).only(
+            *_TEAM_TASK_ROW_FIELDS
+        )
     )
 
 
@@ -2433,12 +2446,6 @@ _PROJECT_TASK_ROW_FIELDS = (
     "sprint",
     "custom_field_values",
     "is_deleted",
-    "assignee__id",
-    "assignee__email",
-    "assignee__username",
-    "assignee__profile_image_file_name",
-    "project__project_id",
-    "project__code",
 )
 
 
@@ -2521,24 +2528,19 @@ class GetProjectTasksView(AuthenticatedAPIView):
                     status=status.HTTP_200_OK,
                 )
 
-        # `select_related("assignee")` collapses what was N additional
-        # queries (one per task for assignee email/username/img) into a
-        # single JOIN. `team_id` / `project_id` use the FK column values
-        # directly (the FKs use `to_field="team_id"` / `to_field="project_id"`
-        # so these match what `t.team.team_id` returned previously) — no
-        # JOIN needed. `project` IS joined, though: every row's `displayId`
-        # reads `project.code`, which cost one query per task (3,004 for a
-        # 3,000-task project) on every cache miss (MIP-1416,
-        # test_project_tasks_query_count).
+        # The assignee and the project are read once per distinct value (`_with_row_relations`),
+        # never per row: every row's `displayId` reads `project.code`, which once cost one query
+        # per task (MIP-1416, test_project_tasks_query_count). `team_id` / `project_id` use the FK
+        # column values directly (the FKs use `to_field`), so those need no relation.
         # Only the columns the row below reads (MIP-2728), the way `getTeamTasksPage` does (MIP-966):
-        # a task also carries its whole body (`content`, a JSON document, parsed per row), and joining
-        # the assignee brings in the user's encrypted personal fields, decrypted per row, for fields
+        # a task also carries its whole body (`content`, a JSON document, parsed per row), and reading
+        # the assignee whole brings in the user's encrypted personal fields, decrypted per row, for fields
         # this response never shows. No `task_tags` prefetch either: `tags` here is the JSON column on
         # the task itself, and nothing below reads the related rows.
-        qs = (
-            TaskMaster.objects.select_related("assignee", "project")
-            .only(*_PROJECT_TASK_ROW_FIELDS)
-            .filter(team=team_id, project=project_id, is_init_task=False)
+        qs = _with_row_relations(
+            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS).filter(
+                team=team_id, project=project_id, is_init_task=False
+            )
         )
         if since is None:
             qs = qs.filter(is_deleted=False)
