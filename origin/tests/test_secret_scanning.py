@@ -14,8 +14,10 @@ from django.utils import timezone
 from origin.models.chat.unified_models import Activity, ActivityType
 from origin.models.common.api_key_models import ApiKey, generate_key, hash_key
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
-from origin.services import mcp_notice, secret_scanning
+from origin.services import mcp_notice, secret_scanning, throttles
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
+from origin.views.public import secret_scanning_views
 
 URL = "/api/public/v1/secret-scanning/"
 KEY_ID = "test-key-1"
@@ -32,10 +34,17 @@ def _sign(body: bytes, private=_PRIVATE) -> str:
     return base64.b64encode(private.sign(body, ec.ECDSA(hashes.SHA256()))).decode()
 
 
-class SecretScanningTests(BaseAPITestCase):
+class SecretScanningTests(MidMinute, BaseAPITestCase):
+    # The endpoint's throttle counts per minute of its module's clock: without the pin, a run of
+    # 61 requests that crosses a minute splits over two counts (MIP-2677).
+    clock_modules = (secret_scanning_views,)
+
     def setUp(self):
         super().setUp()
         cache.clear()
+        # The throttles' cache breaker is per process: one left open by an earlier test makes
+        # this throttle skip the cache and let every request through.
+        throttles._down_until = 0.0
         self.keys = mock.patch.object(secret_scanning, "_fetch_keys", return_value={KEY_ID: _PEM})
         self.fetch = self.keys.start()
         self.addCleanup(self.keys.stop)
