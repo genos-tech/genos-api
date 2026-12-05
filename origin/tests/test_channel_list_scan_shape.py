@@ -149,6 +149,15 @@ class ChannelListLatestAndUnreadTests(BaseAPITestCase):
         )
         self.assertEqual(self._rows()["a"]["unreadCount"], 2)
 
+    def test_unread_is_exact_up_to_99_and_stops_at_100(self):
+        """The client shows 100 and more as "99+" (MIP-2729)."""
+        for unread, expected in ((0, 0), (42, 42), (99, 99), (100, 100), (150, 100)):
+            with self.subTest(unread=unread):
+                Message.objects.filter(channel=self.a).delete()
+                for _ in range(unread):
+                    self._message(self.a)
+                self.assertEqual(self._rows()["a"]["unreadCount"], expected)
+
     # ── the shape that keeps the plan cheap ──────────────────────────────
 
     def test_the_read_cursor_lookup_is_correlated_to_the_chat_not_to_each_message(self):
