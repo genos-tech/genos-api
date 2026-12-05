@@ -37,7 +37,12 @@ reporter).
 
 from __future__ import annotations
 
+from datetime import datetime, time
+from datetime import timezone as dt_timezone
 from typing import Any
+
+from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
@@ -346,6 +351,24 @@ def _entry(
     return entry
 
 
+def parse_since(raw: Any) -> datetime | None:
+    """`since` as an aware datetime: a date (start of that day, UTC) or a datetime. Shared with
+    `get_progress_history`."""
+    if raw in (None, ""):
+        return None
+    text = str(raw).strip()
+    try:
+        when = parse_datetime(text)
+        if when is None:
+            day = parse_date(text)
+            when = datetime.combine(day, time.min) if day else None
+    except ValueError:  # well formed, but no such day
+        when = None
+    if when is None:
+        raise ToolError(f"`since` must be an ISO date or datetime (got {raw!r}).")
+    return when if timezone.is_aware(when) else timezone.make_aware(when, dt_timezone.utc)
+
+
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     raw_task_id = args.get("task_id")
     try:
@@ -359,6 +382,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except (TypeError, ValueError):
         raise ToolError(f"`limit` must be an integer (got {raw_limit!r}).")
     limit = max(1, min(limit, _MAX_LIMIT))
+    # MIP-2802: published over MCP only (`McpTool.surface_args`), so the in-app declaration stays.
+    since = parse_since(args.get("since")) if ctx.surface == "mcp" else None
 
     try:
         task = TaskMaster.objects.select_related("project").get(task_id=task_id)
@@ -382,10 +407,11 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # A deleted task's history is still readable — "who deleted this" is
     # exactly the question an audit read exists for.
+    activity = TaskActivity.objects.filter(task_id=task_id)
+    if since is not None:
+        activity = activity.filter(ts_created_at__gte=since)
     rows = list(
-        TaskActivity.objects.filter(task_id=task_id)
-        .select_related("actor")
-        .order_by("-ts_created_at", "-activity_id")[: limit + 1]
+        activity.select_related("actor").order_by("-ts_created_at", "-activity_id")[: limit + 1]
     )
     has_more = len(rows) > limit
     rows = rows[:limit]
@@ -425,6 +451,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "has_more": has_more,
         "__summary__": (
             f"{len(history)} change(s) on {task.display_id}, newest first"
+            + (f" since {since.isoformat()}" if since else "")
             + (" (older ones not shown — raise `limit`)" if has_more else "")
         ),
     }
