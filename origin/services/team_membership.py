@@ -231,9 +231,10 @@ def _stop_billing_of_closed_team(team_id) -> None:
 def remove_team_member(team_id, attendee_id) -> int:
     """Soft-delete a membership row and strip the access it underwrote.
 
-    Soft-delete preserves the rejoin path: `TeamMembersView.post`
-    un-deletes rather than inserting a duplicate, which the unique
-    constraint would refuse.
+    Soft-delete keeps the row: an invite or an approved join request
+    brings it back in place (`join_team`), rather than inserting a
+    duplicate the unique constraint would refuse. The departed person
+    cannot do that alone through `/team/join/` (MIP-2820).
 
     The cascade is the part that is easy to miss, and it runs in two
     directions. Outward, under cross-team sharing a team's roster is the

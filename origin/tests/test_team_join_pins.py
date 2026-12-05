@@ -277,16 +277,19 @@ class DirectJoinPins(JoinPinBase):
         self.assertTrue(self.in_general(self.carol))
         self.assert_told_once(self.carol)
 
-    def test_rejoining_by_yourself_is_via_self(self):
-        self.soft_delete(self.carol)
+    def test_a_departed_member_cannot_rejoin_by_themselves(self):
+        before = self.soft_delete(self.carol)
 
-        response = self.join(self.carol, self.carol)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.join(self.carol, self.carol)
 
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertFalse(self.member_row(self.carol).is_deleted)
-        (event,) = self.events(SecurityAction.MEMBER_ADDED)
-        self.assertEqual(event.metadata, {"via": "self"})
-        self.assertEqual(event.actor_id, self.carol.id)
+        self.assertEqual(response.status_code, 403, response.data)
+        self.assertTrue(self.member_row(self.carol).is_deleted)
+        self.assertEqual(self.member_row(self.carol).ts_updated_at, before.ts_updated_at)
+        self.assert_no_signals()
+        self.assertEqual(self.events(SecurityAction.MEMBER_ADDED), [])
+        self.assertFalse(self.in_general(self.carol))
+        self.push.assert_not_called()
 
     def test_the_owner_without_a_row_joins_themselves_via_self(self):
         TeamMembers.objects.filter(team=self.team, attendee=self.user).delete()
