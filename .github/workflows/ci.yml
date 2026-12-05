@@ -68,8 +68,10 @@ jobs:
   # 9,700 tests in a row: ~13 minutes, with 11.8 of them in the test run, and
   # every PR waited for all of it. Each shard installs the same locked deps and
   # runs a third of the test modules (scripts/ci_test_shard.py: every module in
-  # exactly one shard, balanced by test count). Coverage is not collected here:
-  # it gates nothing and is combined only on pushes to main (below).
+  # exactly one shard, balanced by test count). Inside a shard the tests run in
+  # 4 processes, one per vCPU of the runner, each with its own copy of the test
+  # database (MIP-2856). Coverage is not collected here: it gates nothing and has
+  # its own nightly workflow (coverage.yml).
   backend-django-shards:
     name: backend-django shard ${{ matrix.shard }}/3
     needs: changes
@@ -114,6 +116,15 @@ jobs:
         id: setup-python
         with:
           python-version: "3.11"
+      # The database is thrown away with the job, so it need not survive a crash:
+      # no waiting for the disk (MIP-2856). All three settings apply on reload.
+      - name: Turn off Postgres durability
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
       # Seconds, no install: two leaf migrations fail here instead of after the run (MIP-1098).
       # The merge-time guard is migration-guard.yml.
       - name: Migration leaf check
@@ -149,7 +160,7 @@ jobs:
       - name: Tests (shard ${{ matrix.shard }}/3)
         run: |
           pipenv run python scripts/ci_test_shard.py --report 3
-          pipenv run python manage.py test $(pipenv run python scripts/ci_test_shard.py ${{ matrix.shard }} 3) --settings=apis.settings_test
+          pipenv run python manage.py test $(pipenv run python scripts/ci_test_shard.py ${{ matrix.shard }} 3) --settings=apis.settings_test --parallel 4
 
   # Single stable check context for the shards above.
   #
@@ -191,94 +202,6 @@ jobs:
           [ "$SHARDS" = "success" ] && exit 0
           echo "::error::test shards reported '$SHARDS'"
           exit 1
-
-  # Coverage: the whole suite in one job, as before, but only on pushes to main
-  # (MIP-1095). It gates nothing and is not a required check; running it on every
-  # PR made each PR wait for a report. A skipped job reports success. The shards
-  # above are the tests that gate a merge.
-  backend-django-coverage:
-    name: backend-django-coverage (report-only)
-    needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    # Dockerfile is python:3.11-slim and the code has no 3.12+ syntax, so 3.11
-    # is the correct prod-parity version here.
-    env:
-      PIPENV_PIPFILE: ${{ github.workspace }}/Pipfile
-      PIPENV_VENV_IN_PROJECT: "1"
-      # Only DATABASE_URL is truly required (else settings fall back to an
-      # unreachable hardcoded host). API keys default to "" and clients are
-      # mocked, so they are intentionally NOT set.
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/origin
-      DJANGO_SETTINGS_MODULE: apis.settings_test
-      DJANGO_SECRET_KEY: ci-test-secret-key
-      JWT_SECRET_KEY: ci-test-secret-key
-    services:
-      postgres:
-        # Match the local/Railway Postgres major (local docker-compose uses
-        # postgres:15).
-        image: postgres:15
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: origin
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: setup-python
-        with:
-          python-version: "3.11"
-      - run: pip install pipenv==2026.7.1
-      - name: Cache venv
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .venv
-          # The exact Python version is in the key on purpose. A venv's
-          # `bin/python` is a symlink into /opt/hostedtoolcache/Python/<x.y.z>,
-          # and GitHub hands out runners from more than one image: 20261021
-          # has 3.11.17, 20261028 has 3.11.18. A venv cached from one and
-          # restored on the other has a dangling `bin/python`, and `pipenv sync`
-          # dies with FileNotFoundError before any test runs (MIP-1050).
-          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-pipenv-${{ hashFiles('Pipfile.lock') }}
-      - name: Install deps (locked prod deps + test tooling)
-        # django-anymail[resend] is in Pipfile.lock, so `pipenv sync`
-        # installs it. The unpinned install that used to follow is gone:
-        # it fetched whatever PyPI had that day, on every run.
-        run: |
-          pipenv sync
-          pipenv run pip install -r requirements-dev.txt
-      - name: Tests + coverage
-        # No --parallel: keeps coverage capture simple/correct.
-        run: |
-          pipenv run coverage run manage.py test origin.tests --settings=apis.settings_test
-          pipenv run coverage xml
-          pipenv run coverage report
-      # Coverage is a report, not a gate: this job's verdict is the test run
-      # above. `continue-on-error` keeps an upload failure from turning a
-      # green test run red — the account-wide artifact storage quota is a
-      # shared resource, so a build in ANOTHER repo can exhaust it and fail
-      # this step for reasons that have nothing to do with this commit. That
-      # is not a signal worth blocking a merge on (and it did block one).
-      #
-      # `retention-days` is the other half: these were uploaded with the
-      # 90-day default and never pruned, so every run's ~80KB report was
-      # still counted against the quota months later. Coverage is read, if
-      # at all, while its PR is open, so a week is plenty.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        continue-on-error: true
-        with:
-          name: django-coverage
-          path: coverage.xml
-          if-no-files-found: ignore
-          retention-days: 7
 
   backend-django-lint:
     name: backend-django-lint (report-only)
