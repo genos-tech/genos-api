@@ -274,13 +274,27 @@ def _get_channel_for_roster_admin(channel_id, user):
     raise Http404("Channel not found.")
 
 
+# A list badge reads "99+" from here on, so nothing past it is counted.
+UNREAD_COUNT_CAP = 100
+
+
+class _RowCount(Subquery):
+    """How many rows a subquery returns. `Count` cannot wrap a sliced queryset."""
+
+    template = "(SELECT COUNT(*) FROM (%(subquery)s) _capped)"
+    output_field = IntegerField()
+
+
 def _annotate_unread(qs, user):
-    """Attach `_unread_count` to each channel in qs: the EXACT count of
+    """Attach `_unread_count` to each channel in qs: the count, capped at `UNREAD_COUNT_CAP`, of
     main-timeline (`main_timeline_q`), non-deleted messages whose seq is beyond the user's
     main-timeline read cursor. A single correlated COUNT subquery (NOT
     N+1). `seq` is allocated per channel across thread replies AND
     soft-deleted rows, so a `latest_seq - read_seq` difference would
     over-count — hence the explicit COUNT.
+
+    The client shows 100 or more as "99+" (MIP-2729), so at most that many rows are read per
+    channel: the cost no longer grows with the number of unread messages.
     """
     # The user's main-timeline read cursor seq for THE CHANNEL: `OuterRef(OuterRef("pk"))` is the Channel
     # (two levels out), so the cursor is read once per channel. It used to be correlated to the unread
@@ -292,7 +306,7 @@ def _annotate_unread(qs, user):
         thread_root__isnull=True,
     ).values("last_read_message__seq")[:1]
 
-    unread_count = (
+    unread = (
         Message.objects.filter(
             main_timeline_q(),
             channel=OuterRef("pk"),
@@ -300,11 +314,9 @@ def _annotate_unread(qs, user):
             seq__gt=Coalesce(Subquery(read_cursor_seq), 0),
         )
         .order_by()
-        .values("channel")
-        .annotate(c=Count("id"))
-        .values("c")[:1]
+        .values("id")[:UNREAD_COUNT_CAP]
     )
-    return qs.annotate(_unread_count=Coalesce(Subquery(unread_count), 0))
+    return qs.annotate(_unread_count=_RowCount(unread))
 
 
 def _annotate_latest_and_unread(qs, user):
