@@ -167,7 +167,17 @@ def is_project_member(project_id, user_id, *, live_only: bool = False) -> bool:
         owned = owned.filter(is_deleted=False)
         member = member.filter(project__is_deleted=False)
     if _no_such(lambda: owned.exists()):
-        return True
+        # The owner FK counts only while its holder is on the project's team (MIP-2829): a
+        # departure hands the project over, and this covers what was not (owners who left before,
+        # or a team with no live owner to take it). One more query, only for the owner. An owner
+        # off the team who still holds a seat (ownership handed to a guest) passes below.
+        team_id = (
+            ProjectMaster.objects.filter(project_id=project_id)
+            .values_list("team_id", flat=True)
+            .first()
+        )
+        if team_id is None or is_team_member(team_id, user_id):
+            return True
     return _no_such(lambda: member.exists())
 
 
@@ -564,7 +574,6 @@ def external_visible_user_ids(team_id, user_id) -> set:
     return _no_such(_query, default=set())
 
 
-
 def shell_visible_user_ids(team_ids, user_id) -> dict:
     """`guest_visible_user_ids | external_visible_user_ids` for many teams at once.
 
@@ -653,6 +662,7 @@ def shell_visible_user_ids(team_ids, user_id) -> dict:
         for tid in ids:
             visible[tid] |= external_visible_user_ids(tid, user_id)
     return visible
+
 
 def can_access_task(
     task_id, user_id, *, include_deleted: bool = False, include_gone_project: bool = False

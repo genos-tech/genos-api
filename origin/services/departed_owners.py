@@ -126,19 +126,37 @@ def _not_on_team(model, team_field: str = "team_id"):
 
 
 def _departed_owner_projects():
-    return _not_on_team(ProjectMaster)
+    # An owner off the team who still holds a seat is a guest the project was handed to: theirs.
+    seat = ProjectMembers.objects.filter(
+        project_id=OuterRef("project_id"), attendee_id=OuterRef("owner_id")
+    )
+    return _not_on_team(ProjectMaster).exclude(Exists(seat))
 
 
 def _departed_owner_folders():
+    from origin.models.note.common_note_models import NoteFolderPermission
     from origin.models.note.personal_note_models import PersonalNoteFolder
+    from origin.views.utils.note_role import ROLE_OWNER
 
-    return _not_on_team(PersonalNoteFolder).filter(scope=PersonalNoteFolder.SCOPE_TEAM)
+    # A guest of a shared folder may create a subfolder in it and holds an Owner grant on it: theirs.
+    grant = NoteFolderPermission.objects.filter(
+        folder_id=OuterRef("folder_id"), user_id=OuterRef("owner_id"), role_id=ROLE_OWNER
+    )
+    return (
+        _not_on_team(PersonalNoteFolder)
+        .filter(scope=PersonalNoteFolder.SCOPE_TEAM)
+        .exclude(Exists(grant))
+    )
 
 
 def _departed_owner_groups():
-    from origin.models.chat.unified_models import Channel, ChannelKind
+    from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 
-    return _not_on_team(Channel).filter(kind=ChannelKind.GM, is_deleted=False)
+    # Still in the chat (an external participant it was handed to): theirs.
+    seat = ChannelMember.objects.filter(
+        channel_id=OuterRef("pk"), user_id=OuterRef("owner_id"), is_deleted=False
+    )
+    return _not_on_team(Channel).filter(kind=ChannelKind.GM, is_deleted=False).exclude(Exists(seat))
 
 
 @dataclass(frozen=True)

@@ -62,16 +62,20 @@ class Base(BaseAPITestCase):
         )
 
     def _leave_row_only(self, user):
-        """A departure written before this fix: the row goes, the owner FK stays."""
+        """A departure written before this fix: the rows go (as `drop_in_team_access` deletes
+        them), the owner FKs stay."""
+        from origin.models.chat.unified_models import ChannelMember
+        from origin.models.note.common_note_models import NoteFolderPermission
+
         TeamMembers.objects.filter(team=self.team, attendee=user).update(is_deleted=True)
         ProjectMembers.objects.filter(project__team=self.team, attendee=user).delete()
+        ChannelMember.objects.filter(channel__team=self.team, user=user).update(is_deleted=True)
+        NoteFolderPermission.objects.filter(team=self.team, user=user).delete()
 
 
 class InviteGuardTests(Base):
     def test_a_departed_owner_cannot_invite_themselves_back_as_guest(self):
         self._leave_row_only(self.user2)
-        # The owner FK alone still passes the project guards: this is the hole the guard closes.
-        self.assertTrue(is_project_member(self.project.project_id, self.user2.id))
 
         res = self._invite_self_as_guest(self.user2)
 
@@ -117,6 +121,45 @@ class InviteGuardTests(Base):
         )
         res = self._invite_self_as_guest(guest)
         self.assertEqual(res.status_code, 403, res.data)
+
+
+class OwnerFkAloneTests(Base):
+    """An owner who left before the hand-over shipped (FK kept) is refused by the guards
+    themselves, without the backfill."""
+
+    def test_a_departed_owner_is_not_a_project_member_and_not_its_owner(self):
+        self._leave_row_only(self.user2)
+        self.assertFalse(is_project_member(self.project.project_id, self.user2.id))
+        self.assertNotEqual(resolve_project_role(self.project, self.user2.id), OWNER)
+
+    def test_a_current_owner_without_a_seat_is_still_the_owner(self):
+        ProjectMembers.objects.filter(project=self.project, attendee=self.user2).delete()
+        self.assertTrue(is_project_member(self.project.project_id, self.user2.id))
+        self.assertEqual(resolve_project_role(self.project, self.user2.id), OWNER)
+
+    def test_a_guest_the_project_was_handed_to_keeps_it(self):
+        guest = User.objects.create_user(username="g", email="g@agency.example", password="pw")
+        ProjectMembers.objects.create(
+            team=self.team, project=self.project, attendee=guest, member_role="guest"
+        )
+        self.project.owner = guest
+        self.project.save(update_fields=["owner"])
+        self.assertTrue(is_project_member(self.project.project_id, guest.id))
+        self.assertEqual(resolve_project_role(self.project, guest.id), OWNER)
+        self.assertEqual(departed_owners.pending().projects, 0)
+
+    def test_a_departed_group_owner_does_not_act_as_owner(self):
+        from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
+        from origin.services.deleted_account_channel_owners import acts_as_owner
+
+        gm = Channel.objects.create(
+            team=self.team, kind=ChannelKind.GM, title="G", owner=self.user2
+        )
+        ChannelMember.objects.create(channel=gm, user=self.user2, role="owner")
+        self.assertTrue(acts_as_owner(gm, self.user2.id))
+        self._leave_row_only(self.user2)
+        ChannelMember.objects.filter(user=self.user2).update(is_deleted=True)
+        self.assertFalse(acts_as_owner(gm, self.user2.id))
 
 
 class HandOverOnDepartureTests(Base):
@@ -303,6 +346,39 @@ class FolderCreatorTests(_NotesAndChats):
             action=SecurityAction.OWNER_TRANSFERRED, target_id=str(self.folder.folder_id)
         )
         self.assertEqual(event.metadata["via"], "member_left_team")
+
+    def test_a_guest_creator_with_an_owner_grant_is_not_departed(self):
+        from origin.models.note.common_note_models import NoteFolderPermission
+        from origin.models.note.personal_note_models import PersonalNoteFolder
+        from origin.views.utils.note_role import ROLE_OWNER
+
+        guest = User.objects.create_user(username="g", email="g@agency.example", password="pw")
+        sub = PersonalNoteFolder.objects.create(
+            team=self.team,
+            owner=guest,
+            name="Guest's",
+            scope=PersonalNoteFolder.SCOPE_TEAM,
+            parent_folder_id=self.folder.folder_id,
+        )
+        NoteFolderPermission.objects.create(
+            team=self.team, folder=sub, user=guest, role_id=ROLE_OWNER
+        )
+        self.assertEqual(departed_owners.pending().folders, 0)
+
+    def test_a_departed_creator_leaves_the_search_acl(self):
+        from origin.views.utils.note_folder_role import (
+            folder_ancestor_grant_user_ids,
+            load_team_folder_index,
+        )
+
+        self._leave_row_only(self.user2)
+        from origin.models.note.common_note_models import NoteFolderPermission
+
+        NoteFolderPermission.objects.filter(user=self.user2).delete()
+        ids = folder_ancestor_grant_user_ids(
+            self.folder.folder_id, load_team_folder_index(self.team.team_id)
+        )
+        self.assertNotIn(str(self.user2.id), ids)
 
     def test_backfill_hands_over_a_departed_creators_folder(self):
         from origin.models.note.personal_note_models import PersonalNoteFolder

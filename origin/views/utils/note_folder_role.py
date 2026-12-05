@@ -274,7 +274,9 @@ def folder_ancestor_grant_user_ids(folder_id, folders_by_id):
             )
             if uid is not None
         )
-        if folder.owner_id is not None:
+        # The creator, while still on the team: the same rule as the creator fallback in
+        # `resolve_role_in_index` (MIP-2829), so search and notifications agree with it.
+        if folder.owner_id is not None and is_team_member(folder.team_id, folder.owner_id):
             out.add(str(folder.owner_id))
 
         if folder.visibility is not None:
