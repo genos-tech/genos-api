@@ -737,32 +737,48 @@ def _variant_runner(
     context_terms: Optional[list[str]],
 ):
     """The lanes of ONE query variant, as a function that is safe to run on a
-    worker thread: keyword search, query embedding and vector search, fused
-    with RRF. Returns `variant -> fused chunk list`.
+    worker thread: keyword search and query embedding side by side, then vector
+    search, fused with RRF. Returns `variant -> fused chunk list`.
 
     A worker thread that touched the ORM (the embedding's spend row) owns a
     connection of its own, so the wrapper closes it rather than leaving it to
     GC.
     """
 
+    def embed_query(variant: str) -> list[float]:
+        try:
+            # Tagged so the cost report can separate query-time
+            # embeds from index-time ones (purpose="index").
+            with spend_purpose("embed_query"):
+                return embed_one(variant)
+        finally:
+            db.connections.close_all()
+
     def run_variant(variant: str) -> list[dict]:
-        keyword_hits = _run_keyword(
-            client,
-            index,
-            variant,
-            base_filter,
-            pool_size,
-            for_agent=for_agent,
-            tiered=tiered,
-            context_terms=context_terms,
-        )
+        # The embedding does not depend on the keyword lane, so it is asked for first
+        # and awaited after (MIP-2733).
+        embedder: Optional[ThreadPoolExecutor] = None
+        if use_vector:
+            embedder = ThreadPoolExecutor(max_workers=1)
+            embedding = embedder.submit(contextvars.copy_context().run, embed_query, variant)
+        try:
+            keyword_hits = _run_keyword(
+                client,
+                index,
+                variant,
+                base_filter,
+                pool_size,
+                for_agent=for_agent,
+                tiered=tiered,
+                context_terms=context_terms,
+            )
+        finally:
+            if embedder is not None:
+                embedder.shutdown(wait=False)
         vector_hits: list[dict] = []
         if use_vector:
             try:
-                # Tagged so the cost report can separate query-time
-                # embeds from index-time ones (purpose="index").
-                with spend_purpose("embed_query"):
-                    qvec = embed_one(variant)
+                qvec = embedding.result()
                 vector_hits = _run_vector(
                     client,
                     index,
@@ -1723,26 +1739,38 @@ def _run_keyword_tiered(
     # role (`genos_app`, genos-platform security/roles.yml) holds index
     # permissions on knowledge_chunks*, and the security plugin checks
     # `_msearch` as a cluster action it doesn't grant (403).
-    try:
-        term_hits = list(client.search(index=index, body=body).get("hits", {}).get("hits", []))
-    except NotFoundError:
-        return []
+    def run(search_body: dict) -> list[dict]:
+        return list(client.search(index=index, body=search_body).get("hits", {}).get("hits", []))
+
     if not _is_multi_token(query):
+        try:
+            term_hits = run(body)
+        except NotFoundError:
+            return []
         # One word: every hit contains it (or its stem/prefix).
         for h in term_hits:
             h["_lexical_tier"] = TIER_ALL_WORDS
         return term_hits
 
+    # The tier queries do not depend on the any-word one, so they run beside it (MIP-2733).
+    tiers = _tier_queries(query)
     tier_hits: dict[int, list[dict]] = {}
-    for tier, clause in _tier_queries(query):
-        clause = _with_context(clause, context_terms, _TIER_CONTEXT_FIELDS)
-        tier_body = {**body, "query": {"bool": {"must": clause, "filter": base_filter}}}
+    with ThreadPoolExecutor(max_workers=len(tiers)) as pool:
+        futures = {}
+        for tier, clause in tiers:
+            clause = _with_context(clause, context_terms, _TIER_CONTEXT_FIELDS)
+            tier_body = {**body, "query": {"bool": {"must": clause, "filter": base_filter}}}
+            futures[tier] = pool.submit(contextvars.copy_context().run, run, tier_body)
         try:
-            resp = client.search(index=index, body=tier_body)
-            tier_hits[tier] = list(resp.get("hits", {}).get("hits", []))
-        except Exception:  # noqa: BLE001 — the any-word hits stand on their own
-            log.warning("Keyword lane: tier %s query failed; skipping it", tier, exc_info=True)
-            tier_hits[tier] = []
+            term_hits = run(body)
+        except NotFoundError:
+            return []
+        for tier, future in futures.items():
+            try:
+                tier_hits[tier] = future.result()
+            except Exception:  # noqa: BLE001 — the any-word hits stand on their own
+                log.warning("Keyword lane: tier %s query failed; skipping it", tier, exc_info=True)
+                tier_hits[tier] = []
     return _order_by_tier(term_hits, tier_hits, size)
 
 
