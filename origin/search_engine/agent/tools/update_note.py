@@ -70,7 +70,7 @@ log = logging.getLogger(__name__)
 _NOTE_TYPE_CODE = {"personal": NOTE_TYPE_PERSONAL, "task": NOTE_TYPE_TASK, "chat": NOTE_TYPE_CHAT}
 
 
-def _wrap_blocknote(text: str, ctx: ToolContext) -> list[dict[str, Any]]:
+def _wrap_blocknote(text: str, ctx: ToolContext, stored: Any = None) -> list[dict[str, Any]]:
     """Parse the agent's markdown into structured BlockNote blocks so an
     updated note keeps headings / lists / emphasis instead of collapsing
     to one flat paragraph. Citation tokens (`[prose](task:12)`, bare
@@ -82,7 +82,7 @@ def _wrap_blocknote(text: str, ctx: ToolContext) -> list[dict[str, Any]]:
         entity_link_resolver=lambda token: resolve_note_entity_link(
             token, team_id=ctx.team_id, user_id=ctx.user_id
         ),
-        entity_chip_resolver=chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id),
+        entity_chip_resolver=chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id, stored=stored),
     )
 
 
@@ -349,7 +349,7 @@ def _apply_changes(
             changed.append("title")
 
     if has_body:
-        new_body = _wrap_blocknote((args.get("content_text") or "").strip(), ctx)
+        new_body = _wrap_blocknote((args.get("content_text") or "").strip(), ctx, note.body)
         if new_body != (note.body or []):
             note.body = new_body
             update_fields.append("body")

@@ -61,7 +61,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     comment = load_own_comment(task, args.get("comment_id"), ctx)
 
     try:
-        newly_mentioned = edit_comment(comment, _wrap_blocknote(body_text, ctx))
+        newly_mentioned = edit_comment(
+            comment, _wrap_blocknote(body_text, ctx, comment.comment_body)
+        )
     except Exception as e:  # noqa: BLE001
         ref = log_failure("update_comment tool failed", e)
         raise ToolError(f"Failed to edit the comment (ref {ref}).")

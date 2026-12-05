@@ -58,20 +58,50 @@ _GM_CHAT_RE = re.compile(rf"^chat:gm:({_UUID})$")
 ChipResolver = Callable[[str], "dict[str, Any] | None"]
 
 
-def chip_resolver(*, team_id: str, user_id: str) -> ChipResolver:
+def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipResolver:
     """A resolver bound to the writer, caching per token for one body (a
-    body that names the same task five times reads it once)."""
+    body that names the same task five times reads it once).
+
+    `stored` is the body an edit is replacing. A writer who may not make a
+    group chip keeps the ones already in it, exactly as stored (MIP-2852):
+    an edit elsewhere must not turn a member's mention into text and retract it."""
     cache: dict[str, dict[str, Any] | None] = {}
 
     def resolve(token: str) -> dict[str, Any] | None:
         token = (token or "").strip()
         if token not in cache:
             cache[token] = resolve_chip(token, team_id=team_id, user_id=user_id)
+            if cache[token] is None and _GROUP_RE.match(token):
+                cache[token] = _stored_group_chips(stored).get(token)
         chip = cache[token]
         # A fresh copy per use: blocks are mutated downstream (ids).
         return {"type": chip["type"], "props": dict(chip["props"])} if chip else None
 
     return resolve
+
+
+def _stored_group_chips(body: Any) -> dict[str, dict[str, Any]]:
+    """`group:<id>` → the group chip node of a stored body, from the places a mention counts.
+
+    Inline content and child blocks only, as the mention extractor reads them. A chip in a
+    table notifies no one, so keeping it would let a writer copy it into a paragraph and
+    notify the whole group."""
+    found: dict[str, dict[str, Any]] = {}
+    pending = [body]
+    while pending:
+        blocks = pending.pop()
+        for block in blocks if isinstance(blocks, list) else []:
+            if not isinstance(block, dict):
+                continue
+            pending.append(block.get("children"))
+            inline = block.get("content")
+            for node in inline if isinstance(inline, list) else []:
+                if not isinstance(node, dict) or node.get("type") != "mentionGroup":
+                    continue
+                props = node.get("props")
+                if isinstance(props, dict):
+                    found[f"group:{props.get('groupId')}"] = node
+    return found
 
 
 def resolve_chip(token: str, *, team_id: str, user_id: str) -> dict[str, Any] | None:

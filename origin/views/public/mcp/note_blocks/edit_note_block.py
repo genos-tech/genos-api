@@ -143,6 +143,9 @@ def run_edit(
     note = ref.note
     # An HTML note's blocks are only the placeholder made from its page (MIP-2214).
     refuse_html_text_edit(note, ref.note_id)
+    if new_blocks:
+        # Parsed again against the note, so the writer keeps its group chips (MIP-2852).
+        new_blocks = _wrap_blocknote(args["content_text"].strip(), ctx, note.body)
 
     try:
         done = collab_push.edit_note_block(
