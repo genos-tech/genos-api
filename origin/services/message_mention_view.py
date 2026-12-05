@@ -80,6 +80,9 @@ def member_copy(message, room_mentions: list, *, actor_id):
     from origin.services.channel_scope import chat_member_rows
     from origin.views.utils.scope_guards import is_team_member
 
+    # The room copy already holds every (prefetched) row, as in any chat without a guest.
+    if len(room_mentions) == len(message.mentions.all()):
+        return None
     team_id = message.channel.team_id
     if not extract_mention_group_ids(message.body) or not is_team_member(team_id, actor_id):
         return None
