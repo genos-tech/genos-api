@@ -11,10 +11,11 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from origin.models.chat.unified_models import Channel, ChannelKind
+from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.skills.skill_models import Skill, SkillInstall
 from origin.models.task.task_models import TaskMaster
 from origin.services import team_reset
 from origin.services.demo_seeder import create_demo_environment
@@ -100,6 +101,26 @@ class ResetTestTeamTests(CheapFlushTransactionTestCase):
         Channel.objects.filter(
             pk=Channel.objects.filter(team=self.team, kind=ChannelKind.GM).first().pk
         ).update(is_external=True)
+        self._refused()
+
+    def test_refused_for_a_team_of_the_system(self):
+        system = self._outsider("reset_system")
+        User.objects.filter(pk=system.pk).update(is_system_user=True)
+        TeamMaster.objects.filter(pk=self.team.pk).update(owner=system)
+        self._refused()
+
+    def test_refused_with_a_skill_that_is_public(self):
+        Skill.objects.create(team=self.team, owner=self.owner, slug="s", visibility="public")
+        self._refused()
+
+    def test_refused_when_someone_outside_installed_a_skill(self):
+        skill = Skill.objects.create(team=self.team, owner=self.owner, slug="s")
+        SkillInstall.objects.create(user=self._outsider("installer"), skill=skill, version_no=1)
+        self._refused()
+
+    def test_refused_with_a_chat_member_who_is_not_internal(self):
+        channel = Channel.objects.filter(team=self.team, kind=ChannelKind.GM).first()
+        ChannelMember.objects.create(channel=channel, user=self._outsider("chatter"))
         self._refused()
 
     def test_no_audit_row_no_delete(self):

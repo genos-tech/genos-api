@@ -23,8 +23,8 @@ from django.db import transaction
 from django.db.models import Q
 
 from origin.models.chat.auto_join_models import ChannelAutoJoin
-from origin.models.chat.todo_models import ToDoCategory, ToDoItem
-from origin.models.chat.unified_models import Channel, ChannelKind
+from origin.models.chat.todo_models import ToDoCategory, ToDoGroup, ToDoItem
+from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
 from origin.models.common.mention_group_models import MentionGroupMaster
 from origin.models.common.sample_data_models import SampleDataMarker
 from origin.models.common.schedule_models import MemberSchedule
@@ -33,7 +33,12 @@ from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectLabel, ProjectMaster, ProjectMembers
-from origin.models.skills.skill_models import Skill
+from origin.models.skills.skill_models import (
+    VISIBILITY_PUBLIC,
+    Skill,
+    SkillInstall,
+    SkillStar,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,15 +56,10 @@ def refusal(team_id) -> str | None:
         return "the team is closed"
     if team.is_demo:
         return "a demo team has its own teardown"
-    # Everyone with any tie to the team, ended memberships included: their content is in it.
-    people = {team.owner_id}
-    people |= set(TeamMembers.objects.filter(team=team).values_list("attendee_id", flat=True))
-    people |= set(
-        ProjectMembers.objects.filter(Q(team=team) | Q(project__team=team)).values_list(
-            "attendee_id", flat=True
-        )
-    )
-    people.discard(None)
+    # The official catalog's team has a system owner and no people: never a test team.
+    if team.owner is not None and team.owner.is_system_user:
+        return "the team belongs to the system"
+    people = _people(team)
     outside = CustomUser.objects.filter(id__in=people, is_system_user=False).filter(
         Q(is_internal=False) | Q(is_demo=True)
     )
@@ -70,7 +70,42 @@ def refusal(team_id) -> str | None:
         or Channel.objects.filter(team=team, is_external=True).exists()
     ):
         return "the team shares with, or is shared to by, another team"
+    if _skills_reach_outside(team, people):
+        return "a skill of the team is official, public or used outside it"
     return None
+
+
+def _people(team) -> set:
+    """Everyone with any tie to the team, ended ties included: their content is in it."""
+    people = {team.owner_id}
+    for rows, field in (
+        (TeamMembers.objects.filter(team=team), "attendee_id"),
+        (ProjectMembers.objects.filter(Q(team=team) | Q(project__team=team)), "attendee_id"),
+        (ProjectMaster.objects.filter(team=team), "owner_id"),
+        (ChannelMember.objects.filter(channel__team=team), "user_id"),
+        (Message._base_manager.filter(channel__team=team), "sender_id"),
+        (PersonalNoteMaster.objects.filter(team=team), "owner_id"),
+        (ChatNoteMaster.objects.filter(team=team), "owner_id"),
+        (PersonalNoteFolder.objects.filter(team=team), "owner_id"),
+        (ToDoGroup.objects.filter(team=team), "user_id"),
+        (Skill.objects.filter(team=team), "owner_id"),
+    ):
+        people |= set(rows.values_list(field, flat=True).distinct())
+    people.discard(None)
+    return people
+
+
+def _skills_reach_outside(team, people) -> bool:
+    """Deleting a skill takes other people's installs and stars with it."""
+    skills = Skill.objects.filter(team=team)
+    if skills.filter(Q(is_official=True) | Q(visibility=VISIBILITY_PUBLIC)).exists():
+        return True
+    if Skill.objects.filter(forked_from__team=team).exclude(team=team).exists():
+        return True
+    return any(
+        model.objects.filter(skill__team=team).exclude(user_id__in=people).exists()
+        for model in (SkillInstall, SkillStar)
+    )
 
 
 def _projects(team):
@@ -181,8 +216,14 @@ def _steps(team):
         yield "group chats", lambda c=channel: delete_group_chat(c, mode=HARD)
 
     def blank(channel, user):
-        while force_delete_my_messages(channel, actor=user).remaining:
-            pass
+        left = None
+        while True:
+            now = force_delete_my_messages(channel, actor=user).remaining
+            if not now:
+                return
+            if left is not None and now >= left:
+                raise RuntimeError("messages stay")
+            left = now
 
     # What stays (the default chats and direct messages): each person blanks their own messages.
     for channel in Channel.objects.filter(
