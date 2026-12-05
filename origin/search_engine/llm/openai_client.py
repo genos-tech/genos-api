@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from typing import Any, Iterator
 
@@ -64,19 +65,32 @@ log = logging.getLogger(__name__)
 _client: OpenAI | None = None
 
 
+def _build_client() -> OpenAI:
+    api_key = settings.SEARCH_ENGINE.get("OPENAI_API_KEY") or ""
+    if not api_key:
+        raise RuntimeError(
+            "An OpenAI model was selected but OPENAI_API_KEY is not set. "
+            "Get a key from https://platform.openai.com/api-keys and set "
+            "OPENAI_API_KEY in the environment. Note GPT does NOT route "
+            "through Vertex — this is a separate OpenAI account and bill."
+        )
+    return OpenAI(api_key=api_key)
+
+
+# One client per process. Built under a lock: two threads making the first call at once (a fresh
+# gunicorn worker taking two requests) would each build a client, and the one that loses the race is
+# garbage-collected, whose __del__ closes the HTTP connection pool under the other thread's call in
+# flight ("Cannot send a request, as the client has been closed").
+_client_lock = threading.Lock()
+
+
 def _get_client() -> OpenAI:
     """Singleton accessor for the OpenAI SDK client."""
     global _client
     if _client is None:
-        api_key = settings.SEARCH_ENGINE.get("OPENAI_API_KEY") or ""
-        if not api_key:
-            raise RuntimeError(
-                "An OpenAI model was selected but OPENAI_API_KEY is not set. "
-                "Get a key from https://platform.openai.com/api-keys and set "
-                "OPENAI_API_KEY in the environment. Note GPT does NOT route "
-                "through Vertex — this is a separate OpenAI account and bill."
-            )
-        _client = OpenAI(api_key=api_key)
+        with _client_lock:
+            if _client is None:
+                _client = _build_client()
     return _client
 
 
