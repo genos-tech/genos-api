@@ -43,8 +43,16 @@ from origin.views.utils.note_version import (
     snapshot_note_version,
 )
 from origin.views.utils.quota_guards import check_monthly_creation_quota
-from origin.views.utils.request_validators import validate_request_data, validate_request_user
-from origin.views.utils.scope_guards import can_access_task, is_project_member
+from origin.views.utils.request_validators import (
+    as_int,
+    validate_request_data,
+    validate_request_user,
+)
+from origin.views.utils.scope_guards import (
+    can_access_task,
+    is_project_member,
+    require_team_participant_or_response,
+)
 from origin.views.utils.upload_validation import check_attachment_upload
 
 logger = logging.getLogger(__name__)
@@ -446,6 +454,12 @@ class TaskNoteMasterView(AuthenticatedAPIView):
         if res := validate_request_user(str(request_user_id), str(data["owner"])):
             return res
 
+        # The note goes on a task the caller can open, in a team they take part in.
+        if not can_access_task(data["task"], request_user_id):
+            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+        if res := require_team_participant_or_response(request.user, data["team"]):
+            return res
+
         # The named project AND the task's own project: the body's `project_id` is the client's, so
         # a live one could be paired with a task of an archived project. Only a project the caller is
         # on is checked, so the answer never says whether someone else's project is archived.
@@ -455,12 +469,26 @@ class TaskNoteMasterView(AuthenticatedAPIView):
             ):
                 return res
 
+        # Under the task's own project, never another the client names.
+        if not TaskMaster.objects.filter(task_id=data["task"], project_id=data["project"]).exists():
+            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+
         # Tier quota: monthly note-creation cap (shared across
         # personal / task / chat notes).
         if res := check_monthly_creation_quota(request_user_id, NOTE_CREATE_KEY, "note_create"):
             return res
 
         data["parent_note_id"] = request.data.get("parent_note_id")
+        # A sub-note stays on its parent's task.
+        if data["parent_note_id"] is not None:
+            parent_id = as_int(data["parent_note_id"])
+            if (
+                not TaskNoteMaster.objects.filter(note_id=parent_id, task_id=data["task"]).exists()
+                or get_effective_role(request_user_id, NOTE_TYPE, parent_id) is None
+            ):
+                return Response(
+                    {"error": "Parent note not found."}, status=status.HTTP_400_BAD_REQUEST
+                )
 
         serializer = TaskNoteMasterSerializer(data=data)
         if serializer.is_valid():
