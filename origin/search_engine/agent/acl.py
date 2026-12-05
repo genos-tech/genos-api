@@ -19,7 +19,7 @@ from django.core.exceptions import ValidationError
 
 from origin.models.chat.unified_models import Channel, ChannelMember
 from origin.models.note.common_note_models import NotePermissionMaster
-from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
+from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.views.utils.note_role import get_effective_role
@@ -318,11 +318,9 @@ def personal_note_acl_user_ids(*, owner_id, note_id: int, folder_id=_UNSET) -> s
     out |= note_grants_user_ids(NOTE_TYPE_PERSONAL, note_id)
 
     if folder_id is _UNSET:
-        folder_id = (
-            PersonalNoteMaster.objects.filter(note_id=note_id)
-            .values_list("folder_id", flat=True)
-            .first()
-        )
+        from origin.views.utils.note_folder_role import effective_folder_id  # noqa: PLC0415
+
+        folder_id = effective_folder_id(note_id)
     if folder_id is not None:
         out |= team_folder_acl_user_ids(folder_id)
     return out

@@ -15,7 +15,7 @@ from origin.search_engine.chunkers.note_chunker import refresh_personal_notes
 from origin.search_engine.llm import spend
 from origin.services import change_feed
 from origin.views.utils.note_acl_resync import collect_note_subtree_ids, purge_notes_from_index
-from origin.views.utils.note_folder_role import get_folder_role, is_team_member
+from origin.views.utils.note_folder_role import effective_folder_id, get_folder_role, is_team_member
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_VIEWER
 
 
@@ -62,8 +62,11 @@ def authorize_personal_note_move(
     is owner-only even for a team-folder editor: it would pull shared
     content into one person's private sidebar.
     """
-    in_team_space = is_team_folder(note.folder_id, team_id)
-    source_team_role = get_folder_role(user_id, note.folder_id, team_id) if in_team_space else None
+    source_folder_id = effective_folder_id(note.note_id)  # a sub-note: its root's
+    in_team_space = is_team_folder(source_folder_id, team_id)
+    source_team_role = (
+        get_folder_role(user_id, source_folder_id, team_id) if in_team_space else None
+    )
     # Authorship of a note in the team space counts only while its author is on the team
     # (MIP-2829): a removed author could otherwise pull the team's note into their own sidebar.
     is_owner = str(note.owner_id) == str(user_id) and (
@@ -76,6 +79,19 @@ def authorize_personal_note_move(
             raise NoteMoveRefused("You do not have permission to move this note.", 403)
         if (get_folder_role(user_id, target_folder_id, team_id) or ROLE_VIEWER) > ROLE_EDITOR:
             raise NoteMoveRefused("You do not have permission to add notes to that folder.", 403)
+        # Sub-notes ride along and take the folder's readers (MIP-2872), so entering Team Notes
+        # never carries along one that somebody else wrote.
+        if not in_team_space and (
+            PersonalNoteMaster.objects.filter(
+                note_id__in=collect_note_subtree_ids(note.note_id, team_id) - {note.note_id}
+            )
+            .exclude(owner=user_id)
+            .exists()
+        ):
+            raise NoteMoveRefused(
+                "This note has sub-notes written by other people, so it cannot move to Team Notes.",
+                403,
+            )
     else:
         if not is_owner:
             raise NoteMoveRefused("Only the note owner can move it.", 403)

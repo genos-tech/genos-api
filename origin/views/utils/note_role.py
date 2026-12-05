@@ -101,16 +101,16 @@ def get_effective_role(user_id, note_type, note_id, team_id=None):
     # NoteRoleCheckView, the Hocuspocus collab gate). The folder row
     # names its own team, so resolution stays correct either way.
     if note_type == NOTE_TYPE_PERSONAL:
-        folder_id = (
-            PersonalNoteMaster.objects.filter(note_id=note_id)
-            .values_list("folder_id", flat=True)
-            .first()
-        )
-        if folder_id is None:
-            return None
         # Local import: note_folder_role imports the ROLE_* constants
         # from this module.
-        from origin.views.utils.note_folder_role import get_folder_role  # noqa: PLC0415
+        from origin.views.utils.note_folder_role import (  # noqa: PLC0415
+            effective_folder_id,
+            get_folder_role,
+        )
+
+        folder_id = effective_folder_id(note_id)
+        if folder_id is None:
+            return None
 
         return get_folder_role(user_id, folder_id)
 
@@ -182,14 +182,11 @@ def readable_note_ids(user_id, note_type, note_ids) -> set:
         # Local import, as in `get_effective_role`.
         from origin.views.utils.note_folder_role import (  # noqa: PLC0415
             SCOPE_TEAM,
+            effective_folder_ids,
             readable_team_folder_roles,
         )
 
-        filed = dict(
-            PersonalNoteMaster.objects.filter(
-                note_id__in=rest, folder_id__isnull=False
-            ).values_list("note_id", "folder_id")
-        )
+        filed = {n: f for n, f in effective_folder_ids(rest).items() if f is not None}
         # One folder index per team, not one per note.
         teams = PersonalNoteFolder.objects.filter(
             folder_id__in=set(filed.values()), scope=SCOPE_TEAM
@@ -307,18 +304,23 @@ def personal_note_reader_pairs(user_ids, note_ids) -> set[tuple[str, int]]:
     if not wanted:
         return pairs
     pairs |= _explicit_pairs(who, NOTE_TYPE_PERSONAL, wanted)
-    filed: dict[int, int] = {}
-    for note, owner, folder in PersonalNoteMaster.objects.filter(note_id__in=wanted).values_list(
-        "note_id", "owner_id", "folder_id"
-    ):
+    rows = list(
+        PersonalNoteMaster.objects.filter(note_id__in=wanted).values_list(
+            "note_id", "owner_id", "team_id", "folder_id", "parent_note_id"
+        )
+    )
+    for note, owner, *_ in rows:
         if owner is not None and str(owner) in who:
             pairs.add((str(owner), note))
-        if folder is not None:
-            filed[note] = folder
-    if filed:
-        # Local import: note_folder_role imports the ROLE_* constants from this module.
-        from origin.views.utils.note_folder_role import team_folder_reader_pairs  # noqa: PLC0415
+    # Local import: note_folder_role imports the ROLE_* constants from this module.
+    from origin.views.utils.note_folder_role import (  # noqa: PLC0415
+        effective_folder_ids,
+        team_folder_reader_pairs,
+    )
 
+    placed = [(note, team, folder, parent) for note, _, team, folder, parent in rows]
+    filed = {n: f for n, f in effective_folder_ids(wanted, placed).items() if f is not None}
+    if filed:
         readers = team_folder_reader_pairs(who, set(filed.values()))
         pairs |= {
             (user, note)
