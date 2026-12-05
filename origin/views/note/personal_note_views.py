@@ -36,7 +36,11 @@ from origin.views.utils.note_version import (
     snapshot_note_version,
 )
 from origin.views.utils.quota_guards import check_monthly_creation_quota
-from origin.views.utils.request_validators import validate_request_data, validate_request_user
+from origin.views.utils.request_validators import (
+    as_int,
+    validate_request_data,
+    validate_request_user,
+)
 from origin.views.utils.upload_validation import check_attachment_upload
 
 logger = logging.getLogger(__name__)
@@ -161,6 +165,17 @@ class AllPersonalNoteMetaView(AuthenticatedAPIView):
         return Response(list(personal_notes), status=status.HTTP_200_OK)
 
 
+def _may_nest_under(user_id, parent: dict) -> bool:
+    """May `user_id` add a sub-note under `parent`? Reading it is enough; so is being the owner
+    of a note of their own My Notes, which needs no role row."""
+    if get_effective_role(user_id, NOTE_TYPE, parent["note_id"]) is not None:
+        return True
+    if str(parent["owner_id"]) != str(user_id):
+        return False
+    node = (parent["note_id"], parent["folder_id"], parent["parent_note_id"])
+    return not team_space_ids_among([node], parent["team_id"])
+
+
 class PersonalNoteMasterView(AuthenticatedAPIView):
     def post(self, request, *args, **kwargs):
         request_user_id = request.user.id
@@ -250,6 +265,28 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
         data["folder_id"] = folder_id
+
+        # A sub-note follows its root's space, and every walk over that space stays within
+        # one team: it is stored in its parent's team, whichever team the client is viewing,
+        # and adding it takes the right to read the parent (MIP-2857).
+        if data["parent_note_id"] is not None:
+            parent = (
+                PersonalNoteMaster.objects.filter(note_id=as_int(data["parent_note_id"]))
+                .values("note_id", "team_id", "owner_id", "folder_id", "parent_note_id")
+                .first()
+            )
+            if parent is None or not _may_nest_under(request_user_id, parent):
+                return Response(
+                    {"error": "Parent note not found."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if parent["team_id"] is not None:
+                if folder_id is not None and str(parent["team_id"]) != str(data["team"]):
+                    return Response(
+                        {"error": "Target folder not found."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                data["team"] = str(parent["team_id"])
 
         serializer = PersonalNoteMasterSerializer(data=data)
         if serializer.is_valid():
