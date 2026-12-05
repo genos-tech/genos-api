@@ -72,7 +72,7 @@ from origin.services.task_card_post import post_task_created_card
 from origin.services.task_collaborators import may_name_person as _may_name_person
 from origin.services.task_collaborators import people_allowed_on as _people_allowed_on
 from origin.services.task_collaborators import refuse_new_people, sync_task_collaborators
-from origin.services.task_comment_fanout import fan_out_task_comment
+from origin.services.task_comment_fanout import fan_out_task_comment, task_team_id
 from origin.services.task_comment_ids import next_task_comment_id
 from origin.services.task_comment_manage import soft_delete_comment
 from origin.services.task_milestone_move import (
@@ -119,7 +119,12 @@ from origin.views.utils.incremental import (
     capture_server_time,
     check_since,
 )
-from origin.views.utils.mention_handler import extractMentionedUsers, resolve_mentions
+from origin.views.utils.mention_handler import (
+    extractMentionedUsers,
+    mention_delta_for_viewer,
+    mention_ids_filter,
+    resolve_mentions,
+)
 from origin.views.utils.mention_membership import non_member_mentions
 from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
@@ -624,6 +629,15 @@ class TaskMasterView(AuthenticatedAPIView):
             # scaffold row gets its card when the form's PUT finalizes it.
             if not serializer.instance.is_init_task:
                 post_task_created_card(serializer.instance, actor_id=request.user.id)
+            # A guest is told only of the people mentioned directly (MIP-2798).
+            shown = mention_ids_filter(
+                team_id=project.team_id,
+                viewer_id=request.user.id,
+                body=serializer.instance.content,
+            )
+            newly_mentioned_user_ids = shown(newly_mentioned_user_ids)
+            task_row = dict(serializer.data)
+            task_row["mentioned_user_ids"] = shown(task_row["mentioned_user_ids"])
             return Response(
                 {
                     # Mirror the PUT handler and surface the computed
@@ -636,7 +650,7 @@ class TaskMasterView(AuthenticatedAPIView):
                     # raw "#<id>" until the next REST refetch overwrites it.
                     # `serializer.instance` carries the project_task_number
                     # the post-save signal assigned during `.save()`.
-                    "task": {**serializer.data, "displayId": serializer.instance.display_id},
+                    "task": {**task_row, "displayId": serializer.instance.display_id},
                     "newly_mentioned_user_ids": newly_mentioned_user_ids,
                     # On create there's no prior set; `all` equals `newly`
                     # and `removed` is empty. Returning the keys keeps the
@@ -899,6 +913,10 @@ class TaskMasterView(AuthenticatedAPIView):
             newly_mentioned_user_ids = list(full_mentioned - prev_set)
             removed_user_ids = list(prev_set - full_mentioned)
             all_mentioned_user_ids = list(full_mentioned)
+
+        mention_team_id = task.team_id
+        # Kept for the response to a guest, which names only direct mentions (MIP-2798).
+        previous_content = task.content
 
         # A task can MOVE between projects (the create form's project
         # picker, and the same picker in the task preview). Capture that
@@ -1323,6 +1341,25 @@ class TaskMasterView(AuthenticatedAPIView):
                 }
                 if project_changed
                 else {}
+            )
+            # `mention_team_id`, not `task.team_id`: the team the mentions were resolved for,
+            # even when this save moved the task into another team's project.
+            shown = mention_ids_filter(
+                team_id=mention_team_id, viewer_id=request.user.id, body=task.content
+            )
+            task_data = dict(task_data)
+            task_data["mentioned_user_ids"] = shown(task_data["mentioned_user_ids"])
+            # A save that did not touch the body has three empty lists already.
+            newly_mentioned_user_ids, all_mentioned_user_ids, removed_user_ids = (
+                mention_delta_for_viewer(
+                    team_id=mention_team_id,
+                    viewer_id=request.user.id,
+                    previous_body=previous_content,
+                    body=task.content,
+                    newly=newly_mentioned_user_ids,
+                    current=all_mentioned_user_ids,
+                    removed=removed_user_ids,
+                )
             )
             return Response(
                 {
@@ -2904,7 +2941,12 @@ class TaskCommentsView(AuthenticatedAPIView):
             activities_wire = (
                 activities_wire_for_recipients(fanout.activities) if fanout.activities else []
             )
-            comment_mentioned_ids = fanout.mentioned_user_ids
+            # A guest is told only of the people mentioned directly (MIP-2798).
+            comment_mentioned_ids = mention_ids_filter(
+                team_id=task_team_id(task_id),
+                viewer_id=request.user.id,
+                body=comment_obj.comment_body,
+            )(fanout.mentioned_user_ids)
             # A task comment IS delivered to a non-project-member, and
             # the task is even readable — but `TaskMetaView` filters by
             # ProjectMembers, so it never appears in their lists and is

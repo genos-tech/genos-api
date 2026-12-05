@@ -129,3 +129,52 @@ def resolve_mentions(user_ids, group_ids, *, team_id) -> set[str]:
     return people_of_team(user_ids, team_id=team_id, include_guests=True) | resolve_group_members(
         group_ids, team_id=team_id
     )
+
+
+def _direct_ids(body) -> set[str]:
+    """The people `body` mentions directly (no groups), as canonical UUID strings."""
+    # Lazy imports, as in `resolve_group_members`.
+    from origin.services.mention_extractor import extract_mentioned_user_ids
+    from origin.views.utils.request_validators import as_uuid
+
+    return {str(u) for u in map(as_uuid, extract_mentioned_user_ids(body)) if u is not None}
+
+
+def mention_ids_filter(*, team_id, viewer_id, body):
+    """What a response may name to `viewer_id` out of a body's expanded mentions.
+
+    Returns a function over a list of user ids (`None` stays `None`). Someone who is not a
+    member of `team_id` (a guest) sees no mention groups (MIP-1030), so a group id they, or
+    anyone else, wrote into a body must not name its members back to them: only the people
+    `body` mentions directly are kept. A member of the team gets the list unchanged. This is
+    for responses only: what is stored and who is notified do not change.
+    """
+    from origin.views.utils.scope_guards import is_team_member
+
+    if is_team_member(team_id, viewer_id):
+        return lambda ids: ids
+    direct = _direct_ids(body)
+
+    def keep(ids):
+        return None if ids is None else [i for i in ids if str(i) in direct]
+
+    return keep
+
+
+def mention_delta_for_viewer(*, team_id, viewer_id, previous_body, body, newly, current, removed):
+    """The `(newly, current, removed)` lists of a save, as `viewer_id` may read them.
+
+    A member of `team_id` gets them unchanged. For anyone else, filtering the lists is not
+    enough: they are differences of the stored, group-expanded sets, so a direct mention that
+    is missing from `newly` would say the person is in a group the body already named. The
+    difference is taken again between the DIRECT mentions of the two bodies.
+    """
+    from origin.views.utils.scope_guards import is_team_member
+
+    if is_team_member(team_id, viewer_id):
+        return newly, current, removed
+    # The stored set before this save, from the three lists.
+    stored_before = (set(current) - set(newly)) | set(removed)
+    now = set(current) & _direct_ids(body)
+    before = stored_before & _direct_ids(previous_body)
+    return list(now - before), list(now), list(before - now)
