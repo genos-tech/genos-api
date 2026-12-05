@@ -30,6 +30,12 @@ SCOPES = {
     SCOPE_DESTRUCTIVE: "Delete things in your Genos workspace (this cannot be undone)",
 }
 
+# MIP-2786: what a client such as ChatGPT sends to say it wants to stay connected. NOT a permission:
+# it opens no tool, is not a line on the consent page and is not part of `SCOPES`. A refresh token is
+# issued whether or not it is asked for, exactly as before; the name is only accepted, advertised and
+# carried on the token so that a client's own bookkeeping (and a refresh that repeats it) matches.
+SCOPE_OFFLINE_ACCESS = "offline_access"
+
 ACCESS_TOKEN_SECONDS = 60 * 60
 REFRESH_TOKEN_SECONDS = 60 * 24 * 60 * 60
 AUTHORIZATION_CODE_SECONDS = 60
@@ -77,7 +83,7 @@ def provider_settings(public_base: str, cimd: bool = False) -> dict:
         "COMPLIANT_BCP_RFC9700_REDIRECT_URI_SCHEME": True,
         "COMPLIANT_BCP_RFC9700_REDIRECT_URI_MATCHING": True,
         # --- Scopes: what the member allows the connection to do ---------------------------
-        "SCOPES": dict(SCOPES),
+        "SCOPES": {**SCOPES, SCOPE_OFFLINE_ACCESS: "Stay connected"},
         "DEFAULT_SCOPES": [SCOPE_READ],
         "READ_SCOPE": SCOPE_READ,
         "WRITE_SCOPE": SCOPE_WRITE,

@@ -150,7 +150,11 @@ class TestTheSettingsArePinned(TestCase):
         self.assertEqual({k for k, v in gates.items() if v is not True}, set())
 
     def test_the_scopes_are_ours_and_the_default_is_read_only(self):
-        self.assertEqual(set(self.s["SCOPES"]), {"mcp:read", "mcp:write", "mcp:destructive"})
+        # `offline_access` (MIP-2786) is accepted but is not a permission: not in `conf.SCOPES`.
+        self.assertEqual(
+            set(self.s["SCOPES"]), {"mcp:read", "mcp:write", "mcp:destructive", "offline_access"}
+        )
+        self.assertNotIn("offline_access", conf.SCOPES)
         self.assertEqual(self.s["DEFAULT_SCOPES"], ["mcp:read"])
 
     def test_discovery_is_anchored_to_the_configured_address_not_the_request(self):
@@ -273,7 +277,7 @@ class TestTheMetadata(FoundationBase):
         self.assertEqual(doc["token_endpoint_auth_methods_supported"], ["none"])
         self.assertIs(doc["client_id_metadata_document_supported"], True)
         self.assertIs(doc["authorization_response_iss_parameter_supported"], True)
-        self.assertEqual(set(doc["scopes_supported"]), set(conf.SCOPES))
+        self.assertEqual(set(doc["scopes_supported"]), {*conf.SCOPES, "offline_access"})
 
     def test_it_advertises_nothing_that_is_not_mounted(self):
         doc = self.doc()
@@ -310,7 +314,7 @@ class TestTheMetadata(FoundationBase):
             self.assertEqual(doc["resource"], RESOURCE, path)
             self.assertEqual(doc["authorization_servers"], [BASE], path)
             self.assertEqual(doc["bearer_methods_supported"], ["header"], path)
-            self.assertEqual(set(doc["scopes_supported"]), set(conf.SCOPES), path)
+            self.assertEqual(set(doc["scopes_supported"]), {*conf.SCOPES, "offline_access"}, path)
 
     def test_it_is_public_cacheable_json_for_any_origin(self):
         res = self.client.get("/.well-known/oauth-authorization-server")

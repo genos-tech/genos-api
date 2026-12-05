@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from oauth2_provider.cimd import is_cimd_client_id
 
-from apis.mcp_oauth_settings import MCP_PATH, SCOPES
+from apis.mcp_oauth_settings import MCP_PATH, SCOPE_OFFLINE_ACCESS, SCOPES
 from origin.views.public.mcp import surfaces
 
 MAX_BODY_BYTES = 8192
@@ -202,10 +202,11 @@ def check_registration(data: Any) -> tuple[dict[str, Any] | None, tuple[str, str
 
     scope = data.get("scope")
     if scope is not None:
-        if not isinstance(scope, str) or not set(scope.split()) <= set(SCOPES):
+        known = {*SCOPES, SCOPE_OFFLINE_ACCESS}
+        if not isinstance(scope, str) or not set(scope.split()) <= known:
             return None, (
                 "invalid_client_metadata",
-                "scope may only name: " + ", ".join(sorted(SCOPES)) + ".",
+                "scope may only name: " + ", ".join(sorted(known)) + ".",
             )
 
     name = data.get("client_name", "")
@@ -319,6 +320,10 @@ def check_decision(body: dict[str, Any], requested: list[str]) -> tuple[dict | N
     ordered, why = check_team_ids(body.get("team_ids"))
     if why:
         return None, why
+    # Not something a member allows or declines: it follows what the client asked for, and changes
+    # nothing the connection may do (see `SCOPE_OFFLINE_ACCESS`).
+    if SCOPE_OFFLINE_ACCESS in requested:
+        granted = [*granted, SCOPE_OFFLINE_ACCESS]
     default_team_id = body.get("default_team_id")
     if default_team_id not in ordered:
         return None, "The default team must be one of the chosen teams."
