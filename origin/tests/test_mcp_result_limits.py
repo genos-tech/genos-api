@@ -27,6 +27,7 @@ from django.test import SimpleTestCase
 
 from origin.models.common.api_key_models import SCOPE_READ
 from origin.search_engine.agent.fence import wrap
+from origin.search_engine.agent.tools import list_my_chats
 from origin.views.public.mcp import result_limits as rl
 from origin.views.public.mcp import tools as mcp_tools
 
@@ -346,18 +347,38 @@ class TheGuard(SimpleTestCase):
 
     def test_a_tools_own_cursor_does_not_point_past_items_that_were_dropped(self):
         # list_tasks, list_my_chats and get_timeline page with their own `next_cursor`; the items
-        # dropped from the END came before it, so it would skip them for a client that pages on
-        rows = [{"task_id": i, "t": "z" * 1_500} for i in range(30)]
-        payload = {"tasks": rows, "has_more": True, "next_cursor": "CURSOR-AFTER-30"}
-        out, _ = self.run_guard(payload, tool="list_tasks", cap=12_000)
-        self.assertLess(len(out["tasks"]), 30)
+        # dropped from the END came before it, so it would skip them for a client that pages on.
+        # get_timeline's signed cursor cannot be rebuilt from a row, so it is taken away.
+        rows = [{"at": i, "t": "z" * 1_500} for i in range(30)]
+        payload = {"events": rows, "has_more": True, "next_cursor": "CURSOR-AFTER-30"}
+        out, _ = self.run_guard(payload, tool="get_timeline", cap=12_000)
+        self.assertLess(len(out["events"]), 30)
         self.assertIsNone(out["next_cursor"])
         self.assertTrue(out["has_more"])
-        self.assertEqual(out["truncated"]["next_call"], rl.HINTS["list_tasks"])
+        self.assertEqual(out["truncated"]["next_call"], rl.HINTS["get_timeline"])
         whole = {"tasks": [{"task_id": 1}], "has_more": True, "next_cursor": "KEEP"}
         out, cut = self.run_guard(whole, tool="list_tasks", cap=12_000)
         self.assertFalse(cut)
         self.assertEqual(out["next_cursor"], "KEEP")
+
+    def test_a_trimmed_chat_list_resumes_after_the_last_chat_shown(self):
+        rows = [
+            {
+                "chat_id": f"00000000-0000-0000-0000-{i:012d}",
+                "title": "z" * 1_500,
+                "last_message_at": None if i % 2 else "2026-11-01T10:00:00+00:00",
+            }
+            for i in range(30)
+        ]
+        # The last page of the tool itself (no cursor): trimming it still leaves more to read.
+        out, _ = self.run_guard(
+            {"chats": rows, "has_more": False}, tool="list_my_chats", cap=12_000
+        )
+        last = out["chats"][-1]
+        at, chat_id = list_my_chats._decode_cursor(out["next_cursor"])
+        self.assertEqual(chat_id, last["chat_id"])
+        self.assertEqual(at.isoformat() if at else None, last["last_message_at"])
+        self.assertTrue(out["has_more"])
 
     def test_an_answer_that_does_not_say_it_is_a_thread_is_not_treated_as_a_channel(self):
         messages = [{"message_id": f"m{i}", "text": "w" * 1_500} for i in range(30)]
@@ -677,6 +698,44 @@ class Endpoint(McpBase):
 # --------------------------------------------------------------------------
 # the catalog-wide contract
 # --------------------------------------------------------------------------
+
+
+class TrimmedTaskListPages(McpBase):
+    def test_following_next_cursor_returns_every_task_exactly_once(self):
+        from origin.models.task.task_models import TaskMaster  # noqa: PLC0415
+
+        made = {
+            TaskMaster.objects.create(
+                team=self.team,
+                project=self.project,
+                reporter=self.user,
+                assignee=self.user,
+                title=f"{n} " + "long title " * 20,
+                status="Pending",
+                project_task_number=100 + n,
+            ).task_id
+            for n in range(110)
+        }
+        self._key()
+        seen, cursor, trimmed = [], None, 0
+        with on():
+            for _ in range(60):
+                args = {"status": ["Pending"], "limit": 50}
+                if cursor:
+                    args["cursor"] = cursor
+                out = self._result(self._call("list_tasks", args))["structuredContent"]
+                seen.extend(t["task_id"] for t in out["tasks"])
+                trimmed += "truncated" in out
+                cursor = out.get("next_cursor")
+                if not cursor:
+                    break
+        self.assertGreater(trimmed, 1, "the pages were not trimmed: the test proves nothing")
+        self.assertEqual(sorted(seen), sorted(made))
+
+    def test_a_trimmed_milestone_summary_names_the_call_for_the_dropped_rows(self):
+        hint = rl.HINTS["get_milestone_summary"]
+        for word in ("list_tasks", "milestone_id", "next_cursor", "ready_now"):
+            self.assertIn(word, hint)
 
 
 class HintTable(SimpleTestCase):

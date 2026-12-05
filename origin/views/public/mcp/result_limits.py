@@ -46,6 +46,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Callable
 
 log = logging.getLogger(__name__)
@@ -334,11 +335,11 @@ HINTS: dict[str, str] = {
     "get_note": "Pass `offset` (the `next_offset` of the answer) to read the next part of a long note.",
     "get_note_history": "The newest versions are listed first; pass version_no to read one version.",
     "get_chat_thread": "Call again with a smaller `limit`, or pass `before` (the oldest message shown) to read older messages; for a thread, call without thread_id for the channel.",
-    "list_tasks": "Pass a smaller `limit`, or narrow with project_id, status, assignee_id, milestone_id or due_from/due_to; page with `cursor`.",
+    "list_tasks": "Pass `cursor` (the `next_cursor` of the answer) for the rows after the last one shown, or narrow with project_id, status, assignee_id, milestone_id or due_from/due_to.",
     "list_my_tasks": "Pass a smaller `limit`, or `delivery` to list only tasks with a branch or PR.",
     "list_projects": "Pass `cursor` (the `next_cursor` of the answer) for the next page, or narrow with `name_filter`.",
     "list_milestones": "Pass a smaller `limit`, or narrow with project_id, status or assignee_id.",
-    "get_milestone_summary": "Ask for one milestone at a time with milestone_id.",
+    "get_milestone_summary": "Read the dropped rows with list_tasks and this milestone_id (status Open for ready_now, WIP for in_progress, Pending for pending, Blocked or Open for blocked), following its `next_cursor`.",
     "list_sprints": "Pass a smaller `limit`, or narrow with project_id or status.",
     "get_sprint_summary": "Ask for one sprint at a time with sprint_id.",
     "get_task_blockers": "Ask for one task at a time with task_id.",
@@ -348,7 +349,7 @@ HINTS: dict[str, str] = {
     "get_task_history": "Pass a smaller `limit` for the newest changes.",
     "find_task_by_delivery": "Narrow with repo, branch or pr_url.",
     "search_workspace": "Pass a smaller `limit`, narrow with entity_types, project_id, person_id or updated_after/updated_before, or ask a more specific query.",
-    "list_my_chats": "Pass a smaller `limit`, narrow with chat_type or query, or page with `cursor`.",
+    "list_my_chats": "Pass `cursor` (the `next_cursor` of the answer) for the chats after the last one shown, or narrow with chat_type or query.",
     "list_my_mentions": "Pass a smaller `limit`, or `since` to read only newer mentions.",
     "list_channel_members": "Pass `cursor` (the `next_cursor` of the answer) for the next page.",
     "get_current_user": "Nothing narrower exists; this answer is small.",
@@ -571,6 +572,40 @@ def _weight(item: Any, depth: int) -> int:
     return len(text) + 2 * depth * (text.count("\n") + 1) + 2
 
 
+def _resume_cursor(tool: str, work: Any, path: str, items: list) -> str | None:
+    """The tool's own cursor for "everything after the last row SHOWN", or None when it cannot be
+    rebuilt from that row (MIP-2783). Only the two lists whose order key is one row's own: tasks by
+    (last update, id), chats by (last message, id). `get_timeline` signs a state of its own, so a
+    trimmed answer of it still carries no cursor."""
+    last = items[-1] if items else None
+    if not isinstance(last, dict):
+        return None
+    try:
+        if tool == "list_tasks" and path == "tasks":
+            from origin.models.task.task_models import TaskMaster  # noqa: PLC0415
+            from origin.search_engine.agent.tools import list_tasks  # noqa: PLC0415
+
+            # Rows do not carry their update time. A task updated since the page was read
+            # sorts earlier now, so at worst a row is seen twice, never skipped.
+            task_id = int(last["task_id"])
+            at = (
+                TaskMaster.objects.filter(task_id=task_id)
+                .values_list("ts_updated_at", flat=True)
+                .first()
+            )
+            return list_tasks._encode_cursor(at, task_id) if at else None
+        if tool == "list_my_chats" and path == "chats":
+            from origin.search_engine.agent.tools import list_my_chats  # noqa: PLC0415
+
+            at = last.get("last_message_at")
+            return list_my_chats._encode_cursor(
+                datetime.fromisoformat(at) if at else None, last["chat_id"]
+            )
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
 def _drop_items(work: Any, excess: int, tool: str, cuts: Cuts) -> bool:
     """Drop items from the heaviest list until about `excess` characters are gone (at least one).
     Stops a little short on purpose: the caller measures and comes back, so the answer never loses
@@ -601,9 +636,13 @@ def _drop_items(work: Any, excess: int, tool: str, cuts: Cuts) -> bool:
     elif not from_start and isinstance(work, dict) and path in work:
         # The tool's own cursor (`list_tasks`, `list_my_chats`, `get_timeline`) points past the
         # items it listed, and the ones just dropped came before it: left as it is, a client that
-        # pages on would skip them without a word. Better none than a cursor that skips; the
-        # notice says to ask again with a smaller `limit`, which comes with a right one.
-        if work.get("next_cursor"):
+        # pages on would skip them without a word. It is rebuilt from the last row still shown
+        # (MIP-2783); where that cannot be done, better none than a cursor that skips, and the
+        # notice says to ask again.
+        resume = _resume_cursor(tool, work, path, items)
+        if resume:
+            work["next_cursor"] = resume
+        elif work.get("next_cursor"):
             work["next_cursor"] = None
         if "has_more" in work and dropped:
             work["has_more"] = True
