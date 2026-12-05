@@ -97,8 +97,7 @@ class PresenceHeartbeatView(AuthenticatedAPIView):
 
     def post(self, request):
         device_id = str(request.data.get("device_id") or "")[:64]
-        presence.mark_visible(request.user.id, device_id)
-        presence.mark_viewing(request.user.id, request.data.get("surface") or "", device_id)
+        presence.mark_beat(request.user.id, request.data.get("surface") or "", device_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def delete(self, request):
