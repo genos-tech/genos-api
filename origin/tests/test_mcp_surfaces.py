@@ -66,7 +66,8 @@ class TestTheSurfaceLists(McpBase):
         # MIP-2343 made it 36 (save_html_note, Ken 2026-11-24; still gated by HTML_NOTES).
         # 36 + the two reads of `unread-summary` and `comments-waiting-on-me` (MIP-2485).
         # 38 + the three skill tools (MIP-2764, MIP-2789).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 41)
+        # 41 + get_progress_history, which the core rules name (MIP-2801).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 42)
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (

@@ -29,7 +29,7 @@ from unittest import mock
 from django.test import SimpleTestCase
 
 from origin.tests.test_mcp_endpoint import LEGACY, MODERN, McpBase
-from origin.views.public.mcp import core_rules, protocol
+from origin.views.public.mcp import core_rules, protocol, surfaces
 from origin.views.public.mcp import tools as mcp_tools
 
 #: sha256 of what the handshake said on `main` before MIP-1619 (1,430 characters).
@@ -146,8 +146,9 @@ class TheSharedParagraphIsPinned(SimpleTestCase):
     def test_the_paragraph_is_inside_the_text_and_is_one_line(self):
         self.assertIn(core_rules.WORKING_RULES, core_rules.INSTRUCTIONS)
         self.assertNotIn("\n", core_rules.WORKING_RULES)
-        # 254 words with "Every status change gets a comment saying why." (MIP-1997); raised from 250.
-        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 260)
+        # 254 words with "Every status change gets a comment saying why." (MIP-1997); 311 with the
+        # "check what changed" rule (MIP-2801, approved wording).
+        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 320)
 
 
 class TheTextIsGenericAndStatic(SimpleTestCase):
@@ -208,6 +209,17 @@ class TheRulesAreScopedAndSafe(SimpleTestCase):
         named = {n for n in named if "_" in n and not n.startswith("content_")} - {"note_type"}
         self.assertTrue(named)
         self.assertLessEqual(named, published)
+
+    def test_every_tool_the_rules_name_is_on_the_core_address(self):
+        """A client on `core` must not be told to call a tool it does not have (MIP-2801)."""
+        named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", core_rules.WORKING_RULES))
+        self.assertIn("get_progress_history", named)
+        self.assertLessEqual(named, set(surfaces.CORE_TOOLS))
+
+    def test_the_check_what_changed_rule_survives_a_2048_character_cut(self):
+        text = core_rules.INSTRUCTIONS
+        end = text.index("(the comment, the decision, the edited description).")
+        self.assertLess(end, 2048 - 100)
 
     def test_a_sentence_naming_a_content_field_is_hedged_in_both_texts(self):
         """The rule of `test_what_we_advertise_is_what_a_caller_finds`, against both texts: an older
