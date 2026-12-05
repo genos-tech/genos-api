@@ -17,6 +17,7 @@ from rest_framework import status
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.inbox_models import InboxItems
+from origin.models.common.team_models import TeamMembers
 from origin.tests.test_base import BaseAPITestCase, User
 
 
@@ -77,6 +78,9 @@ class JoinGMFromInboxViewTests(BaseAPITestCase):
         requester = User.objects.create_user(
             username="req3", email="req3@example.com", password="x"
         )
+        # A requester files from inside the team (`_require_team`), and approval re-checks it
+        # (MIP-2831).
+        TeamMembers.objects.create(team=self.team, attendee=requester)
         item = InboxItems.objects.create(
             team=self.team,
             sender=requester,
