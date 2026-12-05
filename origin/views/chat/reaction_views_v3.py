@@ -23,7 +23,7 @@ from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     MessageReactionSerializer,
 )
-from origin.services import v3_activity
+from origin.services import message_mention_view, v3_activity
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -97,6 +97,14 @@ class MessageReactionsView(AuthenticatedAPIView):
         # Same `_v3_activities` proxy convention as message_views.post —
         # the WS reaction handler reads this and broadcasts
         # `activity.created` to the sender's `user:{id}` room.
+        # The row embeds the message with its sender's view of the mentions (MIP-2809).
+        if message_mention_view.hand_over_activities(
+            activities,
+            actor_id=request.user.id,
+            team_id=message.channel.team_id,
+            body=message.body,
+        ):
+            activities = []
         response_data["_v3_activities"] = ActivitySerializer(activities, many=True).data
         # Server-derived channel coordinates so the WS layer broadcasts
         # `reaction.added` to the message's REAL channel room — never a

@@ -62,7 +62,9 @@ class ChannelMessagePinListView(AuthenticatedAPIView):
         rows = [
             {
                 **MessagePinSerializer(pin).data,
-                "message": MessageSerializer(messages[pin.message_id]).data,
+                "message": MessageSerializer(
+                    messages[pin.message_id], context={"mention_viewer_id": request.user.id}
+                ).data,
             }
             for pin in pins
             if pin.message_id in messages

@@ -32,7 +32,7 @@ from origin.models.chat.unified_models import (
     Pin,
     ReadCursor,
 )
-from origin.services import inbox_via, message_tombstone, message_via
+from origin.services import inbox_via, message_mention_view, message_tombstone, message_via
 from origin.services.member_roles import channel_role_to_member_role
 
 
@@ -257,6 +257,16 @@ class MessageSerializer(serializers.ModelSerializer):
         that form already (`message_via`); this is the second defence. A message with no `via`,
         and every other key of `metadata`, is served as it was."""
         data = super().to_representation(instance)
+        # Group-only mentions are for the team's members (MIP-2809). A reader is named by an
+        # activity row (its recipient) or by a view serving one person's read
+        # (`context["mention_viewer_id"]`); without one the payload is for the whole room.
+        data["mentions"] = message_mention_view.visible_mentions(
+            instance,
+            data["mentions"],
+            viewer_id=getattr(instance, "_mention_viewer_id", None)
+            or self.context.get("mention_viewer_id"),
+            cache=self.root.__dict__.setdefault("_mention_cache", {}),
+        )
         meta = data.get("metadata")
         if isinstance(meta, dict) and message_via.KEY in meta:
             data["metadata"] = message_via.for_wire(meta)
@@ -676,7 +686,16 @@ class ActivitySerializer(serializers.ModelSerializer):
         whole (their own app), anyone else its kind and, for a connected app, the official
         family (`via_for_viewer`, so `SHOW_OAUTH_APP_TO_EVERYONE` acts on rows already filed).
         A row with no `via`, and every other key of `meta`, is as it was."""
-        data = super().to_representation(instance)
+        # The embedded message is read by this row's recipient (MIP-2809). Set per row, as the
+        # rows of one send share one message instance.
+        message = instance.message if instance.message_id else None
+        if message is not None:
+            message._mention_viewer_id = instance.recipient_id
+        try:
+            data = super().to_representation(instance)
+        finally:
+            if message is not None:
+                del message._mention_viewer_id
         if isinstance(data.get("meta"), dict) and "via" in data["meta"]:
             data["meta"] = inbox_via.optionals_for_viewer(
                 data["meta"], sender_id=instance.actor_id, viewer_id=instance.recipient_id

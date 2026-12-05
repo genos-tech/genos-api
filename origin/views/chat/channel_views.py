@@ -534,7 +534,11 @@ class ChannelListView(AuthenticatedAPIView):
         data = ChannelSerializer(
             channels,
             many=True,
-            context={"request": request, "viewer_team_id": team_id},
+            context={
+                "request": request,
+                "viewer_team_id": team_id,
+                "mention_viewer_id": request.user.id,
+            },
         ).data
         body = {"channels": data}
         if paged:
@@ -904,7 +908,10 @@ class ChannelDetailView(AuthenticatedAPIView):
 
         return Response(
             {
-                "channel": ChannelSerializer(channel, context={"request": request}).data,
+                "channel": ChannelSerializer(
+                    channel,
+                    context={"request": request, "mention_viewer_id": request.user.id},
+                ).data,
                 "members": ChannelMemberSerializer(members, many=True).data,
             }
         )
