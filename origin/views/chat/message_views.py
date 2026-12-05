@@ -54,6 +54,7 @@ from origin.serializers.chat.unified_serializers import (
     attachments_prefetch,
 )
 from origin.services import (
+    message_mention_view,
     message_tombstone,
     message_via,
     moved_messages,
@@ -674,7 +675,9 @@ class MessagesDeltaView(AuthenticatedAPIView):
         force_full = force_full or count_cap_tripped
 
         qs = _prefetched_messages(qs)
-        messages_data = MessageSerializer(qs, many=True).data
+        messages_data = MessageSerializer(
+            qs, many=True, context={"mention_viewer_id": request.user.id}
+        ).data
         # `deletes` is a separate array per the envelope spec, but since
         # `apply_since_filter` already returns soft-deleted rows in the
         # `messages` array (with deletedAt set), the client can read
@@ -773,6 +776,14 @@ class MessagesDeltaView(AuthenticatedAPIView):
         for act in activities:
             if act.message_id == msg.id:
                 act.message = msg
+        # A guest is not told who a group mention reached (MIP-2809).
+        if message_mention_view.hand_over_activities(
+            activities,
+            actor_id=request.user.id,
+            team_id=channel.team_id,
+            body=msg_body,
+        ):
+            activities = []
         response_data["_v3_activities"] = ActivitySerializer(activities, many=True).data
         # Mentions of people outside the channel are dropped above and
         # never reach anyone — report them so the sender can offer to
@@ -826,7 +837,9 @@ class OlderMessagesView(AuthenticatedAPIView):
         ).order_by("ts_sent_at", "id")
         return Response(
             {
-                "messages": MessageSerializer(page, many=True).data,
+                "messages": MessageSerializer(
+                    page, many=True, context={"mention_viewer_id": request.user.id}
+                ).data,
                 "hasMore": len(ids) > MAX_MESSAGES_PER_DELTA,
             }
         )
@@ -881,7 +894,9 @@ class ThreadMessagesDeltaView(AuthenticatedAPIView):
         return Response(
             build_delta_response(
                 {
-                    "messages": MessageSerializer(qs, many=True).data,
+                    "messages": MessageSerializer(
+                        qs, many=True, context={"mention_viewer_id": request.user.id}
+                    ).data,
                     "deletes": _deletes_since(channel, since, is_thread_reply=True),
                 },
                 server_time,
@@ -923,7 +938,9 @@ class MessageDetailView(AuthenticatedAPIView):
         _days, cutoff = _retention_cutoff(request.user)
         if cutoff is not None and message.ts_sent_at < cutoff:
             raise Http404("Message not found.")
-        return Response(MessageSerializer(message).data)
+        return Response(
+            MessageSerializer(message, context={"mention_viewer_id": request.user.id}).data
+        )
 
     def patch(self, request, message_id):
         """Edit the body of a message.

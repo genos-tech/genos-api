@@ -38,6 +38,7 @@ from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.serializers.task.task_serializers import *
 from origin.services import (
     automation_engine,
+    message_mention_view,
     realtime_push,
     task_ancestry,
     task_comment_reactions,
@@ -2940,9 +2941,16 @@ class TaskCommentsView(AuthenticatedAPIView):
             # (mirrors the message-send proxy contract).
             fanout = fan_out_task_comment(comment_obj)
             # A recipient who cannot open the task is shown the minimal card (MIP-1593).
-            activities_wire = (
-                activities_wire_for_recipients(fanout.activities) if fanout.activities else []
-            )
+            # A guest is not told who a group mention reached (MIP-2809).
+            activities = fanout.activities
+            if message_mention_view.hand_over_activities(
+                activities,
+                actor_id=request.user.id,
+                team_id=task_team_id(task_id),
+                body=comment_obj.comment_body,
+            ):
+                activities = []
+            activities_wire = activities_wire_for_recipients(activities) if activities else []
             # A guest is told only of the people mentioned directly (MIP-2798).
             comment_mentioned_ids = mention_ids_filter(
                 team_id=task_team_id(task_id),
