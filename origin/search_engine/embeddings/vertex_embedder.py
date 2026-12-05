@@ -32,6 +32,7 @@ during reindex, set `SEARCH_EMBEDDING_BATCH_SIZE=1` in the env.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from django.conf import settings
@@ -47,10 +48,7 @@ logger = logging.getLogger(__name__)
 _client: genai.Client | None = None
 
 
-def _get_client() -> genai.Client:
-    global _client
-    if _client is not None:
-        return _client
+def _build_client() -> genai.Client:
     cfg = settings.SEARCH_ENGINE
     if not cfg.get("GEMINI_USE_VERTEX"):
         raise RuntimeError(
@@ -78,7 +76,7 @@ def _get_client() -> genai.Client:
             sa_file,
             scopes=["https://www.googleapis.com/auth/cloud-platform"],
         )
-        _client = genai.Client(
+        return genai.Client(
             vertexai=True,
             project=project,
             location=location,
@@ -86,7 +84,22 @@ def _get_client() -> genai.Client:
         )
     else:
         # Fall through to Application Default Credentials.
-        _client = genai.Client(vertexai=True, project=project, location=location)
+        return genai.Client(vertexai=True, project=project, location=location)
+
+
+# One client per process. Built under a lock: two threads making the first call at once (a fresh
+# gunicorn worker taking two requests) would each build a client, and the one that loses the race is
+# garbage-collected, whose __del__ closes the HTTP connection pool under the other thread's call in
+# flight ("Cannot send a request, as the client has been closed").
+_client_lock = threading.Lock()
+
+
+def _get_client() -> genai.Client:
+    global _client
+    if _client is None:
+        with _client_lock:
+            if _client is None:
+                _client = _build_client()
     return _client
 
 

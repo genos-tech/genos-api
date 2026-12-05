@@ -23,6 +23,7 @@ Supports two authentication modes (chosen via Django settings):
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import replace
 from typing import Any, Iterator
@@ -130,11 +131,20 @@ def _build_client() -> genai.Client:
     return genai.Client(api_key=api_key, http_options=http_options)
 
 
+# One client per process. Built under a lock: two threads making the first call at once (a fresh
+# gunicorn worker taking two requests) would each build a client, and the one that loses the race is
+# garbage-collected, whose __del__ closes the HTTP connection pool under the other thread's call in
+# flight ("Cannot send a request, as the client has been closed").
+_client_lock = threading.Lock()
+
+
 def _get_client() -> genai.Client:
     """Singleton accessor — builds the SDK client on first call."""
     global _client
     if _client is None:
-        _client = _build_client()
+        with _client_lock:
+            if _client is None:
+                _client = _build_client()
     return _client
 
 

@@ -13,6 +13,7 @@ RETRIEVAL_QUERY distinction.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from django.conf import settings
@@ -28,17 +29,29 @@ logger = logging.getLogger(__name__)
 _client: OpenAI | None = None
 
 
-def _get_client() -> OpenAI:
-    global _client
-    if _client is not None:
-        return _client
+def _build_client() -> OpenAI:
     api_key = settings.SEARCH_ENGINE["OPENAI_API_KEY"]
     if not api_key:
         raise RuntimeError(
             "OPENAI_API_KEY is not configured. Set it in the environment "
             "before running indexing or query embedding."
         )
-    _client = OpenAI(api_key=api_key)
+    return OpenAI(api_key=api_key)
+
+
+# One client per process. Built under a lock: two threads making the first call at once (a fresh
+# gunicorn worker taking two requests) would each build a client, and the one that loses the race is
+# garbage-collected, whose __del__ closes the HTTP connection pool under the other thread's call in
+# flight ("Cannot send a request, as the client has been closed").
+_client_lock = threading.Lock()
+
+
+def _get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        with _client_lock:
+            if _client is None:
+                _client = _build_client()
     return _client
 
 
