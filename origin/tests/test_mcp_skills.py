@@ -3,7 +3,8 @@
 What matters, in the order tested:
 
   * The switch: with `GENOS_SKILLS` off the three tools are neither listed (full endpoint or the
-    `skills` one) nor callable; on, they are listed, and they are on no other domain and not on core.
+    `skills` one) nor callable; on, they are listed, and they are
+    on `core` (MIP-2764) and on no other domain.
   * ACL as the REST API and `/name`: the same skills in the same order (mine, installed team,
     installed public), a teammate reads the INSTALLED text and never the owner's draft, a private,
     unpublished or other team's skill is the same "not found" as a missing one, a skill that is not
@@ -20,6 +21,7 @@ What matters, in the order tested:
 from __future__ import annotations
 
 import json
+import re
 from unittest import mock
 
 from django.test import override_settings
@@ -34,7 +36,7 @@ from origin.services.skills import run, service
 from origin.tests.skill_fence_helpers import strip_tag
 from origin.tests.test_mcp_endpoint import MCP, McpBase
 from origin.tests.test_skills_run import BODY, RunBase, fields
-from origin.views.public.mcp import surfaces, tools
+from origin.views.public.mcp import core_rules, protocol, skills, surfaces, tools
 from origin.views.public.mcp.skills.list_my_skills import LIST_MY_SKILLS
 
 SKILL_TOOLS = ("list_my_skills", "get_skill", "run_skill")
@@ -88,9 +90,27 @@ class SwitchAndSurfaceTests(McpSkillBase):
         for name in SKILL_TOOLS:
             self.assertIn(name, listed)
 
+    def test_the_handshake_sentence_follows_the_switch_and_names_published_tools(self):
+        for base in (protocol.LEGACY_INSTRUCTIONS, core_rules.INSTRUCTIONS):
+            with override_settings(GENOS_SKILLS=False):
+                self.assertEqual(skills.with_instruction(base), base)
+            on = skills.with_instruction(base)
+            # Appended at the end: the first 512 characters (ChatGPT's) do not move.
+            self.assertEqual(on, f"{base}\n\n{skills.INSTRUCTION}")
+        self.assertIn(skills.INSTRUCTION, protocol.instructions())
+        with override_settings(GENOS_SKILLS=False):
+            self.assertNotIn(skills.INSTRUCTION, protocol.instructions())
+        named = set(re.findall(r"`([a-z_]+)`", skills.INSTRUCTION))
+        self.assertEqual(named, {"list_my_skills", "run_skill"})
+        self.assertLessEqual(named, set(surfaces.CORE_TOOLS))
+
     @override_settings(GENOS_SKILLS=False)
     def test_off_they_are_not_listed_anywhere(self):
-        for url in (self._url(), f"{MCP}/skills?team_id={self.team.team_id}"):
+        for url in (
+            self._url(),
+            f"{MCP}/skills?team_id={self.team.team_id}",
+            f"{MCP}/core?team_id={self.team.team_id}",
+        ):
             listed = self.names(url)
             for name in SKILL_TOOLS:
                 self.assertNotIn(name, listed, url)
@@ -108,13 +128,13 @@ class SwitchAndSurfaceTests(McpSkillBase):
         )
         self.assertEqual(sorted(surfaces.DOMAIN_TOOLS["skills"]), sorted(SKILL_TOOLS))
 
-    def test_they_are_on_no_other_surface(self):
-        self.assertEqual(set(SKILL_TOOLS) & set(surfaces.CORE_TOOLS), set())
+    def test_they_are_on_core_and_their_own_endpoint_only(self):
+        self.assertLessEqual(set(SKILL_TOOLS), set(surfaces.CORE_TOOLS))
         for domain, names in surfaces.DOMAIN_TOOLS.items():
             if domain != "skills":
                 self.assertEqual(set(SKILL_TOOLS) & set(names), set(), domain)
         core = self.names(f"{MCP}/core?team_id={self.team.team_id}")
-        self.assertEqual(set(SKILL_TOOLS) & set(core), set())
+        self.assertLessEqual(set(SKILL_TOOLS), set(core))
 
     def test_a_call_through_another_domain_is_unknown(self):
         res = self._call(
