@@ -1,7 +1,7 @@
 {
-  "release": "v0.8.0",
+  "release": "v0.8.8",
   "source": "https://github.com/genos-tech/genos-claude-plugin",
-  "docs_ref": "b7587d750cd9ed10eb0ea0754f1e0b466f8c7465",
+  "docs_ref": "69ad217332b389f5a3960e51cde2dabccaf0d4db",
   "skills": [
     {
       "slug": "comments-waiting-on-me",
@@ -67,7 +67,7 @@
     {
       "slug": "plan-project",
       "title": "Plan a project",
-      "description": "Turn a goal into a Genos milestone: goal, success criteria, order of work, 3 to 10 tasks with dependencies, and a plan note. Shows the plan first and creates it in one call after a yes.",
+      "description": "Turn a goal, or a request with several steps, into a Genos milestone: goal, success criteria, order of work, 3 to 10 tasks with dependencies, and a plan note.",
       "tags": [
         "general"
       ],
@@ -79,7 +79,7 @@
     {
       "slug": "record-decision",
       "title": "Record a decision",
-      "description": "Save a decision in Genos as a note titled \"Decision: ...\": searches for an existing one first, then writes or updates it and links it from the task.",
+      "description": "Save a decision in Genos as a note titled \"Decision: ...\": searches for an existing one first, then writes or updates it and links it from the task. Each choice gets its own line, also what is dropped or put off.",
       "tags": [
         "general"
       ],
@@ -148,6 +148,18 @@
       "tool_level": "act",
       "pack": "general",
       "source_path": "plugins/genos/skills/wrapup/SKILL.md"
+    },
+    {
+      "slug": "write-summary",
+      "title": "Write a summary note",
+      "description": "Save a short summary of the recent part of this conversation as one Genos note: what was discussed, decisions, what was done, open questions and links.",
+      "tags": [
+        "general"
+      ],
+      "icon": "✨",
+      "tool_level": "act",
+      "pack": "general",
+      "source_path": "plugins/genos/skills/write-summary/SKILL.md"
     },
     {
       "slug": "design-handoff",
@@ -525,6 +537,7 @@
     "open-pr": "reads a pull request's checks with gh on the person's machine",
     "ready-to-merge": "reads a pull request's checks with gh on the person's machine",
     "setup": "writes the Genos rules into Claude's memory file and installs plugins: Claude Code only",
-    "start-task": "branches and reads the code with git on the person's machine"
+    "start-task": "branches and reads the code with git on the person's machine",
+    "write-html-summary": "writes an HTML note with `save_html_note`, a connector-only tool the in-app agent does not have"
   }
 }

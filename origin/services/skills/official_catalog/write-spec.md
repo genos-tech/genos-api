@@ -64,7 +64,7 @@ Run this every time you create a task, one or many, or a milestone with tasks. A
 ## Before you create
 
 1. **Duplicate search.** `search_knowledge_base` for the title and the area, closed items too. A match: comment on it instead.
-2. **A parent that will outlive the new task.** Either a task (`parent_task_id`) or a milestone (`milestone_id`), **never both**. Not the task you are working on: it closes with its change and its open children then read as closed. Several siblings of one outcome go under one parent task (or one milestone), not flat at the top. Nothing fits and the work is its own outcome: suggest a new milestone and say why; never create a project without asking.
+2. **A parent that will outlive the new task.** Either a task (`parent_task_id`) or a milestone (`milestone_id`), **never both**. Not the task you are working on: it closes with its change and its open children then read as closed. Several siblings of one outcome go under one parent task (or one milestone), not flat at the top. Nothing fits and the work is its own outcome: suggest a new milestone and say why; never create a project without asking. Nothing fits and it is a bug or small work: propose one standing parent task, "Backlog: bugs and small changes" (it stays Open), in the same reply. After a yes create it. Once it exists, move every task with no parent under it, also the one being worked on or just closed.
 3. **What blocks it, and what it blocks.** Read the neighbours that already exist: `list_tasks` on the parent or milestone, and `list_task_dependencies` (with `milestone_id` for a milestone). Look for tasks it must wait for and tasks that must wait for it, including old ones. A task with no blocker is fine only when it can start at once; say "starts at once" in the plan you show. A task with no parent and no milestone is never fine.
 4. **Ids only from read results.** Every parent, milestone and blocker id comes from a tool result in this conversation (`list_tasks`, `list_milestones`, `search_knowledge_base`, `create_task`). Never from memory, never guessed.
 5. **Show it before writing.** The plan or draft lists, for each task: parent or milestone, blocked by, blocks (or "starts at once").
@@ -83,4 +83,4 @@ After writing, read the graph again (`list_task_dependencies`, with `milestone_i
 
 Leave one comment on each task you create, or one on the parent for a batch: what it was linked to (parent, blocked by, blocks, with links), or why nothing blocks it ("starts at once: needs nothing first"; "blocks nothing: stands alone").
 
-Source: [Genos skills v0.8.0](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.0/plugins/genos-product/skills/write-spec/SKILL.md), the runbook this skill was made from.
+Source: [Genos skills v0.8.8](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.8/plugins/genos-product/skills/write-spec/SKILL.md), the runbook this skill was made from.

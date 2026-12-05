@@ -90,6 +90,7 @@ EXCLUDED: dict[str, str] = {
     "close-out": "reads merged pull requests and checks with gh on the person's machine",
     "catchup": "built on the connector-only briefing; the in-app built-in `/catch-me-up` already is the catch-up (MIP-2203)",
     "html-page": "writes an HTML note with `save_html_note`, a connector-only tool the in-app agent does not have",
+    "write-html-summary": "writes an HTML note with `save_html_note`, a connector-only tool the in-app agent does not have",
     "design-review": "replies to and resolves note comments, which the in-app agent cannot do",
 }
 
@@ -132,6 +133,8 @@ _CLEAN_RULES: list[tuple[re.Pattern[str], str]] = [
         ),
         "",
     ),
+    # `url_md` is a field of the connector's results; in-app answers use the chip links
+    (re.compile(r"\s*In a reply outside Genos paste the result's `url_md`[^.]*\."), ""),
     # the in-app search has no date filter: the runbook's own "in the period" tells the agent what to keep
     (re.compile(r" with `updated_after`"), ""),
     # a command of the plugin -> the in-app name of the skill: /genos-sales:call-follow-up -> /call-follow-up
@@ -289,6 +292,8 @@ def build(docs: Path, ref: str, release: str, tools: dict) -> tuple[dict, dict[s
         if not title_m:
             raise BuildError(f"{path}: no H1 title")
         out = body.strip("\n") if handwritten.exists() else translate_body(name, body, refs)
+        # an emoji's variation selector is an invisible character, which the skill safety scan flags
+        out = out.replace("\ufe0f", "")
         problems = lint(name, out, tools)
         out += "\n\n" + source_line(release, pack_dir, name)
         if len(out) > BODY_MAX:
