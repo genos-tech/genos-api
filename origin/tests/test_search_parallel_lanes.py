@@ -2,6 +2,7 @@
 are read in one batch."""
 
 import threading
+import time
 from unittest import mock
 
 from django.test import SimpleTestCase
@@ -58,6 +59,39 @@ class ParallelLaneTests(SimpleTestCase):
             )
             run("q")
         self.assertEqual(vector.call_args.args[2], [0.1])
+
+    def test_a_failed_keyword_lane_still_waits_for_the_embedding(self):
+        finished = []
+        started = threading.Event()
+
+        def embed(text):
+            started.set()
+            time.sleep(0.1)
+            finished.append(text)
+            return [0.1]
+
+        def keyword(*args, **kwargs):
+            started.wait(WAIT_S)
+            raise RuntimeError("keyword lane down")
+
+        with (
+            mock.patch.object(S, "embed_one", side_effect=embed),
+            mock.patch.object(S, "_run_keyword", side_effect=keyword),
+        ):
+            run = S._variant_runner(
+                client=None,
+                index="rag",
+                base_filter=[],
+                pool_size=20,
+                use_vector=True,
+                for_agent=False,
+                ef_search=64,
+                tiered=True,
+                context_terms=None,
+            )
+            with self.assertRaises(RuntimeError):
+                run("q")
+        self.assertEqual(finished, ["q"])
 
 
 class BatchedChatTitleTests(BaseAPITestCase):

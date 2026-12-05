@@ -773,8 +773,10 @@ def _variant_runner(
                 context_terms=context_terms,
             )
         finally:
+            # Also when the keyword lane failed: the embedding's cost row must be written
+            # before the request that is metering it ends.
             if embedder is not None:
-                embedder.shutdown(wait=False)
+                embedder.shutdown(wait=True)
         vector_hits: list[dict] = []
         if use_vector:
             try:
