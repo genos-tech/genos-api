@@ -556,8 +556,7 @@ class ShippedRateCardTests(SimpleTestCase):
 
     def test_openai_rungs_are_priced_from_openais_pricing_page(self):
         """https://developers.openai.com/api/docs/pricing, Standard tier,
-        read 2026-11-27 (MIP-2372). Except Sol: OpenAI's price is a
-        promotion ending 2026-11-30, so we keep the pre-promotion level."""
+        read 2026-11-27 (MIP-2372); Sol read again 2026-12-05 (MIP-2446)."""
         pinned = {
             "gpt-5.6-luna": ((0.20, 1.20, 0.02, 0.25), (0.40, 1.80, 0.04, 0.50)),
             "gpt-5.6-terra": ((2.00, 12.00, 0.20, 2.50), (4.00, 18.00, 0.40, 5.00)),
