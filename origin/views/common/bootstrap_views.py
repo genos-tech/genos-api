@@ -1,0 +1,118 @@
+"""`GET /api/v2/bootstrap/`: the small reads a page load makes, in one request (MIP-2720).
+
+The web app asked for about twenty settings and lists one request at a time, each paying
+authentication, the connection and a place in the queue for the API's threads. This view runs each of
+those endpoints' OWN view inside one request, so the permission checks, throttles, team alignment and
+answers are the endpoint's by construction: nothing here reads data or decides access.
+
+The emoji catalogue is not listed: the browser keeps it and revalidates it with an ETag (a 304), which
+a copy inside this answer would defeat.
+
+The list is fixed here. The caller names only their team and the open project, which each endpoint
+checks as it always does; it cannot name a URL. An endpoint that does not answer 200 is left out and
+the client asks it directly, so errors look exactly as before.
+"""
+
+import io
+import logging
+from urllib.parse import urlencode
+
+from django.core.handlers.wsgi import WSGIRequest
+from django.urls import resolve
+from rest_framework import status
+from rest_framework.response import Response
+
+from origin.services.ops_alerts import note_server_error
+from origin.services.security_events import note_forbidden
+from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+
+logger = logging.getLogger(__name__)
+
+# (path, query) per scope. `None` stands for the value the scope is named after.
+USER_PARTS = (
+    ("/api/v2/user/me/", {}),
+    ("/api/v2/runtime-config/", {}),
+    ("/api/v2/user/preferences/spotlight-web-search/", {}),
+    ("/api/v2/user/preferences/timezone/", {}),
+    ("/api/v2/user/preferences/ui-settings/", {}),
+    ("/api/v2/user/preferences/language/", {}),
+    ("/api/v2/user/notification-preferences/", {}),
+    ("/api/v2/todo/reminders/", {}),
+    ("/api/v2/milestone/favorite/list/", {}),
+    ("/api/v3/personal-tags/", {}),
+    ("/api/v3/pins/", {}),
+    ("/api/v3/flags/", {"status": "active"}),
+    ("/api/v3/reminders/", {}),
+)
+TEAM_PARTS = (
+    ("/api/v2/team/exist/", {"team_id": None}),
+    ("/api/v2/mention-group/", {"team_id": None}),
+    ("/api/v2/todo/groups/", {"team_id": None}),
+    ("/api/v2/todo/categories/", {"team_id": None}),
+    ("/api/v2/todo/schedules/", {"team_id": None}),
+)
+SELF_PARTS = (("/api/v2/team/getMyTeams/", {"user_id": None}),)
+PROJECT_PARTS = (("/api/v2/sprint/config/", {"project_id": None}),)
+
+
+def _filled(parts, value):
+    for path, query in parts:
+        yield path, {key: value if v is None else v for key, v in query.items()}
+
+
+def _sub_request(request, path, query):
+    """A GET of `path` as the same caller, with the outer request's headers."""
+    meta = dict(request.META)
+    meta.update(
+        REQUEST_METHOD="GET",
+        PATH_INFO=path,
+        QUERY_STRING=urlencode(query),
+        CONTENT_LENGTH="0",
+    )
+    meta.pop("CONTENT_TYPE", None)
+    meta["wsgi.input"] = io.BytesIO()
+    sub = WSGIRequest(meta)
+    sub.user = request.user
+    # DRF takes the caller as already authenticated: the outer request just did that, with the one
+    # authentication class every listed view uses (pinned by test_bootstrap).
+    sub._force_auth_user = request.user
+    sub._force_auth_token = request.auth
+    return sub
+
+
+def _read(request, path, query):
+    """The endpoint's own response, or None when it raised."""
+    try:
+        sub = _sub_request(request, path, query)
+        match = resolve(path)
+        sub.resolver_match = match
+        response = match.func(sub, *match.args, **match.kwargs)
+        # The middleware that counts refusals and errors only sees the outer answer.
+        if response.status_code == 403:
+            note_forbidden(sub)
+        elif response.status_code >= 500:
+            note_server_error(sub, response.status_code)
+        return response
+    except Exception:
+        logger.exception("bootstrap part failed path=%s", path)
+        note_server_error(request, 500)
+        return None
+
+
+class BootstrapView(AuthenticatedAPIView):
+    def get(self, request):
+        parts = list(USER_PARTS) + list(_filled(SELF_PARTS, str(request.user.pk)))
+        team_id = request.query_params.get("team_id")
+        if team_id:
+            parts += _filled(TEAM_PARTS, team_id)
+        project_id = request.query_params.get("project_id")
+        if project_id:
+            parts += _filled(PROJECT_PARTS, project_id)
+
+        answered = []
+        for path, query in parts:
+            response = _read(request, path, query)
+            if response is not None and response.status_code == 200 and hasattr(response, "data"):
+                url = f"{path}?{urlencode(query)}" if query else path
+                answered.append({"url": url, "data": response.data})
+        return Response({"parts": answered}, status=status.HTTP_200_OK)

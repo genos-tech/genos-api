@@ -427,6 +427,10 @@ REGISTRY = {
     "origin.views.common.calendar_views.CalendarListView": self_only(
         "the caller's own calendars, through their own OAuth token"
     ),
+    # views.common.bootstrap_views
+    "origin.views.common.bootstrap_views.BootstrapView": signed_in(
+        "reads nothing itself: runs each listed endpoint's own view, with that view's checks"
+    ),
     # views.common.changes_views
     "origin.views.common.changes_views.ChangesView": checked("is_team_member", "is_project_member"),
     # views.common.client_perf_views
