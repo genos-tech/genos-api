@@ -58,7 +58,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
@@ -3057,6 +3057,12 @@ def _stream_ndjson(
         finally:
             reset_request_id(request_id_token)
             clear_current_user()
+            # No request ends on this thread, so nothing else closes the connection it
+            # opened (MIP-2853). Before the end marker: a finished stream holds none.
+            try:
+                connections.close_all()
+            except Exception:  # noqa: BLE001
+                log.exception("close_all failed in the agent worker")
             event_q.put(None)
 
     threading.Thread(target=worker, daemon=True).start()
