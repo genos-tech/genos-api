@@ -144,6 +144,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     ancestry,
     body_paging,
     genos_help,
+    history_compact,
     html_notes,
     note_blocks,
     note_threads,
@@ -690,11 +691,20 @@ CATALOG: tuple[McpTool, ...] = (
             "milestone delete or sprint change). Use it to check "
             "a write stuck, or to find out who changed a task you are "
             "working on. Description edits are listed without their text. "
-            "A custom-field change names the field in `field`, one entry per field."
+            "A custom-field change names the field in `field`, one entry per field. "
+            "To check what changed since you last looked, pass `compact: true` with `since` "
+            "or a small `limit`."
         ),
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
-        augment=via_privacy.with_via_owner_only,
+        surface_args={
+            "since": {
+                "type": "string",
+                "description": "Only changes from this ISO date or datetime on.",
+            },
+        },
+        mcp_only_args=dict(history_compact.ARG),
+        augment=_chain(via_privacy.with_via_owner_only, history_compact.compact_history),
     ),
     McpTool(
         name="find_task_by_delivery",
@@ -1169,11 +1179,13 @@ CATALOG: tuple[McpTool, ...] = (
             "`since` is an ISO date or datetime; `limit` caps the list (default 30, "
             "max 100) and `has_more` says whether older changes remain. Bulk moves "
             "(a milestone or project move) and automatic Blocked/Open flips are not "
-            "listed: they are not progress. Needs project membership."
+            "listed: they are not progress. Needs project membership. For a check of what "
+            "changed, pass `compact: true`: each task's title is then listed once, in `tasks`."
         ),
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
-        augment=via_privacy.with_via_owner_only,
+        mcp_only_args=dict(history_compact.ARG),
+        augment=_chain(via_privacy.with_via_owner_only, history_compact.compact_history),
     ),
     McpTool(
         name="get_team_task_summary",

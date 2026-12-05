@@ -16,38 +16,19 @@ on) is left out, title and id included (MIP-2550).
 
 from __future__ import annotations
 
-from datetime import datetime, time
-from datetime import timezone as dt_timezone
 from typing import Any
-
-from django.utils import timezone
-from django.utils.dateparse import parse_date, parse_datetime
 
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.models.task.task_progress_models import TaskProgressFact
 from origin.search_engine.agent.tools import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.base import wrap_workspace_content
-from origin.search_engine.agent.tools.get_task_history import _via, rule_names
+from origin.search_engine.agent.tools.get_task_history import _via, parse_since, rule_names
 from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.views.utils.scope_guards import readable_tasks_q
 
 _DEFAULT_LIMIT = 30
 _MAX_LIMIT = 100
-
-
-def _since(raw: Any) -> datetime | None:
-    """`since` as an aware datetime: a date (start of that day, UTC) or a datetime."""
-    if raw in (None, ""):
-        return None
-    text = str(raw).strip()
-    when = parse_datetime(text)
-    if when is None:
-        day = parse_date(text)
-        when = datetime.combine(day, time.min) if day else None
-    if when is None:
-        raise ToolError(f"`since` must be an ISO date or datetime (got {raw!r}).")
-    return when if timezone.is_aware(when) else timezone.make_aware(when, dt_timezone.utc)
 
 
 def _limit(raw: Any) -> int:
@@ -68,7 +49,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         task_id = int(raw_task_id)
     except (TypeError, ValueError):
         raise ToolError(f"task_id must be an integer (got {raw_task_id!r}).")
-    since, limit = _since(args.get("since")), _limit(args.get("limit"))
+    since, limit = parse_since(args.get("since")), _limit(args.get("limit"))
 
     try:
         task = TaskMaster.objects.select_related("project").get(task_id=task_id)
