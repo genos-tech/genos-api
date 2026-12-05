@@ -44,6 +44,7 @@ from origin.search_engine.agent.acl import (
 )
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.search_engine.chunkers.base import NOTE_TYPE_PERSONAL
+from origin.services.mention_extractor import table_cells
 
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _USER_RE = re.compile(rf"^user:({_UUID})$")
@@ -82,11 +83,8 @@ def chip_resolver(*, team_id: str, user_id: str, stored: Any = None) -> ChipReso
 
 def _stored_mention_chips(body: Any) -> dict[str, dict[str, Any]]:
     """`user:<uuid>` / `group:<id>` → the mention node of a stored body, from the places a
-    mention counts.
-
-    Inline content and child blocks only, as the mention extractor reads them. A chip in a
-    table notifies no one, so keeping it would let a writer copy it into a paragraph and
-    notify people."""
+    mention counts: inline content, table cells and child blocks, as the mention extractor reads
+    them."""
     found: dict[str, dict[str, Any]] = {}
     pending = [body]
     while pending:
@@ -95,8 +93,9 @@ def _stored_mention_chips(body: Any) -> dict[str, dict[str, Any]]:
             if not isinstance(block, dict):
                 continue
             pending.append(block.get("children"))
-            inline = block.get("content")
-            for node in inline if isinstance(inline, list) else []:
+            content = block.get("content")
+            inline = content if isinstance(content, list) else []
+            for node in [*inline, *(n for cell in table_cells(content) for n in cell)]:
                 if not isinstance(node, dict):
                     continue
                 props = node.get("props")

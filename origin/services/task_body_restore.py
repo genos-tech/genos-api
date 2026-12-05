@@ -62,7 +62,7 @@ def put_back_task_body(
     task.save(update_fields=["content", "ts_updated_at"])
     push_task_body(task.task_id, body if isinstance(body, list) else [])
     if notify_mentions:
-        notify_task_body_mentions(task, actor_id=str(actor_id))
+        notify_task_body_mentions(task, actor_id=str(actor_id), previous_body=replaced_body)
     else:
         store_task_mention_baseline(task)
     return isinstance(replaced_body, list)

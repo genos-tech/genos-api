@@ -264,6 +264,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             update_fields.append("title")
             changed.append("title")
 
+    # What the mention diff below counts as already there (MIP-2854).
+    previous_content = task.content
+
     # --- content_text → BlockNote shape ---
     # --- partial body edits (MIP-824): splice into the stored blocks ---
     new_content: list[dict[str, Any]] | None = None
@@ -685,7 +688,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         push_task_body(task.task_id, task.content or [])
         # `@` chips ping their people, diffed against the stored set so
         # a re-save of the same body pings no one twice (MIP-708).
-        notify_task_body_mentions(task, actor_id=ctx.user_id)
+        notify_task_body_mentions(task, actor_id=ctx.user_id, previous_body=previous_content)
 
     # A caller chaining edits needs the hash of what it just wrote, without
     # another read. Taken from the row as stored (a milestone's backing row
