@@ -31,8 +31,8 @@ from origin.views.utils.scope_guards import is_project_member
 DEFAULT_SPRINT_DURATION_DAYS = 14
 DEFAULT_SPRINT_UPCOMING_HORIZON = 6
 
-# The name the roller writes. Only a name of this shape is ever rewritten: renaming a
-# sprint in the app leaves `is_auto_generated` on, and that name is the person's.
+# The name the roller writes. Only a name of this shape is ever rewritten: a sprint renamed
+# before `update_sprint` cleared `is_auto_generated` still has it on.
 _AUTO_NAME = re.compile(r"Sprint \d+ \(\d{4}\)")
 
 
@@ -126,11 +126,6 @@ def _ensure_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> No
     project so the unique-together constraint keeps holding.
     """
 
-    if not config.auto_roll:
-        return
-    if config.duration_days <= 0:
-        return
-
     # Same concurrency problem as `_ensure_default_config`, but it can't be
     # solved with get_or_create: `sequence_number` is DERIVED from a prior
     # read (max + 1), so two GETs racing on a fresh project both compute the
@@ -141,13 +136,16 @@ def _ensure_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> No
     # overwhelmingly common case (sprints already materialised) takes no lock
     # at all — only an actual bootstrap pays for one. The work is re-derived
     # inside the lock because the winner may have just created these rows.
-    if not _needs_upcoming_sprints(project, config) and not _stale_auto_names(project):
+    # Names are kept true even with auto-roll off; only creating needs it on.
+    rolls = config.auto_roll and config.duration_days > 0
+    if not (rolls and _needs_upcoming_sprints(project, config)) and not _stale_auto_names(project):
         return
     with transaction.atomic():
         locked = SprintConfig.objects.select_for_update().filter(pk=config.pk).first()
         if locked is None:
             return
-        _create_upcoming_sprints(project, locked)
+        if locked.auto_roll and locked.duration_days > 0:
+            _create_upcoming_sprints(project, locked)
         _rename_auto_sprints(project)
 
 
@@ -162,7 +160,7 @@ def _needs_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> boo
     return sprints_in_window < horizon
 
 
-def _stale_auto_names(project: ProjectMaster) -> list:
+def _stale_auto_names(project: ProjectMaster, *, lock: bool = False) -> list:
     """`(sprint, name it should have)` for the auto sprints whose name is out of date.
 
     The name is `Sprint {n} ({year})`, n being the sprint's place among the live sprints
@@ -170,11 +168,11 @@ def _stale_auto_names(project: ProjectMaster) -> list:
     deleted before it, moves that place. A number already used by a name somebody chose is
     skipped, so two live sprints never share one.
     """
-    sprints = list(
-        Sprint.objects.filter(project=project, is_deleted=False).order_by(
-            "start_date", "sequence_number"
-        )
-    )
+    rows = Sprint.objects.filter(project=project, is_deleted=False)
+    if lock:
+        # A rename saved meanwhile is read, not overwritten.
+        rows = rows.select_for_update()
+    sprints = list(rows.order_by("start_date", "sequence_number"))
     ours = {s.pk for s in sprints if s.is_auto_generated and _AUTO_NAME.fullmatch(s.name)}
     reserved = {s.name for s in sprints if s.pk not in ours}
     place: dict = {}
@@ -198,7 +196,7 @@ def _stale_auto_names(project: ProjectMaster) -> list:
 def _rename_auto_sprints(project: ProjectMaster) -> None:
     """Write the names `_stale_auto_names` finds. Callers MUST hold the config row lock."""
     renamed = []
-    for sprint, name in _stale_auto_names(project):
+    for sprint, name in _stale_auto_names(project, lock=True):
         sprint.name = name
         # `.save()`, so the change reaches browsers that already hold the row.
         sprint.save(update_fields=["name", "ts_updated_at"])
@@ -251,15 +249,18 @@ def _create_upcoming_sprints(project: ProjectMaster, config: SprintConfig) -> No
         return
 
     while created + sprints_in_window < target_count:
+        # A sprint that ends near the last date there is leaves no room to go on.
+        if date.max - cursor < duration * 2:
+            return
         end = cursor + duration - timedelta(days=1)
         # The rule manual create has: no overlap with a live sprint (MIP-2782).
         blocker = overlapping_sprints(project.project_id, cursor, end).order_by("-end_date").first()
         if blocker is not None:
-            # A sprint that ends near the last date there is leaves no room to go on.
-            if date.max - blocker.end_date < duration * 2:
-                return
             # On to the first slot of the cadence after it.
-            cursor += duration * (max((blocker.end_date - cursor).days, 0) // duration.days + 1)
+            jump = duration * (max((blocker.end_date - cursor).days, 0) // duration.days + 1)
+            if date.max - cursor < jump:
+                return
+            cursor += jump
             continue
         if cursor not in occupied_starts:
             max_seq += 1

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.sprint_models import Sprint, SprintConfig
+from origin.services.sprint_manage import update_sprint
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.task.sprint_views import _ensure_upcoming_sprints
 
@@ -105,6 +106,31 @@ class SprintRollerTests(BaseAPITestCase):
         # Second of the year, and "Sprint 2" is taken.
         self.assertEqual(names[auto.pk], f"Sprint 3 ({year})")
         self.assertEqual(names[gone.pk], f"Sprint 7 ({year})")
+
+    def test_a_sprint_ending_just_before_the_last_date_does_not_break_the_roller(self):
+        sprint = self.sprint("Far", self.today, days=1)
+        Sprint.objects.filter(pk=sprint.pk).update(end_date=date.max - timedelta(days=28))
+
+        self.assertIn(len(self.roll()), (1, 2))
+
+    def test_a_name_given_in_the_app_stays_even_in_the_auto_shape(self):
+        auto = self.sprint(f"Sprint 1 ({self.today.year})", self.today, auto=True)
+        mine = f"Sprint 7 ({self.today.year + 3})"
+
+        update_sprint(auto, name=mine)
+        self.roll()
+
+        self.assertEqual(Sprint.objects.get(pk=auto.pk).name, mine)
+
+    def test_names_are_fixed_with_auto_roll_off_and_nothing_is_created(self):
+        auto = self.sprint(f"Sprint 9 ({self.today.year})", self.today, auto=True)
+        self.config.auto_roll = False
+        self.config.save()
+
+        sprints = self.roll()
+
+        self.assertEqual([s.pk for s in sprints], [auto.pk])
+        self.assertEqual(sprints[0].name, f"Sprint 1 ({self.today.year})")
 
     def test_a_second_run_changes_nothing(self):
         self.roll()

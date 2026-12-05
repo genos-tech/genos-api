@@ -115,6 +115,8 @@ def update_sprint(
     if name is not None and name != sprint.name:
         sprint.name = name
         changed.append("name")
+        # A name somebody gave is theirs: the roller no longer rewrites it (MIP-2782).
+        sprint.is_auto_generated = False
     if start is not None and start != sprint.start_date:
         sprint.start_date = start
         changed.append("start_date")
