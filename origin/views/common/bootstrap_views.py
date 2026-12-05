@@ -59,16 +59,16 @@ def _filled(parts, value):
 
 def _sub_request(request, path, query):
     """A GET of `path` as the same caller, with the outer request's headers."""
-    environ = dict(request.META)
-    environ.update(
+    meta = dict(request.META)
+    meta.update(
         REQUEST_METHOD="GET",
         PATH_INFO=path,
         QUERY_STRING=urlencode(query),
         CONTENT_LENGTH="0",
     )
-    environ.pop("CONTENT_TYPE", None)
-    environ["wsgi.input"] = io.BytesIO()
-    sub = WSGIRequest(environ)
+    meta.pop("CONTENT_TYPE", None)
+    meta["wsgi.input"] = io.BytesIO()
+    sub = WSGIRequest(meta)
     sub.user = request.user
     # DRF takes the caller as already authenticated: the outer request just did that, with the one
     # authentication class every listed view uses (pinned by test_bootstrap).
