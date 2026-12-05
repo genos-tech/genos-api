@@ -94,6 +94,7 @@ from origin.services import briefing, item_lines, member_events, note_scope, pla
 from origin.services.channel_scope import can_read_chat, readable_chats_qs
 from origin.services.history_words import HistoryWords
 from origin.services.task_number_alias import with_display_id
+from origin.views.utils.mention_handler import mention_reader
 
 # --------------------------------------------------------------------------- #
 # The contract's constants                                                     #
@@ -1539,7 +1540,7 @@ def _links(sc: Scope) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
 # --------------------------------------------------------------------------- #
 
 
-def _attach_mentions(events: list[TEv]) -> None:
+def _attach_mentions(sc: Scope, events: list[TEv]) -> None:
     comments = {e.ref[1:]: e for e in events if e.ref and e.ref[0] == "c"}
     if comments:
         for m in TaskCommentMentionFact.objects.filter(
@@ -1554,6 +1555,28 @@ def _attach_mentions(events: list[TEv]) -> None:
             "ts_created_at", "pk"
         ):
             messages[mm.message_id].mentions.append(str(mm.mentioned_user_id))
+    _keep_visible_mentions(sc, comments, messages)
+
+
+def _keep_visible_mentions(sc: Scope, comments: dict, messages: dict) -> None:
+    """A guest is told only of the people mentioned directly (MIP-2810). The bodies are read
+    only for the events that mention someone, in one query per kind."""
+    comments = {ref: ev for ref, ev in comments.items() if ev.mentions}
+    messages = {ref: ev for ref, ev in messages.items() if ev.mentions}
+    keep = mention_reader(sc.me)
+    if comments:
+        for task_id, comment_id, body in TaskComments.objects.filter(
+            task_id__in={t for t, _c in comments}, comment_id__in={c for _t, c in comments}
+        ).values_list("task_id", "comment_id", "comment_body"):
+            ev = comments.get((task_id, comment_id))
+            if ev is not None:
+                ev.mentions = keep(ev.mentions, team_id=sc.team, body=body)
+    if messages:
+        for message_id, team_id, body in Message.objects.filter(pk__in=list(messages)).values_list(
+            "pk", "channel__team_id", "body"
+        ):
+            ev = messages[message_id]
+            ev.mentions = keep(ev.mentions, team_id=team_id, body=body)
 
 
 def _render(
@@ -1718,7 +1741,7 @@ def timeline(
     events = sorted(_read_all(sc, asked), key=TEv.order, reverse=True)
     more = len(events) > limit
     page = sorted(events[:limit], key=TEv.order)
-    _attach_mentions(page)
+    _attach_mentions(sc, page)
 
     if state is None:
         total, omitted = _totals(sc, asked)

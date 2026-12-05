@@ -136,6 +136,7 @@ from origin.services.description_edit_runs import (
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.plain_text import body_text, chip_task_ids, message_text
 from origin.services.user_time import zone_for_user_id
+from origin.views.utils.mention_handler import mention_reader
 
 DEFAULT_DAYS = 7
 MAX_LOOKBACK = briefing.MAX_LOOKBACK
@@ -486,6 +487,14 @@ def _read_comments(rd: _Reader) -> None:
             comment_mentions.setdefault((m.task_id, m.comment_id), []).append(
                 str(m.mentioned_user_id)
             )
+        # A guest is told only of the people mentioned directly (MIP-2810).
+        keep = mention_reader(rd.me)
+        for c in all_comments:
+            key = (c.task_id, c.comment_id)
+            if key in comment_mentions:
+                comment_mentions[key] = keep(
+                    comment_mentions[key], team_id=rd.team, body=c.comment_body
+                )
     for c in comment_rows:
         rd.add(
             c.task_id,
@@ -719,6 +728,12 @@ def _read_messages(rd: _Reader) -> None:
             "ts_created_at", "pk"
         ):
             message_mentions.setdefault(mm.message_id, []).append(str(mm.mentioned_user_id))
+        keep = mention_reader(rd.me)
+        for m, _via, _target in messages:
+            if m.pk in message_mentions:
+                message_mentions[m.pk] = keep(
+                    message_mentions[m.pk], team_id=m.channel.team_id, body=m.body
+                )
         message_reactions = rd.pooled(
             "message_reactions",
             MessageReaction.objects.filter(
