@@ -864,7 +864,7 @@ REGISTRY = {
     "origin.views.task.task_views.GetTeamTasksView": checked("require_team_member_or_response"),
     "origin.views.task.task_views.TaskAttachmentsView": checked("can_access_task"),
     "origin.views.task.task_views.TaskBodyAttachmentView": checked("can_access_task"),
-    "origin.views.task.task_views.TaskCommentMentionView": checked("can_access_task"),
+    "origin.views.task.task_views.TaskCommentMentionView": checked("can_access_task", "_own_comment"),
     "origin.views.task.task_views.TaskCommentReactionView": checked("can_access_task"),
     "origin.views.task.task_views.TaskCommentsView": checked("can_access_task"),
     "origin.views.task.task_views.TaskDependencyBatchListView": checked("_openable_task_q"),
