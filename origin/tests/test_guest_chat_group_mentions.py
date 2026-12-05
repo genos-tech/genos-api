@@ -163,6 +163,19 @@ class GuestChatGroupMentionTests(BaseAPITestCase):
         self.assertEqual(self.mentioned(res.data), self.everyone)
         self.assertTrue(res.data["_v3_activities"])
 
+    def test_chat_list_asks_membership_once(self):
+        counts = []
+        for more in (1, 1, 3):  # the first read only warms the caches
+            for _ in range(more):
+                channel = self.make_channel(self.user, self.grouped, self.named)
+                self.url = f"/api/v3/channels/{channel.id}/messages/"
+                self.send(self.user)
+            self.authenticate(self.user)
+            with CaptureQueriesContext(connection) as ctx:
+                self.client.get(f"/api/v3/channels/?team_id={self.team.team_id}")
+            counts.append(len(ctx.captured_queries))
+        self.assertEqual(counts[1], counts[2], counts)
+
     def test_query_count_does_not_grow_with_messages(self):
         for who in (self.guest, self.user):
             counts = []

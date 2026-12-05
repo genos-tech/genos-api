@@ -265,7 +265,11 @@ class MessageSerializer(serializers.ModelSerializer):
             data["mentions"],
             viewer_id=getattr(instance, "_mention_viewer_id", None)
             or self.context.get("mention_viewer_id"),
-            cache=self.root.__dict__.setdefault("_mention_cache", {}),
+            # A caller that builds one serializer per row passes `mention_cache` in the
+            # context, so the checks are not repeated for each of them.
+            cache=self.context["mention_cache"]
+            if "mention_cache" in self.context
+            else self.root.__dict__.setdefault("_mention_cache", {}),
         )
         meta = data.get("metadata")
         if isinstance(meta, dict) and message_via.KEY in meta:

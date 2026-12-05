@@ -538,6 +538,7 @@ class ChannelListView(AuthenticatedAPIView):
                 "request": request,
                 "viewer_team_id": team_id,
                 "mention_viewer_id": request.user.id,
+                "mention_cache": {},
             },
         ).data
         body = {"channels": data}
