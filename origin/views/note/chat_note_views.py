@@ -26,6 +26,7 @@ from origin.views.utils.mention_handler import (
     extractMentionedUsers,
     mention_delta_for_viewer,
     mention_ids_filter,
+    mentions_in_tables,
     resolve_mentions,
 )
 from origin.views.utils.mention_membership import non_member_mentions
@@ -563,6 +564,7 @@ class ChatNoteMasterView(AuthenticatedAPIView):
             update_data["mentioned_user_ids"] = list(full_mentioned)
 
             prev_set = set(note.mentioned_user_ids or [])
+            prev_set |= mentions_in_tables(previous_body, team_id=note.team_id)
             newly_mentioned_user_ids = list(full_mentioned - prev_set)
             removed_user_ids = list(prev_set - full_mentioned)
             all_mentioned_user_ids = list(full_mentioned)

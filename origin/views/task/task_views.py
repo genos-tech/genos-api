@@ -132,6 +132,7 @@ from origin.views.utils.mention_handler import (
     mention_delta_for_viewer,
     mention_ids_filter,
     mention_reader,
+    mentions_in_tables,
     resolve_group_members,
     resolve_mentions,
 )
@@ -915,6 +916,7 @@ class TaskMasterView(AuthenticatedAPIView):
 
             current_mentioned_user_ids = task.mentioned_user_ids if task.mentioned_user_ids else []
             prev_set = set(current_mentioned_user_ids)
+            prev_set |= mentions_in_tables(task.content, team_id=task.team_id)
             # `newly` drives the per-user broadcast loop (real-time toasts);
             # `all` is what gets written to the ActivityFact row so prior
             # recipients keep their feed entry on next reload; `removed`
