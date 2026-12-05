@@ -532,15 +532,10 @@ providers:
           class: highend
           label: GPT-5.6 Sol
           note: Very slow, but best for very complex questions.
-          # ⚠️ NOT what OpenAI charges today, on purpose (MIP-2372, Ken
-          # 2026-11-27). OpenAI lists a PROMOTIONAL $4/$20 and says it
-          # "is available until November 30, 2026", with no price for
-          # after. We keep the pre-promotion $5/$30 so we never charge
-          # less than OpenAI does once the promotion ends. The other
-          # rates sit at the same level, by OpenAI's own ratios: cached
-          # read 0.1x input, 30-minute write 1.25x input, and over 272K
-          # prompt tokens 2x input and cache rates, 1.5x output.
-          # RE-PRICE Sol when OpenAI publishes its new price.
+          # OpenAI's published Standard rates (pricing page read
+          # 2026-12-05, MIP-2446): cached read 0.1x input, 30-minute
+          # write 1.25x input, and over 272K prompt tokens 2x input and
+          # cache rates, 1.5x output.
           price: { input: 5.00, output: 30.00, cached_input: 0.50, cache_write: 6.25 }
           long_prompt_price:
               above_tokens: 272000
@@ -575,8 +570,7 @@ providers:
 #    middle  gpt-5.6-terra and gemini-3.1-pro-preview $2/$12 (the 2026-07
 #            sizing used $3/$15, so the worst case at the middle cap is
 #            lower than these caps were sized for)
-#    highend gpt-5.6-sol    $5/$30  (unchanged; OpenAI's promotional
-#            price is lower, see its entry)
+#    highend gpt-5.6-sol    $5/$30  (unchanged)
 #  and the mid rung count is still 3, while premium DROPPED from 3 to 2
 #  (claude-opus-4-7 + 4-8 collapsed into one Opus rung; now 5.5 at $4/$20). Worst-case
 #  exposure therefore went down, not up. The caps were not re-sized with
