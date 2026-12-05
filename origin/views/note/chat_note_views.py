@@ -432,6 +432,7 @@ class ChatNoteMasterView(AuthenticatedAPIView):
         try:
             target = resolve_chat_note_target(
                 user_id=request_user_id,
+                team_id=data["team"],
                 channel_id=data["channel"],
                 thread_root_id=thread_root_id,
             )
@@ -831,8 +832,8 @@ class ChatSubNotesView(AuthenticatedAPIView):
             )
 
         # ...and then each CHILD by its own role: a child can sit in another chat than its parent
-        # (the move endpoint leaves `parent_note_id` set), and the parent's role says nothing
-        # about it. One batched query, the same answer `get_effective_role` gives a single note
+        # (a row moved before the move endpoint cleared `parent_note_id`), and the parent's role
+        # says nothing about it. One batched query, the same answer `get_effective_role` gives a single note
         # (MIP-1483); a child the caller may not read is absent, as if it did not exist.
         children = ChatNoteMaster.objects.filter(team=data["team"], parent_note_id=data["note_id"])
         readable_ids = readable_note_ids(
@@ -960,8 +961,18 @@ class ChatNoteMoveView(AuthenticatedAPIView):
             note.chat_type = target_channel.kind
             note.is_thread = False
             note.thread_root_id = None
+            # A parent that is not where the note lands (the chat, outside any thread) is
+            # left behind.
+            if (
+                note.parent_note_id is not None
+                and not ChatNoteMaster.objects.filter(
+                    note_id=note.parent_note_id, channel=target_channel, thread_root_id=None
+                ).exists()
+            ):
+                note.parent_note_id = None
             note.save(
                 update_fields=[
+                    "parent_note_id",
                     "channel",
                     "chat_type",
                     "is_thread",
