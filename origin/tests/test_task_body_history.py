@@ -25,6 +25,7 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ToolContext
+from origin.search_engine.agent.undo import BodyCapture
 from origin.search_engine.agent.tools.get_task_history import GET_TASK_HISTORY
 from origin.services.task_body_restore import restore_task_body
 from origin.tests.test_base import BaseAPITestCase
@@ -195,6 +196,26 @@ class AppSaveOverAnUnattendedBodyTests(_Base):
 
         self.assertIsNone(self._body_rows()[-1].old_value)
         self.assertEqual(len([r for r in self._body_rows() if r.old_value]), 2)
+
+    def test_an_empty_body_a_tool_left_is_not_offered_for_restore(self):
+        for empty in ([], [{"type": "paragraph", "content": []}]):
+            with self.subTest(empty=empty):
+                self._write(empty, via=self.KEY)
+                self._write(self.TYPED, via=self.APP)
+
+                self.assertIsNone(self._body_rows()[-1].old_value)
+
+    def test_an_app_save_during_an_agent_write_does_not_take_its_undo(self):
+        capture = BodyCapture(self.task)
+        set_current_user(self.user, via={"kind": "agent"})
+        self.task.content = REWRITE
+        self.task.save(update_fields=["content"])
+        clear_current_user()
+        agent_row = self._body_rows()[-1]
+        self.task._keep_previous_body = False
+        self._write(self.TYPED, via=self.APP)
+
+        self.assertEqual(capture.finish()["activity_id"], agent_row.activity_id)
 
     def test_a_persons_edit_over_their_own_text_keeps_nothing(self):
         self._write(self.TYPED, via=self.APP)

@@ -442,7 +442,7 @@ def _body_was_written_unattended(task_id) -> bool:
     return ((metadata or {}).get("via") or {}).get("kind") in _BODY_SNAPSHOT_KINDS
 
 
-def _keeps_previous_body(instance=None) -> bool:
+def _keeps_previous_body(instance=None, previous=None) -> bool:
     """Should the body being replaced be kept on the history row?
 
     True for an unattended whole-body rewrite (the agent, an API key, a connected app), for the
@@ -464,6 +464,8 @@ def _keeps_previous_body(instance=None) -> bool:
         instance is not None
         and source.get("kind") == "app"
         and "undo_of" not in source
+        # An empty body is nothing to restore, and restoring it would clear the person's text.
+        and not same_readable_body(previous, [])
         and _body_was_written_unattended(instance.pk)
     )
 
@@ -886,7 +888,9 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
     # Compared as read, not as stored: the editor writes a tool's body back with its own ids and
     # default props, and that is not an edit (MIP-2806).
     if not same_readable_body(original.get("content"), instance.content):
-        keep = _keeps_previous_body(instance) and isinstance(original.get("content"), list)
+        keep = _keeps_previous_body(instance, original.get("content")) and isinstance(
+            original.get("content"), list
+        )
         _record(
             task=instance,
             action_type=TaskActivityActionType.DESCRIPTION,
