@@ -47,7 +47,8 @@ USER_PARTS = (
 TEAM_PARTS = (
     ("/api/v2/team/exist/", {"team_id": None}),
     ("/api/v2/mention-group/", {"team_id": None}),
-    ("/api/v2/todo/groups/", {"team_id": None}),
+    # The app asks for recent and still-open groups only at startup (MIP-2842).
+    ("/api/v2/todo/groups/", {"team_id": None, "recent_days": "30"}),
     ("/api/v2/todo/categories/", {"team_id": None}),
     ("/api/v2/todo/schedules/", {"team_id": None}),
 )
