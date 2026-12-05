@@ -72,6 +72,8 @@ _SCRIPT_SALT = "origin.html_note_page.script"
 LOADED_KEY = "genosHtmlNoteLoaded"
 #: The key a server-drawn page's click posts with: the in-app path the member chose.
 OPEN_KEY = "genosHtmlNoteOpen"
+# A modifier chord pressed while the page has the focus, for the app's keyboard shortcuts.
+KEY_KEY = "genosHtmlNoteKey"
 
 #: The script of a server-drawn page's interactive parts: one fixed text, never built from data.
 DASHBOARD_UI = (Path(__file__).with_name("dashboard_ui.js")).read_text(encoding="utf-8")
@@ -227,6 +229,24 @@ _LINKS = (
 )
 
 
+# The key half of the sentinel: while the page has the focus the app sees no keydown, so its
+# shortcuts would stop working. Only a browser-made press with Cmd or Ctrl held is passed on, as the
+# key and its modifiers: no plain typing, nothing about the page. The event getters and
+# `Reflect.apply` are taken before any author markup, and the listener is registered first, so the
+# page cannot change what is reported. Only Cmd/Ctrl+K is cancelled here (Firefox's search bar).
+_KEYS = (
+    "var R=Reflect.apply,K=KeyboardEvent.prototype,G=function(k){"
+    "return Object.getOwnPropertyDescriptor(K,k).get},"
+    'k=G("key"),c=G("code"),m=G("metaKey"),t=G("ctrlKey"),a=G("altKey"),h=G("shiftKey"),'
+    "x=Event.prototype.preventDefault;"
+    'addEventListener("keydown",function(e){if(!e.isTrusted)return;try{'
+    "var M=R(m,e,[]),T=R(t,e,[]);if(!M&&!T)return;var q=R(k,e,[]);"
+    "p.postMessage({" + KEY_KEY + ":{key:q,code:R(c,e,[]),meta:M,ctrl:T,alt:R(a,e,[]),"
+    'shift:R(h,e,[])},nonce:n},"*");'
+    'if(q==="k"||q==="K")R(x,e,[])}catch(y){}},true);'
+)
+
+
 def _sentinel(nonce: str, script_nonce: str = "") -> str:
     """The one script of ours in the page, right before any author markup.
 
@@ -238,7 +258,7 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
     there: the viewer sees a `load` with no matching message and treats the frame as navigated. The
     nonce is the viewer's alone (it comes from the signed-in call that minted the URL), so a look-alike
     page, which has only the URL (spent before any script runs: see the module note), cannot send
-    it. A one-way, constant signal, not a bridge.
+    it. A one-way signal: besides the load message, only the modifier chords of `_KEYS` go out.
 
     Two details close ways for the page's own script to fake the signal. `parent` is replaceable
     (`window.parent = {...}`), so the sentinel takes its own reference first, before any author
@@ -254,6 +274,7 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
         + ":n},"
         + json.dumps("*")
         + ")}catch(x){}});"
+        + _KEYS
         + (_LINKS if script_nonce else "")
         + "})("
         + _js(nonce)
