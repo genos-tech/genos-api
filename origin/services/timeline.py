@@ -51,6 +51,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -505,6 +506,27 @@ def _binding(
         "l": lead,
         "d": "older",
     }
+
+
+#: What this call's last page needs to sign a cursor at any of its events: (the state without the
+#: position, the events already told before the page, the page's positions, oldest first).
+_LAST_PAGE: ContextVar[tuple[dict[str, Any], int, list] | None] = ContextVar(
+    "timeline_last_page", default=None
+)
+
+
+def _cursor_at(state: dict[str, Any], seen_before: int, positions: list, kept: int) -> str:
+    """The cursor for everything older than the newest `kept` events of the page."""
+    return _sign({**state, "p": positions[-kept], "seen": seen_before + kept})
+
+
+def cursor_after_trim(kept: int) -> str | None:
+    """The cursor of the last page of `timeline` when only its newest `kept` events are shown: the
+    MCP size cap drops the oldest and calls this (MIP-2808). None when there is no such page."""
+    last = _LAST_PAGE.get()
+    if last is None or not 0 < kept <= len(last[2]):
+        return None
+    return _cursor_at(*last, kept)
 
 
 def _position_of(state: dict[str, Any]) -> Position:
@@ -1739,17 +1761,15 @@ def timeline(
     if sc.capped:
         capped.update({name: True for name in sorted(sc.capped)})
     result["capped"] = capped
+    cursor_state = {
+        **_binding(ctx, anchor, start, end, asked, lead),
+        "total": total,
+        "omitted": omitted,
+    }
+    positions = [[_exact(e.at), e.rank, list(e.tie)] for e in page]
+    _LAST_PAGE.set((cursor_state, seen_before, positions))
     if more and page:
-        position = page[0]
-        result["next_cursor"] = _sign(
-            {
-                **_binding(ctx, anchor, start, end, asked, lead),
-                "p": [_exact(position.at), position.rank, list(position.tie)],
-                "total": total,
-                "omitted": omitted,
-                "seen": seen_before + len(page),
-            }
-        )
+        result["next_cursor"] = _cursor_at(cursor_state, seen_before, positions, len(page))
     if anchor.type == "task" and not in_app:
         looks, seen_cut = item_lines.seen_at_checked(ctx, [anchor.task.task_id])
         seen = looks.get(anchor.task.task_id)

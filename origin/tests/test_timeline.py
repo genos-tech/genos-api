@@ -27,6 +27,7 @@ from origin.search_engine.agent.tools.base import ToolError
 from origin.services import item_lines, timeline
 from origin.tests.fixtures.sequence_scenario import SequenceScenario
 from origin.tests.test_item_lines import LineBase, body_with, chip, text_inline
+from origin.views.public.mcp import result_limits as rl
 from origin.views.public.mcp import tools as mcp_tools
 
 _Z = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -433,6 +434,26 @@ class TestPaging(TimelineBase):
 # --------------------------------------------------------------------------- #
 # kinds and omitted                                                            #
 # --------------------------------------------------------------------------- #
+
+
+class TestTrimmedPages(TimelineBase):
+    """MIP-2808: a page the MCP size cap trimmed resumes at the oldest event it still shows."""
+
+    def test_trimmed_answers_page_through_every_event_once(self):
+        root = self.thread(replies=29, start=10, root_text="root " + "w" * 400)
+        anchor = str(root.id)
+        every = [e["key"] for e in self.tl("thread", anchor, limit=100)["events"]]
+        # `limit` 100 leaves the tool no cursor of its own; 12 does.
+        for limit in (100, 12):
+            told, cursor = [], None
+            for _call in range(40):
+                out = self.tl("thread", anchor, limit=limit, cursor=cursor, text_chars=500)
+                out, cut = rl.apply("get_timeline", out, json.dumps, cap=3_000)
+                told = [e["key"] for e in out["events"]] + told
+                cursor = out["next_cursor"]
+                if not cursor:
+                    break
+            self.assertEqual(told, every, limit)
 
 
 class TestKinds(TimelineBase):

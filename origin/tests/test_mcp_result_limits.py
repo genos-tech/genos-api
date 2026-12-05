@@ -348,10 +348,11 @@ class TheGuard(SimpleTestCase):
     def test_a_tools_own_cursor_does_not_point_past_items_that_were_dropped(self):
         # list_tasks, list_my_chats and get_timeline page with their own `next_cursor`; the items
         # dropped from the END came before it, so it would skip them for a client that pages on.
-        # get_timeline's signed cursor cannot be rebuilt from a row, so it is taken away.
+        # A cursor that cannot be signed again (here: no timeline page behind it) is taken away.
         rows = [{"at": i, "t": "z" * 1_500} for i in range(30)]
         payload = {"events": rows, "has_more": True, "next_cursor": "CURSOR-AFTER-30"}
-        out, _ = self.run_guard(payload, tool="get_timeline", cap=12_000)
+        with mock.patch("origin.services.timeline.cursor_after_trim", return_value=None):
+            out, _ = self.run_guard(payload, tool="get_timeline", cap=12_000)
         self.assertLess(len(out["events"]), 30)
         self.assertIsNone(out["next_cursor"])
         self.assertTrue(out["has_more"])
