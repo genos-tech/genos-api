@@ -42,7 +42,7 @@ What was asked, in the person's own words (quote them), and why now.
 - Observable result 1
 - Observable result 2
 
-### 🛠️ Approach
+### 🛠 Approach
 How it will be done, in one to three lines. What is left out.
 ```
 

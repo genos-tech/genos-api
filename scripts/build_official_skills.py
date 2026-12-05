@@ -292,6 +292,8 @@ def build(docs: Path, ref: str, release: str, tools: dict) -> tuple[dict, dict[s
         if not title_m:
             raise BuildError(f"{path}: no H1 title")
         out = body.strip("\n") if handwritten.exists() else translate_body(name, body, refs)
+        # an emoji's variation selector is an invisible character, which the skill safety scan flags
+        out = out.replace("\ufe0f", "")
         problems = lint(name, out, tools)
         out += "\n\n" + source_line(release, pack_dir, name)
         if len(out) > BODY_MAX:
