@@ -15,7 +15,7 @@ from collections import defaultdict
 
 from django.conf import settings
 
-from origin.models.chat.unified_models import Channel
+from origin.models.chat.unified_models import Channel, ChannelKind
 from origin.models.common.mention_group_models import (
     MentionGroupLink,
     MentionGroupMaster,
@@ -88,30 +88,32 @@ def private_target_keys(links) -> set[tuple[str, str]]:
             team_of_folder[link.target_id] = link.team_id
     private: set[tuple[str, str]] = set()
 
+    team_of = {(ln.target_type, ln.target_id): ln.team_id for ln in links}
+
     ids = by_type.get(MentionGroupLink.PROJECT, set())
     if ids:
-        parsed = {tid: _as_int(tid) for tid in ids}
-        public = set(
+        parsed = [v for v in (_as_int(tid) for tid in ids) if v is not None]
+        # Public only if it is in the link's own team.
+        public = {
             str(pk)
-            for pk in ProjectMaster.objects.filter(
-                project_id__in=[v for v in parsed.values() if v is not None],
-                is_private=False,
-                is_deleted=False,
-            ).values_list("project_id", flat=True)
-        )
+            for pk, team in ProjectMaster.objects.filter(
+                project_id__in=parsed, is_private=False, is_deleted=False
+            ).values_list("project_id", "team_id")
+            if team == team_of[(MentionGroupLink.PROJECT, str(pk))]
+        }
         private |= {(MentionGroupLink.PROJECT, tid) for tid in ids if tid not in public}
 
     ids = by_type.get(MentionGroupLink.CHANNEL, set())
     if ids:
-        parsed = {tid: _as_uuid(tid) for tid in ids}
-        public = set(
+        parsed = [v for v in (_as_uuid(tid) for tid in ids) if v is not None]
+        # Public only if it is a group chat of the link's own team.
+        public = {
             str(pk)
-            for pk in Channel.objects.filter(
-                id__in=[v for v in parsed.values() if v is not None],
-                is_private=False,
-                is_deleted=False,
-            ).values_list("id", flat=True)
-        )
+            for pk, team in Channel.objects.filter(
+                id__in=parsed, is_private=False, is_deleted=False, kind=ChannelKind.GM
+            ).values_list("id", "team_id")
+            if team == team_of[(MentionGroupLink.CHANNEL, str(pk))]
+        }
         private |= {(MentionGroupLink.CHANNEL, tid) for tid in ids if tid not in public}
 
     private |= {

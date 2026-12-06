@@ -23,10 +23,17 @@ def creators_become_owners(apps, schema_editor):
         .exclude(member_role="guest")
         .values_list("team_id", "attendee_id")
     )
+    Team = apps.get_model("origin", "TeamMaster")
+    # The team's owner is identified by `TeamMaster.owner`, not by a member row.
+    owners = set(
+        Team.objects.filter(
+            is_deleted=False, owner__isnull=False, owner__is_deleted=False
+        ).values_list("team_id", "owner_id")
+    )
     rows = [
         Role(group_id=gid, user_id=uid, role="owner", added_by_id=uid)
         for gid, tid, uid in groups
-        if (tid, uid) in live
+        if (tid, uid) in live or (tid, uid) in owners
     ]
     Role.objects.bulk_create(rows, batch_size=500, ignore_conflicts=True)
 
@@ -40,7 +47,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="mentiongroupmaster",
             name="members_policy",
-            field=models.CharField(default="anyone", max_length=16),
+            field=models.CharField(db_default="anyone", default="anyone", max_length=16),
         ),
         migrations.CreateModel(
             name="MentionGroupLink",

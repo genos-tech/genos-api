@@ -183,6 +183,101 @@ class RolesAndLockTests(RolesBase):
         )
         self.assertEqual(res.status_code, 400)
 
+    def test_locked_group_may_be_tightened(self):
+        self.lock()
+        self.authenticate(self.owner)
+        res = self.client.put(
+            GROUPS, {"group_id": self.group.group_id, "members_policy": "managers"}, format="json"
+        )
+        self.assertEqual(res.status_code, 200)
+
+    def test_leave_yourself_under_managers_policy_without_link(self):
+        self.group.members_policy = "managers"
+        self.group.save()
+        MentionGroupMembers.objects.create(team=self.team, group=self.group, user=self.plain)
+        MentionGroupMembers.objects.create(team=self.team, group=self.group, user=self.user2)
+        self.authenticate(self.plain)
+        res = self.client.delete(
+            MEMBERS, {"group_id": self.group.group_id, "user_id": str(self.plain.id)}, format="json"
+        )
+        self.assertEqual(res.status_code, 200)
+        res = self.client.delete(
+            MEMBERS, {"group_id": self.group.group_id, "user_id": str(self.user2.id)}, format="json"
+        )
+        self.assertEqual(res.status_code, 403)
+
+    def test_private_chat_locks_and_public_or_foreign_places_do_not(self):
+        from origin.models.chat.unified_models import Channel, ChannelKind
+        from origin.models.common.team_models import TeamMaster
+
+        def chan(**kw):
+            return Channel.objects.create(
+                team=kw.pop("team", self.team),
+                kind=kw.pop("kind", ChannelKind.GM),
+                owner=self.owner,
+                title="c",
+                **kw,
+            )
+
+        def link(ch, team=None):
+            return MentionGroupLink(
+                team=team or self.team,
+                group=self.group,
+                target_type="channel",
+                target_id=str(ch.id),
+                role="member",
+            )
+
+        self.assertEqual(access.private_target_keys([link(chan(is_private=True))]) != set(), True)
+        self.assertEqual(access.private_target_keys([link(chan(is_private=False))]), set())
+        # a DM-kind row never counts as a public group chat
+        self.assertNotEqual(
+            access.private_target_keys([link(chan(is_private=False, kind=ChannelKind.MDM))]), set()
+        )
+        other_team = TeamMaster.objects.create(
+            team_name="Other", team_email="o@example.com", owner=self.owner
+        )
+        foreign = chan(is_private=False, team=other_team)
+        self.assertNotEqual(access.private_target_keys([link(foreign)]), set())
+        proj = ProjectMaster.objects.create(
+            team=other_team, project_name="P", owner=self.owner, is_private=False
+        )
+        pl = MentionGroupLink(
+            team=self.team,
+            group=self.group,
+            target_type="project",
+            target_id=str(proj.project_id),
+            role="viewer",
+        )
+        self.assertNotEqual(access.private_target_keys([pl]), set())
+
+    def test_group_list_query_count_is_flat(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def count():
+            self.authenticate(self.manager)
+            with CaptureQueriesContext(connection) as ctx:
+                self.client.get(GROUPS, {"team_id": str(self.team.team_id)})
+            return len(ctx)
+
+        self.lock()
+
+        def more(start, n):
+            for i in range(start, start + n):
+                g = MentionGroupMaster.objects.create(
+                    team=self.team, group_name=f"g{i}", created_by=self.owner
+                )
+                MentionGroupLink.objects.create(
+                    team=self.team, group=g, target_type="personal_note", target_id=str(i), role="3"
+                )
+
+        more(0, 3)
+        count()  # warm
+        small = count()
+        more(3, 9)
+        self.assertEqual(count(), small)
+
     def test_locked_group_payload_and_list(self):
         self.lock()
         self.authenticate(self.manager)
@@ -295,16 +390,22 @@ class SwitchOffTests(RolesBase):
         res = self.client.delete(GROUPS, {"group_id": self.group.group_id}, format="json")
         self.assertEqual(res.status_code, 200)
 
-    def test_payload_has_no_new_fields_and_create_makes_no_owner(self):
+    def test_payload_has_no_new_fields_and_create_still_records_the_owner(self):
         self.authenticate(self.plain)
         res = self.client.get(GROUPS, {"team_id": str(self.team.team_id)})
         self.assertNotIn("locked", res.data["mentionGroups"][0])
         res = self.client.post(
             GROUPS, {"team_id": str(self.team.team_id), "group_name": "eng"}, format="json"
         )
-        self.assertFalse(MentionGroupRole.objects.filter(group_id=res.data["groupId"]).exists())
+        self.assertNotIn("myRole", res.data)
+        # recorded anyway, so the group has its owner the day the team is switched on
+        self.assertTrue(
+            MentionGroupRole.objects.filter(
+                group_id=res.data["groupId"], user=self.plain, role="owner"
+            ).exists()
+        )
 
-    def test_roles_endpoint_and_policy_404(self):
+    def test_roles_endpoint_404_and_policy_key_ignored(self):
         self.authenticate(self.owner)
         res = self.client.post(
             ROLES,
@@ -312,10 +413,20 @@ class SwitchOffTests(RolesBase):
             format="json",
         )
         self.assertEqual(res.status_code, 404)
+        # an unknown key is ignored while off, the rest of the update goes through
         res = self.client.put(
-            GROUPS, {"group_id": self.group.group_id, "members_policy": "managers"}, format="json"
+            GROUPS,
+            {
+                "group_id": self.group.group_id,
+                "members_policy": "managers",
+                "group_name": "renamed",
+            },
+            format="json",
         )
-        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.status_code, 200)
+        self.group.refresh_from_db()
+        self.assertEqual(self.group.group_name, "renamed")
+        self.assertEqual(self.group.members_policy, "anyone")
 
     @override_settings(MENTION_GROUP_LINKS_TEAMS=frozenset())
     def test_team_list_turns_it_on_for_that_team_only(self):
@@ -345,10 +456,13 @@ class MigrationTests(BaseAPITestCase):
         deleted = MentionGroupMaster.objects.create(
             team=self.team, group_name="d", created_by=self.user2, is_deleted=True
         )
+        by_team_owner = MentionGroupMaster.objects.create(
+            team=self.team, group_name="e", created_by=self.user
+        )
         mod.creators_become_owners(apps, None)
         mod.creators_become_owners(apps, None)  # idempotent
         owned = set(MentionGroupRole.objects.values_list("group_id", flat=True))
-        self.assertEqual(owned, {live.group_id})
+        self.assertEqual(owned, {live.group_id, by_team_owner.group_id})
         self.assertNotIn(by_guest.group_id, owned)
         self.assertNotIn(by_gone.group_id, owned)
         self.assertNotIn(deleted.group_id, owned)

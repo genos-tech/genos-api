@@ -37,7 +37,7 @@ class MentionGroupMaster(models.Model):
     # rule) or "managers" (group owners, managers and team admins). Only read while the
     # MENTION_GROUP_LINKS switch is on for the team. The EFFECTIVE policy is "managers" whenever the
     # group is linked to a private place; that is computed, never stored, so it cannot drift.
-    members_policy = models.CharField(max_length=16, default="anyone")
+    members_policy = models.CharField(max_length=16, default="anyone", db_default="anyone")
     ts_created_at = models.DateTimeField(auto_now_add=True)
     ts_updated_at = models.DateTimeField(auto_now=True)
 

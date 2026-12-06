@@ -135,15 +135,16 @@ class MentionGroupView(AuthenticatedAPIView):
             description=description,
             created_by_id=request.user.id,
         )
-        state = None
-        if access.links_enabled(team_id):
-            # The creator owns the group (MIP-2939).
-            MentionGroupRole.objects.get_or_create(
-                group=group,
-                user_id=request.user.id,
-                defaults={"role": MentionGroupRole.OWNER, "added_by_id": request.user.id},
-            )
-            state = access.group_state(group, request.user.id)
+        # The creator owns the group (MIP-2939). Written whatever the switch says, so a group made
+        # before a team is switched on already has its owner; nothing reads it while off.
+        MentionGroupRole.objects.get_or_create(
+            group=group,
+            user_id=request.user.id,
+            defaults={"role": MentionGroupRole.OWNER, "added_by_id": request.user.id},
+        )
+        state = (
+            access.group_state(group, request.user.id) if access.links_enabled(team_id) else None
+        )
         return Response(_serialize_group(group, [], state), status=status.HTTP_201_CREATED)
 
     def get(self, request):
@@ -184,8 +185,6 @@ class MentionGroupView(AuthenticatedAPIView):
             return err
 
         state = _state_for(request, group)
-        if "members_policy" in request.data and state is None:
-            return Response({"error": "Not available."}, status=status.HTTP_404_NOT_FOUND)
         if state is not None:
             touches_group = "group_name" in request.data or "description" in request.data
             if touches_group and not access.may_edit_group(state, group):
@@ -199,7 +198,12 @@ class MentionGroupView(AuthenticatedAPIView):
                     )
                 if not access.may_administer(state):
                     return _forbidden("Only the group's owners can change who may edit members.")
-                if state["locked"] and policy != state["membersPolicy"]:
+                # A locked group may be tightened but not loosened.
+                if (
+                    state["locked"]
+                    and policy == access.POLICY_ANYONE
+                    and state["membersPolicy"] != policy
+                ):
                     return Response(
                         {"error": access.LOCK_REASON, "locked": True},
                         status=status.HTTP_409_CONFLICT,
