@@ -199,7 +199,7 @@ arrived. Every row above has a numbered section in the runbook:
 `.github/workflows/ci.yml` runs on push to `main` and on PRs:
 
 - **backend-django** (required) — the whole suite in 6 shards, each running 4 test processes
-  (`--parallel 4`) against its own Postgres 15 service with durability off. One shard also runs the
+  (`--parallel 4`) against its own Postgres 18 service with durability off. One shard also runs the
   system check and the migration checks.
 - **backend-django-lint** (report-only) — `ruff check .` (whole repo).
 - **pip-audit** (required) — known-vulnerable dependencies.
