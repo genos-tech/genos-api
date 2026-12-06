@@ -241,6 +241,8 @@ class SearchUsesTheDeadlineTests(SimpleTestCase):
                 **settings.SEARCH_ENGINE,
                 "OPENSEARCH_QUERY_TIMEOUT_S": 3,
                 "OPENSEARCH_AGENT_TIMEOUT_S": 8,
+                "OPENSEARCH_QUERY_DEADLINE_S": 2.5,
+                "OPENSEARCH_AGENT_DEADLINE_S": 8,
                 "RAG_USE_RERANKER": False,
                 "RAG_GRAPH_EXPANSION": False,
             }
@@ -259,9 +261,9 @@ class SearchUsesTheDeadlineTests(SimpleTestCase):
     def test_typeahead_calls_carry_the_short_limit(self):
         seen = self.timeouts()
         self.assertTrue(seen)
-        self.assertEqual(set(seen), {3})
+        self.assertLessEqual(max(seen), 2.5)  # the whole search's time, under the per-call 3
 
     def test_the_agent_path_carries_the_longer_limit(self):
         seen = self.timeouts(for_agent=True)
         self.assertTrue(seen)
-        self.assertEqual(set(seen), {8})
+        self.assertTrue(all(3 < s <= 8 for s in seen), seen)

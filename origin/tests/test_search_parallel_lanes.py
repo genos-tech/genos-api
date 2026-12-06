@@ -21,7 +21,7 @@ class ParallelLaneTests(SimpleTestCase):
         together = threading.Barrier(3, timeout=WAIT_S)
         client = mock.Mock(spec=["search"])
 
-        def search(index, body):
+        def search(index, body, **_):
             together.wait()
             return {"hits": {"hits": [{"_id": "a", "_source": {}}]}}
 
