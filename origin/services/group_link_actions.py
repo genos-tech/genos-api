@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from django.db import IntegrityError, transaction
+from django.db.models import Count
 
 from origin.models.chat.auto_join_models import ChannelAutoJoin
 from origin.models.common.mention_group_models import (
@@ -211,6 +212,25 @@ def eligible_members(group) -> list[str]:
     return [str(u) for u in eligible_user_ids(group.team_id, member_ids)]
 
 
+def link_people_counts(links) -> dict:
+    """Per link id: `broughtCount` (people held only by the link: they lose access on an unlink
+    that does not keep people) and `alsoByHandCount` (people the link holds who are also there by
+    hand: they stay either way). People taken out or who left (`excluded`) count in neither. One
+    query."""
+    ids = [ln.pk for ln in links]
+    out = {pk: {"broughtCount": 0, "alsoByHandCount": 0} for pk in ids}
+    if not ids:
+        return out
+    for row in (
+        MentionGroupLinkHold.objects.filter(link_id__in=ids, excluded=False)
+        .values("link_id", "kept_by_hand")
+        .annotate(n=Count("pk"))
+    ):
+        key = "alsoByHandCount" if row["kept_by_hand"] else "broughtCount"
+        out[row["link_id"]][key] = row["n"]
+    return out
+
+
 def links_on_place(team_id, target_type, target_id):
     """`(links, members)` for a place: its links and, per person held through them, the groups they
     are in via and whether they are also there by hand. `target_id` must be canonical."""
@@ -245,7 +265,9 @@ def set_member_role(actor_id, group, user_id, role) -> None:
     unless a team admin can act as one."""
     state = access.group_state(group, actor_id)
     if not access.may_administer(state):
-        raise GroupActionRefused(403, "Only the group's owners can change roles.")
+        raise GroupActionRefused(
+            403, "Only the group's owners can change roles.", error_code=access.ERR_NOT_OWNER
+        )
     if role not in (None, *MentionGroupRole.ROLES):
         raise GroupActionRefused(400, "role must be 'owner', 'manager' or null.")
     if role is not None and not eligible_user_ids(group.team_id, [user_id]):
@@ -273,10 +295,14 @@ def check_policy_change(state, policy) -> None:
     if policy not in access.POLICIES:
         raise GroupActionRefused(400, "members_policy must be 'anyone' or 'managers'.")
     if not access.may_administer(state):
-        raise GroupActionRefused(403, "Only the group's owners can change who may edit members.")
+        raise GroupActionRefused(
+            403,
+            "Only the group's owners can change who may edit members.",
+            error_code=access.ERR_NOT_OWNER,
+        )
     # A locked group may be tightened but not loosened.
     if state["locked"] and policy == access.POLICY_ANYONE and state["membersPolicy"] != policy:
-        raise GroupActionRefused(409, access.LOCK_REASON, locked=True)
+        raise GroupActionRefused(409, access.LOCK_REASON, locked=True, error_code=access.ERR_LOCKED)
 
 
 def set_members_policy(actor_id, group, policy) -> None:

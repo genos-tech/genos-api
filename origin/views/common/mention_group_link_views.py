@@ -61,17 +61,29 @@ class MentionGroupLinkView(AuthenticatedAPIView):
         state = access.group_state(group, request.user.id)
         if not access.may_administer(state):
             return Response(
-                {"error": "Only the group's owners can see its links."},
+                {
+                    "error": "Only the group's owners can see its links.",
+                    "error_code": access.ERR_NOT_OWNER,
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
-        out = []
-        for link in MentionGroupLink.objects.filter(group=group).order_by("pk"):
+        links = list(MentionGroupLink.objects.filter(group=group).order_by("pk"))
+        counts = actions.link_people_counts(links)
+        seen = []  # (link, adapter, place) for the places the caller can see
+        for link in links:
             adapter, place = _place(request, group.team_id, link.target_type, link.target_id)
-            item = _link_payload(link, group.group_name)
+            seen.append((link, adapter, place))
+        # `isPrivate` and the counts are only worked out for places the caller can see.
+        private = access.private_target_keys([ln for ln, _a, pl in seen if pl is not None])
+        out = []
+        for link, adapter, place in seen:
             if place is None:
-                item = {"linkId": link.pk, "hidden": True}
-            else:
-                item["placeName"] = adapter.name(place)
+                out.append({"linkId": link.pk, "hidden": True})
+                continue
+            item = _link_payload(link, group.group_name)
+            item["placeName"] = adapter.name(place)
+            item["isPrivate"] = (link.target_type, link.target_id) in private
+            item.update(counts.get(link.pk, {"broughtCount": 0, "alsoByHandCount": 0}))
             out.append(item)
         return Response({"links": out}, status=status.HTTP_200_OK)
 
