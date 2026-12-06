@@ -783,6 +783,7 @@ REGISTRY = {
     "origin.views.project.prj_views.ProjectTagsView": checked("require_project_member_or_response"),
     "origin.views.project.automation_views.AutomationRuleDetailView": checked("_project"),
     "origin.views.project.automation_views.AutomationRuleDryRunView": checked("_project"),
+    "origin.views.project.automation_views.AutomationIncomingRulesView": checked("_project"),
     "origin.views.project.automation_views.AutomationRuleListView": checked("_project"),
     "origin.views.project.automation_views.AutomationRuleOrderView": checked("_project"),
     "origin.views.project.automation_views.AutomationRuleRunsView": checked("_project"),
