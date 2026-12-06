@@ -3215,6 +3215,12 @@ GENOS_SKILLS_PUBLIC_REVIEW = (
 # first (the viewer is a later task). Off by default.
 HTML_NOTES = os.environ.get("HTML_NOTES", "false").lower() == "true"
 
+# --- Agent track record (MIP-2834) ---
+# AGENT_TRACK_RECORD lists the MCP tool `get_my_agent_track_record`: per AI app, how the member's
+# own apps' task changes held up (`origin/services/agent_track_record.py`). Off, the tool is not
+# listed and a call is answered as for a name nobody published. Off by default.
+AGENT_TRACK_RECORD = os.environ.get("AGENT_TRACK_RECORD", "false").lower() == "true"
+
 _validate_transport(
     debug=DEBUG,
     database=DATABASES["default"],

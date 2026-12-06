@@ -85,6 +85,9 @@ NOT_READ_BY_A_JOB = {
     "making a skill public, done only in the web service's skills API (MIP-2665)": _names("""
         GENOS_SKILLS_PUBLIC_REVIEW
     """),
+    "an MCP-only tool's switch, read only by the web service's MCP endpoint (MIP-2834)": _names("""
+        AGENT_TRACK_RECORD
+    """),
     "the file purges, run only on backend-django, which has the media volume (MIP-2281)": _names("""
         FILE_PURGE_MODE FILE_PURGE_TRIGGER_TOKEN
     """),
