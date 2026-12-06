@@ -29,6 +29,8 @@ import uuid as uuid_mod
 from typing import Any
 
 from origin.models.chat.unified_models import Channel
+from origin.models.common.mention_group_models import MentionGroupLink
+from origin.search_engine.agent.tools import group_access
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
@@ -62,6 +64,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if not is_chat_member(channel.id, ctx.user_id):
         raise ToolForbidden(unreadable)
 
+    # Who came in through a linked mention group (MIP-2941); nothing while the switch is off.
+    via = group_access.via_by_user(ctx, MentionGroupLink.CHANNEL, channel.id)
     members = []
     for m in chat_member_rows(channel).select_related("user"):
         u = m.user
@@ -72,6 +76,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 "user_id": str(u.id),
                 "username": u.username or "",
                 "role": m.role or "member",
+                **via.get(str(u.id), {}),
             }
         )
 

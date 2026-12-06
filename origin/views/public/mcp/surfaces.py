@@ -145,6 +145,8 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "manage_project",
         "manage_project_members",
         "list_project_members",
+        "list_mention_groups",
+        "manage_group_access",
         "list_project_tags",
         "add_project_tag",
         "manage_project_labels",
