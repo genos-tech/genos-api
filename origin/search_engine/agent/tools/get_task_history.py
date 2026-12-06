@@ -48,6 +48,7 @@ from origin.models.task.task_activity_models import TaskActivity, TaskActivityAc
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.parity import flag_on
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
@@ -403,7 +404,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         getattr(task, "reporter_id", None),
     )
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to view task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to view task {task_id}.")
 
     # A deleted task's history is still readable — "who deleted this" is
     # exactly the question an audit read exists for.

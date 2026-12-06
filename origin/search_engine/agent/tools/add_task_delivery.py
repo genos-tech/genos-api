@@ -39,6 +39,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.task.task_delivery_models import TaskDeliverySource, TaskDeliveryState
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
@@ -167,7 +168,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         getattr(task, "reporter_id", None),
     )
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to update task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to update task {task_id}.")
 
     state = None
     merged_at = None

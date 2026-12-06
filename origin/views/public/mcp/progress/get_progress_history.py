@@ -22,6 +22,7 @@ from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.models.task.task_progress_models import TaskProgressFact
 from origin.search_engine.agent.tools import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import wrap_workspace_content
 from origin.search_engine.agent.tools.get_task_history import _via, parse_since, rule_names
 from origin.search_engine.agent.tools.project_gone import task_is_gone
@@ -68,7 +69,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if not ProjectMembers.objects.filter(
         project_id=task.project_id, attendee_id=ctx.user_id
     ).exists():
-        raise ToolForbidden(f"Not authorized to read the progress under task {task_id}.")
+        raise task_access.unreadable(
+            task, ctx, f"Not authorized to read the progress under task {task_id}."
+        )
 
     # In the query, not after the slice, so `limit` and `has_more` stay right.
     facts = TaskProgressFact.objects.filter(

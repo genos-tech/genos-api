@@ -23,6 +23,7 @@ from apis.request_id import log_failure
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
@@ -110,7 +111,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         getattr(task, "reporter_id", None),
     )
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to comment on task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to comment on task {task_id}.")
 
     # `comment_id` is per-task (UniqueConstraint(task, comment_id)).
     # Wrap the count + insert in a transaction so concurrent inserts

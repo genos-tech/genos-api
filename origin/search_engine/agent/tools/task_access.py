@@ -14,6 +14,7 @@ from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import task_is_gone
+from origin.services.hidden_scope import project_hidden_from
 
 
 def as_int(value: Any, name: str) -> int:
@@ -45,7 +46,7 @@ def load_task(raw_task_id: Any, ctx: ToolContext, *, action: str) -> TaskMaster:
         getattr(task, "reporter_id", None),
     )
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to {action} task {task_id}.")
+        raise unreadable(task, ctx, f"Not authorized to {action} task {task_id}.")
     return task
 
 
@@ -87,3 +88,16 @@ def load_comment(task: TaskMaster, raw_comment_id: Any, ctx: ToolContext) -> Tas
             "`fetch_task`."
         )
     return comment
+
+
+def unreadable(task: TaskMaster, ctx: ToolContext, message: str) -> ToolForbidden:
+    """The refusal for a task the caller may not open, to raise.
+
+    A task of a Hidden project the caller is not in reads exactly like a missing id, so the
+    answer does not say the task exists; a private project's task keeps `message` (its project is
+    visible to the team). The class stays `ToolForbidden` so the refusal alarm still counts it.
+    """
+    project = getattr(task, "project", None)
+    if project is not None and project_hidden_from(project, ctx.user_id):
+        return ToolForbidden(f"Task {task.task_id} not found.")
+    return ToolForbidden(message)

@@ -45,7 +45,8 @@ from origin.search_engine.agent.parity import (
     parity_on,
     task_move_on,
 )
-from origin.search_engine.agent.tools import custom_status
+from origin.search_engine.agent.tools import custom_status, task_access
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
@@ -173,7 +174,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         getattr(task, "reporter_id", None),
     )
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to update task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to update task {task_id}.")
 
     # MIP-1589 (flag `AGENT_PARITY_FOLLOWUPS`): an edit that CLEARS a field the project requires is refused
     # (an edit that leaves it alone is never judged, see `project_field_rules`).
