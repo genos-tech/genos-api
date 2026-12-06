@@ -275,11 +275,6 @@ class TestEveryCronReports(TestCase):
             set(ops_alerts.CRON_SCHEDULES) - {ops_alerts.PROBE_NAME} - NO_HEARTBEAT_CRONS,
         )
 
-    def test_the_web_service_has_no_heartbeat(self):
-        # railway.toml is backend-django, not a cron; a heartbeat there
-        # would be missed forever.
-        self.assertNotIn("--heartbeat", (REPO / "railway.toml").read_text())
-
     def test_every_cron_command_takes_the_flag(self):
         # A plain BaseCommand would refuse `--heartbeat` and fail every run.
         # Followed through the entrypoint, which must pass "$@" on.

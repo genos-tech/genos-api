@@ -1,7 +1,7 @@
 """Deploy-readiness healthcheck.
 
 Railway's zero-downtime deploys are gated on `healthcheckPath`
-(railway.toml): the OLD deployment keeps serving until the new
+(a Railway service setting): the OLD deployment keeps serving until the new
 container answers 200 here. Without it, traffic switches as soon as
 the container starts — and this service's entrypoint runs
 collectstatic, migrations, and OpenSearch index checks BEFORE gunicorn
