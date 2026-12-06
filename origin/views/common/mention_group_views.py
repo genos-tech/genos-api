@@ -11,6 +11,7 @@ from origin.models.common.mention_group_models import (
     MentionGroupRole,
 )
 from origin.models.common.team_models import TeamMembers
+from origin.services import group_link_actions as actions
 from origin.services import group_links
 from origin.services import mention_group_access as access
 from origin.services.realtime_push import announced_by_sockets
@@ -192,22 +193,11 @@ class MentionGroupView(AuthenticatedAPIView):
                 return _forbidden("Only the group's owners can rename or edit it.")
             if "members_policy" in request.data:
                 policy = request.data.get("members_policy")
-                if policy not in access.POLICIES:
+                try:
+                    actions.check_policy_change(state, policy)
+                except actions.GroupActionRefused as refused:
                     return Response(
-                        {"error": "members_policy must be 'anyone' or 'managers'."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if not access.may_administer(state):
-                    return _forbidden("Only the group's owners can change who may edit members.")
-                # A locked group may be tightened but not loosened.
-                if (
-                    state["locked"]
-                    and policy == access.POLICY_ANYONE
-                    and state["membersPolicy"] != policy
-                ):
-                    return Response(
-                        {"error": access.LOCK_REASON, "locked": True},
-                        status=status.HTTP_409_CONFLICT,
+                        {"error": refused.message, **refused.extra}, status=refused.status
                     )
                 group.members_policy = policy
         # Partial update — only touch fields the caller supplied.
@@ -434,32 +424,10 @@ class MentionGroupRolesView(AuthenticatedAPIView):
                 {"error": "user_id and role ('owner', 'manager' or null) are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if role is not None:
-            # Same eligibility as a member: a live, non-guest member of the group's team.
-            if not eligible_user_ids(group.team_id, [user_id]):
-                return Response(
-                    {"error": "The person must be a member of this team."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-        with transaction.atomic():
-            if role is None:
-                MentionGroupRole.objects.filter(group=group, user_id=user_id).delete()
-            else:
-                MentionGroupRole.objects.update_or_create(
-                    group=group,
-                    user_id=user_id,
-                    defaults={"role": role, "added_by_id": request.user.id},
-                )
-            # A group keeps an owner unless a team admin can act as one (the team's owner always
-            # can, so in practice this guards a team whose owner row is gone).
-            if not MentionGroupRole.objects.filter(
-                group=group, role="owner"
-            ).exists() and not access.team_has_admin(group.team_id):
-                transaction.set_rollback(True)
-                return Response(
-                    {"error": "A group must keep at least one owner."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        try:
+            actions.set_member_role(request.user.id, group, user_id, role)
+        except actions.GroupActionRefused as refused:
+            return Response({"error": refused.message, **refused.extra}, status=refused.status)
         return Response(
             _serialize_group(group, _member_ids(group), access.group_state(group, request.user.id)),
             status=status.HTTP_200_OK,
