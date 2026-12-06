@@ -28,6 +28,7 @@ from origin.views.task.task_activity_views import (
     TaskBodyRestoreView,
     TaskVelocityView,
 )
+from origin.views.task.task_change_reads_views import TaskChangeReadsView
 from origin.views.task.task_delivery_views import TaskDeliveryListView
 from origin.views.task.task_import_views import (
     TaskImportPreviewView,
@@ -102,6 +103,11 @@ urlpatterns = [
     path("api/v2/task/comment/", TaskCommentsView.as_view(), name="add_task_comment"),
     path("api/v2/task/activity/", TaskActivityListView.as_view(), name="task_activity_list"),
     path("api/v2/task/progress/", TaskProgressListView.as_view(), name="task_progress_list"),
+    path(
+        "api/v2/task/activity/reads/",
+        TaskChangeReadsView.as_view(http_method_names=["get", "options"]),
+        name="task_change_reads",
+    ),
     path(
         "api/v2/task/activity/restore-body/",
         TaskBodyRestoreView.as_view(),

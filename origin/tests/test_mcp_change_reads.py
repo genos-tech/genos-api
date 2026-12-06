@@ -36,7 +36,9 @@ from origin.views.public.mcp.change_reads.get_change_reads import (
 RUN, OTHER_RUN = "a" * 32, "b" * 32
 
 
-class ChangeReads(BaseAPITestCase):
+class ChangeReadsFixture(BaseAPITestCase):
+    """The project, tasks, activity row and helpers; no tests of its own (the app card test reuses it)."""
+
     def setUp(self):
         super().setUp()
         self.project = ProjectMaster.objects.create(
@@ -104,6 +106,8 @@ class ChangeReads(BaseAPITestCase):
         ctx = ToolContext(team_id=str(self.team.team_id), user_id=str((user or self.user).id))
         return GET_CHANGE_READS.run({"task_id": self.task.task_id, **args}, ctx)
 
+
+class ChangeReads(ChangeReadsFixture):
     # -- the owner -------------------------------------------------------------------------
 
     def test_the_owner_sees_what_the_session_read_before_the_change(self):
