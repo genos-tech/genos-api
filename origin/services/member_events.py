@@ -219,6 +219,8 @@ NO_SINGLE_ITEM = frozenset(
         # rows. Neither names a work item, so neither may leave a marker on one.
         "get_my_memory",
         "forget_my_memory",
+        # How the member's own apps' changes held up (MIP-2834): a read across many tasks.
+        "get_my_agent_track_record",
         "list_my_schedules",
         "create_my_schedule",
         "update_my_schedule",
