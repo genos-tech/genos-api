@@ -34,6 +34,7 @@ from origin.models.chat.unified_models import (
 )
 from origin.services import inbox_via, message_mention_view, message_tombstone, message_via
 from origin.services.member_roles import channel_role_to_member_role
+from origin.services.mention_extractor import extract_mention_group_ids
 
 
 class UserLiteSerializer(serializers.Serializer):
@@ -627,6 +628,36 @@ class MessageReminderSerializer(serializers.ModelSerializer):
         fields = ["id", "messageId", "remindAt", "tsCreated"]
 
 
+class _ActivityMessageSerializer(MessageSerializer):
+    """The message embedded in an activity row, built once for the rows of one send.
+
+    A send makes one row per member, all about the same message (MIP-2896). A caller that
+    passes `message_memo` in the context gets it serialised once. Not for a body with a group
+    mention, whose `mentions[]` depends on who reads the row (MIP-2809).
+    """
+
+    def to_representation(self, instance):
+        memo = self.context.get("message_memo")
+        if memo is None or extract_mention_group_ids(instance.body):
+            return super().to_representation(instance)
+        if instance.pk not in memo:
+            memo[instance.pk] = super().to_representation(instance)
+        return memo[instance.pk]
+
+
+def activity_batch(rows) -> dict:
+    """Serialised activity rows with what they share written once (MIP-2896).
+
+    `{"shared": <the first row>, "rows": [<what each row has that differs>]}`; a row is
+    `{**shared, **rows[i]}`. Every row of one serializer has the same keys, so nothing is lost.
+    """
+    shared = rows[0] if rows else {}
+    return {
+        "shared": shared,
+        "rows": [{k: v for k, v in row.items() if v != shared[k]} for row in rows],
+    }
+
+
 class ActivitySerializer(serializers.ModelSerializer):
     """One activity-feed entry. Surfaces the recipient's view of an
     event triggered by `actor` (someone reacted / replied / @mentioned).
@@ -657,7 +688,7 @@ class ActivitySerializer(serializers.ModelSerializer):
     surfaceType = serializers.IntegerField(source="surface_type", read_only=True, allow_null=True)
     actor = UserLiteSerializer(read_only=True, allow_null=True)
     # `allow_null`: surface activities have no backing Message.
-    message = MessageSerializer(read_only=True, allow_null=True)
+    message = _ActivityMessageSerializer(read_only=True, allow_null=True)
     isRead = serializers.BooleanField(source="is_read", read_only=True)
     tsCreated = serializers.DateTimeField(source="ts_created_at", read_only=True)
 
