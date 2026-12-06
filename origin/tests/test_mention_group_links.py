@@ -655,7 +655,7 @@ class ReviewFixTests(LinkBase):
 
 
 @override_settings(MENTION_GROUP_LINKS_ENABLED=True)
-class ReviewFixTests(LinkBase):
+class RemovedRowAndFailedUnlinkTests(LinkBase):
     """MIP-2950: a link never revives a removed chat row; an unlink that cannot remove everyone
     changes nothing."""
 
