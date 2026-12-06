@@ -3,7 +3,7 @@ from datetime import date as date_cls
 from datetime import datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, Max, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import dateparse, timezone
 from rest_framework import status
@@ -16,6 +16,7 @@ from origin.serializers.chat.todo_serializers import (
     ToDoItemReminderSerializer,
     ToDoItemSerializer,
     ToDoScheduleSerializer,
+    ToDoWindowGroupSerializer,
 )
 from origin.services import todo_items, todo_reminders
 from origin.services.user_time import user_today, user_zone
@@ -25,6 +26,11 @@ from origin.views.utils.request_validators import body_object, validate_request_
 # Default look-back when no `from` is supplied — matches the prior 365-day
 # window the old GET /todo/ used.
 DEFAULT_LOOKBACK_DAYS = 365
+
+# One "Load more" step of completed to-dos, in days.
+DONE_PAGE_DAYS = 30
+# The most single days a caller can ask to have whole (days a link points at).
+MAX_WHOLE_DAYS = 31
 
 
 def _parse_date(value, default=None):
@@ -99,6 +105,115 @@ def _full_since(request, today):
     return today - timedelta(days=int(raw_days))
 
 
+def _done_window(request, today):
+    """`(done_since, whole_days)` of a `done_days` / `done_since` read, `False` if neither was
+    sent, or `None` if what was sent is not usable. `done_since` wins over `done_days`."""
+    raw_since = request.GET.get("done_since")
+    raw_days = request.GET.get("done_days")
+    if raw_since is None and raw_days is None:
+        return False
+    if any(p in request.GET for p in ("recent_days", "full_since", "from", "to")):
+        return None
+    if raw_since is not None:
+        since = _parse_date(raw_since)
+    elif raw_days.isdigit() and 1 <= int(raw_days) <= DEFAULT_LOOKBACK_DAYS:
+        # N days counting today.
+        since = today - timedelta(days=int(raw_days) - 1)
+    else:
+        return None
+    raw_whole = request.GET.get("whole_days")
+    whole = [_parse_date(d) for d in raw_whole.split(",")] if raw_whole else []
+    if since is None or None in whole or len(whole) > MAX_WHOLE_DAYS:
+        return None
+    return since, set(whole)
+
+
+def _split_held_back(group, today_start):
+    """Split an older day into what is sent and what waits for "Load more".
+
+    A to-do and its sub-items stay together: the family is sent if any of them is open or was
+    completed today. Returns the items to send and the count held back, by category."""
+    items = list(group.items.all())
+    live = {
+        item.parent_item_id or item.item_id
+        for item in items
+        if not item.is_completed
+        or (item.ts_completed_at is not None and item.ts_completed_at >= today_start)
+    }
+    kept, by_category = [], {}
+    for item in items:
+        if (item.parent_item_id or item.item_id) in live:
+            kept.append(item)
+        else:
+            key = "none" if item.category_id is None else str(item.category_id)
+            by_category[key] = by_category.get(key, 0) + 1
+    return kept, by_category
+
+
+def _done_window_response(request, team_id, today, done_since, whole_days):
+    """Every open to-do of any day, whole days from `done_since` on (and `whole_days`), and a
+    count of the completed ones left out."""
+    today_start = datetime.combine(today, datetime.min.time(), user_zone(request.user))
+    mine = ToDoGroup.objects.filter(team_id=team_id, user_id=request.user.id)
+    live = ToDoItem.objects.filter(group=OuterRef("pk")).filter(
+        Q(is_completed=False) | Q(ts_completed_at__gte=today_start)
+    )
+    groups = list(
+        mine.filter(
+            Q(local_date__gte=done_since) | Q(local_date__in=whole_days) | Q(Exists(live))
+        )
+        .prefetch_related("items", "items__category")
+        .order_by("-local_date")
+    )
+
+    held_items, held_groups, newest_held = 0, 0, None
+    partial_ids = []
+    for group in groups:
+        if group.local_date >= done_since or group.local_date in whole_days:
+            group.sent_items, group.held_back = list(group.items.all()), {}
+            continue
+        partial_ids.append(group.group_id)
+        group.sent_items, group.held_back = _split_held_back(group, today_start)
+        count = sum(group.held_back.values())
+        if count:
+            held_items += count
+            held_groups += 1
+            newest_held = max(newest_held or group.local_date, group.local_date)
+
+    unsent = (
+        ToDoItem.objects.filter(
+            group__team_id=team_id,
+            group__user_id=request.user.id,
+            group__local_date__lt=done_since,
+        )
+        .exclude(group__local_date__in=whole_days)
+        .exclude(group_id__in=partial_ids)
+        .aggregate(
+            items=Count("item_id"),
+            groups=Count("group_id", distinct=True),
+            newest=Max("group__local_date"),
+        )
+    )
+    if unsent["newest"] is not None:
+        newest_held = max(newest_held or unsent["newest"], unsent["newest"])
+    # The next page starts at the newest day that still has something, so a click always
+    # shows more, however long the gap before it.
+    next_since = newest_held and newest_held - timedelta(days=DONE_PAGE_DAYS - 1)
+
+    return Response(
+        {
+            "groups": ToDoWindowGroupSerializer(groups, many=True, context=_viewer(request)).data,
+            "doneSince": done_since.isoformat(),
+            "nextDoneSince": next_since and next_since.isoformat(),
+            "older": {
+                "items": held_items + unsent["items"],
+                "groups": held_groups + unsent["groups"],
+            },
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
 class ToDoGroupListView(AuthenticatedAPIView):
     """GET /api/v2/todo/groups/?team_id=&from=&to=  → list groups with items.
 
@@ -106,6 +221,10 @@ class ToDoGroupListView(AuthenticatedAPIView):
     that day on, plus older ones with an open item or an item completed since then, and says how
     much was left out: `{groups, fullSince, from, older: {groups, items}}`. Without either it is
     the bare list of the whole window, as before.
+
+    With `done_days=N` or `done_since=YYYY-MM-DD` (plus optional `whole_days=D1,D2`) there are no
+    date bounds: every open item of any day, every day from `done_since` on, and a count of the
+    older completed ones: `{groups, doneSince, nextDoneSince, older}`.
     """
 
     def get(self, request):
@@ -117,6 +236,19 @@ class ToDoGroupListView(AuthenticatedAPIView):
         # bounds have to be the caller's date too — that mismatch is what
         # the `+1 day` slack below was working around.
         today = user_today(request.user)
+
+        done_window = _done_window(request, today)
+        if done_window is None:
+            return Response(
+                {
+                    "error": "done_since and whole_days must be dates and done_days a number "
+                    "from 1 to 365, without from, to, recent_days or full_since."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if done_window:
+            return _done_window_response(request, team_id, today, *done_window)
+
         date_from = _parse_date(
             request.GET.get("from"), today - timedelta(days=DEFAULT_LOOKBACK_DAYS)
         )
@@ -244,13 +376,25 @@ class ToDoItemListView(AuthenticatedAPIView):
 
 
 class ToDoItemDetailView(AuthenticatedAPIView):
-    """PATCH / DELETE /api/v2/todo/items/<item_id>/.
+    """GET / PATCH / DELETE /api/v2/todo/items/<item_id>/.
+
+    GET answers the to-do with the `localDate` of its day, for a link to one whose day the
+    caller has not loaded.
 
     `local_date` re-homes the to-do into another day — "move this to
     tomorrow", for the leftovers of a day you didn't finish. It's the one
     field here that changes which GROUP the row belongs to rather than the
     row's own content, so it's handled apart from the others below.
     """
+
+    def get(self, request, item_id):
+        item = _get_owned_item(request, item_id)
+        if item is None:
+            return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+        data = ToDoItemSerializer(item, context=_viewer(request)).data
+        return Response(
+            {**data, "localDate": item.group.local_date.isoformat()}, status=status.HTTP_200_OK
+        )
 
     def patch(self, request, item_id):
         item = _get_owned_item(request, item_id)

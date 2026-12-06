@@ -133,3 +133,17 @@ class ToDoGroupSerializer(serializers.ModelSerializer):
             "tsCreatedAt",
             "tsUpdatedAt",
         ]
+
+
+class ToDoWindowGroupSerializer(ToDoGroupSerializer):
+    """A day of a `done_days` / `done_since` read: only the items the view kept
+    (`sent_items`), and how many completed ones it held back."""
+
+    items = ToDoItemSerializer(source="sent_items", many=True, read_only=True)
+    heldBack = serializers.SerializerMethodField()
+
+    class Meta(ToDoGroupSerializer.Meta):
+        fields = ToDoGroupSerializer.Meta.fields + ["heldBack"]
+
+    def get_heldBack(self, obj):
+        return {"items": sum(obj.held_back.values()), "byCategory": obj.held_back}
