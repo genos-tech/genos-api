@@ -1,6 +1,8 @@
 """Mention group links and the sync service (MIP-2939, PR 2): the link API, the four place
 adapters, join/leave sync, provenance holds, the switch."""
 
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import override_settings
@@ -650,3 +652,91 @@ class ReviewFixTests(LinkBase):
         self.assertEqual(res.status_code, 201, res.data)
         # a is a team member of a public folder tree: already reads it, so no explicit row
         self.assertFalse(NoteFolderPermission.objects.filter(folder=child, user=self.a).exists())
+
+
+@override_settings(MENTION_GROUP_LINKS_ENABLED=True)
+class ReviewFixTests(LinkBase):
+    """MIP-2950: a link never revives a removed chat row; an unlink that cannot remove everyone
+    changes nothing."""
+
+    def _chat(self):
+        chat = Channel.objects.create(
+            team=self.team, kind=ChannelKind.GM, owner=self.owner, title="Crew", is_private=True
+        )
+        ChannelMember.objects.create(channel=chat, user=self.owner, role="owner")
+        return chat
+
+    def test_link_does_not_revive_a_person_who_left_the_chat(self):
+        chat = self._chat()
+        ChannelMember.objects.create(channel=chat, user=self.a, role="member", is_deleted=True)
+        self.join(self.a, self.b)
+        res = self.link(target_type="channel", target_id=chat.id)
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["added"], 1)  # only b
+        self.assertTrue(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
+        hold = MentionGroupLinkHold.objects.get(user=self.a)
+        self.assertTrue(hold.excluded)
+        self.assertFalse(MentionGroupLinkHold.objects.get(user=self.b).excluded)
+        # a later group change does not bring them back or take anything from them
+        self.add_member(self.owner, self.c)
+        self.remove_member(self.owner, self.b)
+        self.assertTrue(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
+        # leaving and rejoining the group does not revive either
+        self.remove_member(self.owner, self.a)
+        self.add_member(self.owner, self.a)
+        self.assertTrue(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
+
+    def test_hand_invite_revives_and_keeps_the_person(self):
+        chat = self._chat()
+        ChannelMember.objects.create(channel=chat, user=self.a, role="member", is_deleted=True)
+        self.join(self.a)
+        self.link(target_type="channel", target_id=chat.id)
+        self.authenticate(self.owner)
+        res = self.client.post(
+            f"/api/v3/channels/{chat.id}/members/", {"user_ids": [str(self.a.id)]}, format="json"
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertFalse(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
+        hold = MentionGroupLinkHold.objects.get(user=self.a)
+        self.assertEqual((hold.excluded, hold.kept_by_hand), (False, True))
+        # leaving the group does not remove a hand-invited person (kept_by_hand)
+        self.remove_member(self.owner, self.a)
+        self.assertFalse(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
+
+    def test_failed_removal_refuses_the_whole_unlink(self):
+        self.join(self.a, self.b)
+        link_id = self.link().data["link"]["linkId"]
+        self.assertTrue(self.in_project(self.a) and self.in_project(self.b))
+        from origin.services.group_links_places import ProjectPlace
+
+        self.authenticate(self.owner)
+        with mock.patch.object(ProjectPlace, "remove", side_effect=RuntimeError("boom")):
+            res = self.client.delete(
+                LINKS, {"link_id": link_id, "keep_people": False}, format="json"
+            )
+        self.assertEqual(res.status_code, 502, res.data)
+        self.assertIn("nothing changed", res.data["error"])
+        self.assertTrue(MentionGroupLink.objects.filter(pk=link_id).exists())
+        self.assertEqual(MentionGroupLinkHold.objects.filter(link_id=link_id).count(), 2)
+        self.assertTrue(self.in_project(self.a) and self.in_project(self.b))
+        # once the place works again the same call removes everyone
+        res = self.client.delete(LINKS, {"link_id": link_id, "keep_people": False}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["removed"], 2)
+        self.assertFalse(self.in_project(self.a) or self.in_project(self.b))
+
+    def test_failed_removal_keeps_the_group_when_deleting_it(self):
+        self.join(self.a)
+        self.link()
+        from origin.services.group_links_places import ProjectPlace
+
+        self.authenticate(self.owner)
+        with mock.patch.object(ProjectPlace, "remove", side_effect=RuntimeError("boom")):
+            res = self.client.delete(
+                GROUPS, {"group_id": self.group.group_id, "keep_people": False}, format="json"
+            )
+        self.assertEqual(res.status_code, 502, res.data)
+        self.group.refresh_from_db()
+        self.assertFalse(self.group.is_deleted)
+        self.assertTrue(MentionGroupLink.objects.exists())
+        self.assertTrue(self.in_project(self.a))

@@ -255,7 +255,13 @@ class MentionGroupLinkView(AuthenticatedAPIView):
                     {"error": "This place is archived. Restore it first, or keep the people."},
                     status=status.HTTP_409_CONFLICT,
                 )
-        removed = group_links.unlink(link, keep_people=keep)
+        try:
+            removed = group_links.unlink(link, keep_people=keep)
+        except group_links.GroupLinkRemovalError:
+            return Response(
+                {"error": "Could not remove everyone, nothing changed. Try again."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
         return Response({"removed": removed}, status=status.HTTP_200_OK)
 
 

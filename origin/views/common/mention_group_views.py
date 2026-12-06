@@ -261,12 +261,18 @@ class MentionGroupView(AuthenticatedAPIView):
         # endpoint returns an empty member set so live fan-out skips them.
         keep = request.data.get("keep_people", request.GET.get("keep_people", True))
         keep = keep if isinstance(keep, bool) else str(keep).lower() not in {"0", "false", "no"}
-        with transaction.atomic():
-            group.is_deleted = True
-            group.save(update_fields=["is_deleted", "ts_updated_at"])
-            # Linked places: keep everyone as plain members, or remove the people the group
-            # brought in. Then the links go. A no-op while the switch is off.
-            group_links.group_deleted(group, keep_people=keep)
+        try:
+            with transaction.atomic():
+                group.is_deleted = True
+                group.save(update_fields=["is_deleted", "ts_updated_at"])
+                # Linked places: keep everyone as plain members, or remove the people the group
+                # brought in. Then the links go. A no-op while the switch is off.
+                group_links.group_deleted(group, keep_people=keep)
+        except group_links.GroupLinkRemovalError:
+            return Response(
+                {"error": "Could not remove everyone, nothing changed. Try again."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
         return Response({"groupId": group.group_id}, status=status.HTTP_200_OK)
 
 
