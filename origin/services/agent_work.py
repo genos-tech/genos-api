@@ -74,6 +74,8 @@ MAX_DAYS = 31
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 MAX_OFFSET = 2000
+# A write is logged just before its activity row, so a session's span is widened by a minute.
+RUN_SLACK = timedelta(seconds=60)
 # The newest rows read per source before the Python-side read check. A note the viewer cannot open
 # is dropped after the read, so the scan is what bounds the work, not the page.
 SCAN_LIMIT = 1000
@@ -125,6 +127,9 @@ class Filters:
     agent: str | None
     user_id: str | None
     kind: str | None
+    # One of the viewer's own sessions (MIP-2952): its time span, widened by `RUN_SLACK`. The rows
+    # are then the viewer's own, of that app, inside the span; `days` no longer sets the start.
+    span: tuple[datetime, datetime] | None = None
 
     @property
     def activity_types(self) -> tuple[str, ...]:
@@ -226,6 +231,8 @@ def _activity_qs(viewer_id: Any, team_id: str, since: datetime, f: Filters, *, a
         action_type__in=f.activity_types,
         task_id__in=_visible_tasks(viewer_id, team_id).values("task_id"),
     )
+    if f.span is not None:
+        qs = qs.filter(ts_created_at__lte=f.span[1] + RUN_SLACK)
     if f.project_id is not None:
         qs = qs.filter(task__project_id=f.project_id)
     if f.user_id is not None:
@@ -248,6 +255,8 @@ def _note_versions_qs(team_id: str, since: datetime, f: Filters):
     )
     if f.user_id is not None:
         qs = qs.filter(editor_id=f.user_id)
+    if f.span is not None:
+        qs = qs.filter(ts_created_at__lte=f.span[1] + RUN_SLACK)
     return (
         qs.annotate(**_via_annotations(F("via")))
         .annotate(agent=_label_case("editor_id"))
@@ -339,7 +348,7 @@ def _as_row(r: dict) -> SimpleNamespace:
 
 def build(*, viewer_id: Any, team_id: str, f: Filters, offset: int, limit: int, now=None) -> dict:
     now = now or timezone.now()
-    since = now - timedelta(days=f.days)
+    since = f.span[0] - RUN_SLACK if f.span else now - timedelta(days=f.days)
     activity_all = _activity_qs(viewer_id, team_id, since, f)
 
     # Totals: every filter but the agent (the summary row shows every agent).

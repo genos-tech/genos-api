@@ -185,6 +185,24 @@ def build(
     return {"items": items, "total": len(grouped)}
 
 
+def run_span(viewer_id: Any, team_id: str, run_id: str) -> tuple[datetime, datetime, str] | None:
+    """`(first call, last call, agent label)` of one of the VIEWER'S OWN runs in `team_id`, or None
+    when the run is not theirs or does not exist (a teammate's run id answers like an unknown one).
+    Used by the item feed's `run_id` filter (MIP-2952)."""
+    if not run_id:
+        return None
+    row = (
+        AgentCall.objects.filter(user_id=viewer_id, team_id=team_id, run_id=run_id)
+        .values("credential_kind", "app_family")
+        .annotate(first=Min("ts"), last=Max("ts"))
+        .order_by("-last")
+        .first()
+    )
+    if not row:
+        return None
+    return row["first"], row["last"], agent_label(row["credential_kind"], row["app_family"])
+
+
 def _touched(viewer_id: Any, team_id: str, since: datetime, run_ids: set[str]) -> dict[str, dict]:
     """Per run: the distinct `(type, id)` its successful calls named, each with whether a changing
     call named it, and the notes (as `(note_type, note_id)`) its changing calls named."""
