@@ -152,8 +152,9 @@ class CommentNotifyChatNoteRule(ChatNoteFixtures):
         self.assertEqual(self.recipients(res), {str(self.owner.id), str(self.outsider.id)})
 
     def test_a_task_body_comment_is_unchanged(self):
-        """Only chat notes are gated here: the task-body surface keeps its own recipients."""
-        self.authenticate(self.reader)
+        """Only chat notes are gated by the note rule: the task-body surface keeps its own
+        recipients (the caller must open the task, MIP-2704)."""
+        self.authenticate(self.user)
         res = self.client.post(
             COMMENT_URL,
             {

@@ -92,6 +92,9 @@ CLIENT_SURFACES = frozenset(
     {SURFACE_TASK_BODY, SURFACE_PERSONAL_NOTE, SURFACE_TASK_NOTE, SURFACE_CHAT_NOTE}
 )
 
+# surface chat_type (6/7/8) -> note_type (1/2/3), as the sockets emitters key it.
+_SURFACE_NOTE_TYPE = {6: 1, 7: 2, 8: 3}
+
 
 def _surface_refusal() -> Response:
     """400 for any other surface (MIP-1571).
@@ -142,6 +145,60 @@ def _unreadable_note(user, team_id, surface_type, meta) -> Response | None:
         or not master.objects.filter(note_id=note_id, team_id=team_id).exists()
         or get_effective_role(user.id, note_type, note_id, team_id) is None
     ):
+        return Response({"error": "Note not found."}, status=status.HTTP_404_NOT_FOUND)
+    return None
+
+
+def _refused_entity_key(user, team_id, surface_type, entity_key, meta) -> Response | None:
+    """A refusal when `entity_key` does not name what the caller may file under, else None.
+
+    The key must name the same thing as `meta`, and the caller must be able to open it
+    (MIP-2704). Keys the emitters send:
+    `task:<id>` (surface 5), `note:<type>:<id>` (6/7/8, type 1/2/3), and `comment:<id>` /
+    `comment-participant:<id>` for a comment on either (the id is the comment's, so `meta`
+    names the host). A key of another shape, or of another kind than the surface, is a 400;
+    a task or note the caller cannot open, or that `meta` does not name, answers as missing.
+    Whether the person MENTIONED may open it is not asked here (MIP-1593).
+    """
+    from origin.models.task.task_models import TaskMaster
+    from origin.views.utils.scope_guards import can_access_task
+
+    meta = meta if isinstance(meta, dict) else {}
+    parts = str(entity_key).split(":")
+    kind = parts[0]
+    bad_key = Response(
+        {"error": "entity_key does not match the surface."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+    if kind in ("comment", "comment-participant"):
+        key_ref = None
+    elif kind == "task" and len(parts) == 2 and surface_type == 5:
+        key_ref = as_int(parts[1])
+    elif (
+        kind == "note"
+        and len(parts) == 3
+        and surface_type in _SURFACE_NOTE_TYPE
+        and as_int(parts[1]) == _SURFACE_NOTE_TYPE[surface_type]
+    ):
+        key_ref = as_int(parts[2])
+    else:
+        return bad_key
+    if kind in ("task", "note") and key_ref is None:
+        return bad_key
+
+    if surface_type == 5:
+        meta_task = as_int(meta.get("taskId"))
+        task_id = key_ref if kind == "task" else meta_task
+        if task_id is None or (meta_task is not None and meta_task != task_id):
+            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+        if not TaskMaster.objects.filter(
+            task_id=task_id, team_id=team_id
+        ).exists() or not can_access_task(task_id, user.id):
+            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+        return None
+
+    # Notes: `_unreadable_note` checks the note `meta` names; a note key must name that one.
+    if kind == "note" and as_int(meta.get("noteId")) != key_ref:
         return Response({"error": "Note not found."}, status=status.HTTP_404_NOT_FOUND)
     return None
 
@@ -615,6 +672,14 @@ class ActivitySurfaceView(AuthenticatedAPIView):
             )
         if refusal := _unreadable_note(request.user, team_id, surface_type, data.get("meta")):
             return refusal
+        # Only a request that FILES a mention is checked against the key: a removal is already
+        # scoped to the stored row (`_delete_removed_mentions`) and files nothing.
+        if data.get("newly_mentioned_user_ids") and (
+            refusal := _refused_entity_key(
+                request.user, team_id, surface_type, entity_key, data.get("meta")
+            )
+        ):
+            return refusal
         rows = v3_activity.create_surface_mention_activities(
             team_id=team_id,
             actor=request.user,
@@ -687,6 +752,10 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
         if refusal := _unreadable_note(request.user, team_id, surface_type, data.get("meta")):
+            return refusal
+        if refusal := _refused_entity_key(
+            request.user, team_id, surface_type, entity_key, data.get("meta")
+        ):
             return refusal
         rows = v3_activity.create_surface_comment_activities(
             team_id=team_id,
