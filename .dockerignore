@@ -9,7 +9,7 @@
 # is listed here. NOT listed, on purpose:
 #   - `apis/` and `origin/` (the app and the files it reads at runtime: `apis/*.yaml`,
 #     `origin/fixtures/`, the eval cases and baselines);
-#   - `railway-*-entrypoint.sh` and `railway*.toml`: the cron services run
+#   - `railway-*-entrypoint.sh`: the cron services run
 #     `/app/railway-*-entrypoint.sh` from this same image;
 #   - `.railway/`, `Pipfile*`, `manage.py`, and `requirements-dev.txt` (the dev image
 #     in genos-platform uses this repo as its build context and copies the last two).

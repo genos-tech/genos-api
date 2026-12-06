@@ -147,10 +147,9 @@ class TestWhatTheContainerReadsIsNotIgnored(SimpleTestCase):
 
     def test_every_file_a_railway_start_command_names_exists_and_is_not_ignored(self):
         named = set()
-        for toml in ROOT.glob("railway*.toml"):
-            for line in toml.read_text().splitlines():
-                if line.strip().startswith("startCommand"):
-                    named |= set(re.findall(r"/app/([A-Za-z0-9_./-]+)", line))
+        for line in (ROOT / ".railway" / "railway.ts").read_text().splitlines():
+            if line.strip().startswith("startCommand"):
+                named |= set(re.findall(r"/app/([A-Za-z0-9_./-]+)", line))
         self.assertTrue(named, "no start command found: this test would pass for nothing")
         for rel in sorted(named):
             self.assertTrue((ROOT / rel).exists(), f"{rel} is named by a start command but missing")

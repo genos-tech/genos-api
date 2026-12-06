@@ -1,11 +1,10 @@
 # `.railway/`: the cron services, as code (MIP-857)
 
-Railway deprecated Config as Code. A service created after 2026-08-28 cannot use
-a `railway-<name>.toml`, and **existing config files stop working on
-2026-12-01**. The schedule, start command and restart policy of every cron
-service live in `railway.ts` now. The old `railway-<name>.toml` files stay in the
-repo until each service has been cut over (below); they are still what Railway
-reads until then.
+Railway deprecated Config as Code (config files stop being read on 2027-01-01).
+The schedule, start command and restart policy of every cron service live in
+`railway.ts`, and every cron has been cut over off its `railway-<name>.toml`
+(MIP-2714), so those files are gone from the repo. There must be no root
+`railway.toml` either: a cron that reads no file of its own picks up the root one.
 
 ## What this file does and does not own
 
@@ -55,7 +54,7 @@ config file: their stored service settings apply.
 ## Adding a cron
 
 Add a `service(...)` block and put it in the `project(...)` list, `plan`, review,
-`apply`. Do **not** add a `railway-<name>.toml`: a new service cannot use one.
+`apply`. Do **not** add a `railway-<name>.toml`: Railway no longer reads them.
 `retention-purge`, `housekeeping-prune`, `tombstone-prune` and `member-memory-sweep`
 (MIP-2251) were added this way. `retention-purge` keeps every period "forever" until
 Ken sets `RETENTION_AGENT_RUNS_DAYS` (180), `RETENTION_EMAIL_NOTIFICATION_EVENTS_DAYS` (90)

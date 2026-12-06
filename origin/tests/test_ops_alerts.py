@@ -2,9 +2,8 @@
 
 What's pinned, roughly in order of how silently each would break:
 
-1. **Every cron reports.** Each cron (a `.railway/railway.ts` service or a
-   railway-*.toml) passes `--heartbeat` with
-   its own service name, and each name has a schedule to be missed
+1. **Every cron reports.** Each cron (a `.railway/railway.ts` service) passes
+   `--heartbeat` with its own service name, and each name has a schedule to be missed
    against. A cron left out is a cron whose death nobody hears about.
 2. **The heartbeat tells success from failure,** including a run the
    tripwire fails after `handle()` returned normally.
@@ -47,7 +46,6 @@ from origin.tests.test_cron_command import _EXEC_OPTS
 from origin.tests.test_security_events import SecurityEventCase
 
 REPO = Path(settings.BASE_DIR)
-_START = re.compile(r'^startCommand = "(.*)"$', re.M)
 # `service("name", { ... startCommand: "..." ...` in `.railway/railway.ts`.
 _TS_SERVICE = re.compile(r'service\("([a-z0-9-]+)",.*?startCommand: "([^"]*)"', re.S)
 _HEARTBEAT = re.compile(r"--heartbeat ([a-z0-9-]+)")
@@ -57,7 +55,9 @@ ALERTING_URL = "/api/v2/health/alerting/"
 
 
 def _tomls():
-    return sorted(p for p in REPO.glob("railway-*.toml"))
+    """Any railway-*.toml left in the repo. There must be none (MIP-2714): every
+    service is configured in `.railway/railway.ts` or in its Railway settings."""
+    return sorted(REPO.glob("railway*.toml"))
 
 
 # Crons that beat from outside Django (MIP-1823, MIP-1858). genos-collab's sweep
@@ -71,9 +71,8 @@ NO_HEARTBEAT_CRONS = ops_alerts.EXTERNAL_CRONS | ops_alerts.SERVER_BEAT_CRONS
 
 def _ts_crons() -> dict[str, str]:
     """The cron services in `.railway/railway.ts` (MIP-857), service name to
-    start command, except `NO_HEARTBEAT_CRONS` (those beat from outside Django). A service created after
-    2026-08-28 cannot have a railway-*.toml, so that file is where a new cron
-    is defined."""
+    start command, except `NO_HEARTBEAT_CRONS` (those beat from outside Django).
+    This file is where every cron is defined; there are no railway-*.toml files."""
     text = (REPO / ".railway" / "railway.ts").read_text()
     return {
         name: start for name, start in _TS_SERVICE.findall(text) if name not in NO_HEARTBEAT_CRONS
@@ -89,14 +88,8 @@ def _ts_blocks() -> dict[str, str]:
 
 
 def _crons() -> list[tuple[str, str]]:
-    """(label, start command) of every cron: the railway.ts services, plus
-    the railway-*.toml files (still read by Railway until each service is
-    cut over, and the only definition of a cron not moved yet)."""
-    out = [(f"railway.ts:{name}", start) for name, start in _ts_crons().items()]
-    for toml in _tomls():
-        found = _START.search(toml.read_text())
-        out.append((toml.name, found.group(1) if found else ""))
-    return out
+    """(label, start command) of every cron: the railway.ts services."""
+    return [(f"railway.ts:{name}", start) for name, start in _ts_crons().items()]
 
 
 def _heartbeat_names(starts) -> list[str]:
@@ -106,9 +99,24 @@ def _heartbeat_names(starts) -> list[str]:
 class TestEveryCronReports(TestCase):
     def test_every_cron_passes_its_heartbeat(self):
         crons = _crons()
-        # Not vacuous: the ts file and the tomls were both found.
-        self.assertGreaterEqual(len(_ts_crons()), 15)
-        self.assertGreaterEqual(len(_tomls()), 12)
+        # Not vacuous: the ts file was found and lists the crons, the ten that
+        # used to have a toml among them (MIP-2714).
+        self.assertGreaterEqual(len(_ts_crons()), 20)
+        for name in (
+            "agent-judge-sampler",
+            "ai-cost-dashboard-daily",
+            "ai-cost-dashboard-weekly",
+            "ai-cost-dashboard-monthly",
+            "demo-user-cleanup",
+            "email-notify",
+            "opensearch-maintenance",
+            "opensearch-reindexer",
+            "ops-alert-tick",
+            "reminder-tick",
+            "security-event-prune",
+            "webhook-deliver",
+        ):
+            self.assertIn(name, _ts_crons())
         for label, start in crons:
             with self.subTest(cron=label):
                 self.assertTrue(start, "no startCommand")
@@ -121,21 +129,16 @@ class TestEveryCronReports(TestCase):
                 self.assertEqual(_HEARTBEAT.findall(start), [name])
 
     def test_heartbeat_names_are_unique(self):
-        for source in (
-            list(_ts_crons().values()),
-            [_START.search(t.read_text()).group(1) for t in _tomls()],
-        ):
-            names = _heartbeat_names(source)
-            self.assertEqual(len(names), len(set(names)), names)
+        names = _heartbeat_names(_ts_crons().values())
+        self.assertEqual(len(names), len(set(names)), names)
 
-    def test_a_cron_added_after_the_config_files_ended_has_no_toml(self):
-        # MIP-861: reconcile-pr-deliveries is defined in railway.ts only. A
-        # toml for it would be ignored by Railway for a new service.
+    def test_no_cron_has_a_railway_toml(self):
+        # MIP-2714: Railway stops reading config files on 2027-01-01 and a
+        # root railway.toml would be picked up by a cron service. Everything
+        # lives in `.railway/railway.ts`, so a new toml means a cron is being
+        # defined where Railway will not read it.
+        self.assertEqual(_tomls(), [])
         self.assertIn("reconcile-pr-deliveries", _ts_crons())
-        self.assertNotIn(
-            "reconcile-pr-deliveries",
-            _heartbeat_names(s for _l, s in _crons() if _l.endswith(".toml")),
-        )
 
     def test_the_stale_run_reaper_is_an_hourly_cron_that_beats_and_is_watched(self):
         # MIP-964: `reap_stale_agent_runs` was never scheduled (its docstring
@@ -153,7 +156,6 @@ class TestEveryCronReports(TestCase):
         )
         self.assertIn('restartPolicyType: "NEVER"', block)
         self.assertEqual(_HEARTBEAT.findall(_ts_crons()[name]), [name])
-        self.assertNotIn(name, _heartbeat_names(s for _l, s in _crons() if _l.endswith(".toml")))
         self.assertEqual(ops_alerts.CRON_SCHEDULES[name], timedelta(hours=3))
 
     def test_the_ai_app_notice_prune_is_a_daily_cron_that_applies_beats_and_is_watched(self):

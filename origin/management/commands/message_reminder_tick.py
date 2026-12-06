@@ -10,7 +10,7 @@ service fires `*/5` and passes `--drain-seconds`, and `drain_passes()`
 makes the four one-minute passes inside that single run. The minutely
 resolution is real; the *scheduling* of it is not the cron's. Asking
 Railway for `* * * * *` anyway is not a degraded schedule but a dead one —
-see `CronCommand.drain_passes`, and `railway-reminder-tick.toml`.
+see `CronCommand.drain_passes`, and the `reminder-tick` service in `.railway/railway.ts`.
 
 Both kinds drain in one pass, and the command keeps its message-era name so
 the Railway cron service that invokes it needs no change. That is the point:
@@ -25,7 +25,7 @@ It is two indexed queries that are empty almost every minute, needs the database
 and the web push keys this service already has, and a new Railway service would
 start with no variables and never run. It runs LAST and its failures are logged
 and counted, never raised into the reminder passes, so a bad trial row cannot
-delay a reminder. No `railway-reminder-tick.toml` change.
+delay a reminder. No `.railway/railway.ts` change.
 
 Modelled on `webhook_deliver_tick`, the proven outbox in this repo, minus
 the retry machinery: there is nobody else's server to be unavailable here,

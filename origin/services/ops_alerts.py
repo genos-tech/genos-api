@@ -72,7 +72,7 @@ SERVER_BEAT_CRONS = frozenset({"file-purge"})
 # missed: its interval, plus enough slack that one skipped or slow run
 # doesn't page. Keyed by the Railway service name its start command passes
 # as `--heartbeat`; `test_ops_alerts` holds every cron to it (the services in
-# `.railway/railway.ts`, and the railway-*.toml files not yet moved there).
+# `.railway/railway.ts`).
 CRON_SCHEDULES: dict[str, timedelta] = {
     # */5
     "email-notify": timedelta(minutes=20),

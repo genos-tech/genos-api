@@ -12,7 +12,7 @@ Each run:
 4. closes the security and server-error alerts that have gone quiet;
 5. mails every alert not yet sent, in ONE message, to `OPS_ALERT_EMAIL`.
 
-Runs every 5 minutes (railway-ops-alert-tick.toml). A failed send fails
+Runs every 5 minutes (`.railway/railway.ts`). A failed send fails
 the run and leaves the rows unsent, so the next tick tries again and the
 outside probe (`AlertingHealthView`) sees them waiting.
 """

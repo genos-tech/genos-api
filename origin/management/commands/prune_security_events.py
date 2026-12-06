@@ -5,7 +5,7 @@ Deletes `SecurityEvent` rows older than `SECURITY_EVENT_RETENTION_DAYS`
 is the only code path that removes audit rows; see
 `SecurityEvent.objects.prune`.
 
-Run daily via `railway-security-event-prune.toml`.
+Run daily via the `security-event-prune` service in `.railway/railway.ts`.
 
 Usage:
     python manage.py prune_security_events

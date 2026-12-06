@@ -2,7 +2,7 @@
 # Start command for the `opensearch-maintenance` Railway cron service.
 #
 # Railway runs this via the `startCommand` override in
-# `railway-opensearch-maintenance.toml`, which REPLACES the image's
+# the `opensearch-maintenance` service in `.railway/railway.ts`, which REPLACES the image's
 # Dockerfile CMD — so the Vertex service-account-key decode the CMD does
 # is repeated here ($GEMINI_SA_BASE64 -> /tmp/gemini-sa.json). The
 # maintenance command itself makes no LLM/embedding calls today, but the

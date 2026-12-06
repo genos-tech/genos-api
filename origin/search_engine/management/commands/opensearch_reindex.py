@@ -126,7 +126,7 @@ class Command(CronCommand):
                 "With --since-minutes and --heartbeat: start the window at "
                 "the heartbeat's last successful run (minus the same "
                 "overlap) when that is earlier, so a skipped or failed run "
-                "is covered by the next one. Set by railway-reindexer.toml."
+                "is covered by the next one. Set by .railway/railway.ts."
             ),
         )
         parser.add_argument(
