@@ -899,7 +899,7 @@ class ChannelIdsView(AuthenticatedAPIView):
 
     def get(self, request):
         qs, _team_id = _listed_channels(
-            request, _user_channels_qs(request.user).select_related(None)
+            request, user_channels_qs(request.user).select_related(None)
         )
         if qs is None:
             return Response({"channels": []})
