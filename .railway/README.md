@@ -49,10 +49,8 @@ Do **apply first, cutover second**, one service at a time:
 3. Check it: `railway cron list --service <name>` (same cadence, a fresh run), and
    `railway logs --service <name>`.
 
-`ops-alert-tick` and `security-event-prune` never had their own file, so they fall
-back to the repo's root `railway.toml` (a web server with a healthcheck). They
-need step 2 for the stored `NEVER` restart policy and cron settings to take
-effect.
+`ops-alert-tick` and `security-event-prune` never had their own file and read no
+config file: their stored service settings apply.
 
 ## Adding a cron
 
