@@ -2253,8 +2253,13 @@ class GetTaskView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        project_id = int(raw_project_id)
-        task_id = int(raw_task_id)
+        project_id = as_int(raw_project_id)
+        task_id = as_int(raw_task_id)
+        if project_id is None or task_id is None:
+            return Response(
+                {"error": "project_id and task_id must be integers."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         # team_id and project_id were both caller-supplied, so the task
         # id alone decided what came back — attachments, collaborators
         # and all. Same rule as the task write paths.

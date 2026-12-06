@@ -11,6 +11,7 @@ from origin.models.task.task_models import *
 from origin.services.task_number_alias import with_display_id
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.utils.request_validators import as_int
 from origin.views.utils.scope_guards import is_project_member, reachable_project_ids
 
 from .common_color import status_color
@@ -43,9 +44,14 @@ class GetSearchTeamTasksView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        project_id = int(raw_project_id)
+        project_id = as_int(raw_project_id)
+        top_n = as_int(raw_top_n)
+        if project_id is None or top_n is None:
+            return Response(
+                {"error": "project_id and top_n must be integers."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         statuses = [STATUS_MAP.get(s.lower(), "N/A") for s in str(raw_statuses).split(",")]
-        top_n = int(raw_top_n)
         include_all = request.GET.get("include_all", "false") == "true"
 
         # Optional: keep the N most recently updated tasks PER PROJECT

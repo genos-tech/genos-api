@@ -21,7 +21,7 @@ from origin.serializers.chat.todo_serializers import (
 from origin.services import todo_items, todo_reminders
 from origin.services.user_time import user_today, user_zone
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.request_validators import body_object, validate_request_data
+from origin.views.utils.request_validators import as_int, body_object, validate_request_data
 
 # Default look-back when no `from` is supplied — matches the prior 365-day
 # window the old GET /todo/ used.
@@ -261,6 +261,11 @@ class ToDoGroupListView(AuthenticatedAPIView):
         # just-created group until UTC caught up, making it vanish on the
         # next fetch. One day of slack covers every real timezone.
         date_to = _parse_date(request.GET.get("to"), today + timedelta(days=1))
+        if date_from is None or date_to is None:
+            return Response(
+                {"error": "from and to must be dates (YYYY-MM-DD)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         full_since = _full_since(request, today)
         if full_since is None:
@@ -645,7 +650,8 @@ class ToDoCategoryDetailView(AuthenticatedAPIView):
         if error:
             return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
         if "name" in request.data:
-            name = (request.data.get("name") or "").strip()
+            raw_name = request.data.get("name") or ""
+            name = raw_name.strip() if isinstance(raw_name, str) else ""
             if not name or len(name) > _CATEGORY_NAME_MAX:
                 return Response(
                     {"error": f"name is required, at most {_CATEGORY_NAME_MAX} characters."},
@@ -668,7 +674,13 @@ class ToDoCategoryDetailView(AuthenticatedAPIView):
         for field, value in colors.items():
             setattr(category, field, value)
         if "sort_order" in request.data:
-            category.sort_order = int(request.data.get("sort_order") or 0)
+            sort_order = as_int(request.data.get("sort_order") or 0)
+            if sort_order is None:
+                return Response(
+                    {"error": "sort_order must be an integer."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            category.sort_order = sort_order
         category.save()
         return Response(ToDoCategorySerializer(category).data, status=status.HTTP_200_OK)
 
