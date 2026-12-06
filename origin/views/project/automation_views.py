@@ -22,7 +22,7 @@ from origin.models.task.automation_models import (
 from origin.services import automation_engine
 from origin.services import automation_rules as rules
 from origin.services.archive import archived_project_response
-from origin.services.member_roles import can_manage, resolve_project_role
+from origin.services.member_roles import can_manage, manageable_project_ids, resolve_project_role
 from origin.services.throttles import AutomationDryRunThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import can_access_task, is_project_member, member_project_ids
@@ -101,6 +101,55 @@ class _RuleBase(AuthenticatedAPIView):
                 "planAllows": rules.plan_allows(request.user.id),
             },
             status=code,
+        )
+
+
+class AutomationIncomingRulesView(_RuleBase):
+    """`projects/<id>/automation-rules/incoming/` (MIP-2702): the moving rules of OTHER projects
+    whose destination is this one, so the Flow tab can draw tasks that arrive.
+
+    Same reader as the list (owner or editor of this project). A rule is shown only when the reader
+    also manages its source project, the right needed to read that project's rules in its own
+    dialog; other sources are left out entirely, not even counted. Only what the diagram needs is
+    returned: no conditions, trigger values (they hold the source's ids), assignee or tag.
+    """
+
+    #: A project has at most `MAX_RULES` rules, so 200 only bounds the sum over many sources.
+    LIMIT = 200
+
+    def get(self, request, project_id: int):
+        project, err = self._project(request, project_id, write=False)
+        if err:
+            return err
+        rows = (
+            AutomationRule.objects.filter(
+                destination_project_id=project.project_id,
+                moves_task=True,
+                project__in=manageable_project_ids(request.user.id),
+                project__is_deleted=False,
+                project__archived_at__isnull=True,
+            )
+            .exclude(project_id=project.project_id)
+            .select_related("project")
+            .order_by("project__project_name", "project_id", "position", "id")[: self.LIMIT]
+        )
+        return Response(
+            {
+                "rules": [
+                    {
+                        "ruleId": r.id,
+                        "name": r.name,
+                        "enabled": r.enabled,
+                        "disabledReason": rules.public_reason(r.disabled_reason),
+                        "appliesTo": r.applies_to,
+                        "triggerType": r.trigger_type,
+                        "source": {"projectId": r.project_id, "name": r.project.project_name},
+                        "setStatus": r.set_status or None,
+                        "setCustomStatusId": r.set_custom_status_id,
+                    }
+                    for r in rows
+                ]
+            }
         )
 
 
