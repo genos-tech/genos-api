@@ -32,6 +32,10 @@ class TestGunicornMaxRequests(SimpleTestCase):
         self.assertRegex(DOCKERFILE, r"--max-requests-jitter \$\{GUNICORN_MAX_REQUESTS_JITTER\}")
         self.assertIsNone(re.search(r"--max-requests(-jitter)? \d", DOCKERFILE))
 
+    def test_gunicorn_is_exec_ed_so_a_deploy_sigterm_reaches_it(self):
+        # dash keeps `sh` alive as PID 1 after `a && gunicorn`; PID 1 drops SIGTERM.
+        self.assertRegex(DOCKERFILE, r"&& \\\n\s+exec gunicorn apis\.wsgi:application")
+
     def test_the_comment_and_the_docs_quote_the_same_number(self):
         limit = _env("GUNICORN_MAX_REQUESTS")
         self.assertIn(f"so the limit is\n# {limit}:", DOCKERFILE)
