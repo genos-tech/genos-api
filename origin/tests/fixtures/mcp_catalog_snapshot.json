@@ -144,6 +144,12 @@
     "switch": ""
   },
   {
+    "name": "list_mention_groups",
+    "write": false,
+    "destructive": false,
+    "switch": ""
+  },
+  {
     "name": "list_project_tags",
     "write": false,
     "destructive": false,
@@ -481,6 +487,12 @@
   },
   {
     "name": "manage_project_members",
+    "write": true,
+    "destructive": true,
+    "switch": ""
+  },
+  {
+    "name": "manage_group_access",
     "write": true,
     "destructive": true,
     "switch": ""

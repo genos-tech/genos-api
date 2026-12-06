@@ -150,6 +150,8 @@ NO_SINGLE_ITEM = frozenset(
         "list_my_chats",
         "list_my_mentions",
         "list_channel_members",
+        "list_mention_groups",
+        "manage_group_access",
         "get_current_user",
         "get_genos_help",  # MIP-2327: manual text, no work item
         "get_team_members",

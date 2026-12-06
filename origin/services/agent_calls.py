@@ -116,6 +116,7 @@ ADMIN_TOOLS = frozenset(
     {
         "manage_project_members",
         "manage_note_sharing",
+        "manage_group_access",
         "approve_join_request",
         "decline_join_request",
     }
