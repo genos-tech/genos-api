@@ -88,6 +88,9 @@ NOT_READ_BY_A_JOB = {
     "an MCP-only tool's switch, read only by the web service's MCP endpoint (MIP-2834)": _names("""
         AGENT_TRACK_RECORD
     """),
+    "the OpenAI key, set on no service any more (MIP-2701): settings still reads it, empty": _names("""
+        OPENAI_API_KEY
+    """),
     "the file purges, run only on backend-django, which has the media volume (MIP-2281)": _names("""
         FILE_PURGE_MODE FILE_PURGE_TRIGGER_TOKEN
     """),
