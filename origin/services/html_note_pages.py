@@ -283,7 +283,7 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
 
 
 # The app's scrollbar (genos-frontend `src/App.css`) for the page in the viewer, which the app's CSS
-# cannot reach. Light values in both app themes: an author page is shown on white. It comes before
+# cannot reach. Light values here; `_DARK_STYLE` swaps them for a page that has a dark look. It comes before
 # any author markup with no more specificity than a bare rule, so a page's own scrollbar style wins.
 # The `@supports` guard: in Chrome, `scrollbar-width` / `scrollbar-color` would switch the
 # `::-webkit-scrollbar` rules off.
@@ -299,12 +299,105 @@ _SCROLLBAR_STYLE = (
 )
 
 
+# THE APP THEME (MIP-2751). The viewer sets `color-scheme` on the frame to the app's theme, and the
+# browser then answers the page's `prefers-color-scheme` with it, not with the system setting. A page
+# that says it has a dark look also gets this base style in the dark theme; any other page stays on
+# white in both themes (its own dark text would be unreadable on a dark one). No background here:
+# with `color-scheme: dark` the frame is see-through, so the app's own surface shows, and a page's
+# `body` background still fills the whole canvas. Every rule is no stronger than a bare one and comes
+# before the page's CSS, so a page's own colours win. Text, link and line colours are neutral, as the
+# app's color themes are not known here.
+_DARK_STYLE = (
+    "<style>@media (prefers-color-scheme:dark){"
+    ":where(html){color-scheme:dark;color:#e5e7eb}"
+    ":where(a:link){color:#a78bfa}"
+    ":where(hr,table,th,td){border-color:#2a2f3a}"
+    "::-webkit-scrollbar-thumb{background:#626262}"
+    "::-webkit-scrollbar-thumb:hover{background:#bfbfbf}"
+    "@supports not selector(::-webkit-scrollbar)"
+    "{:where(*){scrollbar-color:#626262 transparent}}"
+    "}</style>"
+)
+
+# A `color-scheme` declaration and (bounded, so the scan stays linear) its value.
+_COLOR_SCHEME = re.compile(r"color-scheme\s*:([^;{}:\"'<>]{0,60})")
+
+
+_DARK_QUERY = re.compile(r"prefers-color-scheme\s*:\s*dark")
+_ROOT_SELECTORS = {":root", "html", "body"}
+
+
+def _elements(text: str, name: str):
+    """`(start tag, content)` of each `<name ...>content</name>`, by plain forward scanning."""
+    at = text.find("<" + name)
+    while at != -1:
+        opened = text.find(">", at)
+        if opened == -1:
+            return
+        closed = text.find("</" + name, opened)
+        if closed == -1:
+            closed = len(text)
+        yield text[at : opened + 1], text[opened + 1 : closed]
+        at = text.find("<" + name, closed)
+
+
+def _start_tags(text: str, name: str):
+    at = text.find("<" + name)
+    while at != -1:
+        closed = text.find(">", at)
+        if closed == -1:
+            return
+        yield text[at : closed + 1]
+        at = text.find("<" + name, closed)
+
+
+def _without_css_comments(css: str) -> str:
+    head, *rest = css.split("/*")
+    return head + "".join(part.partition("*/")[2] for part in rest)
+
+
+def _declares_dark(css: str) -> bool:
+    return any("dark" in value for value in _COLOR_SCHEME.findall(css))
+
+
+def _root_declares_dark(css: str) -> bool:
+    """`color-scheme` naming dark on the page itself. Under any other selector (`.dark`, a
+    `data-theme` attribute) it may never apply."""
+    for chunk in css.split("}"):
+        parts = chunk.split("{")
+        if len(parts) < 2:
+            continue
+        selectors = parts[-2].rpartition(";")[2].split(",")
+        if _ROOT_SELECTORS.intersection(s.strip() for s in selectors) and _declares_dark(parts[-1]):
+            return True
+    return False
+
+
+def supports_dark(html: str) -> bool:
+    """Whether the page says it has a dark look: a `prefers-color-scheme: dark` query in its styles,
+    or a `color-scheme` that names dark on the page itself (CSS root, html or body, or the meta
+    tag). A light-only query, scripts and words in the page's text do not count: a wrong yes would
+    put a page written for white on a dark surface."""
+    text = html.lower()
+    for _tag, css in _elements(text, "style"):
+        css = _without_css_comments(css)
+        if _DARK_QUERY.search(css) or _root_declares_dark(css):
+            return True
+    for tag in _start_tags(text, "meta"):
+        named = 'name="color-scheme"' in tag or "name='color-scheme'" in tag
+        if (named or "name=color-scheme" in tag) and "dark" in tag.partition("content")[2]:
+            return True
+    return any(_declares_dark(tag) for name in ("html", "body") for tag in _start_tags(text, name))
+
+
 def document(html: str, nonce: str, script_nonce: str = "") -> str:
     """The page as served: our doctype and sentinel first, then our scrollbar style and the author's
     page without its own doctype (ours keeps it in standards mode). The header policy is in force before byte one, so
     unlike the old `<meta>` policy no author markup can run ahead of it. A server-drawn page (it
-    has a `script_nonce`) also gets the interactive parts' script, after the sentinel."""
+    has a `script_nonce`) also gets the interactive parts' script, after the sentinel, and a page
+    with a dark look gets the dark base style (`supports_dark`)."""
     without_bom = html[1:] if html[:1] == "﻿" else html
     sentinel = _sentinel(nonce, script_nonce)
     ui = f'<script nonce="{script_nonce}">{DASHBOARD_UI}</script>' if script_nonce else ""
-    return "<!doctype html>" + sentinel + ui + _SCROLLBAR_STYLE + strip_leading_doctype(without_bom)
+    style = _SCROLLBAR_STYLE + (_DARK_STYLE if supports_dark(without_bom) else "")
+    return "<!doctype html>" + sentinel + ui + style + strip_leading_doctype(without_bom)
