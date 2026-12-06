@@ -510,6 +510,7 @@ REGISTRY = {
     "origin.views.common.mention_group_views.MentionGroupResolveView": self_only(
         "groups narrowed to teams the caller belongs to (TeamMembers attendee=request.user)"
     ),
+    "origin.views.common.mention_group_views.MentionGroupRolesView": checked("is_team_member"),
     "origin.views.common.mention_group_views.MentionGroupView": checked("is_team_member"),
     # views.common.notification_views
     "origin.views.common.notification_views.NotificationPreferenceView": self_only(_PREF),
