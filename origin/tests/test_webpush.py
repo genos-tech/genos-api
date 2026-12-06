@@ -803,6 +803,21 @@ class SurfaceMentionPushWiringTests(BaseAPITestCase):
 
     URL = "/api/v3/activities/surface/"
 
+    def setUp(self):
+        super().setUp()
+        from origin.models.project.prj_models import ProjectMaster
+        from origin.models.task.task_models import TaskMaster
+
+        project = ProjectMaster.objects.create(
+            team=self.team, project_name="P", owner=self.user, project_system_user=self.user
+        )
+        self.task_a = TaskMaster.objects.create(
+            team=self.team, project=project, title="A", status="Open"
+        )
+        self.task_b = TaskMaster.objects.create(
+            team=self.team, project=project, title="B", status="Open"
+        )
+
     def test_surface_post_schedules_push_for_new_mention(self):
         self.authenticate(self.user)
         with mock.patch.object(webpush_dispatch, "dispatch_push_for_activities") as disp:
@@ -812,9 +827,9 @@ class SurfaceMentionPushWiringTests(BaseAPITestCase):
                     {
                         "surface_type": 5,
                         "team_id": str(self.team.team_id),
-                        "entity_key": "task:101",
+                        "entity_key": f"task:{self.task_a.task_id}",
                         "newly_mentioned_user_ids": [str(self.user2.id)],
-                        "meta": {"taskId": 101},
+                        "meta": {"taskId": self.task_a.task_id},
                     },
                     format="json",
                 )
@@ -833,9 +848,9 @@ class SurfaceMentionPushWiringTests(BaseAPITestCase):
         payload = {
             "surface_type": 5,
             "team_id": str(self.team.team_id),
-            "entity_key": "task:202",
+            "entity_key": f"task:{self.task_b.task_id}",
             "newly_mentioned_user_ids": [str(self.user2.id)],
-            "meta": {"taskId": 202},
+            "meta": {"taskId": self.task_b.task_id},
         }
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.URL, payload, format="json")  # first mention

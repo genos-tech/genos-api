@@ -124,6 +124,13 @@ class ActivitySurfaceTypeTests(_Client):
         self.assertFalse(Activity.objects.exists())
 
     def test_an_integer_as_text_still_creates_the_mention(self):
+        from origin.models.project.prj_models import ProjectMaster
+        from origin.models.task.task_models import TaskMaster
+
+        project = ProjectMaster.objects.create(
+            team=self.team, project_name="P", owner=self.user, project_system_user=self.user
+        )
+        task = TaskMaster.objects.create(team=self.team, project=project, title="T", status="Open")
         with mock.patch(
             "origin.services.v3_activity.create_surface_mention_activities", return_value=[]
         ) as create:
@@ -132,8 +139,9 @@ class ActivitySurfaceTypeTests(_Client):
                 {
                     "surface_type": "5",
                     "team_id": str(self.team.team_id),
-                    "entity_key": "task:1",
+                    "entity_key": f"task:{task.task_id}",
                     "newly_mentioned_user_ids": [str(self.user2.id)],
+                    "meta": {"taskId": task.task_id},
                 },
                 format="json",
             )
