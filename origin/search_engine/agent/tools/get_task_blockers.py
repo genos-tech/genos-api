@@ -37,7 +37,6 @@ from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools import ancestor_rule, task_access
-from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
