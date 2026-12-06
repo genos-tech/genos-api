@@ -30,6 +30,13 @@ POLICY_MANAGERS = "managers"
 POLICIES = (POLICY_ANYONE, POLICY_MANAGERS)
 
 LOCK_REASON = "Linked to a private place: only owners and managers can change members."
+# The same reason as a code, for the app to translate (MIP-2962). `lockReason` stays as it was.
+LOCK_REASON_CODE = "locked_private_place"
+
+# Refusal codes sent as `error_code` next to `error` (MIP-2962).
+ERR_MEMBERS_POLICY_MANAGERS = "members_policy_managers"
+ERR_LOCKED = "locked"
+ERR_NOT_OWNER = "not_owner"
 
 
 def links_enabled(team_id) -> bool:
@@ -187,9 +194,46 @@ def group_states(groups, viewer_id) -> dict[int, dict]:
             "effectivePolicy": POLICY_MANAGERS if locked else stored,
             "locked": locked,
             "lockReason": LOCK_REASON if locked else None,
+            "lockReasonCode": LOCK_REASON_CODE if locked else None,
             "linkCount": len(links.get(g.group_id, [])),
         }
     return out
+
+
+def refusal_code_for_members(state: dict) -> str:
+    """Why `may_change_members` said no: the lock wins over the members policy."""
+    return ERR_LOCKED if state["locked"] else ERR_MEMBERS_POLICY_MANAGERS
+
+
+def add_lock_places(groups, states, viewer_id) -> None:
+    """Add `lockPlace` to the state of every locked group: the name of the first private linked
+    place the VIEWER can see (`{targetType, name}`), or None when the viewer sees none of them, so
+    the name of a place they cannot open never leaves the server. Not-locked groups get no key,
+    which keeps their payload as it was. Queries only for locked groups, and stops at the first
+    visible place."""
+    from origin.services.group_links_places import adapter_for
+
+    locked = [g for g in groups if states.get(g.group_id, {}).get("locked")]
+    if not locked:
+        return
+    all_links = defaultdict(list)
+    for link in MentionGroupLink.objects.filter(group_id__in=[g.group_id for g in locked]).order_by(
+        "pk"
+    ):
+        all_links[link.group_id].append(link)
+    flat = [ln for lns in all_links.values() for ln in lns]
+    private = private_target_keys(flat)
+    for g in locked:
+        found = None
+        for link in all_links.get(g.group_id, []):
+            if (link.target_type, link.target_id) not in private:
+                continue
+            adapter = adapter_for(link.target_type, link.target_id, g.team_id)
+            place = adapter.load() if adapter else None
+            if place is not None and adapter.can_see(place, viewer_id):
+                found = {"targetType": link.target_type, "name": adapter.name(place)}
+                break
+        states[g.group_id]["lockPlace"] = found
 
 
 def group_state(group: MentionGroupMaster, viewer_id) -> dict:

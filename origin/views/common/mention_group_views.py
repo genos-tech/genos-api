@@ -63,8 +63,11 @@ def _require_group(request, group_id):
     return group, None
 
 
-def _forbidden(message):
-    return Response({"error": message}, status=status.HTTP_403_FORBIDDEN)
+def _forbidden(message, code=None):
+    body = {"error": message}
+    if code:
+        body["error_code"] = code
+    return Response(body, status=status.HTTP_403_FORBIDDEN)
 
 
 def _state_for(request, group):
@@ -174,6 +177,10 @@ class MentionGroupView(AuthenticatedAPIView):
         states = (
             access.group_states(groups, request.user.id) if access.links_enabled(team_id) else {}
         )
+        # `lockPlace` costs a few queries per locked group, so the list only adds it on request
+        # (`include=lockPlace`); the single-group answers (PUT, roles) always carry it.
+        if "lockPlace" in (request.GET.get("include") or "").split(","):
+            access.add_lock_places(groups, states, request.user.id)
         payload = [
             _serialize_group(g, by_group.get(g.group_id, []), states.get(g.group_id))
             for g in groups
@@ -190,7 +197,9 @@ class MentionGroupView(AuthenticatedAPIView):
         if state is not None:
             touches_group = "group_name" in request.data or "description" in request.data
             if touches_group and not access.may_edit_group(state, group):
-                return _forbidden("Only the group's owners can rename or edit it.")
+                return _forbidden(
+                    "Only the group's owners can rename or edit it.", access.ERR_NOT_OWNER
+                )
             if "members_policy" in request.data:
                 policy = request.data.get("members_policy")
                 try:
@@ -225,6 +234,7 @@ class MentionGroupView(AuthenticatedAPIView):
         group.save()
         if state is not None:
             state = access.group_state(group, request.user.id)
+            access.add_lock_places([group], {group.group_id: state}, request.user.id)
 
         member_ids = [
             str(uid)
@@ -246,7 +256,7 @@ class MentionGroupView(AuthenticatedAPIView):
             return err
         state = _state_for(request, group)
         if state is not None and not access.may_edit_group(state, group):
-            return _forbidden("Only the group's owners can delete it.")
+            return _forbidden("Only the group's owners can delete it.", access.ERR_NOT_OWNER)
         # Soft-delete keeps existing message bodies stable; the resolve
         # endpoint returns an empty member set so live fan-out skips them.
         keep = request.data.get("keep_people", request.GET.get("keep_people", True))
@@ -291,7 +301,8 @@ class MentionGroupMembersView(AuthenticatedAPIView):
         state = _state_for(request, group)
         if state is not None and not access.may_change_members(state):
             return _forbidden(
-                state["lockReason"] or "Only the group's owners and managers can change members."
+                state["lockReason"] or "Only the group's owners and managers can change members.",
+                access.refusal_code_for_members(state),
             )
 
         # Same rule as `created_by` on the group: the adder is the caller.
@@ -372,7 +383,8 @@ class MentionGroupMembersView(AuthenticatedAPIView):
             and not access.may_change_members(state)
         ):
             return _forbidden(
-                state["lockReason"] or "Only the group's owners and managers can change members."
+                state["lockReason"] or "Only the group's owners and managers can change members.",
+                access.refusal_code_for_members(state),
             )
         with transaction.atomic():
             MentionGroupMembers.objects.filter(group_id=group_id, user_id=user_id).delete()
@@ -422,7 +434,7 @@ class MentionGroupRolesView(AuthenticatedAPIView):
         if state is None:
             return Response({"error": "Not available."}, status=status.HTTP_404_NOT_FOUND)
         if not access.may_administer(state):
-            return _forbidden("Only the group's owners can change roles.")
+            return _forbidden("Only the group's owners can change roles.", access.ERR_NOT_OWNER)
         user_id = as_uuid(request.data.get("user_id"))
         role = request.data.get("role")
         if user_id is None or role not in (None, *MentionGroupRole.ROLES):
@@ -434,8 +446,10 @@ class MentionGroupRolesView(AuthenticatedAPIView):
             actions.set_member_role(request.user.id, group, user_id, role)
         except actions.GroupActionRefused as refused:
             return Response({"error": refused.message, **refused.extra}, status=refused.status)
+        new_state = access.group_state(group, request.user.id)
+        access.add_lock_places([group], {group.group_id: new_state}, request.user.id)
         return Response(
-            _serialize_group(group, _member_ids(group), access.group_state(group, request.user.id)),
+            _serialize_group(group, _member_ids(group), new_state),
             status=status.HTTP_200_OK,
         )
 
