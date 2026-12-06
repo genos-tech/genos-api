@@ -21,13 +21,12 @@ decision. Both questions have to be asked, in that order.
 
 ## 404, never 403
 
-`require_team_member` and friends raise `Http404` rather than returning
-403, copying the convention `views/chat/channel_views.py` established:
+The team and project guards answer 404, never 403 (the convention
+`views/chat/channel_views.py` established):
 answering 403 confirms that the id names a real team/project the caller
 happens to be outside of, which is itself a disclosure. A caller who is
 not a member is told the thing does not exist. The `*_or_response`
-variants exist for the many v2 views that return a `Response` instead of
-raising, so they can adopt the guard without restructuring.
+variants return that 404 as a `Response`, for views that return one.
 
 ## The owner is a member even without a membership row
 
@@ -35,10 +34,10 @@ raising, so they can adopt the guard without restructuring.
 for ownership (see `services/member_roles.py`), and an owner's
 `TeamMembers` row is optional — team creation does not always write one.
 A bare membership query therefore denies the one person who can never be
-denied. The two pre-existing `_verify_team_member` copies (in
+denied. The two former `_verify_team_member` copies (in
 `chat/channel_views.py` and `common/team_emoji_views.py`) both have this
 bug; `note_folder_role.is_team_member` does not. This module follows the
-correct one.
+correct one, and both copies now use it.
 
 `ProjectMembers` has **no** `is_deleted` column — removal is a hard
 delete — so project queries must not filter on one. `TeamMembers` does.
@@ -942,21 +941,6 @@ def member_project_ids(user_id, team_id=None, *, live_only: bool = False) -> lis
 # ── raising guards (preferred for new code) ────────────────────────────
 
 
-def require_team_member(user, team_id) -> TeamMaster:
-    """Return the `TeamMaster` iff `user` belongs to it, else 404.
-
-    Replaces the two hand-rolled `_verify_team_member` copies, and fixes
-    their shared owner-FK omission.
-    """
-    if team_id is None:
-        raise Http404(_TEAM_MISSING)
-    user_id = getattr(user, "id", None)
-    team = TeamMaster.objects.filter(team_id=team_id, is_deleted=False).first()
-    if team is None or not is_team_member(team_id, user_id):
-        raise Http404(_TEAM_MISSING)
-    return team
-
-
 def require_project_member(user, project_id) -> ProjectMaster:
     """Return the `ProjectMaster` iff `user` belongs to it, else 404."""
     if project_id is None:
@@ -974,7 +958,7 @@ def require_project_member(user, project_id) -> ProjectMaster:
 def require_team_member_or_response(user, team_id):
     """`None` when allowed, else a 404 `Response`.
 
-    Same semantics as `require_team_member`, shaped for the walrus idiom
+    Allowed: a live team the user owns or belongs to. Shaped for the walrus idiom
     the v2 views already use for quota checks:
 
         if res := require_team_member_or_response(request.user, team_id):

@@ -25,7 +25,6 @@ from origin.views.utils.scope_guards import (
     member_project_ids,
     require_project_member,
     require_project_member_or_response,
-    require_team_member,
     require_team_member_or_response,
     team_standing,
 )
@@ -71,18 +70,19 @@ class ScopeGuardBase(TestCase):
 
 class TestTeamMembership(ScopeGuardBase):
     def test_owner_without_membership_row_is_a_member(self):
-        """The regression the two `_verify_team_member` copies both have."""
+        """An owner's membership row is optional."""
         self.assertFalse(TeamMembers.objects.filter(team=self.team, attendee=self.owner).exists())
         self.assertTrue(is_team_member(self.team.team_id, self.owner.id))
-        self.assertEqual(require_team_member(self.owner, self.team.team_id), self.team)
+        self.assertIsNone(require_team_member_or_response(self.owner, self.team.team_id))
 
     def test_active_member_passes(self):
         self.assertTrue(is_team_member(self.team.team_id, self.member.id))
 
     def test_stranger_is_refused(self):
         self.assertFalse(is_team_member(self.team.team_id, self.stranger.id))
-        with self.assertRaises(Http404):
-            require_team_member(self.stranger, self.team.team_id)
+        self.assertEqual(
+            require_team_member_or_response(self.stranger, self.team.team_id).status_code, 404
+        )
 
     def test_soft_deleted_membership_is_refused(self):
         row = TeamMembers.objects.get(team=self.team, attendee=self.member)
@@ -96,14 +96,14 @@ class TestTeamMembership(ScopeGuardBase):
     def test_deleted_team_is_refused_even_for_its_owner(self):
         self.team.is_deleted = True
         self.team.save(update_fields=["is_deleted"])
-        with self.assertRaises(Http404):
-            require_team_member(self.owner, self.team.team_id)
+        self.assertEqual(
+            require_team_member_or_response(self.owner, self.team.team_id).status_code, 404
+        )
 
     def test_none_ids_are_refused_not_crashing(self):
         self.assertFalse(is_team_member(None, self.member.id))
         self.assertFalse(is_team_member(self.team.team_id, None))
-        with self.assertRaises(Http404):
-            require_team_member(self.member, None)
+        self.assertEqual(require_team_member_or_response(self.member, None).status_code, 404)
 
     def test_team_standing_answers_live_and_member_in_one_query(self):
         # MIP-2727: this guard sat in front of every team-scoped view and cost three queries.
