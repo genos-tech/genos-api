@@ -53,7 +53,7 @@ def _kind(body):
 def _client(terms, all_words=(), phrase=()):
     answers = {"terms": terms, S.TIER_ALL_WORDS: all_words, S.TIER_PHRASE: phrase}
     client = mock.Mock(spec=["search"])
-    client.search.side_effect = lambda index, body: _resp(*answers[_kind(body)])
+    client.search.side_effect = lambda index, body, **_: _resp(*answers[_kind(body)])
     return client
 
 
@@ -180,7 +180,7 @@ class TestKeywordLane(SimpleTestCase):
         self.assertEqual(lane, [("a", S.TIER_ALL_WORDS), ("b", S.TIER_ALL_WORDS)])
 
     def test_a_failed_tier_query_leaves_the_any_word_hits(self):
-        def search(index, body):
+        def search(index, body, **_):
             if _kind(body) == "terms":
                 return _resp("a", "b")
             raise RuntimeError("tier query refused")
@@ -324,7 +324,7 @@ class TestSpotlightEndToEnd(SimpleTestCase):
         comment = _hit("c", **_src("task:99", "task_comment"))
         self.titles, self.comment = titles, comment
         client = mock.Mock(spec=["search"])
-        client.search.side_effect = lambda index, body: {
+        client.search.side_effect = lambda index, body, **_: {
             "hits": {"hits": list(titles) if _kind(body) == "terms" else [comment]}
         }
         patches = [

@@ -57,6 +57,12 @@ from origin.search_engine.quota import (
     get_agent_memory,
     get_message_retention_days,
 )
+from origin.search_engine.search_budget import (
+    BudgetClient,
+    SearchUnavailable,
+    budget_for,
+    is_unavailable,
+)
 
 log = logging.getLogger(__name__)
 
@@ -240,6 +246,10 @@ def search(
 ) -> dict:
     """Run a hybrid search and return entity-grouped results.
 
+    Outside eval mode the search as a whole has a deadline. A slow or failing OpenSearch gives
+    what was found in time with `"degraded": True`; `SearchUnavailable` is raised when it answered
+    no call at all.
+
     Args:
         query: user-supplied query string.
         team_id: tenant — required.
@@ -367,6 +377,11 @@ def search(
 
     # MIP-2730: the request path gives up on a slow OpenSearch (typeahead 3 s, agent 8 s a call).
     client = with_query_timeout(get_client(), for_agent=for_agent)
+    # MIP-2898: and on the search as a whole. Not eval, which must fail loudly.
+    budget = None
+    if mode != "eval":
+        budget = budget_for(for_agent=for_agent)
+        client = BudgetClient(client, budget)
     index = get_index_alias()
 
     # Tier retention: the viewer's chat-history window also bounds RAG
@@ -485,6 +500,8 @@ def search(
         finally:
             if first_lane_pool is not None:
                 first_lane_pool.shutdown(wait=False)
+    if budget is not None and budget.unavailable:
+        raise SearchUnavailable()
 
     # --- v2: chunk-type-aware reweighting ---
     # Multiply each chunk's RRF score by its chunk_type's weight
@@ -721,7 +738,10 @@ def search(
     apply_friendly_titles(final, user_id)
 
     _log_stage_timing(mode, _stage_ms, time.perf_counter() - _search_started, len(final))
-    return {"query": query, "results": final}
+    response = {"query": query, "results": final}
+    if budget is not None and budget.degraded:
+        response["degraded"] = True
+    return response
 
 
 def _variant_runner(
@@ -772,6 +792,14 @@ def _variant_runner(
                 tiered=tiered,
                 context_terms=context_terms,
             )
+        except Exception as e:
+            # MIP-2898: for Spotlight, a node that is slow or down costs this variant its
+            # keyword hits, not the search. The agent (which is not told a result is partial),
+            # eval mode and real errors still raise.
+            if for_agent or not (isinstance(client, BudgetClient) and is_unavailable(e)):
+                raise
+            log.warning("Keyword search failed for a variant: %s", describe_exception(e))
+            keyword_hits = []
         finally:
             # Also when the keyword lane failed: the embedding's cost row must be written
             # before the request that is metering it ends.

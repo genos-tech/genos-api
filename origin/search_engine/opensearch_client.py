@@ -1,5 +1,6 @@
 import base64
 import binascii
+import copy
 import ssl
 
 from django.conf import settings
@@ -81,7 +82,8 @@ def build_client_kwargs(cfg, *, debug):
         # (an agent search runs its query variants side by side, and a gunicorn
         # worker serves threads) opened a fresh TLS connection and threw it away
         # ("Connection pool is full, discarding connection").
-        "pool_maxsize": _POOL_MAXSIZE,
+        # MIP-2898: room for every search slot's calls side by side.
+        "pool_maxsize": max(_POOL_MAXSIZE, 4 * int(cfg.get("SEARCH_MAX_CONCURRENT") or 0)),
     }
     if use_ssl:
         kwargs["ssl_context"] = _ssl_context(cfg.get("OPENSEARCH_CA_CERT", ""))
@@ -124,6 +126,18 @@ class _DeadlineClient:
         return getattr(self._client, name)
 
 
+def _without_retries(client):
+    """`client` over the same connections, making one attempt per call.
+
+    The transport retries a refused, reset or 502/503/504 call up to three times, each with the
+    full timeout again, so no deadline would hold (MIP-2898).
+    """
+    view = copy.copy(client)
+    view.transport = copy.copy(client.transport)
+    view.transport.max_retries = 0
+    return view
+
+
 def with_query_timeout(client, *, for_agent: bool):
     """`client` limited to the request-path timeout (typeahead or agent). Anything that is not a
     real OpenSearch client (a test double) is returned as it is."""
@@ -131,7 +145,9 @@ def with_query_timeout(client, *, for_agent: bool):
         return client
     key = "OPENSEARCH_AGENT_TIMEOUT_S" if for_agent else "OPENSEARCH_QUERY_TIMEOUT_S"
     seconds = settings.SEARCH_ENGINE.get(key)
-    return _DeadlineClient(client, seconds) if seconds and seconds > 0 else client
+    if not seconds or seconds <= 0:
+        return client
+    return _DeadlineClient(_without_retries(client), seconds)
 
 
 def get_index_alias():
