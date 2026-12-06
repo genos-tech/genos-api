@@ -372,6 +372,7 @@ HINTS: dict[str, str] = {
     "get_task_throughput_stats": "Pass a smaller `days`, or narrow with project_id.",
     "get_stale_tasks": "Pass a smaller `limit`, or narrow with project_id.",
     "get_progress_history": "Pass a smaller `limit`, or `since` to read only newer progress.",
+    "get_change_reads": "Pass `activity_id` to ask about one change.",
     "get_team_task_summary": "Nothing narrower exists; ask about one project with get_project_summary.",
     "get_project_activity_ranking": "Pass a smaller `limit`.",
     "get_milestone_assignee_counts": "Pass a smaller `limit`, or narrow with project_id.",

@@ -3184,6 +3184,11 @@ FILE_PURGE_TRIGGER_TOKEN = os.environ.get("FILE_PURGE_TRIGGER_TOKEN", "").strip(
 # falls back to the default, a non-number fails at boot like the other ints).
 AGENT_MAX_BODY_BYTES = int(os.environ.get("AGENT_MAX_BODY_BYTES") or "262144")
 
+# --- What an agent session read before a change (MIP-2833) ---
+# AGENT_CHANGE_READS publishes the MCP tool `get_change_reads` (MCP only; off, it is not listed and a
+# call is answered as for an unknown tool). Off by default: the owner's own apps try it first.
+AGENT_CHANGE_READS = os.environ.get("AGENT_CHANGE_READS", "false").lower() == "true"
+
 # --- Genos Skills (MIP-2040) ---
 # GENOS_SKILLS turns the skills REST API on (`/api/v2/skills/`); off, every route answers 404 as
 # if it did not exist. Dark-shipped: the page, the `/` picker and the runner are later tasks.

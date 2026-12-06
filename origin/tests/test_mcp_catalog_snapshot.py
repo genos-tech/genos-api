@@ -85,5 +85,5 @@ class TestMcpCatalogSnapshot(SimpleTestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(
             {r["switch"] for r in rows} - {""}
-            <= {"HTML_NOTES", "GENOS_SKILLS", "AGENT_PARITY_TOOLS"}
+            <= {"HTML_NOTES", "GENOS_SKILLS", "AGENT_PARITY_TOOLS", "AGENT_CHANGE_READS"}
         )

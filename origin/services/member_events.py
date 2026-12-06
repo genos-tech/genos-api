@@ -94,6 +94,7 @@ SUBJECTS: dict[str, tuple[str, str]] = {
     "get_task_blockers": ("task", "task_id"),
     "get_task_history": ("task", "task_id"),
     "get_progress_history": ("task", "task_id"),
+    "get_change_reads": ("task", "task_id"),
     "get_item_line": ("task", "task_id"),
     "get_timeline": ("timeline", "anchor_id"),
     "update_task": ("task", "task_id"),
