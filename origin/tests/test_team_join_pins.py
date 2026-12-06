@@ -106,7 +106,8 @@ class JoinPinBase(BaseAPITestCase):
         # The seat sync now runs on commit (MIP-1840); these pins are about WHICH
         # writes fire it, so run the callback at once (TestCase never commits).
         patcher = mock.patch(
-            "origin.signals.billing_signals.transaction.on_commit", side_effect=lambda fn: fn()
+            "origin.signals.billing_signals.transaction.on_commit",
+            side_effect=lambda fn, **kwargs: fn(),
         )
         patcher.start()
         self.addCleanup(patcher.stop)
