@@ -252,6 +252,12 @@
     "switch": ""
   },
   {
+    "name": "get_change_reads",
+    "write": false,
+    "destructive": false,
+    "switch": "AGENT_CHANGE_READS"
+  },
+  {
     "name": "get_team_task_summary",
     "write": false,
     "destructive": false,
