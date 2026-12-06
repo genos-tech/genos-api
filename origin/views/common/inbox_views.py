@@ -692,6 +692,9 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
                 user_id=sender_id,
                 defaults={"is_deleted": False, "role": "member"},
             )
+            from origin.services import group_links
+
+            group_links.mark_by_hand("channel", gm_channel.id, sender_id)
             # Settle the consumed request so it stops showing as pending in
             # the approver's inbox (previously never flipped).
             InboxItems.objects.filter(item_id=inbox_item_id).update(request_status="approved")

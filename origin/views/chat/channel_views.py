@@ -47,6 +47,7 @@ from origin.serializers.chat.unified_serializers import (
     MessageSerializer,
     attachments_prefetch,
 )
+from origin.services import group_links
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
 from origin.services.channel_scope import (
@@ -88,6 +89,7 @@ from origin.services.member_roles import (
     resolve_gm_role,
     resolve_team_role,
 )
+from origin.services.mention_group_access import links_enabled
 from origin.services.realtime_push import (
     announced_by_sockets,
     push_channel_appeared,
@@ -98,6 +100,7 @@ from origin.services.share_roles import is_view_only_channel, view_only_channel_
 from origin.services.workspace_changes import record as record_workspace_change
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import (
+    as_int,
     body_object,
     refuse_non_object_body,
     refuse_non_string_fields,
@@ -807,6 +810,29 @@ class ChannelListView(AuthenticatedAPIView):
         # creator if accidentally included (we add them separately as
         # owner).
         unique_member_ids = {str(m) for m in member_user_ids if m} - {str(request.user.id)}
+        # A mention group picked for a multi-person DM is expanded ONCE, here: no link is kept
+        # (MIP-2939, decision C). Ignored while the links switch is off for the team.
+        group_ids = body.get("member_group_ids") or []
+        if (
+            kind == ChannelKind.MDM
+            and isinstance(group_ids, list)
+            and group_ids
+            and links_enabled(team.team_id)
+            and not is_guest(team.team_id, request.user.id)
+        ):
+            unique_member_ids, refusal_text = group_links.expand_for_mdm(
+                team.team_id,
+                [g for g in (as_int(x) for x in group_ids) if g is not None],
+                request.user.id,
+                unique_member_ids,
+                limit=MDM_MAX_MEMBERS,
+            )
+            if refusal_text:
+                return Response(
+                    {"error": refusal_text, "code": MDM_LIMIT_CODE},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            unique_member_ids = unique_member_ids - {str(request.user.id)}
         members = _users_in_team(unique_member_ids, team.team_id)
         if members is None:
             # One or more ids were unknown, malformed, or named somebody
@@ -1346,6 +1372,9 @@ class ChannelMembersView(AuthenticatedAPIView):
                 # not are gaining it (a re-add of a live member changes nothing for them).
                 already_in = set(chat_member_rows(channel).values_list("user_id", flat=True))
                 added = self._add_members(channel, users, request.user)
+                # Invited by hand: a group link keeps them and may re-add them (MIP-2939).
+                for m in added:
+                    group_links.mark_by_hand("channel", channel.id, m.user_id)
         except ExternalGrantError as exc:
             return Response({"error": exc.code}, status=_grant_error_status(exc))
         except PermissionError as exc:
@@ -1573,6 +1602,7 @@ class ChannelJoinView(AuthenticatedAPIView):
             user=request.user,
             defaults={"is_deleted": False, "role": "member"},
         )
+        group_links.mark_by_hand("channel", channel.id, request.user.id)
 
         # MIP-1722: the joiner's OTHER devices learn of the chat now (this one has the response).
         # Not for a re-join of a chat they are already in, and not when genos-sockets' own
@@ -1769,6 +1799,8 @@ class ChannelMemberDetailView(AuthenticatedAPIView):
         with transaction.atomic():
             member.is_deleted = True
             member.save(update_fields=["is_deleted", "ts_updated_at"])
+            # Left or taken out by hand: a group link does not put them back (MIP-2939).
+            group_links.mark_excluded("channel", channel.id, user_id)
             if hands_on:
                 reassign_owner_after_leave(channel, user_id)
         if hands_on:

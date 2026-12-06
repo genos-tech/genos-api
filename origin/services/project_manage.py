@@ -73,6 +73,11 @@ def _clean_name(raw) -> str:
 
 
 def record_member_added(project: ProjectMaster, attendee_id, *, via: str, request=None, actor=None):
+    # A hand invite: a group link never takes the person out again, and may re-add them
+    # (MIP-2939; a no-op while no link holds the person).
+    from origin.services import group_links
+
+    group_links.mark_by_hand("project", project.project_id, attendee_id)
     record_security_event(
         SecurityAction.MEMBER_ADDED,
         request=request,
@@ -242,6 +247,10 @@ def change_member_role(project: ProjectMaster, user_id, role, *, request=None, a
     previous = row.member_role
     row.member_role = role
     row.save(update_fields=["member_role", "ts_updated_at"])
+    # A role chosen by hand outlives the group (MIP-2939).
+    from origin.services import group_links
+
+    group_links.mark_by_hand("project", project.project_id, user_id)
     if previous != role:
         record_security_event(
             SecurityAction.ROLE_CHANGED,
@@ -305,8 +314,12 @@ def remove_member(
     from origin.services import change_feed
 
     pm_channels = project_chats(project.project_id)
+    from origin.services import group_links
+
     with transaction.atomic():
         row.delete()
+        # Removed by hand while a group link holds them: the link does not put them back.
+        group_links.mark_excluded("project", project.project_id, user_id)
         unassigned = clean_up_after_removal(
             project.team_id, user_id, project_id=project.project_id, unassign=unassign
         )

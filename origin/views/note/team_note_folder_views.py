@@ -46,6 +46,7 @@ from origin.models.note.personal_note_models import (
     PersonalNoteFolder,
     PersonalNoteMaster,
 )
+from origin.services import group_links
 from origin.services.external_grants import external_objects_for_member, externally_shared
 from origin.services.group_expansion import expand_groups
 from origin.services.note_delete import DeleteRefused, delete_team_folder
@@ -798,6 +799,8 @@ def _grant_members(*, folder, team_id, granted_by_id, user_ids, groups, role_id)
             },
         )
         granted += 1 if created else 0
+        # Invited by hand (or by a one-time group snapshot): a group link keeps them (MIP-2939).
+        group_links.mark_by_hand("team_folder", folder.folder_id, user_id)
     return granted
 
 
@@ -962,6 +965,8 @@ class TeamNoteFolderMemberView(AuthenticatedAPIView):
                 )
 
         target.delete()
+        # Taken out by hand: a group link does not put them back (MIP-2939).
+        group_links.mark_excluded("team_folder", folder.folder_id, data["target_user_id"])
 
         # Revoking NARROWS access — purge now rather than leave the
         # content findable by someone who just lost it.
