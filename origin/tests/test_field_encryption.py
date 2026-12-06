@@ -122,7 +122,7 @@ class TestEncryptedPushKeys(_FreshKeyring, BaseAPITestCase):
     def _sub(self, **overrides):
         return PushSubscription.objects.create(
             user=self.user,
-            endpoint=overrides.pop("endpoint", "https://push.example.com/abc"),
+            endpoint=overrides.pop("endpoint", "https://fcm.googleapis.com/fcm/send/abc"),
             p256dh=overrides.pop("p256dh", P256DH),
             auth=overrides.pop("auth", AUTH),
             **overrides,
@@ -156,7 +156,7 @@ class TestEncryptedPushKeys(_FreshKeyring, BaseAPITestCase):
         bulk = PushSubscription.objects.bulk_create(
             [
                 PushSubscription(
-                    user=self.user, endpoint="https://push.example.com/b", p256dh=P256DH, auth=AUTH
+                    user=self.user, endpoint="https://fcm.googleapis.com/fcm/send/b", p256dh=P256DH, auth=AUTH
                 )
             ]
         )[0]
@@ -166,11 +166,11 @@ class TestEncryptedPushKeys(_FreshKeyring, BaseAPITestCase):
         self.authenticate(self.user)
         res = self.client.post(
             "/api/v2/user/push-subscriptions/",
-            {"endpoint": "https://push.example.com/api", "p256dh": P256DH, "auth": AUTH},
+            {"endpoint": "https://fcm.googleapis.com/fcm/send/api", "p256dh": P256DH, "auth": AUTH},
             format="json",
         )
         self.assertEqual(res.status_code, 204)
-        sub = PushSubscription.objects.get(endpoint="https://push.example.com/api")
+        sub = PushSubscription.objects.get(endpoint="https://fcm.googleapis.com/fcm/send/api")
         self.assertTrue(all(crypto.looks_encrypted(v) for v in _push_raw(sub)))
 
     def test_a_legacy_plaintext_row_is_read_as_is(self):
@@ -247,7 +247,7 @@ class TestRotateFieldKeys(_FreshKeyring, BaseAPITestCase):
         self._switch(OLD)
 
         self.sub = PushSubscription.objects.create(
-            user=self.user, endpoint="https://push.example.com/r", p256dh=P256DH, auth=AUTH
+            user=self.user, endpoint="https://fcm.googleapis.com/fcm/send/r", p256dh=P256DH, auth=AUTH
         )
         self.account = ConnectedAccount.objects.create(
             user=self.user,

@@ -128,7 +128,7 @@ class PushSubscriptionEndpointTests(BaseAPITestCase):
 
     def test_register_then_reregister_same_endpoint_upserts(self):
         self.authenticate(self.user)
-        endpoint = "https://push.example.com/sub-abc"
+        endpoint = "https://fcm.googleapis.com/fcm/send/sub-abc"
 
         first = self.client.post(self.URL, self._payload(endpoint), format="json")
         self.assertEqual(first.status_code, 204)
@@ -150,7 +150,7 @@ class PushSubscriptionEndpointTests(BaseAPITestCase):
         self.authenticate(self.user)
         resp = self.client.post(
             self.URL,
-            {"endpoint": "https://push.example.com/x"},
+            {"endpoint": "https://fcm.googleapis.com/fcm/send/x"},
             format="json",
         )
         self.assertEqual(resp.status_code, 400)

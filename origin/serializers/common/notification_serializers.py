@@ -4,6 +4,7 @@ from origin.models.common.notification_models import (
     NotificationPreference,
     PushSubscription,
 )
+from origin.services.push_endpoints import is_allowed_push_endpoint
 
 # Recognised per-object mute target types. Kept here (not imported from
 # the frontend) so the backend can reject obviously malformed entries
@@ -220,8 +221,8 @@ class PushSubscriptionSerializer(serializers.ModelSerializer):
         extra_kwargs = {"endpoint": {"validators": []}}
 
     def validate_endpoint(self, value):
-        if not isinstance(value, str) or not value.startswith(("http://", "https://")):
-            raise serializers.ValidationError("endpoint must be an http(s) URL.")
+        if not is_allowed_push_endpoint(value):
+            raise serializers.ValidationError("endpoint must be a known push service URL.")
         return value
 
     def validate_p256dh(self, value):
