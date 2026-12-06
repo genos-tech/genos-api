@@ -85,11 +85,13 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 item["lock_reason"] = st["lockReason"]
             if access.may_administer(st):
                 item.update(_linked_places(g, ctx))
-                names = dict(
-                    CustomUser.objects.filter(
+                # `id` is a UUID, `userId` a string: key by the string form.
+                names = {
+                    str(uid): username
+                    for uid, username in CustomUser.objects.filter(
                         id__in=[r["userId"] for r in st["roles"]]
                     ).values_list("id", "username")
-                )
+                }
                 item["roles"] = [
                     {
                         "user_id": r["userId"],

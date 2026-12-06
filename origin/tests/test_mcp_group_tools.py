@@ -495,6 +495,11 @@ class GroupRoleAndListTests(GroupToolBase):
         self.assertEqual(owner_view["link_count"], 1)
         self.assertEqual(owner_view["linked_places"][0]["name"], "Atlas")
         self.assertTrue(owner_view["locked"])
+        # The role holders come back with their usernames (not empty strings).
+        owner_roles = {r["user_id"]: r for r in owner_view["roles"]}
+        self.assertTrue(owner_roles)
+        for row in owner_roles.values():
+            self.assertTrue(row["username"], row)
         # A plain member sees the count, never the private place's name or the role holders.
         plain = self.run_tool("list_mention_groups", {}, user=self.b)["groups"][0]
         self.assertEqual(plain["link_count"], 1)
