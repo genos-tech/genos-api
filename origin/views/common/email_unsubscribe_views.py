@@ -46,6 +46,18 @@ _SCOPE_LABELS = {
 }
 
 
+# The page is static markup with inline styles and a same-origin form: nothing else may load or
+# run on it (hardening, MIP-2691). `style-src 'unsafe-inline'` is needed only because the
+# template styles its elements with style="" attributes.
+UNSUBSCRIBE_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+
+def _page(request, context: dict, status: int = 200):
+    response = render(request, "emails/unsubscribe_page.html", context, status=status)
+    response["Content-Security-Policy"] = UNSUBSCRIBE_CSP
+    return response
+
+
 def _valid_scope(scope: str) -> bool:
     return scope == SCOPE_ALL or scope == SCOPE_DIGEST or scope in _EMAIL_DEFAULTS
 
@@ -104,17 +116,12 @@ def _page_context(scope: str, state: str) -> dict:
 def email_unsubscribe(request, token: str):
     resolved = _resolve(token)
     if resolved is None:
-        return render(
-            request,
-            "emails/unsubscribe_page.html",
-            _page_context(SCOPE_ALL, "invalid"),
-            status=400,
-        )
+        return _page(request, _page_context(SCOPE_ALL, "invalid"), status=400)
     user, scope = resolved
     if request.method == "GET":
         # Confirm page ONLY — see the module docstring for why a GET must
         # never mutate.
-        return render(request, "emails/unsubscribe_page.html", _page_context(scope, "confirm"))
+        return _page(request, _page_context(scope, "confirm"))
     _apply(user, scope)
     logger.info("[email] unsubscribed user=%s scope=%s", user.pk, scope)
-    return render(request, "emails/unsubscribe_page.html", _page_context(scope, "done"))
+    return _page(request, _page_context(scope, "done"))

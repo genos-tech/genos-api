@@ -46,4 +46,5 @@ def openai_apps_challenge_view(request):
         raise Http404
     response = HttpResponse(token, content_type="text/plain; charset=utf-8")
     response["Cache-Control"] = "no-cache"
+    response["Content-Security-Policy"] = "default-src 'none'"
     return response
