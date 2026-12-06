@@ -293,6 +293,7 @@ def read_calls(case) -> dict[str, dict]:
         "list_task_dependencies": {"project_id": case.project.project_id},
         "list_note_folders": {},
         "list_note_access": note,
+        "list_mention_groups": {},
         "get_note_history": note,
         "list_uncompleted_todos": {},
         "list_today_todos": {},

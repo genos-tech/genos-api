@@ -26,7 +26,7 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-from origin.search_engine.agent.tools import REGISTRY, ToolContext
+from origin.search_engine.agent.tools import MCP_ONLY_REGISTRY, REGISTRY, ToolContext
 from origin.search_engine.agent.tools.base import ToolError
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.utils.note_role import ROLE_OWNER
@@ -67,7 +67,7 @@ class GroupToolBase(BaseAPITestCase):
         return ToolContext(team_id=str(self.team.team_id), user_id=str((user or self.owner).id))
 
     def run_tool(self, name, args, user=None):
-        return REGISTRY[name].run(args, self.ctx(user))
+        return (REGISTRY.get(name) or MCP_ONLY_REGISTRY[name]).run(args, self.ctx(user))
 
     def refused(self, name, args, message, user=None):
         with self.assertRaises(ToolError) as caught:

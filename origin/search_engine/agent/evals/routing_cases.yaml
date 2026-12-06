@@ -171,6 +171,10 @@
   en: "Who is on project 3?"
   ja: "プロジェクト3のメンバーは?"
   ok: [list_project_members, list_projects]
+- id: mention_groups_list
+  en: "Which mention groups does the team have?"
+  ja: "チームのメンショングループを一覧して"
+  ok: [list_mention_groups]
 
 # --- milestones and sprints ------------------------------------------------
 - id: milestones_list

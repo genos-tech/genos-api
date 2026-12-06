@@ -113,14 +113,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 LIST_MENTION_GROUPS = Tool(
     name="list_mention_groups",
     description=(
-        "The team's mention groups (like @design): `group_id`, name, description and member "
-        "count. Use it to turn a group's name into the `group_id` that `manage_project_members` "
-        "('add_group'), `manage_note_sharing` ('share_group') and `manage_mention_group` take. "
-        "`query` narrows by name; `group_id` returns one group. Where group links are on for the "
-        "team it also shows the caller's role (owner, manager, admin), who may change members "
-        "(`effective_policy`, `locked`) and how many places the group is linked to; a group's "
-        "owners also see the places they can open and the people with roles. People in a group "
-        "are not listed here: use `get_team_members` for names."
+        "The team's mention groups (like @design): `group_id`, name, member count. Use it to get "
+        "the `group_id` that `manage_project_members` ('add_group') and `manage_note_sharing` "
+        "('share_group') take. `query` narrows by name. Where group links are on it also shows "
+        "your role and how many places the group is linked to."
     ),
     parameters_schema={
         "type": "OBJECT",

@@ -229,7 +229,6 @@ EDITABLE_FIELDS: dict[str, dict[str, Field]] = {
     "delete_sprint": _NONE,
     "manage_project": _NONE,
     "manage_project_members": _NONE,
-    "manage_mention_group": _NONE,
     "add_project_tag": _NONE,
     "manage_project_labels": _NONE,
     "approve_join_request": _NONE,

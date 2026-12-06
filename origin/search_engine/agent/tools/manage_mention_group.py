@@ -138,4 +138,7 @@ MANAGE_MENTION_GROUP = Tool(
     },
     run=_run,
     requires_approval=True,
+    # MCP only: the in-app agent's prompt is at its size budget, and group roles are an admin task
+    # for an AI app (Ken: "through AI apps"); the app has its own settings page for them.
+    mcp_only=True,
 )

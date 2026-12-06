@@ -86,7 +86,6 @@ TOOL_CATEGORY: dict[str, str] = {
     "manage_sprint": "milestones",
     "manage_project": "projects",
     "manage_project_members": "projects",
-    "manage_mention_group": "team",
     "add_project_tag": "projects",
     "manage_project_labels": "projects",
     "approve_join_request": "projects",

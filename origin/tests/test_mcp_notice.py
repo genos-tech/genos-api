@@ -636,6 +636,9 @@ class SentenceTests(NoticeBase):
 class EveryWriteToolIsDecidedTests(NoticeBase):
     # Writes that deliberately never notify: small edits, settings, the member's own tuning.
     SILENT = {
+        # MIP-2941: a role in a mention group or its members policy; the app's feed has no wording for it
+        # yet, so it is silent like the other group-admin changes.
+        "manage_mention_group",
         "update_comment",
         # A task's file (MIP-1563, offered only while `AGENT_PARITY_TOOLS` is on): left out like the
         # other deletes of a part of a task, until the app's feed has wording for a deleted file.

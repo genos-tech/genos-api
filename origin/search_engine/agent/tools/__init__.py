@@ -323,7 +323,6 @@ for _t in (
     # --- Write tools (MIP-882) — projects and who is in them ---
     MANAGE_PROJECT,
     MANAGE_PROJECT_MEMBERS,
-    MANAGE_MENTION_GROUP,
     ADD_PROJECT_TAG,
     MANAGE_PROJECT_LABELS,
     APPROVE_JOIN_REQUEST,
@@ -359,6 +358,8 @@ register_flagged_tool(GET_CALENDAR_EVENT, PARITY_FLAG)
 register_flagged_tool(GET_GENOS_HELP_INAPP, "AGENT_INAPP_HELP_TOOL")
 register_flagged_tool(LIST_MY_WAITING_COMMENTS_INAPP, "AGENT_INAPP_WAITING_COMMENTS_TOOL")
 register_tool(LIST_MY_WAITING_COMMENTS)
+# MIP-2941: roles and the members policy of a mention group, for AI apps only.
+register_tool(MANAGE_MENTION_GROUP)
 
 
 __all__ = [
