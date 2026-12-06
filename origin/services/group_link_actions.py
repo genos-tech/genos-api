@@ -172,7 +172,11 @@ def remove_link(actor_id, link_id, *, keep_people: bool = True) -> int:
         raise GroupActionRefused(
             409, "This place is archived. Restore it first, or keep the people."
         )
-    return group_links.unlink(link, keep_people=keep_people)
+    try:
+        return group_links.unlink(link, keep_people=keep_people)
+    except group_links.GroupLinkRemovalError:
+        # Everything was rolled back: the link and every person are as they were.
+        raise GroupActionRefused(502, "Could not remove everyone, nothing changed. Try again.")
 
 
 def unlink_group_from_place(actor_id, group, target_type, target_id, *, keep_people=True) -> int:

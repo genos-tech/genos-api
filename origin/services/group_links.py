@@ -39,6 +39,15 @@ MAX_LINKS_PER_PLACE = 20
 MAX_LINKS_PER_GROUP = 50
 
 
+class GroupLinkRemovalError(Exception):
+    """People could not be taken out of a place while removing a link's people. Raised inside the
+    caller's transaction so nothing changes. `failed` are the user ids."""
+
+    def __init__(self, failed):
+        self.failed = list(failed)
+        super().__init__("could not remove everyone, nothing changed")
+
+
 def _s(user_ids):
     return [str(u) for u in user_ids]
 
@@ -55,8 +64,13 @@ def _place(link):
     return adapter, place
 
 
-def _apply_add(link, user_ids) -> dict:
-    """Give the group's `user_ids` access through `link`. Returns `{added, already_in}`."""
+def _apply_add(link, user_ids, *, skip_left=False) -> dict:
+    """Give the group's `user_ids` access through `link`. Returns `{added, already_in}`.
+
+    `skip_left`: people with a removed row in the place are not put back, they get the `excluded`
+    marker (used when the link is created and by reconcile: whoever has a removed row then left
+    before the link, or was taken out and is not held). A person who rejoins the group later is
+    not checked: their removed row may be the link's own removal when they left the group."""
     adapter, place = _place(link)
     if place is None:
         return {"added": 0, "already_in": 0}
@@ -72,6 +86,15 @@ def _apply_add(link, user_ids) -> dict:
         place_holds[str(h.user_id)].append(h)
     own = {u for u, hs in place_holds.items() if any(h.link_id == link.pk for h in hs)}
     blocked = {u for u, hs in place_holds.items() if any(h.excluded for h in hs)}
+    # A person who left the place before the link existed (a removed row) left on purpose: the
+    # link never revives it, it writes the same `excluded` marker as a hand removal. A hand
+    # invite still brings them back and clears the marker (`mark_by_hand`).
+    left = adapter.left_ids(place, [u for u in eligible if u not in blocked]) if skip_left else set()
+    if left:
+        MentionGroupLinkHold.objects.filter(
+            link=link, user_id__in=list(left), excluded=False
+        ).update(excluded=True)
+        blocked |= left
     candidates = [u for u in eligible if u not in blocked]
     # A blocked person still gets this link's own marker, so the exclusion is not lost.
     marker_only = [u for u in eligible if u in blocked and u not in own]
@@ -82,7 +105,7 @@ def _apply_add(link, user_ids) -> dict:
     if to_add:
         try:
             with transaction.atomic():
-                added = _s(adapter.add(place, to_add, role, link.pk))
+                added = _s(adapter.add(place, to_add, role, link.pk, revive=not skip_left))
         except Exception:  # noqa: BLE001
             log.exception("group link add failed link=%s", link.pk)
             added = []
@@ -121,9 +144,10 @@ def _apply_add(link, user_ids) -> dict:
     return {"added": len(added), "already_in": len(in_place & set(candidates))}
 
 
-def _apply_remove(link, user_ids) -> int:
+def _apply_remove(link, user_ids, failed=None) -> int:
     """Drop `link`'s hold on each of `user_ids`; take the access away when nothing else holds the
-    person. Returns how many people lost access.
+    person. Returns how many people lost access. When `failed` (a list) is given, the ids of the
+    people whose removal raised are appended to it.
 
     A hold is deleted only once its person's access is settled: when the place cannot be written
     (archived) or the removal fails, the hold stays, so the row is never left looking like a hand
@@ -162,6 +186,8 @@ def _apply_remove(link, user_ids) -> int:
                 drop_now += [h.pk for h in removable if str(h.user_id) in to_remove]
         except Exception:  # noqa: BLE001
             log.exception("group link remove failed link=%s", link.pk)
+            if failed is not None:
+                failed.extend(to_remove)
     if drop_now:
         MentionGroupLinkHold.objects.filter(pk__in=drop_now).delete()
     return removed
@@ -184,7 +210,7 @@ def link_created(link) -> dict:
     """A new link: bring the group's current members in."""
     if not links_enabled(link.team_id):
         return {"added": 0, "already_in": 0}
-    return _apply_add(link, _group_user_ids(link.group_id))
+    return _apply_add(link, _group_user_ids(link.group_id), skip_left=True)
 
 
 def users_added_to_group(group, user_ids) -> None:
@@ -205,12 +231,18 @@ def users_removed_from_group(group, user_ids) -> None:
 
 def unlink(link, *, keep_people: bool) -> int:
     """Delete a link. `keep_people`: everyone stays as a plain member. Otherwise each person the
-    link brought in and nothing else holds loses access. Returns how many lost access."""
+    link brought in and nothing else holds loses access. Returns how many lost access. If any
+    removal fails, nothing changes (the link and every hold stay) and `GroupLinkRemovalError` is
+    raised: a person left in the place with no hold would look like a hand row forever."""
     removed = 0
     with transaction.atomic():
         if not keep_people:
             ids = list(link.holds.values_list("user_id", flat=True))
-            removed = _apply_remove(link, ids)
+            failed: list = []
+            removed = _apply_remove(link, ids, failed)
+            if failed:
+                # Roll back the removals that did succeed too: all or nothing.
+                raise GroupLinkRemovalError(failed)
         link.delete()  # cascades the holds
     return removed
 
@@ -289,7 +321,7 @@ def reconcile_link(link, *, apply: bool = False) -> dict:
     result["missing"] = len(missing) + len(unheld)
     result["orphans"] = len(orphans)
     if apply:
-        _apply_add(link, missing + unheld)
+        _apply_add(link, missing + unheld, skip_left=True)
         if orphans:
             _apply_remove(link, orphans)
     return result

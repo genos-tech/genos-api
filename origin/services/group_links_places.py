@@ -79,7 +79,12 @@ class Place:
         """People a link never removes (owners)."""
         return set()
 
-    def add(self, place, user_ids, role, link_id) -> list:
+    def left_ids(self, place, user_ids) -> set[str]:
+        """People who have a REMOVED row in the place (they left or were taken out on purpose): a
+        link never brings them back. Places that delete the row on removal have none."""
+        return set()
+
+    def add(self, place, user_ids, role, link_id, revive=False) -> list:
         raise NotImplementedError
 
     def remove(self, place, user_ids) -> list:
@@ -144,7 +149,7 @@ class ProjectPlace(Place):
     def protected_ids(self, place):
         return {str(place.owner_id)} if place.owner_id else set()
 
-    def add(self, place, user_ids, role, link_id):
+    def add(self, place, user_ids, role, link_id, revive=False):
         from origin.services import change_feed
 
         added = []
@@ -276,6 +281,14 @@ class ChannelPlace(Place):
             ).values_list("user_id", flat=True)
         }
 
+    def left_ids(self, place, user_ids):
+        return {
+            str(u)
+            for u in ChannelMember.objects.filter(
+                channel=place, user_id__in=list(user_ids), is_deleted=True
+            ).values_list("user_id", flat=True)
+        }
+
     def protected_ids(self, place):
         ids = {str(place.owner_id)} if place.owner_id else set()
         ids |= {
@@ -286,7 +299,7 @@ class ChannelPlace(Place):
         }
         return ids
 
-    def add(self, place, user_ids, role, link_id):
+    def add(self, place, user_ids, role, link_id, revive=False):
         from origin.services.realtime_push import push_channel_appeared
 
         added = []
@@ -297,8 +310,11 @@ class ChannelPlace(Place):
                         channel=place, user_id=uid, defaults={"role": "member"}
                     )
                     if not created:
-                        if not row.is_deleted:
-                            continue  # already in: never change an existing row
+                        # Already in: never change an existing row. A removed row is revived
+                        # only when `revive` (a person rejoining the group); at link creation the
+                        # caller has already filtered out whoever left, see `left_ids`.
+                        if not (revive and row.is_deleted):
+                            continue
                         row.is_deleted = False
                         row.role = "member"
                         row.save(update_fields=["is_deleted", "role", "ts_updated_at"])
@@ -400,7 +416,7 @@ class NotePlace(Place):
         }
         return ids
 
-    def add(self, place, user_ids, role, link_id):
+    def add(self, place, user_ids, role, link_id, revive=False):
         added = []
         with transaction.atomic():
             for uid in user_ids:
@@ -495,7 +511,7 @@ class FolderPlace(Place):
         }
         return ids
 
-    def add(self, place, user_ids, role, link_id):
+    def add(self, place, user_ids, role, link_id, revive=False):
         from django.utils import timezone
 
         added = []
