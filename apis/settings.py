@@ -488,6 +488,17 @@ if len(sys.argv) > 1 and sys.argv[1] == "test":
 WEBPUSH_VAPID_PUBLIC_KEY = os.environ.get("WEBPUSH_VAPID_PUBLIC_KEY", "")
 WEBPUSH_VAPID_PRIVATE_KEY = os.environ.get("WEBPUSH_VAPID_PRIVATE_KEY", "")
 WEBPUSH_VAPID_ADMIN_EMAIL = os.environ.get("WEBPUSH_VAPID_ADMIN_EMAIL", "admin@example.com")
+# MIP-2886: the push services browsers use (rules in origin/services/push_endpoints.py).
+# WEBPUSH_EXTRA_HOSTS (comma separated) adds to them; production leaves it empty.
+WEBPUSH_ALLOWED_HOSTS = [
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "*.push.services.mozilla.com",
+    "*.notify.windows.com",
+    "web.push.apple.com",
+    "*.push.apple.com",
+    *[h for h in os.environ.get("WEBPUSH_EXTRA_HOSTS", "").split(",") if h.strip()],
+]
 # Optional absolute base URL for push-notification icons (the sender's
 # avatar). Same value as the frontend's VITE_MEDIA_ROOT_DJANGO, e.g.
 # "http://localhost:8890/media". When unset, push cards use the app icon.

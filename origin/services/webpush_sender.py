@@ -22,11 +22,13 @@ import logging
 import re
 from urllib.parse import urlsplit
 
+import requests
 from django.conf import settings
 from django.db import close_old_connections
 
 from apis.request_id import describe_exception
 from origin.models.common.notification_models import PushSubscription
+from origin.services.push_endpoints import is_allowed_push_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,14 @@ def _made_with_another_key(host: str, status_code, reason: str) -> bool:
     return False
 
 
+class _PushSession(requests.Session):
+    """A push service answers the POST itself; its redirects are not followed."""
+
+    def post(self, url, data=None, json=None, **kwargs):
+        kwargs["allow_redirects"] = False
+        return super().post(url, data=data, json=json, **kwargs)
+
+
 def send_web_push(
     *, subscription_id, endpoint: str, p256dh: str, auth: str, payload: dict
 ) -> None:
@@ -96,6 +106,11 @@ def send_web_push(
 
     close_old_connections()
     try:
+        # MIP-2886: rows are checked again here, whenever they were stored.
+        if not is_allowed_push_endpoint(endpoint):
+            PushSubscription.objects.filter(pk=subscription_id).update(is_active=False)
+            logger.info("[webpush] deactivated subscription %s (endpoint not accepted)", subscription_id)
+            return
         webpush(
             subscription_info={
                 "endpoint": endpoint,
@@ -105,6 +120,7 @@ def send_web_push(
             vapid_private_key=settings.WEBPUSH_VAPID_PRIVATE_KEY,
             vapid_claims={"sub": f"mailto:{settings.WEBPUSH_VAPID_ADMIN_EMAIL}"},
             timeout=10,
+            requests_session=_PushSession(),
         )
     except WebPushException as exc:
         response = getattr(exc, "response", None)
