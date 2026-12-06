@@ -14,6 +14,7 @@ will just expire on their natural TTL (60s).
 from __future__ import annotations
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
@@ -29,6 +30,18 @@ from origin.services.project_list_cache import project_list_keys
 # keeping the legacy chat models alive. v3 channel membership lives in
 # `ChannelMember`; if a cached v3 surface needs invalidation later, add a
 # `ChannelMember` receiver here.
+
+
+def _clear_now_and_after_commit(keys: list[str]) -> None:
+    """Delete `keys` now, and again once the surrounding transaction commits.
+
+    A read between the first delete and the commit still sees the old rows and can
+    cache them again; the second delete clears that copy. Harmless on a rollback.
+    """
+    if not keys:
+        return
+    cache.delete_many(keys)
+    transaction.on_commit(lambda: cache.delete_many(keys), robust=True)
 
 
 @receiver(post_save, sender=TeamMaster)
@@ -79,19 +92,19 @@ def _invalidate_team_members(sender, instance, **kwargs):
     """
     attendee_id = getattr(instance, "attendee_id", None)
     team_id = getattr(instance, "team_id", None)
+    keys: list[str] = []
     if attendee_id is not None and team_id is not None:
         # Two variants per member — the trailing flag is whether the caller
         # is the member themselves (they see their own location even with
         # sharing off), so clear both.
-        cache.delete_many(
-            [
-                f"team:member_info:{team_id}:{attendee_id}:0",
-                f"team:member_info:{team_id}:{attendee_id}:1",
-            ]
-        )
+        keys += [
+            f"team:member_info:{team_id}:{attendee_id}:0",
+            f"team:member_info:{team_id}:{attendee_id}:1",
+        ]
     if team_id is None:
         if attendee_id is not None:
-            cache.delete(f"team:my_teams:{attendee_id}")
+            keys.append(f"team:my_teams:{attendee_id}")
+        _clear_now_and_after_commit(keys)
         return
     attendee_ids = set(
         TeamMembers.objects.filter(team_id=team_id).values_list("attendee_id", flat=True)
@@ -99,9 +112,8 @@ def _invalidate_team_members(sender, instance, **kwargs):
     if attendee_id is not None:
         # A post_delete instance is already gone from the query above.
         attendee_ids.add(attendee_id)
-    keys = [f"team:my_teams:{uid}" for uid in attendee_ids if uid]
-    if keys:
-        cache.delete_many(keys)
+    keys += [f"team:my_teams:{uid}" for uid in attendee_ids if uid]
+    _clear_now_and_after_commit(keys)
 
 
 @receiver(post_save, sender=ProjectMembers)
