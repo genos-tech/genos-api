@@ -90,8 +90,7 @@ LIST_PROJECT_MEMBERS = Tool(
         "'who's working on the redesign?' questions — NOT get_team_members, "
         "which lists the whole team regardless of project. Requires the "
         "project_id (find it via list_projects first if you only have a "
-        "name). You must be a member of the project yourself. A member who came in through a "
-        "linked mention group has `via_groups`."
+        "name). You must be a member of the project yourself."
     ),
     parameters_schema={
         "type": "OBJECT",

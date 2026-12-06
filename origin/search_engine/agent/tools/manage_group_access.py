@@ -1,4 +1,4 @@
-"""`manage_mention_group` write tool (MIP-2941): give or take a group role, or change who may change
+"""`manage_group_access` write tool (MIP-2941): give or take a group role, or change who may change
 a mention group's members.
 
 Roles (owner, manager) and the members policy decide who can put people into a group, and through
@@ -44,7 +44,7 @@ def _set_role(args: dict[str, Any], ctx: ToolContext, group) -> dict[str, Any]:
             f"{refused.message} Ask one of the group's owners or a team admin. Nothing was changed."
         )
     except Exception as e:  # noqa: BLE001
-        ref = log_failure("manage_mention_group set_role failed", e)
+        ref = log_failure("manage_group_access set_role failed", e)
         raise ToolError(f"Failed to change the role (ref {ref}).")
     who = username or "that person"
     return {
@@ -71,7 +71,7 @@ def _set_policy(args: dict[str, Any], ctx: ToolContext, group) -> dict[str, Any]
             )
         raise ToolError(f"{refused.message} Nothing was changed.")
     except Exception as e:  # noqa: BLE001
-        ref = log_failure("manage_mention_group set_policy failed", e)
+        ref = log_failure("manage_group_access set_policy failed", e)
         raise ToolError(f"Failed to change the policy (ref {ref}).")
     state = access.group_state(group, ctx.user_id)
     return {
@@ -93,8 +93,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return {"set_role": _set_role, "set_policy": _set_policy}[action](args, ctx, group)
 
 
-MANAGE_MENTION_GROUP = Tool(
-    name="manage_mention_group",
+MANAGE_GROUP_ACCESS = Tool(
+    name="manage_group_access",
     description=(
         "Give or take a role in a mention group, or change who may change its members. REQUIRES "
         "USER APPROVAL. Roles decide who can put people into a group, and through a linked group "

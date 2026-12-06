@@ -99,9 +99,6 @@ FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
     "get_team_members": _PEOPLE,
     "list_project_members": _PEOPLE,
     "list_channel_members": _PEOPLE,
-    # A mention group's name and description are written by members; a role holder is named by
-    # username (MIP-2941).
-    "list_mention_groups": frozenset({"name", "description", "username"}),
     # The sender of a chat message; its text is fenced by the tool itself.
     "fetch_chat_thread": frozenset({"sender_username"}),
     # A mention's sender and the chat's title (MIP-917). The chips under the

@@ -97,7 +97,6 @@ TOOL_CATEGORY: dict[str, str] = {
     "get_team_members": "team",
     "list_project_members": "team",
     "list_channel_members": "team",
-    "list_mention_groups": "team",
     "get_workload_distribution": "team",
     "get_top_task_closers": "team",
     "get_team_task_summary": "team",

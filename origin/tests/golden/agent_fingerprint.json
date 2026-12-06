@@ -2,35 +2,35 @@
   "about": "sha256 of every surface the in-app agent's model is shown. Re-record with `python manage.py record_agent_goldens` when a change is MEANT to move one, in the same PR, and say so in the PR body.",
   "states": {
     "flags_off": {
-      "all": "76dad0b8e0d5792ab951de26a6031888ebff83169d7c3a768040b0f6f5dc4076",
+      "all": "126d5c9fdca8c0f2e4519d2e5e20dcb121c5879b62af26fc97cd59a539d546be",
       "surfaces": {
         "prompt.level.act": {
-          "bytes": 27513,
-          "sha256": "20143ec962c2931decc7b3d94c9121ab3e754463dd8500c84ef1f0d74c6a0873"
+          "bytes": 27488,
+          "sha256": "5a50902c84b68ca8af1f4848cf6a24cd5ed5fe3c7e0d8fd4aaf1dbe301808a41"
         },
         "prompt.level.organize": {
-          "bytes": 27588,
-          "sha256": "ab7064d91e66b843effbc0369067eaab5e09a3fc3bcbc0a84c0fef52b0e45cdf"
+          "bytes": 27563,
+          "sha256": "b579756b42ebb67c3fb016e296c320746e33f00a9578ad136229fa21b84ccf66"
         },
         "prompt.level.read": {
-          "bytes": 27462,
-          "sha256": "023ad8a9323613bf3fe61fb82525905498c320f2d769526f03e2851a80a2720e"
+          "bytes": 27437,
+          "sha256": "3545497d622fd93a7a3aefa4f47307f4dff43fe3caad7b81e8c2ac703e5ba6ea"
         },
         "prompt.mentions": {
-          "bytes": 28800,
-          "sha256": "e2159dc572bf6e4668c4e870ab533089e19e91f4ae5f87d82765e129fce51b1a"
+          "bytes": 28775,
+          "sha256": "f2eb0ee4704f84301449be6de834597e5878ec026897ba0c2aee636a37820cc8"
         },
         "prompt.note_ask.template": {
           "bytes": 1080,
           "sha256": "2c1fac5ba2514815ce404a1539f45009ecb13e81148992bb63f0ae6843f96fde"
         },
         "prompt.plain": {
-          "bytes": 27588,
-          "sha256": "ab7064d91e66b843effbc0369067eaab5e09a3fc3bcbc0a84c0fef52b0e45cdf"
+          "bytes": 27563,
+          "sha256": "b579756b42ebb67c3fb016e296c320746e33f00a9578ad136229fa21b84ccf66"
         },
         "prompt.plain.ja": {
-          "bytes": 27889,
-          "sha256": "fd774243f5b945b19ed8fe515d83b5cdbb15904ad1a5add941430f13930b7073"
+          "bytes": 27864,
+          "sha256": "1f3c77ac986dc92c9d9dee7ddb6fbdb59dedef446c6a251f6966a6f422007e3e"
         },
         "prompt.thread_ask.template": {
           "bytes": 1114,
@@ -153,69 +153,69 @@
           "sha256": "deed7095a5f946277261de9695683e2dda795f9398a1b162bbfd5e89f7d39659"
         },
         "tools.claude.full": {
-          "bytes": 129202,
-          "sha256": "093f89d1a2d39da4a0ad42f5cf6d0596720dc92e88d7edbda1100d7174ac9497"
+          "bytes": 126293,
+          "sha256": "7abdec347c8bd67c15fc7bed9e72e48ead99fcc17b086561162f88c1069d7ad2"
         },
         "tools.claude.read": {
-          "bytes": 58500,
-          "sha256": "8db0f6984372a9502e0ab3d787be4a455425e631dd10c81236419674ac114531"
+          "bytes": 57673,
+          "sha256": "76561b638cb5d20f85274c6bb51ce48a249663f0b72cc7f4e67aacc24a7b570a"
         },
         "tools.gemini.full": {
-          "bytes": 137585,
-          "sha256": "41ddf1d1b933a3626748ccce91eff0ef236b256119a9174a0bbec6844d72e1b5"
+          "bytes": 134522,
+          "sha256": "273557a89f68faf451eefe70695b1740cc7fdb322f37d1f7de7303eb8c35ce4c"
         },
         "tools.gemini.read": {
-          "bytes": 61920,
-          "sha256": "bc427c149628b71e025add686cfaeea2516e56d6154ead3774e1d638aee5d607"
+          "bytes": 61041,
+          "sha256": "7876dae39b9d2ffcd148d1b09ee2735252ad00ff8c8e50969c7f63fa149221b4"
         },
         "tools.neutral.full": {
-          "bytes": 125528,
-          "sha256": "55cabe57a53f45381782b580725a6811661089381d5113fcfd0f66b37126842f"
+          "bytes": 122677,
+          "sha256": "25788b9bb146c8173c333fcbc6b40290b1fc78c0d0b9a39607bf9f19dc0c52da"
         },
         "tools.neutral.read": {
-          "bytes": 56727,
-          "sha256": "b6974d32ba558b133771ad8c1916c4a79190e9316ca3b7c05e0966da35f1654c"
+          "bytes": 55924,
+          "sha256": "f9e936eccaf1a23e78cfdadad615dc56358da3f7840fbfd4bc152e6ee699291f"
         },
         "tools.openai.full": {
-          "bytes": 135699,
-          "sha256": "c6d1f84b18f82e5305f94b3cea1121429be3df2370850152181848b65cc1a143"
+          "bytes": 132697,
+          "sha256": "076cbae66a56184f727031a07d7e266379d8d61d50970ba6a668918e0751f2cd"
         },
         "tools.openai.read": {
-          "bytes": 61801,
-          "sha256": "9917755765625af2eea1054154f307c95ad3c7ed1e01a75596944fd37717cf54"
+          "bytes": 60915,
+          "sha256": "3abaa8555a55aee08086ca2e0b25b0cda8fd222373609431920aa5ee53d4f69f"
         }
       }
     },
     "production": {
-      "all": "0625a1255dfebda828a92393023babd1186cb253cb41e4c822b7d8eff2082c4f",
+      "all": "feef838d9f64403ca2dfaa6f8f2926ab2050088bfa8dd7ed700382e13d906315",
       "surfaces": {
         "prompt.level.act": {
-          "bytes": 28053,
-          "sha256": "beb1050d29100c5bf0c4ef03f01fb40b997885f3ea6c3fe3acea9d961fd4982a"
+          "bytes": 28028,
+          "sha256": "b9ab39a7678dbd79cb0df7d3f4159b9ae5f839ab693328528935dcbd10380939"
         },
         "prompt.level.organize": {
-          "bytes": 28128,
-          "sha256": "a2bcca42c06f021c42fa0dcb6de90976ca4a9c461ab918147ddda8fa9fbbd02f"
+          "bytes": 28103,
+          "sha256": "2eda97de92be11c8861c4bdb7d4f992047abc7b3b442653b6166cb74648454c4"
         },
         "prompt.level.read": {
-          "bytes": 27974,
-          "sha256": "390c6bb1c9e71e015b667a6a58d0120ad15cbabb7ad794675e587509fcd4aa45"
+          "bytes": 27949,
+          "sha256": "10fccbc275921eb1872dbac31e7433697cdc16298f2bcfa74046bb16daa70346"
         },
         "prompt.mentions": {
-          "bytes": 29530,
-          "sha256": "169c57cb7740fc7295d8d48f4b6ae989ef02c3091bb40fef72d4e4449bf2ebe8"
+          "bytes": 29505,
+          "sha256": "1acf375cd6718e319825d5aae70d7fc50c090453123ca32a7751b61cb020585a"
         },
         "prompt.note_ask.template": {
           "bytes": 1080,
           "sha256": "2c1fac5ba2514815ce404a1539f45009ecb13e81148992bb63f0ae6843f96fde"
         },
         "prompt.plain": {
-          "bytes": 28128,
-          "sha256": "a2bcca42c06f021c42fa0dcb6de90976ca4a9c461ab918147ddda8fa9fbbd02f"
+          "bytes": 28103,
+          "sha256": "2eda97de92be11c8861c4bdb7d4f992047abc7b3b442653b6166cb74648454c4"
         },
         "prompt.plain.ja": {
-          "bytes": 28429,
-          "sha256": "396818633508445446798eb6f77825735e5bae391c3bd6df65c30c09827e43c9"
+          "bytes": 28404,
+          "sha256": "93ca18b813a4687c2914de54f0403620d06bf33f879ab07d741b5a6364706b44"
         },
         "prompt.thread_ask.template": {
           "bytes": 1114,
@@ -338,36 +338,36 @@
           "sha256": "0f91563de066d29a0bad81904b1a05efe0a8a1637549055ebb210e6b9de27d7c"
         },
         "tools.claude.full": {
-          "bytes": 143196,
-          "sha256": "14c419b288c99686ed64f979168301a21051bc34b487753d236ae3484a6ac1af"
+          "bytes": 140287,
+          "sha256": "1109407382363c58c77eed2567d3e36289fe8e45d31850409d06ea3c77e70d6d"
         },
         "tools.claude.read": {
-          "bytes": 66234,
-          "sha256": "a487c46b2a7718e975847e0cee739567c06a45171b4c72e61a5bbf118521066e"
+          "bytes": 65407,
+          "sha256": "ca8265a6075092b1262f4746880d99f28214971d02670711c58bf583dabb607d"
         },
         "tools.gemini.full": {
-          "bytes": 152294,
-          "sha256": "e16187e0fa8a6b41490899a77b3c7ae13b9d5c002a8c5b064ca3c988319d7e0b"
+          "bytes": 149231,
+          "sha256": "4b81de877523249915ffdd54350309ae4f56154c7dbc89cdee1ed8b61be188c2"
         },
         "tools.gemini.read": {
-          "bytes": 69948,
-          "sha256": "86d0583e5f4c05afd32d842a69884b722e03c6f275c0a5a0949ef0f2c9a78445"
+          "bytes": 69069,
+          "sha256": "ce2bbf7cfd03bc72d1b89f4e06c723289e1516f6af9ea540525ffe21219797a3"
         },
         "tools.neutral.full": {
-          "bytes": 139257,
-          "sha256": "14804a9be4f68afaa992afe9d4fe8d39805dc64ad97cf66e05e1fc7ba49db0a6"
+          "bytes": 136406,
+          "sha256": "721a532ddeecbbe7a30d8aad662982a425d8a50c5cb66e5ab3d347b6670b0886"
         },
         "tools.neutral.read": {
-          "bytes": 64343,
-          "sha256": "dbab0ba5f6d1e739a6dcb569df4d5e05b6e61157c13b3fe45619816f20157346"
+          "bytes": 63540,
+          "sha256": "dd907f474a530168230da08cc6d5dc7d2bf1ea17df7a6373166fa57f2c140c93"
         },
         "tools.openai.full": {
-          "bytes": 150098,
-          "sha256": "d1a18bee8693486b6864eae4d4014cfbcff34152912c5355ac83f6419c712d98"
+          "bytes": 147096,
+          "sha256": "e6c97ac63d90e2a3c853704e24306adf720607a837f5366bfdc9aa18c9f7c1ff"
         },
         "tools.openai.read": {
-          "bytes": 69758,
-          "sha256": "5ad0837e3d88214a96f9c4ede976f82e937350bde6ecb64dc9672b5b93d69819"
+          "bytes": 68872,
+          "sha256": "dfa278c5ef04922d41305e75a0e446e1d62c4c532850177e40585d5c363deced"
         }
       }
     }

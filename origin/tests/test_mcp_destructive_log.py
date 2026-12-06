@@ -46,7 +46,7 @@ EXPECTED_KEPT = {
     "delete_milestone": {"milestone_id"},
     "delete_sprint": {"sprint_id"},
     "manage_project_members": {"action", "project_id", "user_id", "role", "group_id"},
-    "manage_mention_group": {"action", "group_id", "user_id", "role"},
+    "manage_group_access": {"action", "group_id", "user_id", "role"},
     "approve_join_request": {"inbox_item_id"},
     "delete_note": {"note_type", "note_id"},
     "delete_note_folder": {"folder_id"},

@@ -34,7 +34,9 @@ from origin.services import group_link_actions as group_actions
 from origin.services.note_sharing import SharingRefused, share_note, unshare_note
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_VIEWER
 
-_ACTIONS = ("share", "unshare", "share_group", "unlink_group")
+_APP_ACTIONS = ("share", "unshare")
+# The group actions are declared on MCP only (`McpTool.mcp_only_args`); see `manage_project_members`.
+_ACTIONS = (*_APP_ACTIONS, "share_group", "unlink_group")
 _ROLES = {"editor": ROLE_EDITOR, "viewer": ROLE_VIEWER}
 
 
@@ -192,20 +194,15 @@ MANAGE_NOTE_SHARING = Tool(
         "change them (only its owner may), and `get_team_members` for the user_id. action "
         "'share' gives the person `role` 'editor' or 'viewer' (never owner), or changes the "
         "one they have; action 'unshare' takes their share away. A note in a Team Notes "
-        "folder is also open to whoever that folder is open to. 'share_group' shares with a "
-        "mention group (`group_id` from `list_mention_groups`; My Notes and shared notes only): "
-        "`mode` 'once' shares with its people now and stops, 'sync' links the group so people "
-        "who join or leave it get or lose access; `role` editor or viewer (default viewer). "
-        "'unlink_group' removes a link (`keep_people` true by default)."
+        "folder is also open to whoever that folder is open to."
     ),
     parameters_schema={
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "enum": list(_ACTIONS),
-                "description": "'share' with a person, 'unshare', 'share_group' with a mention group, or "
-                "'unlink_group'.",
+                "enum": list(_APP_ACTIONS),
+                "description": "'share' with a person, or 'unshare'.",
             },
             "note_type": {
                 "type": "STRING",
@@ -220,25 +217,10 @@ MANAGE_NOTE_SHARING = Tool(
             "role": {
                 "type": "STRING",
                 "enum": list(_ROLES),
-                "description": "share, share_group: 'editor' or 'viewer'.",
-            },
-            "group_id": {
-                "type": "INTEGER",
-                "description": "share_group, unlink_group: the mention group (from list_mention_groups).",
-            },
-            "mode": {
-                "type": "STRING",
-                "enum": list(group_access.MODES),
-                "description": "share_group: 'once' shares with the group's people now; 'sync' keeps "
-                "the share in step with the group.",
-            },
-            "keep_people": {
-                "type": "BOOLEAN",
-                "description": "unlink_group: true (default) keeps everyone's share; false removes "
-                "the shares that came only through the group.",
+                "description": "share: 'editor' or 'viewer'.",
             },
         },
-        "required": ["action", "note_type", "note_id"],
+        "required": ["action", "note_type", "note_id", "user_id"],
     },
     run=_run,
     requires_approval=True,

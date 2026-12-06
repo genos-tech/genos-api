@@ -36,11 +36,11 @@ OFFERED = 110
 OFFERED_READS = 58
 OFFERED_WRITES = 52
 FROM_REGISTRY = (
-    84  # published tools backed by a tool in the agent registry (some under another name)
+    83  # published tools backed by a tool in the agent registry (some under another name)
 )
-FROM_REGISTRY_READS = 48
+FROM_REGISTRY_READS = 47
 FROM_REGISTRY_WRITES = 36
-MCP_ONLY = 24
+MCP_ONLY = 25
 # MIP-2046: three more MCP-only reads (list_my_skills, get_skill, run_skill), published only while the
 # top-level setting GENOS_SKILLS is on (`McpTool.setting`). They are in CATALOG and MCP_ONLY_REGISTRY but in
 # neither PUBLISHED nor OFFERED: with the switch off (the default) a client is offered what it was.
@@ -53,9 +53,9 @@ MCP_ONLY = 24
 SKILLS_GATED = 3
 SETTING_GATED = 6
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
-MCP_ONLY_READS = 9
+MCP_ONLY_READS = 10
 MCP_ONLY_WRITES = 15
-REGISTRY_SIZE = 89
+REGISTRY_SIZE = 88
 # Registry tools with no MCP tool at all: 4 reads, and `delete_project` (a write that is in the app only).
 LEFT_OUT = {
     "delete_project",

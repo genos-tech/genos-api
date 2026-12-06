@@ -283,11 +283,51 @@ ARCHIVE_GUARDED_TOOLS = frozenset(
         "delete_sprint",
         "manage_project",
         "manage_project_members",
-        "manage_mention_group",
+        "manage_group_access",
         "add_project_tag",
         "manage_project_labels",
     }
 )
+
+
+# The group arguments of `manage_project_members` and `manage_note_sharing` (MIP-2941). Declared on MCP
+# only: the in-app agent's prompt is at its size budget, so the app's own agent is not told about them
+# (the tools still run them). `user_id` is left out by the group actions, so a client may omit it.
+_GROUP_ID_ARG = {
+    "type": "integer",
+    "description": "add_group, unlink_group, share_group: the mention group (from `list_mention_groups`).",
+}
+_GROUP_MODE_ARG = {
+    "type": "string",
+    "enum": ["once", "sync"],
+    "description": (
+        "add_group, share_group: 'once' adds or shares with the group's people now and stops; "
+        "'sync' links the group so people who join or leave it later get or lose access. "
+        "Required: it is never guessed."
+    ),
+}
+_GROUP_KEEP_ARG = {
+    "type": "boolean",
+    "description": (
+        "unlink_group: true (default) leaves everyone with their access; false removes the people "
+        "who were only there through the group."
+    ),
+}
+_MEMBER_ACTION_OVERRIDE = {
+    "type": "string",
+    "enum": ["add", "set_role", "remove", "add_group", "unlink_group"],
+    "description": (
+        "'add' a member, 'set_role' to change one's role, 'remove' one, 'add_group' to bring in a "
+        "mention group, or 'unlink_group' to stop keeping one in sync."
+    ),
+}
+_SHARING_ACTION_OVERRIDE = {
+    "type": "string",
+    "enum": ["share", "unshare", "share_group", "unlink_group"],
+    "description": (
+        "'share' with a person, 'unshare', 'share_group' with a mention group, or 'unlink_group'."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -953,7 +993,7 @@ CATALOG: tuple[McpTool, ...] = (
             "The team's mention groups (like @design): `group_id`, name, description "
             "and member count. Use it to turn a group's name into the `group_id` that "
             "`manage_project_members` ('add_group'), `manage_note_sharing` "
-            "('share_group') and `manage_mention_group` take. `query` narrows by "
+            "('share_group') and `manage_group_access` take. `query` narrows by "
             "name. Where group links are on for the team it also shows your role "
             "(owner, manager or admin), who may change members and whether that is "
             "locked, and how many places the group is linked to; a group's owners "
@@ -2033,12 +2073,19 @@ CATALOG: tuple[McpTool, ...] = (
         ),
         write=True,
         destructive=True,
+        optional_args=("user_id",),
+        schema_overrides={"action": _MEMBER_ACTION_OVERRIDE},
+        mcp_only_args={
+            "group_id": _GROUP_ID_ARG,
+            "mode": _GROUP_MODE_ARG,
+            "keep_people": _GROUP_KEEP_ARG,
+        },
     ),
     # Gated like `manage_project_members`: roles and the members policy decide who can put people
     # into a group, and through a linked group into projects and notes (MIP-2941).
     McpTool(
-        name="manage_mention_group",
-        registry_name="manage_mention_group",
+        name="manage_group_access",
+        registry_name="manage_group_access",
         description=(
             "Give or take a role in a mention group, or change who may change its "
             "members. **Roles decide who can put people into a group, and through a "
@@ -2298,7 +2345,13 @@ CATALOG: tuple[McpTool, ...] = (
         write=True,
         destructive=True,
         note_ref_args=("note_id",),
-        schema_overrides={"note_id": _NOTE_REF_SCHEMA},
+        optional_args=("user_id",),
+        schema_overrides={"note_id": _NOTE_REF_SCHEMA, "action": _SHARING_ACTION_OVERRIDE},
+        mcp_only_args={
+            "group_id": _GROUP_ID_ARG,
+            "mode": _GROUP_MODE_ARG,
+            "keep_people": _GROUP_KEEP_ARG,
+        },
     ),
     McpTool(
         name="restore_note_version",

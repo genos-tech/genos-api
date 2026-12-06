@@ -492,7 +492,7 @@
     "switch": ""
   },
   {
-    "name": "manage_mention_group",
+    "name": "manage_group_access",
     "write": true,
     "destructive": true,
     "switch": ""

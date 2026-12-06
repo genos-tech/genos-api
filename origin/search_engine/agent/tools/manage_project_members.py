@@ -45,7 +45,10 @@ from origin.services.project_manage import (
 )
 from origin.views.utils.scope_guards import is_team_member
 
-_ACTIONS = ("add", "set_role", "remove", "add_group", "unlink_group")
+_APP_ACTIONS = ("add", "set_role", "remove")
+# The group actions are declared on MCP only (`McpTool.mcp_only_args`): the in-app prompt is at its size
+# budget, so the app's own agent is not told about them.
+_ACTIONS = (*_APP_ACTIONS, "add_group", "unlink_group")
 
 
 def _user_id(raw: Any) -> str:
@@ -249,20 +252,15 @@ MANAGE_PROJECT_MEMBERS = Tool(
         "APPROVAL. Call `list_projects` FIRST for project_id and `get_team_members` for "
         "user_id. 'add': any member may add a teammate. 'set_role': owner or editor sets "
         "'editor' or 'viewer'. 'remove': takes someone ELSE out; the owner anyone but "
-        "themselves, an editor only viewers and guests. 'add_group' brings in a mention group "
-        "(`group_id` from `list_mention_groups`): `mode` 'once' adds its people now and stops, "
-        "'sync' links the group so people who join or leave it get or lose access (owner or "
-        "editor only; `role` editor or viewer, default viewer). 'unlink_group' removes a link "
-        "(`keep_people` true by default). Can't be undone from here."
+        "themselves, an editor only viewers and guests. Can't be undone from here."
     ),
     parameters_schema={
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "enum": list(_ACTIONS),
-                "description": "'add' a member, 'set_role' to change one's role, 'remove' one, 'add_group' to bring "
-                "in a mention group, or 'unlink_group' to stop keeping one in sync.",
+                "enum": list(_APP_ACTIONS),
+                "description": "'add' a member, 'set_role' to change one's role, or 'remove' one.",
             },
             "project_id": {
                 "type": "INTEGER",
@@ -275,30 +273,14 @@ MANAGE_PROJECT_MEMBERS = Tool(
             "role": {
                 "type": "STRING",
                 "enum": ["editor", "viewer"],
-                "description": "set_role: the new role. add_group with mode 'sync': the role the "
-                "group's people get (default viewer).",
-            },
-            "group_id": {
-                "type": "INTEGER",
-                "description": "add_group, unlink_group: the mention group (from list_mention_groups).",
-            },
-            "mode": {
-                "type": "STRING",
-                "enum": list(group_access.MODES),
-                "description": "add_group: 'once' adds the group's people now; 'sync' keeps the "
-                "project in step with the group.",
-            },
-            "keep_people": {
-                "type": "BOOLEAN",
-                "description": "unlink_group: true (default) leaves everyone as a member; false "
-                "removes people who were only there through the group.",
+                "description": "set_role: the new role.",
             },
             "unassign_open_tasks": {
                 "type": "BOOLEAN",
                 "description": "remove: also unassign their open work in this project.",
             },
         },
-        "required": ["action", "project_id"],
+        "required": ["action", "project_id", "user_id"],
     },
     run=_run,
     requires_approval=True,

@@ -96,8 +96,7 @@ LIST_CHANNEL_MEMBERS = Tool(
         "List the members of ONE chat channel (user_id, username, role) "
         "by its channel_id UUID. Use this for 'who is in this group "
         "chat / project chat?' questions. You must be a member of the "
-        "channel yourself. A member who came in through a linked mention group has "
-        "`via_groups`. For 'who is on the whole team' use "
+        "channel yourself. For 'who is on the whole team' use "
         "get_team_members; for project rosters use list_project_members."
     ),
     parameters_schema={

@@ -1,6 +1,6 @@
 """`list_mention_groups` read tool (MIP-2941): the team's mention groups (@design), so an AI app can
 pick one by name and use its `group_id` in `manage_project_members`, `manage_note_sharing` and
-`manage_mention_group`.
+`manage_group_access`.
 
 Every non-guest member of the team may see every group (as the app does), so this lists them all.
 While group links are on for the team, each group also shows the caller's role, who may change its
@@ -131,4 +131,6 @@ LIST_MENTION_GROUPS = Tool(
     },
     run=_run,
     requires_approval=False,
+    # MCP only, like `manage_group_access`: the in-app agent's prompt is at its size budget.
+    mcp_only=True,
 )

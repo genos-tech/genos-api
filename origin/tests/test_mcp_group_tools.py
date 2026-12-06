@@ -1,6 +1,6 @@
 """MCP and agent tools that take a mention group (MIP-2941): `manage_project_members` and
 `manage_note_sharing` ('add_group' / 'share_group' / 'unlink_group'), `list_mention_groups`,
-`manage_mention_group`, and `via_groups` on the rosters.
+`manage_group_access`, and `via_groups` on the rosters.
 
 The rules are the REST endpoints' own (`services/group_link_actions.py`); what is pinned here is
 what a tool answers: the switch off ("not available for this team yet", existing behaviour
@@ -122,7 +122,7 @@ class SwitchOffTests(GroupToolBase):
 
     def test_role_and_policy_are_not_available(self):
         self.refused(
-            "manage_mention_group",
+            "manage_group_access",
             {"action": "set_policy", "group_id": self.group.group_id, "policy": "managers"},
             NOT_YET,
         )
@@ -379,7 +379,7 @@ class NoteGroupTests(GroupToolBase):
 class GroupRoleAndListTests(GroupToolBase):
     def test_owner_sets_and_clears_a_manager(self):
         out = self.run_tool(
-            "manage_mention_group",
+            "manage_group_access",
             {
                 "action": "set_role",
                 "group_id": self.group.group_id,
@@ -392,7 +392,7 @@ class GroupRoleAndListTests(GroupToolBase):
             MentionGroupRole.objects.filter(group=self.group, user=self.a, role="manager").exists()
         )
         self.run_tool(
-            "manage_mention_group",
+            "manage_group_access",
             {
                 "action": "set_role",
                 "group_id": self.group.group_id,
@@ -405,7 +405,7 @@ class GroupRoleAndListTests(GroupToolBase):
     def test_a_manager_cannot_change_roles(self):
         MentionGroupRole.objects.create(group=self.group, user=self.a, role="manager")
         self.refused(
-            "manage_mention_group",
+            "manage_group_access",
             {
                 "action": "set_role",
                 "group_id": self.group.group_id,
@@ -418,7 +418,7 @@ class GroupRoleAndListTests(GroupToolBase):
 
     def test_role_for_someone_off_the_team_is_refused(self):
         self.refused(
-            "manage_mention_group",
+            "manage_group_access",
             {
                 "action": "set_role",
                 "group_id": self.group.group_id,
@@ -432,7 +432,7 @@ class GroupRoleAndListTests(GroupToolBase):
         TeamMembers.objects.filter(team=self.team).update(member_role="viewer")
         TeamMaster.objects.filter(pk=self.team.pk).update(owner=None)
         self.refused(
-            "manage_mention_group",
+            "manage_group_access",
             {
                 "action": "set_role",
                 "group_id": self.group.group_id,
@@ -454,17 +454,17 @@ class GroupRoleAndListTests(GroupToolBase):
             },
         )
         out = self.run_tool(
-            "manage_mention_group",
+            "manage_group_access",
             {"action": "set_policy", "group_id": self.group.group_id, "policy": "anyone"},
         )
         # Stored 'anyone' already: nothing loosens, the effective policy stays locked.
         self.assertEqual(out["effective_policy"], "managers")
         self.run_tool(
-            "manage_mention_group",
+            "manage_group_access",
             {"action": "set_policy", "group_id": self.group.group_id, "policy": "managers"},
         )
         message = self.refused(
-            "manage_mention_group",
+            "manage_group_access",
             {"action": "set_policy", "group_id": self.group.group_id, "policy": "anyone"},
             "Linked to a private place",
         )
@@ -474,7 +474,7 @@ class GroupRoleAndListTests(GroupToolBase):
 
     def test_a_non_owner_cannot_change_the_policy(self):
         self.refused(
-            "manage_mention_group",
+            "manage_group_access",
             {"action": "set_policy", "group_id": self.group.group_id, "policy": "managers"},
             "Only the group's owners",
             user=self.a,
@@ -552,3 +552,28 @@ class ChannelRosterTests(GroupToolBase):
         by_name = {m["username"]: m for m in out["members"]}
         self.assertEqual(by_name["gta"]["via_groups"], ["@design"])
         self.assertNotIn("via_groups", by_name["gtowner"])
+
+
+class DeclarationTests(GroupToolBase):
+    """The group arguments are declared on MCP only: the in-app agent's prompt is at its budget."""
+
+    def test_mcp_declares_the_group_actions_and_the_app_does_not(self):
+        from origin.views.public.mcp import tools as mcp_tools
+
+        for name, actions in (
+            ("manage_project_members", {"add_group", "unlink_group"}),
+            ("manage_note_sharing", {"share_group", "unlink_group"}),
+        ):
+            published = mcp_tools.input_schema(mcp_tools.BY_NAME[name])
+            self.assertTrue(actions <= set(published["properties"]["action"]["enum"]), name)
+            self.assertIn("group_id", published["properties"], name)
+            self.assertIn("mode", published["properties"], name)
+            self.assertNotIn("user_id", published["required"], name)
+            declared = REGISTRY[name].parameters_schema["properties"]
+            self.assertTrue(actions.isdisjoint(declared["action"]["enum"]), name)
+            self.assertNotIn("group_id", declared, name)
+
+    def test_the_two_new_tools_are_mcp_only(self):
+        for name in ("list_mention_groups", "manage_group_access"):
+            self.assertIn(name, MCP_ONLY_REGISTRY)
+            self.assertNotIn(name, REGISTRY)
