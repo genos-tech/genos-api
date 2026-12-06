@@ -42,7 +42,7 @@ class TestGunicornMaxRequests(SimpleTestCase):
 
     def test_no_other_file_sets_a_literal_limit(self):
         offenders = []
-        for rel in ("railway.toml", *(p.name for p in ROOT.glob("railway-*"))):
+        for rel in (p.name for p in ROOT.glob("railway-*")):
             text = (ROOT / rel).read_text()
             if re.search(r"max[-_]requests", text, re.IGNORECASE):
                 offenders.append(rel)

@@ -67,7 +67,7 @@ log = logging.getLogger("origin.perf")
 DEFAULT_CPU_STAT_PATH = "/sys/fs/cgroup/cpu.stat"
 CPU_SAMPLE_INTERVAL_S = 60.0
 
-# `railway.toml`'s healthcheckPath, and the alerting probe beside it.
+# The Railway service's healthcheckPath, and the alerting probe beside it.
 HEALTH_PREFIX = "/api/v2/health/"
 
 _WHITESPACE = re.compile(r"\s+")

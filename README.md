@@ -163,7 +163,7 @@ a test run is using. Under any other settings they refuse and say how to migrate
 
 ## Deployment (Railway)
 
-Built from the root `Dockerfile` (`railway.toml`, `builder = "DOCKERFILE"`).
+Built from the root `Dockerfile` (the service's Railway settings).
 `migrate` and `opensearch_setup` run in the pre-deploy step, before the new
 container replaces the old one (`preDeployCommand` in genos-platform
 `.railway/railway.ts`; a failed `migrate` stops the deploy, a failed
