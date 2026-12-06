@@ -222,6 +222,11 @@ REGISTRY = {
     "origin.views.common.agent_work_views.AgentWorkView": checked(
         "require_team_member_or_response"
     ),
+    # views.common.agent_track_record_views (MIP-2834): team membership, then only the caller's own
+    # app rows and call log
+    "origin.views.common.agent_track_record_views.AgentTrackRecordView": self_only(
+        "the caller's own apps' changes (actor/user = request.user in the service)"
+    ),
     # views.common.mcp_connection_views (MIP-1079)
     "origin.views.common.mcp_connection_views.McpConnectionListView": self_only(
         "the caller's own connected apps (user=request.user on every query)"

@@ -1,6 +1,7 @@
 from anymail.webhooks.resend import ResendTrackingWebhookView
 from django.urls import path
 
+from origin.views.common.agent_track_record_views import AgentTrackRecordView
 from origin.views.common.agent_work_views import AgentWorkView
 from origin.views.common.api_key_views import (
     ApiKeyDetailView,
@@ -652,6 +653,11 @@ urlpatterns = [
         name="skill_publish_check",
     ),
     path("api/v2/agent/work/", AgentWorkView.as_view(), name="agent_work"),
+    path(
+        "api/v2/agent/track-record/",
+        AgentTrackRecordView.as_view(),
+        name="agent_track_record",
+    ),
     path("api/v2/mcp/connections/", McpConnectionListView.as_view(), name="mcp_connections"),
     path(
         "api/v2/mcp/connections/quiet/",

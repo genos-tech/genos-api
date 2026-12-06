@@ -144,6 +144,7 @@ def build(
     team_id: str,
     days: int = DEFAULT_DAYS,
     agent: str | None = None,
+    project_id: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     now = now or timezone.now()
@@ -153,14 +154,18 @@ def build(
     def row(label: str) -> dict[str, Any]:
         return rows.setdefault(label, _empty_row(label))
 
-    own, later, capped = _task_rows(viewer_id, team_id, since)
+    own, later, capped = _task_rows(viewer_id, team_id, since, project_id)
     changed_ids: dict[str, set] = defaultdict(set)
     items = _score(own, later, row, agent, changed_ids)
-    _calls(viewer_id, team_id, since, row, agent)
+    if project_id is None:
+        # The call log has no project, so a project filter leaves refused calls and sessions out.
+        _calls(viewer_id, team_id, since, row, agent)
 
     out_rows = [rows[a] for a in AGENTS if a in rows and (agent is None or a == agent)]
     for r in out_rows:
-        r["summary"] = _summary(r, len(changed_ids[r["agent"]]))
+        r["changes"] = _base(r)
+        r["changed"] = len(changed_ids[r["agent"]])
+        r["summary"] = _summary(r, r["changed"])
     items.sort(key=lambda i: i["changed_by_person_at"], reverse=True)
     items = items[:MAX_ITEMS]
     _add_display_ids(items)
@@ -176,7 +181,7 @@ def build(
     }
 
 
-def _task_rows(viewer_id: Any, team_id: str, since: datetime):
+def _task_rows(viewer_id: Any, team_id: str, since: datetime, project_id: int | None = None):
     """The caller's app rows in the window, and the later rows of the same tasks, per task."""
     small = Case(
         When(action_type=A.DESCRIPTION, then=Value(None)),
@@ -188,6 +193,9 @@ def _task_rows(viewer_id: Any, team_id: str, since: datetime):
         default=F("new_value"),
         output_field=JSONField(),
     )
+    visible = _visible_tasks(viewer_id, team_id)
+    if project_id is not None:
+        visible = visible.filter(project_id=project_id)
     own = list(
         TaskActivity.objects.filter(
             Q(team_id=team_id) | Q(team__isnull=True),
@@ -195,7 +203,7 @@ def _task_rows(viewer_id: Any, team_id: str, since: datetime):
             ts_created_at__gte=since,
             action_type__in=_TRACKED,
             metadata__via__kind__in=_APP_KINDS,
-            task_id__in=_visible_tasks(viewer_id, team_id).values("task_id"),
+            task_id__in=visible.values("task_id"),
         )
         .exclude(metadata__has_key="closedByPrMerge")
         .exclude(metadata__has_key="derivedFromDependencies")
@@ -352,10 +360,14 @@ def _calls(viewer_id: Any, team_id: str, since: datetime, row, agent: str | None
             slot["count"] += 1
 
 
+def _base(r: dict[str, Any]) -> int:
+    """The app's changes: each counted once (a body rewrite is the base of two measures)."""
+    return sum(r[m]["of"] for m in _CHANGED_BY_PERSON if m != "bodies_restored")
+
+
 def _summary(r: dict[str, Any], changed: int) -> str:
-    """`changed` is the number of distinct app changes a person changed in any counted way; the
-    base counts each app change once (a body rewrite is the base of two measures)."""
-    of = sum(r[m]["of"] for m in _CHANGED_BY_PERSON if m != "bodies_restored")
+    """`changed` is the number of distinct app changes a person changed in any counted way."""
+    of = _base(r)
     line = f"Changed by a person soon after: {changed} of {of} changes"
     if of >= MIN_FOR_PERCENT:
         line += f" ({round(100 * changed / of)}%)"
