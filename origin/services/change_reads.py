@@ -37,6 +37,7 @@ from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools import ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.services.agent_calls import RETENTION_DAYS
 from origin.services.channel_scope import can_read_chat
@@ -86,7 +87,7 @@ def _task(task_id: int, ctx: ToolContext) -> TaskMaster:
         raise ToolError(f"Task {task_id} not found.")
     allowed = task_acl_user_ids(task.project_id, task.assignee_id, task.reporter_id)
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to view task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to view task {task_id}.")
     return task
 
 

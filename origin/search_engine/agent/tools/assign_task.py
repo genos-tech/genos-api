@@ -44,6 +44,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
+from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.services.milestone_manage import lock_live_milestone, update_milestone
@@ -118,7 +119,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         getattr(task, "reporter_id", None),
     )
     if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to update task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to update task {task_id}.")
     milestone = (
         MilestoneMaster.objects.select_related("project")
         .filter(task_id=task.task_id, is_deleted=False)
@@ -128,7 +129,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     )
     # Holding the row is not enough to change who is on a milestone.
     if milestone is not None and not is_project_member(milestone.project_id, ctx.user_id):
-        raise ToolForbidden(f"Not authorized to update task {task_id}.")
+        raise task_access.unreadable(task, ctx, f"Not authorized to update task {task_id}.")
 
     # --- Resolve the new assignee (or None for unassign). ---
     raw_assignee_id = args.get("assignee_id")
