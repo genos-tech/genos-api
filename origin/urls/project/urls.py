@@ -2,6 +2,7 @@ from django.urls import path
 
 from origin.views.project.archive_views import ProjectArchiveView, ProjectRestoreView
 from origin.views.project.automation_views import (
+    AutomationIncomingRulesView,
     AutomationRuleDetailView,
     AutomationRuleDryRunView,
     AutomationRuleListView,
@@ -108,6 +109,11 @@ urlpatterns = [
         "api/v2/projects/<int:project_id>/automation-rules/",
         AutomationRuleListView.as_view(),
         name="automation_rules",
+    ),
+    path(
+        "api/v2/projects/<int:project_id>/automation-rules/incoming/",
+        AutomationIncomingRulesView.as_view(),
+        name="automation_rules_incoming",
     ),
     path(
         "api/v2/projects/<int:project_id>/automation-rules/order/",

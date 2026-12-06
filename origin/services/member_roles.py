@@ -202,6 +202,34 @@ def resolve_project_role(project, user_id, member_row_role: str | None = None) -
     return row.member_role if row else VIEWER
 
 
+def manageable_project_ids(user_id) -> set[int]:
+    """Ids of the live projects where `user_id` is owner or editor, in two queries (the batch form
+    of `can_manage(resolve_project_role(...))`, for callers that would otherwise ask per project)."""
+    if user_id is None:
+        return set()
+    from django.db.models import Exists, OuterRef, Q
+
+    from origin.models.common.team_models import TeamMaster, TeamMembers
+    from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+
+    editor = ProjectMembers.objects.filter(
+        attendee=user_id, member_role=EDITOR, project__is_deleted=False
+    ).values_list("project_id", flat=True)
+    # The owner column counts only while its holder is still on the team or holds a seat
+    # (same rule as `_owner_still_on_team`).
+    owned = ProjectMaster.objects.filter(owner=user_id, is_deleted=False).filter(
+        Q(team__isnull=True)
+        | Exists(TeamMaster.objects.filter(team_id=OuterRef("team_id"), owner_id=user_id))
+        | Exists(
+            TeamMembers.objects.filter(
+                team_id=OuterRef("team_id"), attendee_id=user_id, is_deleted=False
+            )
+        )
+        | Exists(ProjectMembers.objects.filter(project_id=OuterRef("pk"), attendee_id=user_id))
+    )
+    return {*editor, *owned.values_list("project_id", flat=True)}
+
+
 # ── GM / channel mapping ───────────────────────────────────────────
 #
 # `ChannelMember.role` predates this feature with its own vocabulary
