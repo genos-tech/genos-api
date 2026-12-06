@@ -97,6 +97,7 @@ from origin.views.utils.scope_guards import (
     is_team_member,
     require_project_member_or_response,
     require_team_member_or_response,
+    team_standing,
 )
 from origin.views.utils.upload_validation import check_image_upload
 
@@ -636,12 +637,11 @@ class ProjectsView(AuthenticatedAPIView):
         # reason: the shared-project lookup further down is only needed to
         # BUILD the list, so a hit skips it (the cached list already holds
         # whatever it found).
-        is_member = is_team_member(team_id, attendee_id)
+        team_is_live, is_member = team_standing(team_id, attendee_id)
         if is_member:
-            # The deleted-team check the plain guard
-            # (`require_team_member_or_response`) performs. Not called here:
-            # it asks `is_team_member` a second time for an answer we hold.
-            if not TeamMaster.objects.filter(team_id=team_id, is_deleted=False).exists():
+            # A deleted team is not found. Not the plain guard
+            # (`require_team_member_or_response`): a guest goes on below.
+            if not team_is_live:
                 return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
         else:
             visible_project_ids = guest_project_ids(team_id, attendee_id)
