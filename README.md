@@ -26,7 +26,7 @@ messaging and editor collaboration live in the sibling
 | `origin/agent/`          | Agentic-AI orchestration                               |
 | `manage.py`              | Django management entry point                          |
 | `Dockerfile`             | `python:3.11-slim` production image                    |
-| `railway*.toml`          | Railway service configs (web + three cron services)    |
+| `.railway/railway.ts`    | Cron services as code (no `railway*.toml` files remain) |
 
 ## Environment variables
 
@@ -171,19 +171,19 @@ container replaces the old one (`preDeployCommand` in genos-platform
 the Dockerfile `CMD`): decode the optional Vertex service-account key →
 `collectstatic` → `gunicorn apis.wsgi`.
 
-Additional cron services share the same image, each with its own config and
-`startCommand`:
+Additional cron services share the same image, each defined in
+`.railway/railway.ts` with its own `startCommand`:
 
-| Config                              | Schedule        | Job                                            |
+| Service (in `.railway/railway.ts`)  | Schedule        | Job                                            |
 | ----------------------------------- | --------------- | ---------------------------------------------- |
-| `railway-reminder-tick.toml`        | every minute    | Fire due reminders and first-month trial notices  |
-| `railway-webhook-deliver.toml`      | every minute    | Drain the outbound webhook outbox              |
-| `railway-email-notify.toml`         | every 5 min     | Drain the email notification outbox            |
-| `railway-reindexer.toml`            | every 10 min    | Incremental OpenSearch reindex                 |
-| `railway-judge-sampler.toml`        | hourly          | Online LLM-judge quality sampling              |
-| `railway-demo-cleanup.toml`         | daily 03:00 UTC | Delete expired demo users + their data         |
-| `railway-opensearch-maintenance.toml`| daily 05:00 UTC| Index maintenance                              |
-| `railway-ai-cost-dashboard-*.toml`  | daily/weekly/monthly | AI cost rollups                           |
+| `reminder-tick`                     | every minute    | Fire due reminders and first-month trial notices  |
+| `webhook-deliver`                   | every minute    | Drain the outbound webhook outbox              |
+| `email-notify`                      | every 5 min     | Drain the email notification outbox            |
+| `opensearch-reindexer`              | every 10 min    | Incremental OpenSearch reindex                 |
+| `agent-judge-sampler`               | hourly          | Online LLM-judge quality sampling              |
+| `demo-user-cleanup`                 | daily 03:00 UTC | Delete expired demo users + their data         |
+| `opensearch-maintenance`            | daily 05:00 UTC | Index maintenance                              |
+| `ai-cost-dashboard-*`               | daily/weekly/monthly | AI cost rollups                           |
 
 The minutely pair is minutely on purpose: a reminder or a webhook that lands
 five minutes late has missed the moment it was for.

@@ -2,7 +2,7 @@
 # Start command for the `agent-judge-sampler` Railway cron service.
 #
 # Railway runs this via the `startCommand` override in
-# `railway-judge-sampler.toml`, which REPLACES the image's Dockerfile CMD.
+# the `agent-judge-sampler` service in `.railway/railway.ts`, which REPLACES the image's Dockerfile CMD.
 # The CMD does a startup step the judge needs that the plain
 # `manage.py agent_judge_sample` command does NOT repeat, so it has to be
 # done here or the judge silently mis-authenticates:

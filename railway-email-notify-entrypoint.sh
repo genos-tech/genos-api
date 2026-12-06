@@ -2,7 +2,7 @@
 # Start command for the `email-notify` Railway cron service.
 #
 # Railway runs this via the `startCommand` override in
-# `railway-email-notify.toml`, which REPLACES the image's Dockerfile CMD.
+# the `email-notify` service in `.railway/railway.ts`, which REPLACES the image's Dockerfile CMD.
 # Unlike the AI-calling cron entrypoints there is NO Vertex SA decode here —
 # this cron renders and sends email, it never calls a model. No
 # migrations either: backend-django migrates on boot and a cron racing

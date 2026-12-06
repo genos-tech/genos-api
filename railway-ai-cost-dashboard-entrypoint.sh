@@ -2,7 +2,7 @@
 # Start command for the three `ai-cost-dashboard-*` Railway cron services.
 #
 # Railway runs this via the `startCommand` override in
-# `railway-ai-cost-dashboard-{daily,weekly,monthly}.toml`, which REPLACES
+# the `ai-cost-dashboard-{daily,weekly,monthly}` services in `.railway/railway.ts`, which REPLACE
 # the image's Dockerfile CMD — so the service-account decode the CMD does
 # for the web service has to be repeated here, exactly like the
 # reindexer and judge-sampler entrypoints.

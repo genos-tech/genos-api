@@ -2,7 +2,7 @@
 # Start command for the `reminder-tick` Railway cron service.
 #
 # Railway runs this via the `startCommand` override in
-# `railway-reminder-tick.toml`, which REPLACES the image's Dockerfile CMD —
+# the `reminder-tick` service in `.railway/railway.ts`, which REPLACES the image's Dockerfile CMD —
 # so anything that CMD did (Vertex SA decode, opensearch_setup) is skipped
 # here, which is correct: this cron reads one table and sends push, it never
 # calls a model or touches the index. No migrations either; backend-django

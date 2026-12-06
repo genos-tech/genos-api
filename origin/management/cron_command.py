@@ -25,7 +25,7 @@ but nobody watches that page, and a cron that stopped running at all
 shows nothing red anywhere. So a command started with `--heartbeat
 <service>` also records each run in `CronHeartbeat`: started, then
 succeeded or failed. A failure opens an alert, and `ops_alert_tick`
-notices one that has gone quiet. The flag goes in the railway-*.toml
+notices one that has gone quiet. The flag goes in the `.railway/railway.ts`
 start command and nowhere else, so a run started by hand or in-process
 (the demo seeder runs `opensearch_reindex`) never stands in for the
 cron. `HeartbeatCommand` gives it to a command that isn't a
@@ -100,7 +100,7 @@ class HeartbeatCommand(BaseCommand):
             metavar="SERVICE",
             help=(
                 "Record this run as the cron SERVICE's heartbeat, so a failed "
-                "or missing run raises an alert. Set by railway-*.toml only."
+                "or missing run raises an alert. Set by .railway/railway.ts only."
             ),
         )
         return parser

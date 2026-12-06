@@ -2,7 +2,7 @@
 # Start command for the `opensearch-reindexer` Railway cron service.
 #
 # Railway runs this via the `startCommand` override in
-# `railway-reindexer.toml`, which REPLACES the image's Dockerfile CMD.
+# the `opensearch-reindexer` service in `.railway/railway.ts`, which REPLACES the image's Dockerfile CMD.
 # Two startup steps the CMD does for the web service therefore have to be
 # repeated here, or the cron silently breaks indexing:
 #

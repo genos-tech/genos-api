@@ -182,7 +182,7 @@ class TestDrainPasses(SimpleTestCase):
         self.assertEqual(command.numbers, [1])
 
     def test_the_shipped_budget_makes_four_passes_a_minute_apart(self):
-        # 240 seconds at 60-second cadence — what railway-reminder-tick.toml
+        # 240 seconds at 60-second cadence — what the reminder-tick service in railway.ts
         # actually passes. Four passes covers the five-minute cron gap.
         clock = FakeDrainClock()
         command, closer = self._run(clock, drain_seconds=240, drain_interval=60)
@@ -239,7 +239,7 @@ class TestDrainPasses(SimpleTestCase):
 
     def test_flags_are_registered_on_every_cron_command(self):
         # Through the parser, not the kwargs: this is the wiring that lets
-        # railway-*.toml pass `--drain-seconds` to a command that never
+        # the railway.ts start commands pass `--drain-seconds` to a command that never
         # declared it. `create_parser` is the only thing holding it up.
         clock = FakeDrainClock()
         command = _Drains(clock)
