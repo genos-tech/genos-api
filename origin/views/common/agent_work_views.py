@@ -1,4 +1,4 @@
-"""`GET /api/v2/agent/work/?team_id=&days=&project_id=&agent=&user_id=&kind=&limit=&cursor=` (MIP-1613).
+"""`GET /api/v2/agent/work/?team_id=&days=&project_id=&agent=&user_id=&kind=&limit=&cursor=&run_id=` (MIP-1613).
 
 What the AI apps did in one team, for the Agent Activity tab: totals by agent, who used which agent,
 the work by project, the decisions recorded, the viewer's connected apps and the viewer's own agent
@@ -8,7 +8,10 @@ sessions (`sessions`, from the call log; `days`, `agent` and `user_id` narrow it
 Query: `days` 1 to 31 (default 7); `agent` one of claude, chatgpt, api_key, other_app, person;
 `kind` one of task_created, task_status, task_updated, task_comment, note, decision; `limit` 1 to
 200 (default 50, larger is clamped); `cursor` the `next_cursor` of the previous page (opaque; an
-offset into the newest-first list, at most 2000).
+offset into the newest-first list, at most 2000); `run_id` one of the viewer's OWN agent sessions
+(the `run_id` of a `sessions` item): the list is then that session's changes only (the same app, the
+viewer's own writes, inside the session's time span), and a run that is not the viewer's or does not
+exist answers 404 (MIP-2952).
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import uuid
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.services import agent_work
+from origin.services import agent_sessions, agent_work
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import require_team_member_or_response
 
@@ -65,8 +68,20 @@ class AgentWorkView(AuthenticatedAPIView):
         except (agent_work.BadFilter, ValueError, TypeError, AttributeError):
             return _bad("Invalid query: days, project_id, agent, kind, user_id, limit or cursor.")
 
+        span = None
+        run_id = request.GET.get("run_id") or None
+        if run_id is not None:
+            found = (
+                agent_sessions.run_span(request.user.id, team_id, run_id)
+                if len(run_id) <= 32
+                else None
+            )
+            if found is None:
+                return Response({"error": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+            span, agent, user_id = (found[0], found[1]), found[2], str(request.user.id)
+
         filters = agent_work.Filters(
-            days=days, project_id=project_id, agent=agent, user_id=user_id, kind=kind
+            days=days, project_id=project_id, agent=agent, user_id=user_id, kind=kind, span=span
         )
         payload = agent_work.build(
             viewer_id=request.user.id,
