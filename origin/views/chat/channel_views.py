@@ -367,6 +367,58 @@ def _channel_page_size(request) -> int:
     return max(1, min(wanted, _CHANNEL_PAGE_MAX))
 
 
+def _listed_channels(request, qs):
+    """Narrow the caller's own channels to the ones their chat list shows.
+
+    The one rule for `ChannelListView` and `ChannelIdsView`. `qs` is already limited to the
+    caller's memberships. Returns `(queryset, team_id)`, or `(None, None)` when `?team_id=` is
+    not an id, which names no team and so lists nothing.
+    """
+    user = request.user
+    team_id = request.GET.get("team_id")
+    if team_id:
+        # Parse before filtering. `Channel.team` points at a UUID
+        # column, so `filter(team_id="abc")` raises ValidationError
+        # out of the ORM — a 500 on request input, and reachable by
+        # anyone now that the sidebar sends this parameter on every
+        # load. An unparseable id names no team, which is the same
+        # answer as a team you are not in.
+        try:
+            team_id = str(uuid.UUID(str(team_id)))
+        except (ValueError, AttributeError, TypeError):
+            return None, None
+        # Narrowing only — `_user_channels_qs` has already restricted
+        # this to the caller's own memberships, so naming a team you
+        # are not in yields nothing rather than anything new. The scope
+        # (the team's own chats, chats shared with it, a shared
+        # project's PM chat) is `channel_scope.team_scope_q`.
+        qs = qs.filter(team_scope_q(team_id, user.id))
+
+    # Archived group chats, and the chats of archived projects, leave the list unless the caller
+    # asks for them (MIP-1693).
+    if request.GET.get("include_archived") not in ("1", "true", "True"):
+        qs = qs.filter(archived_at__isnull=True).exclude(
+            project_id__in=ProjectMaster.objects.filter(archived_at__isnull=False).values(
+                "project_id"
+            )
+        )
+
+    # A DM / multi-person DM the caller removed from their sidebar leaves the list (MIP-1414),
+    # for the caller only; `include_hidden=1` lists it anyway. A display preference: the chat
+    # stays readable and reachable by id.
+    if request.GET.get("include_hidden") not in ("1", "true", "True"):
+        qs = qs.exclude(
+            Exists(
+                ChannelMember.objects.filter(
+                    channel=OuterRef("pk"), user=user, hidden_at__isnull=False
+                )
+            ),
+            kind__in=(ChannelKind.DM, ChannelKind.MDM),
+        )
+
+    return qs, team_id
+
+
 class ChannelListView(AuthenticatedAPIView):
     """GET /api/v3/channels/
 
@@ -400,46 +452,9 @@ class ChannelListView(AuthenticatedAPIView):
         # `hostTeamName` reads it.
         channels_qs = _user_channels_qs(user).select_related(None).select_related("team")
         qs = _annotate_unread(channels_qs, user)
-        team_id = request.GET.get("team_id")
-        if team_id:
-            # Parse before filtering. `Channel.team` points at a UUID
-            # column, so `filter(team_id="abc")` raises ValidationError
-            # out of the ORM — a 500 on request input, and reachable by
-            # anyone now that the sidebar sends this parameter on every
-            # load. An unparseable id names no team, which is the same
-            # answer as a team you are not in.
-            try:
-                team_id = str(uuid.UUID(str(team_id)))
-            except (ValueError, AttributeError, TypeError):
-                return Response({"channels": []})
-            # Narrowing only — `_user_channels_qs` has already restricted
-            # this to the caller's own memberships, so naming a team you
-            # are not in yields nothing rather than anything new. The scope
-            # (the team's own chats, chats shared with it, a shared
-            # project's PM chat) is `channel_scope.team_scope_q`.
-            qs = qs.filter(team_scope_q(team_id, user.id))
-
-        # Archived group chats, and the chats of archived projects, leave the list unless the caller
-        # asks for them (MIP-1693).
-        if request.GET.get("include_archived") not in ("1", "true", "True"):
-            qs = qs.filter(archived_at__isnull=True).exclude(
-                project_id__in=ProjectMaster.objects.filter(archived_at__isnull=False).values(
-                    "project_id"
-                )
-            )
-
-        # A DM / multi-person DM the caller removed from their sidebar leaves the list (MIP-1414),
-        # for the caller only; `include_hidden=1` lists it anyway. A display preference: the chat
-        # stays readable and reachable by id.
-        if request.GET.get("include_hidden") not in ("1", "true", "True"):
-            qs = qs.exclude(
-                Exists(
-                    ChannelMember.objects.filter(
-                        channel=OuterRef("pk"), user=user, hidden_at__isnull=False
-                    )
-                ),
-                kind__in=(ChannelKind.DM, ChannelKind.MDM),
-            )
+        qs, team_id = _listed_channels(request, qs)
+        if qs is None:
+            return Response({"channels": []})
 
         # Paging is opt-in: with neither `cursor` nor `limit` this is every
         # channel, as it has always been (MIP-808). Applied to the queryset
@@ -871,6 +886,25 @@ class ChannelListView(AuthenticatedAPIView):
             {"channel": ChannelSerializer(channel, context={"request": request}).data},
             status=status.HTTP_201_CREATED,
         )
+
+
+class ChannelIdsView(AuthenticatedAPIView):
+    """GET /api/v3/channels/ids/
+
+    The id and kind of every chat `GET /api/v3/channels/` would list, and nothing else
+    (MIP-2884). genos-sockets asks for this at connect, only to join one room per chat: the full
+    list also resolves unread counts, latest messages and rosters, which it threw away.
+    Takes the same `team_id`, `include_archived` and `include_hidden` parameters; not paged.
+    """
+
+    def get(self, request):
+        qs, _team_id = _listed_channels(
+            request, _user_channels_qs(request.user).select_related(None)
+        )
+        if qs is None:
+            return Response({"channels": []})
+        rows = qs.order_by("id").values_list("id", "kind")
+        return Response({"channels": [{"id": str(pk), "kind": kind} for pk, kind in rows]})
 
 
 class ChannelDetailView(AuthenticatedAPIView):
