@@ -450,6 +450,49 @@ class DocumentBuilder(PageBase):
                 self.assertLess(style, doc.index("window.preHead"))
                 self.assertIn("@supports not selector(::-webkit-scrollbar)", doc)
 
+    def test_a_page_with_a_dark_look_gets_the_dark_base_style_before_its_own(self):
+        pages = (
+            "<style>@media (prefers-color-scheme: dark){body{background:#000}}</style>",
+            "<STYLE media=screen>:root { color-scheme: light dark; }</STYLE>",
+            '<meta name="color-scheme" content="light dark"><p>a</p>',
+            '<meta content="dark" name=color-scheme>',
+            '<html style="color-scheme: dark"><p>a</p>',
+            "<style>@media screen{html, body { color-scheme: dark }}</style>",
+        )
+        for page in pages:
+            with self.subTest(page=page):
+                doc = html_note_pages.document(page, "n1")
+                self.assertEqual(doc.count(":where(html){color-scheme:dark"), 1)
+                self.assertLess(doc.index(":where(html){color-scheme:dark"), doc.index(page[-12:]))
+                self.assertNotIn("background:#000", doc[: doc.index(page[:6])])
+
+    def test_a_page_without_a_dark_look_is_left_on_white(self):
+        pages = (
+            "<p>no styling</p>",
+            "<style>body{color:#111}</style><p>white only</p>",
+            "<style>:root{color-scheme:light}</style>",
+            '<meta name="color-scheme" content="light">',
+            "<style>/* TODO prefers-color-scheme */ p{color:#111}</style>",
+            "<p>How prefers-color-scheme and color-scheme: dark work</p>",
+            "<style>@media (prefers-color-scheme: light){h1{color:navy}}</style>",
+            "<style>:root{color-scheme:light}.dark{color-scheme:dark}</style>",
+            '<style>[data-theme="dark"]{color-scheme:dark}</style>',
+            "<script>matchMedia('(prefers-color-scheme: dark)')</script>",
+        )
+        for page in pages:
+            with self.subTest(page=page):
+                self.assertNotIn(
+                    ":where(html){color-scheme:dark", html_note_pages.document(page, "n1")
+                )
+
+    def test_looking_for_a_dark_look_is_linear(self):
+        started = time.process_time()
+        for text in ("<style>" + "/*" * 200_000, "<meta " * 100_000, "<style" * 100_000):
+            html_note_pages.supports_dark(text)
+        for css in ("color-scheme:", "}{", "{", "prefers-color-scheme "):
+            html_note_pages.supports_dark("<style>" + css * 100_000)
+        self.assertLess(time.process_time() - started, 2.0)
+
     def test_the_sentinel_removes_itself_and_posts_only_the_nonce(self):
         doc = html_note_pages.document(PRE_HEAD, "abc123")
         self.assertIn("removeChild(s)", doc)
