@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
-from origin.search_engine.agent.tools.base import ToolContext, ToolForbidden
+from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.search_engine.agent.tools.task_access import unreadable
 

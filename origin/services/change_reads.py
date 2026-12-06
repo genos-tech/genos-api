@@ -36,8 +36,7 @@ from origin.models.common.agent_call_models import OP_READ, OUTCOME_OK, AgentCal
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
-from origin.search_engine.agent.tools import ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools import task_access
+from origin.search_engine.agent.tools import ToolContext, ToolError, ToolForbidden, task_access
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.services.agent_calls import RETENTION_DAYS
 from origin.services.channel_scope import can_read_chat

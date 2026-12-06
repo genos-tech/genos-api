@@ -22,7 +22,6 @@ from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.parity import followups_on, parity_on
 from origin.search_engine.agent.tools import ancestor_rule, custom_status, task_access
-from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,

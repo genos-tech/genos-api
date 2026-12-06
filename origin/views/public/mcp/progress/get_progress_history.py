@@ -21,8 +21,13 @@ from typing import Any
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.models.task.task_progress_models import TaskProgressFact
-from origin.search_engine.agent.tools import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools import task_access
+from origin.search_engine.agent.tools import (
+    Tool,
+    ToolContext,
+    ToolError,
+    ToolForbidden,
+    task_access,
+)
 from origin.search_engine.agent.tools.base import wrap_workspace_content
 from origin.search_engine.agent.tools.get_task_history import _via, parse_since, rule_names
 from origin.search_engine.agent.tools.project_gone import task_is_gone
