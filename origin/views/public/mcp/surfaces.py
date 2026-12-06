@@ -88,6 +88,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "get_task",
         "list_tasks",
         "get_task_history",
+        "get_change_reads",
         "get_task_blockers",
         "list_task_dependencies",
         "update_task_dependencies",

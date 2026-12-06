@@ -143,6 +143,7 @@ from origin.services.security_events import (
 from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only tools)
     ancestry,
     body_paging,
+    change_reads,
     genos_help,
     history_compact,
     html_notes,
@@ -1186,6 +1187,26 @@ CATALOG: tuple[McpTool, ...] = (
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
         mcp_only_args=dict(history_compact.ARG),
         augment=_chain(via_privacy.with_via_owner_only, history_compact.compact_history),
+    ),
+    McpTool(
+        name="get_change_reads",
+        registry_name="get_change_reads",
+        description=(
+            "What your AI app read just before it made a change on a task, for 'why did my "
+            "agent do this?': the tasks, notes and chat threads the same session opened in the "
+            '30 minutes before the change, newest first, "Decision: ..." notes ahead '
+            "(`read_before`, at most 10, each with `link_md`), and how many other items it had "
+            "read earlier in the session (`earlier_in_session`). Pass `activity_id` from "
+            "`get_task_history` for one change; omit it for your app's newest change on the "
+            "task. Only your own apps' changes show reads, and only items you can open now; "
+            "for anyone else's change `read_before` is empty and `anchors` lists the thread and "
+            "notes already on the task. A change older than 90 days, or made while the session "
+            "log was off, has no reads, and `note` says why. Reading a task is not proof the "
+            "change rests on it: say 'it had read', not 'because'."
+        ),
+        task_ref_args=("task_id",),
+        schema_overrides={"task_id": _TASK_REF_SCHEMA},
+        setting="AGENT_CHANGE_READS",
     ),
     McpTool(
         name="get_team_task_summary",
