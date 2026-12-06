@@ -84,6 +84,9 @@ ENV GUNICORN_MAX_REQUESTS=300 \
 # it waited about 4 s until the proxy closed them, with nothing answering new
 # connections. With 0 every response closes its connection, so there is nothing
 # idle to wait for. A connection is a cheap hop on Railway's private network.
+# `exec gunicorn` (MIP-2900): dash does not exec the last command of an `&&` list, so
+# without it `sh` stayed PID 1 and a deploy's SIGTERM never reached gunicorn (PID 1 drops
+# signals it has no handler for): no graceful drain, answers cut at the hard kill.
 # `--config` (MIP-2900): hooks that put the recycle off while an answer is streaming or
 # another request has run long, up to a cap. See `apis/gunicorn_conf.py`.
 CMD ["sh", "-c", "\
@@ -91,7 +94,7 @@ CMD ["sh", "-c", "\
     mkdir -p /tmp && echo \"$GEMINI_SA_BASE64\" | base64 -d > /tmp/gemini-sa.json && chmod 600 /tmp/gemini-sa.json; \
   fi && \
   python manage.py collectstatic --noinput && \
-  gunicorn apis.wsgi:application \
+  exec gunicorn apis.wsgi:application \
     --config python:apis.gunicorn_conf \
     --bind \"[::]:$PORT\" \
     --workers ${WEB_CONCURRENCY:-1} \
