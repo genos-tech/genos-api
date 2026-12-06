@@ -15,7 +15,7 @@ from origin.services import group_link_actions as actions
 from origin.services import group_links
 from origin.services import mention_group_access as access
 from origin.services.realtime_push import announced_by_sockets
-from origin.services.team_default_chats import add_group_members_to_chat, eligible_user_ids
+from origin.services.team_default_chats import add_group_members_to_chat
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.batch_limits import MAX_GROUP_MEMBERS_PER_ADD, check_batch_size
 from origin.views.utils.request_validators import as_int, as_uuid, is_own_user_id

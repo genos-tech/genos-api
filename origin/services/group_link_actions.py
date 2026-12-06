@@ -169,7 +169,9 @@ def remove_link(actor_id, link_id, *, keep_people: bool = True) -> int:
     if not keep_people and place is not None and not adapter.is_writable(place):
         # Removing people from an archived place cannot happen now; refuse rather than leave rows
         # that no hold explains.
-        raise GroupActionRefused(409, "This place is archived. Restore it first, or keep the people.")
+        raise GroupActionRefused(
+            409, "This place is archived. Restore it first, or keep the people."
+        )
     return group_links.unlink(link, keep_people=keep_people)
 
 
