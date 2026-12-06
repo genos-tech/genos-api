@@ -22,9 +22,8 @@ from rest_framework.response import Response
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.team_models import TeamMembers
 from origin.services.hidden_scope import visible_channels_q
-from origin.views.chat.channel_views import _verify_team_member
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.scope_guards import guest_visible_user_ids
+from origin.views.utils.scope_guards import guest_visible_user_ids, require_team_member_or_response
 
 
 class SearchTeamMembersAndGroupsView(AuthenticatedAPIView):
@@ -37,7 +36,7 @@ class SearchTeamMembersAndGroupsView(AuthenticatedAPIView):
                 {"error": "team_id is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        # A guest holds no TeamMembers row, so `_verify_team_member`
+        # A guest holds no TeamMembers row, so the team check
         # would 404 them out of the @-mention picker inside their own
         # project. They pass, with the people list narrowed to the
         # projects they belong to — this endpoint is the mention source,
@@ -46,8 +45,9 @@ class SearchTeamMembersAndGroupsView(AuthenticatedAPIView):
         guest_visible = guest_visible_user_ids(team_id, request.user.id)
         if not guest_visible:
             # 404 (not 403) if the requester isn't a member of this team —
-            # don't leak team existence. Raises Http404 on miss.
-            _verify_team_member(request.user, team_id)
+            # don't leak team existence.
+            if refused := require_team_member_or_response(request.user, team_id):
+                return refused
 
         results = []
 

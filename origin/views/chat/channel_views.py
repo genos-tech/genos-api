@@ -102,7 +102,12 @@ from origin.views.utils.request_validators import (
     refuse_non_object_body,
     refuse_non_string_fields,
 )
-from origin.views.utils.scope_guards import is_guest, is_team_member, is_team_participant
+from origin.views.utils.scope_guards import (
+    is_guest,
+    is_team_member,
+    is_team_participant,
+    require_team_member_or_response,
+)
 from origin.views.utils.upload_validation import check_attachment_upload, check_image_upload
 
 User = get_user_model()
@@ -202,30 +207,6 @@ def _users_in_team(user_ids, team_id, channel=None):
     if not all(_channel_admissible(u.id, team_id, channel) for u in users):
         return None
     return users
-
-
-def _verify_team_member(user, team_id):
-    """Return TeamMaster iff the user is a team member; else 404.
-
-    Channel create needs both (a) the team exists and (b) the requesting
-    user is allowed to create channels in that team. The legacy
-    DM/GM/MDM views did this check implicitly via the team FK plus
-    membership tables; the unified view centralizes it.
-    """
-    try:
-        # `team_members` is the reverse accessor on TeamMembers; `attendee`
-        # is the FK field on that table. The legacy code uses this
-        # same pair throughout (e.g. ProjectMembers tracks `attendee`,
-        # not `user`).
-        return TeamMaster.objects.get(
-            team_id=team_id,
-            team_members__attendee=user,
-            team_members__is_deleted=False,
-        )
-    except TeamMaster.DoesNotExist:
-        # Could be the team doesn't exist OR user isn't a member. We
-        # don't distinguish — 404 in either case.
-        raise Http404("Team not found.")
 
 
 # The scoping now lives in `origin/services/channel_scope.py`, shared with the
@@ -603,7 +584,9 @@ class ChannelListView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        team = _verify_team_member(user, team_id)
+        if refused := require_team_member_or_response(user, team_id):
+            return refused
+        team = TeamMaster.objects.get(team_id=team_id)
 
         if kind == ChannelKind.DM:
             return self._create_dm(request, team, body)
@@ -658,7 +641,7 @@ class ChannelListView(AuthenticatedAPIView):
         # authenticated user could open a DM with ANY user in the install
         # by id — creating a real channel, with a real ChannelMember row
         # for someone in a different tenant, and a message surface into
-        # it. `_verify_team_member` above gates only the *caller*.
+        # it. `require_team_member_or_response` above gates only the *caller*.
         #
         # Same 404 as an unknown id, so "no such user" and "not in your
         # team" are indistinguishable and this cannot be used to probe
@@ -1457,7 +1440,8 @@ class ChannelDirectoryView(AuthenticatedAPIView):
         team_id = request.GET.get("team_id")
         if not team_id:
             return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
-        _verify_team_member(request.user, team_id)
+        if refused := require_team_member_or_response(request.user, team_id):
+            return refused
 
         qs = Channel.objects.filter(
             team_id=team_id,
@@ -1550,9 +1534,10 @@ class ChannelJoinView(AuthenticatedAPIView):
         except Channel.DoesNotExist:
             raise Http404("Channel not found.")
 
-        # Requester must belong to the channel's team. Raises Http404 on miss
+        # Requester must belong to the channel's team: the same 404 on a miss,
         # so we don't leak the channel's existence to outsiders.
-        _verify_team_member(request.user, channel.team_id)
+        if refused := require_team_member_or_response(request.user, channel.team_id):
+            return refused
 
         if channel.kind != ChannelKind.GM:
             # A chat the caller is not in answers as a missing one (MIP-1502): a different

@@ -145,9 +145,11 @@ REGISTRY = {
         "restorable_channels_qs"
     ),
     "origin.views.chat.channel_views.ChannelDetailView": checked("_get_channel_for_user"),
-    "origin.views.chat.channel_views.ChannelDirectoryView": checked("_verify_team_member"),
+    "origin.views.chat.channel_views.ChannelDirectoryView": checked(
+        "require_team_member_or_response"
+    ),
     "origin.views.chat.channel_views.ChannelInlineUploadView": checked("_get_channel_for_user"),
-    "origin.views.chat.channel_views.ChannelJoinView": checked("_verify_team_member"),
+    "origin.views.chat.channel_views.ChannelJoinView": checked("require_team_member_or_response"),
     "origin.views.chat.channel_views.ChannelIdsView": checked("user_channels_qs"),
     "origin.views.chat.channel_views.ChannelListView": checked(
         "external_objects_by_type", "_manager_or_raise"
@@ -191,7 +193,7 @@ REGISTRY = {
     "origin.views.chat.read_cursor_views.ReadCursorView": checked("_verify_member_or_404"),
     # views.chat.search_views_v3
     "origin.views.chat.search_views_v3.SearchTeamMembersAndGroupsView": checked(
-        "_verify_team_member"
+        "require_team_member_or_response"
     ),
     # views.chat.todo_views
     "origin.views.chat.todo_views.ToDoCategoryDetailView": checked("_get_owned"),
@@ -577,7 +579,9 @@ REGISTRY = {
         "require_team_member_or_response", "_manager_or_raise"
     ),
     # views.common.team_emoji_views
-    "origin.views.common.team_emoji_views.TeamEmojiView": checked("_verify_team_member"),
+    "origin.views.common.team_emoji_views.TeamEmojiView": checked(
+        "require_team_member_or_response"
+    ),
     # views.common.team_views
     "origin.views.common.team_views.CheckTeamExistsView": signed_in(
         "join-by-id looks a team up before you belong to it; a non-member gets only the join"
@@ -865,7 +869,9 @@ REGISTRY = {
     "origin.views.task.task_views.GetTeamTasksView": checked("require_team_member_or_response"),
     "origin.views.task.task_views.TaskAttachmentsView": checked("can_access_task"),
     "origin.views.task.task_views.TaskBodyAttachmentView": checked("can_access_task"),
-    "origin.views.task.task_views.TaskCommentMentionView": checked("can_access_task", "_own_comment"),
+    "origin.views.task.task_views.TaskCommentMentionView": checked(
+        "can_access_task", "_own_comment"
+    ),
     "origin.views.task.task_views.TaskCommentReactionView": checked("can_access_task"),
     "origin.views.task.task_views.TaskCommentsView": checked("can_access_task"),
     "origin.views.task.task_views.TaskDependencyBatchListView": checked("_openable_task_q"),

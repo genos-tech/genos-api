@@ -12,6 +12,7 @@ from origin.models.common.team_emoji_models import TeamEmojiMaster
 from origin.models.common.team_models import TeamMaster
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.image_sanitize import strip_image_metadata
+from origin.views.utils.scope_guards import require_team_member_or_response
 from origin.views.utils.upload_validation import IMAGE_SNIFFERS, read_head
 
 # Shortcode rule: lowercase, no colons (added at render time). Max 50 so
@@ -51,24 +52,6 @@ _SVG_ACTIVE_CONTENT_RE = re.compile(
     rb"<\s*script|<\s*foreignObject|\bon[a-z]+\s*=|javascript\s*:",
     re.IGNORECASE,
 )
-
-
-def _verify_team_member(user, team_id):
-    """Return TeamMaster iff the user is a team member; else 404.
-
-    Replicates the verified-membership idiom from
-    `origin/views/chat/channel_views.py` (existence-hiding: we don't
-    distinguish "no such team" from "not a member") rather than the
-    older trust-the-client team_id pattern some v2 views still use.
-    """
-    try:
-        return TeamMaster.objects.get(
-            team_id=team_id,
-            team_members__attendee=user,
-            team_members__is_deleted=False,
-        )
-    except TeamMaster.DoesNotExist:
-        raise Http404("Team not found.")
 
 
 def _absolute_https_url(request, storage_url):
@@ -136,7 +119,9 @@ class TeamEmojiView(AuthenticatedAPIView):
                 {"error": "team_id, name and file are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        team = _verify_team_member(request.user, team_id)
+        if refused := require_team_member_or_response(request.user, team_id):
+            return refused
+        team = TeamMaster.objects.get(team_id=team_id)
 
         if not _NAME_RE.fullmatch(name):
             return Response(
@@ -196,7 +181,9 @@ class TeamEmojiView(AuthenticatedAPIView):
                 {"error": "team_id is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        team = _verify_team_member(request.user, team_id)
+        if refused := require_team_member_or_response(request.user, team_id):
+            return refused
+        team = TeamMaster.objects.get(team_id=team_id)
 
         # The catalog is about 740 rows and 170 KB, asked on every page load (MIP-2748). The
         # browser keeps it and revalidates each time; unchanged is a 304 with no rows read.
@@ -244,7 +231,8 @@ class TeamEmojiView(AuthenticatedAPIView):
             )
         # Membership first (existence-hiding for outsiders), then the
         # uploader check (a fellow member gets an honest 403).
-        _verify_team_member(request.user, emoji.team_id)
+        if refused := require_team_member_or_response(request.user, emoji.team_id):
+            return refused
         if emoji.created_by_id != request.user.id:
             return Response(
                 {"error": "Only the uploader can delete an emoji."},

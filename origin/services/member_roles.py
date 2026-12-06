@@ -28,7 +28,7 @@ to remember to write:
 
     is_team_member          public Team Notes folders (grant EDITOR to
                             any team member) ................. denied
-    _verify_team_member     team roster, GM list, team emoji .. denied
+    require_team_member_or_response  team roster, GM list, team emoji .. denied
     get_effective_tier      inherits the team's paid plan .... not inherited
     v3 socket team room     team-wide presence stream ........ not joined
     get_team_members tool   the agent's roster tool .......... empty
