@@ -127,6 +127,7 @@ class MentionGroupLinkView(AuthenticatedAPIView):
         adapter, place = _place(request, team_id, target_type, target_id)
         if place is None:
             return _nf()
+        target_id = adapter.canonical_id(place)
         links = list(
             MentionGroupLink.objects.filter(
                 team_id=team_id, target_type=target_type, target_id=str(target_id)
@@ -159,10 +160,12 @@ class MentionGroupLinkView(AuthenticatedAPIView):
         if group is None:
             return _nf()
         target_type = request.data.get("target_type")
-        target_id = request.data.get("target_id")
-        adapter, place = _place(request, group.team_id, target_type, target_id)
+        adapter, place = _place(request, group.team_id, target_type, request.data.get("target_id"))
         if place is None:
             return _nf()
+        # Stored in one standard form ("7", not "07") so the unique constraint, the holds and
+        # every lookup agree.
+        target_id = adapter.canonical_id(place)
         # A link is lasting access, so the narrower rule: the person must be able to manage the
         # place (decision G). No role in the group is needed.
         if not adapter.can_manage(place, request.user.id):
@@ -242,6 +245,16 @@ class MentionGroupLinkView(AuthenticatedAPIView):
             allowed = place is not None and adapter.can_manage(place, request.user.id)
         if not allowed:
             return _nf()
+        if not keep:
+            # Removing people from an archived place cannot happen now; refuse rather than
+            # leave rows that no hold explains.
+            adapter = adapter_for(link.target_type, link.target_id, group.team_id)
+            place = adapter.load() if adapter else None
+            if place is not None and not adapter.is_writable(place):
+                return Response(
+                    {"error": "This place is archived. Restore it first, or keep the people."},
+                    status=status.HTTP_409_CONFLICT,
+                )
         removed = group_links.unlink(link, keep_people=keep)
         return Response({"removed": removed}, status=status.HTTP_200_OK)
 

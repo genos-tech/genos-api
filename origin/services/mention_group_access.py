@@ -99,7 +99,7 @@ def private_target_keys(links) -> set[tuple[str, str]]:
             for pk, team in ProjectMaster.objects.filter(
                 project_id__in=parsed, is_private=False, is_deleted=False
             ).values_list("project_id", "team_id")
-            if team == team_of[(MentionGroupLink.PROJECT, str(pk))]
+            if team == team_of.get((MentionGroupLink.PROJECT, str(pk)))
         }
         private |= {(MentionGroupLink.PROJECT, tid) for tid in ids if tid not in public}
 
@@ -112,7 +112,7 @@ def private_target_keys(links) -> set[tuple[str, str]]:
             for pk, team in Channel.objects.filter(
                 id__in=parsed, is_private=False, is_deleted=False, kind=ChannelKind.GM
             ).values_list("id", "team_id")
-            if team == team_of[(MentionGroupLink.CHANNEL, str(pk))]
+            if team == team_of.get((MentionGroupLink.CHANNEL, str(pk)))
         }
         private |= {(MentionGroupLink.CHANNEL, tid) for tid in ids if tid not in public}
 

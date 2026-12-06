@@ -63,85 +63,108 @@ def _apply_add(link, user_ids) -> dict:
     eligible = _s(eligible_user_ids(link.team_id, user_ids))
     if not eligible:
         return {"added": 0, "already_in": 0}
-    holds = {
-        str(h.user_id): h
-        for h in MentionGroupLinkHold.objects.filter(link=link, user_id__in=eligible)
-    }
-    excluded = {u for u, h in holds.items() if h.excluded}
-    candidates = [u for u in eligible if u not in excluded]
-    if not candidates:
-        return {"added": 0, "already_in": 0}
-    in_place = adapter.member_ids(place, candidates)
+    # Every hold on this place for these people, from any link: `excluded` anywhere blocks the
+    # re-add (a person who left or was taken out by hand is not put back by another group either).
+    place_holds = defaultdict(list)
+    for h in MentionGroupLinkHold.objects.filter(
+        target_type=link.target_type, target_id=link.target_id, user_id__in=eligible
+    ):
+        place_holds[str(h.user_id)].append(h)
+    own = {u for u, hs in place_holds.items() if any(h.link_id == link.pk for h in hs)}
+    blocked = {u for u, hs in place_holds.items() if any(h.excluded for h in hs)}
+    candidates = [u for u in eligible if u not in blocked]
+    # A blocked person still gets this link's own marker, so the exclusion is not lost.
+    marker_only = [u for u in eligible if u in blocked and u not in own]
+    in_place = adapter.member_ids(place, candidates) if candidates else set()
     role = adapter.normalize_role(link.role) or adapter.default_role
     to_add = [u for u in candidates if u not in in_place]
     added = []
-    try:
-        with transaction.atomic():
-            added = _s(adapter.add(place, to_add, role, link.pk)) if to_add else []
-    except Exception:  # noqa: BLE001
-        log.exception("group link add failed link=%s", link.pk)
-        added = []
+    if to_add:
+        try:
+            with transaction.atomic():
+                added = _s(adapter.add(place, to_add, role, link.pk))
+        except Exception:  # noqa: BLE001
+            log.exception("group link add failed link=%s", link.pk)
+            added = []
     # Holds for everyone now in the place and not yet held by this link. A person already in the
     # place for another reason is `kept_by_hand`, unless another link already holds them, whose
     # flag they share.
     now_in = set(added) | (in_place & set(candidates))
-    new_users = [u for u in candidates if u in now_in and u not in holds]
-    if new_users:
-        others = defaultdict(list)
-        for h in MentionGroupLinkHold.objects.filter(
-            target_type=link.target_type, target_id=link.target_id, user_id__in=new_users
-        ):
-            others[str(h.user_id)].append(h)
-        rows = []
-        for u in new_users:
-            if others.get(u):
-                kept = any(h.kept_by_hand for h in others[u])
-            else:
-                kept = u in in_place
-            rows.append(
-                MentionGroupLinkHold(
-                    link=link,
-                    user_id=u,
-                    target_type=link.target_type,
-                    target_id=link.target_id,
-                    kept_by_hand=kept,
-                )
+    new_users = [u for u in candidates if u in now_in and u not in own]
+    rows = []
+    for u in new_users:
+        if place_holds.get(u):
+            kept = any(h.kept_by_hand for h in place_holds[u])
+        else:
+            kept = u in in_place
+        rows.append(
+            MentionGroupLinkHold(
+                link=link,
+                user_id=u,
+                target_type=link.target_type,
+                target_id=link.target_id,
+                kept_by_hand=kept,
             )
+        )
+    for u in marker_only:
+        rows.append(
+            MentionGroupLinkHold(
+                link=link,
+                user_id=u,
+                target_type=link.target_type,
+                target_id=link.target_id,
+                excluded=True,
+            )
+        )
+    if rows:
         MentionGroupLinkHold.objects.bulk_create(rows, ignore_conflicts=True)
     return {"added": len(added), "already_in": len(in_place & set(candidates))}
 
 
 def _apply_remove(link, user_ids) -> int:
     """Drop `link`'s hold on each of `user_ids`; take the access away when nothing else holds the
-    person. Returns how many people lost access."""
+    person. Returns how many people lost access.
+
+    A hold is deleted only once its person's access is settled: when the place cannot be written
+    (archived) or the removal fails, the hold stays, so the row is never left looking like a hand
+    row. An `excluded` hold stays too (the person is not in the place and must not be put back
+    if they rejoin the group); a team leave or an unlink deletes it."""
     user_ids = _s(user_ids)
     holds = list(MentionGroupLinkHold.objects.filter(link=link, user_id__in=user_ids))
     if not holds:
         return 0
     adapter, place = _place(link)
-    MentionGroupLinkHold.objects.filter(pk__in=[h.pk for h in holds]).delete()
     if place is None:
         return 0
-    gone_candidates = [str(h.user_id) for h in holds if not h.kept_by_hand and not h.excluded]
-    if not gone_candidates:
-        return 0
-    still_held = {
+    removable = [h for h in holds if not h.kept_by_hand and not h.excluded]
+    # Kept rows lose the hold now; excluded ones keep it.
+    drop_now = [h.pk for h in holds if h.kept_by_hand and not h.excluded]
+    others = {
         str(u)
         for u in MentionGroupLinkHold.objects.filter(
             target_type=link.target_type,
             target_id=link.target_id,
-            user_id__in=gone_candidates,
-        ).values_list("user_id", flat=True)
+            user_id__in=[str(h.user_id) for h in removable],
+        )
+        .exclude(link=link)
+        .values_list("user_id", flat=True)
     }
-    to_remove = [u for u in gone_candidates if u not in still_held]
-    if not to_remove:
-        return 0
-    try:
-        with transaction.atomic():
-            return len(adapter.remove(place, to_remove))
-    except Exception:  # noqa: BLE001
-        log.exception("group link remove failed link=%s", link.pk)
-        return 0
+    to_remove = [str(h.user_id) for h in removable if str(h.user_id) not in others]
+    drop_now += [h.pk for h in removable if str(h.user_id) in others]
+    removed = 0
+    if to_remove:
+        try:
+            with transaction.atomic():
+                gone = set(_s(adapter.remove(place, to_remove)))
+                removed = len(gone)
+                # Settled: gone, or not in the place any more (a protected owner keeps the hold's
+                # absence too: nothing more to do for them).
+                drop_now += [h.pk for h in removable if str(h.user_id) in to_remove]
+        except Exception:  # noqa: BLE001
+            log.exception("group link remove failed link=%s", link.pk)
+    if drop_now:
+        MentionGroupLinkHold.objects.filter(pk__in=drop_now).delete()
+    return removed
 
 
 def _group_user_ids(group_id) -> list:
@@ -247,7 +270,7 @@ def reconcile_link(link, *, apply: bool = False) -> dict:
     in_place = adapter.member_ids(place, eligible)
     missing = [u for u in eligible if u not in in_place and not (u in held and held[u].excluded)]
     unheld = [u for u in eligible if u in in_place and u not in held]
-    orphans = [u for u in held if u not in group_ids]
+    orphans = [u for u, h in held.items() if u not in group_ids and not h.excluded]
     result["missing"] = len(missing) + len(unheld)
     result["orphans"] = len(orphans)
     if apply:

@@ -88,6 +88,10 @@ class Place:
     def name(self, place) -> str:
         return ""
 
+    def canonical_id(self, place) -> str:
+        """The place's id in one standard form: what a link stores and every lookup compares."""
+        raise NotImplementedError
+
     def normalize_role(self, role):
         role = self.default_role if role in (None, "") else str(role)
         return role if role in self.roles else None
@@ -113,7 +117,8 @@ class ProjectPlace(Place):
         return bool(place.is_private)
 
     def can_see(self, place, actor_id):
-        if not place.is_hidden:
+        # A private place is seen by its members only (its roster is not public either).
+        if not place.is_private:
             return True
         return (
             str(place.owner_id) == str(actor_id)
@@ -149,7 +154,10 @@ class ProjectPlace(Place):
                 # a hand invite (project chat mirror, cache, note roles, search ACL dirty).
                 with transaction.atomic():
                     ProjectMembers.objects.create(
-                        project_id=place.project_id, attendee_id=uid, member_role=role
+                        team_id=place.team_id,
+                        project_id=place.project_id,
+                        attendee_id=uid,
+                        member_role=role,
                     )
                 added.append(uid)
             except Exception:  # noqa: BLE001
@@ -225,6 +233,9 @@ class ProjectPlace(Place):
     def name(self, place):
         return place.project_name
 
+    def canonical_id(self, place):
+        return str(place.project_id)
+
 
 class ChannelPlace(Place):
     """A group chat (kind GM) only. Host-team people only: never `add_external_participants`."""
@@ -244,8 +255,11 @@ class ChannelPlace(Place):
     def is_private(self, place):
         return bool(place.is_private)
 
+    def is_writable(self, place):
+        return place.archived_at is None
+
     def can_see(self, place, actor_id):
-        if not place.is_hidden:
+        if not place.is_private:
             return True
         return ChannelMember.objects.filter(
             channel=place, user_id=actor_id, is_deleted=False
@@ -279,11 +293,15 @@ class ChannelPlace(Place):
         for uid in user_ids:
             try:
                 with transaction.atomic():
-                    ChannelMember.objects.update_or_create(
-                        channel=place,
-                        user_id=uid,
-                        defaults={"is_deleted": False, "role": "member"},
+                    row, created = ChannelMember.objects.get_or_create(
+                        channel=place, user_id=uid, defaults={"role": "member"}
                     )
+                    if not created:
+                        if not row.is_deleted:
+                            continue  # already in: never change an existing row
+                        row.is_deleted = False
+                        row.role = "member"
+                        row.save(update_fields=["is_deleted", "role", "ts_updated_at"])
                 added.append(uid)
             except Exception:  # noqa: BLE001
                 import logging
@@ -326,6 +344,9 @@ class ChannelPlace(Place):
 
     def name(self, place):
         return place.title or ""
+
+    def canonical_id(self, place):
+        return str(place.id)
 
 
 class NotePlace(Place):
@@ -411,6 +432,9 @@ class NotePlace(Place):
     def name(self, place):
         return place.title
 
+    def canonical_id(self, place):
+        return str(place.note_id)
+
 
 class FolderPlace(Place):
     target_type = MentionGroupLink.TEAM_FOLDER
@@ -445,14 +469,20 @@ class FolderPlace(Place):
         return role is not None and role <= ROLE_EDITOR
 
     def member_ids(self, place, user_ids):
+        from origin.views.utils.note_folder_role import team_folder_reader_user_ids
+
+        wanted = {str(u) for u in user_ids}
         ids = {
             str(u)
             for u in NoteFolderPermission.objects.filter(
-                folder=place, user_id__in=list(user_ids)
+                folder=place, user_id__in=list(wanted)
             ).values_list("user_id", flat=True)
         }
-        if place.owner_id and str(place.owner_id) in {str(u) for u in user_ids}:
+        if place.owner_id and str(place.owner_id) in wanted:
             ids.add(str(place.owner_id))
+        # Anyone who can already open the folder (inherited, or a public folder) counts as in: an
+        # explicit Viewer row would otherwise LOWER their role, the nearest explicit grant winning.
+        ids |= {str(u) for u in team_folder_reader_user_ids(place.folder_id)} & wanted
         return ids
 
     def protected_ids(self, place):
@@ -505,6 +535,9 @@ class FolderPlace(Place):
 
     def name(self, place):
         return place.name
+
+    def canonical_id(self, place):
+        return str(place.folder_id)
 
 
 ADAPTERS = {

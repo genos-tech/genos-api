@@ -514,3 +514,139 @@ class ReconcileTests(LinkBase):
         group_links.reconcile_link(link, apply=True)
         self.assertTrue(self.in_project(self.a))
         self.assertEqual(group_links.reconcile_link(link)["missing"], 0)
+
+
+@override_settings(MENTION_GROUP_LINKS_ENABLED=True)
+class ReviewFixTests(LinkBase):
+    def test_target_id_is_stored_canonically_and_duplicates_are_refused(self):
+        self.join(self.a)
+        pub = ProjectMaster.objects.create(
+            team=self.team, project_name="Pub", owner=self.owner, is_private=False
+        )
+        ProjectMembers.objects.create(project=pub, attendee=self.owner, member_role="editor")
+        res = self.link(target_id=f"0{pub.project_id}")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["link"]["targetId"], str(pub.project_id))
+        self.assertEqual(self.link(target_id=str(pub.project_id)).status_code, 409)
+        # the group list (lock computation) still works for a public place
+        self.authenticate(self.owner)
+        self.assertEqual(
+            self.client.get(GROUPS, {"team_id": str(self.team.team_id)}).status_code, 200
+        )
+
+    def test_excluded_blocks_the_re_add_by_another_link_and_survives_leaving_the_group(self):
+        from origin.services import group_links
+
+        g2 = MentionGroupMaster.objects.create(
+            team=self.team, group_name="eng", created_by=self.owner
+        )
+        MentionGroupRole.objects.create(group=g2, user=self.owner, role="owner")
+        self.join(self.a)
+        self.link()
+        ProjectMembers.objects.filter(project=self.project, attendee=self.a).delete()
+        group_links.mark_excluded("project", self.project.project_id, self.a.id)
+        # leaving and rejoining the group does not bring them back
+        self.remove_member(self.owner, self.a)
+        self.assertTrue(MentionGroupLinkHold.objects.get(user=self.a).excluded)
+        self.add_member(self.owner, self.a)
+        self.assertFalse(self.in_project(self.a))
+        # another group linked to the same place does not put them back either
+        MentionGroupMembers.objects.create(team=self.team, group=g2, user=self.a)
+        self.link(group=g2)
+        self.assertFalse(self.in_project(self.a))
+        self.assertTrue(
+            MentionGroupLinkHold.objects.filter(link__group=g2, user=self.a, excluded=True).exists()
+        )
+
+    def test_archived_place_keeps_the_hold_so_a_later_reconcile_can_remove(self):
+        from django.utils import timezone
+
+        from origin.services import group_links
+
+        self.join(self.a)
+        link_id = self.link().data["link"]["linkId"]
+        self.project.archived_at = timezone.now()
+        self.project.save()
+        self.remove_member(self.owner, self.a)
+        self.assertTrue(self.in_project(self.a))  # not removed while archived
+        self.assertTrue(MentionGroupLinkHold.objects.filter(user=self.a).exists())
+        self.project.archived_at = None
+        self.project.save()
+        res = group_links.reconcile_link(MentionGroupLink.objects.get(pk=link_id), apply=True)
+        self.assertEqual(res["orphans"], 1)
+        self.assertFalse(self.in_project(self.a))
+        # unlink with removal is refused while archived
+        self.add_member(self.owner, self.b)
+        self.project.archived_at = timezone.now()
+        self.project.save()
+        self.authenticate(self.owner)
+        res = self.client.delete(LINKS, {"link_id": link_id, "keep_people": False}, format="json")
+        self.assertEqual(res.status_code, 409)
+
+    def test_private_project_roster_and_preview_hidden_from_non_members(self):
+        self.join(self.a)
+        self.link()
+        self.authenticate(self.b)  # team member, not in the private project
+        res = self.client.get(
+            LINKS,
+            {
+                "team_id": str(self.team.team_id),
+                "target_type": "project",
+                "target_id": str(self.project.project_id),
+            },
+        )
+        self.assertEqual(res.status_code, 404)
+        res = self.client.post(
+            PREVIEW,
+            {
+                "group_id": self.group.group_id,
+                "target_type": "project",
+                "target_id": str(self.project.project_id),
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 404)
+
+    def test_group_chat_archived_is_skipped(self):
+        from django.utils import timezone
+
+        chat = Channel.objects.create(
+            team=self.team,
+            kind=ChannelKind.GM,
+            owner=self.owner,
+            title="C",
+            is_private=True,
+            archived_at=timezone.now(),
+        )
+        ChannelMember.objects.create(channel=chat, user=self.owner, role="owner")
+        self.assertEqual(self.link(target_type="channel", target_id=chat.id).status_code, 409)
+
+    def test_chat_role_is_never_overwritten(self):
+        chat = Channel.objects.create(
+            team=self.team, kind=ChannelKind.GM, owner=self.owner, title="C", is_private=True
+        )
+        ChannelMember.objects.create(channel=chat, user=self.owner, role="owner")
+        ChannelMember.objects.create(channel=chat, user=self.a, role="admin")
+        self.join(self.a)
+        self.link(target_type="channel", target_id=chat.id)
+        self.assertEqual(ChannelMember.objects.get(channel=chat, user=self.a).role, "admin")
+
+    def test_folder_link_does_not_lower_an_inherited_role(self):
+        public = PersonalNoteFolder.objects.create(
+            team=self.team, owner=self.owner, name="Pub", scope="team", visibility="public"
+        )
+        NoteFolderPermission.objects.create(
+            team=self.team, folder=public, user=self.owner, role_id=1
+        )
+        child = PersonalNoteFolder.objects.create(
+            team=self.team,
+            owner=self.owner,
+            name="Child",
+            scope="team",
+            parent_folder_id=public.folder_id,
+        )
+        self.join(self.a)
+        res = self.link(target_type="team_folder", target_id=child.folder_id)
+        self.assertEqual(res.status_code, 201, res.data)
+        # a is a team member of a public folder tree: already reads it, so no explicit row
+        self.assertFalse(NoteFolderPermission.objects.filter(folder=child, user=self.a).exists())
