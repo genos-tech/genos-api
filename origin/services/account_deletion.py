@@ -513,6 +513,11 @@ def delete_account(user) -> dict:
             TeamMaster.objects.filter(team_id__in=solo_team_ids).update(
                 is_deleted=True, ts_updated_at=timezone.now()
             )
+            # Their shares to other teams end with the team (MIP-2713).
+            from origin.services.team_purge import revoke_owned_grants
+
+            for team_id in solo_team_ids:
+                revoke_owned_grants(team_id)
 
         # Memberships end, so the person stops appearing in member
         # lists, mention pickers and capacity maths.
