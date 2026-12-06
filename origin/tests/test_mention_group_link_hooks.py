@@ -12,7 +12,6 @@ from origin.models.common.mention_group_models import (
     MentionGroupLinkHold,
     MentionGroupMaster,
     MentionGroupMembers,
-    MentionGroupRole,
 )
 from origin.models.common.team_models import TeamMembers
 from origin.models.note.common_note_models import NoteFolderPermission, NotePermissionMaster
