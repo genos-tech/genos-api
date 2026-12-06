@@ -624,6 +624,12 @@
     "switch": ""
   },
   {
+    "name": "get_my_agent_track_record",
+    "write": false,
+    "destructive": false,
+    "switch": "AGENT_TRACK_RECORD"
+  },
+  {
     "name": "forget_my_memory",
     "write": true,
     "destructive": true,

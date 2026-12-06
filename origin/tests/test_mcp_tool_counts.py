@@ -46,10 +46,12 @@ MCP_ONLY = 23
 # neither PUBLISHED nor OFFERED: with the switch off (the default) a client is offered what it was.
 # MIP-2214 added a fourth, a WRITE: `save_html_note`, published only while the setting HTML_NOTES is on
 # (off by default). MIP-2833 added a fifth, a read: `get_change_reads`, published only while the
-# setting AGENT_CHANGE_READS is on (off by default). `SKILLS_GATED` are the three skills reads;
+# setting AGENT_CHANGE_READS is on (off by default). MIP-2834 added a sixth, a read:
+# `get_my_agent_track_record`, published only while AGENT_TRACK_RECORD is on (off by default).
+# `SKILLS_GATED` are the three skills reads;
 # `SETTING_GATED` is all of them.
 SKILLS_GATED = 3
-SETTING_GATED = 5
+SETTING_GATED = 6
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
 MCP_ONLY_READS = 9
 MCP_ONLY_WRITES = 14
@@ -111,8 +113,15 @@ class McpToolCountTests(SimpleTestCase):
     def test_the_setting_gated_tools_are_three_skills_reads_and_one_html_write_off_by_default(self):
         self.assertEqual(len(self.gated), SETTING_GATED, HOW)
         self.assertEqual(
-            {t.setting for t in self.gated}, {"GENOS_SKILLS", "HTML_NOTES", "AGENT_CHANGE_READS"}
+            {t.setting for t in self.gated},
+            {"GENOS_SKILLS", "HTML_NOTES", "AGENT_CHANGE_READS", "AGENT_TRACK_RECORD"},
         )
+        record = [t for t in self.gated if t.setting == "AGENT_TRACK_RECORD"]
+        self.assertEqual(
+            [(t.name, t.write) for t in record], [("get_my_agent_track_record", False)]
+        )
+        self.assertFalse(settings.AGENT_TRACK_RECORD)
+        self.assertFalse(production.AGENT_TRACK_RECORD)
         skills = [t for t in self.gated if t.setting == "GENOS_SKILLS"]
         html = [t for t in self.gated if t.setting == "HTML_NOTES"]
         self.assertEqual(len(skills), SKILLS_GATED, HOW)

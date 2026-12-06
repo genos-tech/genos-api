@@ -166,6 +166,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "tune_my_importance",
         "get_my_memory",
         "forget_my_memory",
+        "get_my_agent_track_record",
         "list_uncompleted_todos",
         "list_today_todos",
         "create_todo_item",

@@ -891,12 +891,17 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
         keep = _keeps_previous_body(instance, original.get("content")) and isinstance(
             original.get("content"), list
         )
+        body_metadata = {"previousBodyKept": True} if keep else {}
+        # A restore from the history names the row it put back (MIP-2834), so it can be told
+        # from an ordinary edit.
+        if (restored_from := getattr(instance, "_restored_from", None)) is not None:
+            body_metadata["restoredFrom"] = restored_from
         _record(
             task=instance,
             action_type=TaskActivityActionType.DESCRIPTION,
             field_name="content",
             old_value=original.get("content") if keep else None,
-            metadata={"previousBodyKept": True} if keep else None,
+            metadata=body_metadata or None,
         )
 
     # Only when this save wrote the column: a partial save of an instance loaded before

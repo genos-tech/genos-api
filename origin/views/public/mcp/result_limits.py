@@ -391,6 +391,7 @@ HINTS: dict[str, str] = {
     "get_my_importance": "Pass a smaller `limit`, or narrow with project_id.",
     "get_calendar_event": "Nothing narrower exists; one event's description is cut at the end.",
     "get_my_memory": "Nothing narrower exists; this answer is small.",
+    "get_my_agent_track_record": "Pass `agent` for one app, or a shorter `days` window.",
     "list_my_schedules": "Nothing narrower exists; this answer is small.",
 }
 GENERIC_HINT = "Ask for less: a smaller `limit` or a narrower filter on the same tool."

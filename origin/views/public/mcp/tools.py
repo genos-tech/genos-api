@@ -141,6 +141,7 @@ from origin.services.security_events import (
     note_refusal,
 )
 from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only tools)
+    agent_record,
     ancestry,
     body_paging,
     change_reads,
@@ -2559,6 +2560,29 @@ CATALOG: tuple[McpTool, ...] = (
             "`forget_my_memory`. Turning recording off is in Settings (it also deletes all of "
             "this); there is no tool for it."
         ),
+    ),
+    McpTool(
+        name="get_my_agent_track_record",
+        registry_name="get_my_agent_track_record",
+        description=(
+            "How the member's own AI apps' task changes held up, per app (`claude`, `chatgpt`, "
+            "`api_key`, `other_app`), over the last 31 days (`days`: 7, 14 or 31). For each app, "
+            "each measure is `{count, of}`: `closes_reopened` (a person reopened a task the app "
+            "closed), `status_changed_back` and `due_date_changed_back` (a person set back the "
+            "value the app replaced within 2 days), `bodies_restored` and `bodies_edited` (a "
+            "person restored, or edited within 2 days, a description the app rewrote), "
+            "`calls_refused` (the app's calls Genos refused) and "
+            "`sessions_without_completion_comment` (sessions that changed things and left no "
+            "comment). `summary` adds up the changes a person made after the app. `items` (newest "
+            "first, at most 20) name each counted task with the two history rows "
+            "(`agent_activity_id`, `person_activity_id`) and the hours between. Use it when the "
+            "member asks which agent needs watching or how an app's work held up, and before "
+            "closing or rewriting work, to see whether this app's recent closes or rewrites were "
+            "changed back. A person's later change may be new information rather than a "
+            "correction: say 'changed by a person', never 'wrong'. Only the member's own apps "
+            "are counted."
+        ),
+        setting="AGENT_TRACK_RECORD",
     ),
     McpTool(
         name="forget_my_memory",

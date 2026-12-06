@@ -25,7 +25,12 @@ class RestoreRefused(Exception):
 
 
 def put_back_task_body(
-    *, task: TaskMaster, body: Any, actor_id: Any, notify_mentions: bool = True
+    *,
+    task: TaskMaster,
+    body: Any,
+    actor_id: Any,
+    notify_mentions: bool = True,
+    restored_from: int | None = None,
 ) -> bool:
     """Make `body` the task's description. True when the body it replaced was kept
     on the history row this writes (a body that was a list; a task with none has
@@ -59,6 +64,9 @@ def put_back_task_body(
     # agent and API-key writes, and the page's own restore arrives as the app.
     task.content = body
     task._keep_previous_body = True
+    # `restored_from` (MIP-2834): the history row put back, named on the row this writes.
+    if restored_from is not None:
+        task._restored_from = restored_from
     task.save(update_fields=["content", "ts_updated_at"])
     push_task_body(task.task_id, body if isinstance(body, list) else [])
     if notify_mentions:
@@ -85,7 +93,9 @@ def restore_task_body(*, task: TaskMaster, activity_id: int, actor_id: Any) -> d
     if not (row.metadata or {}).get("previousBodyKept") or not isinstance(row.old_value, list):
         raise RestoreRefused("That edit did not keep the previous description.", 400)
 
-    replaced_body_kept = put_back_task_body(task=task, body=row.old_value, actor_id=actor_id)
+    replaced_body_kept = put_back_task_body(
+        task=task, body=row.old_value, actor_id=actor_id, restored_from=row.activity_id
+    )
 
     return {
         "taskId": task.task_id,
