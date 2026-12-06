@@ -105,6 +105,10 @@ NOT_READ_BY_A_JOB = {
         GITHUB_APP_CLIENT_ID GITHUB_APP_CLIENT_SECRET GITHUB_APP_ENABLED GITHUB_APP_ID
         GITHUB_APP_PRIVATE_KEY GITHUB_APP_SLUG GITHUB_APP_WEBHOOK_SECRET
     """),
+    "mention group links (MIP-2939): linking, roles and the lock are done by people in the app; "
+    "off on the tick, like the GitHub App": _names("""
+        MENTION_GROUP_LINKS_ENABLED MENTION_GROUP_LINKS_TEAMS
+    """),
     "Run now: the web server starts, times and limits its own child process (MIP-2457)": _names("""
         SCHEDULE_RUN_NOW_MAX_PROCS SCHEDULE_RUN_NOW_MODE SCHEDULE_RUN_NOW_TIMEOUT_S
     """),

@@ -496,8 +496,34 @@ origin.MentionGroupMaster:
   description: content
   created_by: none
   is_deleted: none
+  members_policy: none
   ts_created_at: none
   ts_updated_at: none
+origin.MentionGroupLink:
+  id: none
+  team: none
+  group: none
+  target_type: none
+  target_id: none
+  role: none
+  created_by: none
+  ts_created_at: none
+origin.MentionGroupLinkHold:
+  id: none
+  link: none
+  user: none
+  target_type: none
+  target_id: none
+  kept_by_hand: none
+  excluded: none
+  ts_created_at: none
+origin.MentionGroupRole:
+  id: none
+  group: none
+  user: none
+  role: none
+  added_by: none
+  ts_created_at: none
 origin.MentionGroupMembers:
   id: none
   team: none

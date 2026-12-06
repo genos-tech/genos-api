@@ -81,6 +81,7 @@ from origin.views.common.memory_views import (
 from origin.views.common.mention_group_views import (
     MentionGroupMembersView,
     MentionGroupResolveView,
+    MentionGroupRolesView,
     MentionGroupView,
 )
 from origin.views.common.mfa_views import (
@@ -841,6 +842,11 @@ urlpatterns = [
         "api/v2/mention-group/members/",
         MentionGroupMembersView.as_view(),
         name="mention_group_members",
+    ),
+    path(
+        "api/v2/mention-group/roles/",
+        MentionGroupRolesView.as_view(),
+        name="mention_group_roles",
     ),
     path(
         "api/v2/mention-group/resolve/",

@@ -3231,3 +3231,21 @@ _validate_transport(
     sockets_internal_url=SOCKETS_INTERNAL_URL,
     sockets_internal_secret=SOCKETS_INTERNAL_SECRET,
 )
+
+# --- Mention group links (MIP-2939) ---
+# Invite a mention group to a project, group chat, personal note or team folder and keep it in
+# sync, plus the group roles and the "who can change members" lock. Ships DARK: off by default.
+# `MENTION_GROUP_LINKS_TEAMS` (comma-separated team ids) switches it on for those teams while the
+# global switch is off, for a first try on one team. Off: every new endpoint answers 404 and every
+# hook does nothing, so existing behaviour does not change at all.
+MENTION_GROUP_LINKS_ENABLED = os.environ.get("MENTION_GROUP_LINKS_ENABLED", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+MENTION_GROUP_LINKS_TEAMS = frozenset(
+    t.strip().lower()
+    for t in os.environ.get("MENTION_GROUP_LINKS_TEAMS", "").split(",")
+    if t.strip()
+)
