@@ -175,6 +175,13 @@ def drop_in_team_access(team_id, attendee_id) -> None:
     skills_service.drop_editor_rows(attendee_id, team_id)
     skills_service.end_sharing_for_leaver(attendee_id, team_id)
 
+    # Group links (MIP-2939, decision E): their holds go, and so do their mention-group memberships
+    # in this team, so being re-invited does not quietly give back private places. A no-op while
+    # the links switch is off.
+    from origin.services import group_links
+
+    group_links.user_left_team(team_id, attendee_id)
+
     revoke_team_api_keys(team_id, attendee_id)
 
 

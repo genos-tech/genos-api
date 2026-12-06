@@ -241,9 +241,22 @@ def user_left_team(team_id, user_id) -> None:
     MentionGroupMembers.objects.filter(team_id=team_id, user_id=user_id).delete()
 
 
+def _anything_on() -> bool:
+    """False when no team can have links (switch off, no team listed): the by-hand hooks then cost
+    no query at all."""
+    from django.conf import settings
+
+    return bool(
+        getattr(settings, "MENTION_GROUP_LINKS_ENABLED", False)
+        or getattr(settings, "MENTION_GROUP_LINKS_TEAMS", ())
+    )
+
+
 def mark_by_hand(target_type, target_id, user_id, team_id=None) -> None:
     """The person was added, or their role changed, by hand in the place: the row now stands on
     its own and the link may re-add them if they were excluded."""
+    if not _anything_on():
+        return
     MentionGroupLinkHold.objects.filter(
         target_type=target_type, target_id=str(target_id), user_id=user_id
     ).update(kept_by_hand=True, excluded=False)
@@ -251,6 +264,8 @@ def mark_by_hand(target_type, target_id, user_id, team_id=None) -> None:
 
 def mark_excluded(target_type, target_id, user_id) -> None:
     """The person left the place or was taken out by hand: the link does not put them back."""
+    if not _anything_on():
+        return
     MentionGroupLinkHold.objects.filter(
         target_type=target_type, target_id=str(target_id), user_id=user_id
     ).update(excluded=True)
@@ -278,3 +293,31 @@ def reconcile_link(link, *, apply: bool = False) -> dict:
         if orphans:
             _apply_remove(link, orphans)
     return result
+
+
+def expand_for_mdm(team_id, group_ids, creator_id, other_ids, *, limit) -> tuple[set, str | None]:
+    """One-time expansion of mention groups when a multi-person DM is created (decision C): no
+    link is stored. Returns `(user_ids, error)`: the people to add (live non-guest team members of
+    the groups, not the creator) joined with `other_ids`, or an error message when the total, the
+    creator included, would pass `limit`. Not available while the switch is off (then `group_ids`
+    is ignored by the caller)."""
+    from origin.models.common.mention_group_models import MentionGroupMaster
+
+    groups = list(
+        MentionGroupMaster.objects.filter(
+            group_id__in=[g for g in group_ids if isinstance(g, int)],
+            team_id=team_id,
+            is_deleted=False,
+        )
+    )
+    people = {str(u) for u in other_ids}
+    for group in groups:
+        members = _s(eligible_user_ids(team_id, _group_user_ids(group.group_id)))
+        members = [u for u in members if u != str(creator_id)]
+        people |= set(members)
+        if len(people) + 1 > limit:
+            return people, (
+                f"@{group.group_name} has {len(members)} people. A direct message holds up to "
+                f"{limit}: create a group chat instead."
+            )
+    return people, None

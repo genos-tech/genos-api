@@ -111,6 +111,11 @@ def share_note(
         )
         if previous != role_id:
             _note(KIND_NOTE_SHARE, granter_id, team_id, note_type, note_id, target_user_id)
+        if note_type == NOTE_TYPE_PERSONAL:
+            # Shared by hand: a group link keeps them (MIP-2939).
+            from origin.services import group_links
+
+            group_links.mark_by_hand("personal_note", note_id, target_user_id)
     return permission
 
 
@@ -132,6 +137,10 @@ def unshare_note(*, granter_id, note_type: int, note_id: int, target_user_id) ->
         if deleted == 0:
             raise SharingRefused("No matching role found.", 404)
         _note(KIND_NOTE_UNSHARE, granter_id, team_id, note_type, note_id, target_user_id)
+        if note_type == NOTE_TYPE_PERSONAL:
+            from origin.services import group_links
+
+            group_links.mark_excluded("personal_note", note_id, target_user_id)
     label = _LABEL_BY_CODE.get(note_type)
     if label is not None:
         purge_note(label, note_id)

@@ -754,6 +754,14 @@ class ProjectsView(AuthenticatedAPIView):
 
 
 def _record_project_member(action, request, project, attendee_id, *, via: str) -> None:
+    # Joined or left by hand (MIP-2939): a group link keeps a person who was invited by hand, and
+    # never puts back one who left. No-ops while no link holds them.
+    from origin.services import group_links
+
+    if action == SecurityAction.MEMBER_ADDED:
+        group_links.mark_by_hand("project", project.project_id, attendee_id)
+    elif action == SecurityAction.MEMBER_REMOVED:
+        group_links.mark_excluded("project", project.project_id, attendee_id)
     record_security_event(
         action,
         request=request,
