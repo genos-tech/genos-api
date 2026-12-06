@@ -148,6 +148,7 @@ REGISTRY = {
     "origin.views.chat.channel_views.ChannelDirectoryView": checked("_verify_team_member"),
     "origin.views.chat.channel_views.ChannelInlineUploadView": checked("_get_channel_for_user"),
     "origin.views.chat.channel_views.ChannelJoinView": checked("_verify_team_member"),
+    "origin.views.chat.channel_views.ChannelIdsView": checked("user_channels_qs"),
     "origin.views.chat.channel_views.ChannelListView": checked(
         "external_objects_by_type", "_manager_or_raise"
     ),
