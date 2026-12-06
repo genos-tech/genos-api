@@ -89,6 +89,27 @@ def has_live_member(team_id) -> bool:
     return _live_members(team_id).exists()
 
 
+def revoke_owned_grants(team_id) -> int:
+    """End every share the team gave to other teams (MIP-2713).
+
+    A closed team keeps no one who can answer for what it lent: each live grant it owns is
+    revoked, which removes the participation rows of the guests and, once, pushes
+    `membership.removed` to their open sockets. Returns the number of rows withdrawn.
+    """
+    from origin.models.common.team_models import ShareStatus
+    from origin.services.external_grants import cut_off_sockets, revoke_grant
+
+    removed: list = []
+    total = 0
+    with transaction.atomic():
+        for grant in ExternalGrant.objects.filter(owner_team_id=team_id).exclude(
+            status=ShareStatus.REVOKED
+        ):
+            total += revoke_grant(grant, actor=None, removed=removed)
+    cut_off_sockets(removed)
+    return total
+
+
 def close_team_if_empty(team_id) -> bool:
     """Close the team when no live member is left. True when it was closed by this call.
 
@@ -110,6 +131,8 @@ def close_team_if_empty(team_id) -> bool:
             .exclude(Exists(_live_members(OuterRef("team_id"))))
             .update(is_deleted=True, ts_updated_at=timezone.now())
         )
+        if updated:
+            revoke_owned_grants(team_id)
         return bool(updated)
 
 
