@@ -48,11 +48,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from origin.models.common.team_models import TeamMaster
 from origin.services import change_feed
 from origin.services.throttles import ChangeFeedThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.scope_guards import is_project_member, is_team_member
+from origin.views.utils.scope_guards import is_project_member, team_standing
 
 
 class ChangesView(AuthenticatedAPIView):
@@ -67,19 +66,16 @@ class ChangesView(AuthenticatedAPIView):
         team_id = request.GET.get("team_id")
         if not team_id:
             return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
-        # Membership by the plain predicate, not `require_team_member_or_response`:
+        # Membership by the plain lookup, not `require_team_member_or_response`:
         # that guard counts a refusal toward the forbidden-burst alert (MIP-744,
         # 20 refusals a minute raises a security event). A tab left open by someone
         # just removed from the team polls this endpoint every 30-60 s from every
         # tab, which is a stale client and not a probe. `project/projects/`, which
-        # this poll stands in for, asks `is_team_member` directly and never
+        # this poll stands in for, asks `team_standing` directly and never
         # counted either. The answer is the same 404 body.
         team = change_feed.norm_team(team_id)
-        if (
-            team is None
-            or not is_team_member(team, request.user.id)
-            or not TeamMaster.objects.filter(team_id=team, is_deleted=False).exists()
-        ):
+        team_is_live, is_member = team_standing(team, request.user.id)
+        if not (team_is_live and is_member):
             return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
         team_id = team
 
