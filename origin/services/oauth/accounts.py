@@ -24,6 +24,7 @@ Every resolution therefore goes through here:
 
 from __future__ import annotations
 
+import uuid
 from typing import Optional
 
 from origin.models.common.user_models import ConnectedAccount
@@ -75,7 +76,12 @@ def resolve_account_for(user, provider: str, account_id: Optional[str]):
         account = default_account_for(user, provider)
         return (account, None) if account is not None else (None, "not_connected")
 
-    account = accounts_for(user, provider).filter(id=account_id).first()
+    # A value that is not a UUID names no account (a UUID column raises on it: a 500).
+    try:
+        wanted = uuid.UUID(str(account_id))
+    except (AttributeError, TypeError, ValueError):
+        wanted = None
+    account = accounts_for(user, provider).filter(id=wanted).first() if wanted else None
     if account is not None:
         return account, None
     # Distinguish "you have nothing connected" from "that id isn't

@@ -553,7 +553,10 @@ def _payload_repo(payload) -> tuple[str, str] | None:
     """
     if not isinstance(payload, dict):
         return None
-    full_name = (payload.get("repository") or {}).get("full_name")
+    repository = payload.get("repository")
+    if not isinstance(repository, dict):
+        return None
+    full_name = repository.get("full_name")
     if not isinstance(full_name, str):
         return None
     owner, _, repo = full_name.partition("/")
