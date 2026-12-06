@@ -52,6 +52,35 @@ class HeaderBuilderTests(BaseAPITestCase):
         self.assertIsNone(unsubscribe_url(self.user.id))
 
 
+class UnsubscribeSecurityHeadersTests(BaseAPITestCase):
+    """The page loads nothing (default-src 'none'); inline styles and the same-origin form stay."""
+
+    def _assert_policy(self, resp):
+        csp = resp["Content-Security-Policy"]
+        self.assertTrue(csp.startswith("default-src 'none'"))
+        self.assertIn("style-src 'unsafe-inline'", csp)
+        self.assertIn("form-action 'self'", csp)
+        self.assertEqual(resp["X-Content-Type-Options"], "nosniff")
+
+    def test_confirm_page(self):
+        self._assert_policy(self.client.get(_url(make_token(self.user.id, SCOPE_ALL))))
+
+    def test_done_page(self):
+        self._assert_policy(self.client.post(_url(make_token(self.user.id, SCOPE_ALL))))
+
+    def test_invalid_page(self):
+        resp = self.client.get(_url("garbage"))
+        self.assertEqual(resp.status_code, 400)
+        self._assert_policy(resp)
+
+    def test_page_still_uses_only_inline_styles_and_a_plain_form(self):
+        # What the policy allows must cover what the template uses: no script, link, img or style tag.
+        resp = self.client.get(_url(make_token(self.user.id, SCOPE_ALL)))
+        body = resp.content.decode().lower()
+        for tag in ("<script", "<link", "<img", "<style", "<iframe"):
+            self.assertNotIn(tag, body)
+
+
 class UnsubscribeGetTests(BaseAPITestCase):
     def test_get_renders_confirm_and_has_NO_side_effect(self):
         # THE trap: corporate mail scanners prefetch every GET link in

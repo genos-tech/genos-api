@@ -41,6 +41,7 @@ class TestTheChallengeRoute(SimpleTestCase):
         self.assertTrue(res["Content-Type"].startswith("text/plain"))
         self.assertEqual(res["X-Content-Type-Options"], "nosniff")
         self.assertEqual(res["Cache-Control"], "no-cache")
+        self.assertEqual(res["Content-Security-Policy"], "default-src 'none'")
 
     def test_whitespace_around_the_value_is_not_part_of_the_token(self):
         with with_token(f"  {TOKEN}\n"):
