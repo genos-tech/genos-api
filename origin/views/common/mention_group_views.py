@@ -8,10 +8,12 @@ from rest_framework.response import Response
 from origin.models.common.mention_group_models import (
     MentionGroupMaster,
     MentionGroupMembers,
+    MentionGroupRole,
 )
 from origin.models.common.team_models import TeamMembers
+from origin.services import mention_group_access as access
 from origin.services.realtime_push import announced_by_sockets
-from origin.services.team_default_chats import add_group_members_to_chat
+from origin.services.team_default_chats import add_group_members_to_chat, eligible_user_ids
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.batch_limits import MAX_GROUP_MEMBERS_PER_ADD, check_batch_size
 from origin.views.utils.request_validators import as_int, as_uuid, is_own_user_id
@@ -59,10 +61,23 @@ def _require_group(request, group_id):
     return group, None
 
 
-def _serialize_group(group: MentionGroupMaster, member_user_ids: list) -> dict:
+def _forbidden(message):
+    return Response({"error": message}, status=status.HTTP_403_FORBIDDEN)
+
+
+def _state_for(request, group):
+    """The group's roles and lock for the caller, or `None` while the links switch is off for the
+    group's team (then no role or lock applies and the views behave as they always did)."""
+    if not access.links_enabled(group.team_id):
+        return None
+    return access.group_state(group, request.user.id)
+
+
+def _serialize_group(group: MentionGroupMaster, member_user_ids: list, state=None) -> dict:
     """Wire-shape returned to the frontend. camelCase to match the
-    convention used by team_views / project_views."""
-    return {
+    convention used by team_views / project_views. `state` (roles, policy, lock, link count) is
+    added only while the links switch is on."""
+    payload = {
         "groupId": group.group_id,
         "groupName": group.group_name,
         "description": group.description or "",
@@ -72,6 +87,9 @@ def _serialize_group(group: MentionGroupMaster, member_user_ids: list) -> dict:
         "tsCreatedAt": group.ts_created_at.isoformat() if group.ts_created_at else None,
         "tsUpdatedAt": group.ts_updated_at.isoformat() if group.ts_updated_at else None,
     }
+    if state is not None:
+        payload.update(state)
+    return payload
 
 
 class MentionGroupView(AuthenticatedAPIView):
@@ -117,7 +135,16 @@ class MentionGroupView(AuthenticatedAPIView):
             description=description,
             created_by_id=request.user.id,
         )
-        return Response(_serialize_group(group, []), status=status.HTTP_201_CREATED)
+        state = None
+        if access.links_enabled(team_id):
+            # The creator owns the group (MIP-2939).
+            MentionGroupRole.objects.get_or_create(
+                group=group,
+                user_id=request.user.id,
+                defaults={"role": MentionGroupRole.OWNER, "added_by_id": request.user.id},
+            )
+            state = access.group_state(group, request.user.id)
+        return Response(_serialize_group(group, [], state), status=status.HTTP_201_CREATED)
 
     def get(self, request):
         team_id = request.GET.get("team_id")
@@ -141,7 +168,13 @@ class MentionGroupView(AuthenticatedAPIView):
         for group_id, user_id in member_rows:
             by_group[group_id].append(str(user_id))
 
-        payload = [_serialize_group(g, by_group.get(g.group_id, [])) for g in groups]
+        states = (
+            access.group_states(groups, request.user.id) if access.links_enabled(team_id) else {}
+        )
+        payload = [
+            _serialize_group(g, by_group.get(g.group_id, []), states.get(g.group_id))
+            for g in groups
+        ]
         return Response({"mentionGroups": payload}, status=status.HTTP_200_OK)
 
     def put(self, request):
@@ -150,6 +183,28 @@ class MentionGroupView(AuthenticatedAPIView):
         if err:
             return err
 
+        state = _state_for(request, group)
+        if "members_policy" in request.data and state is None:
+            return Response({"error": "Not available."}, status=status.HTTP_404_NOT_FOUND)
+        if state is not None:
+            touches_group = "group_name" in request.data or "description" in request.data
+            if touches_group and not access.may_edit_group(state, group):
+                return _forbidden("Only the group's owners can rename or edit it.")
+            if "members_policy" in request.data:
+                policy = request.data.get("members_policy")
+                if policy not in access.POLICIES:
+                    return Response(
+                        {"error": "members_policy must be 'anyone' or 'managers'."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if not access.may_administer(state):
+                    return _forbidden("Only the group's owners can change who may edit members.")
+                if state["locked"] and policy != state["membersPolicy"]:
+                    return Response(
+                        {"error": access.LOCK_REASON, "locked": True},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                group.members_policy = policy
         # Partial update — only touch fields the caller supplied.
         if "group_name" in request.data:
             new_name = (request.data.get("group_name") or "").strip().lower()
@@ -173,6 +228,8 @@ class MentionGroupView(AuthenticatedAPIView):
         if "description" in request.data:
             group.description = request.data.get("description") or ""
         group.save()
+        if state is not None:
+            state = access.group_state(group, request.user.id)
 
         member_ids = [
             str(uid)
@@ -180,7 +237,7 @@ class MentionGroupView(AuthenticatedAPIView):
                 "user_id", flat=True
             )
         ]
-        return Response(_serialize_group(group, member_ids), status=status.HTTP_200_OK)
+        return Response(_serialize_group(group, member_ids, state), status=status.HTTP_200_OK)
 
     def delete(self, request):
         group_id = request.GET.get("group_id") or request.data.get("group_id")
@@ -192,6 +249,9 @@ class MentionGroupView(AuthenticatedAPIView):
         group, err = _require_group(request, group_id)
         if err:
             return err
+        state = _state_for(request, group)
+        if state is not None and not access.may_edit_group(state, group):
+            return _forbidden("Only the group's owners can delete it.")
         # Soft-delete keeps existing message bodies stable; the resolve
         # endpoint returns an empty member set so live fan-out skips them.
         group.is_deleted = True
@@ -221,6 +281,11 @@ class MentionGroupMembersView(AuthenticatedAPIView):
         group, err = _require_group(request, group_id)
         if err:
             return err
+        state = _state_for(request, group)
+        if state is not None and not access.may_change_members(state):
+            return _forbidden(
+                state["lockReason"] or "Only the group's owners and managers can change members."
+            )
 
         # Same rule as `created_by` on the group: the adder is the caller.
         if claimed_adder is not None and not is_own_user_id(claimed_adder, request.user):
@@ -287,9 +352,19 @@ class MentionGroupMembersView(AuthenticatedAPIView):
                 {"error": "group_id and user_id are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        _, err = _require_group(request, group_id)
+        group, err = _require_group(request, group_id)
         if err:
             return err
+        state = _state_for(request, group)
+        # Leaving a group yourself only takes away your own access, so it is always allowed.
+        if (
+            state is not None
+            and str(user_id) != str(request.user.id)
+            and not access.may_change_members(state)
+        ):
+            return _forbidden(
+                state["lockReason"] or "Only the group's owners and managers can change members."
+            )
         MentionGroupMembers.objects.filter(group_id=group_id, user_id=user_id).delete()
         remaining = [
             str(uid)
@@ -321,6 +396,67 @@ class MentionGroupMembersView(AuthenticatedAPIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class MentionGroupRolesView(AuthenticatedAPIView):
+    """Set or clear a person's role in a group: `{group_id, user_id, role: "owner"|"manager"|null}`.
+    Owners and team admins only. Not available while the links switch is off for the team."""
+
+    def post(self, request):
+        group, err = _require_group(request, request.data.get("group_id"))
+        if err:
+            return err
+        state = _state_for(request, group)
+        if state is None:
+            return Response({"error": "Not available."}, status=status.HTTP_404_NOT_FOUND)
+        if not access.may_administer(state):
+            return _forbidden("Only the group's owners can change roles.")
+        user_id = as_uuid(request.data.get("user_id"))
+        role = request.data.get("role")
+        if user_id is None or role not in (None, *MentionGroupRole.ROLES):
+            return Response(
+                {"error": "user_id and role ('owner', 'manager' or null) are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if role is not None:
+            # Same eligibility as a member: a live, non-guest member of the group's team.
+            if not eligible_user_ids(group.team_id, [user_id]):
+                return Response(
+                    {"error": "The person must be a member of this team."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        with transaction.atomic():
+            if role is None:
+                MentionGroupRole.objects.filter(group=group, user_id=user_id).delete()
+            else:
+                MentionGroupRole.objects.update_or_create(
+                    group=group,
+                    user_id=user_id,
+                    defaults={"role": role, "added_by_id": request.user.id},
+                )
+            # A group keeps an owner unless a team admin can act as one (the team's owner always
+            # can, so in practice this guards a team whose owner row is gone).
+            if not MentionGroupRole.objects.filter(
+                group=group, role="owner"
+            ).exists() and not access.team_has_admin(group.team_id):
+                transaction.set_rollback(True)
+                return Response(
+                    {"error": "A group must keep at least one owner."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            _serialize_group(group, _member_ids(group), access.group_state(group, request.user.id)),
+            status=status.HTTP_200_OK,
+        )
+
+
+def _member_ids(group):
+    return [
+        str(uid)
+        for uid in MentionGroupMembers.objects.filter(group_id=group.group_id).values_list(
+            "user_id", flat=True
+        )
+    ]
 
 
 class MentionGroupResolveView(AuthenticatedAPIView):
