@@ -226,7 +226,6 @@ export default defineRailway(() => {
       GEMINI_USE_VERTEX: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
-      OPENAI_API_KEY: preserve(),
       OPENSEARCH_CA_CERT: preserve(),
       OPENSEARCH_HOST: preserve(),
       OPENSEARCH_INDEX: preserve(),
@@ -378,7 +377,7 @@ export default defineRailway(() => {
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
       // The model: AI sentences (MIP-1293), AI dashboards and skill runs. The Vertex key file is written from
-      // GEMINI_SA_BASE64 by railway-schedule-tick-entrypoint.sh. The CLAUDE_* and OPENAI_API_KEY values matter
+      // GEMINI_SA_BASE64 by railway-schedule-tick-entrypoint.sh. The CLAUDE_* values matter
       // only when LLM_PROVIDER says so.
       LLM_PROVIDER: preserve(),
       GEMINI_LOCATION: preserve(),
@@ -391,7 +390,6 @@ export default defineRailway(() => {
       CLAUDE_API_KEY: preserve(),
       CLAUDE_MAX_TOKENS: preserve(),
       CLAUDE_MODEL: preserve(),
-      OPENAI_API_KEY: preserve(),
       // The cost meter and the credit rule: the same as the web service, or a scheduled run is not charged
       // and not stopped at zero credits.
       AI_COST_METER: preserve(),
