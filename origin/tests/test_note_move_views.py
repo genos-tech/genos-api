@@ -114,9 +114,7 @@ class PersonalNoteMoveViewTests(BaseAPITestCase):
         self.assertEqual(res.status_code, 400)
 
     def test_move_into_foreign_folder_rejected(self):
-        theirs = PersonalNoteFolder.objects.create(
-            team=self.team, owner=self.user2, name="theirs"
-        )
+        theirs = PersonalNoteFolder.objects.create(team=self.team, owner=self.user2, name="theirs")
         note = self._create_note()
         res = self.client.put(
             PERSONAL_MOVE_URL,
@@ -179,9 +177,7 @@ class TaskNoteMoveViewTests(BaseAPITestCase):
         self.project_b = ProjectMaster.objects.create(
             team=self.team, project_name="Proj B", owner=self.user
         )
-        ProjectMembers.objects.create(
-            team=self.team, project=self.project_a, attendee=self.user
-        )
+        ProjectMembers.objects.create(team=self.team, project=self.project_a, attendee=self.user)
         self.task_a = TaskMaster.objects.create(
             team=self.team, project=self.project_a, title="task A", status="Open"
         )
@@ -210,9 +206,7 @@ class TaskNoteMoveViewTests(BaseAPITestCase):
 
     def test_move_updates_task_derived_project_and_cascades(self):
         # user is a member of project B too.
-        ProjectMembers.objects.create(
-            team=self.team, project=self.project_b, attendee=self.user
-        )
+        ProjectMembers.objects.create(team=self.team, project=self.project_b, attendee=self.user)
         ts_before = self.leaf.ts_updated_at
 
         res = self.client.put(
@@ -237,6 +231,30 @@ class TaskNoteMoveViewTests(BaseAPITestCase):
         # into the incremental reindex window so their OpenSearch ACL
         # switches to project B's members.
         self.assertGreater(self.leaf.ts_updated_at, ts_before)
+
+    def test_a_moved_sub_note_leaves_its_old_parent(self):
+        ProjectMembers.objects.create(team=self.team, project=self.project_b, attendee=self.user)
+        res = self.client.put(
+            TASK_MOVE_URL,
+            {**self._params(), "note_id": self.mid.note_id, "task_id": self.task_b.task_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(res.data["parentNoteId"])
+        self.mid.refresh_from_db()
+        self.leaf.refresh_from_db()
+        self.assertIsNone(self.mid.parent_note_id)
+        self.assertEqual(self.leaf.parent_note_id, self.mid.note_id)
+
+    def test_a_move_within_the_same_task_keeps_the_parent(self):
+        res = self.client.put(
+            TASK_MOVE_URL,
+            {**self._params(), "note_id": self.mid.note_id, "task_id": self.task_a.task_id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.mid.refresh_from_db()
+        self.assertEqual(self.mid.parent_note_id, self.root.note_id)
 
     def test_non_member_of_target_project_403(self):
         # user is NOT a member of project B.
@@ -349,6 +367,35 @@ class ChatNoteMoveViewTests(BaseAPITestCase):
 
         # Cascade ts bump (incremental-reindex ACL refresh).
         self.assertGreater(self.child.ts_updated_at, ts_before)
+
+    def _move_child(self, channel):
+        NotePermissionMaster.objects.create(
+            team=self.team, user=self.user, note_type=3, note_id=self.child.note_id, role_id=1
+        )
+        res = self.client.put(
+            CHAT_MOVE_URL,
+            {
+                **self._params(),
+                "note_id": self.child.note_id,
+                "chat_type": 2,
+                "channel_id": str(channel.id),
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.child.refresh_from_db()
+        return res
+
+    def test_a_moved_sub_note_leaves_its_old_parent(self):
+        ChannelMember.objects.create(channel=self.channel_b, user=self.user, role="owner")
+        res = self._move_child(self.channel_b)
+        self.assertIsNone(res.data["parentNoteId"])
+        self.assertIsNone(self.child.parent_note_id)
+
+    def test_a_move_out_of_a_thread_leaves_the_thread_parent(self):
+        # Same chat, but the note leaves the thread its parent stays in.
+        self._move_child(self.channel_a)
+        self.assertIsNone(self.child.parent_note_id)
 
     def test_non_member_of_target_channel_403(self):
         res = self.client.put(

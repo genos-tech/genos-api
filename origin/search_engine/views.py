@@ -25,12 +25,21 @@ from rest_framework.response import Response
 
 from origin.search_engine.metered import metered_request
 from origin.search_engine.search import memory_exclude_lanes, search
+from origin.search_engine.search_budget import SearchUnavailable, search_slot
 from origin.services.archive import mark_archived_hits
 from origin.services.live_projects import gone_project_ids
 from origin.services.throttles import SearchThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import body_object, refuse_non_string_fields
 from origin.views.utils.scope_guards import participates_in_team
+
+
+def _try_again(error: str) -> Response:
+    return Response(
+        {"error": error},
+        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Retry-After": "1"},
+    )
 
 
 class SearchView(AuthenticatedAPIView):
@@ -137,28 +146,35 @@ class SearchView(AuthenticatedAPIView):
         # `search_kb` tool calls the same function) the bind is a no-op
         # and the spend stays grouped under the ask's request_id —
         # that's `metered_request`'s re-entrancy, not an accident.
-        with metered_request(
-            surface="search", user_id=user_id, team_id=team_id, open_on_first_spend=True
-        ):
-            result = search(
-                query=query,
-                team_id=str(team_id),
-                user_id=user_id,
-                entity_types=entity_types,
-                project_ids=project_ids,
-                date_from=data.get("date_from"),
-                date_to=data.get("date_to"),
-                limit=limit,
-                use_vector=use_vector,
-                # Tier memory gate (UX tier model §6): unconditional, so
-                # a client-supplied entity_types can't opt into a lane
-                # the tier doesn't have. Permissive (empty) for every
-                # tier until the flip.
-                exclude_lanes=memory_exclude_lanes(user_id),
-                # A soft-deleted project's tasks, comments and notes are not found (MIP-1621).
-                exclude_project_ids=[str(p) for p in sorted(gone_project_ids(team_id))] or None,
-                **extra_kwargs,
-            )
+        # MIP-2898: only so many searches at once, so the rest of the API keeps its threads.
+        with search_slot() as free:
+            if not free:
+                return _try_again("search_busy")
+            try:
+                with metered_request(
+                    surface="search", user_id=user_id, team_id=team_id, open_on_first_spend=True
+                ):
+                    result = search(
+                        query=query,
+                        team_id=str(team_id),
+                        user_id=user_id,
+                        entity_types=entity_types,
+                        project_ids=project_ids,
+                        date_from=data.get("date_from"),
+                        date_to=data.get("date_to"),
+                        limit=limit,
+                        use_vector=use_vector,
+                        # Tier memory gate (UX tier model §6): unconditional, so
+                        # a client-supplied entity_types can't opt into a lane
+                        # the tier doesn't have. Permissive (empty) for every
+                        # tier until the flip.
+                        exclude_lanes=memory_exclude_lanes(user_id),
+                        # A soft-deleted project's tasks, comments and notes are not found (MIP-1621).
+                        exclude_project_ids=[str(p) for p in sorted(gone_project_ids(team_id))] or None,
+                        **extra_kwargs,
+                    )
+            except SearchUnavailable:
+                return _try_again("search_unavailable")
         # MIP-1852: archived items stay found and ranked as before; the row says it is archived.
         mark_archived_hits(result.get("results") or [])
         return Response(result, status=status.HTTP_200_OK)

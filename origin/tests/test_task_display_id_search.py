@@ -131,7 +131,7 @@ class SearchModeTests(BaseAPITestCase):
     def _search(self, mode):
         client = mock.Mock(spec=["search"])
 
-        def answer(index, body):
+        def answer(index, body, **_):
             should = body["query"]["bool"].get("should")
             if should and "task_display_id" in str(should):
                 return {"hits": {"hits": [_hit("task:1", "MIP-7")]}}

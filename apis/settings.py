@@ -488,6 +488,17 @@ if len(sys.argv) > 1 and sys.argv[1] == "test":
 WEBPUSH_VAPID_PUBLIC_KEY = os.environ.get("WEBPUSH_VAPID_PUBLIC_KEY", "")
 WEBPUSH_VAPID_PRIVATE_KEY = os.environ.get("WEBPUSH_VAPID_PRIVATE_KEY", "")
 WEBPUSH_VAPID_ADMIN_EMAIL = os.environ.get("WEBPUSH_VAPID_ADMIN_EMAIL", "admin@example.com")
+# MIP-2886: the push services browsers use (rules in origin/services/push_endpoints.py).
+# WEBPUSH_EXTRA_HOSTS (comma separated) adds to them; production leaves it empty.
+WEBPUSH_ALLOWED_HOSTS = [
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "*.push.services.mozilla.com",
+    "*.notify.windows.com",
+    "web.push.apple.com",
+    "*.push.apple.com",
+    *[h for h in os.environ.get("WEBPUSH_EXTRA_HOSTS", "").split(",") if h.strip()],
+]
 # Optional absolute base URL for push-notification icons (the sender's
 # avatar). Same value as the frontend's VITE_MEDIA_ROOT_DJANGO, e.g.
 # "http://localhost:8890/media". When unset, push cards use the app icon.
@@ -1063,6 +1074,16 @@ SEARCH_ENGINE = {
     # bulk writes and maintenance use the plain client and keep the default.
     "OPENSEARCH_QUERY_TIMEOUT_S": float(os.environ.get("OPENSEARCH_QUERY_TIMEOUT_S", "3")),
     "OPENSEARCH_AGENT_TIMEOUT_S": float(os.environ.get("OPENSEARCH_AGENT_TIMEOUT_S", "8")),
+    # MIP-2898: the same two paths, for all of one search's calls together. 0 = no deadline.
+    "OPENSEARCH_QUERY_DEADLINE_S": float(os.environ.get("OPENSEARCH_QUERY_DEADLINE_S", "2.5")),
+    "OPENSEARCH_AGENT_DEADLINE_S": float(os.environ.get("OPENSEARCH_AGENT_DEADLINE_S", "8")),
+    # MIP-2898: how many `/search/` requests run at once in one process (503 past it, after
+    # SEARCH_SLOT_WAIT_S). Default: half of the web server's threads. 0 = no cap.
+    "SEARCH_MAX_CONCURRENT": int(
+        os.environ.get("SEARCH_MAX_CONCURRENT")
+        or max(2, int(os.environ.get("GUNICORN_THREADS") or 8) // 2)
+    ),
+    "SEARCH_SLOT_WAIT_S": float(os.environ.get("SEARCH_SLOT_WAIT_S", "0.2")),
     # MIP-2730: the QUERY embedding (one Vertex call on the typing path): a timeout, and no sleeping
     # retry. A miss falls back to keyword-only. Index-time embedding keeps its own retries.
     "EMBED_QUERY_TIMEOUT_S": float(os.environ.get("SEARCH_EMBED_QUERY_TIMEOUT_S", "3")),

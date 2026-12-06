@@ -1,8 +1,8 @@
 """MIP-1483: `GET /api/v2/note/chat/subs/` answers per CHILD, not per parent.
 
 The view used to check only the parent note's role and then return every child's title and
-body. A child can leave its parent's chat (`ChatNoteMoveView` on the child alone leaves
-`parent_note_id` set), so someone who could read the parent was shown a child in a chat they
+body. A child can sit outside its parent's chat (a row moved before `ChatNoteMoveView` cleared
+`parent_note_id`), so someone who could read the parent was shown a child in a chat they
 are not in. Each child is now held to the one chat-note rule (`get_effective_role`, batched by
 `readable_note_ids`): an explicit grant, or membership of the child's OWN chat. A child they
 may not read is simply absent, the same answer as a child that does not exist.
@@ -83,7 +83,7 @@ class ChatSubNotesAccess(ChatNoteFixtures):
         )
         self.assertEqual(moved.status_code, 200, moved.content)
         child.refresh_from_db()
-        self.assertEqual(child.parent_note_id, self.parent.note_id)  # still pointing at it
+        self.assertIsNone(child.parent_note_id)  # the parent is left behind
         res = self.subs()
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(res.json(), [])

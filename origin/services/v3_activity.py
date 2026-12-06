@@ -414,14 +414,12 @@ def _comment_recipients(surface_type: int, meta: dict) -> set:
         # (MIP-1523): the comment gate honours the folder's role (`get_effective_role`), so the
         # fan-out must reach the people that role lets open it. A personal folder or none adds
         # nobody: there the note has no implicit access path.
-        from origin.models.note.personal_note_models import PersonalNoteMaster
-        from origin.views.utils.note_folder_role import team_folder_reader_user_ids
-
-        folder_id = (
-            PersonalNoteMaster.objects.filter(note_id=note_id)
-            .values_list("folder_id", flat=True)
-            .first()
+        from origin.views.utils.note_folder_role import (
+            effective_folder_id,
+            team_folder_reader_user_ids,
         )
+
+        folder_id = effective_folder_id(note_id)
         return _grantees_of_personal_note(note_id) | team_folder_reader_user_ids(folder_id)
 
     if surface_type == SURFACE_TASK_NOTE:

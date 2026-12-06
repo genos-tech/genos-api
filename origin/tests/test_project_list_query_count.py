@@ -54,11 +54,11 @@ PROJECTS = "/api/v2/project/projects/"
 # Query budgets for a plain team member who is not the owner, counted through
 # the test client the way production `db_n` counts (authentication included).
 #
-#   miss  = 1 auth + 1 team standing (exists, owner and member in one query: MIP-2727; it was 2
-#           for a member) + 1 team-not-deleted + 1 shared-project grants + 1 projects + 1 tags + 1 labels
-#   hit   = 1 auth + 1 team standing + 1 team-not-deleted
-MISS_BUDGET = 7
-HIT_BUDGET = 3
+#   miss  = 1 auth + 1 team standing (not deleted, owner and member in one query: MIP-2727,
+#           MIP-2895) + 1 shared-project grants + 1 projects + 1 tags + 1 labels
+#   hit   = 1 auth + 1 team standing
+MISS_BUDGET = 6
+HIT_BUDGET = 2
 
 
 def _stamp(model, pk_field, pk, when):
@@ -402,3 +402,27 @@ class ProjectListGuardOrderTests(CrossTeamTestCase):
         grants = ExternalGrant._meta.db_table
         touched = [q["sql"][:120] for q in ctx.captured_queries if grants in q["sql"]]
         self.assertEqual(touched, [])
+
+
+class TeamAnswersTests(BaseAPITestCase):
+    """The one lookup allows and refuses as the two before it did (MIP-2895)."""
+
+    def codes(self):
+        cache.clear()
+        team = str(self.team.team_id)
+        return [
+            self.client.get(url, {"team_id": team}).status_code
+            for url in (PROJECTS, "/api/v2/changes/")
+        ]
+
+    def test_an_owner_without_a_membership_row_is_allowed(self):
+        TeamMembers.objects.filter(team=self.team, attendee=self.user).delete()
+        self.authenticate(self.user)
+        self.assertEqual(self.codes(), [200, 200])
+
+    def test_a_deleted_team_is_not_found(self):
+        self.team.is_deleted = True
+        self.team.save()
+        for user in (self.user, self.user2):
+            self.authenticate(user)
+            self.assertEqual(self.codes(), [404, 404])

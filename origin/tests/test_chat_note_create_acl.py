@@ -11,6 +11,7 @@ from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMembe
 from origin.models.common.team_models import TeamMaster
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER
 
@@ -74,6 +75,30 @@ class ChatNoteCreateAclTests(BaseAPITestCase):
         ChannelMember.objects.filter(channel=self.gm, user=self.user2).update(is_deleted=True)
         res = self._post(self.user2, self.gm)
         self.assertEqual(res.status_code, 404)
+        self.assertFalse(ChatNoteMaster.objects.filter(channel=self.gm).exists())
+
+    def _other_team_with_a_chat(self):
+        """A team `self.user` is only a project guest of, with one chat they are in."""
+        other = TeamMaster.objects.create(team_name="Other", owner=self.carol)
+        project = ProjectMaster.objects.create(team=other, project_name="P", owner=self.carol)
+        ProjectMembers.objects.create(team=other, project=project, attendee=self.user)
+        shared = Channel.objects.create(
+            team=other, kind=ChannelKind.GM, title="shared", owner=self.carol
+        )
+        for u, role in ((self.carol, "owner"), (self.user, "member")):
+            ChannelMember.objects.create(channel=shared, user=u, role=role)
+        return other, shared
+
+    def test_a_guest_files_a_note_under_the_chats_team_or_their_own(self):
+        other, shared = self._other_team_with_a_chat()
+        for team in (other, self.team):
+            res = self._post(self.user, shared, team_id=team.team_id)
+            self.assertEqual(res.status_code, 201, res.content)
+
+    def test_a_note_is_not_filed_under_an_unrelated_team(self):
+        other, _shared = self._other_team_with_a_chat()
+        res = self._post(self.user, self.gm, team_id=other.team_id)
+        self.assertEqual(res.status_code, 404, res.content)
         self.assertFalse(ChatNoteMaster.objects.filter(channel=self.gm).exists())
 
     def test_deleted_channel_is_refused(self):

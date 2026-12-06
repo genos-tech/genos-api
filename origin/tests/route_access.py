@@ -148,6 +148,7 @@ REGISTRY = {
     "origin.views.chat.channel_views.ChannelDirectoryView": checked("_verify_team_member"),
     "origin.views.chat.channel_views.ChannelInlineUploadView": checked("_get_channel_for_user"),
     "origin.views.chat.channel_views.ChannelJoinView": checked("_verify_team_member"),
+    "origin.views.chat.channel_views.ChannelIdsView": checked("user_channels_qs"),
     "origin.views.chat.channel_views.ChannelListView": checked(
         "external_objects_by_type", "_manager_or_raise"
     ),
@@ -432,7 +433,7 @@ REGISTRY = {
         "reads nothing itself: runs each listed endpoint's own view, with that view's checks"
     ),
     # views.common.changes_views
-    "origin.views.common.changes_views.ChangesView": checked("is_team_member", "is_project_member"),
+    "origin.views.common.changes_views.ChangesView": checked("team_standing", "is_project_member"),
     # views.common.client_perf_views
     "origin.views.common.client_perf_views.ClientPerfView": signed_in(
         "logs the caller's own interaction timings; reads and writes no workspace data"
@@ -786,7 +787,7 @@ REGISTRY = {
     "origin.views.project.prj_views.ProjectTaskFieldRulesView": checked("_is_member", "can_manage"),
     "origin.views.project.prj_views.ProjectTaskTemplateView": checked("_is_member"),
     "origin.views.project.prj_views.ProjectTemplateDefaultsView": checked("_is_member"),
-    "origin.views.project.prj_views.ProjectsView": checked("is_team_member"),
+    "origin.views.project.prj_views.ProjectsView": checked("team_standing"),
     # views.public.mcp.views
     "origin.views.public.mcp.views.McpView": checked("is_team_member"),
     # views.public.secret_scanning_views

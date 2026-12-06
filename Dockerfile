@@ -84,12 +84,15 @@ ENV GUNICORN_MAX_REQUESTS=300 \
 # it waited about 4 s until the proxy closed them, with nothing answering new
 # connections. With 0 every response closes its connection, so there is nothing
 # idle to wait for. A connection is a cheap hop on Railway's private network.
+# `--config` (MIP-2900): hooks that put the recycle off while an answer is streaming or
+# another request has run long, up to a cap. See `apis/gunicorn_conf.py`.
 CMD ["sh", "-c", "\
   if [ -n \"$GEMINI_SA_BASE64\" ]; then \
     mkdir -p /tmp && echo \"$GEMINI_SA_BASE64\" | base64 -d > /tmp/gemini-sa.json && chmod 600 /tmp/gemini-sa.json; \
   fi && \
   python manage.py collectstatic --noinput && \
   gunicorn apis.wsgi:application \
+    --config python:apis.gunicorn_conf \
     --bind \"[::]:$PORT\" \
     --workers ${WEB_CONCURRENCY:-1} \
     --worker-class gthread \

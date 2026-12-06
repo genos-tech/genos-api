@@ -112,6 +112,16 @@ class _UnreadableAnswer:
         return {}
 
 
+class _TimedOut(_UnreadableAnswer):
+    """A link lookup GitHub did not answer in time (`_LINK_TIMEOUT_SECONDS`): "could not look"."""
+
+
+# One GitHub call of a task's branch / PR lookup may hold a request thread this long (connect, then
+# each read). Other GitHub calls, and the background refresh, keep `_GITHUB_TIMEOUT_SECONDS`.
+_LINK_TIMEOUT_SECONDS = 4
+_GITHUB_TIMEOUT_SECONDS = 15
+
+
 class _GithubCredential:
     """A connected GitHub account as ONE request uses it: what the cache keys
     need (`id`, `ts_updated_at`), the access token, and a tally of the GitHub
@@ -138,6 +148,11 @@ class _GithubCredential:
         # a refusal is not counted, it is the answer for this account.
         self.failed_lookups = 0
         self.failed_repos: set[tuple[str, str]] = set()
+        # Set by the link lookups: the shorter timeout, under which a call that gets no answer
+        # is "could not look" instead of an error. `timed_out` names the pulls lists it hit.
+        self.link_timeout: int | None = None
+        self.gave_up = False
+        self.timed_out: set[tuple[str, str]] = set()
 
     def resolve(self) -> "_GithubCredential":
         if self._token is None:
@@ -203,6 +218,10 @@ class _CredentialSet:
         return sum(c.failed_lookups for c in self._by_account.values())
 
     @property
+    def timed_out(self) -> bool:
+        return any(c.timed_out for c in self._by_account.values())
+
+    @property
     def failed_repos(self) -> set[tuple[str, str]]:
         return {r for c in self._by_account.values() for r in c.failed_repos}
 
@@ -211,25 +230,33 @@ def _credential(account) -> _GithubCredential:
     return account if isinstance(account, _GithubCredential) else _GithubCredential(account)
 
 
-def _github_get_with_token(token: str, path: str, params: dict | None = None):
+def _github_get_with_token(
+    token: str, path: str, params: dict | None = None, *, timeout: int = _GITHUB_TIMEOUT_SECONDS
+):
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
     return requests.get(
-        f"{GITHUB_API_BASE}{path}", headers=headers, params=params or {}, timeout=15
+        f"{GITHUB_API_BASE}{path}", headers=headers, params=params or {}, timeout=timeout
     )
 
 
 def _github_get(
     account: ConnectedAccount | _GithubCredential, path: str, params: dict | None = None
 ):
-    if isinstance(account, _GithubCredential):
-        token = account.resolve().token
-    else:
-        token = get_valid_access_token(account)
-    return _github_get_with_token(token, path, params)
+    if not isinstance(account, _GithubCredential):
+        return _github_get_with_token(get_valid_access_token(account), path, params)
+    token = account.resolve().token
+    if account.link_timeout is None:
+        return _github_get_with_token(token, path, params)
+    try:
+        return _github_get_with_token(token, path, params, timeout=account.link_timeout)
+    except requests.RequestException as exc:
+        logger.warning("GitHub link lookup got no answer: %s", type(exc).__name__)
+        account.gave_up = True
+        return _TimedOut()
 
 
 class GithubMyPullsView(APIView):
@@ -2074,11 +2101,16 @@ def _pull_lists(
             if now - value["at"] > _PULL_CACHE_TTL:
                 stale.append(i)
     if misses:
+        for i in misses:
+            accounts[i].link_timeout = _LINK_TIMEOUT_SECONDS
         fetched = _fetch_pull_lists(
             [accounts[i] for i in misses], [repos[i] for i in misses], [keys[i] for i in misses]
         )
         for i, pulls in zip(misses, fetched):
             out[i] = pulls
+        # A list GitHub was too slow for is fetched again off the request thread, with the
+        # long timeout, so a repo that is always slow still gets cached.
+        stale += [i for i in misses if repos[i] in accounts[i].timed_out]
     if stale:
         _refresh_pull_lists(
             [accounts[i] for i in stale], [repos[i] for i in stale], [keys[i] for i in stale]
@@ -2108,6 +2140,7 @@ def _refresh_pull_lists(accounts: list, repos: list, keys: list[str]) -> None:
         # A copy, so the thread's call and failure tallies stay out of the request's.
         own = copy.copy(account)
         own.upstream, own.failed_lookups, own.failed_repos = 0, 0, set()
+        own.link_timeout, own.gave_up, own.timed_out = None, False, set()
         jobs.append((own, repo, key))
     if not jobs:
         return
@@ -2183,6 +2216,8 @@ def _fetch_pull_lists(accounts: list, repos: list, keys: list[str]) -> list[list
             cache.set(keys[i], _DENIED, _DENIED_CACHE_TTL)
         else:
             accounts[i].failed_repos.add(repos[i])
+            if isinstance(resp, _TimedOut):
+                accounts[i].timed_out.add(repos[i])
     if full:
         # A busy repo (bots, a monorepo): an open PR untouched for a while can sit past the
         # newest page. Open PRs are few, so ask for them too and merge by number.
@@ -2204,6 +2239,8 @@ def _fetch_pull_lists(accounts: list, repos: list, keys: list[str]) -> list[list
             else:
                 # The open list is missing: the answer may be short, so say so and do not keep it.
                 accounts[i].failed_repos.add(repos[i])
+                if isinstance(resp, _TimedOut):
+                    accounts[i].timed_out.add(repos[i])
     return out
 
 
@@ -2235,6 +2272,13 @@ def _fetch_pr_by_number(
             # transient failure is never mistaken for one and is not
             # cached at all.
             return None if _is_denied(cached) else (cached or None)
+    if isinstance(account, _GithubCredential):
+        # These run one after another: once GitHub has not answered, the rest of this request
+        # does not wait for it again.
+        if account.gave_up:
+            _note_failed_lookup(account)
+            return None
+        account.link_timeout = _LINK_TIMEOUT_SECONDS
     resp = _call_github(account, f"/repos/{owner}/{repo}/pulls/{number}")
     if not resp.ok:
         if _is_refusal(resp):
@@ -2488,6 +2532,10 @@ class GithubBranchesForTaskView(APIView):
                     }
                 )
         _log_links("branches_for_task", credentials)
+        if credentials.timed_out:
+            # The app reads an empty list as "no branch" and drops what it shows; an error
+            # keeps it. This route has no way to say "short", so it does not answer at all.
+            return Response({"detail": "github_timeout"}, status=status.HTTP_504_GATEWAY_TIMEOUT)
         return Response({"branches": matches})
 
 

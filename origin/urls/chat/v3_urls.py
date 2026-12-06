@@ -11,6 +11,7 @@ URL shape (see plan §2):
   Channels
     GET    /api/v3/channels/                              list user's channels
     POST   /api/v3/channels/                              create DM/GM/MDM
+    GET    /api/v3/channels/ids/                          id + kind only (socket room joins)
     GET    /api/v3/channels/{id}/                         single channel detail + members
     GET    /api/v3/channels/{id}/members/                 member roster
     POST   /api/v3/channels/{id}/members/                 add member(s) (GM/MDM only)
@@ -68,6 +69,7 @@ from origin.views.chat.channel_restore_views import ChannelRestoreView, DeletedC
 from origin.views.chat.channel_views import (
     ChannelDetailView,
     ChannelDirectoryView,
+    ChannelIdsView,
     ChannelInlineUploadView,
     ChannelJoinView,
     ChannelListView,
@@ -122,6 +124,11 @@ urlpatterns = [
         "api/v3/channels/",
         ChannelListView.as_view(),
         name="v3_channel_list",
+    ),
+    path(
+        "api/v3/channels/ids/",
+        ChannelIdsView.as_view(),
+        name="v3_channel_ids",
     ),
     path(
         "api/v3/channels/changed/",

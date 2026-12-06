@@ -38,12 +38,15 @@ from origin.models.note.personal_note_models import (
 from origin.models.note.recent_note_models import NoteRecentMaster
 from origin.models.note.task_note_models import TaskNoteAttachmentFact, TaskNoteMaster
 from origin.models.note.version_note_models import NoteVersionMaster
+from origin.search_engine.chunkers.note_chunker import refresh_personal_notes
+from origin.search_engine.llm import spend
 from origin.search_engine.purge import purge_note, purge_note_folders
 from origin.services import collab_push
 from origin.services.note_satellites import batched_note_cleanup
 from origin.views.utils.note_acl_resync import (
     collect_folder_subtree_ids,
     collect_note_ids_in_folders,
+    collect_note_subtree_ids,
     purge_notes_from_index,
 )
 from origin.views.utils.note_folder_role import get_folder_role
@@ -197,13 +200,24 @@ def delete_note(*, team_id, family: str, note_id, skill_body: bool = False) -> N
         except model.DoesNotExist:
             raise DeleteRefused("Note not found.", 404)
         forget_note_attachments(code, [note_id])
+        # Sub-notes of a Team Notes note lose the folder's readers with their parent (MIP-2872).
+        below = (
+            collect_note_subtree_ids(note.note_id, team_id) - {note.note_id}
+            if family == "personal"
+            else set()
+        )
         note.delete()
         delete_note_permissions(code, note_id)
         delete_note_versions(code, note_id)
         forget_deleted_notes(code, [note_id])
     # Best-effort, after the commit: chunkers never revisit deleted rows, and the
     # orphan sweep in the reindex cron retries if this fails.
-    purge_note(family, note_id)
+    for gone in (note_id, *sorted(below)):
+        purge_note(family, gone)
+    if below:
+        # Their authors still find them: put them back with the narrower access.
+        with spend.spend_context(surface="index"), spend.spend_purpose("index"):
+            refresh_personal_notes(below)
 
 
 def child_note_count(*, team_id, family: str, note_id) -> int:

@@ -26,7 +26,7 @@ GOLDEN = Path(__file__).parent / "golden" / "changes_response.json"
 URL = "/api/v2/changes/"
 
 # Constant, not "small": see `test_the_cost_does_not_grow_with_the_workspace`.
-MAX_QUERIES = 8
+MAX_QUERIES = 7
 
 
 class ChangesViewCase(ChangeFeedCase):

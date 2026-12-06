@@ -26,6 +26,7 @@ from origin.views.utils.mention_membership import (
     non_member_mentions,
     reachable_mentions,
 )
+from origin.views.utils.note_folder_role import effective_folder_id, get_folder_role
 from origin.views.utils.note_role import (
     ROLE_EDITOR,
     ROLE_OWNER,
@@ -169,7 +170,13 @@ class AllPersonalNoteMetaView(AuthenticatedAPIView):
 
 def _may_nest_under(user_id, parent: dict) -> bool:
     """May `user_id` add a sub-note under `parent`? Reading it is enough; so is being the owner
-    of a note of their own My Notes, which needs no role row."""
+    of a note of their own My Notes, which needs no role row. Under a note in Team Notes the
+    sub-note is shared with the folder's readers, so it takes Editor on the folder, as filing a
+    note there does (MIP-2872)."""
+    folder_id = effective_folder_id(parent["note_id"])
+    if folder_id is not None and is_team_folder(folder_id):
+        role = get_folder_role(user_id, folder_id, parent["team_id"])
+        return role is not None and role <= ROLE_EDITOR
     if get_effective_role(user_id, NOTE_TYPE, parent["note_id"]) is not None:
         return True
     if str(parent["owner_id"]) != str(user_id):
@@ -224,8 +231,6 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
         # write in a public Team Notes folder.
         folder_id = request.data.get("folder_id")
         if folder_id is not None:
-            from origin.views.utils.note_folder_role import get_folder_role  # noqa: PLC0415
-
             # Scoped by folder id alone, and the folder's OWN team is then
             # taken as the note's. A team folder shared with the caller's
             # team belongs to the host, so a lookup scoped to the team the
@@ -435,7 +440,7 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
             # the access gap. Filtering them by folder reach — which an
             # earlier version of this did — meant a mention into a private
             # folder reached nobody and the recipient never learned of it.
-            if not is_team_folder(note.folder_id):
+            if not is_team_folder(effective_folder_id(note.note_id)):
                 reachable = reachable_mentions(full_mentioned, personal_note_id=note.note_id)
                 newly_mentioned_user_ids = [u for u in newly_mentioned_user_ids if u in reachable]
                 all_mentioned_user_ids = [u for u in all_mentioned_user_ids if u in reachable]
@@ -490,7 +495,7 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
                     # those is the per-note dialog's job, not membership.
                     "nonMemberMentions": non_member_mentions(
                         newly_mentioned_user_ids,
-                        folder_id=note.folder_id,
+                        folder_id=effective_folder_id(note.note_id),
                         personal_note_id=note.note_id,
                         exclude_user_ids=[request_user_id],
                     ),

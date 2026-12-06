@@ -773,7 +773,10 @@ class MessagesDeltaView(AuthenticatedAPIView):
         # Refresh with prefetches so the response matches what the
         # delta endpoint and detail endpoint return.
         msg = _prefetched_messages(Message.objects.filter(pk=msg.pk)).first()
-        from origin.serializers.chat.unified_serializers import ActivitySerializer
+        from origin.serializers.chat.unified_serializers import (
+            ActivitySerializer,
+            activity_batch,
+        )
 
         response_data = MessageSerializer(msg).data
         # `_v3_activities` is an internal channel between Django and the
@@ -797,7 +800,13 @@ class MessagesDeltaView(AuthenticatedAPIView):
             body=msg_body,
         ):
             activities = []
-        response_data["_v3_activities"] = ActivitySerializer(activities, many=True).data
+        activity_rows = ActivitySerializer(activities, many=True, context={"message_memo": {}}).data
+        # A genos-sockets that can rebuild the rows asks for them with the shared parts
+        # written once (MIP-2896); any other caller gets whole rows, as before.
+        if body.get("compact_activities") is True:
+            response_data["_v3_activity_batch"] = activity_batch(activity_rows)
+        else:
+            response_data["_v3_activities"] = activity_rows
         _add_member_copy(response_data, msg, request, body)
         # Mentions of people outside the channel are dropped above and
         # never reach anyone — report them so the sender can offer to
