@@ -44,6 +44,8 @@ class _Cmd(BaseCommand):
 def _accept_real_flags(self, parser):
     parser.add_argument("--recreate", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--as-child", action="store_true")
+    parser.add_argument("--heartbeat", default="")
 
 
 def _run(name, *args, body=lambda: None, env=PROD):
@@ -147,9 +149,39 @@ class OperatorAuditTests(TestCase):
                     _run(*argv)
                 self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
 
+    def test_triggered_file_purge_run_does_not_alert_but_is_recorded(self):
+        from origin.services import file_purge
+
+        argv = file_purge._spawn_argv()[3:]  # after python, manage.py, command name
+        self.assertEqual(tuple(argv), operator_audit.ALLOWED_EXACT_ARGV["run_file_purge"])
+        with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+            _run("run_file_purge", *argv, env={**PROD, "RAILWAY_SERVICE_NAME": "backend-django"})
+        self.assertFalse(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+        self.assertEqual(len(_rows(SecurityAction.OPS_COMMAND)), 2)
+        self.assertFalse(OpsAlert.objects.exists())
+
+    def test_file_purge_run_by_hand_still_alerts(self):
+        web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
+        by_hand = (
+            [],
+            ["--as-child"],
+            ["--heartbeat", "file-purge"],
+            ["--as-child", "--heartbeat", "x"],
+        )
+        for args in by_hand:
+            with self.subTest(args=args):
+                seen = len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    _run("run_file_purge", *args, env=web)
+                self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
+
     def test_every_allowed_name_is_a_real_command(self):
         """A typo or a renamed command would silently start alerting again."""
-        listed = operator_audit.ALLOWED_INTERACTIVE | operator_audit.ALLOWED_WITHOUT_ARGS
+        listed = (
+            operator_audit.ALLOWED_INTERACTIVE
+            | operator_audit.ALLOWED_WITHOUT_ARGS
+            | set(operator_audit.ALLOWED_EXACT_ARGV)
+        )
         # `help` and `version` are handled by `ManagementUtility`, not by a command module.
         self.assertEqual(listed - set(get_commands()) - {"help", "version"}, set())
 

@@ -15,7 +15,8 @@ Only when `RAILWAY_ENVIRONMENT=production`. What is written:
   `os:<user>`. A command that is neither in `ALLOWED_INTERACTIVE` nor in
   `ALLOWED_WITHOUT_ARGS` and run bare also writes an `alert.ops_command_unlisted` row, which
   opens an `OpsAlert` that `ops_alert_tick` mails (the alert states the command name and nothing
-  else).
+  else). `ALLOWED_EXACT_ARGV` lists a command that is quiet with one exact argument list
+  (the file purge run that backend-django starts itself).
 - **`shell`** writes `ops.shell_opened` and `ops.shell_closed` and is never on
   the allowlist, so it alerts too. What is typed inside it is NOT captured:
   the row says that a shell was open, not what ran in it. The arguments of
@@ -105,6 +106,15 @@ ALLOWED_WITHOUT_ARGS = frozenset(
     }
 )
 
+# Quiet only with exactly these arguments: the one way backend-django starts a planned job itself
+# (`origin/services/file_purge.py` `_spawn`). The child runs in the web service, where a
+# `--heartbeat` flag is ignored on purpose, so it cannot be told from a person's command by that
+# flag. Any other form (`run_file_purge` bare, another flag) still alerts. The rows are still
+# written; only the alert is skipped. What the run does is set by `FILE_PURGE_MODE`, not a flag.
+ALLOWED_EXACT_ARGV = {
+    "run_file_purge": ("--as-child", "--heartbeat", "file-purge"),
+}
+
 SHELL_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
 
 # The service a person's `railway ssh` lands in. No cron runs there.
@@ -180,7 +190,11 @@ def _flag_value(argv: list[str], flag: str) -> str:
 
 
 def _is_allowed(name: str, rest: list[str]) -> bool:
-    return name in ALLOWED_INTERACTIVE or (name in ALLOWED_WITHOUT_ARGS and not rest)
+    return (
+        name in ALLOWED_INTERACTIVE
+        or (name in ALLOWED_WITHOUT_ARGS and not rest)
+        or ALLOWED_EXACT_ARGV.get(name) == tuple(rest)
+    )
 
 
 def _write(action: str, command: str, who: str, metadata: dict) -> None:

@@ -74,9 +74,9 @@ def token_is_valid(presented: str) -> bool:
     return hmac.compare_digest(presented.encode(), expected.encode())
 
 
-def _spawn() -> subprocess.Popen:
-    """The one place the child is created, so a test can replace it."""
-    argv = [
+def _spawn_argv() -> list[str]:
+    """The child's command line. The operator audit (`ALLOWED_EXACT_ARGV`) knows these arguments."""
+    return [
         sys.executable,
         str(settings.BASE_DIR / "manage.py"),
         "run_file_purge",
@@ -84,6 +84,11 @@ def _spawn() -> subprocess.Popen:
         "--heartbeat",
         CRON_NAME,
     ]
+
+
+def _spawn() -> subprocess.Popen:
+    """The one place the child is created, so a test can replace it."""
+    argv = _spawn_argv()
     return subprocess.Popen(  # noqa: S603 - fixed argv, nothing from the request
         argv,
         stdin=subprocess.DEVNULL,
