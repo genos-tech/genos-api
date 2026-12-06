@@ -78,6 +78,10 @@ from origin.views.common.memory_views import (
     MemoryTopView,
     MemoryTuningView,
 )
+from origin.views.common.mention_group_link_views import (
+    MentionGroupLinkView,
+    MentionGroupPreviewView,
+)
 from origin.views.common.mention_group_views import (
     MentionGroupMembersView,
     MentionGroupResolveView,
@@ -842,6 +846,16 @@ urlpatterns = [
         "api/v2/mention-group/members/",
         MentionGroupMembersView.as_view(),
         name="mention_group_members",
+    ),
+    path(
+        "api/v2/mention-group/links/",
+        MentionGroupLinkView.as_view(),
+        name="mention_group_links",
+    ),
+    path(
+        "api/v2/mention-group/preview/",
+        MentionGroupPreviewView.as_view(),
+        name="mention_group_preview",
     ),
     path(
         "api/v2/mention-group/roles/",

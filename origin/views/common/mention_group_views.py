@@ -11,6 +11,7 @@ from origin.models.common.mention_group_models import (
     MentionGroupRole,
 )
 from origin.models.common.team_models import TeamMembers
+from origin.services import group_links
 from origin.services import mention_group_access as access
 from origin.services.realtime_push import announced_by_sockets
 from origin.services.team_default_chats import add_group_members_to_chat, eligible_user_ids
@@ -258,8 +259,14 @@ class MentionGroupView(AuthenticatedAPIView):
             return _forbidden("Only the group's owners can delete it.")
         # Soft-delete keeps existing message bodies stable; the resolve
         # endpoint returns an empty member set so live fan-out skips them.
-        group.is_deleted = True
-        group.save(update_fields=["is_deleted", "ts_updated_at"])
+        keep = request.data.get("keep_people", request.GET.get("keep_people", True))
+        keep = keep if isinstance(keep, bool) else str(keep).lower() not in {"0", "false", "no"}
+        with transaction.atomic():
+            group.is_deleted = True
+            group.save(update_fields=["is_deleted", "ts_updated_at"])
+            # Linked places: keep everyone as plain members, or remove the people the group
+            # brought in. Then the links go. A no-op while the switch is off.
+            group_links.group_deleted(group, keep_people=keep)
         return Response({"groupId": group.group_id}, status=status.HTTP_200_OK)
 
 
@@ -332,6 +339,8 @@ class MentionGroupMembersView(AuthenticatedAPIView):
                     [m.user_id for m in to_create],
                     announce=not announced_by_sockets(request),
                 )
+                # Linked places take the new members in (MIP-2939); a no-op while the switch is off.
+                group_links.users_added_to_group(group, [m.user_id for m in to_create])
 
         all_member_ids = [
             str(uid)
@@ -369,7 +378,10 @@ class MentionGroupMembersView(AuthenticatedAPIView):
             return _forbidden(
                 state["lockReason"] or "Only the group's owners and managers can change members."
             )
-        MentionGroupMembers.objects.filter(group_id=group_id, user_id=user_id).delete()
+        with transaction.atomic():
+            MentionGroupMembers.objects.filter(group_id=group_id, user_id=user_id).delete()
+            # Access that came only through this group goes with it (decision A).
+            group_links.users_removed_from_group(group, [user_id])
         remaining = [
             str(uid)
             for uid in MentionGroupMembers.objects.filter(group_id=group_id).values_list(
