@@ -58,6 +58,7 @@ SINGLE_WRITE_TOOLS = frozenset(
         "manage_sprint",
         "manage_project",
         "manage_project_members",
+        "manage_mention_group",
         "add_project_tag",
         "manage_project_labels",
         "approve_join_request",

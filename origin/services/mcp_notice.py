@@ -341,12 +341,22 @@ def _note_sharing(args, payload) -> Notice | None:
     title, and it is the model's own view (not changed for a notice), so the notice names neither
     the note nor the person: the row says "shared a note" and the note's access list is one click
     away. A re-share with the same role is noticed too: the tool does not say it changed nothing."""
-    if not payload.get("note_id") or payload.get("action") not in ("share", "unshare"):
+    if not payload.get("note_id") or payload.get("action") not in (
+        "share",
+        "unshare",
+        "share_group",
+        "unlink_group",
+    ):
         return None
+    if payload["action"] == "unlink_group" and not payload.get("removed"):
+        return None  # an unlink that left every share in place changed nobody's access
     item = _note_item(
         {**payload, "note_type": payload.get("note_type") or args.get("note_type")}, args
     )
-    return Notice(VERB_SHARING, "note", 1, [item], action=payload["action"])
+    action = {"share_group": "share", "unlink_group": "unshare"}.get(
+        payload["action"], payload["action"]
+    )
+    return Notice(VERB_SHARING, "note", 1, [item], action=action)
 
 
 def _project_members(args, payload) -> Notice | None:
@@ -354,10 +364,20 @@ def _project_members(args, payload) -> Notice | None:
     it changed nothing, and neither did a `set_role` to the role they already had."""
     project_id = payload.get("project_id")
     action = args.get("action")
-    if not project_id or action not in ("add", "set_role", "remove"):
+    if not project_id or action not in ("add", "set_role", "remove", "add_group", "unlink_group"):
         return None
     if payload.get("already_member"):
         return None
+    if action == "add_group":
+        # A group brought in: a member change only if someone came in (a link always is one).
+        if not payload.get("added") and payload.get("mode") != "sync":
+            return None
+        action = "add"
+    elif action == "unlink_group":
+        # An unlink that left everyone in place changed nobody's access.
+        if not payload.get("removed"):
+            return None
+        action = "remove"
     if action == "set_role" and payload.get("previous_role") == payload.get("role"):
         return None
     return Notice(VERB_MEMBERS, "project", 1, [_project_item(project_id)], action=action)

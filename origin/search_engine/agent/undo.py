@@ -156,6 +156,7 @@ UNDO_SUPPORT: dict[str, str] = {
     "delete_sprint": NONE,
     "manage_project": NONE,
     "manage_project_members": NONE,
+    "manage_mention_group": NONE,
     "add_project_tag": NONE,
     "manage_project_labels": NONE,
     "approve_join_request": NONE,
@@ -241,6 +242,10 @@ UNDO_REASONS: dict[str, tuple[str, str]] = {
     "manage_project_members": (
         NOT_YET,
         "a member is added or a role changes and nobody is told; putting it back is not built",
+    ),
+    "manage_mention_group": (
+        NOT_YET,
+        "a role or a policy changes and nobody is told; putting it back is a new change",
     ),
     "add_project_tag": (NOT_YET, "removing the tag it added is not built"),
     "manage_project_labels": (NO_SNAPSHOT, "the labels' old values are not kept"),

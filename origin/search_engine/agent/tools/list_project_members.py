@@ -20,7 +20,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from origin.models.common.mention_group_models import MentionGroupLink
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.search_engine.agent.tools import group_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.services.hidden_scope import project_hidden_from
 
@@ -55,6 +57,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         )
 
     include_email = args.get("include_email") is True
+    # Who came in through a linked mention group (MIP-2941); nothing while the switch is off.
+    via = group_access.via_by_user(ctx, MentionGroupLink.PROJECT, project_id)
     members = []
     for m in memberships:
         u = m.attendee
@@ -67,6 +71,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         }
         if include_email:
             member["email"] = u.email or ""
+        member.update(via.get(str(u.id), {}))
         members.append(member)
 
     return {
@@ -85,7 +90,8 @@ LIST_PROJECT_MEMBERS = Tool(
         "'who's working on the redesign?' questions — NOT get_team_members, "
         "which lists the whole team regardless of project. Requires the "
         "project_id (find it via list_projects first if you only have a "
-        "name). You must be a member of the project yourself."
+        "name). You must be a member of the project yourself. Where a mention group is "
+        "linked to the project, a member who came in through it also has `via_groups`."
     ),
     parameters_schema={
         "type": "OBJECT",

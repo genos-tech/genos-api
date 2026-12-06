@@ -118,6 +118,7 @@ from origin.search_engine.agent.tools.get_workload_distribution import (
 from origin.search_engine.agent.tools.list_calendar_events import LIST_CALENDAR_EVENTS
 from origin.search_engine.agent.tools.list_calendars import LIST_CALENDARS
 from origin.search_engine.agent.tools.list_channel_members import LIST_CHANNEL_MEMBERS
+from origin.search_engine.agent.tools.list_mention_groups import LIST_MENTION_GROUPS
 from origin.search_engine.agent.tools.list_milestones import LIST_MILESTONES
 from origin.search_engine.agent.tools.list_my_chats import LIST_MY_CHATS
 from origin.search_engine.agent.tools.list_my_inbox import LIST_MY_INBOX
@@ -142,6 +143,7 @@ from origin.search_engine.agent.tools.list_task_dependencies import LIST_TASK_DE
 from origin.search_engine.agent.tools.list_tasks import LIST_TASKS
 from origin.search_engine.agent.tools.list_today_todos import LIST_TODAY_TODOS
 from origin.search_engine.agent.tools.list_uncompleted_todos import LIST_UNCOMPLETED_TODOS
+from origin.search_engine.agent.tools.manage_mention_group import MANAGE_MENTION_GROUP
 from origin.search_engine.agent.tools.manage_milestone import MANAGE_MILESTONE
 from origin.search_engine.agent.tools.manage_note_folder import MANAGE_NOTE_FOLDER
 from origin.search_engine.agent.tools.manage_note_sharing import MANAGE_NOTE_SHARING
@@ -236,6 +238,8 @@ for _t in (
     # --- Read tools — membership rosters (A1-ext) ---
     LIST_PROJECT_MEMBERS,
     LIST_CHANNEL_MEMBERS,
+    # --- Read tools (MIP-2941) — the team's mention groups ---
+    LIST_MENTION_GROUPS,
     # --- Read tools (MIP-707) — a project's tag catalogue ---
     LIST_PROJECT_TAGS,
     # --- Write tools (Phase 11) ---
@@ -319,6 +323,7 @@ for _t in (
     # --- Write tools (MIP-882) — projects and who is in them ---
     MANAGE_PROJECT,
     MANAGE_PROJECT_MEMBERS,
+    MANAGE_MENTION_GROUP,
     ADD_PROJECT_TAG,
     MANAGE_PROJECT_LABELS,
     APPROVE_JOIN_REQUEST,
@@ -372,6 +377,8 @@ __all__ = [
     "GET_CALENDAR_EVENT",
     "MANAGE_PROJECT",
     "MANAGE_PROJECT_MEMBERS",
+    "MANAGE_MENTION_GROUP",
+    "LIST_MENTION_GROUPS",
     "ADD_PROJECT_TAG",
     "MANAGE_PROJECT_LABELS",
     "APPROVE_JOIN_REQUEST",

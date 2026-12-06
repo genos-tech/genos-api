@@ -283,6 +283,7 @@ ARCHIVE_GUARDED_TOOLS = frozenset(
         "delete_sprint",
         "manage_project",
         "manage_project_members",
+        "manage_mention_group",
         "add_project_tag",
         "manage_project_labels",
     }
@@ -899,7 +900,8 @@ CATALOG: tuple[McpTool, ...] = (
         description=(
             "Who is in ONE chat: each member's `user_id`, `username` and `role`, "
             "by `channel_id` (the `chat_id` from `list_my_chats`). The caller "
-            "must be in the chat. Only chats that belong to this team: a chat "
+            "must be in the chat; a member who came in through a linked mention "
+            "group also has `via_groups`. Only chats that belong to this team: a chat "
             "another team shared with it is refused here, though "
             "`get_chat_thread` can read it. For the whole team use "
             "`get_team_members`; for a project's roster, `list_project_members`."
@@ -940,7 +942,22 @@ CATALOG: tuple[McpTool, ...] = (
         description=(
             "The members of ONE project, with their user ids — not the whole "
             "team. Use it before assigning work inside a project, since only "
-            "a member of it can be given a task there."
+            "a member of it can be given a task there. A member who came in "
+            "through a linked mention group also has `via_groups`."
+        ),
+    ),
+    McpTool(
+        name="list_mention_groups",
+        registry_name="list_mention_groups",
+        description=(
+            "The team's mention groups (like @design): `group_id`, name, description "
+            "and member count. Use it to turn a group's name into the `group_id` that "
+            "`manage_project_members` ('add_group'), `manage_note_sharing` "
+            "('share_group') and `manage_mention_group` take. `query` narrows by "
+            "name. Where group links are on for the team it also shows your role "
+            "(owner, manager or admin), who may change members and whether that is "
+            "locked, and how many places the group is linked to; a group's owners "
+            "also see the places they can open and who holds a role."
         ),
     ),
     McpTool(
@@ -2004,8 +2021,37 @@ CATALOG: tuple[McpTool, ...] = (
             "viewers and guests, and the owner can't be removed. **Not "
             "reversible from here** (adding them back is a new 'add'). "
             "`unassign_open_tasks: true` also takes them off their open tasks "
-            "and milestones in this project. Get `project_id` from "
-            "`list_projects`."
+            "and milestones in this project. `action` 'add_group' brings in a "
+            "mention group (`group_id` from `list_mention_groups`): `mode` 'once' "
+            "adds the people it has now and stops there; `mode` 'sync' links the "
+            "group, so people who join or leave it later get or lose access to the "
+            "project (the owner or an editor only; `role` 'editor' or 'viewer', "
+            "default 'viewer'). `action` 'unlink_group' removes a link "
+            "(`keep_people` true by default: everyone stays a member). The group "
+            "actions answer 'not available for this team yet' where group links are "
+            "not on. Get `project_id` from `list_projects`."
+        ),
+        write=True,
+        destructive=True,
+    ),
+    # Gated like `manage_project_members`: roles and the members policy decide who can put people
+    # into a group, and through a linked group into projects and notes (MIP-2941).
+    McpTool(
+        name="manage_mention_group",
+        registry_name="manage_mention_group",
+        description=(
+            "Give or take a role in a mention group, or change who may change its "
+            "members. **Roles decide who can put people into a group, and through a "
+            "linked group into projects and notes, and nothing on this surface asks "
+            "the user first**, so it needs a write-scoped API key that its owner "
+            "also opted into destructive tools. Only the group's owners and team "
+            "admins may. `action` 'set_role': `role` 'owner', 'manager' or 'none' to "
+            "clear it, for `user_id` (from `get_team_members`); a group keeps at "
+            "least one owner. `action` 'set_policy': `policy` 'anyone' (every team "
+            "member may change members) or 'managers' (owners and managers only); a "
+            "group linked to a private place stays on 'managers'. Get `group_id`, "
+            "your role and the current policy from `list_mention_groups`. Answers "
+            "'not available for this team yet' where group links are not on."
         ),
         write=True,
         destructive=True,
@@ -2238,7 +2284,14 @@ CATALOG: tuple[McpTool, ...] = (
             "into destructive tools, the same opt-in a delete needs. `action` "
             "'share' gives `user_id` (from `get_team_members`) the `role` 'editor' or "
             "'viewer', never owner, or changes the role they have; 'unshare' takes "
-            "their share away. Only the note's owner may; `list_note_access` shows "
+            "their share away. 'share_group' shares with a mention group "
+            "(`group_id` from `list_mention_groups`; My Notes and shared notes): "
+            "`mode` 'once' shares with the people it has now and stops there, `mode` "
+            "'sync' links the group so people who join or leave it later get or lose "
+            "access; `role` 'editor' or 'viewer' (default 'viewer'). 'unlink_group' "
+            "removes a link (`keep_people` true by default). The group actions answer "
+            "'not available for this team yet' where group links are not on. Only the "
+            "note's owner may; `list_note_access` shows "
             "the current shares and whether you may. The person is not notified. "
             "Name the note by its Genos URL, or by its numeric id with `note_type`."
         ),
