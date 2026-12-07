@@ -116,6 +116,14 @@ from origin.views.common.ownership_claim_views import (
     TeamOwnershipClaimRespondView,
     TeamOwnershipClaimStatusView,
 )
+from origin.views.common.passkey_signin_views import (
+    ConfirmPasskeyView,
+    PasskeyReauthOptionsView,
+    PasskeySecondStepOptionsView,
+    PasskeySecondStepView,
+    PasskeySignInOptionsView,
+    PasskeySignInVerifyView,
+)
 from origin.views.common.passkey_views import (
     PasskeyDetailView,
     PasskeyListView,
@@ -212,6 +220,32 @@ urlpatterns = [
     path("api/v2/user/signup/", user_list, name="signup"),
     path("api/v2/user/signin/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("api/v2/user/signin/mfa/", SignInMfaView.as_view(), name="signin_mfa"),
+    path(
+        "api/v2/user/signin/passkey/options/",
+        PasskeySignInOptionsView.as_view(),
+        name="signin_passkey_options",
+    ),
+    path(
+        "api/v2/user/signin/passkey/verify/",
+        PasskeySignInVerifyView.as_view(),
+        name="signin_passkey_verify",
+    ),
+    path(
+        "api/v2/user/signin/mfa/passkey/options/",
+        PasskeySecondStepOptionsView.as_view(),
+        name="signin_mfa_passkey_options",
+    ),
+    path(
+        "api/v2/user/signin/mfa/passkey/",
+        PasskeySecondStepView.as_view(),
+        name="signin_mfa_passkey",
+    ),
+    path(
+        "api/v2/user/passkeys/reauth/options/",
+        PasskeyReauthOptionsView.as_view(),
+        name="passkey_reauth_options",
+    ),
+    path("api/v2/user/confirm-passkey/", ConfirmPasskeyView.as_view(), name="confirm_passkey"),
     path("api/v2/user/passkeys/", PasskeyListView.as_view(), name="passkey_list"),
     path(
         "api/v2/user/passkeys/<uuid:passkey_id>/",

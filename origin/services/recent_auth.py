@@ -12,9 +12,9 @@ makes every token still in a browser worthless, and a token cannot be carried to
 account. It proves "the password was typed in the last ten minutes by whoever holds this
 token", which is exactly the claim a thief with only the access token cannot make.
 
-An account with no usable password (sign-in through Google or GitHub) has nothing to type, so
-the gate does not apply to it; the owner email (`credential_alert`) still goes out. A second
-factor for those accounts is MIP-2239.
+An account with no usable password (sign-in through Google or GitHub) has nothing to type. With
+passkeys off the gate does not apply to it; with passkeys on it is asked for a passkey or a fresh
+provider sign-in (`sensitive_refusal`). The owner email (`credential_alert`) goes out either way.
 """
 
 from __future__ import annotations
@@ -38,8 +38,10 @@ CODE = "recent_auth_required"
 # An account with no password proves itself by a fresh Google/GitHub sign-in instead: the
 # access token carries `auth_time` (set when the provider sign-in minted it, kept by refresh
 # rotation), and the gate asks for it to be this recent (MIP-2980, Ken's decision of 2026-12-07).
-FRESH_SIGNIN_SECONDS = 600
+FRESH_SIGNIN_SECONDS = 300
 SIGNIN_CODE = "recent_signin_required"
+# A password-less account that already has a passkey is asked for it again (MIP-2981).
+PASSKEY_CODE = "recent_passkey_required"
 AUTH_TIME_CLAIM = "auth_time"
 
 
@@ -107,22 +109,47 @@ def fresh_signin(request) -> bool:
     return 0 <= age <= FRESH_SIGNIN_SECONDS
 
 
+def _has_passkey(user) -> bool:
+    from origin.models.common.passkey_models import UserPasskey  # noqa: PLC0415
+
+    return UserPasskey.objects.filter(user=user, suspended_at__isnull=True).exists()
+
+
 def passkey_refusal(request) -> Response | None:
     """The gate for adding or removing a passkey. Password accounts: the same typed-password
-    token as an API key (`refusal`). Accounts with no password: a fresh provider sign-in."""
+    token as an API key (`refusal`). Accounts with no password: the token a passkey gave
+    (`POST /confirm-passkey/`), or a fresh provider sign-in (adding the first passkey)."""
     user = request.user
     if required_for(user):
         return refusal(request)
-    if fresh_signin(request):
+    data = request.data if isinstance(request.data, dict) or hasattr(request.data, "get") else {}
+    if is_valid(user, data.get("recent_auth_token")) or fresh_signin(request):
         return None
+    has_passkey = _has_passkey(user)
     return Response(
         {
-            "error": "Sign in again with your provider to continue.",
-            "code": SIGNIN_CODE,
-            "window_seconds": FRESH_SIGNIN_SECONDS,
+            "error": (
+                "Confirm it's you with your passkey to continue."
+                if has_passkey
+                else "Sign in again with your provider to continue."
+            ),
+            "code": PASSKEY_CODE if has_passkey else SIGNIN_CODE,
+            "window_seconds": WINDOW_SECONDS if has_passkey else FRESH_SIGNIN_SECONDS,
         },
         status=status.HTTP_403_FORBIDDEN,
     )
+
+
+def sensitive_refusal(request) -> Response | None:
+    """The gate for an API key, a webhook or an AI-app connection. Unchanged for a password
+    account and while passkeys are off. An account with no password used to be let through
+    (nothing to type); with passkeys on it is asked for a passkey, or a fresh provider sign-in,
+    so a stolen access token alone cannot plant a lasting foothold there either."""
+    from origin.services import passkeys  # noqa: PLC0415
+
+    if required_for(request.user) or not passkeys.enabled():
+        return refusal(request)
+    return passkey_refusal(request)
 
 
 def note_failure(user, request) -> None:
