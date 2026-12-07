@@ -118,6 +118,18 @@ _SECRET_KEY_PREFIXES = ("sk_", "rk_")
 # repeating on every `billing_enabled()` probe (config/plans fetches).
 _bad_key_warned = ""
 
+# Checkout and billing calls run on a request thread, so they do not keep the
+# SDK's defaults (80 s per attempt, 2 retries). The timeout is per attempt
+# (connect, and each wait for data); with one retry a call that gets no answer
+# gives up after about 10 s. The SDK sends the same Idempotency-Key on the retry
+# of a POST, so a write is not applied twice. The error is an `Exception`, so
+# every caller treats it like any other Stripe failure.
+STRIPE_TIMEOUT_SECONDS = 5
+STRIPE_MAX_NETWORK_RETRIES = 1
+
+# One per process; the client keeps one HTTP session per thread.
+_http_client = None
+
 
 def _secret_key_error(secret: str) -> str | None:
     """None if `secret` looks like a server-side key, else the reason."""
@@ -150,6 +162,11 @@ def _stripe():
     except ImportError:
         raise BillingError("The `stripe` package is not installed.")
     stripe.api_key = secret
+    global _http_client
+    if _http_client is None:
+        _http_client = stripe.RequestsClient(timeout=STRIPE_TIMEOUT_SECONDS)
+    stripe.default_http_client = _http_client
+    stripe.max_network_retries = STRIPE_MAX_NETWORK_RETRIES
     return stripe
 
 
