@@ -39,6 +39,7 @@ from origin.views.utils.note_role import (
 )
 from origin.views.utils.note_version import (
     snapshot_note_version,
+    ts_edited,
 )
 from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
@@ -364,6 +365,7 @@ class ChatNoteMasterView(AuthenticatedAPIView):
                 parentNoteId=F("parent_note_id"),
                 tsCreated=F("ts_created_at"),
                 tsUpdated=F("ts_updated_at"),
+                tsEdited=ts_edited(NOTE_TYPE),
                 bodyFormat=F("body_format"),
             )
             .order_by("tsCreated")  # ASC by created at
@@ -381,6 +383,7 @@ class ChatNoteMasterView(AuthenticatedAPIView):
                 "body",
                 "tsCreated",
                 "tsUpdated",
+                "tsEdited",
                 "bodyFormat",
             )
         )
@@ -709,6 +712,7 @@ class SingleChatNoteView(AuthenticatedAPIView):
                 parentNoteId=F("parent_note_id"),
                 tsCreated=F("ts_created_at"),
                 tsUpdated=F("ts_updated_at"),
+                tsEdited=ts_edited(NOTE_TYPE),
                 bodyFormat=F("body_format"),
             )
             .values(
@@ -726,6 +730,7 @@ class SingleChatNoteView(AuthenticatedAPIView):
                 "body",
                 "tsCreated",
                 "tsUpdated",
+                "tsEdited",
                 "bodyFormat",
             )
         )
