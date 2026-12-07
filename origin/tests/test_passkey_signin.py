@@ -339,6 +339,26 @@ class TestCounter(PasskeySigninBase):
         self.assertFalse(SecurityEvent.objects.filter(action=SecurityAction.PASSKEY_SUSPENDED))
 
 
+class TestHardening(PasskeySigninBase):
+    def test_a_counter_reported_as_zero_after_counting_is_refused(self):
+        self.assertEqual(self.signin(sign_count=5).status_code, 200)
+        self.assertEqual(self.signin(sign_count=0).status_code, 401)
+
+    def test_a_malformed_response_is_a_refusal_not_a_crash(self):
+        cid, challenge, _ = self.begin(SIGNIN_OPTIONS)
+        credential = self.device.assert_(challenge)
+        credential["response"] = ["x"]
+        res = self.client.post(
+            SIGNIN_VERIFY, {"challenge_id": cid, "credential": credential}, format="json"
+        )
+        self.assertEqual(res.status_code, 401)
+
+    def test_an_unverified_email_account_cannot_sign_in_with_a_passkey(self):
+        self.user.is_email_verified = False
+        self.user.save(update_fields=["is_email_verified"])
+        self.assertEqual(self.signin().status_code, 401)
+
+
 class TestSecondStep(PasskeySigninBase):
     def setUp(self):
         super().setUp()
