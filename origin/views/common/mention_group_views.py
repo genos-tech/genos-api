@@ -10,6 +10,7 @@ from origin.models.common.mention_group_models import (
     MentionGroupMembers,
     MentionGroupRole,
 )
+from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMembers
 from origin.services import group_link_actions as actions
 from origin.services import group_links
@@ -194,6 +195,7 @@ class MentionGroupView(AuthenticatedAPIView):
             return err
 
         state = _state_for(request, group)
+        policy_changed = False
         if state is not None:
             touches_group = "group_name" in request.data or "description" in request.data
             if touches_group and not access.may_edit_group(state, group):
@@ -209,6 +211,7 @@ class MentionGroupView(AuthenticatedAPIView):
                         {"error": refused.message, **refused.extra}, status=refused.status
                     )
                 group.members_policy = policy
+                policy_changed = True
         # Partial update — only touch fields the caller supplied.
         if "group_name" in request.data:
             new_name = (request.data.get("group_name") or "").strip().lower()
@@ -232,6 +235,13 @@ class MentionGroupView(AuthenticatedAPIView):
         if "description" in request.data:
             group.description = request.data.get("description") or ""
         group.save()
+        if policy_changed:
+            actions.record_group_event(
+                SecurityAction.ROLE_CHANGED,
+                group,
+                change="members_policy",
+                members_policy=group.members_policy,
+            )
         if state is not None:
             state = access.group_state(group, request.user.id)
             access.add_lock_places([group], {group.group_id: state}, request.user.id)
