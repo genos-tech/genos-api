@@ -283,6 +283,12 @@ def record_security_event(
         _alert(SecurityAction.ALERT_EXPORT, event, {"summary": "account data exported"})
     elif action.startswith("alert."):
         _page(event)
+    elif action == SecurityAction.PASSKEY_SUSPENDED and (metadata or {}).get("paused"):
+        # Mailed from the event, so every code path that pauses a passkey tells its owner.
+        # `paused` is false for the detector's shadow mode, which only records.
+        from origin.services import passkey_alert  # noqa: PLC0415 — it imports this module
+
+        passkey_alert.notify_paused(event.target_id)
     return event
 
 
