@@ -27,9 +27,10 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from apis.request_id import describe_exception
+from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
-from origin.services import demo_v2, mfa, signin_backoff, turnstile
+from origin.services import demo_v2, mfa, passkeys, signin_backoff, turnstile
 from origin.services.credential_revocation import end_all_credentials, recent_webhooks
 from origin.services.demo_seeder import (
     DEMO_LANGUAGES,
@@ -1194,6 +1195,11 @@ class PasswordResetRequestView(APIView):
             # also leak that the email exists). Everything the thread needs is read here.
             pk, to, name = user.pk, user.email, user.username
             expiry = settings.PASSWORD_RESET_TOKEN_EXPIRY_MINUTES
+            # A reset keeps passkeys, so the mail says how many there are to check.
+            passkey_count = (
+                UserPasskey.objects.filter(user=user).count() if passkeys.enabled() else 0
+            )
+            review_url = f"{settings.FRONTEND_BASE_URL}/workspace?settings=security"
             run_after_response(
                 lambda: send_templated_email(
                     to=to,
@@ -1203,6 +1209,8 @@ class PasswordResetRequestView(APIView):
                         "reset_url": reset_url,
                         "expiry_minutes": expiry,
                         "user_name": name,
+                        "passkey_count": passkey_count,
+                        "passkey_review_url": review_url,
                     },
                 ),
                 # The type only: a mail error's text quotes the address (MIP-622).
