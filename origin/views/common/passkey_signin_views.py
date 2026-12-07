@@ -53,6 +53,13 @@ NOT_ACCEPTED = "passkey_not_accepted"
 _NOT_ACCEPTED_TEXT = "That passkey didn't work. Try again, or sign in with your password."
 
 
+# Refusals of "Confirm it's you" that count as a wrong answer. An expired or already used
+# challenge (a double click, a slow prompt) is not one.
+_GUESS_REASONS = frozenset(
+    {"unknown_credential", "other_account", "handle_mismatch", "bad_assertion", "counter"}
+)
+
+
 class PasskeySignInBurstThrottle(AuthThrottle):
     rate = "60/min"
     scope = "passkey_signin_burst"
@@ -113,10 +120,10 @@ def _record_refusal(request, exc: passkey_auth.AuthRefused, *, stage: str) -> No
     """The reason goes to the trail (against the owner when the credential is theirs), never
     into the answer."""
     owner = exc.passkey.user if exc.passkey is not None and exc.reason != "other_account" else None
+    # The owner is the target, not the actor, as for a wrong password: nobody has signed in.
     record_security_event(
         SecurityAction.SIGNIN_FAILED,
         request=request,
-        actor=owner,
         target_type="user" if owner else "",
         target_id=owner.pk if owner else "",
         metadata={"method": "passkey", "stage": stage, "reason": exc.reason},
@@ -269,8 +276,9 @@ class ConfirmPasskeyView(_ReauthView):
                 user=request.user,
                 request=request,
             )
-        except passkey_auth.AuthRefused:
-            recent_auth.note_failure(request.user, request)
+        except passkey_auth.AuthRefused as exc:
+            if exc.reason in _GUESS_REASONS:
+                recent_auth.note_failure(request.user, request)
             return _not_accepted()
         except passkey_challenges.ChallengeStoreUnavailable:
             return unavailable()

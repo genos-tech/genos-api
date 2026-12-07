@@ -136,3 +136,36 @@ class TestProviderSignInAsksTheUser(PasskeySigninBase):
     @override_settings(PASSKEYS_ENABLED=False)
     def test_with_the_switch_off_github_sign_in_is_unchanged(self):
         self.assertNotIn("prompt=", self._url("login"))
+
+
+class TestRefusalsAreRecordedFairly(PasskeySigninBase):
+    def test_a_refused_signin_names_the_owner_as_target_not_as_actor(self):
+        res = self.signin(user_verified=False)
+        self.assertEqual(res.status_code, 401)
+        event = SecurityEvent.objects.get(action=SecurityAction.SIGNIN_FAILED)
+        self.assertIsNone(event.actor_id)
+        self.assertEqual(event.target_id, str(self.user.pk))
+
+    def test_a_spent_challenge_is_not_counted_as_a_guess(self):
+        self.authenticate()
+        cid, challenge, _ = self.begin(REAUTH_OPTIONS)
+        body = {"challenge_id": cid, "credential": self.device.assert_(challenge)}
+        self.assertEqual(self.client.post(CONFIRM, body, format="json").status_code, 200)
+        self.assertEqual(self.client.post(CONFIRM, body, format="json").status_code, 401)
+        self.assertFalse(SecurityEvent.objects.filter(action=SecurityAction.RECENT_AUTH_FAILED))
+
+    @override_settings(CREDENTIAL_AUTOSUSPEND_MODE="enforce")
+    def test_losing_a_race_on_the_counter_refuses_without_pausing(self):
+        row = UserPasskey.objects.filter(user=self.user)
+
+        def another_request_wins(stored, new):
+            row.update(sign_count=10)
+            return True
+
+        with mock.patch(
+            "origin.services.passkeys.check_counter", side_effect=another_request_wins
+        ):
+            res = self.signin(sign_count=5)
+        self.assertEqual(res.status_code, 401)
+        self.assertIsNone(row.get().suspended_at)
+        self.assertEqual(row.get().sign_count, 10)

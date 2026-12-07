@@ -12,9 +12,9 @@ makes every token still in a browser worthless, and a token cannot be carried to
 account. It proves "the password was typed in the last ten minutes by whoever holds this
 token", which is exactly the claim a thief with only the access token cannot make.
 
-An account with no usable password (sign-in through Google or GitHub) has nothing to type, so
-the gate does not apply to it; the owner email (`credential_alert`) still goes out. A second
-factor for those accounts is MIP-2239.
+An account with no usable password (sign-in through Google or GitHub) has nothing to type. With
+passkeys off the gate does not apply to it; with passkeys on it is asked for a passkey or a fresh
+provider sign-in (`sensitive_refusal`). The owner email (`credential_alert`) goes out either way.
 """
 
 from __future__ import annotations

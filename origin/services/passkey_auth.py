@@ -200,13 +200,13 @@ def verify(credential, challenge_id, purpose: str, *, user=None, request=None) -
     changes = {"backup_state": bool(verified.credential_backed_up)}
     if new > 0:
         changes["sign_count"] = new
-        # Atomic: a concurrent request that carried the same count loses here.
+        # Atomic: a concurrent request that carried the same or a higher count wins.
         won = UserPasskey.objects.filter(pk=passkey.pk).filter(
             Q(sign_count=0) | Q(sign_count__lt=new)
         ).update(**changes)
         if not won:
-            _counter_regressed(passkey, request=request)
-            raise AuthRefused("counter", passkey)
+            # Two uses can arrive out of order, so this refuses without pausing the passkey.
+            raise AuthRefused("counter_race", passkey)
     else:
         UserPasskey.objects.filter(pk=passkey.pk).update(**changes)
     passkeys.touch_last_used(passkey)
