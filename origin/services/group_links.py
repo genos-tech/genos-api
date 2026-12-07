@@ -298,9 +298,33 @@ def mark_excluded(target_type, target_id, user_id) -> None:
     """The person left the place or was taken out by hand: the link does not put them back."""
     if not _anything_on():
         return
+    target_id = str(target_id)
     MentionGroupLinkHold.objects.filter(
-        target_type=target_type, target_id=str(target_id), user_id=user_id
+        target_type=target_type, target_id=target_id, user_id=user_id
     ).update(excluded=True)
+    # Every link on the place keeps the exclusion, also one that held nobody for this person: a
+    # person nothing held would otherwise be put back when a group adds them, and an unlink of the
+    # one link that held them would lose the marker.
+    held = set(
+        MentionGroupLinkHold.objects.filter(
+            target_type=target_type, target_id=target_id, user_id=user_id
+        ).values_list("link_id", flat=True)
+    )
+    rows = [
+        MentionGroupLinkHold(
+            link_id=pk,
+            user_id=user_id,
+            target_type=target_type,
+            target_id=target_id,
+            excluded=True,
+        )
+        for pk in MentionGroupLink.objects.filter(
+            target_type=target_type, target_id=target_id
+        ).values_list("pk", flat=True)
+        if pk not in held
+    ]
+    if rows:
+        MentionGroupLinkHold.objects.bulk_create(rows, ignore_conflicts=True)
 
 
 def reconcile_link(link, *, apply: bool = False) -> dict:
