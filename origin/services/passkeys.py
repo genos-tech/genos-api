@@ -27,8 +27,13 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
+from webauthn.helpers import bytes_to_base64url
 
-from origin.models.common.passkey_models import LABEL_MAX_LENGTH, UserPasskey
+from origin.models.common.passkey_models import (
+    LABEL_MAX_LENGTH,
+    UserPasskey,
+    WebAuthnUserHandle,
+)
 from origin.models.common.security_event_models import SecurityAction
 from origin.services.security_events import record_security_event
 
@@ -64,6 +69,22 @@ def expected_origins() -> list[str]:
     host = parts.hostname.lower()
     port = f":{parts.port}" if parts.port else ""
     return [f"{parts.scheme.lower()}://{host}{port}"]
+
+
+def accepted_credentials(user) -> dict | None:
+    """What the browser's `signalAllAcceptedCredentials` takes, so the password manager can stop
+    offering a passkey that was removed. For the owner's own browser only, never for a log or an
+    audit row. Paused passkeys are listed too: the password manager drops whatever is missing, and
+    a paused passkey can come back. None when the account never had a handle."""
+    handle = WebAuthnUserHandle.objects.filter(user=user).values_list("handle", flat=True).first()
+    if handle is None:
+        return None
+    ids = UserPasskey.objects.filter(user=user).values_list("credential_id", flat=True)
+    return {
+        "rpId": rp_id(),
+        "userId": bytes_to_base64url(bytes(handle)),
+        "allAcceptedCredentialIds": [bytes_to_base64url(bytes(i)) for i in ids],
+    }
 
 
 def check_counter(stored: int, new: int) -> bool:
