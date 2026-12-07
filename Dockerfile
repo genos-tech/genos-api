@@ -1,6 +1,6 @@
-# python:3.11-slim, pinned by digest (MIP-2269): a re-tagged image cannot change
+# python:3.13-slim, pinned by digest (MIP-2269): a re-tagged image cannot change
 # what we build on. Dependabot (docker) moves the digest when the tag is rebuilt.
-FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

@@ -82,8 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-    # Dockerfile is python:3.11-slim and the code has no 3.12+ syntax, so 3.11
-    # is the correct prod-parity version here.
+    # Dockerfile is python:3.13-slim (MIP-2967), so 3.13 is the prod-parity
+    # version here.
     env:
       PIPENV_PIPFILE: ${{ github.workspace }}/Pipfile
       PIPENV_VENV_IN_PROJECT: "1"
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: setup-python
         with:
-          python-version: "3.11"
+          python-version: "3.13"
       # The database is thrown away with the job, so it need not survive a crash:
       # no waiting for the disk (MIP-2856). All three settings apply on reload.
       - name: Turn off Postgres durability
@@ -212,7 +212,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.13"
       # ruff is a standalone binary; no project deps or DB needed. Pinned,
       # so a new ruff release can't change what this job reports overnight;
       # keep it in step with requirements-dev.txt. Lints the whole repo
@@ -238,7 +238,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.13"
       - run: pip install pipenv==2026.7.1 pip-audit==2.10.1
       - name: Audit the locked production deps
         run: |
