@@ -2016,6 +2016,9 @@ class TeamMemberRoleView(AuthenticatedAPIView):
         row.member_role = member_role
         row.save(update_fields=["member_role", "ts_updated_at"])
         if previous_role != member_role:
+            from origin.services import group_links
+
+            group_links.creator_rights_changed(team.team_id, user_id)
             record_security_event(
                 SecurityAction.ROLE_CHANGED,
                 request=request,

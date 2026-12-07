@@ -99,8 +99,10 @@ def record_group_event(action, group, **metadata) -> None:
     )
 
 
-def link_payload(link, group_name=None) -> dict:
-    return {
+def link_payload(link, group_name=None, *, with_suspension=True) -> dict:
+    """The link as the API sends it. `with_suspension` adds `suspended` and `suspendedReason`
+    (MIP-2975): for the group's owners and the place's managers only."""
+    payload = {
         "linkId": link.pk,
         "groupId": link.group_id,
         "groupName": group_name,
@@ -110,6 +112,51 @@ def link_payload(link, group_name=None) -> dict:
         "createdBy": str(link.created_by_id) if link.created_by_id else None,
         "tsCreatedAt": link.ts_created_at.isoformat() if link.ts_created_at else None,
     }
+    if with_suspension:
+        payload["suspended"] = link.suspended_at is not None
+        payload["suspendedReason"] = (link.suspended_reason or None) if link.suspended_at else None
+    return payload
+
+
+def reconfirm_link(actor_id, link_id) -> MentionGroupLink:
+    """A manager of the place takes over a suspended link: they become its creator, the flag goes
+    and the group is caught up. 404 for a link or place the actor cannot see; 403 when they cannot
+    manage the place; 409 when the link is not suspended."""
+    key = as_int(link_id)
+    link = MentionGroupLink.objects.select_related("group").filter(pk=key).first() if key else None
+    if link is None or link.group.is_deleted:
+        raise _not_found()
+    group = link.group
+    if not is_group_member_of_team(group.team_id, actor_id) or not access.links_enabled(
+        group.team_id
+    ):
+        raise _not_found()
+    adapter, place = load_place(group.team_id, actor_id, link.target_type, link.target_id)
+    if place is None:
+        raise _not_found()
+    if not adapter.can_manage(place, actor_id):
+        raise GroupActionRefused(403, "Only the place's managers can confirm this link.")
+    if link.suspended_at is None:
+        raise GroupActionRefused(409, "This link is not suspended.")
+    previous = link.created_by_id
+    reason = link.suspended_reason
+    link.created_by_id = actor_id
+    link.suspended_at = None
+    link.suspended_reason = ""
+    link.save(update_fields=["created_by", "suspended_at", "suspended_reason"])
+    result = group_links.link_resumed(link)
+    record_group_event(
+        SecurityAction.ROLE_CHANGED,
+        group,
+        change="link_reconfirmed",
+        link_id=link.pk,
+        place_type=link.target_type,
+        place_id=link.target_id,
+        reason=reason,
+        previous_creator=str(previous) if previous else None,
+        added=result["added"],
+    )
+    return link
 
 
 # ── links ──────────────────────────────────────────────────────────────
@@ -331,6 +378,7 @@ def set_member_role(actor_id, group, user_id, role) -> None:
         user_id=str(user_id),
         role=role,
     )
+    group_links.creator_rights_changed(group.team_id, user_id)
 
 
 def check_policy_change(state, policy) -> None:

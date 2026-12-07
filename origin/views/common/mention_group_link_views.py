@@ -45,6 +45,19 @@ def _refused(refused):
 _link_payload = actions.link_payload
 
 
+class MentionGroupLinkReconfirmView(AuthenticatedAPIView):
+    """`{link_id}` -> `{link}`: a manager of the place takes over a suspended link (MIP-2975)."""
+
+    def post(self, request):
+        try:
+            link = actions.reconfirm_link(request.user.id, request.data.get("link_id"))
+        except actions.GroupActionRefused as refused:
+            return _refused(refused)
+        return Response(
+            {"link": _link_payload(link, link.group.group_name)}, status=status.HTTP_200_OK
+        )
+
+
 class MentionGroupLinkView(AuthenticatedAPIView):
     def get(self, request):
         group_id = request.GET.get("group_id")
@@ -108,9 +121,13 @@ class MentionGroupLinkView(AuthenticatedAPIView):
             return _nf()
         target_id = adapter.canonical_id(place)
         links, members, names = actions.links_on_place(team_id, target_type, target_id)
+        # The suspension flag is for the people who can manage the place.
+        manager = adapter.can_manage(place, request.user.id)
         return Response(
             {
-                "links": [_link_payload(ln, names[ln.pk]) for ln in links],
+                "links": [
+                    _link_payload(ln, names[ln.pk], with_suspension=manager) for ln in links
+                ],
                 "members": members,
             },
             status=status.HTTP_200_OK,
