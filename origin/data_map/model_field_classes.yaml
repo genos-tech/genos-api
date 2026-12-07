@@ -123,6 +123,7 @@ origin.ApiKey:
   allow_destructive: none
   last_used_at: none
   expires_at: none
+  expiry_notice_sent_at: none
   revoked_at: none
   created_by: none
   ts_created_at: none
