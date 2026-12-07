@@ -37,6 +37,7 @@ import time
 from django.core.cache import InvalidCacheBackendError, caches
 from django.core.exceptions import ImproperlyConfigured
 from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 from rest_framework.settings import api_settings
 from rest_framework.throttling import AnonRateThrottle, BaseThrottle
 
@@ -46,10 +47,12 @@ logger = logging.getLogger(__name__)
 
 THROTTLE_CACHE = "throttle"
 
-# What a cache that can't be reached raises: django-redis wraps every
-# Redis connection/timeout error in ConnectionInterrupted, and a bare
-# socket error is an OSError. `CacheDown` (below) is the breaker.
-CACHE_ERRORS: tuple[type[Exception], ...] = (ConnectionInterrupted, OSError)
+# What a cache that can't be reached raises. With IGNORE_EXCEPTIONS off (the
+# `throttle` alias) django-redis re-raises the redis-py error itself
+# (ConnectionError, TimeoutError: both RedisError, neither an OSError), not its
+# own ConnectionInterrupted wrapper, which only some of its paths let through.
+# A bare socket error is an OSError. `CacheDown` (below) is the breaker.
+CACHE_ERRORS: tuple[type[Exception], ...] = (RedisError, ConnectionInterrupted, OSError)
 
 # Every scope a throttle here has been declared with, for the
 # `throttle_denials` command to list.

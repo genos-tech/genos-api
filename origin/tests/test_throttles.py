@@ -2,9 +2,9 @@
 
 Rates are patched down per test; the cache is the suite's shared
 LocMemCache, cleared around each test so one test's counts can't 429
-another. A dead Redis is simulated by making the throttle cache raise
-`ConnectionInterrupted`, which is what django-redis raises with
-`IGNORE_EXCEPTIONS` off.
+another. Most tests simulate a dead Redis with a stub that raises
+`ConnectionInterrupted`; `TestARealUnreachableRedis` uses the real
+django-redis backend, because what it raises is not what the stub does.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from unittest import mock
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import SimpleTestCase
+from django_redis.cache import RedisCache
 from django_redis.exceptions import ConnectionInterrupted
 from rest_framework.settings import api_settings
 
@@ -293,6 +294,40 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
         with mock.patch.object(SignInBurstThrottle, "rate", "1/min"):
             codes = [self.client.post(_SIGNIN, body).status_code for _ in range(2)]
         self.assertEqual(codes, [401, 429])
+
+
+class TestARealUnreachableRedis(_ThrottleCase):
+    """The real backend, as the `throttle` alias is configured, on a port nothing listens on."""
+
+    def unreachable_redis(self):
+        backend = RedisCache(
+            "redis://127.0.0.1:1/0",
+            {
+                "OPTIONS": {
+                    "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                    "SOCKET_CONNECT_TIMEOUT": 0.5,
+                    "SOCKET_TIMEOUT": 0.5,
+                    "IGNORE_EXCEPTIONS": False,
+                }
+            },
+        )
+        return mock.patch.object(throttles, "caches", {"throttle": backend, "default": backend})
+
+    def test_a_signed_in_request_is_allowed(self):
+        self.authenticate()
+        with (
+            self.unreachable_redis(),
+            self.assertLogs("origin.services.throttles", "WARNING") as logs,
+        ):
+            r = self.client.get(_ME)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(any("action=allow" in line for line in logs.output))
+
+    def test_sign_in_is_refused(self):
+        body = {"email": "nobody@example.com", "password": "wrong-password"}
+        with self.unreachable_redis(), self.assertLogs("origin.services.throttles", "ERROR"):
+            r = self.client.post(_SIGNIN, body)
+        self.assertEqual(r.status_code, 429)
 
 
 class TestDenialsAreLoggedAndCounted(_ThrottleCase):
