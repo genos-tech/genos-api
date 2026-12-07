@@ -261,6 +261,21 @@ def _password_fingerprint(user) -> str:
     return signing.salted_hmac(_PENDING_SALT, user.password or "").hexdigest()[:24]
 
 
+def second_step_methods(user: CustomUser) -> list[str]:
+    """What the code step may offer: always the authenticator code, and a passkey when the
+    person has a usable one (and the switch is on), so the page shows it only when it can work."""
+    from origin.models.common.passkey_models import UserPasskey  # noqa: PLC0415
+    from origin.services import passkeys  # noqa: PLC0415
+
+    methods = ["totp"]
+    if (
+        passkeys.enabled()
+        and UserPasskey.objects.filter(user=user, suspended_at__isnull=True).exists()
+    ):
+        methods.append("passkey")
+    return methods
+
+
 def read_pending_token(token) -> CustomUser | None:
     """The user a live pending token was issued for, or None.
 
@@ -335,3 +350,50 @@ def verify_second_factor(user: CustomUser, code: str, *, request=None) -> str:
             metadata={"remaining": remaining},
         )
     return method
+
+
+# --------------------------------------------------------------------------- #
+# A passkey as the second step (MIP-2981)                                     #
+# --------------------------------------------------------------------------- #
+# The same per-account lock as a wrong code: switching method does not reset the five tries.
+
+
+def assert_unlocked(user: CustomUser) -> None:
+    """Raise `Locked` while the account's second step is locked, before anything is checked."""
+    mfa = _confirmed(user)
+    if mfa is None:
+        raise NotEnabled
+    now = timezone.now()
+    if mfa.locked_until and mfa.locked_until > now:
+        raise Locked(_retry_after(mfa, now))
+
+
+def note_passkey_failure(user: CustomUser, *, request=None) -> None:
+    """A passkey that did not pass the second step counts like a wrong code."""
+    with transaction.atomic():
+        mfa = (
+            UserMFA.objects.select_for_update()
+            .filter(user=user, confirmed_at__isnull=False)
+            .first()
+        )
+        if mfa is None:
+            return
+        _fail(mfa, timezone.now())
+    record_security_event(
+        SecurityAction.MFA_FAILED,
+        request=request,
+        actor=user,
+        metadata={"stage": "signin_passkey"},
+    )
+
+
+def note_passkey_success(user: CustomUser) -> None:
+    """A right second step clears the count and the lock."""
+    with transaction.atomic():
+        mfa = (
+            UserMFA.objects.select_for_update()
+            .filter(user=user, confirmed_at__isnull=False)
+            .first()
+        )
+        if mfa is not None:
+            _succeed(mfa)
