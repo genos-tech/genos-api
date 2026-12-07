@@ -12,7 +12,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from origin.models.common.api_key_models import SCOPE_WRITE, ApiKey, generate_key, hash_key
-from origin.models.common.mfa_models import UserMFA
+from origin.models.common.mfa_models import MFARecoveryCode, UserMFA
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.services import passkeys, recent_auth
@@ -323,3 +323,68 @@ class TestOperatorReset(PasskeyManageBase):
     def test_reason_rules_still_hold(self):
         with self.assertRaises(CommandError):
             self.run_cmd(str(self.user.pk), "--reason", "ask a@b.co", "--passkeys")
+
+    def two_step_and_two_passkeys(self):
+        self.make()
+        self.make(cred=b"c2")
+        self.make(user=self.user2, cred=b"z")
+        WebAuthnUserHandle.objects.create(user=self.user, handle=b"h" * 32)
+        UserMFA.objects.create(user=self.user, secret_encrypted="x")
+        MFARecoveryCode.objects.create(user=self.user, code_hash="h1")
+
+    def assert_nothing_changed(self):
+        self.assertEqual(UserPasskey.objects.filter(user=self.user).count(), 2)
+        self.assertTrue(WebAuthnUserHandle.objects.filter(user=self.user).exists())
+        self.assertTrue(UserMFA.objects.filter(user=self.user).exists())
+        self.assertEqual(MFARecoveryCode.objects.filter(user=self.user).count(), 1)
+
+    def test_passkeys_only_keeps_two_step_and_audits_the_count(self):
+        self.two_step_and_two_passkeys()
+        out = self.run_cmd(
+            str(self.user.pk), "--reason", "lost device, identity checked", "--passkeys-only"
+        )
+        self.assertIn("remove 2 passkey(s); two-factor is left as it is.", out)
+        self.assertNotIn("recovery code", out)
+        self.assertFalse(UserPasskey.objects.filter(user=self.user).exists())
+        self.assertFalse(WebAuthnUserHandle.objects.filter(user=self.user).exists())
+        self.assertEqual(UserPasskey.objects.filter(user=self.user2).count(), 1)
+        self.assertTrue(UserMFA.objects.filter(user=self.user).exists())
+        self.assertEqual(MFARecoveryCode.objects.filter(user=self.user).count(), 1)
+        event = SecurityEvent.objects.get(action=SecurityAction.OPERATOR_MFA_RESET)
+        self.assertEqual(event.metadata["passkeys_deleted"], 2)
+        self.assertTrue(event.metadata["passkeys_only"])
+        self.assertNotIn("was_enabled", event.metadata)
+        self.assertNotIn("recovery_codes_deleted", event.metadata)
+
+    def test_passkeys_only_dry_run_changes_and_records_nothing(self):
+        self.two_step_and_two_passkeys()
+        out = self.run_cmd(
+            str(self.user.pk), "--reason", "checking", "--passkeys-only", "--dry-run"
+        )
+        self.assertIn("[dry-run]", out)
+        self.assertIn("remove 2 passkey(s)", out)
+        self.assert_nothing_changed()
+        self.assertFalse(SecurityEvent.objects.exists())
+
+    def test_passkeys_only_without_an_audit_row_changes_nothing(self):
+        self.two_step_and_two_passkeys()
+        with mock.patch(
+            "origin.management.commands.operator_mfa_reset.record_security_event",
+            return_value=None,
+        ):
+            with self.assertRaises(CommandError):
+                self.run_cmd(str(self.user.pk), "--reason", "lost device", "--passkeys-only")
+        self.assert_nothing_changed()
+
+    def test_passkeys_only_with_no_passkeys_does_nothing(self):
+        UserMFA.objects.create(user=self.user, secret_encrypted="x")
+        out = self.run_cmd(str(self.user.pk), "--reason", "lost device", "--passkeys-only")
+        self.assertIn("there are no passkeys; nothing to do", out)
+        self.assertTrue(UserMFA.objects.filter(user=self.user).exists())
+        self.assertFalse(SecurityEvent.objects.exists())
+
+    def test_the_two_passkey_options_cannot_be_combined(self):
+        self.two_step_and_two_passkeys()
+        with self.assertRaises(CommandError):
+            self.run_cmd(str(self.user.pk), "--reason", "x", "--passkeys", "--passkeys-only")
+        self.assert_nothing_changed()
