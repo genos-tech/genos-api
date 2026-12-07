@@ -28,6 +28,7 @@ from origin.models.common.mention_group_models import (
     MentionGroupLink,
     MentionGroupLinkHold,
     MentionGroupMembers,
+    MentionGroupRole,
 )
 from origin.services.group_links_places import adapter_for
 from origin.services.mention_group_access import links_enabled
@@ -259,7 +260,9 @@ def group_deleted(group, *, keep_people: bool = True) -> None:
 def user_left_team(team_id, user_id) -> None:
     """A person leaves the team. Their rows are dropped by `drop_in_team_access`; this deletes
     their holds and (decision E) their group memberships in the team, so re-inviting them does not
-    quietly give back private places."""
+    quietly give back private places. Their group roles (owner, manager) end too, whatever the
+    switch says, so a switch turned on later finds none left behind."""
+    MentionGroupRole.objects.filter(group__team_id=team_id, user_id=user_id).delete()
     if not links_enabled(team_id):
         return
     group_ids = list(
