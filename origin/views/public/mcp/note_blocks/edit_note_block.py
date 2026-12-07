@@ -184,7 +184,8 @@ def run_edit(
         )
         previous_body = note.body
         note.body = body_after
-        note.save(update_fields=["body"])
+        # With `ts_updated_at`, which the incremental search reindex picks notes by.
+        note.save(update_fields=["body", "ts_updated_at"])
     except Exception as exc:  # noqa: BLE001
         reference = log_failure("edit_note_block save failed", exc)
         if live == "applied":
