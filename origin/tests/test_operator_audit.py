@@ -45,6 +45,8 @@ def _accept_real_flags(self, parser):
     parser.add_argument("--recreate", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--as-child", action="store_true")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--days", default="")
     parser.add_argument("--heartbeat", default="")
 
 
@@ -159,6 +161,47 @@ class OperatorAuditTests(TestCase):
         self.assertFalse(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
         self.assertEqual(len(_rows(SecurityAction.OPS_COMMAND)), 2)
         self.assertFalse(OpsAlert.objects.exists())
+
+    def test_api_key_expiry_notice_as_the_cron_declares_it_does_not_alert(self):
+        """MIP-795: the argv of the `api-key-expiry-notice` cron, read from the railway config."""
+        import re
+        from pathlib import Path
+
+        config = (Path(settings.BASE_DIR) / ".railway" / "railway.ts").read_text()
+        found = re.search(
+            r'startCommand: "python /app/manage\.py (notify_expiring_api_keys[^"]*)"', config
+        )
+        self.assertIsNotNone(found)
+        name, *argv = found.group(1).split()
+        self.assertEqual(tuple(argv), operator_audit.ALLOWED_EXACT_ARGV[name])
+        for env in (
+            {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"},
+            {**PROD, "RAILWAY_SERVICE_NAME": "api-key-expiry-notice"},
+        ):
+            with self.subTest(service=env["RAILWAY_SERVICE_NAME"]):
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    _run(name, *argv, env=env)
+                self.assertFalse(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+        self.assertFalse(OpsAlert.objects.exists())
+
+    def test_api_key_expiry_dry_run_is_quiet_but_sending_and_backfill_alert(self):
+        """The bare command only counts; `--apply` sends mail and the backfill writes expiry dates."""
+        web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
+        with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+            _run("notify_expiring_api_keys", env=web)
+        self.assertFalse(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+        by_hand = (
+            ("notify_expiring_api_keys", "--apply"),
+            ("notify_expiring_api_keys", "--apply", "--heartbeat", "other"),
+            ("backfill_api_key_expiry", "--days", "90"),
+            ("backfill_api_key_expiry", "--days", "90", "--apply"),
+        )
+        for args in by_hand:
+            with self.subTest(args=args):
+                seen = len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    _run(*args, env=web)
+                self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
 
     def test_file_purge_run_by_hand_still_alerts(self):
         web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}

@@ -97,6 +97,9 @@ ALLOWED_INTERACTIVE = frozenset(
 ALLOWED_WITHOUT_ARGS = frozenset(
     {
         "media_check",  # BACKUP_RESTORE: counts per field; `--list` prints file paths
+        # MIP-795: bare it is a dry run that prints one count and sends nothing. `--apply` mails
+        # the owners, so it alerts (the cron's own form is in `ALLOWED_EXACT_ARGV`).
+        "notify_expiring_api_keys",
         # ALERTS.md "Skill moderation": the queue (ids, names, reasons, a staff count). `--show`
         # prints a skill's text and the reports, and a decision changes it: both alert.
         "skills_moderate",
@@ -113,6 +116,9 @@ ALLOWED_WITHOUT_ARGS = frozenset(
 # written; only the alert is skipped. What the run does is set by `FILE_PURGE_MODE`, not a flag.
 ALLOWED_EXACT_ARGV = {
     "run_file_purge": ("--as-child", "--heartbeat", "file-purge"),
+    # The `api-key-expiry-notice` cron's start command (`.railway/railway.ts`, MIP-795); a test
+    # reads it from there. `backfill_api_key_expiry` is run by hand and stays unlisted.
+    "notify_expiring_api_keys": ("--apply", "--heartbeat", "api-key-expiry-notice"),
 }
 
 SHELL_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
