@@ -18,6 +18,7 @@ Runbook (owner), production, count first:
 
 from django.core.management.base import BaseCommand, CommandError
 
+from origin.services import file_purge
 from origin.services.detached_note_attachments import purge_detached_note_attachments
 
 
@@ -53,6 +54,16 @@ class Command(BaseCommand):
 
         report = purge_detached_note_attachments(apply=apply_changes, limit=options["limit"])
 
+        file_purge.note_counts(
+            "purge_detached_note_attachments",
+            seen=report.total
+            + report.kept_odd_path
+            + report.kept_note_alive
+            + report.kept_file_shared,
+            selected=report.total,
+            deleted=report.files_removed if apply_changes else 0,
+            errors=report.file_errors if apply_changes else 0,
+        )
         verb = "deleted" if apply_changes else "would be deleted"
         for label, count in report.removable.items():
             self.stdout.write(f"  {count} {label} note attachment(s) {verb}")

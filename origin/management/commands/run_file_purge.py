@@ -85,7 +85,7 @@ class Command(CronCommand):
         apply_changes = mode == file_purge.MODE_APPLY
         say(f"run_file_purge: {mode}")
         flags = {"apply": apply_changes, "yes": apply_changes}
-        steps = (
+        steps_to_run = (
             ("purge_deleted_tasks", {"limit": file_purge.TASK_LIMIT}),
             ("purge_detached_note_attachments", {"limit": file_purge.NOTE_FILE_LIMIT}),
             ("purge_orphaned_task_files", {"limit": file_purge.ORPHAN_FILE_LIMIT}),
@@ -94,9 +94,18 @@ class Command(CronCommand):
             if not got:
                 say("run_file_purge: another run holds the lock, nothing done")
                 return
-            for name, kwargs in steps:
-                try:
-                    call_command(name, stdout=self.stdout, stderr=self.stderr, **flags, **kwargs)
-                except Exception as exc:  # noqa: BLE001 - the other steps still run
-                    # The type only: an error's text can quote a file name.
-                    logger.error("file purge step %s failed: %s", name, describe_exception(exc))
+            failed = 0
+            with file_purge.collect_counts() as steps:
+                for name, kwargs in steps_to_run:
+                    try:
+                        call_command(
+                            name, stdout=self.stdout, stderr=self.stderr, **flags, **kwargs
+                        )
+                    except Exception as exc:  # noqa: BLE001 - the other steps still run
+                        failed += 1
+                        # The type only: an error's text can quote a file name.
+                        logger.error("file purge step %s failed: %s", name, describe_exception(exc))
+            for name, _ in steps_to_run:  # a step that failed or reported nothing counts as zero
+                steps.setdefault(name, dict.fromkeys(file_purge.COUNT_KEYS, 0))
+            meta = file_purge.record_counts(mode, steps, failed)
+            say(f"run_file_purge: counts {file_purge.counts_line(meta)} failed_steps={failed}")

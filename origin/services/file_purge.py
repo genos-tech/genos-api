@@ -22,6 +22,7 @@ refuses every call: the feature is off. Someone who has it can only start the sa
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import logging
 import subprocess
@@ -34,7 +35,13 @@ from django.db import connection
 from django.utils import timezone
 
 from origin.models.common.ops_models import CronHeartbeat
+from origin.models.common.security_event_models import (
+    SecurityAction,
+    SecurityEvent,
+    SecuritySource,
+)
 from origin.services import ops_alerts
+from origin.services.security_events import record_security_event
 
 logger = logging.getLogger(__name__)
 
@@ -135,3 +142,89 @@ def _reap(proc: subprocess.Popen, started: datetime) -> None:
             ops_alerts.cron_failed(CRON_NAME, f"run exited {code}")
     except Exception:  # noqa: BLE001 - nothing to answer to
         logger.warning("file purge reaper failed", exc_info=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# The counts of a run (MIP-2986)
+# ---------------------------------------------------------------------------------------------
+# A run that ends leaves ONE audit row of numbers, so it can be read from `SecurityEvent` without
+# the logs (the cron's stream and the API logs roll over). Numbers only: never a file name, a path,
+# a kept-reason or an error text. Each purge command reports its own with `note_counts` while
+# `run_file_purge` collects; run by hand outside it, `note_counts` does nothing.
+
+COUNT_KEYS = ("seen", "selected", "deleted", "bytes_freed", "errors")
+COUNTS_COMMAND = "run_file_purge"
+_counts: dict[str, dict[str, int]] | None = None
+
+
+@contextlib.contextmanager
+def collect_counts():
+    """Collect what the purge commands report inside the block. Yields the per-step dict."""
+    global _counts  # noqa: PLW0603 - one run per process (the advisory lock keeps it so)
+    steps: dict[str, dict[str, int]] = {}
+    _counts = steps
+    try:
+        yield steps
+    finally:
+        _counts = None
+
+
+def note_counts(step: str, **counts: int) -> None:
+    """Called by a purge command at the end of its pass. `seen` is what it looked at (tasks, rows
+    or files, as its step counts), `selected` what it took (or would take in a dry run), `deleted`
+    the stored files really removed (0 in a dry run), `bytes_freed` their size when the step knows
+    it, `errors` the files it could not delete."""
+    if _counts is None:
+        return
+    _counts[step] = {key: int(counts.get(key, 0) or 0) for key in COUNT_KEYS}
+
+
+def counts_metadata(run_mode: str, steps: dict[str, dict[str, int]], failed_steps: int) -> dict:
+    meta: dict = {"command": COUNTS_COMMAND, "phase": "counts", "mode": run_mode}
+    for key in COUNT_KEYS:
+        meta[key] = sum(step[key] for step in steps.values())
+    meta["failed_steps"] = failed_steps
+    meta["steps"] = {name: dict(step) for name, step in steps.items()}
+    return meta
+
+
+def counts_line(meta: dict) -> str:
+    """The one line both the run and the cron print: `mode=apply seen=9 selected=4 ...`."""
+    parts = [f"mode={meta.get('mode', '?')}"]
+    parts += [f"{key}={int(meta.get(key, 0) or 0)}" for key in COUNT_KEYS]
+    return " ".join(parts)
+
+
+def record_counts(run_mode: str, steps: dict[str, dict[str, int]], failed_steps: int) -> dict:
+    """Write the row (never raises) and return its metadata."""
+    meta = counts_metadata(run_mode, steps, failed_steps)
+    record_security_event(
+        SecurityAction.OPS_COMMAND,
+        actor_label="system:file-purge",
+        target_type="command",
+        target_id=COUNTS_COMMAND,
+        target_label=COUNTS_COMMAND,
+        metadata=meta,
+        force_source=SecuritySource.OPERATOR,
+    )
+    return meta
+
+
+def last_run_counts() -> dict | None:
+    """The totals of the latest finished run (no per-step detail), or None."""
+    try:
+        row = (
+            SecurityEvent.objects.filter(
+                action=SecurityAction.OPS_COMMAND,
+                target_id=COUNTS_COMMAND,
+                metadata__phase="counts",
+            )
+            .order_by("-event_id")
+            .first()
+        )
+    except Exception:  # noqa: BLE001 - the answer is only a courtesy
+        return None
+    if row is None:
+        return None
+    meta = row.metadata or {}
+    return {"mode": str(meta.get("mode", "")), **{k: int(meta.get(k, 0) or 0) for k in COUNT_KEYS}}
