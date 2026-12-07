@@ -75,6 +75,13 @@ def load_group(user_id, group_id) -> MentionGroupMaster | None:
     return group
 
 
+def lock_group(group) -> MentionGroupMaster | None:
+    """Lock the group's row until the surrounding transaction ends, so a link created, a member
+    added or removed and a role or policy read all see one another in order. Call inside
+    `transaction.atomic()`, before reading the group's links. `None` when the group is gone."""
+    return MentionGroupMaster.objects.select_for_update().filter(pk=group.pk).first()
+
+
 def load_place(team_id, actor_id, target_type, target_id):
     """`(adapter, place)` when the actor may see the place, else `(None, None)`."""
     adapter = adapter_for(target_type, target_id, team_id)
@@ -144,6 +151,8 @@ def create_link(actor_id, group, target_type, target_id, role) -> dict:
         raise GroupActionRefused(400, "This group is linked to too many places.")
     try:
         with transaction.atomic():
+            if lock_group(group) is None:
+                raise _not_found()
             link = MentionGroupLink.objects.create(
                 team_id=group.team_id,
                 group=group,

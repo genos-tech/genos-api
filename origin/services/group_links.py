@@ -38,6 +38,9 @@ log = logging.getLogger(__name__)
 
 MAX_LINKS_PER_PLACE = 20
 MAX_LINKS_PER_GROUP = 50
+# One request adds people to every linked place, so its work is (new people x links). Bounded so a
+# single request stays short; a larger group is added in several requests.
+MAX_LINKED_ADDS_PER_REQUEST = 2000
 
 
 class GroupLinkRemovalError(Exception):
