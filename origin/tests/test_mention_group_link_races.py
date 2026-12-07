@@ -8,7 +8,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from origin.models.common.mention_group_models import MentionGroupMaster, MentionGroupMembers
-from origin.tests.test_mention_group_links import GROUPS, MEMBERS, LinkBase, mk
+from origin.tests.test_mention_group_links import GROUPS, MEMBERS, LinkBase
 
 
 def _lock_before_links(queries):
