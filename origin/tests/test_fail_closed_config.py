@@ -600,6 +600,11 @@ _PUBLIC_DRF = {
     # MIP-2239: the second step of two-factor sign-in. A signed five-minute pending token plus a
     # code; a per-account lock after five wrong codes and a per-IP throttle.
     "api/v2/user/signin/mfa/",
+    # MIP-2981: passkey sign-in. Each answers 404 until PASSKEYS_ENABLED; throttled per IP.
+    "api/v2/user/signin/passkey/options/",
+    "api/v2/user/signin/passkey/verify/",
+    "api/v2/user/signin/mfa/passkey/options/",
+    "api/v2/user/signin/mfa/passkey/",
     "api/v2/user/demo/",
     "api/v2/user/signout/",
     "api/v2/user/password-reset/request/",

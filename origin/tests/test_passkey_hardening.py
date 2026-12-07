@@ -3,14 +3,12 @@
 import time
 from unittest import mock
 
-from django.core.cache import caches
 from django.test import override_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.services import recent_auth
-from origin.tests.passkey_soft_authenticator import SoftAuthenticator
 from origin.tests.test_passkey_signin import (
     CONFIRM,
     REAUTH_OPTIONS,

@@ -27,7 +27,11 @@ import logging
 
 from django.db.models import Q
 from django.utils import timezone
-from webauthn import generate_authentication_options, options_to_json, verify_authentication_response
+from webauthn import (
+    generate_authentication_options,
+    options_to_json,
+    verify_authentication_response,
+)
 from webauthn.helpers import base64url_to_bytes
 from webauthn.helpers.structs import (
     PublicKeyCredentialDescriptor,
