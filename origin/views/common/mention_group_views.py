@@ -64,6 +64,24 @@ def _require_group(request, group_id):
     return group, None
 
 
+def _check_lengths(name=None, description=None):
+    """A 400 naming the limit when a name or description is longer than its column (else the
+    database refuses it with a 500). `None` for a value that was not sent."""
+    name_max = MentionGroupMaster._meta.get_field("group_name").max_length
+    desc_max = MentionGroupMaster._meta.get_field("description").max_length
+    if name is not None and len(name) > name_max:
+        return Response(
+            {"error": f"group_name takes at most {name_max} characters.", "limit": name_max},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if description is not None and len(description) > desc_max:
+        return Response(
+            {"error": f"description takes at most {desc_max} characters.", "limit": desc_max},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return None
+
+
 def _forbidden(message, code=None):
     body = {"error": message}
     if code:
@@ -95,6 +113,9 @@ def _serialize_group(group: MentionGroupMaster, member_user_ids: list, state=Non
     }
     if state is not None:
         payload.update(state)
+        # How many places a group is linked to is for the people who can see and remove the links.
+        if not access.may_administer(state):
+            payload.pop("linkCount", None)
     return payload
 
 
@@ -116,6 +137,8 @@ class MentionGroupView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if res := _require_team(request, team_id):
+            return res
+        if res := _check_lengths(group_name, description):
             return res
         # The creator is the caller, always. `created_by` was stored as sent,
         # so a member could attribute a group to a colleague (and a value that
@@ -212,6 +235,13 @@ class MentionGroupView(AuthenticatedAPIView):
                     )
                 group.members_policy = policy
                 policy_changed = True
+        if res := _check_lengths(
+            (request.data.get("group_name") or "").strip().lower()
+            if "group_name" in request.data
+            else None,
+            (request.data.get("description") or "") if "description" in request.data else None,
+        ):
+            return res
         # Partial update — only touch fields the caller supplied.
         if "group_name" in request.data:
             new_name = (request.data.get("group_name") or "").strip().lower()
@@ -308,6 +338,16 @@ class MentionGroupMembersView(AuthenticatedAPIView):
         group, err = _require_group(request, group_id)
         if err:
             return err
+        # The group row is locked first, so the lock below is worked out from the links as they
+        # are while this request writes, not as they were a moment before.
+        with transaction.atomic():
+            if actions.lock_group(group) is None:
+                return Response(
+                    {"error": "Mention group not found."}, status=status.HTTP_404_NOT_FOUND
+                )
+            return self._add_locked(request, group, group_id, user_ids, claimed_adder)
+
+    def _add_locked(self, request, group, group_id, user_ids, claimed_adder):
         state = _state_for(request, group)
         if state is not None and not access.may_change_members(state):
             return _forbidden(
@@ -336,6 +376,7 @@ class MentionGroupMembersView(AuthenticatedAPIView):
         existing = set(
             MentionGroupMembers.objects.filter(group_id=group_id).values_list("user_id", flat=True)
         )
+        existing_ids = {str(e) for e in existing}
         to_create = [
             MentionGroupMembers(
                 team_id=group.team_id,
@@ -344,8 +385,20 @@ class MentionGroupMembersView(AuthenticatedAPIView):
                 added_by_id=request.user.id,
             )
             for uid in user_ids
-            if str(uid) not in {str(e) for e in existing}
+            if str(uid) not in existing_ids
         ]
+        # Every new person is added to every linked place, so the work of one request is bounded.
+        if state is not None and state["linkCount"] and to_create:
+            cap = max(1, group_links.MAX_LINKED_ADDS_PER_REQUEST // state["linkCount"])
+            if len(to_create) > cap:
+                return Response(
+                    {
+                        "error": f"This group is linked to places: add at most {cap} people "
+                        "at a time.",
+                        "limit": cap,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         if to_create:
             with transaction.atomic():
                 MentionGroupMembers.objects.bulk_create(to_create, ignore_conflicts=True)
@@ -385,18 +438,24 @@ class MentionGroupMembersView(AuthenticatedAPIView):
         group, err = _require_group(request, group_id)
         if err:
             return err
-        state = _state_for(request, group)
-        # Leaving a group yourself only takes away your own access, so it is always allowed.
-        if (
-            state is not None
-            and str(user_id) != str(request.user.id)
-            and not access.may_change_members(state)
-        ):
-            return _forbidden(
-                state["lockReason"] or "Only the group's owners and managers can change members.",
-                access.refusal_code_for_members(state),
-            )
         with transaction.atomic():
+            # Locked before the links are read, so a link made at the same moment is not missed.
+            if actions.lock_group(group) is None:
+                return Response(
+                    {"error": "Mention group not found."}, status=status.HTTP_404_NOT_FOUND
+                )
+            state = _state_for(request, group)
+            # Leaving a group yourself only takes away your own access, so it is always allowed.
+            if (
+                state is not None
+                and str(user_id) != str(request.user.id)
+                and not access.may_change_members(state)
+            ):
+                return _forbidden(
+                    state["lockReason"]
+                    or "Only the group's owners and managers can change members.",
+                    access.refusal_code_for_members(state),
+                )
             MentionGroupMembers.objects.filter(group_id=group_id, user_id=user_id).delete()
             # Access that came only through this group goes with it (decision A).
             group_links.users_removed_from_group(group, [user_id])
