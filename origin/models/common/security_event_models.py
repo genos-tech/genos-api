@@ -119,6 +119,7 @@ class SecurityAction(models.TextChoices):
     PASSKEY_REMOVED = "passkey.removed", "Passkey removed"
     PASSKEY_RENAMED = "passkey.renamed", "Passkey renamed"
     PASSKEY_SUSPENDED = "passkey.suspended", "Passkey paused"
+    PASSKEY_RESUMED = "passkey.resumed", "Passkey re-enabled"
     PASSKEY_REAUTH = "passkey.reauth", "Confirmed with a passkey"
     OPERATOR_INTERNAL_MARK = "operator.internal_mark_changed", "Operator: internal mark changed"
     OPERATOR_TEAM_RESET = "operator.test_team_reset", "Operator: test team emptied"

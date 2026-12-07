@@ -9,6 +9,10 @@ accepted origin is `FRONTEND_BASE_URL` itself. The ceremony runs in the page, so
 be the page's domain, not the API's. It can never change after launch without breaking every
 passkey, which is why it is read from the one setting the frontend host already follows.
 
+**After a password reset** (MIP-3018) a passkey added in the previous `RESET_REVIEW_WINDOW` is
+paused with the reason `RESET_REVIEW`; older ones are untouched. Its owner re-enables it by typing
+the new password (`PasskeyConfirmView`). Only this reason can be re-enabled.
+
 **The counter.** Synced passkeys always report 0, so nothing is compared while the stored value
 is 0; once it is above 0, a new value at or below it (0 included) is a possible clone.
 """
@@ -25,6 +29,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from origin.models.common.passkey_models import LABEL_MAX_LENGTH, UserPasskey
+from origin.models.common.security_event_models import SecurityAction
+from origin.services.security_events import record_security_event
 
 # A person may hold at most this many passkeys (refused with `passkey_limit_reached`).
 MAX_PASSKEYS_PER_USER = 20
@@ -32,6 +38,8 @@ MAX_PASSKEYS_PER_USER = 20
 LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
 RP_NAME = "Genos"
 CEREMONY_TIMEOUT_MS = 5 * 60 * 1000
+RESET_REVIEW = "reset_review"
+RESET_REVIEW_WINDOW = timedelta(days=7)
 
 
 def enabled() -> bool:
@@ -69,6 +77,33 @@ def check_counter(stored: int, new: int) -> bool:
 
 def can_add(user) -> bool:
     return UserPasskey.objects.filter(user=user).count() < MAX_PASSKEYS_PER_USER
+
+
+def pause_for_reset_review(user, *, request=None) -> int:
+    """Pause the passkeys `user` added in the last `RESET_REVIEW_WINDOW`, with one event each.
+    Called inside the password reset's transaction. A passkey that is already paused keeps its
+    reason, so a repeated reset changes nothing and writes nothing. Returns how many it paused.
+    Does nothing while the switch is off."""
+    if not enabled():
+        return 0
+    now = timezone.now()
+    recent = UserPasskey.objects.select_for_update().filter(
+        user=user, suspended_at__isnull=True, ts_created_at__gte=now - RESET_REVIEW_WINDOW
+    )
+    ids = list(recent.values_list("pk", flat=True))
+    if not ids:
+        return 0
+    UserPasskey.objects.filter(pk__in=ids).update(suspended_at=now, suspended_reason=RESET_REVIEW)
+    for passkey_id in ids:
+        record_security_event(
+            SecurityAction.PASSKEY_SUSPENDED,
+            request=request,
+            actor=user,
+            target_type="passkey",
+            target_id=passkey_id,
+            metadata={"passkey_id": str(passkey_id), "reason": RESET_REVIEW, "paused": True},
+        )
+    return len(ids)
 
 
 def touch_last_used(passkey: UserPasskey, *, now=None) -> bool:

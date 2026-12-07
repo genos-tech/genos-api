@@ -5,6 +5,7 @@
     GET    /api/v2/user/passkeys/                  -> [{id, label, created_at, last_used_at, synced, suspended}]
     PATCH  /api/v2/user/passkeys/<id>/             {label}
     DELETE /api/v2/user/passkeys/<id>/             {recent_auth_token}
+    POST   /api/v2/user/passkeys/<id>/confirm/     {recent_auth_token}  -> the passkey, usable again
 
 Everything answers 404 until `PASSKEYS_ENABLED`, before authentication is even looked at, so a
 switch that is off reveals nothing. JWT sessions only: an API key or an AI app cannot plant a
@@ -62,6 +63,7 @@ def serialize(passkey) -> dict:
         "last_used_at": passkey.last_used_at.isoformat() if passkey.last_used_at else None,
         "synced": bool(passkey.backup_state),
         "suspended": passkey.is_suspended,
+        "suspended_reason": passkey.suspended_reason if passkey.is_suspended else None,
     }
 
 
@@ -188,3 +190,49 @@ class PasskeyDetailView(PasskeyView):
         )
         passkey_alert.notify(request.user, event=passkey_alert.REMOVED, label=label)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PasskeyConfirmView(PasskeyView):
+    """Re-enable a passkey that a password reset paused (MIP-3018). It takes the typed password:
+    a token earned with another passkey is not enough here."""
+
+    throttle_classes = with_defaults(PasskeyManageThrottle)
+
+    def post(self, request, passkey_id):
+        row = get_object_or_404(UserPasskey, pk=passkey_id, user=request.user)
+        if not recent_auth.required_for(request.user):
+            return _not_confirmable()
+        if gate := recent_auth.refusal(request, by=recent_auth.BY_PASSWORD):
+            return gate
+        if not row.is_suspended:
+            return Response(serialize(row))  # a repeated call: nothing to do, nothing to record
+        # The audit row is written in the same transaction: no passkey comes back untraced.
+        try:
+            with transaction.atomic():
+                changed = UserPasskey.objects.filter(
+                    pk=row.pk, suspended_reason=passkeys.RESET_REVIEW
+                ).update(suspended_at=None, suspended_reason="")
+                if not changed:
+                    return _not_confirmable()
+                event = record_security_event(
+                    SecurityAction.PASSKEY_RESUMED,
+                    request=request,
+                    actor=request.user,
+                    target_type="passkey",
+                    target_id=row.id,
+                    metadata={"passkey_id": str(row.id)},
+                )
+                if event is None:
+                    raise _AuditNotWritten
+        except _AuditNotWritten:
+            return unavailable()
+        row.suspended_at, row.suspended_reason = None, ""
+        return Response(serialize(row))
+
+
+def _not_confirmable() -> Response:
+    return refusal(
+        "passkey_not_confirmable",
+        "This passkey cannot be confirmed. Remove it and add it again.",
+        409,
+    )

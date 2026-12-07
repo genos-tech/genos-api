@@ -31,7 +31,7 @@ class PasskeyManageBase(BaseAPITestCase):
         caches["default"].clear()
         self.addCleanup(caches["default"].clear)
         self.authenticate()
-        self.token = recent_auth.issue(self.user)
+        self.token = recent_auth.issue(self.user, by=recent_auth.BY_PASSWORD)
 
     def make(self, user=None, cred=b"c1", label="Mac · Chrome", **kw):
         return UserPasskey.objects.create(
@@ -65,7 +65,9 @@ class TestList(PasskeyManageBase):
         body = self.client.get(LIST).json()
         self.assertEqual([r["label"] for r in body], ["New", "Old"])
         self.assertEqual(
-            set(body[0]), {"id", "label", "created_at", "last_used_at", "synced", "suspended"}
+            set(body[0]),
+            {"id", "label", "created_at", "last_used_at", "synced", "suspended"}
+            | {"suspended_reason"},
         )
         self.assertTrue(body[0]["synced"])
         self.assertEqual(body[0]["id"], str(b.id))
@@ -132,7 +134,7 @@ class TestDelete(PasskeyManageBase):
 
     def test_needs_the_recent_password_token(self):
         row = self.make()
-        for token in (None, "junk", recent_auth.issue(self.user2)):
+        for token in (None, "junk", recent_auth.issue(self.user2, by=recent_auth.BY_PASSWORD)):
             res = self.delete(row.pk, token)
             self.assertEqual(res.status_code, 403)
             self.assertEqual(res.json()["code"], "recent_auth_required")

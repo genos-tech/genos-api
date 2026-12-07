@@ -54,7 +54,7 @@ class ConfirmPasswordView(AuthenticatedAPIView):
         return Response(
             {
                 "required": True,
-                "recent_auth_token": recent_auth.issue(user),
+                "recent_auth_token": recent_auth.issue(user, by=recent_auth.BY_PASSWORD),
                 "expires_in": recent_auth.WINDOW_SECONDS,
             },
             status=status.HTTP_200_OK,

@@ -263,8 +263,8 @@ class PasskeyReauthOptionsView(_ReauthView):
 
 
 class ConfirmPasskeyView(_ReauthView):
-    """"Confirm it's you" with a passkey: the same short-lived token `confirm-password/` gives, so
-    nothing that consumes it changes."""
+    """ "Confirm it's you" with a passkey: the same short-lived token `confirm-password/` gives,
+    marked as earned with a passkey (only a gate that insists on the password tells them apart)."""
 
     def post(self, request):
         body = body_object(request)
@@ -293,7 +293,7 @@ class ConfirmPasskeyView(_ReauthView):
         response = Response(
             {
                 "required": True,
-                "recent_auth_token": recent_auth.issue(request.user),
+                "recent_auth_token": recent_auth.issue(request.user, by=recent_auth.BY_PASSKEY),
                 "expires_in": recent_auth.WINDOW_SECONDS,
             }
         )

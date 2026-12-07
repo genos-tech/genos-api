@@ -236,9 +236,7 @@ class TestSignin(PasskeySigninBase):
         # a credential that is not an object
         cid, _, _ = self.begin(SIGNIN_OPTIONS)
         results.append(
-            self.client.post(
-                SIGNIN_VERIFY, {"challenge_id": cid, "credential": "x"}, format="json"
-            )
+            self.client.post(SIGNIN_VERIFY, {"challenge_id": cid, "credential": "x"}, format="json")
         )
         self._all_refusals_alike(results)
 
@@ -258,9 +256,7 @@ class TestSignin(PasskeySigninBase):
             SIGNIN_VERIFY,
             {
                 "challenge_id": cid,
-                "credential": self.device.assert_(
-                    challenge, user_handle=self.device2.user_handle
-                ),
+                "credential": self.device.assert_(challenge, user_handle=self.device2.user_handle),
             },
             format="json",
         )
@@ -386,9 +382,7 @@ class TestSecondStep(PasskeySigninBase):
         token = self.pending()["mfa_token"]
         _, _, data = self.begin(STEP_OPTIONS, mfa_token=token)
         ids = [c["id"] for c in data["publicKey"]["allowCredentials"]]
-        self.assertEqual(
-            [base64url_to_bytes(i) for i in ids], [self.device.credential_id]
-        )
+        self.assertEqual([base64url_to_bytes(i) for i in ids], [self.device.credential_id])
 
     def test_the_options_need_the_pending_token(self):
         for token in ("", "junk", None):
@@ -476,6 +470,8 @@ class TestSecondStep(PasskeySigninBase):
 
 class TestPasswordReset(PasskeySigninBase):
     def test_a_reset_keeps_passkeys_and_ends_the_old_sessions(self):
+        # Older than the review window; a recent one is paused (test_passkey_reset_review).
+        UserPasskey.objects.update(ts_created_at=timezone.now() - timedelta(days=30))
         access = self.signin().json()["access"]
         raw = "reset-token-under-test"
         self.user.password_reset_token_hash = hashlib.sha256(raw.encode()).hexdigest()
@@ -508,7 +504,10 @@ class TestConfirmPasskey(PasskeySigninBase):
         cid, challenge, _ = self.begin(REAUTH_OPTIONS)
         return self.client.post(
             CONFIRM,
-            {"challenge_id": cid, "credential": (device or self.device).assert_(challenge, **assert_kw)},
+            {
+                "challenge_id": cid,
+                "credential": (device or self.device).assert_(challenge, **assert_kw),
+            },
             format="json",
         )
 

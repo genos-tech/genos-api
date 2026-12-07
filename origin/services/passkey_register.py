@@ -140,7 +140,12 @@ def finish(user, *, challenge_id, credential, label, user_agent: str) -> UserPas
     try:
         with transaction.atomic():
             # Lock the person's row so two requests cannot both pass the limit.
-            CustomUser.objects.select_for_update().get(pk=user.pk)
+            current = CustomUser.objects.select_for_update().get(pk=user.pk)
+            # The password changed after this request was authenticated: save nothing.
+            if current.password != user.password:
+                raise PasskeyError(
+                    "passkey_challenge_invalid", "That request expired. Start again.", 400
+                )
             if not passkeys.can_add(user):
                 raise PasskeyError(
                     "passkey_limit_reached",

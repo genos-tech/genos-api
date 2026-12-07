@@ -43,6 +43,9 @@ SIGNIN_CODE = "recent_signin_required"
 # A password-less account that already has a passkey is asked for it again (MIP-2981).
 PASSKEY_CODE = "recent_passkey_required"
 AUTH_TIME_CLAIM = "auth_time"
+# How the token was earned, for the few gates that accept only a typed password.
+BY_PASSWORD = "password"
+BY_PASSKEY = "passkey"
 
 
 def _fingerprint(user) -> str:
@@ -56,12 +59,13 @@ def required_for(user) -> bool:
     return bool(user.has_usable_password())
 
 
-def issue(user) -> str:
-    """A token for `user`, to be handed out only after their password was checked."""
-    return signing.dumps({"u": str(user.pk), "f": _fingerprint(user)}, salt=_SALT)
+def issue(user, *, by: str) -> str:
+    """A token for `user`, to be handed out only after their password or passkey was checked."""
+    return signing.dumps({"u": str(user.pk), "f": _fingerprint(user), "by": by}, salt=_SALT)
 
 
-def is_valid(user, token) -> bool:
+def is_valid(user, token, *, by: str | None = None) -> bool:
+    """`by` narrows the gate to tokens earned that way; None accepts either."""
     if not isinstance(token, str) or not token or len(token) > 512:
         return False
     try:
@@ -72,10 +76,11 @@ def is_valid(user, token) -> bool:
         isinstance(data, dict)
         and data.get("u") == str(user.pk)
         and data.get("f") == _fingerprint(user)
+        and (by is None or data.get("by") == by)
     )
 
 
-def refusal(request) -> Response | None:
+def refusal(request, *, by: str | None = None) -> Response | None:
     """`None` when the request may go on; otherwise the 403 the pages answer with the password
     prompt. Read from the body (`recent_auth_token`): the web app sends JSON bodies on these
     calls, and a header would need a CORS change."""
@@ -83,7 +88,7 @@ def refusal(request) -> Response | None:
     if not required_for(user):
         return None
     data = request.data if isinstance(request.data, dict) or hasattr(request.data, "get") else {}
-    if is_valid(user, data.get("recent_auth_token")):
+    if is_valid(user, data.get("recent_auth_token"), by=by):
         return None
     return Response(
         {

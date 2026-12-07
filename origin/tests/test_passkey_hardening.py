@@ -79,7 +79,9 @@ class TestPasswordlessSensitiveCreation(PasswordlessBase):
 
     def test_a_token_of_another_person_does_not_pass(self):
         self.sign_in_age(3600)
-        res = self.create_key(recent_auth_token=recent_auth.issue(self.user2))
+        res = self.create_key(
+            recent_auth_token=recent_auth.issue(self.user2, by=recent_auth.BY_PASSWORD)
+        )
         self.assertEqual(res.status_code, 403)
 
     @override_settings(PASSKEYS_ENABLED=False)
@@ -162,9 +164,7 @@ class TestRefusalsAreRecordedFairly(PasskeySigninBase):
             row.update(sign_count=10)
             return True
 
-        with mock.patch(
-            "origin.services.passkeys.check_counter", side_effect=another_request_wins
-        ):
+        with mock.patch("origin.services.passkeys.check_counter", side_effect=another_request_wins):
             res = self.signin(sign_count=5)
         self.assertEqual(res.status_code, 401)
         self.assertIsNone(row.get().suspended_at)
