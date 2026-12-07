@@ -55,6 +55,15 @@ def is_team_admin(team_id, user_id) -> bool:
     return can_manage(resolve_team_role(team, user_id))
 
 
+def team_admin_role(team_id, user_id):
+    """`"owner"` or `"editor"` for a team Owner or Editor, else None."""
+    team = TeamMaster.objects.filter(team_id=team_id).only("team_id", "owner_id").first()
+    if team is None:
+        return None
+    role = resolve_team_role(team, user_id)
+    return role if can_manage(role) else None
+
+
 def team_has_admin(team_id) -> bool:
     """The team has a live owner or editor (who can act as owner of a group with none)."""
     from origin.models.common.team_models import TeamMembers
@@ -195,8 +204,11 @@ def group_states(groups, viewer_id) -> dict[int, dict]:
         mine = next((r["role"] for r in roles[g.group_id] if r["userId"] == str(viewer_id)), None)
         if mine is None:
             if g.team_id not in admin_cache:
-                admin_cache[g.team_id] = is_team_admin(g.team_id, viewer_id)
-            if admin_cache[g.team_id]:
+                admin_cache[g.team_id] = team_admin_role(g.team_id, viewer_id)
+            kind = admin_cache[g.team_id]
+            # A team Editor acts as owner of every group, except one that is locked (linked to a
+            # private place or by a write link): there only the Owner does (MIP-2975).
+            if kind == "owner" or (kind is not None and not locked):
                 mine = "admin"
         out[g.group_id] = {
             "myRole": mine,
@@ -207,6 +219,7 @@ def group_states(groups, viewer_id) -> dict[int, dict]:
             "lockReason": LOCK_REASON if locked else None,
             "lockReasonCode": LOCK_REASON_CODE if locked else None,
             "linkCount": len(links.get(g.group_id, [])),
+            "editorsActAsOwners": not locked,
         }
     return out
 
