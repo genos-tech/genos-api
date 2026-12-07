@@ -667,9 +667,12 @@ class AskShapeTests(TaskWorld):
         ):
             _, captured = self.ask(task_context=self.ctx(task), mentions=mentions)
         extra = captured["kwargs"]["system_extra"]
-        bullets = extra.split(REFERENCES)[1]
-        self.assertIn(f"task:{other.task_id}", bullets)
-        self.assertNotIn(f"task:{task.task_id}", bullets)
+        # Only the bullet lines: the text above them holds an example id of its own.
+        bullets = "\n".join(
+            line for line in extra.split(REFERENCES)[1].splitlines() if line.startswith("  - ")
+        )
+        self.assertRegex(bullets, rf"task:{other.task_id}\b")
+        self.assertNotRegex(bullets, rf"task:{task.task_id}\b")
         # The boost still sees both, and the task is ONE chip (the loop dedupes by entity id).
         self.assertEqual(len(captured["ctx"].resolved_mentions), 2)
 
