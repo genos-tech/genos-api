@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0320_mention_group_link_suspended_mip2975"),
+        ("origin", "0321_passkeys_mip2980"),
     ]
 
     operations = [
