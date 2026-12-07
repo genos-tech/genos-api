@@ -260,12 +260,16 @@ class WindowRateThrottle(BaseThrottle):
             return True
         now = time.time()
         window = int(now // self.duration)
-        key = f"throttle:{self.scope}:{user.pk}:{window}"
+        key = self._key(user, window)
         self._cache_was_down = False
-        try:
-            count = self._hit(key, max(1, self.cost(request)))
-        except CACHE_ERRORS as exc:
-            return _cache_down(self, request, exc)
+        # Already counted by `count_ahead`: use that count, once, instead of counting again.
+        counted = getattr(request, _COUNTED_AHEAD, None)
+        count = counted.pop(key, None) if isinstance(counted, dict) else None
+        if count is None:
+            try:
+                count = self._hit(key, max(1, self.cost(request)))
+            except CACHE_ERRORS as exc:
+                return _cache_down(self, request, exc)
         if count <= self.num_requests:
             return True
         self._wait = (window + 1) * self.duration - now
@@ -274,6 +278,9 @@ class WindowRateThrottle(BaseThrottle):
 
     def cost(self, request) -> int:
         return 1
+
+    def _key(self, user, window: int) -> str:
+        return f"throttle:{self.scope}:{user.pk}:{window}"
 
     def _hit(self, key, cost: int) -> int:
         cache = self.cache
@@ -300,6 +307,48 @@ class WindowRateThrottle(BaseThrottle):
         if self._cache_was_down:
             return 60
         return self._wait
+
+
+# ── Several GETs counted at once (the bootstrap) ──────────────────────────
+
+
+_COUNTED_AHEAD = "_throttle_counted_ahead"
+
+
+def count_ahead(user, requests_and_throttles) -> None:
+    """Count several GETs of one user in one cache call per limit, not one per GET.
+
+    Takes `(request, throttles)` pairs, in the order the requests will run, and leaves on each
+    request the count it would have read had they been counted one by one, so the same ones are
+    refused. `WindowRateThrottle.allow_request` uses it. Whatever is not counted here (another
+    kind of throttle, a request cost of its own, the cache down, a window that turns over before
+    the request runs) is counted by the request itself, as always.
+    """
+    now = time.time()
+    waiting: dict[str, tuple[WindowRateThrottle, list]] = {}
+    for request, throttles in requests_and_throttles:
+        for throttle in throttles:
+            if not isinstance(throttle, WindowRateThrottle):
+                continue
+            kind = type(throttle)
+            if (
+                kind.allow_request is not WindowRateThrottle.allow_request
+                or kind.cost is not WindowRateThrottle.cost
+                or throttle.fail_closed
+                or (throttle.methods is not None and "GET" not in throttle.methods)
+            ):
+                continue
+            key = throttle._key(user, int(now // throttle.duration))
+            waiting.setdefault(key, (throttle, []))[1].append(request)
+    for key, (throttle, requests) in waiting.items():
+        try:
+            last = throttle._hit(key, len(requests))
+        except CACHE_ERRORS as exc:
+            if not isinstance(exc, CacheDown):
+                _trip_breaker()
+            return
+        for count, request in enumerate(requests, start=last - len(requests) + 1):
+            request.__dict__.setdefault(_COUNTED_AHEAD, {})[key] = count
 
 
 # ── The default for every view ────────────────────────────────────────────
