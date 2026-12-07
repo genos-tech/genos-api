@@ -19,8 +19,7 @@ from origin.models.common.mention_group_models import (
 )
 from origin.models.common.security_event_models import SecurityEvent
 from origin.models.project.prj_models import ProjectMembers
-from origin.services import group_links, project_manage
-from origin.services import team_membership
+from origin.services import group_links, project_manage, team_membership
 from origin.tests.test_mention_group_links import LINKS, LinkBase, mk
 
 RECONFIRM = "/api/v2/mention-group/links/reconfirm/"

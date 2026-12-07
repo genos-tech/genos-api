@@ -508,6 +508,8 @@ origin.MentionGroupLink:
   role: none
   created_by: none
   ts_created_at: none
+  suspended_at: none
+  suspended_reason: none
 origin.MentionGroupLinkHold:
   id: none
   link: none
