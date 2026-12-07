@@ -190,7 +190,8 @@ def _send(user_pk, *, event: str, label: str, when: datetime) -> None:
 
     try:
         user = CustomUser.objects.filter(pk=user_pk, is_active=True).first()
-        if user is None or not user.email:
+        # GitHub accounts with no public address carry a placeholder one: nothing to send to.
+        if user is None or not user.email or user.email.endswith(".noemail.local"):
             return
         message = build_message(user, event=event, label=label, when=when)
         send_templated_email(

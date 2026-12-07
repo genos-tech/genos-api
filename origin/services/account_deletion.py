@@ -74,6 +74,7 @@ from origin.models.common.member_importance_models import (
 )
 from origin.models.common.mfa_models import MFARecoveryCode, UserMFA
 from origin.models.common.notification_models import NotificationPreference, PushSubscription
+from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.schedule_models import MemberSchedule, MemberScheduleSeed
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster, TeamMembers
@@ -278,6 +279,9 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     # The two-factor secret and recovery-code hashes (MIP-2239): no cascade fires on a soft delete.
     MFARecoveryCode.objects.filter(user=user).delete()
     UserMFA.objects.filter(user=user).delete()
+    # Passkeys (MIP-2980): public keys, but a sign-in method; no cascade fires on a soft delete.
+    UserPasskey.objects.filter(user=user).delete()
+    WebAuthnUserHandle.objects.filter(user=user).delete()
     # OAuth grants hold live third-party refresh tokens. With OAUTH_REVOKE_ON_DISCONNECT on they are
     # also revoked at the provider, once the erasure commits (MIP-1790); off, this is the plain delete.
     grants = oauth_revoke.capture(ConnectedAccount.objects.filter(user=user))

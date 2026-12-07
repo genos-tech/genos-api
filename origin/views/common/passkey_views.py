@@ -2,6 +2,9 @@
 
     POST /api/v2/user/passkeys/register/options/   {recent_auth_token}      -> {challenge_id, publicKey}
     POST /api/v2/user/passkeys/register/verify/    {challenge_id, credential, label?} -> the new passkey
+    GET    /api/v2/user/passkeys/                  -> [{id, label, created_at, last_used_at, synced, suspended}]
+    PATCH  /api/v2/user/passkeys/<id>/             {label}
+    DELETE /api/v2/user/passkeys/<id>/             {recent_auth_token}
 
 Everything answers 404 until `PASSKEYS_ENABLED`, before authentication is even looked at, so a
 switch that is off reveals nothing. JWT sessions only: an API key or an AI app cannot plant a
@@ -14,10 +17,12 @@ from __future__ import annotations
 import logging
 
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction
 from origin.services import (
     passkey_alert,
@@ -120,3 +125,53 @@ class PasskeyRegisterVerifyView(PasskeyView):
         )
         passkey_alert.notify(request.user, event=passkey_alert.ADDED, label=passkey.label)
         return Response(serialize(passkey), status=status.HTTP_201_CREATED)
+
+
+class PasskeyListView(PasskeyView):
+    """The caller's own passkeys, newest first. Never the credential id or the key."""
+
+    def get(self, request):
+        rows = UserPasskey.objects.filter(user=request.user).order_by("-ts_created_at")
+        return Response([serialize(row) for row in rows])
+
+
+class PasskeyDetailView(PasskeyView):
+    throttle_classes = with_defaults(PasskeyManageThrottle)
+
+    def _row(self, request, passkey_id):
+        # Scoped to the caller: another person's id is a 404, not a 403.
+        return get_object_or_404(UserPasskey, pk=passkey_id, user=request.user)
+
+    def patch(self, request, passkey_id):
+        row = self._row(request, passkey_id)
+        label = passkeys.clean_label(body_object(request).get("label"))
+        if label is None:
+            return refusal("invalid_label", "Use 1 to 64 characters for the name.", 400)
+        row.label = label
+        row.save(update_fields=["label"])
+        record_security_event(
+            SecurityAction.PASSKEY_RENAMED,
+            request=request,
+            actor=request.user,
+            target_type="passkey",
+            target_id=row.id,
+            metadata={"passkey_id": str(row.id)},
+        )
+        return Response(serialize(row))
+
+    def delete(self, request, passkey_id):
+        row = self._row(request, passkey_id)
+        if gate := recent_auth.passkey_refusal(request):
+            return gate
+        label, row_id = row.label, row.id
+        row.delete()
+        record_security_event(
+            SecurityAction.PASSKEY_REMOVED,
+            request=request,
+            actor=request.user,
+            target_type="passkey",
+            target_id=row_id,
+            metadata={"passkey_id": str(row_id)},
+        )
+        passkey_alert.notify(request.user, event=passkey_alert.REMOVED, label=label)
+        return Response(status=status.HTTP_204_NO_CONTENT)

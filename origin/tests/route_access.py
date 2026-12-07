@@ -377,6 +377,10 @@ REGISTRY = {
     "origin.views.common.mfa_views.MfaDisableView": self_only(
         "turns off the caller's own two-factor; needs the password"
     ),
+    "origin.views.common.passkey_views.PasskeyListView": self_only("the caller's own passkeys"),
+    "origin.views.common.passkey_views.PasskeyDetailView": self_only(
+        "renames or removes one of the caller's own passkeys; another person's id is a 404"
+    ),
     "origin.views.common.passkey_views.PasskeyRegisterOptionsView": self_only(
         "adds a sign-in method to the caller's own account, behind the password or a fresh sign-in"
     ),

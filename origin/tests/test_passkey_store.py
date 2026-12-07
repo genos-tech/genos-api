@@ -89,6 +89,8 @@ class LabelTests(SimpleTestCase):
         self.assertEqual(passkeys.clean_label("x" * 64), "x" * 64)
         self.assertIsNone(passkeys.clean_label("bad\x00name"))
         self.assertIsNone(passkeys.clean_label("line\nbreak"))
+        for sneaky in ("a\u202eb", "a\u200bb", "a\u2028b"):
+            self.assertIsNone(passkeys.clean_label(sneaky), sneaky)
         self.assertIsNone(passkeys.clean_label(None))
         self.assertIsNone(passkeys.clean_label(5))
 
