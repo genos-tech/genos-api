@@ -14,6 +14,8 @@ from urllib.parse import urlencode
 import requests
 from django.conf import settings
 
+from origin.services import passkeys
+
 from .base import FlowIntent, OAuthProvider, ProviderProfile, TokenResponse
 
 GITHUB_LOGIN_SCOPES = ["read:user", "user:email"]
@@ -44,6 +46,11 @@ class GitHubOAuthProvider(OAuthProvider):
             "state": state,
             "allow_signup": "true",
         }
+        # With passkeys on, a fresh sign-in is accepted as proof for an account with no password,
+        # so signing in asks for a click on GitHub's page (Google's sign-in already does).
+        # GitHub has no way to ask for the password again.
+        if intent == "login" and passkeys.enabled():
+            params["prompt"] = "select_account"
         return f"{AUTHORIZE_URL}?{urlencode(params)}"
 
     def exchange_code(self, *, code: str, redirect_uri: str) -> TokenResponse:
