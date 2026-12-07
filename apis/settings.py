@@ -2701,6 +2701,10 @@ def _env_on(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+# Passkey sign-in (MIP-2980). Off until PASSKEYS_ENABLED: every passkey endpoint then answers 404.
+# The relying party (RP ID and origin) is derived from FRONTEND_BASE_URL in `services/passkeys.py`;
+# this switch is the only passkey setting.
+PASSKEYS_ENABLED = _env_on("PASSKEYS_ENABLED")
 MCP_OAUTH_ENABLED = _env_on("MCP_OAUTH_ENABLED")
 # Client metadata documents make the server fetch an address a stranger names. Off until it
 # is wanted (DCR alone satisfies the MCP spec); the probe (MIP-1076) says which clients need it.
