@@ -145,6 +145,17 @@ def private_target_keys(links) -> set[tuple[str, str]]:
     return private
 
 
+# Link roles that let people WRITE in a place. A link to an open place only lets people in at the
+# level anyone could join at (read), so a write role locks the group like a private place does.
+WRITE_LINK_ROLES = ("editor", "2")
+
+
+def link_locks(link, private) -> bool:
+    """True when `link` locks its group's member list: the place is private, or the link gives
+    write access to an open place."""
+    return (link.target_type, link.target_id) in private or link.role in WRITE_LINK_ROLES
+
+
 def _folder_is_public(folders, folder_id, public_value) -> bool:
     """The first ancestor (or the folder itself) that sets a visibility decides; none = not public."""
     current, seen = folder_id, set()
@@ -179,7 +190,7 @@ def group_states(groups, viewer_id) -> dict[int, dict]:
     admin_cache: dict = {}
     out = {}
     for g in groups:
-        locked = any((ln.target_type, ln.target_id) in private for ln in links.get(g.group_id, []))
+        locked = any(link_locks(ln, private) for ln in links.get(g.group_id, []))
         stored = g.members_policy if g.members_policy in POLICIES else POLICY_ANYONE
         mine = next((r["role"] for r in roles[g.group_id] if r["userId"] == str(viewer_id)), None)
         if mine is None:
@@ -226,7 +237,7 @@ def add_lock_places(groups, states, viewer_id) -> None:
     for g in locked:
         found = None
         for link in all_links.get(g.group_id, []):
-            if (link.target_type, link.target_id) not in private:
+            if not link_locks(link, private):
                 continue
             adapter = adapter_for(link.target_type, link.target_id, g.team_id)
             place = adapter.load() if adapter else None
