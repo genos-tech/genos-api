@@ -179,6 +179,27 @@ def _folder_is_public(folders, folder_id, public_value) -> bool:
     return False
 
 
+def who_can_change_members(roles, effective_policy, editors_act_as_owners) -> dict:
+    """Who can change a group's members, from state already worked out (no query): owners and
+    managers by user id, the effective members policy, whether anyone in the team can, and whether
+    team Editors act as owners. Team Owners always can."""
+    return {
+        "owners": [r["userId"] for r in roles if r["role"] == "owner"],
+        "managers": [r["userId"] for r in roles if r["role"] == "manager"],
+        "membersPolicy": effective_policy,
+        "anyoneCanChange": effective_policy == POLICY_ANYONE,
+        "editorsActAsOwners": editors_act_as_owners,
+    }
+
+
+def who_can_change_after_link(state, place_is_private) -> dict:
+    """The same answer for the link dialog before a link exists: a link to a private place locks the
+    group, so only owners and managers (and the team Owner) would change members."""
+    locked = state["locked"] or place_is_private
+    policy = POLICY_MANAGERS if locked else state["effectivePolicy"]
+    return who_can_change_members(state["roles"], policy, not locked)
+
+
 def group_states(groups, viewer_id) -> dict[int, dict]:
     """For each group: the viewer's role, all roles, the stored and effective policy, the lock and
     the link count. Three queries however many groups (roles, links, then one per place kind)."""
@@ -220,6 +241,9 @@ def group_states(groups, viewer_id) -> dict[int, dict]:
             "lockReasonCode": LOCK_REASON_CODE if locked else None,
             "linkCount": len(links.get(g.group_id, [])),
             "editorsActAsOwners": not locked,
+            "whoCanChangeMembers": who_can_change_members(
+                roles[g.group_id], POLICY_MANAGERS if locked else stored, not locked
+            ),
         }
     return out
 

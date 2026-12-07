@@ -45,6 +45,19 @@ def _refused(refused):
 _link_payload = actions.link_payload
 
 
+class MentionGroupLinkReconfirmView(AuthenticatedAPIView):
+    """`{link_id}` -> `{link}`: a manager of the place takes over a suspended link (MIP-2975)."""
+
+    def post(self, request):
+        try:
+            link = actions.reconfirm_link(request.user.id, request.data.get("link_id"))
+        except actions.GroupActionRefused as refused:
+            return _refused(refused)
+        return Response(
+            {"link": _link_payload(link, link.group.group_name)}, status=status.HTTP_200_OK
+        )
+
+
 class MentionGroupLinkView(AuthenticatedAPIView):
     def get(self, request):
         group_id = request.GET.get("group_id")
@@ -85,7 +98,10 @@ class MentionGroupLinkView(AuthenticatedAPIView):
             item["isPrivate"] = (link.target_type, link.target_id) in private
             item.update(counts.get(link.pk, {"broughtCount": 0, "alsoByHandCount": 0}))
             out.append(item)
-        return Response({"links": out}, status=status.HTTP_200_OK)
+        return Response(
+            {"links": out, "whoCanChangeMembers": state["whoCanChangeMembers"]},
+            status=status.HTTP_200_OK,
+        )
 
     def _for_place(self, request):
         """The links on a place and who holds access through them, for the member list strip
@@ -105,9 +121,13 @@ class MentionGroupLinkView(AuthenticatedAPIView):
             return _nf()
         target_id = adapter.canonical_id(place)
         links, members, names = actions.links_on_place(team_id, target_type, target_id)
+        # The suspension flag is for the people who can manage the place.
+        manager = adapter.can_manage(place, request.user.id)
         return Response(
             {
-                "links": [_link_payload(ln, names[ln.pk]) for ln in links],
+                "links": [
+                    _link_payload(ln, names[ln.pk], with_suspension=manager) for ln in links
+                ],
                 "members": members,
             },
             status=status.HTTP_200_OK,
@@ -132,6 +152,9 @@ class MentionGroupLinkView(AuthenticatedAPIView):
                 "link": _link_payload(result["link"], group.group_name),
                 "added": result["added"],
                 "alreadyIn": result["already_in"],
+                "whoCanChangeMembers": access.group_state(group, request.user.id)[
+                    "whoCanChangeMembers"
+                ],
             },
             status=status.HTTP_201_CREATED,
         )
@@ -169,6 +192,9 @@ class MentionGroupPreviewView(AuthenticatedAPIView):
                 "eligible": counts["eligible"],
                 "alreadyIn": counts["already_in"],
                 "sample": counts["sample"],
+                "whoCanChangeMembers": access.who_can_change_after_link(
+                    access.group_state(group, request.user.id), adapter.is_private(place)
+                ),
             },
             status=status.HTTP_200_OK,
         )

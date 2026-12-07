@@ -79,6 +79,7 @@ from origin.views.common.memory_views import (
     MemoryTuningView,
 )
 from origin.views.common.mention_group_link_views import (
+    MentionGroupLinkReconfirmView,
     MentionGroupLinkView,
     MentionGroupPreviewView,
 )
@@ -851,6 +852,11 @@ urlpatterns = [
         "api/v2/mention-group/links/",
         MentionGroupLinkView.as_view(),
         name="mention_group_links",
+    ),
+    path(
+        "api/v2/mention-group/links/reconfirm/",
+        MentionGroupLinkReconfirmView.as_view(),
+        name="mention_group_link_reconfirm",
     ),
     path(
         "api/v2/mention-group/preview/",

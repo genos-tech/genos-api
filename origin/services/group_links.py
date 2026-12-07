@@ -75,6 +75,9 @@ def _apply_add(link, user_ids, *, skip_left=False) -> dict:
     marker (used when the link is created and by reconcile: whoever has a removed row then left
     before the link, or was taken out and is not held). A person who rejoins the group later is
     not checked: their removed row may be the link's own removal when they left the group."""
+    if link.suspended_at is not None:
+        # The creator lost the right to make this link: nobody new comes in through it.
+        return {"added": 0, "already_in": 0}
     adapter, place = _place(link)
     if place is None:
         return {"added": 0, "already_in": 0}
@@ -260,6 +263,86 @@ def group_deleted(group, *, keep_people: bool = True) -> None:
         unlink(link, keep_people=keep_people)
 
 
+# ── creators who lose the right (MIP-2975) ─────────────────────────────
+
+SUSPENDED_CREATOR_LEFT = "creator_left_team"
+SUSPENDED_CREATOR_LOST_RIGHTS = "creator_lost_rights"
+
+
+def creator_suspension_reason(link) -> str | None:
+    """Why `link` should be suspended now: its creator has left, is no longer a live non-guest member
+    of the team, or can no longer manage the place (what creating the link needs today). `None`
+    when the creator still qualifies or the place itself is gone (not this rule's business)."""
+    from origin.services.group_link_actions import is_group_member_of_team
+
+    if link.created_by_id is None:
+        return None  # no creator on record (the account is gone): nobody to check
+    if not is_group_member_of_team(link.team_id, link.created_by_id):
+        return SUSPENDED_CREATOR_LEFT
+    adapter = adapter_for(link.target_type, link.target_id, link.team_id)
+    place = adapter.load() if adapter else None
+    if place is None:
+        return None
+    if not adapter.can_see(place, link.created_by_id) or not adapter.can_manage(
+        place, link.created_by_id
+    ):
+        return SUSPENDED_CREATOR_LOST_RIGHTS
+    return None
+
+
+def suspend_link(link, reason) -> None:
+    """Mark `link` suspended (once) and write an audit row. Ids and the reason code only."""
+    from django.utils import timezone
+
+    from origin.models.common.security_event_models import SecurityAction
+    from origin.services.group_link_actions import record_group_event
+
+    if link.suspended_at is not None:
+        return
+    link.suspended_at = timezone.now()
+    link.suspended_reason = reason
+    link.save(update_fields=["suspended_at", "suspended_reason"])
+    record_group_event(
+        SecurityAction.ROLE_CHANGED,
+        link.group,
+        change="link_suspended",
+        link_id=link.pk,
+        place_type=link.target_type,
+        place_id=link.target_id,
+        reason=reason,
+    )
+
+
+def check_link_creator(link) -> str | None:
+    """Suspend `link` when its creator no longer qualifies. Returns the reason when it did."""
+    if link.suspended_at is not None:
+        return None
+    reason = creator_suspension_reason(link)
+    if reason:
+        suspend_link(link, reason)
+    return reason
+
+
+def creator_rights_changed(team_id, user_id, target_type=None, target_id=None) -> None:
+    """Rights of `user_id` changed (a role in the team, a place or a group): suspend the links they
+    made that they could no longer make. Limited to one place when given. No query beyond the
+    links list while the switch is off or they made none."""
+    if not links_enabled(team_id):
+        return
+    links = MentionGroupLink.objects.select_related("group").filter(
+        team_id=team_id, created_by_id=user_id, suspended_at__isnull=True
+    )
+    if target_type is not None:
+        links = links.filter(target_type=target_type, target_id=str(target_id))
+    for link in links:
+        check_link_creator(link)
+
+
+def link_resumed(link) -> dict:
+    """A suspended link was re-confirmed: catch the group up."""
+    return _apply_add(link, _group_user_ids(link.group_id), skip_left=True)
+
+
 def user_left_team(team_id, user_id) -> None:
     """A person leaves the team. Their rows are dropped by `drop_in_team_access`; this deletes
     their holds and (decision E) their group memberships in the team, so re-inviting them does not
@@ -268,6 +351,10 @@ def user_left_team(team_id, user_id) -> None:
     MentionGroupRole.objects.filter(group__team_id=team_id, user_id=user_id).delete()
     if not links_enabled(team_id):
         return
+    for link in MentionGroupLink.objects.select_related("group").filter(
+        team_id=team_id, created_by_id=user_id, suspended_at__isnull=True
+    ):
+        suspend_link(link, SUSPENDED_CREATOR_LEFT)
     group_ids = list(
         MentionGroupMembers.objects.filter(team_id=team_id, user_id=user_id).values_list(
             "group_id", flat=True
@@ -298,6 +385,7 @@ def mark_by_hand(target_type, target_id, user_id, team_id=None) -> None:
     MentionGroupLinkHold.objects.filter(
         target_type=target_type, target_id=str(target_id), user_id=user_id
     ).update(kept_by_hand=True, excluded=False)
+    _recheck_creator_on_place(target_type, target_id, user_id)
 
 
 def mark_excluded(target_type, target_id, user_id) -> None:
@@ -331,6 +419,19 @@ def mark_excluded(target_type, target_id, user_id) -> None:
     ]
     if rows:
         MentionGroupLinkHold.objects.bulk_create(rows, ignore_conflicts=True)
+    _recheck_creator_on_place(target_type, target_id, user_id)
+
+
+def _recheck_creator_on_place(target_type, target_id, user_id) -> None:
+    """The person's role in this place changed or ended: re-check links they made to it."""
+    for link in MentionGroupLink.objects.select_related("group").filter(
+        target_type=target_type,
+        target_id=str(target_id),
+        created_by_id=user_id,
+        suspended_at__isnull=True,
+    ):
+        if links_enabled(link.team_id):
+            check_link_creator(link)
 
 
 def reconcile_link(link, *, apply: bool = False) -> dict:
@@ -338,7 +439,20 @@ def reconcile_link(link, *, apply: bool = False) -> dict:
     should hold access and do not (and are not excluded); orphans = holds of people no longer in
     the group."""
     adapter, place = _place(link)
-    result = {"link": link.pk, "place_ok": place is not None, "missing": 0, "orphans": 0}
+    result = {
+        "link": link.pk,
+        "place_ok": place is not None,
+        "missing": 0,
+        "orphans": 0,
+        "suspended": link.suspended_at is not None,
+    }
+    if link.suspended_at is None:
+        reason = creator_suspension_reason(link)
+        if reason:
+            result["suspended"] = True
+            result["newly_suspended"] = True
+            if apply:
+                suspend_link(link, reason)
     if place is None:
         return result
     group_ids = {str(u) for u in _group_user_ids(link.group_id)}
@@ -351,7 +465,7 @@ def reconcile_link(link, *, apply: bool = False) -> dict:
     result["missing"] = len(missing) + len(unheld)
     result["orphans"] = len(orphans)
     if apply:
-        _apply_add(link, missing + unheld, skip_left=True)
+        _apply_add(link, missing + unheld, skip_left=True)  # no-op for a suspended link
         if orphans:
             _apply_remove(link, orphans)
     return result
