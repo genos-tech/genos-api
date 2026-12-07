@@ -85,7 +85,10 @@ class MentionGroupLinkView(AuthenticatedAPIView):
             item["isPrivate"] = (link.target_type, link.target_id) in private
             item.update(counts.get(link.pk, {"broughtCount": 0, "alsoByHandCount": 0}))
             out.append(item)
-        return Response({"links": out}, status=status.HTTP_200_OK)
+        return Response(
+            {"links": out, "whoCanChangeMembers": state["whoCanChangeMembers"]},
+            status=status.HTTP_200_OK,
+        )
 
     def _for_place(self, request):
         """The links on a place and who holds access through them, for the member list strip
@@ -132,6 +135,9 @@ class MentionGroupLinkView(AuthenticatedAPIView):
                 "link": _link_payload(result["link"], group.group_name),
                 "added": result["added"],
                 "alreadyIn": result["already_in"],
+                "whoCanChangeMembers": access.group_state(group, request.user.id)[
+                    "whoCanChangeMembers"
+                ],
             },
             status=status.HTTP_201_CREATED,
         )
@@ -169,6 +175,9 @@ class MentionGroupPreviewView(AuthenticatedAPIView):
                 "eligible": counts["eligible"],
                 "alreadyIn": counts["already_in"],
                 "sample": counts["sample"],
+                "whoCanChangeMembers": access.who_can_change_after_link(
+                    access.group_state(group, request.user.id), adapter.is_private(place)
+                ),
             },
             status=status.HTTP_200_OK,
         )
