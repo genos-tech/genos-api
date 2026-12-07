@@ -71,13 +71,14 @@ def begin(user) -> tuple[str, dict]:
             f"You have {passkeys.MAX_PASSKEYS_PER_USER} passkeys, the most allowed. Remove one first.",
             409,
         )
+    rp_id = passkeys.rp_id()  # before the challenge: a bad setting must not leave one behind
     challenge = passkey_challenges.issue("register", user.pk)
     existing = [
         PublicKeyCredentialDescriptor(id=bytes(cid))
         for cid in UserPasskey.objects.filter(user=user).values_list("credential_id", flat=True)
     ]
     options = generate_registration_options(
-        rp_id=passkeys.rp_id(),
+        rp_id=rp_id,
         rp_name=passkeys.RP_NAME,
         user_id=_handle_for(user),
         user_name=user.email,

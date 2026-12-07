@@ -16,6 +16,7 @@ and the new value are above 0; a new value at or below the stored one is a possi
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -40,7 +41,9 @@ def enabled() -> bool:
 def _frontend_parts():
     parts = urlsplit(str(getattr(settings, "FRONTEND_BASE_URL", "") or ""))
     if not parts.scheme or not parts.hostname:
-        raise ValueError("FRONTEND_BASE_URL has no scheme and host: passkeys cannot derive an RP ID")
+        raise ValueError(
+            "FRONTEND_BASE_URL has no scheme and host: passkeys cannot derive an RP ID"
+        )
     return parts
 
 
@@ -72,9 +75,11 @@ def touch_last_used(passkey: UserPasskey, *, now=None) -> bool:
     two requests at once write once. Returns whether a write happened."""
     now = now or timezone.now()
     cutoff = now - LAST_USED_WRITE_INTERVAL
-    changed = UserPasskey.objects.filter(pk=passkey.pk).filter(
-        Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff)
-    ).update(last_used_at=now)
+    changed = (
+        UserPasskey.objects.filter(pk=passkey.pk)
+        .filter(Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff))
+        .update(last_used_at=now)
+    )
     if changed:
         passkey.last_used_at = now
     return bool(changed)
@@ -87,7 +92,9 @@ def clean_label(value) -> str | None:
     value = value.strip()
     if not value or len(value) > LABEL_MAX_LENGTH:
         return None
-    if any(ord(ch) < 32 or ord(ch) == 127 or 0x80 <= ord(ch) < 0xA0 for ch in value):
+    # Control, format (bidi overrides, zero-width), line and paragraph separators: a name must not
+    # be able to disguise itself in the list or in the owner email.
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in value):
         return None
     return value
 
@@ -111,7 +118,7 @@ _DEVICES = (
 
 
 def default_label(user_agent: str | None) -> str:
-    """"iPhone · Safari", "Mac · Chrome". Built from the User-Agent; falls back to "Passkey"."""
+    """ "iPhone · Safari", "Mac · Chrome". Built from the User-Agent; falls back to "Passkey"."""
     ua = (user_agent or "")[:512]
     device = next((name for rx, name in _DEVICES if rx.search(ua)), "")
     browser = next((name for rx, name in _BROWSERS if rx.search(ua)), "")
