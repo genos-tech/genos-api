@@ -45,6 +45,10 @@ tavily-python = "==0.8.5"
 # --- Image re-encode on upload: strips EXIF/XMP/IPTC (MIP-2234) ---
 pillow = "==13.0.0"
 pillow-heif = "==1.9.0"                     # HEIC/HEIF decode; registers an opener with Pillow
+# --- Passkeys / WebAuthn (MIP-2980): verification only, no storage of its own ---
+webauthn = "==3.0.1"                        # py_webauthn; needs cryptography>=49, pyasn1, cbor2, pyOpenSSL
+cbor2 = "==6.3.0"                           # via webauthn (CBOR for attestation / COSE keys)
+pyopenssl = "==26.4.0"                      # via webauthn (attestation certificate chains)
 # --- Billing ---
 stripe = "==15.6.2"
 # --- Security floors for transitive deps (pip-audit, MIP-750) ---

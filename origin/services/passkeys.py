@@ -1,0 +1,119 @@
+"""Passkey settings and small rules (MIP-2980).
+
+**The switch.** `PASSKEYS_ENABLED` is off by default. With it off every passkey endpoint answers
+404 and nothing else changes (`enabled()`; the views check it first).
+
+**The relying party is derived, not configured.** The RP ID is the hostname of
+`FRONTEND_BASE_URL` (`genosai.dev` in production, `localhost` in development) and the one
+accepted origin is `FRONTEND_BASE_URL` itself. The ceremony runs in the page, so the RP ID must
+be the page's domain, not the API's. It can never change after launch without breaking every
+passkey, which is why it is read from the one setting the frontend host already follows.
+
+**The counter.** Synced passkeys always report 0, so it is only compared when both the stored
+and the new value are above 0; a new value at or below the stored one is a possible clone.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+from django.conf import settings
+from django.db.models import Q
+from django.utils import timezone
+
+from origin.models.common.passkey_models import LABEL_MAX_LENGTH, UserPasskey
+
+# A person may hold at most this many passkeys (refused with `passkey_limit_reached`).
+MAX_PASSKEYS_PER_USER = 20
+# `last_used_at` is written at most this often per row, to keep writes off the sign-in path.
+LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
+RP_NAME = "Genos"
+CEREMONY_TIMEOUT_MS = 5 * 60 * 1000
+
+
+def enabled() -> bool:
+    return bool(getattr(settings, "PASSKEYS_ENABLED", False))
+
+
+def _frontend_parts():
+    parts = urlsplit(str(getattr(settings, "FRONTEND_BASE_URL", "") or ""))
+    if not parts.scheme or not parts.hostname:
+        raise ValueError("FRONTEND_BASE_URL has no scheme and host: passkeys cannot derive an RP ID")
+    return parts
+
+
+def rp_id() -> str:
+    return _frontend_parts().hostname.lower()
+
+
+def expected_origins() -> list[str]:
+    parts = _frontend_parts()
+    host = parts.hostname.lower()
+    port = f":{parts.port}" if parts.port else ""
+    return [f"{parts.scheme.lower()}://{host}{port}"]
+
+
+def check_counter(stored: int, new: int) -> bool:
+    """True when the signature counter is acceptable. 0 on either side means the authenticator
+    does not count (synced passkeys), which is fine; both above 0 must go forward."""
+    if stored > 0 and new > 0:
+        return new > stored
+    return True
+
+
+def can_add(user) -> bool:
+    return UserPasskey.objects.filter(user=user).count() < MAX_PASSKEYS_PER_USER
+
+
+def touch_last_used(passkey: UserPasskey, *, now=None) -> bool:
+    """Record a use, at most once per `LAST_USED_WRITE_INTERVAL`. A single conditional UPDATE, so
+    two requests at once write once. Returns whether a write happened."""
+    now = now or timezone.now()
+    cutoff = now - LAST_USED_WRITE_INTERVAL
+    changed = UserPasskey.objects.filter(pk=passkey.pk).filter(
+        Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff)
+    ).update(last_used_at=now)
+    if changed:
+        passkey.last_used_at = now
+    return bool(changed)
+
+
+def clean_label(value) -> str | None:
+    """A label the person typed: 1 to 64 characters, trimmed, no control characters. None = refuse."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or len(value) > LABEL_MAX_LENGTH:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 or 0x80 <= ord(ch) < 0xA0 for ch in value):
+        return None
+    return value
+
+
+_BROWSERS = (
+    (re.compile(r"Edg(e|A|iOS)?/"), "Edge"),
+    (re.compile(r"OPR/|Opera"), "Opera"),
+    (re.compile(r"Firefox/|FxiOS/"), "Firefox"),
+    (re.compile(r"Chrome/|CriOS/"), "Chrome"),
+    (re.compile(r"Safari/"), "Safari"),
+)
+_DEVICES = (
+    (re.compile(r"iPhone"), "iPhone"),
+    (re.compile(r"iPad"), "iPad"),
+    (re.compile(r"Android"), "Android"),
+    (re.compile(r"Windows"), "Windows"),
+    (re.compile(r"Macintosh|Mac OS X"), "Mac"),
+    (re.compile(r"CrOS"), "Chromebook"),
+    (re.compile(r"Linux|X11"), "Linux"),
+)
+
+
+def default_label(user_agent: str | None) -> str:
+    """"iPhone · Safari", "Mac · Chrome". Built from the User-Agent; falls back to "Passkey"."""
+    ua = (user_agent or "")[:512]
+    device = next((name for rx, name in _DEVICES if rx.search(ua)), "")
+    browser = next((name for rx, name in _BROWSERS if rx.search(ua)), "")
+    label = " · ".join(part for part in (device, browser) if part)
+    return label or "Passkey"

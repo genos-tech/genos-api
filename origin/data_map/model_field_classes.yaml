@@ -1483,6 +1483,26 @@ origin.UserMFA:
   locked_until: none
   ts_created_at: none
   ts_updated_at: none
+origin.UserPasskey:
+  id: none
+  user: none
+  credential_id: none
+  public_key: none
+  sign_count: none
+  transports: none
+  aaguid: none
+  backup_eligible: none
+  backup_state: none
+  label: pii
+  ts_created_at: none
+  last_used_at: none
+  suspended_at: none
+  suspended_reason: none
+origin.WebAuthnUserHandle:
+  id: none
+  user: none
+  handle: none
+  ts_created_at: none
 origin.WebhookDelivery:
   id: none
   endpoint: none
