@@ -9,6 +9,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.services import recent_auth
+from origin.services.oauth.github import GitHubOAuthProvider
 from origin.tests.test_passkey_signin import (
     CONFIRM,
     REAUTH_OPTIONS,
@@ -115,3 +116,23 @@ class TestRenameAudit(PasskeySigninBase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertTrue(SecurityEvent.objects.filter(action=SecurityAction.PASSKEY_RENAMED))
+
+
+class TestProviderSignInAsksTheUser(PasskeySigninBase):
+    """A fresh sign-in counts as proof for a password-less account, so the provider's own page
+    has to be clicked: GitHub's account picker, as Google's already is."""
+
+    def _url(self, intent):
+        return GitHubOAuthProvider().authorize_url(
+            state="s", intent=intent, redirect_uri="https://example.test/cb"
+        )
+
+    def test_github_sign_in_shows_the_account_picker(self):
+        self.assertIn("prompt=select_account", self._url("login"))
+
+    def test_connecting_github_is_unchanged(self):
+        self.assertNotIn("prompt=", self._url("connect"))
+
+    @override_settings(PASSKEYS_ENABLED=False)
+    def test_with_the_switch_off_github_sign_in_is_unchanged(self):
+        self.assertNotIn("prompt=", self._url("login"))
