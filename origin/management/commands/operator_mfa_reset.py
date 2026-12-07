@@ -6,12 +6,16 @@ policy is a person's decision, not this command's: it only does the reset and re
 did it and why. Proof of identity, per the runbook, comes BEFORE running it.
 
 Usage:
-    python manage.py operator_mfa_reset <user_id> --reason "<why, and how identity was checked>" [--dry-run]
+    python manage.py operator_mfa_reset <user_id> --reason "<why, and how identity was checked>" [--passkeys] [--dry-run]
 
 It deletes the secret and every recovery code, so the person signs in with the password alone
 and can set two-factor up again from Settings > Security. Sessions are left alone (this is
 not a cut-off: use `operator_cutoff` for that). Idempotent: an account without two-factor
 writes nothing.
+
+`--passkeys` also removes every passkey of the person (MIP-2980): for someone who lost the
+device a passkey lives on and every other way in. Same identity rule, same audit row (it
+records how many passkeys went). Without the flag passkeys are not touched.
 
 **No audit row, no reset.** The change and its `SecurityEvent` commit together.
 Prints ids and counts only.
@@ -27,6 +31,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from origin.models.common.mfa_models import MFARecoveryCode, UserMFA
+from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.security_event_models import SecurityAction, SecuritySource
 from origin.services.security_events import record_security_event
 
@@ -40,6 +45,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("user_id", help="The user's id (UUID).")
         parser.add_argument("--reason", required=True, help="Why. Recorded in the audit row.")
+        parser.add_argument(
+            "--passkeys", action="store_true", help="Also remove every passkey of the person."
+        )
         parser.add_argument("--dry-run", action="store_true", help="Change and record nothing.")
 
     def handle(self, *args, **opts):
@@ -56,33 +64,49 @@ class Command(BaseCommand):
         user = User._default_manager.filter(pk=user_id).first()
         if user is None:
             raise CommandError(f"No user with id {user_id}.")
+        with_passkeys = bool(opts["passkeys"])
         mfa = UserMFA.objects.filter(user_id=user_id).first()
-        if mfa is None:
-            self.stdout.write(f"user {user_id}: two-factor is not set up; nothing to do.")
+        passkey_count = UserPasskey.objects.filter(user_id=user_id).count() if with_passkeys else 0
+        if mfa is None and passkey_count == 0:
+            what = (
+                "two-factor is not set up and there are no passkeys"
+                if with_passkeys
+                else ("two-factor is not set up")
+            )
+            self.stdout.write(f"user {user_id}: {what}; nothing to do.")
             return
-        codes = MFARecoveryCode.objects.filter(user_id=user_id).count()
+        codes = MFARecoveryCode.objects.filter(user_id=user_id).count() if mfa else 0
         prefix = "[dry-run] " if opts["dry_run"] else ""
-        self.stdout.write(
-            f"{prefix}user {user_id}: delete the secret and {codes} recovery code(s)."
-        )
+        parts = []
+        if mfa is not None:
+            parts.append(f"delete the secret and {codes} recovery code(s)")
+        if with_passkeys:
+            parts.append(f"remove {passkey_count} passkey(s)")
+        self.stdout.write(f"{prefix}user {user_id}: {' and '.join(parts)}.")
         if opts["dry_run"]:
             return
         operator = getpass.getuser()
         with transaction.atomic():
             MFARecoveryCode.objects.filter(user_id=user_id).delete()
             UserMFA.objects.filter(user_id=user_id).delete()
+            if with_passkeys:
+                UserPasskey.objects.filter(user_id=user_id).delete()
+                WebAuthnUserHandle.objects.filter(user_id=user_id).delete()
+            metadata = {
+                "reason": reason,
+                "operator": operator,
+                "was_enabled": bool(mfa and mfa.is_enabled),
+                "recovery_codes_deleted": codes,
+            }
+            if with_passkeys:
+                metadata["passkeys_deleted"] = passkey_count
             event = record_security_event(
                 SecurityAction.OPERATOR_MFA_RESET,
                 actor_label=f"operator:{operator}",
                 force_source=SecuritySource.OPERATOR,
                 target_type="user",
                 target_id=user_id,
-                metadata={
-                    "reason": reason,
-                    "operator": operator,
-                    "was_enabled": mfa.is_enabled,
-                    "recovery_codes_deleted": codes,
-                },
+                metadata=metadata,
             )
             if event is None:
                 raise CommandError(
