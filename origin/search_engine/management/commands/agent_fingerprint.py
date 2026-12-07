@@ -299,7 +299,12 @@ def _capture_claude(tools: list[Any]) -> Any:
             )
         except _Captured:
             pass
-    return {k: (None if type(v).__name__ == "NotGiven" else v) for k, v in seen.items()}
+    # `timeout` is the HTTP client's setting, not part of what the model is sent.
+    return {
+        k: (None if type(v).__name__ == "NotGiven" else v)
+        for k, v in seen.items()
+        if k != "timeout"
+    }
 
 
 def _capture_openai(tools: list[Any]) -> Any:

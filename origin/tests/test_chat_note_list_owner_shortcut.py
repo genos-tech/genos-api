@@ -255,6 +255,7 @@ class ListShape(ChatNoteListFixtures):
                 "body",
                 "tsCreated",
                 "tsUpdated",
+                "tsEdited",
                 # MIP-2215: how the note is shown, "html" for an HTML page.
                 "bodyFormat",
             },

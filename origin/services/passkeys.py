@@ -9,8 +9,8 @@ accepted origin is `FRONTEND_BASE_URL` itself. The ceremony runs in the page, so
 be the page's domain, not the API's. It can never change after launch without breaking every
 passkey, which is why it is read from the one setting the frontend host already follows.
 
-**The counter.** Synced passkeys always report 0, so it is only compared when both the stored
-and the new value are above 0; a new value at or below the stored one is a possible clone.
+**The counter.** Synced passkeys always report 0, so nothing is compared while the stored value
+is 0; once it is above 0, a new value at or below it (0 included) is a possible clone.
 """
 
 from __future__ import annotations
@@ -59,9 +59,10 @@ def expected_origins() -> list[str]:
 
 
 def check_counter(stored: int, new: int) -> bool:
-    """True when the signature counter is acceptable. 0 on either side means the authenticator
-    does not count (synced passkeys), which is fine; both above 0 must go forward."""
-    if stored > 0 and new > 0:
+    """True when the signature counter is acceptable. A stored 0 means the authenticator never
+    counted (synced passkeys), so anything goes; once it has counted, every later value must be
+    higher, and a report of 0 is a step backwards too (the WebAuthn rule)."""
+    if stored > 0:
         return new > stored
     return True
 

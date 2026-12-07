@@ -36,6 +36,7 @@ from origin.views.utils.note_role import (
 )
 from origin.views.utils.note_version import (
     snapshot_note_version,
+    ts_edited,
 )
 from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
@@ -561,6 +562,7 @@ class SinglePersonalNoteView(AuthenticatedAPIView):
                 folderId=F("folder_id"),
                 tsCreated=F("ts_created_at"),
                 tsUpdated=F("ts_updated_at"),
+                tsEdited=ts_edited(NOTE_TYPE),
                 bodyFormat=F("body_format"),
             )
             .values(
@@ -575,6 +577,7 @@ class SinglePersonalNoteView(AuthenticatedAPIView):
                 "body",
                 "tsCreated",
                 "tsUpdated",
+                "tsEdited",
                 "bodyFormat",
             )
         )

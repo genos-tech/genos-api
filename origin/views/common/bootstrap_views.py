@@ -24,6 +24,7 @@ from rest_framework.response import Response
 
 from origin.services.ops_alerts import note_server_error
 from origin.services.security_events import note_forbidden
+from origin.services.throttles import count_ahead
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
 logger = logging.getLogger(__name__)
@@ -81,12 +82,27 @@ def _sub_request(request, path, query):
     return sub
 
 
-def _read(request, path, query):
+def _count_ahead(request, prepared):
+    """The parts' rate limits, counted in one call per limit instead of one per part (MIP-2998).
+
+    Each part's own throttle still decides; it only gets its count from here. A part that cannot
+    be counted ahead counts itself, so a failure here changes nothing but the number of calls.
+    """
+    try:
+        count_ahead(
+            request.user,
+            [
+                (sub, match.func.view_class(**match.func.view_initkwargs).get_throttles())
+                for _url, sub, match in prepared
+            ],
+        )
+    except Exception:
+        logger.exception("bootstrap rate limits not counted ahead")
+
+
+def _read(request, sub, match):
     """The endpoint's own response, or None when it raised."""
     try:
-        sub = _sub_request(request, path, query)
-        match = resolve(path)
-        sub.resolver_match = match
         response = match.func(sub, *match.args, **match.kwargs)
         # The middleware that counts refusals and errors only sees the outer answer.
         if response.status_code == 403:
@@ -95,7 +111,7 @@ def _read(request, path, query):
             note_server_error(sub, response.status_code)
         return response
     except Exception:
-        logger.exception("bootstrap part failed path=%s", path)
+        logger.exception("bootstrap part failed path=%s", sub.path_info)
         note_server_error(request, 500)
         return None
 
@@ -110,10 +126,17 @@ class BootstrapView(AuthenticatedAPIView):
         if project_id:
             parts += _filled(PROJECT_PARTS, project_id)
 
-        answered = []
+        prepared = []
         for path, query in parts:
-            response = _read(request, path, query)
+            sub = _sub_request(request, path, query)
+            sub.resolver_match = match = resolve(path)
+            url = f"{path}?{urlencode(query)}" if query else path
+            prepared.append((url, sub, match))
+        _count_ahead(request, prepared)
+
+        answered = []
+        for url, sub, match in prepared:
+            response = _read(request, sub, match)
             if response is not None and response.status_code == 200 and hasattr(response, "data"):
-                url = f"{path}?{urlencode(query)}" if query else path
                 answered.append({"url": url, "data": response.data})
         return Response({"parts": answered}, status=status.HTTP_200_OK)

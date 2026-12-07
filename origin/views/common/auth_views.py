@@ -460,6 +460,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     {
                         "mfa_required": True,
                         "mfa_token": mfa.issue_pending_token(candidate),
+                        "methods": mfa.second_step_methods(candidate),
                         "expires_in": mfa.PENDING_MAX_AGE_SECONDS,
                     }
                 )

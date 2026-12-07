@@ -51,6 +51,13 @@ log = logging.getLogger(__name__)
 
 _client: anthropic.Anthropic | None = None
 
+# For the streamed call, in place of the SDK's 10-minute default. `read` is the
+# longest silence between two pieces of the response, not a cap on the whole
+# answer: a long streamed answer keeps arriving (pings included) and is not cut.
+# Per call, not on the client: the eval commands share the client without
+# streaming, where `read` would cap the whole answer.
+_STREAM_TIMEOUT = anthropic.Timeout(connect=5.0, read=60.0, write=30.0, pool=10.0)
+
 
 def _build_client() -> anthropic.Anthropic:
     api_key = settings.SEARCH_ENGINE.get("CLAUDE_API_KEY") or ""
@@ -257,7 +264,7 @@ class ClaudeClient:
 
         yielded_tool_use = False
         try:
-            with _get_client().messages.stream(**stream_kwargs) as stream:
+            with _get_client().messages.stream(**stream_kwargs, timeout=_STREAM_TIMEOUT) as stream:
                 for event in stream:
                     # Text deltas: one TextEvent per incremental token
                     # batch. (Helper events from `messages.stream` —
