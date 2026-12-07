@@ -1,11 +1,13 @@
 """Listing, renaming and removing passkeys, account deletion and the operator reset (MIP-2980)."""
 
 from io import StringIO
+from unittest import mock
 
 from django.core import mail
 from django.core.cache import caches
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
 
@@ -13,7 +15,7 @@ from origin.models.common.api_key_models import SCOPE_WRITE, ApiKey, generate_ke
 from origin.models.common.mfa_models import UserMFA
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
-from origin.services import recent_auth
+from origin.services import passkeys, recent_auth
 from origin.services.account_deletion import delete_account
 from origin.tests.test_base import BaseAPITestCase
 
@@ -184,6 +186,14 @@ class TestDelete(PasskeyManageBase):
         res = self.delete(row.pk)
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["accepted"]["allAcceptedCredentialIds"], [])
+
+    def test_the_removal_stands_when_the_rest_cannot_be_read(self):
+        row = self.make()
+        with mock.patch.object(passkeys, "accepted_credentials", side_effect=DatabaseError):
+            with self.assertLogs("origin.views.common.passkey_views", "ERROR"):
+                res = self.delete(row.pk)
+        self.assertEqual(res.status_code, 204)
+        self.assertFalse(UserPasskey.objects.filter(pk=row.pk).exists())
 
     def test_a_refusal_carries_no_ids(self):
         self.handle(self.user, b"h" * 32)

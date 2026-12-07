@@ -194,7 +194,12 @@ class PasskeyDetailView(PasskeyView):
             metadata={"passkey_id": str(row_id)},
         )
         passkey_alert.notify(request.user, event=passkey_alert.REMOVED, label=label)
-        accepted = passkeys.accepted_credentials(request.user)
+        # The passkey is gone by now: failing to read the rest must not report a failed removal.
+        try:
+            accepted = passkeys.accepted_credentials(request.user)
+        except Exception:
+            logger.exception("passkey removal: could not read the remaining credentials")
+            accepted = None
         if accepted is None:
             return Response(status=status.HTTP_204_NO_CONTENT)
         response = Response({"accepted": accepted})
