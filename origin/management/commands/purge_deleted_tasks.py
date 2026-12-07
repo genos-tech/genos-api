@@ -28,6 +28,7 @@ from django.core.management.base import CommandError
 
 from origin.management.cron_command import CronCommand
 from origin.services import deleted_task_purge as purge
+from origin.services import file_purge
 
 # The order counts are printed in (and the words they are printed with).
 REMOVES = (
@@ -85,6 +86,13 @@ class Command(CronCommand):
 
         report = purge.purge_deleted_tasks(apply=apply_changes, limit=options["limit"])
         say = self.stdout.write
+        file_purge.note_counts(
+            "purge_deleted_tasks",
+            seen=report.scanned,
+            selected=report.purged if apply_changes else report.selected,
+            deleted=report.files_removed if apply_changes else 0,
+            errors=report.file_errors if apply_changes else 0,
+        )
 
         say(
             "purge_deleted_tasks: "

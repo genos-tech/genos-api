@@ -21,6 +21,7 @@ from django.utils import timezone
 
 from origin.management.commands import run_file_purge
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
+from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.services import file_purge, ops_alerts, orphaned_task_files
 from origin.tests.test_base import BaseAPITestCase
 from scripts import trigger_file_purge
@@ -297,6 +298,119 @@ class RunnerTests(BeatBase):
         self.assertIsNotNone(CronHeartbeat.objects.get(name="file-purge").last_failed_at)
 
 
+class RunCountsTests(BeatBase):
+    """MIP-2986: each run leaves one audit row of COUNTS, so it can be read without the logs."""
+
+    @staticmethod
+    def rows():
+        return list(
+            SecurityEvent.objects.filter(
+                action=SecurityAction.OPS_COMMAND, metadata__phase="counts"
+            ).order_by("event_id")
+        )
+
+    def run_real(self, *extra):
+        out = StringIO()
+        call_command("run_file_purge", *extra, stdout=out)
+        return out.getvalue()
+
+    @override_settings(FILE_PURGE_MODE="dry-run")
+    def test_a_dry_run_writes_one_row_of_counts(self):
+        out = self.run_real()
+        (row,) = self.rows()
+        meta = row.metadata
+        self.assertEqual(meta["command"], "run_file_purge")
+        self.assertEqual(meta["mode"], "dry-run")
+        for key in ("seen", "selected", "deleted", "bytes_freed", "errors", "failed_steps"):
+            self.assertIsInstance(meta[key], int, key)
+        self.assertEqual(meta["deleted"], 0)
+        self.assertEqual(set(meta["steps"]), set(PURGES))
+        self.assertIn("run_file_purge: counts mode=dry-run", out)
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_an_apply_run_writes_the_counts_of_what_it_deleted(self):
+        report = orphaned_task_files.OrphanReport(apply=True, limit=100)
+        report.scanned, report.selected, report.removed = 7, 3, 3
+        report.removed_bytes, report.errors = 2048, 0
+        with mock.patch.object(orphaned_task_files, "scan", return_value=report):
+            out = self.run_real()
+        (row,) = self.rows()
+        meta = row.metadata
+        self.assertEqual(meta["mode"], "apply")
+        self.assertEqual(meta["steps"]["purge_orphaned_task_files"]["deleted"], 3)
+        self.assertEqual(meta["deleted"], 3)
+        self.assertEqual(meta["bytes_freed"], 2048)
+        self.assertGreaterEqual(meta["seen"], 7)
+        self.assertIn("deleted=3", out)
+        self.assertIn("bytes_freed=2048", out)
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_the_row_holds_numbers_only_never_a_name_or_path(self):
+        report = orphaned_task_files.OrphanReport(apply=True, limit=100)
+        report.errors = 1
+        report.kept["secret-name.pdf under tasks/5/"] = 2  # a reason key must never be copied
+        with mock.patch.object(orphaned_task_files, "scan", return_value=report):
+            with self.assertRaises(CommandError):
+                self.run_real()
+        (row,) = self.rows()
+        self.assertEqual(row.metadata["errors"], 1)
+        # The step logs the undeleted file at ERROR, which fails it (and so the run).
+        self.assertEqual(row.metadata["failed_steps"], 1)
+        self.assertNotIn("secret-name", str(row.metadata) + row.target_label + row.actor_label)
+        allowed = {"command", "phase", "mode", "seen", "selected", "deleted", "bytes_freed"}
+        allowed |= {"errors", "failed_steps", "steps"}
+        self.assertEqual(set(row.metadata), allowed)
+        for step in row.metadata["steps"].values():
+            self.assertTrue(all(isinstance(v, int) for v in step.values()))
+
+    @override_settings(FILE_PURGE_MODE="apply")
+    def test_a_failed_step_is_counted_and_the_row_is_still_written(self):
+        def fake(name, **kwargs):
+            if name == PURGES[0]:
+                raise RuntimeError("secret-file-name.pdf")
+
+        with mock.patch.object(run_file_purge, "call_command", side_effect=fake):
+            with self.assertRaises(CommandError):
+                call_command("run_file_purge", stdout=StringIO())
+        (row,) = self.rows()
+        self.assertEqual(row.metadata["failed_steps"], 1)
+        self.assertNotIn("secret-file-name", str(row.metadata))
+
+    @override_settings(FILE_PURGE_MODE="")
+    def test_off_and_a_held_lock_write_no_row(self):
+        self.run_real()
+        self.assertEqual(self.rows(), [])
+
+    @override_settings(FILE_PURGE_MODE="dry-run")
+    def test_the_next_trigger_answers_with_the_last_run_counts(self):
+        self.run_real()
+        with (
+            mock.patch.object(file_purge, "_spawn") as spawn,
+            override_settings(FILE_PURGE_TRIGGER_TOKEN=TOKEN),
+        ):
+            spawn.return_value.wait.return_value = 0
+            self.client.credentials()
+            cache.clear()
+            body = self.client.post(URL, HTTP_AUTHORIZATION=f"Bearer {TOKEN}").json()
+        self.assertEqual(body["last_run"]["mode"], "dry-run")
+        self.assertEqual(body["last_run"]["deleted"], 0)
+        self.assertNotIn("steps", body["last_run"])
+
+    def test_the_cron_script_prints_the_counts_on_one_line(self):
+        last = {"mode": "apply", "seen": 9, "selected": 4, "deleted": 4, "bytes_freed": 512}
+        last["errors"] = 0
+        response = mock.Mock(status_code=202)
+        response.json.return_value = {"status": "started", "mode": "apply", "last_run": last}
+        with mock.patch.object(trigger_file_purge.requests, "post", return_value=response):
+            line = trigger_file_purge.trigger(TriggerScriptTests.ENV)
+        self.assertEqual(
+            line,
+            "trigger_file_purge: started (mode apply); last run: mode=apply seen=9 selected=4 "
+            "deleted=4 bytes_freed=512 errors=0",
+        )
+        self.assertNotIn("\n", line)
+
+
 class TriggerScriptTests(SimpleTestCase):
     ENV = {"DJANGO_BASE_URL": "https://api.example.com/", "FILE_PURGE_TRIGGER_TOKEN": TOKEN}
 
@@ -317,6 +431,7 @@ class TriggerScriptTests(SimpleTestCase):
     def test_it_agrees_with_the_server(self):
         self.assertEqual(trigger_file_purge.TRIGGER_PATH, file_purge.TRIGGER_PATH)
         self.assertEqual(trigger_file_purge.TRIGGER_PATH, URL)
+        self.assertEqual(trigger_file_purge.COUNT_KEYS, file_purge.COUNT_KEYS)
 
     def test_a_refusal_or_an_unreachable_server_fails_without_naming_the_token(self):
         for effect in (

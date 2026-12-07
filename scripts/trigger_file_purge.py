@@ -29,11 +29,17 @@ TOKEN_ENV = "FILE_PURGE_TRIGGER_TOKEN"
 # The route, as `origin/services/file_purge.py` names it (a test keeps them equal).
 TRIGGER_PATH = "/api/v2/internal/file-purge/"
 TIMEOUT_SECONDS = 30
+# The numbers of the last run, as `origin/services/file_purge.py` names them (a test keeps them equal).
+COUNT_KEYS = ("seen", "selected", "deleted", "bytes_freed", "errors")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
 class TriggerError(Exception):
     """Why the call was not made or not accepted. The message never holds the token."""
+
+
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def trigger(environ: Mapping[str, str]) -> str:
@@ -66,7 +72,13 @@ def trigger(environ: Mapping[str, str]) -> str:
         answer = None
     if not isinstance(answer, dict) or answer.get("status") not in ("started", "off"):
         raise TriggerError(f"answered {code} with something else: check {BASE_URL_ENV}")
-    return f"trigger_file_purge: {answer.get('status')} (mode {answer.get('mode')})"
+    line = f"trigger_file_purge: {answer.get('status')} (mode {answer.get('mode')})"
+    last = answer.get("last_run")
+    if isinstance(last, dict):
+        # Counts only, each forced to an int: nothing else the server sends is printed.
+        counts = " ".join(f"{key}={_count(last.get(key))}" for key in COUNT_KEYS)
+        line += f"; last run: mode={str(last.get('mode', '?'))[:16]} {counts}"
+    return line
 
 
 def main() -> int:

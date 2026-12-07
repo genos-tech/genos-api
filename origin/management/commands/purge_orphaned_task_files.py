@@ -25,6 +25,7 @@ import logging
 from django.core.management.base import CommandError
 
 from origin.management.cron_command import CronCommand
+from origin.services import file_purge
 from origin.services import orphaned_task_files as svc
 
 
@@ -79,6 +80,14 @@ class Command(CronCommand):
             include_live_tasks=options["include_live_tasks"],
         )
         say = self.stdout.write
+        file_purge.note_counts(
+            "purge_orphaned_task_files",
+            seen=report.scanned,
+            selected=report.selected,
+            deleted=report.removed if apply_changes else 0,
+            bytes_freed=report.removed_bytes if apply_changes else 0,
+            errors=report.errors if apply_changes else 0,
+        )
 
         say(
             "purge_orphaned_task_files: "
