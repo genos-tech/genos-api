@@ -286,8 +286,12 @@ class RolesAndLockTests(RolesBase):
         self.assertTrue(g["locked"])
         self.assertEqual(g["effectivePolicy"], "managers")
         self.assertEqual(g["myRole"], "manager")
-        self.assertEqual(g["linkCount"], 1)
+        # A manager is not an owner: the number of links is not shown to them.
+        self.assertNotIn("linkCount", g)
         self.assertEqual(len(g["roles"]), 2)
+        self.authenticate(self.owner)
+        res = self.client.get(GROUPS, {"team_id": str(self.team.team_id)})
+        self.assertEqual(res.data["mentionGroups"][0]["linkCount"], 1)
 
     def test_folder_visibility_decides_the_lock(self):
         from origin.models.note.personal_note_models import PersonalNoteFolder

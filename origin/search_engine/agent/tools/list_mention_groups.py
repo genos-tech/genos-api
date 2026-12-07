@@ -79,11 +79,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 members_policy=st["membersPolicy"],
                 effective_policy=st["effectivePolicy"],
                 locked=st["locked"],
-                link_count=st["linkCount"],
             )
             if st["locked"]:
                 item["lock_reason"] = st["lockReason"]
             if access.may_administer(st):
+                # The number of links is for the people who can see and remove them.
+                item["link_count"] = st["linkCount"]
                 item.update(_linked_places(g, ctx))
                 # `id` is a UUID, `userId` a string: key by the string form.
                 names = {

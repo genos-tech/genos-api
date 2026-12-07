@@ -14,7 +14,8 @@ editor's for a viewer or guest only; yourself is Leave, and the owner can't be r
 
 Groups (MIP-2941), only while mention group links are on for the team: `add_group` brings in a
 mention group's people either once (`mode` 'once': each is added exactly as `add` would, nothing is
-remembered) or kept in sync (`mode` 'sync': a link, so people who join or leave the group get or lose
+remembered; like `add`, it also clears a "taken out by hand" mark, so a person removed from the
+project by hand comes back) or kept in sync (`mode` 'sync': a link, so people who join or leave the group get or lose
 access; the owner or an editor only, as in the app). `unlink_group` removes a link. Both call the same
 functions as the REST endpoints (`origin.services.group_link_actions`).
 
