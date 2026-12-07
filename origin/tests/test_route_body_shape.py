@@ -29,6 +29,7 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.db import transaction
+from django.test import override_settings
 from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
 from rest_framework.parsers import JSONParser
@@ -178,6 +179,8 @@ def _is_guarded(cls) -> bool:
     return issubclass(cls, ObjectBodyMixin) and cls.object_body_required
 
 
+# The passkey routes answer 404 while their switch is off; the walk needs them to reach the body check.
+@override_settings(PASSKEYS_ENABLED=True)
 class RouteBodyShapeTests(BaseAPITestCase):
     def setUp(self):
         super().setUp()
