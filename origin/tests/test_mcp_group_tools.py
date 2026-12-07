@@ -500,9 +500,9 @@ class GroupRoleAndListTests(GroupToolBase):
         self.assertTrue(owner_roles)
         for row in owner_roles.values():
             self.assertTrue(row["username"], row)
-        # A plain member sees the count, never the private place's name or the role holders.
+        # A plain member sees neither the count, the private place's name nor the role holders.
         plain = self.run_tool("list_mention_groups", {}, user=self.b)["groups"][0]
-        self.assertEqual(plain["link_count"], 1)
+        self.assertNotIn("link_count", plain)
         self.assertNotIn("linked_places", plain)
         self.assertNotIn("roles", plain)
         self.assertNotIn("Atlas", str(plain))

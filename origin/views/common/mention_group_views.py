@@ -95,6 +95,9 @@ def _serialize_group(group: MentionGroupMaster, member_user_ids: list, state=Non
     }
     if state is not None:
         payload.update(state)
+        # How many places a group is linked to is for the people who can see and remove the links.
+        if not access.may_administer(state):
+            payload.pop("linkCount", None)
     return payload
 
 
