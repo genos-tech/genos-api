@@ -114,6 +114,13 @@ class SecurityAction(models.TextChoices):
     MFA_RECOVERY_USED = "mfa.recovery_used", "Recovery code used"
     MFA_RECOVERY_REGENERATED = "mfa.recovery_regenerated", "Recovery codes replaced"
     OPERATOR_MFA_RESET = "operator.mfa_reset", "Operator: two-factor reset"
+    # Passkeys (MIP-2980). The row id only, never the credential id, the key or the label text.
+    PASSKEY_ADDED = "passkey.added", "Passkey added"
+    PASSKEY_REMOVED = "passkey.removed", "Passkey removed"
+    PASSKEY_RENAMED = "passkey.renamed", "Passkey renamed"
+    PASSKEY_SUSPENDED = "passkey.suspended", "Passkey paused"
+    PASSKEY_RESUMED = "passkey.resumed", "Passkey re-enabled"
+    PASSKEY_REAUTH = "passkey.reauth", "Confirmed with a passkey"
     OPERATOR_INTERNAL_MARK = "operator.internal_mark_changed", "Operator: internal mark changed"
     OPERATOR_TEAM_RESET = "operator.test_team_reset", "Operator: test team emptied"
     # Every management command run at a production shell (MIP-2260). Command name and redacted

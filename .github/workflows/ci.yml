@@ -97,8 +97,8 @@ jobs:
     services:
       postgres:
         # Match the local/Railway Postgres major (local docker-compose uses
-        # postgres:15).
-        image: postgres:15
+        # postgres:18).
+        image: postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

@@ -65,6 +65,22 @@ CASES = {
         },
         [NASTY],
     ),
+    "passkey_paused": (
+        {
+            "lang": "en",
+            "dir": "ltr",
+            "heading": NASTY,
+            "greeting": NASTY,
+            "body": NASTY,
+            "items": [NASTY],
+            "why": NASTY,
+            "todo": NASTY,
+            "link_label": NASTY,
+            "link_url": LINK,
+            "sign": NASTY,
+        },
+        [NASTY, LINK],
+    ),
     "notification_batch": (_batch_ctx(), [NASTY, LINK]),
     "ja/notification_batch": (_batch_ctx(), [NASTY, LINK]),
     "ops_alert": (

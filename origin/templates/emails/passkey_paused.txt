@@ -1,0 +1,13 @@
+{{ greeting }}
+
+{{ body }}
+{% if items %}{% for item in items %}
+- {{ item }}{% endfor %}
+{% endif %}
+{{ why }}
+
+{{ todo }}
+
+{{ link_label }}: {{ link_url }}
+
+— {{ sign }}

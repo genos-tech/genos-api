@@ -22,7 +22,7 @@ Contract:
 
     Response (202): {"accepted": <n>, "dropped": <m>}
 
-    perf.client kind=task_switch paint_ms=120 settle_ms=1500 blocked_ms=900 longest_ms=250 requests=11 window_ms=3200 content_ms=1200 cores=8 homes=2 vw=1500 build=abc1234 shell_ms=- warm=-
+    perf.client kind=task_switch paint_ms=120 settle_ms=1500 blocked_ms=900 longest_ms=250 requests=11 window_ms=3200 content_ms=1200 cores=8 homes=2 vw=1500 build=abc1234 shell_ms=- warm=- drawn_ms=- cache=-
 
 `boot` (MIP-2717) is one sample per page load that landed in the app, with
 its window starting at the navigation start. It is the only kind with
@@ -37,6 +37,13 @@ what a click waits for (GitHub, presence, the access check, runtime config),
 so it says when the content was ready. It follows `window_ms`, the last of
 the sample's own keys, so the `ctx` keys and `build` keep their order after
 it; a client that does not send it logs `content_ms=-`.
+
+`drawn_ms` and `cache` (MIP-3000) describe a task open or switch: the time
+from the click to the task being on screen, and whether it was drawn from the
+browser's local copy (`hit`), only partly (`partial`) or had to wait for the
+server (`miss`). They are appended after `warm`, so the order of the earlier
+keys is unchanged. `cache` is a word from `CACHE_STATES`; any other value is
+logged as `-` and the sample is kept.
 
 What is accepted, and what is not:
 
@@ -106,7 +113,9 @@ SAMPLE_FIELDS = (
     "content_ms",
     "shell_ms",
     "warm",
+    "drawn_ms",
 )
+CACHE_STATES = frozenset({"hit", "partial", "miss"})
 # A field with a ceiling below `MAX_VALUE`: `warm` is a flag.
 SAMPLE_UPPER = {"warm": 1}
 CTX_LIMITS = {"cores": 256, "homes_mounted": 3, "viewport_w": 20000}
@@ -162,6 +171,9 @@ def _sample(raw) -> dict | None:
         if value is not None and field in SAMPLE_UPPER:
             value = min(value, SAMPLE_UPPER[field])
         sample[field] = value
+    cache = raw.get("cache")
+    # `isinstance` first, for the same reason as `kind`.
+    sample["cache"] = cache if isinstance(cache, str) and cache in CACHE_STATES else None
     return sample
 
 
@@ -184,7 +196,7 @@ def _log_sample(sample: dict, ctx: dict) -> None:
     log.info(
         "perf.client kind=%s paint_ms=%s settle_ms=%s blocked_ms=%s longest_ms=%s "
         "requests=%s window_ms=%s content_ms=%s cores=%s homes=%s vw=%s build=%s "
-        "shell_ms=%s warm=%s",
+        "shell_ms=%s warm=%s drawn_ms=%s cache=%s",
         sample["kind"],
         _text(sample["paint_ms"]),
         _text(sample["settle_ms"]),
@@ -199,6 +211,8 @@ def _log_sample(sample: dict, ctx: dict) -> None:
         _text(ctx["build"]),
         _text(sample["shell_ms"]),
         _text(sample["warm"]),
+        _text(sample["drawn_ms"]),
+        _text(sample["cache"]),
     )
 
 

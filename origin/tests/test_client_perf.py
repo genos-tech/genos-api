@@ -69,7 +69,7 @@ CTX = {"cores": 8, "homes_mounted": 2, "viewport_w": 1500, "build": "abc1234"}
 EXAMPLE_LINE = (
     "perf.client kind=task_switch paint_ms=120 settle_ms=1500 blocked_ms=900 "
     "longest_ms=250 requests=11 window_ms=3200 content_ms=1200 cores=8 homes=2 vw=1500 "
-    "build=abc1234 shell_ms=- warm=-"
+    "build=abc1234 shell_ms=- warm=- drawn_ms=- cache=-"
 )
 
 
@@ -198,6 +198,8 @@ class TestTheLogLine(ClientPerfCase):
                 "build",
                 "shell_ms",
                 "warm",
+                "drawn_ms",
+                "cache",
             ],
         )
 
@@ -211,9 +213,32 @@ class TestTheLogLine(ClientPerfCase):
             [
                 "perf.client kind=boot paint_ms=120 settle_ms=1500 blocked_ms=900 "
                 "longest_ms=250 requests=11 window_ms=12000 content_ms=1200 cores=8 homes=2 "
-                "vw=1500 build=abc1234 shell_ms=1800 warm=1"
+                "vw=1500 build=abc1234 shell_ms=1800 warm=1 drawn_ms=- cache=-"
             ],
         )
+
+    def test_a_task_switch_logs_its_drawn_time_and_cache_word_last(self):
+        for state in ("hit", "partial", "miss"):
+            with self.subTest(state=state):
+                sample = _sample(drawn_ms=210, cache=state)
+                lines, response = self.logged({"samples": [sample], "ctx": CTX})
+                self.assertEqual(response.json(), {"accepted": 1, "dropped": 0})
+                self.assertEqual(
+                    lines,
+                    [EXAMPLE_LINE.replace("drawn_ms=- cache=-", f"drawn_ms=210 cache={state}")],
+                )
+
+    def test_an_unknown_cache_word_is_a_dash_and_the_sample_is_kept(self):
+        junk = ("HIT", "stale", "", "hit ", "hit\nperf.client kind=boot", 1, True, ["hit"], {})
+        for cache_word in junk:
+            with self.subTest(cache=cache_word):
+                lines, response = self.logged(
+                    {"samples": [_sample(drawn_ms=5, cache=cache_word)], "ctx": CTX}
+                )
+                self.assertEqual(response.json(), {"accepted": 1, "dropped": 0})
+                self.assertEqual(
+                    lines, [EXAMPLE_LINE.replace("drawn_ms=- cache=-", "drawn_ms=5 cache=-")]
+                )
 
     def test_the_chat_kinds_are_accepted(self):
         for kind in ("chat_open", "chat_switch"):
@@ -226,7 +251,7 @@ class TestTheLogLine(ClientPerfCase):
         for sent, logged in ((0, "0"), (1, "1"), (7, "1"), (600000, "1"), (None, "-")):
             with self.subTest(sent=sent):
                 lines, _ = self.logged({"samples": [_sample(kind="boot", warm=sent)]})
-                self.assertTrue(lines[0].endswith(f"warm={logged}"), lines[0])
+                self.assertIn(f" warm={logged} drawn_ms=", lines[0])
 
     def test_a_bad_shell_ms_or_warm_drops_the_sample(self):
         for field, bad in (("shell_ms", -1), ("shell_ms", "fast"), ("warm", True), ("warm", [1])):
@@ -269,7 +294,8 @@ class TestTheLogLine(ClientPerfCase):
             lines,
             [
                 "perf.client kind=idle_minute paint_ms=- settle_ms=- blocked_ms=- longest_ms=- "
-                "requests=4 window_ms=- content_ms=- cores=- homes=- vw=- build=- shell_ms=- warm=-"
+                "requests=4 window_ms=- content_ms=- cores=- homes=- vw=- build=- shell_ms=- "
+                "warm=- drawn_ms=- cache=-"
             ],
         )
 
@@ -277,7 +303,7 @@ class TestTheLogLine(ClientPerfCase):
         for ctx in ("x", 5, [1, 2], None, True):
             with self.subTest(ctx=ctx):
                 lines, response = self.logged({"samples": [SAMPLE], "ctx": ctx})
-                self.assertTrue(lines[0].endswith("cores=- homes=- vw=- build=- shell_ms=- warm=-"))
+                self.assertIn(" cores=- homes=- vw=- build=- shell_ms=- warm=- ", lines[0])
                 self.assertEqual(response.json()["accepted"], 1)
 
     def test_an_empty_batch_is_accepted(self):
@@ -316,6 +342,7 @@ class TestDroppedNotFatal(ClientPerfCase):
             "requests",
             "window_ms",
             "content_ms",
+            "drawn_ms",
         ):
             for value in bad:
                 with self.subTest(field=field, value=value):
@@ -422,7 +449,7 @@ class TestClampingAndRounding(ClientPerfCase):
         ctx = {"cores": "8", "homes_mounted": True, "viewport_w": [1], "build": "ok1"}
         lines, response = self.logged({"samples": [SAMPLE], "ctx": ctx})
         self.assertEqual(response.json()["accepted"], 1)
-        self.assertTrue(lines[0].endswith("cores=- homes=- vw=- build=ok1 shell_ms=- warm=-"))
+        self.assertIn(" cores=- homes=- vw=- build=ok1 shell_ms=- warm=- ", lines[0])
 
 
 class TestBuildIsSanitised(ClientPerfCase):
@@ -510,7 +537,12 @@ class TestWholeRequestErrors(ClientPerfCase):
         # The widest sample there can be: the longest kind, every number at
         # the clamp. `json.dumps` spaces its separators, so this is more than
         # a browser's compact `JSON.stringify` sends.
-        widest = {"kind": "project_switch", **{f: 600000 for f in SAMPLE if f != "kind"}}
+        widest = {
+            "kind": "project_switch",
+            **{f: 600000 for f in SAMPLE if f != "kind"},
+            "drawn_ms": 600000,
+            "cache": "partial",
+        }
         body = {"samples": [widest] * MAX_SAMPLES, "ctx": {**CTX, "build": "a" * 40}}
         self.assertLess(len(json.dumps(body)), MAX_BODY_BYTES)
         lines, response = self.logged(body)
@@ -521,7 +553,7 @@ class TestWholeRequestErrors(ClientPerfCase):
         body = {"samples": [SAMPLE], "ctx": {"build": "a" * 8000}}
         self.assertLess(len(json.dumps(body)), MAX_BODY_BYTES)
         lines, _ = self.logged(body)
-        self.assertTrue(lines[0].endswith("build=" + "a" * 40 + " shell_ms=- warm=-"))
+        self.assertIn(" build=" + "a" * 40 + " shell_ms=- ", lines[0])
 
     def test_an_oversized_body_is_refused_before_it_is_parsed(self):
         # Declared length, not the parsed size: the cap holds for a body

@@ -263,7 +263,7 @@ class WebhookListCreateView(AuthenticatedAPIView):
     def post(self, request):
         # A webhook keeps receiving the team's chat and task payloads after the owner's password
         # reset, so a stolen session must not be able to add one: ask for the password (MIP-2240).
-        if refused := recent_auth.refusal(request):
+        if refused := recent_auth.sensitive_refusal(request):
             return refused
         team_id = request.data.get("team_id")
         if not team_id:

@@ -12,14 +12,15 @@ makes every token still in a browser worthless, and a token cannot be carried to
 account. It proves "the password was typed in the last ten minutes by whoever holds this
 token", which is exactly the claim a thief with only the access token cannot make.
 
-An account with no usable password (sign-in through Google or GitHub) has nothing to type, so
-the gate does not apply to it; the owner email (`credential_alert`) still goes out. A second
-factor for those accounts is MIP-2239.
+An account with no usable password (sign-in through Google or GitHub) has nothing to type. With
+passkeys off the gate does not apply to it; with passkeys on it is asked for a passkey or a fresh
+provider sign-in (`sensitive_refusal`). The owner email (`credential_alert`) goes out either way.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 
 from django.core import signing
 from django.core.cache import cache
@@ -34,6 +35,17 @@ ALERT_AFTER_FAILURES = 5
 _FAILURE_WINDOW = 3600
 _SALT = "genos.recent-auth.v1"
 CODE = "recent_auth_required"
+# An account with no password proves itself by a fresh Google/GitHub sign-in instead: the
+# access token carries `auth_time` (set when the provider sign-in minted it, kept by refresh
+# rotation), and the gate asks for it to be this recent (MIP-2980, Ken's decision of 2026-12-07).
+FRESH_SIGNIN_SECONDS = 300
+SIGNIN_CODE = "recent_signin_required"
+# A password-less account that already has a passkey is asked for it again (MIP-2981).
+PASSKEY_CODE = "recent_passkey_required"
+AUTH_TIME_CLAIM = "auth_time"
+# How the token was earned, for the few gates that accept only a typed password.
+BY_PASSWORD = "password"
+BY_PASSKEY = "passkey"
 
 
 def _fingerprint(user) -> str:
@@ -47,12 +59,13 @@ def required_for(user) -> bool:
     return bool(user.has_usable_password())
 
 
-def issue(user) -> str:
-    """A token for `user`, to be handed out only after their password was checked."""
-    return signing.dumps({"u": str(user.pk), "f": _fingerprint(user)}, salt=_SALT)
+def issue(user, *, by: str) -> str:
+    """A token for `user`, to be handed out only after their password or passkey was checked."""
+    return signing.dumps({"u": str(user.pk), "f": _fingerprint(user), "by": by}, salt=_SALT)
 
 
-def is_valid(user, token) -> bool:
+def is_valid(user, token, *, by: str | None = None) -> bool:
+    """`by` narrows the gate to tokens earned that way; None accepts either."""
     if not isinstance(token, str) or not token or len(token) > 512:
         return False
     try:
@@ -63,10 +76,11 @@ def is_valid(user, token) -> bool:
         isinstance(data, dict)
         and data.get("u") == str(user.pk)
         and data.get("f") == _fingerprint(user)
+        and (by is None or data.get("by") == by)
     )
 
 
-def refusal(request) -> Response | None:
+def refusal(request, *, by: str | None = None) -> Response | None:
     """`None` when the request may go on; otherwise the 403 the pages answer with the password
     prompt. Read from the body (`recent_auth_token`): the web app sends JSON bodies on these
     calls, and a header would need a CORS change."""
@@ -74,7 +88,7 @@ def refusal(request) -> Response | None:
     if not required_for(user):
         return None
     data = request.data if isinstance(request.data, dict) or hasattr(request.data, "get") else {}
-    if is_valid(user, data.get("recent_auth_token")):
+    if is_valid(user, data.get("recent_auth_token"), by=by):
         return None
     return Response(
         {
@@ -84,6 +98,63 @@ def refusal(request) -> Response | None:
         },
         status=status.HTTP_403_FORBIDDEN,
     )
+
+
+def fresh_signin(request) -> bool:
+    """Whether this request's JWT came from a provider sign-in in the last
+    `FRESH_SIGNIN_SECONDS`. No claim (an older token, a password session) or a claim from the
+    future is a no."""
+    payload = getattr(getattr(request, "auth", None), "payload", None)
+    if not hasattr(payload, "get"):
+        return False
+    auth_time = payload.get(AUTH_TIME_CLAIM)
+    if isinstance(auth_time, bool) or not isinstance(auth_time, int):
+        return False
+    age = time.time() - auth_time
+    return 0 <= age <= FRESH_SIGNIN_SECONDS
+
+
+def _has_passkey(user) -> bool:
+    from origin.models.common.passkey_models import UserPasskey  # noqa: PLC0415
+
+    return UserPasskey.objects.filter(user=user, suspended_at__isnull=True).exists()
+
+
+def passkey_refusal(request) -> Response | None:
+    """The gate for adding or removing a passkey. Password accounts: the same typed-password
+    token as an API key (`refusal`). Accounts with no password: the token a passkey gave
+    (`POST /confirm-passkey/`), or a fresh provider sign-in (adding the first passkey)."""
+    user = request.user
+    if required_for(user):
+        return refusal(request)
+    data = request.data if isinstance(request.data, dict) or hasattr(request.data, "get") else {}
+    if is_valid(user, data.get("recent_auth_token")) or fresh_signin(request):
+        return None
+    has_passkey = _has_passkey(user)
+    return Response(
+        {
+            "error": (
+                "Confirm it's you with your passkey to continue."
+                if has_passkey
+                else "Sign in again with your provider to continue."
+            ),
+            "code": PASSKEY_CODE if has_passkey else SIGNIN_CODE,
+            "window_seconds": WINDOW_SECONDS if has_passkey else FRESH_SIGNIN_SECONDS,
+        },
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
+def sensitive_refusal(request) -> Response | None:
+    """The gate for an API key, a webhook or an AI-app connection. Unchanged for a password
+    account and while passkeys are off. An account with no password used to be let through
+    (nothing to type); with passkeys on it is asked for a passkey, or a fresh provider sign-in,
+    so a stolen access token alone cannot plant a lasting foothold there either."""
+    from origin.services import passkeys  # noqa: PLC0415
+
+    if required_for(request.user) or not passkeys.enabled():
+        return refusal(request)
+    return passkey_refusal(request)
 
 
 def note_failure(user, request) -> None:

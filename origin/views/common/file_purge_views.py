@@ -53,4 +53,9 @@ class FilePurgeTriggerView(APIView):
                 {"status": "failed", "mode": mode},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return Response({"status": "started", "mode": mode}, status=status.HTTP_202_ACCEPTED)
+        body = {"status": "started", "mode": mode}
+        # The previous run's totals, so the cron's log line shows them (counts only).
+        last = file_purge.last_run_counts()
+        if last:
+            body["last_run"] = last
+        return Response(body, status=status.HTTP_202_ACCEPTED)

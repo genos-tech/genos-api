@@ -390,7 +390,9 @@ def _apply_changes(
                 body=body_before,
             )
         if update_fields:
-            note.save(update_fields=update_fields)
+            # `auto_now` is written only when listed, and the incremental search reindex picks
+            # notes by this stamp. A folder-only move leaves `update_fields` empty and keeps it.
+            note.save(update_fields=[*update_fields, "ts_updated_at"])
         if move_plan is not None:
             apply_personal_note_move(team_id=ctx.team_id, note=note, plan=move_plan)
     except Exception as e:  # noqa: BLE001

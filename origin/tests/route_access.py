@@ -377,6 +377,38 @@ REGISTRY = {
     "origin.views.common.mfa_views.MfaDisableView": self_only(
         "turns off the caller's own two-factor; needs the password"
     ),
+    "origin.views.common.passkey_views.PasskeyListView": self_only("the caller's own passkeys"),
+    "origin.views.common.passkey_views.PasskeyDetailView": self_only(
+        "renames or removes one of the caller's own passkeys; another person's id is a 404"
+    ),
+    "origin.views.common.passkey_views.PasskeyConfirmView": self_only(
+        "re-enables one of the caller's own paused passkeys, behind the typed password"
+    ),
+    "origin.views.common.passkey_views.PasskeyRegisterOptionsView": self_only(
+        "adds a sign-in method to the caller's own account, behind the password or a fresh sign-in"
+    ),
+    "origin.views.common.passkey_views.PasskeyRegisterVerifyView": self_only(
+        "stores a passkey on the caller's own account, against a challenge issued to them"
+    ),
+    "origin.views.common.passkey_signin_views.PasskeySignInOptionsView": public(
+        "a sign-in challenge; names no account; PasskeySignIn{Burst,Sustained}Throttle per IP"
+    ),
+    "origin.views.common.passkey_signin_views.PasskeySignInVerifyView": public(
+        "sign-in: a signed answer to a one-use challenge is the credential; throttled per IP"
+    ),
+    "origin.views.common.passkey_signin_views.PasskeySecondStepOptionsView": public(
+        "second step of sign-in: needs the signed five-minute pending token; throttled per IP"
+    ),
+    "origin.views.common.passkey_signin_views.PasskeySecondStepView": public(
+        "second step of sign-in: the pending token plus a passkey of that same account; "
+        "per-account lock, throttled per IP"
+    ),
+    "origin.views.common.passkey_signin_views.PasskeyReauthOptionsView": self_only(
+        "a challenge for the caller's own passkeys"
+    ),
+    "origin.views.common.passkey_signin_views.ConfirmPasskeyView": self_only(
+        "confirms the caller with one of their own passkeys"
+    ),
     "origin.views.common.mfa_views.MfaRecoveryCodesView": self_only(
         "replaces the caller's own recovery codes; needs the password"
     ),

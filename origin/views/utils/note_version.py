@@ -1,4 +1,6 @@
 from django.db import IntegrityError, transaction
+from django.db.models import F, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from origin.middleware.current_user import get_current_source
@@ -14,6 +16,22 @@ def _latest_version(note_type, note_id):
         .order_by("-version_no")
         .first()
     )
+
+
+def ts_edited(note_type):
+    """Annotation for a note queryset: when the note's title or body last changed.
+
+    The note row's own `ts_updated_at` does not say this: a move to another task or chat bumps
+    it, and an edit saved with `update_fields` does not. Every content write records a version
+    row, so the newest one is the answer. A note with no version row (older than versioning)
+    falls back to its own stamp.
+    """
+    newest = (
+        NoteVersionMaster.objects.filter(note_type=note_type, note_id=OuterRef("note_id"))
+        .order_by("-version_no")
+        .values("ts_updated_at")[:1]
+    )
+    return Coalesce(Subquery(newest), F("ts_updated_at"))
 
 
 def _is_agent_write():
