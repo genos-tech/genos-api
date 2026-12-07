@@ -24,10 +24,12 @@ from origin.models.common.mention_group_models import (
     MentionGroupMaster,
     MentionGroupRole,
 )
+from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import CustomUser
 from origin.services import group_links
 from origin.services import mention_group_access as access
 from origin.services.group_links_places import adapter_for
+from origin.services.security_events import record_security_event
 from origin.services.team_default_chats import eligible_user_ids
 from origin.views.utils.request_validators import as_int
 from origin.views.utils.scope_guards import is_guest, is_team_member
@@ -82,6 +84,19 @@ def load_place(team_id, actor_id, target_type, target_id):
     if place is None or not adapter.can_see(place, actor_id):
         return None, None
     return adapter, place
+
+
+def record_group_event(action, group, **metadata) -> None:
+    """One audit row for a change to a group's links, roles or policy: ids, a role name and counts
+    only. The actor and address come from the request."""
+    record_security_event(
+        action,
+        team_id=group.team_id,
+        target_type="mention_group",
+        target_id=str(group.group_id),
+        target_label=group.group_name,
+        metadata={"group_id": group.group_id, **metadata},
+    )
 
 
 def link_payload(link, group_name=None) -> dict:
@@ -144,6 +159,16 @@ def create_link(actor_id, group, target_type, target_id, role) -> dict:
             result = group_links.link_created(link)
     except IntegrityError:
         raise GroupActionRefused(409, "This group is already linked to this place.")
+    record_group_event(
+        SecurityAction.MEMBER_ADDED,
+        group,
+        via="group_link_created",
+        link_id=link.pk,
+        place_type=target_type,
+        place_id=str(canonical),
+        role=role,
+        added=result["added"],
+    )
     return {"link": link, "added": result["added"], "already_in": result["already_in"]}
 
 
@@ -173,11 +198,23 @@ def remove_link(actor_id, link_id, *, keep_people: bool = True) -> int:
         raise GroupActionRefused(
             409, "This place is archived. Restore it first, or keep the people."
         )
+    link_id, place_type, place_id = link.pk, link.target_type, link.target_id
     try:
-        return group_links.unlink(link, keep_people=keep_people)
+        removed = group_links.unlink(link, keep_people=keep_people)
     except group_links.GroupLinkRemovalError:
         # Everything was rolled back: the link and every person are as they were.
         raise GroupActionRefused(502, "Could not remove everyone, nothing changed. Try again.")
+    record_group_event(
+        SecurityAction.MEMBER_REMOVED,
+        group,
+        via="group_link_removed",
+        link_id=link_id,
+        place_type=place_type,
+        place_id=place_id,
+        keep_people=keep_people,
+        removed=removed,
+    )
+    return removed
 
 
 def unlink_group_from_place(actor_id, group, target_type, target_id, *, keep_people=True) -> int:
@@ -287,6 +324,13 @@ def set_member_role(actor_id, group, user_id, role) -> None:
             group=group, role="owner"
         ).exists() and not access.team_has_admin(group.team_id):
             raise GroupActionRefused(400, "A group must keep at least one owner.")
+    record_group_event(
+        SecurityAction.ROLE_CHANGED,
+        group,
+        change="group_role",
+        user_id=str(user_id),
+        role=role,
+    )
 
 
 def check_policy_change(state, policy) -> None:
@@ -310,3 +354,6 @@ def set_members_policy(actor_id, group, policy) -> None:
     check_policy_change(access.group_state(group, actor_id), policy)
     group.members_policy = policy
     group.save(update_fields=["members_policy", "ts_updated_at"])
+    record_group_event(
+        SecurityAction.ROLE_CHANGED, group, change="members_policy", members_policy=policy
+    )
