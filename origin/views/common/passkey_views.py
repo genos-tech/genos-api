@@ -4,13 +4,18 @@
     POST /api/v2/user/passkeys/register/verify/    {challenge_id, credential, label?} -> the new passkey
     GET    /api/v2/user/passkeys/                  -> [{id, label, created_at, last_used_at, synced, suspended}]
     PATCH  /api/v2/user/passkeys/<id>/             {label}
-    DELETE /api/v2/user/passkeys/<id>/             {recent_auth_token}
+    DELETE /api/v2/user/passkeys/<id>/             {recent_auth_token}  -> {accepted}
     POST   /api/v2/user/passkeys/<id>/confirm/     {recent_auth_token}  -> the passkey, usable again
 
 Everything answers 404 until `PASSKEYS_ENABLED`, before authentication is even looked at, so a
 switch that is off reveals nothing. JWT sessions only: an API key or an AI app cannot plant a
 sign-in method. Adding a passkey is a lasting foothold like an API key, so it asks for the
 password again (or, for an account with no password, a fresh provider sign-in).
+
+A removal answers with `accepted`: the RP ID, the owner's user handle and the credential ids still
+on the account, which the page passes to the password manager. It is the only answer that lists
+them to a signed-in page outside a ceremony, and it sits behind the same fresh confirmation as the
+removal. A DELETE answer is not cached.
 """
 
 from __future__ import annotations
@@ -189,7 +194,12 @@ class PasskeyDetailView(PasskeyView):
             metadata={"passkey_id": str(row_id)},
         )
         passkey_alert.notify(request.user, event=passkey_alert.REMOVED, label=label)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        accepted = passkeys.accepted_credentials(request.user)
+        if accepted is None:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        response = Response({"accepted": accepted})
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class PasskeyConfirmView(PasskeyView):

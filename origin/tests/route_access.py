@@ -379,7 +379,8 @@ REGISTRY = {
     ),
     "origin.views.common.passkey_views.PasskeyListView": self_only("the caller's own passkeys"),
     "origin.views.common.passkey_views.PasskeyDetailView": self_only(
-        "renames or removes one of the caller's own passkeys; another person's id is a 404"
+        "renames or removes one of the caller's own passkeys; another person's id is a 404; "
+        "a removal answers with the caller's own remaining credential ids"
     ),
     "origin.views.common.passkey_views.PasskeyConfirmView": self_only(
         "re-enables one of the caller's own paused passkeys, behind the typed password"

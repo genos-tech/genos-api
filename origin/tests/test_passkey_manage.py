@@ -7,7 +7,9 @@ from django.core.cache import caches
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import override_settings
+from django.utils import timezone
 
+from origin.models.common.api_key_models import SCOPE_WRITE, ApiKey, generate_key, hash_key
 from origin.models.common.mfa_models import UserMFA
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
@@ -76,8 +78,6 @@ class TestList(PasskeyManageBase):
         self.assertIsNotNone(a)
 
     def test_suspended_is_reported(self):
-        from django.utils import timezone
-
         self.make(suspended_at=timezone.now(), suspended_reason="counter")
         self.assertTrue(self.client.get(LIST).json()[0]["suspended"])
 
@@ -144,7 +144,7 @@ class TestDelete(PasskeyManageBase):
         row = self.make(label="Lost phone")
         with self.captureOnCommitCallbacks(execute=True):
             res = self.delete(row.pk)
-        self.assertEqual(res.status_code, 204)
+        self.assertEqual(res.status_code, 204)  # no handle on the account: nothing to answer
         self.assertFalse(UserPasskey.objects.filter(pk=row.pk).exists())
         event = SecurityEvent.objects.get(action=SecurityAction.PASSKEY_REMOVED)
         self.assertEqual(event.metadata, {"passkey_id": str(row.id)})
@@ -153,10 +153,60 @@ class TestDelete(PasskeyManageBase):
         self.assertIn("Lost phone", mail.outbox[0].body)
 
     def test_a_suspended_passkey_can_be_removed(self):
-        from django.utils import timezone
-
         row = self.make(suspended_at=timezone.now(), suspended_reason="counter")
         self.assertEqual(self.delete(row.pk).status_code, 204)
+
+    def handle(self, user, value):
+        return WebAuthnUserHandle.objects.create(user=user, handle=value)
+
+    def test_answers_with_the_owners_remaining_ids_and_handle(self):
+        # Bytes whose base64 form differs from base64url and needs padding.
+        self.handle(self.user, b"\xfb\xff" * 16)
+        self.handle(self.user2, b"\x01" * 32)
+        gone = self.make(cred=b"gone")
+        self.make(cred=b"\xfb\xff\xfe\xfd")
+        self.make(cred=b"paused", suspended_at=timezone.now(), suspended_reason="reset_review")
+        self.make(user=self.user2, cred=b"theirs")
+        with override_settings(FRONTEND_BASE_URL="https://genos.example:8443/app"):
+            res = self.delete(gone.pk)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res["Cache-Control"], "no-store")
+        self.assertEqual(set(res.json()), {"accepted"})
+        accepted = res.json()["accepted"]
+        self.assertEqual(set(accepted), {"rpId", "userId", "allAcceptedCredentialIds"})
+        self.assertEqual(accepted["rpId"], "genos.example")
+        self.assertEqual(accepted["userId"], "-__7__v_-__7__v_-__7__v_-__7__v_-__7__v_-_8")
+        self.assertCountEqual(accepted["allAcceptedCredentialIds"], ["-__-_Q", "cGF1c2Vk"])
+
+    def test_the_last_removal_answers_with_an_empty_list(self):
+        self.handle(self.user, b"h" * 32)
+        row = self.make()
+        res = self.delete(row.pk)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["accepted"]["allAcceptedCredentialIds"], [])
+
+    def test_a_refusal_carries_no_ids(self):
+        self.handle(self.user, b"h" * 32)
+        self.handle(self.user2, b"i" * 32)
+        mine = self.make()
+        theirs = self.make(user=self.user2, cred=b"z")
+        for res in (self.delete(mine.pk, None), self.delete(theirs.pk)):
+            self.assertNotIn("accepted", res.json())
+
+    def test_an_api_key_cannot_remove_or_read_the_ids(self):
+        self.handle(self.user, b"h" * 32)
+        row = self.make()
+        raw = generate_key()
+        ApiKey.objects.create(
+            user=self.user, name="bot", key_hash=hash_key(raw), prefix=raw[:11], scope=SCOPE_WRITE
+        )
+        self.unauthenticate()
+        for scheme in ("ApiKey", "Bearer"):
+            self.client.credentials(HTTP_AUTHORIZATION=f"{scheme} {raw}")
+            res = self.delete(row.pk)
+            self.assertEqual(res.status_code, 401)
+            self.assertNotIn("accepted", res.json())
+        self.assertTrue(UserPasskey.objects.filter(pk=row.pk).exists())
 
     def test_another_persons_passkey_is_a_404_even_with_a_valid_token(self):
         theirs = self.make(user=self.user2, cred=b"z")
