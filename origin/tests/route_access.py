@@ -507,6 +507,9 @@ REGISTRY = {
     "origin.views.common.inbox_views.JoinGMFromInboxView": self_only(_INBOX),
     # views.common.mention_group_views
     "origin.views.common.mention_group_link_views.MentionGroupLinkView": checked("is_team_member"),
+    "origin.views.common.mention_group_link_views.MentionGroupLinkReconfirmView": checked(
+        "is_team_member"
+    ),
     "origin.views.common.mention_group_link_views.MentionGroupPreviewView": checked(
         "is_team_member"
     ),

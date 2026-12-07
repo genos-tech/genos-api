@@ -167,6 +167,10 @@ class MentionGroupLink(models.Model):
         to_field="id",
     )
     ts_created_at = models.DateTimeField(auto_now_add=True)
+    # Set when the person who made the link can no longer make it (MIP-2975): the group stops adding
+    # people through it, those already in stay, and the place's managers re-confirm or unlink it.
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    suspended_reason = models.CharField(max_length=32, blank=True, default="")
 
     class Meta:
         constraints = [
