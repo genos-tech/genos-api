@@ -32,7 +32,7 @@ class PasskeyRegisterBase(BaseAPITestCase):
         caches["default"].clear()
         self.addCleanup(caches["default"].clear)
         self.authenticate()
-        self.token = recent_auth.issue(self.user)
+        self.token = recent_auth.issue(self.user, by=recent_auth.BY_PASSWORD)
         self.device = SoftAuthenticator()
 
     def options(self, token=None, **kw):
@@ -93,7 +93,7 @@ class TestOptions(PasskeyRegisterBase):
         self.assertEqual(res.status_code, 403)
 
     def test_a_token_of_another_person_is_refused(self):
-        res = self.options(token=recent_auth.issue(self.user2))
+        res = self.options(token=recent_auth.issue(self.user2, by=recent_auth.BY_PASSWORD))
         self.assertEqual(res.status_code, 403)
 
     def test_options_shape(self):
@@ -118,7 +118,9 @@ class TestOptions(PasskeyRegisterBase):
         self.assertEqual(len(bytes(WebAuthnUserHandle.objects.get(user=self.user).handle)), 32)
         self.authenticate(self.user2)
         other = self.client.post(
-            OPTIONS, {"recent_auth_token": recent_auth.issue(self.user2)}, format="json"
+            OPTIONS,
+            {"recent_auth_token": recent_auth.issue(self.user2, by=recent_auth.BY_PASSWORD)},
+            format="json",
         ).json()["publicKey"]["user"]["id"]
         self.assertNotEqual(first, other)
 
@@ -155,7 +157,9 @@ class TestVerify(PasskeyRegisterBase):
         self.assertEqual(res.status_code, 201, res.content)
         body = res.json()
         self.assertEqual(
-            set(body), {"id", "label", "created_at", "last_used_at", "synced", "suspended"}
+            set(body),
+            {"id", "label", "created_at", "last_used_at", "synced", "suspended"}
+            | {"suspended_reason"},
         )
         self.assertEqual(body["label"], "iPhone · Safari")
         self.assertFalse(body["synced"])
@@ -237,7 +241,7 @@ class TestVerify(PasskeyRegisterBase):
     def test_duplicate_credential_refused_on_any_account(self):
         self.assertEqual(self.register_ok().status_code, 201)
         self.authenticate(self.user2)
-        self.token = recent_auth.issue(self.user2)
+        self.token = recent_auth.issue(self.user2, by=recent_auth.BY_PASSWORD)
         res = self.register_ok(self.device)
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.json()["code"], "passkey_registration_failed")

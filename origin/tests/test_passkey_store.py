@@ -231,5 +231,6 @@ class PasskeyModelTests(TestCase):
             "passkey.renamed",
             "passkey.suspended",
             "passkey.reauth",
+            "passkey.resumed",
         ):
             self.assertIn(value, SecurityAction.values)

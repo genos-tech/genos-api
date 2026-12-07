@@ -381,6 +381,9 @@ REGISTRY = {
     "origin.views.common.passkey_views.PasskeyDetailView": self_only(
         "renames or removes one of the caller's own passkeys; another person's id is a 404"
     ),
+    "origin.views.common.passkey_views.PasskeyConfirmView": self_only(
+        "re-enables one of the caller's own paused passkeys, behind the typed password"
+    ),
     "origin.views.common.passkey_views.PasskeyRegisterOptionsView": self_only(
         "adds a sign-in method to the caller's own account, behind the password or a fresh sign-in"
     ),

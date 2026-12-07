@@ -125,6 +125,7 @@ from origin.views.common.passkey_signin_views import (
     PasskeySignInVerifyView,
 )
 from origin.views.common.passkey_views import (
+    PasskeyConfirmView,
     PasskeyDetailView,
     PasskeyListView,
     PasskeyRegisterOptionsView,
@@ -251,6 +252,11 @@ urlpatterns = [
         "api/v2/user/passkeys/<uuid:passkey_id>/",
         PasskeyDetailView.as_view(),
         name="passkey_detail",
+    ),
+    path(
+        "api/v2/user/passkeys/<uuid:passkey_id>/confirm/",
+        PasskeyConfirmView.as_view(),
+        name="passkey_confirm",
     ),
     path(
         "api/v2/user/passkeys/register/options/",

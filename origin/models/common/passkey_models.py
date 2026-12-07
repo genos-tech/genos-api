@@ -54,8 +54,9 @@ class UserPasskey(models.Model):
     ts_created_at = models.DateTimeField(auto_now_add=True)
     # Written at most once a minute per row (`services/passkeys.touch_last_used`).
     last_used_at = models.DateTimeField(null=True, blank=True)
-    # Set when the signature counter went backwards, or by an operator: a paused passkey
-    # cannot sign in, and the only action offered for it is to remove it.
+    # A paused passkey cannot sign in, be the second step or confirm. "counter": the signature
+    # counter went backwards, and it can only be removed. "reset_review": added shortly before a
+    # password reset, and its owner re-enables it with the new password.
     suspended_at = models.DateTimeField(null=True, blank=True)
     suspended_reason = models.CharField(max_length=32, blank=True, default="")
 

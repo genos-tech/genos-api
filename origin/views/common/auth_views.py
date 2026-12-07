@@ -1297,6 +1297,8 @@ class PasswordResetConfirmView(APIView):
             # (owner decision 2026-11-14), each leaving the row an explicit disconnect or
             # revoke leaves.
             ended = end_all_credentials(user, by="password_reset", request=request)
+            # Passkeys stay, but a recently added one waits for its owner (MIP-3018).
+            passkeys.pause_for_reset_review(user, request=request)
             signin_backoff.clear(user.email)
             record_security_event(
                 SecurityAction.PASSWORD_RESET,
