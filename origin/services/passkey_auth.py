@@ -108,7 +108,10 @@ def _credential_id(credential) -> bytes | None:
 def _handle_matches(passkey: UserPasskey, credential) -> bool:
     """When the authenticator reports a user handle it must be this person's. (A security key
     that stores none reports nothing, which is fine.)"""
-    handle = (credential.get("response") or {}).get("userHandle")
+    response = credential.get("response")
+    if not isinstance(response, dict):
+        return False
+    handle = response.get("userHandle")
     if handle in (None, ""):
         return True
     if not isinstance(handle, str):
@@ -167,6 +170,9 @@ def verify(credential, challenge_id, purpose: str, *, user=None, request=None) -
         raise AuthRefused("other_account")
     if not passkey.user.is_active:
         raise AuthRefused("inactive", passkey)
+    if passkey.user.primary_auth_provider == "email" and not passkey.user.is_email_verified:
+        # The password path asks the same before it signs anyone in.
+        raise AuthRefused("email_unverified", passkey)
     if passkey.is_suspended:
         raise AuthRefused("suspended", passkey)
     if not _handle_matches(passkey, credential):

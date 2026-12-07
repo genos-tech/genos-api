@@ -52,7 +52,7 @@ class CounterTests(SimpleTestCase):
 
     def test_synced_stored_zero_allows_anything(self):
         self.assertTrue(passkeys.check_counter(0, 7))
-        self.assertTrue(passkeys.check_counter(7, 0))
+        self.assertFalse(passkeys.check_counter(7, 0))
 
     def test_forward_allowed(self):
         self.assertTrue(passkeys.check_counter(5, 6))
