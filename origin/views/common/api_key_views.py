@@ -94,7 +94,7 @@ class ApiKeyListCreateView(AuthenticatedAPIView):
     def post(self, request):
         # A stolen session must not be enough to mint a key that outlives the owner's password
         # reset: the password is asked for again first (MIP-2240).
-        if refused := recent_auth.refusal(request):
+        if refused := recent_auth.sensitive_refusal(request):
             return refused
         # Type-check before `.strip()`: `{"name": 123}` raised
         # `AttributeError: 'int' object has no attribute 'strip'` — a 500
@@ -259,7 +259,7 @@ class ApiKeyResumeView(AuthenticatedAPIView):
         key = ApiKey.objects.filter(id=key_id, user=request.user, revoked_at__isnull=True).first()
         if key is None:
             return Response({"error": "API key not found."}, status=status.HTTP_404_NOT_FOUND)
-        if refused := recent_auth.refusal(request):
+        if refused := recent_auth.sensitive_refusal(request):
             return refused
         credential_guard.resume(key, request=request, actor=request.user)
         return Response(_serialize(key), status=status.HTTP_200_OK)

@@ -160,7 +160,7 @@ class McpConsentDecisionView(_ConsentBase):
         # Allowing an app (new, brought back, or consenting again with wider scopes) is a lasting
         # foothold: a stolen session must not be enough, so the password is asked for again
         # (MIP-2240). Declining needs nothing. The page reads `recent_auth_required` and prompts.
-        if refused := recent_auth.refusal(request):
+        if refused := recent_auth.sensitive_refusal(request):
             return refused
         if not get_mcp_enabled(str(request.user.id)):
             return _problem(
