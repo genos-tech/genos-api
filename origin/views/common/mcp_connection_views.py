@@ -153,7 +153,7 @@ class McpConnectionDetailView(_Base):
             or (destructive and not connection.allow_destructive)
             or any(t not in connection.team_ids for t in team_ids)
         )
-        if widens and (refused := recent_auth.refusal(request)):
+        if widens and (refused := recent_auth.sensitive_refusal(request)):
             return refused
 
         with transaction.atomic():
@@ -193,7 +193,7 @@ class McpConnectionResumeView(McpConnectionDetailView):
 
     def post(self, request, connection_id):
         connection = self._mine(request, connection_id)
-        if refused := recent_auth.refusal(request):
+        if refused := recent_auth.sensitive_refusal(request):
             return refused
         credential_guard.resume(connection, request=request, actor=request.user)
         teams = self._team_names(request.user)

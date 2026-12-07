@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -37,6 +38,10 @@ from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import body_object
 
 logger = logging.getLogger(__name__)
+
+
+class _AuditNotWritten(Exception):
+    pass
 
 
 class PasskeyManageThrottle(WindowRateThrottle):
@@ -147,16 +152,24 @@ class PasskeyDetailView(PasskeyView):
         label = passkeys.clean_label(body_object(request).get("label"))
         if label is None:
             return refusal("invalid_label", "Use 1 to 64 characters for the name.", 400)
-        row.label = label
-        row.save(update_fields=["label"])
-        record_security_event(
-            SecurityAction.PASSKEY_RENAMED,
-            request=request,
-            actor=request.user,
-            target_type="passkey",
-            target_id=row.id,
-            metadata={"passkey_id": str(row.id)},
-        )
+        # The audit row is written in the row's own transaction, and a failed write undoes the
+        # rename: a name never changes without leaving its trace.
+        try:
+            with transaction.atomic():
+                row.label = label
+                row.save(update_fields=["label"])
+                event = record_security_event(
+                    SecurityAction.PASSKEY_RENAMED,
+                    request=request,
+                    actor=request.user,
+                    target_type="passkey",
+                    target_id=row.id,
+                    metadata={"passkey_id": str(row.id)},
+                )
+                if event is None:
+                    raise _AuditNotWritten
+        except _AuditNotWritten:
+            return unavailable()
         return Response(serialize(row))
 
     def delete(self, request, passkey_id):
