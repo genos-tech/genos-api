@@ -100,6 +100,8 @@ class ApiKey(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    # When the owner was emailed that this key is about to expire (MIP-795). Once per key.
+    expiry_notice_sent_at = models.DateTimeField(null=True, blank=True)
     # Paused by the detector (MIP-2259), not ended: reversible by the owner. A suspended key is
     # refused like a revoked one until `resume()`.
     suspended_at = models.DateTimeField(null=True, blank=True)

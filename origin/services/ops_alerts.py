@@ -98,6 +98,7 @@ CRON_SCHEDULES: dict[str, timedelta] = {
     "retention-purge": timedelta(hours=26),
     "closed-team-purge": timedelta(hours=26),
     "housekeeping-prune": timedelta(hours=26),
+    "api-key-expiry-notice": timedelta(hours=26),
     "tombstone-prune": timedelta(hours=26),
     "member-memory-sweep": timedelta(hours=26),
     # Written by backend-django (SERVER_BEAT_CRONS), MIP-2281.
@@ -120,6 +121,7 @@ CRON_SCHEDULES: dict[str, timedelta] = {
 CRON_FIRST_EXPECTED: dict[str, datetime] = {
     "retention-purge": datetime(2026, 12, 1, tzinfo=UTC),
     "housekeeping-prune": datetime(2026, 12, 1, tzinfo=UTC),
+    "api-key-expiry-notice": datetime(2026, 12, 15, tzinfo=UTC),
     "tombstone-prune": datetime(2026, 12, 1, tzinfo=UTC),
     "member-memory-sweep": datetime(2026, 12, 1, tzinfo=UTC),
 }

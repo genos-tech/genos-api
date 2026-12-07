@@ -671,6 +671,34 @@ export default defineRailway(() => {
     },
   });
 
+  const apiKeyExpiryNotice = service("api-key-expiry-notice", {
+    source: github("genos-tech/genos-api", { branch: "main", checkSuites: false }),
+    build: { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
+    replicas: { "asia-southeast1-eqsg3a": 1 },
+    env: {
+      ALLOWED_HOSTS: preserve(),
+      API_PUBLIC_BASE_URL: preserve(),
+      BLIND_INDEX_KEYS: preserve(),
+      DATABASE_URL: preserve(),
+      DEFAULT_FROM_EMAIL: preserve(),
+      DJANGO_DEBUG: preserve(),
+      DJANGO_SECRET_KEY: preserve(),
+      EMAIL_BACKEND: preserve(),
+      FIELD_ENCRYPTION_KEYS: preserve(),
+      FRONTEND_BASE_URL: preserve(),
+      JWT_SECRET_KEY: preserve(),
+      LOG_FORMAT: preserve(),
+      RESEND_API_KEY: preserve(),
+    },
+    deploy: {
+      // MIP-795: 08:30 UTC daily. One email per API key, 14 days before it expires.
+      cronSchedule: "30 8 * * *",
+      startCommand: "python /app/manage.py notify_expiring_api_keys --apply --heartbeat api-key-expiry-notice",
+      restartPolicyType: "NEVER",
+      limitOverride: { containers: { cpu: 0.5, memoryBytes: 500000000 } },
+    },
+  });
+
   const tombstonePrune = service("tombstone-prune", {
     source: github("genos-tech/genos-api", { branch: "main", checkSuites: false }),
     build: { buildEnvironment: "V3", builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
@@ -768,5 +796,5 @@ export default defineRailway(() => {
     },
   });
 
-  return project("genos", { resources: [agentCallPrune, agentJudgeSampler, aiAppNoticePrune, aiCostDashboardDaily, aiCostDashboardMonthly, aiCostDashboardWeekly, closedTeamPurge, collabOrphanSweep, demoUserCleanup, emailNotify, filePurge, housekeepingPrune, memberMemorySweep, oauthClientPrune, opensearchMaintenance, opensearchReindexer, opsAlertTick, reapStaleAgentRuns, reconcilePrDeliveries, reminderTick, retentionPurge, scheduleReportPrune, scheduleTick, securityEventPrune, tombstonePrune, webhookDeliver] });
+  return project("genos", { resources: [agentCallPrune, apiKeyExpiryNotice, agentJudgeSampler, aiAppNoticePrune, aiCostDashboardDaily, aiCostDashboardMonthly, aiCostDashboardWeekly, closedTeamPurge, collabOrphanSweep, demoUserCleanup, emailNotify, filePurge, housekeepingPrune, memberMemorySweep, oauthClientPrune, opensearchMaintenance, opensearchReindexer, opsAlertTick, reapStaleAgentRuns, reconcilePrDeliveries, reminderTick, retentionPurge, scheduleReportPrune, scheduleTick, securityEventPrune, tombstonePrune, webhookDeliver] });
 });
