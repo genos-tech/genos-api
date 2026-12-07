@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+import time
 from datetime import timedelta
 from typing import Optional
 from urllib.parse import urlencode
@@ -52,6 +53,7 @@ from origin.services import (
     github_app,
     github_app_link,
     mfa,
+    recent_auth,
     signup_consent,
     start_here_note,
 )
@@ -870,6 +872,10 @@ class OAuthCallbackView(APIView):
     @staticmethod
     def _issue_jwt(user) -> tuple[str, str]:
         refresh = RefreshToken.for_user(user)
+        # When the provider sign-in happened. Refresh rotation copies it unchanged, so it stays
+        # the time of the real sign-in; adding a passkey to a password-less account asks for it
+        # to be recent (`recent_auth.passkey_refusal`).
+        refresh[recent_auth.AUTH_TIME_CLAIM] = int(time.time())
         return str(refresh.access_token), str(refresh)
 
     @staticmethod

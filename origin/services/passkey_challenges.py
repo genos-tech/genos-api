@@ -58,9 +58,13 @@ def issue(purpose: str, user_id=None) -> Challenge:
         stored = throttle_cache(breaker=False).add(_key(challenge_id), value, TTL_SECONDS)
     except CACHE_ERRORS as exc:
         raise ChallengeStoreUnavailable from exc
-    if not stored:  # a 192-bit id collided, or the store refused: never hand out a challenge we cannot spend
+    if (
+        not stored
+    ):  # a 192-bit id collided, or the store refused: never hand out a challenge we cannot spend
         raise ChallengeStoreUnavailable
-    return Challenge(challenge_id, challenge, purpose, str(user_id) if user_id is not None else None)
+    return Challenge(
+        challenge_id, challenge, purpose, str(user_id) if user_id is not None else None
+    )
 
 
 def consume(challenge_id, purpose: str, user_id=None) -> bytes | None:

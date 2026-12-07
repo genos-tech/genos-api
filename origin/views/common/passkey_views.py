@@ -1,0 +1,122 @@
+"""Passkey registration (MIP-2980, plan sections 6.2 and 6.3).
+
+    POST /api/v2/user/passkeys/register/options/   {recent_auth_token}      -> {challenge_id, publicKey}
+    POST /api/v2/user/passkeys/register/verify/    {challenge_id, credential, label?} -> the new passkey
+
+Everything answers 404 until `PASSKEYS_ENABLED`, before authentication is even looked at, so a
+switch that is off reveals nothing. JWT sessions only: an API key or an AI app cannot plant a
+sign-in method. Adding a passkey is a lasting foothold like an API key, so it asks for the
+password again (or, for an account with no password, a fresh provider sign-in).
+"""
+
+from __future__ import annotations
+
+import logging
+
+from django.http import Http404
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework_simplejwt.authentication import JWTAuthentication
+
+from origin.models.common.security_event_models import SecurityAction
+from origin.services import (
+    passkey_alert,
+    passkey_challenges,
+    passkey_register,
+    passkeys,
+    recent_auth,
+)
+from origin.services.security_events import record_security_event
+from origin.services.throttles import WindowRateThrottle, with_defaults
+from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.utils.request_validators import body_object
+
+logger = logging.getLogger(__name__)
+
+
+class PasskeyManageThrottle(WindowRateThrottle):
+    """Add, rename and remove, per person. Each asks for the password or a fresh sign-in, so a
+    hijacked session must not get to guess at it: refuse with the cache down rather than allow."""
+
+    rate = "30/hour"
+    scope = "passkey_manage"
+    fail_closed = True
+
+
+def serialize(passkey) -> dict:
+    """Never the credential id or the key."""
+    return {
+        "id": str(passkey.id),
+        "label": passkey.label,
+        "created_at": passkey.ts_created_at.isoformat(),
+        "last_used_at": passkey.last_used_at.isoformat() if passkey.last_used_at else None,
+        "synced": bool(passkey.backup_state),
+        "suspended": passkey.is_suspended,
+    }
+
+
+def refusal(code: str, message: str, http_status: int, **extra) -> Response:
+    return Response({"code": code, "error": message, **extra}, status=http_status)
+
+
+def unavailable() -> Response:
+    return refusal(
+        "passkey_unavailable", "Passkeys are unavailable right now. Try again shortly.", 503
+    )
+
+
+class PasskeyView(AuthenticatedAPIView):
+    """Base: 404 while the switch is off (checked before authentication), JWT only."""
+
+    authentication_classes = [JWTAuthentication]
+
+    def initial(self, request, *args, **kwargs):
+        if not passkeys.enabled():
+            raise Http404
+        super().initial(request, *args, **kwargs)
+
+
+class PasskeyRegisterOptionsView(PasskeyView):
+    throttle_classes = with_defaults(PasskeyManageThrottle)
+
+    def post(self, request):
+        if gate := recent_auth.passkey_refusal(request):
+            return gate
+        try:
+            challenge_id, options = passkey_register.begin(request.user)
+        except passkey_register.PasskeyError as exc:
+            return refusal(exc.code, exc.message, exc.http_status)
+        except passkey_challenges.ChallengeStoreUnavailable:
+            return unavailable()
+        response = Response({"challenge_id": challenge_id, "publicKey": options})
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class PasskeyRegisterVerifyView(PasskeyView):
+    throttle_classes = with_defaults(PasskeyManageThrottle)
+
+    def post(self, request):
+        body = body_object(request)
+        try:
+            passkey = passkey_register.finish(
+                request.user,
+                challenge_id=body.get("challenge_id"),
+                credential=body.get("credential"),
+                label=body.get("label"),
+                user_agent=request.META.get("HTTP_USER_AGENT", ""),
+            )
+        except passkey_register.PasskeyError as exc:
+            return refusal(exc.code, exc.message, exc.http_status)
+        except passkey_challenges.ChallengeStoreUnavailable:
+            return unavailable()
+        record_security_event(
+            SecurityAction.PASSKEY_ADDED,
+            request=request,
+            actor=request.user,
+            target_type="passkey",
+            target_id=passkey.id,
+            metadata={"passkey_id": str(passkey.id)},
+        )
+        passkey_alert.notify(request.user, event=passkey_alert.ADDED, label=passkey.label)
+        return Response(serialize(passkey), status=status.HTTP_201_CREATED)

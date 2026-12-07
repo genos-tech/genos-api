@@ -20,6 +20,7 @@ factor for those accounts is MIP-2239.
 from __future__ import annotations
 
 import logging
+import time
 
 from django.core import signing
 from django.core.cache import cache
@@ -34,6 +35,12 @@ ALERT_AFTER_FAILURES = 5
 _FAILURE_WINDOW = 3600
 _SALT = "genos.recent-auth.v1"
 CODE = "recent_auth_required"
+# An account with no password proves itself by a fresh Google/GitHub sign-in instead: the
+# access token carries `auth_time` (set when the provider sign-in minted it, kept by refresh
+# rotation), and the gate asks for it to be this recent (MIP-2980, Ken's decision of 2026-12-07).
+FRESH_SIGNIN_SECONDS = 600
+SIGNIN_CODE = "recent_signin_required"
+AUTH_TIME_CLAIM = "auth_time"
 
 
 def _fingerprint(user) -> str:
@@ -81,6 +88,38 @@ def refusal(request) -> Response | None:
             "error": "Enter your password to continue.",
             "code": CODE,
             "window_seconds": WINDOW_SECONDS,
+        },
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
+def fresh_signin(request) -> bool:
+    """Whether this request's JWT came from a provider sign-in in the last
+    `FRESH_SIGNIN_SECONDS`. No claim (an older token, a password session) or a claim from the
+    future is a no."""
+    payload = getattr(getattr(request, "auth", None), "payload", None)
+    if not hasattr(payload, "get"):
+        return False
+    auth_time = payload.get(AUTH_TIME_CLAIM)
+    if isinstance(auth_time, bool) or not isinstance(auth_time, int):
+        return False
+    age = time.time() - auth_time
+    return 0 <= age <= FRESH_SIGNIN_SECONDS
+
+
+def passkey_refusal(request) -> Response | None:
+    """The gate for adding or removing a passkey. Password accounts: the same typed-password
+    token as an API key (`refusal`). Accounts with no password: a fresh provider sign-in."""
+    user = request.user
+    if required_for(user):
+        return refusal(request)
+    if fresh_signin(request):
+        return None
+    return Response(
+        {
+            "error": "Sign in again with your provider to continue.",
+            "code": SIGNIN_CODE,
+            "window_seconds": FRESH_SIGNIN_SECONDS,
         },
         status=status.HTTP_403_FORBIDDEN,
     )
