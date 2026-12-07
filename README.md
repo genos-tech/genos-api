@@ -8,7 +8,7 @@ messaging and editor collaboration live in the sibling
 [genos-sockets](https://github.com/genos-tech/genos-sockets) and
 [genos-collab](https://github.com/genos-tech/genos-collab) services.
 
-- **Runtime:** Python 3.11, Django 5, Django REST Framework
+- **Runtime:** Python 3.13, Django 5, Django REST Framework
 - **Server:** gunicorn (`apis.wsgi:application`), gthread workers
 - **Data stores:** Postgres, OpenSearch (vector + BM25 search), Redis (cache)
 - **AI:** pluggable LLM/embedding providers — Gemini (AI Studio or Vertex),
@@ -25,7 +25,7 @@ messaging and editor collaboration live in the sibling
 | `origin/search_engine/`  | Spotlight OpenSearch search engine app                 |
 | `origin/agent/`          | Agentic-AI orchestration                               |
 | `manage.py`              | Django management entry point                          |
-| `Dockerfile`             | `python:3.11-slim` production image                    |
+| `Dockerfile`             | `python:3.13-slim` production image                    |
 | `.railway/railway.ts`    | Cron services as code (no `railway*.toml` files remain) |
 
 ## Environment variables
