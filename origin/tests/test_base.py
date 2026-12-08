@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.services import webhook_enqueue
 
 User = get_user_model()
 
@@ -24,6 +25,13 @@ class BaseAPITestCase(TestCase):
     """
 
     def setUp(self):
+        # No test starts inside, or leaves behind, a request. The agent "ask" views stream their
+        # answer, and a test that does not read the whole stream never sees `request_finished`,
+        # so this thread's request context (`webhook_enqueue._held`) stays open. The NEXT test's
+        # task events are then held in that dead context and never queued, in whichever shard
+        # and worker it lands: `test_milestone_move_queries` failed for it in CI.
+        webhook_enqueue._held.set(None)
+        self.addCleanup(webhook_enqueue._held.set, None)
         # A folder move re-indexes the moved notes, which embeds them through the real OpenAI API
         # (MIP-1776). Stub the refresh for every test of this base; a test of the refresh patches
         # it again (or its own layer) and takes precedence.

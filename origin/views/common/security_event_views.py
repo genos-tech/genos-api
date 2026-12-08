@@ -28,7 +28,11 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from origin.models.common.security_event_models import SecurityAction, SecurityEvent
+from origin.models.common.security_event_models import (
+    SecurityAction,
+    SecurityEvent,
+    SecuritySource,
+)
 from origin.views.common.api_key_views import _owned_team, _team_not_found
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
@@ -37,13 +41,19 @@ _MAX_LIMIT = 200
 
 
 def _serialize(event: SecurityEvent) -> dict:
+    # A support row (an incident-response command run at a shell, MIP-865) stores who ran it
+    # (`operator:<system user>`) and, in its metadata, that name and the reason they typed. The
+    # row keeps both for support; the people who read these two lists (a team owner, or the
+    # person it was done to) are told only that SUPPORT acted, which the app words from the
+    # row's source (MIP-3023).
+    by_support = event.source == SecuritySource.OPERATOR
     return {
         "id": event.event_id,
         "createdAt": event.ts_created_at,
         "action": event.action,
         "actionLabel": event.get_action_display(),
         "actorId": str(event.actor_id) if event.actor_id else None,
-        "actorLabel": event.actor_label,
+        "actorLabel": "" if by_support else event.actor_label,
         "targetType": event.target_type,
         "targetId": event.target_id,
         "targetLabel": event.target_label,
@@ -51,7 +61,7 @@ def _serialize(event: SecurityEvent) -> dict:
         "apiKeyId": str(event.api_key_id) if event.api_key_id else None,
         "ip": event.ip,
         "userAgent": event.user_agent,
-        "metadata": event.metadata,
+        "metadata": {} if by_support else event.metadata,
     }
 
 
