@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "bf3445179d98c548dc37d8db08116273892e73e3b4d2a97ae7e178dc7a15d109"
+            "sha256": "96e5811844fe2a43a830458b6b2e2be269fd1069d874e23a1047371d3195eb5c"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -700,12 +700,12 @@
         },
         "django": {
             "hashes": [
-                "sha256:5965d974a5218a2b68a11dd1276434707f23886525c23f0598eccedaf4f4ca00",
-                "sha256:ad03d8abc51dbff95ebf34b27123cf0c26a3b62db7ba0cd520783686362533d1"
+                "sha256:37a2895b4039ad388ffc8fb62603aba497b0c2fe884eb40ead3e8ad7a3ccad57",
+                "sha256:3b06f7a4843dea6bc14e33daf2044a40dc6df8c2105765ea03a29c64b61be0e0"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.10'",
-            "version": "==5.2.19"
+            "version": "==5.2.20"
         },
         "django-anymail": {
             "extras": [
@@ -729,12 +729,12 @@
         },
         "django-oauth-toolkit": {
             "hashes": [
-                "sha256:c47f2a70e83bade0a47a5e9b20e86030d8ed9c0a8f10ec4ed30446cad7291f2d",
-                "sha256:c4de73c0765eed55a99ea0fa8433b20664dcc1f43930149cff569abed166c5c2"
+                "sha256:045682946a954d95ac16f6bf9db8830cb4310d0dc70b808493aa7c9e2f496a37",
+                "sha256:d0106f46e3c49b25a06048483eb1690665b1b728f0909181693af3fbfdb6e83f"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.10'",
-            "version": "==3.4.1"
+            "version": "==3.4.2"
         },
         "django-redis": {
             "hashes": [
@@ -1041,11 +1041,11 @@
         },
         "idna": {
             "hashes": [
-                "sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44",
-                "sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+                "sha256:13c8b14853c5c336eaab526f3390817e9c8fcd8fa175abdd1a7480a5c94f99cb",
+                "sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7"
             ],
-            "markers": "python_version >= '3.9'",
-            "version": "==3.20"
+            "markers": "python_version >= '3.10'",
+            "version": "==3.21"
         },
         "jiter": {
             "hashes": [
@@ -1160,11 +1160,11 @@
         },
         "jwcrypto": {
             "hashes": [
-                "sha256:77e856818e514cb3d64a1043b6885a7d52f5cc37773f5e944de02103c8d3a54f",
-                "sha256:a1e1570da5c2e35dbcd375ec1d2891a24de8eb35ee2c1fe8e91978efb72cfe90"
+                "sha256:36c4e1a187a034b7f14172c88970d8c6e0cdbc411eef1adcd6bf289ec2ae7598",
+                "sha256:a1e7c6bfffc40c57e2994271834eed1ba87184b1c211a1c817a28ecc88b0f569"
             ],
             "markers": "python_version >= '3.9'",
-            "version": "==1.6.1"
+            "version": "==1.6.3"
         },
         "multidict": {
             "hashes": [
@@ -1978,12 +1978,12 @@
         },
         "pyopenssl": {
             "hashes": [
-                "sha256:28dfcce0162b9211413e26dfbfdf1d24317fbeba18fc93c12400a1856b2a0bc7",
-                "sha256:f0eb0cb2d581d3ad2b9c489468485e7f2ab6727d08401bcf9d824c3caddf3c1c"
+                "sha256:390635a570ced549027a8cad18315b2a08c6c6fa06a71d6ad0cd3bb40bb1fcaa",
+                "sha256:4bac4bdf7c4a8004318afbf6291b0a67da0ac5c83c70a277215cd7a846f5df1c"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.9'",
-            "version": "==26.4.0"
+            "version": "==26.5.1"
         },
         "python-dateutil": {
             "hashes": [
