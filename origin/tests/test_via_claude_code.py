@@ -50,6 +50,10 @@ class TheClient(unittest.TestCase):
         for name in ("Claude", "claude code", "Claude Code Evil", "My Claude Code", "", None):
             self.assertIsNone(app_family(client(LOOPBACK, name=name)), name)
 
+    def test_its_metadata_document(self):
+        doc = "https://claude.ai/oauth/claude-code-client-metadata"
+        self.assertEqual(app_family(client(LOOPBACK, name="x", client_id=doc)), "claude")
+
     def test_the_user_agent(self):
         self.assertEqual(user_agent_family(USER_AGENT), "claude")
         for ua in (None, "", "curl/8.0", "Claude-User", "my-claude-code/1", "claude-code", 5):
@@ -83,6 +87,14 @@ class WithAnApiKey(McpBase):
         via, meta = self.comment(USER_AGENT)
         self.assertEqual((via["kind"], via["app"]), ("api_key", "claude"))
         self.assertEqual(meta["appFamily"], "claude")
+
+    def test_history_read_by_an_agent_does_not_carry_the_family(self):
+        self.comment(USER_AGENT)
+        res = self._call("get_task_history", {"task_id": "WRD-7"})
+        history = self._result(res)["structuredContent"]["history"]
+        vias = [h["via"] for h in history if h["via"].get("kind") == "api_key"]
+        self.assertTrue(vias)
+        self.assertFalse([v for v in vias if "app" in v], vias)
 
     def test_the_call_log_does_not_split_a_key_by_app(self):
         key = SimpleNamespace(kind="api_key", id="k", via=lambda: {"app": "claude"})

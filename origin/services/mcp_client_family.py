@@ -38,7 +38,7 @@ under any name, so the NAME is never read here. Two paths, by how the client cam
   accepted). OpenAI's developer-console callback and `chat.openai.com` are not listed on purpose.
 
 **Claude Code**, which runs on the member's own machine, cannot be proven that way; it is taken at
-its word (Ken, 2026-12-08), inside limits:
+its word (Ken asked for its mark, 2026-12-08), inside limits:
 
 * Connected by sign-in: a DCR client whose EVERY redirect URI is plain http to a loopback address
   and whose registered name is Claude Code's (`Claude Code`, or `Claude Code (<server>)`). A remote
@@ -87,7 +87,17 @@ def _is_callback_of(family: str, uri: str) -> bool:
 
 # The official metadata documents (CIMD client ids), whole-string comparisons.
 _METADATA_DOCUMENTS: dict[str, tuple[frozenset[str], tuple[re.Pattern[str], ...]]] = {
-    "claude": (frozenset({"https://claude.ai/oauth/mcp-oauth-client-metadata"}), ()),
+    "claude": (
+        frozenset(
+            {
+                "https://claude.ai/oauth/mcp-oauth-client-metadata",
+                # Claude Code's, used when a server offers CIMD. Its redirects are loopback, so it
+                # is no stronger proof than the name rule below, only independent of the name.
+                "https://claude.ai/oauth/claude-code-client-metadata",
+            }
+        ),
+        (),
+    ),
     "chatgpt": (
         frozenset({"https://chatgpt.com/oauth/client.json"}),
         (re.compile(r"https://chatgpt\.com/oauth/[A-Za-z0-9_-]{1,128}/client\.json"),),
