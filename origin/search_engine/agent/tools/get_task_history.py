@@ -136,6 +136,9 @@ _SHOWN_VIA_KINDS = frozenset({"app", "agent", "api_key", "pr_merge", "dependenci
 
 def _shown_via(via: dict[str, Any]) -> dict[str, Any]:
     kind = via.get("kind")
+    if kind == "api_key":
+        # The app family is for the web client's icon; the model reads what it always did.
+        return {k: v for k, v in via.items() if k != "app"}
     if kind in _SHOWN_VIA_KINDS:
         return via
     if kind == "oauth":

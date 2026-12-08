@@ -37,8 +37,20 @@ under any name, so the NAME is never read here. Two paths, by how the client cam
   {callback_id}` (documented; the id's character set is not stated, so a conservative one is
   accepted). OpenAI's developer-console callback and `chat.openai.com` are not listed on purpose.
 
-Not covered, so no icon: Claude Code and other clients that use a loopback redirect (a loopback
-address is claimable by anything on the member's machine), and any other client.
+**Claude Code**, which runs on the member's own machine, cannot be proven that way; it is taken at
+its word (Ken asked for its mark, 2026-12-08), inside limits:
+
+* Connected by sign-in: a DCR client whose EVERY redirect URI is plain http to a loopback address
+  and whose registered name is Claude Code's (`Claude Code`, or `Claude Code (<server>)`). A remote
+  stranger cannot earn this: the code is delivered to the member's own machine.
+* Called with an API key: the request's User-Agent is `claude-code/<version>`. Only a holder of the
+  key can send it.
+
+What that allows, knowingly: a program the member runs or hands a key to can call itself Claude
+Code and put the Claude mark on that member's own writes. The mark is a label; nothing is granted
+by it. A client with a web (https) redirect never earns a family from its name or its User-Agent.
+
+Not covered, so no icon: other loopback clients, other API-key callers, and any other client.
 """
 
 from __future__ import annotations
@@ -47,6 +59,8 @@ import re
 from typing import Any
 
 APP_FAMILIES: tuple[str, ...] = ("claude", "chatgpt")
+# The `via` kinds that may carry a family.
+APP_VIA_KINDS: tuple[str, ...] = ("oauth", "api_key")
 
 # Per family: callbacks compared as whole strings, and patterns that must match the whole string.
 _CALLBACKS: dict[str, tuple[frozenset[str], tuple[re.Pattern[str], ...]]] = {
@@ -73,7 +87,17 @@ def _is_callback_of(family: str, uri: str) -> bool:
 
 # The official metadata documents (CIMD client ids), whole-string comparisons.
 _METADATA_DOCUMENTS: dict[str, tuple[frozenset[str], tuple[re.Pattern[str], ...]]] = {
-    "claude": (frozenset({"https://claude.ai/oauth/mcp-oauth-client-metadata"}), ()),
+    "claude": (
+        frozenset(
+            {
+                "https://claude.ai/oauth/mcp-oauth-client-metadata",
+                # Claude Code's, used when a server offers CIMD. Its redirects are loopback, so it
+                # is no stronger proof than the name rule below, only independent of the name.
+                "https://claude.ai/oauth/claude-code-client-metadata",
+            }
+        ),
+        (),
+    ),
     "chatgpt": (
         frozenset({"https://chatgpt.com/oauth/client.json"}),
         (re.compile(r"https://chatgpt\.com/oauth/[A-Za-z0-9_-]{1,128}/client\.json"),),
@@ -86,12 +110,25 @@ def _is_metadata_document_of(family: str, client_id: str) -> bool:
     return client_id in exact or any(p.fullmatch(client_id) for p in patterns)
 
 
+_LOOPBACK_REDIRECT = re.compile(r"http://(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?(/[^?#]*)?")
+_CLAUDE_CODE_CLIENT_NAME = re.compile(r"Claude Code( \(.*\))?")
+_CLAUDE_CODE_USER_AGENT = re.compile(r"claude-code/\d")
+
+
+def user_agent_family(user_agent: Any) -> str | None:
+    """`claude` when a request says it is Claude Code, else None. Self-reported, so only read for a
+    caller that holds the member's API key (see the module docstring)."""
+    if isinstance(user_agent, str) and _CLAUDE_CODE_USER_AGENT.match(user_agent):
+        return "claude"
+    return None
+
+
 def app_family(application: Any) -> str | None:
     """`claude` or `chatgpt` for an official client; otherwise None.
 
     A client whose `client_id` is a URL (CIMD) is judged by that URL alone; any other client by
-    its registered redirect URIs (every one an official callback of one family). Never reads the
-    client's name."""
+    its registered redirect URIs (every one an official callback of one family). The client's name
+    is read in one case only: every redirect is a loopback address and the name is Claude Code's."""
     client_id = getattr(application, "client_id", None)
     if isinstance(client_id, str) and client_id[:8].lower() == "https://":
         return next(
@@ -107,16 +144,23 @@ def app_family(application: Any) -> str | None:
     for family in APP_FAMILIES:
         if all(_is_callback_of(family, uri) for uri in uris):
             return family
+    name = getattr(application, "name", None)
+    if (
+        isinstance(name, str)
+        and _CLAUDE_CODE_CLIENT_NAME.fullmatch(name)
+        and all(_LOOPBACK_REDIRECT.fullmatch(uri) for uri in uris)
+    ):
+        return "claude"
     return None
 
 
 def credential_family(credential: Any) -> str | None:
-    """`claude` or `chatgpt` when `credential` is a connected app of that official family, else None.
+    """`claude` or `chatgpt` when `credential` is known to be that app's, else None.
 
-    What `McpOAuthCredential.via` stamped from the client's registered redirect URIs (never its
-    name), read from the credential in hand; an API key, any other kind of credential, one that
-    cannot say, and a family that is not one of `APP_FAMILIES` all answer None."""
-    if getattr(credential, "kind", None) != "oauth":
+    What `McpOAuthCredential.via` / `ApiKey.via` stamped, read from the credential in hand; any
+    other kind of credential, one that cannot say, and a family that is not one of `APP_FAMILIES`
+    all answer None."""
+    if getattr(credential, "kind", None) not in APP_VIA_KINDS:
         return None
     try:
         via = credential.via()

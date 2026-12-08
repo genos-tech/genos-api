@@ -149,10 +149,8 @@ class AppIconPushTests(BaseAPITestCase):
     def test_a_connected_app_with_no_known_family_is_unchanged(self):
         self._assert_plain(self._payload(self._activity(meta={"via": {"kind": "oauth"}})))
 
-    def test_an_api_key_never_earns_a_mark_even_with_an_app_field(self):
-        for via in ({"kind": "api_key"}, {"kind": "api_key", "app": "claude"}):
-            with self.subTest(via=via):
-                self._assert_plain(self._payload(self._activity(meta={"via": via})))
+    def test_a_key_with_no_family_earns_no_mark(self):
+        self._assert_plain(self._payload(self._activity(meta={"via": {"kind": "api_key"}})))
 
     def test_other_kinds_never_earn_a_mark(self):
         for kind in ("agent", "app", "github", "unknown", "pr_merge", "", None, 5):
@@ -197,7 +195,7 @@ class AppIconPushTests(BaseAPITestCase):
     def test_self_row_family_is_judged_by_the_dispatcher_itself(self):
         # On a row whose actor IS the recipient (a member's own app assigning them, say)
         # `via_for_viewer` hands the `via` back whole, so the viewer rule filters nothing and the
-        # dispatcher's own checks (kind == oauth, exact family) are the only gate left.
+        # dispatcher's own checks (kind, exact family) are the only gate left.
         own = self.user2.id
         good = {"claude": CLAUDE_VIA, "chatgpt": CHATGPT_VIA}
         for family, via in good.items():
@@ -209,8 +207,12 @@ class AppIconPushTests(BaseAPITestCase):
             webpush_dispatch._app_family(self._activity(meta={"via": full}, actor_id=own)),
             "claude",
         )
+        key = {"kind": "api_key", "app": "claude"}
+        self.assertEqual(
+            webpush_dispatch._app_family(self._activity(meta={"via": key}, actor_id=own)), "claude"
+        )
         bad = [
-            {"kind": "api_key", "app": "claude"},
+            {"kind": "api_key"},
             {"kind": "agent", "app": "chatgpt"},
             {"kind": "app", "app": "claude"},
             {"app": "claude"},

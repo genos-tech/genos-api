@@ -254,7 +254,9 @@ def _credential_facts(credential: Any) -> tuple[str, str, str]:
     kind = getattr(credential, "kind", CREDENTIAL_API_KEY)
     kind = "oauth" if kind == "oauth" else CREDENTIAL_API_KEY
     ident = str(getattr(credential, "id", "") or "")[:40]
-    family = credential_family(credential) or APP_OTHER
+    # A key's rows are grouped and labelled as "API key" whatever used it, so its family is left
+    # out here: logging it would split one key (or one run) into two report rows.
+    family = (credential_family(credential) if kind == "oauth" else None) or APP_OTHER
     return kind, ident, family
 
 

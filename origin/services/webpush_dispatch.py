@@ -30,7 +30,7 @@ from origin.services.activity_minimal_card import (
     minimal_url,
     task_links_failing_open,
 )
-from origin.services.mcp_client_family import APP_FAMILIES
+from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
@@ -108,7 +108,9 @@ def _app_family(act) -> str | None:
         via = via_for_viewer(
             meta.get("via"), getattr(act, "actor_id", None), getattr(act, "recipient_id", None)
         )
-        family = via.get("app") if isinstance(via, dict) and via.get("kind") == "oauth" else None
+        family = (
+            via.get("app") if isinstance(via, dict) and via.get("kind") in APP_VIA_KINDS else None
+        )
     return family if isinstance(family, str) and family in APP_FAMILIES else None
 
 

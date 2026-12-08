@@ -27,7 +27,7 @@ from origin.models.project.workspace_change_models import (
     SOURCE_KINDS,
     WorkspaceChange,
 )
-from origin.services.mcp_client_family import APP_FAMILIES
+from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 
 # Fail closed on a typo at a call site: a bad kind is a bug, not a row to keep.
 _ENTITY_SET = frozenset(ENTITY_KINDS)
@@ -43,7 +43,7 @@ def _reduced_source() -> tuple[str, str]:
     kind = source.get("kind")
     if kind not in SOURCE_KINDS:
         return "", ""
-    app = source.get("app") if kind == "oauth" else None
+    app = source.get("app") if kind in APP_VIA_KINDS else None
     return kind, (app if app in APP_FAMILIES else "")
 
 

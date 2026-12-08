@@ -35,18 +35,23 @@ KEY = "via"
 
 def connected_app_via() -> dict[str, Any] | None:
     """`{"kind": "oauth", "app"?}` for the write in progress when it came through a connected app,
-    else None (an API key, the in-app agent, the app itself, a timer or a command).
+    `{"kind": "api_key", "app"}` when an AI app we know used an API key, else None (any other
+    API-key caller, the in-app agent, the app itself, a timer or a command).
 
-    The family is the one `McpOAuthCredential.via()` stamped from the registered client; any other
-    value (an old credential, a planted one) is dropped. Nothing else of the source is copied."""
+    The family is the one the credential's `via()` stamped; any other value (an old credential, a
+    planted one) is dropped. Nothing else of the source is copied."""
     source = get_current_source()
-    if not isinstance(source, dict) or source.get("kind") != "oauth":
+    if not isinstance(source, dict):
         return None
-    via: dict[str, Any] = {"kind": "oauth"}
+    kind = source.get("kind")
     app = source.get("app")
-    if isinstance(app, str) and app in APP_FAMILIES:
-        via["app"] = app
-    return via
+    if not (isinstance(app, str) and app in APP_FAMILIES):
+        app = None
+    if kind == "oauth":
+        return {"kind": kind, **({"app": app} if app else {})}
+    if kind == "api_key" and app:
+        return {"kind": kind, "app": app}
+    return None
 
 
 def stamped(optionals: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -40,6 +40,7 @@ from rest_framework import authentication, exceptions
 
 from origin.models.common.api_key_models import ApiKey, hash_key
 from origin.services import security_events
+from origin.services.mcp_client_family import user_agent_family
 
 KEYWORD = "ApiKey"
 SUSPENDED_MESSAGE = (
@@ -96,6 +97,7 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
             security_events.note_api_key_rejected(_django(request), key, "suspended")
             raise exceptions.AuthenticationFailed(SUSPENDED_MESSAGE)
 
+        key.client_app = user_agent_family(request.META.get("HTTP_USER_AGENT"))
         self._touch(key)
         security_events.note_api_key_used(_django(request), key)
         # `request.auth` carries the key so views can read `.scope` and

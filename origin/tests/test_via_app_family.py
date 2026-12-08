@@ -2,10 +2,11 @@
 
 Ken wants the official Claude / ChatGPT icon on what those connections did. The web client reads
 a coarse `app` from the `via` it is given: `{"kind": "oauth", "app": "claude" | "chatgpt"}`; the
-key is absent for every other app and for an API key.
+key is absent for every other app.
 
 What is trusted, and what is not. A client's NAME is free text its registrant chose (registration
-is open), so it never counts. The only signal is the client's registered redirect URIs: the family
+is open), so on its own it never counts (Claude Code is the one exception, on loopback redirects:
+`test_via_claude_code`). For the official products the signal is the client's registered redirect URIs: the family
 is earned only when EVERY registered redirect URI is one of the official callbacks of that one
 family, compared exactly. An attacker who registers only the official callbacks cannot receive the
 authorization code (it goes to claude.ai / chatgpt.com), so no connection, and no write, exists.
@@ -234,15 +235,7 @@ class TheRule(unittest.TestCase):
             via = {**self.CLAUDE, "app": bad}
             self.assertEqual(via_for_viewer(via, "owner", "colleague"), {"kind": "oauth"}, bad)
 
-    def test_only_a_connected_app_carries_a_family(self):
-        key = {
-            "kind": "api_key",
-            "key_id": "k",
-            "key_name": "n",
-            "key_prefix": "p",
-            "app": "claude",
-        }
-        self.assertEqual(via_for_viewer(key, "owner", "colleague"), {"kind": "api_key"})
+    def test_only_a_connected_app_or_a_key_carries_a_family(self):
         for kind in ("app", "agent", "github", "unknown", "future_kind"):
             shown = via_for_viewer({"kind": kind, "app": "claude"}, "owner", "colleague")
             self.assertNotIn("app", shown, kind)
@@ -295,9 +288,11 @@ class TheActivityFeed(feed_tests._Base):
         self.row(self.user2, feed_tests.APP)
         self.assertEqual(self.feed(self.user)[0]["metadata"]["via"], {"kind": "oauth"})
 
-    def test_a_planted_family_on_an_api_key_row_is_not_shown(self):
+    def test_a_key_row_shows_its_family_and_nothing_of_the_key(self):
         self.row(self.user2, {**feed_tests.KEY, "app": "claude"})
-        self.assertEqual(self.feed(self.user)[0]["metadata"]["via"], {"kind": "api_key"})
+        self.assertEqual(
+            self.feed(self.user)[0]["metadata"]["via"], {"kind": "api_key", "app": "claude"}
+        )
 
 
 class TheProgressFeed(feed_tests._Base):

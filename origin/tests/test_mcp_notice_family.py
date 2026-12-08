@@ -5,10 +5,10 @@ it (recipient == actor). Its `meta` carried the member's own name for the app an
 kind; the client's `AiAppActivityRow` had nothing to draw the official icon from. Now:
 
     meta["appFamily"] = "claude" | "chatgpt"     a connected app of an official family
-    (the key is absent)                          every other app, an API key, every older notice
+    (the key is absent)                          every other app or key caller, every older notice
 
-The family is the one `McpOAuthCredential.via()` stamps from the client's registered redirect URIs
-(never its name), read from the credential in hand. Who learns what: the owner, and only the
+The family is the one the credential's `via()` stamps (`services/mcp_client_family.py`), read from
+the credential in hand. Who learns what: the owner, and only the
 owner, learns the family of their own app, next to the name they already read in `meta.app`; the
 notice goes to no one else, so `SHOW_OAUTH_APP_TO_EVERYONE` (a colleague's reading rule) has
 nothing to decide here and is deliberately not consulted. The in-app model and MCP never see an
@@ -75,8 +75,7 @@ class TheClassifier(McpBase):
             _Cred("oauth", None),
             _Cred("oauth", "claude"),
             _Cred("oauth", error=RuntimeError("no")),
-            # An API key never has one, whatever its `via` says.
-            _Cred("api_key", {"kind": "api_key", "app": "claude"}),
+            _Cred("api_key", {"kind": "api_key"}),
             _Cred("saml", {"kind": "oauth", "app": "claude"}),
             object(),
             None,
@@ -126,7 +125,7 @@ class TheNoticeCarriesTheFamily(McpBase):
         for cred in (
             _Cred("oauth", {"kind": "oauth"}),
             _Cred("oauth", {"kind": "oauth", "app": "evil"}),
-            _Cred("api_key", {"kind": "api_key", "app": "claude"}),
+            _Cred("api_key", {"kind": "api_key"}),
             _Cred("oauth", error=RuntimeError("no")),
         ):
             Activity.objects.all().delete()

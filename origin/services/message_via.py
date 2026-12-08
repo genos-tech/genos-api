@@ -52,14 +52,16 @@ def stamped(metadata: Any) -> dict[str, Any]:
 
 
 def for_wire(metadata: Any) -> Any:
-    """`metadata` as the API serves it: a `via` is kept only as a connected app's reduced kind
-    and family (through `via_for_viewer`, so `SHOW_OAUTH_APP_TO_EVERYONE` acts on what is already
+    """`metadata` as the API serves it: a `via` is kept only as the reduced kind and family of a
+    connected app, or of an API key an AI app used (through `via_for_viewer`, so `SHOW_OAUTH_APP_TO_EVERYONE` acts on what is already
     stored), and anything else under that key is left out. A message with no `via` is returned
     as it is; the input is never edited."""
     if not isinstance(metadata, dict) or KEY not in metadata:
         return metadata
     shown = via_for_viewer(metadata[KEY], None, None)
     rest = {k: v for k, v in metadata.items() if k != KEY}
-    if isinstance(shown, dict) and shown.get("kind") == "oauth":
+    if isinstance(shown, dict) and (
+        shown.get("kind") == "oauth" or (shown.get("kind") == "api_key" and shown.get("app"))
+    ):
         return {**rest, KEY: shown}
     return rest
