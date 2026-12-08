@@ -119,7 +119,7 @@ class CommentViaOverMcp(McpBase):
 
         for user in (self.user2, self.user):
             (comment,) = self.read(user)
-            self.assertEqual(comment["via"], {"kind": "api_key"}, user.username)
+            self.assertEqual(comment["via"], {"kind": "api_key", "app": "claude"}, user.username)
             blob = json.dumps(comment)
             for secret in ("my-laptop-claude", "gnos_ab12cd", "k-123", "conn-9", "private client"):
                 self.assertNotIn(secret, blob)

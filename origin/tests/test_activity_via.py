@@ -172,9 +172,9 @@ class TheStamp(_Fixture):
             (row,) = self.mention(self.user2, {"kind": "oauth", "app": app})
             self.assertEqual(row.meta, {"via": {"kind": "oauth"}}, repr(app))
 
-    def test_only_a_connected_app_is_stamped(self):
+    def test_only_a_connected_app_or_a_known_apps_key_is_stamped(self):
         for via in (
-            {"kind": "api_key", "key_id": "k", "key_name": "laptop", "app": "claude"},
+            {"kind": "api_key", "key_id": "k", "key_name": "laptop"},
             {"kind": "agent", "app": "claude"},
             {"kind": "app"},
             {"kind": "app", "undo_of": {"run_id": "r", "step": 1}},

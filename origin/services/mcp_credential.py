@@ -54,8 +54,8 @@ class McpOAuthCredential:
             "connection_id": str(self.id),
             "client_name": self.label,
         }
-        # The official family (MIP-1568), from the client's registered redirect URIs and never
-        # from its name; stamped with the write, so a row keeps the family of that moment.
+        # The app's family (MIP-1568, `mcp_client_family.app_family`); stamped with the write, so
+        # a row keeps the family of that moment.
         if family := app_family(self.connection.application):
             via["app"] = family
         return via

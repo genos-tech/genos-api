@@ -8,8 +8,9 @@ another member gave their key ("my-laptop-claude"), which can be personal.
 Rule (Ken, 2026-11-13): the name belongs to the owner only. A key writes as its owner, so a row's
 actor is the key's owner: on a row the viewer made, `via` is left whole; on anyone else's row it is
 reduced to its kind (`api_key`, `oauth`, `app`, or any kind not known to be public). Nothing else
-about the row changes. One exception, on purpose (MIP-1568): a connected app's official family
-(`claude`, `chatgpt`) is shown to everyone, for the app's icon; see `SHOW_OAUTH_APP_TO_EVERYONE`.
+about the row changes. One exception, on purpose (MIP-1568): the AI app's family (`claude`,
+`chatgpt`) of a connected app or an API key is shown to everyone, for the app's icon; see
+`SHOW_OAUTH_APP_TO_EVERYONE`.
 
 `via_for_viewer` is that rule, for every surface: the in-app agent's `get_task_history` (MIP-1470,
 unconditionally: it is a privacy fix), MCP `get_task_history` and `get_progress_history`
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from origin.services.mcp_client_family import APP_FAMILIES
+from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 
 if TYPE_CHECKING:  # the REST feed imports `via_for_viewer`; it needs none of the agent tools
     from origin.search_engine.agent.tools import ToolContext
@@ -70,7 +71,7 @@ def via_for_viewer(via: Any, actor_id: Any, viewer_id: Any) -> Any:
     if not isinstance(kind, str) or not kind:
         return {}
     shown = {"kind": kind, **{f: via[f] for f in SAFE_VIA_FIELDS.get(kind, ()) if f in via}}
-    if kind == "oauth" and SHOW_OAUTH_APP_TO_EVERYONE and via.get("app") in APP_FAMILIES:
+    if kind in APP_VIA_KINDS and SHOW_OAUTH_APP_TO_EVERYONE and via.get("app") in APP_FAMILIES:
         shown["app"] = via["app"]
     return shown
 

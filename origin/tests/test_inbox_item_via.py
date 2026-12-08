@@ -133,9 +133,9 @@ class TheStamp(_Requests):
             notice = self.decline_as({"kind": "oauth", "app": app})
             self.assertEqual(notice.item_optionals, {"via": {"kind": "oauth"}}, repr(app))
 
-    def test_only_a_connected_app_is_stamped(self):
+    def test_only_a_connected_app_or_a_known_apps_key_is_stamped(self):
         for via in (
-            {"kind": "api_key", "key_id": "k", "key_name": "laptop", "app": "claude"},
+            {"kind": "api_key", "key_id": "k", "key_name": "laptop"},
             {"kind": "agent", "app": "claude"},
             {"kind": "app"},
             {"kind": "app", "undo_of": {"run_id": "r", "step": 1}},
@@ -207,13 +207,13 @@ class TheReducer(_Requests):
             )
             self.assertEqual(out, {"project_id": 1}, repr(bad))
 
-    def test_an_unknown_kind_is_reduced_to_its_kind(self):
+    def test_a_key_is_reduced_to_its_kind_and_family(self):
         out = inbox_via.optionals_for_viewer(
             {"via": {"kind": "api_key", "key_name": "laptop", "app": "claude"}},
             sender_id=self.user.id,
             viewer_id=self.user2.id,
         )
-        self.assertEqual(out, {"via": {"kind": "api_key"}})
+        self.assertEqual(out, {"via": {"kind": "api_key", "app": "claude"}})
 
     def test_the_input_is_not_edited(self):
         original = {"project_id": 1, "via": dict(FULL_CLAUDE)}

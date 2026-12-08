@@ -141,6 +141,10 @@ class ApiKey(models.Model):
 
     kind = "api_key"
 
+    # Which AI app is using the key on THIS request (`claude`), set by `ApiKeyAuthentication` from
+    # the User-Agent. Not a column: a key can be used by anything, one request at a time.
+    client_app = None
+
     @property
     def pinned_team_id(self) -> str | None:
         return str(self.team_id) if self.team_id else None
@@ -164,12 +168,15 @@ class ApiKey(models.Model):
         return f"key:{self.id}"
 
     def via(self) -> dict:
-        return {
+        via = {
             "kind": "api_key",
             "key_id": str(self.id),
             "key_name": self.name,
             "key_prefix": self.prefix,
         }
+        if self.client_app:
+            via["app"] = self.client_app
+        return via
 
     @property
     def is_suspended(self) -> bool:
