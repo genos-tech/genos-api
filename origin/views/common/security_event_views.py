@@ -40,6 +40,24 @@ _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
 
 
+# Metadata keys that hold a NAME, not an id: the project's name (`project`) or the chat's title
+# (`channel`) a member row was about, written next to `project_id` / `channel_id`. The log keeps
+# ids and never names (`archive.py`): a project can be private and hidden, and a chat private,
+# and the owner who reads the log is not always a member of either. The stored row keeps them
+# (they are older rows' only record of the name); a reader is not sent them (MIP-3042). The app
+# does not read them: it takes `via`, `scope` and `outcome` from the metadata.
+_NAME_KEYS = frozenset({"project", "channel"})
+
+
+def _reader_metadata(event: SecurityEvent):
+    if event.source == SecuritySource.OPERATOR:
+        return {}
+    metadata = event.metadata
+    if not isinstance(metadata, dict):
+        return metadata
+    return {key: value for key, value in metadata.items() if key not in _NAME_KEYS}
+
+
 def _serialize(event: SecurityEvent) -> dict:
     # A support row (an incident-response command run at a shell, MIP-865) stores who ran it
     # (`operator:<system user>`) and, in its metadata, that name and the reason they typed. The
@@ -61,7 +79,7 @@ def _serialize(event: SecurityEvent) -> dict:
         "apiKeyId": str(event.api_key_id) if event.api_key_id else None,
         "ip": event.ip,
         "userAgent": event.user_agent,
-        "metadata": {} if by_support else event.metadata,
+        "metadata": _reader_metadata(event),
     }
 
 
