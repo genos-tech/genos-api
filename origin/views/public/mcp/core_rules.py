@@ -40,9 +40,10 @@ import hashlib
 #: change to that file starts the billed `agent-evals` workflow.
 FLAG_ENV = "MCP_CORE_RULES"
 
-#: Hard budget for the whole text, in characters (about 3,070 now, with the "check what changed" rule of MIP-2801;
+#: Hard budget for the whole text, in characters (about 3,130 now, with the "check what changed" rule of MIP-2801 and
+#: the "name it by its title" clause of MIP-3045; about 3,260 with the `MCP_RESULT_LINKS` sentence too.
 #: Claude Code cuts at 4,096).
-MAX_CHARS = 3_200
+MAX_CHARS = 3_300
 #: The safety paragraph must end inside this many characters.
 SAFETY_WITHIN = 512
 
@@ -76,14 +77,15 @@ WORKING_RULES = (
     "later: put each task, note and comment where a person would look for it, suggest a "
     "new milestone when new work is its own outcome, and never create a project without "
     "asking. Link every item you "
-    "mention (tasks, notes, pull requests, web addresses) so the reader can open it. A "
-    "status must be true: in progress only while someone is working on it now; after a "
+    "mention (tasks, notes, pull requests, web addresses) so the reader can open it, and "
+    'name it by its title, never by an internal id ("note 669"). '
+    "A status must be true: in progress only while someone is working on it now; after a "
     "change ships, re-read the task and update its status the same day. Every status "
     "change gets a comment saying why."
 )
 
 #: sha256 of `canonical(WORKING_RULES)`. The genos-docs check reads this line from `main`.
-WORKING_RULES_SHA256 = "642bf42cee93fc8b689a7e880c16dc16bd228458579d02acf949c2933282b656"
+WORKING_RULES_SHA256 = "a6a0922eb63982a897736b72bc67fcd15325f0f4a375914a0f1fc40d71bd140e"
 
 READING = (
     "Reading. Read a task's description from `content_markdown` when it is present, and "
