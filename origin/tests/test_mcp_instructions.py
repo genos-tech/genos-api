@@ -134,6 +134,14 @@ class TheSharedParagraphIsPinned(SimpleTestCase):
         self.assertNotEqual(wrapped, core_rules.WORKING_RULES)
         self.assertEqual(core_rules.digest(wrapped), core_rules.WORKING_RULES_SHA256)
 
+    def test_it_says_to_name_an_item_by_its_title_not_by_an_id(self):
+        """MIP-3045: an AI app wrote "[note 669](...)", a number only the system knows. The clause is
+        in the shared paragraph, so genos-docs `skills/rules/genos.md` carries it too."""
+        self.assertIn(
+            'name it by its title, never by an internal id ("note 669")', core_rules.WORKING_RULES
+        )
+        self.assertIn("note 669", core_rules.INSTRUCTIONS)
+
     def test_the_hash_notices_a_changed_word(self):
         changed = core_rules.WORKING_RULES.replace("Search", "Look")
         self.assertNotEqual(core_rules.digest(changed), core_rules.WORKING_RULES_SHA256)
@@ -147,8 +155,9 @@ class TheSharedParagraphIsPinned(SimpleTestCase):
         self.assertIn(core_rules.WORKING_RULES, core_rules.INSTRUCTIONS)
         self.assertNotIn("\n", core_rules.WORKING_RULES)
         # 254 words with "Every status change gets a comment saying why." (MIP-1997); 311 with the
-        # "check what changed" rule (MIP-2801, approved wording).
-        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 320)
+        # "check what changed" rule (MIP-2801, approved wording); 324 with "name it by its title, never
+        # by an internal id" (MIP-3045).
+        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 330)
 
 
 class TheTextIsGenericAndStatic(SimpleTestCase):

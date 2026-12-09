@@ -218,6 +218,18 @@ class Collecting(McpBase):
 
 
 class Instructions(SimpleTestCase):
+    def test_the_sentence_says_to_name_an_item_by_its_title_not_by_its_id(self):
+        """MIP-3045: `link_md` is the ready link; a link such as "[note 669](...)" shows a number
+        that only the system knows. This sentence is in the handshake while the switch is on."""
+        self.assertIn("`link_md`", links.INSTRUCTION)
+        self.assertIn("never name an item by its internal id", links.INSTRUCTION)
+        # The core rules carry the clause too (MCP_CORE_RULES), so look at the legacy text alone.
+        with mock.patch.dict(os.environ, {core_rules.FLAG_ENV: ""}):
+            with on():
+                self.assertIn("never name an item by its internal id", protocol.instructions())
+            with off():
+                self.assertNotIn("internal id", protocol.instructions())
+
     def test_off_they_are_what_they_were(self):
         for core, text in (("", protocol.LEGACY_INSTRUCTIONS), ("1", core_rules.INSTRUCTIONS)):
             with off(), mock.patch.dict(os.environ, {core_rules.FLAG_ENV: core}):

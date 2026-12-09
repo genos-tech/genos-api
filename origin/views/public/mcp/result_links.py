@@ -56,7 +56,10 @@ _TRUE = frozenset({"1", "true", "yes", "on"})
 LABEL_MAX_CHARS = 60
 
 #: Said once, in the server instructions, while the switch is on.
-INSTRUCTION = "Paste `link_md` to name an item in Genos text, `url_md` in replies outside it."
+INSTRUCTION = (
+    "Paste `link_md` to name an item in Genos text, `url_md` in replies outside it; "
+    'never name an item by its internal id ("note 669").'
+)
 
 #: Rows of these tools are notes of one family and do not say so.
 _UNTYPED_NOTES = {"list_note_folders": "personal"}
