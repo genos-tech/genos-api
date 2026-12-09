@@ -495,12 +495,17 @@ class ServedPageTests(PageBase):
         self.assertEqual(res.status_code, 200)
         return grant, res
 
-    def test_an_ordinary_page_is_served_as_before_and_takes_no_links(self):
+    def test_an_ordinary_page_keeps_its_policy_and_has_no_dashboard_script_but_takes_links(self):
+        # MIP-3044: the link catcher is in every page's sentinel; the stricter policy and the
+        # interactive script stay with the pages the server drew.
         grant, res = self.served()
-        self.assertFalse(grant["links"])
+        self.assertTrue(grant["links"])
         self.assertEqual(res["Content-Security-Policy"], EXPECTED_CSP)
-        self.assertNotIn(html_note_pages.OPEN_KEY, res.content.decode())
-        self.assertNotIn(html_note_pages.DASHBOARD_UI, res.content.decode())
+        body = res.content.decode()
+        self.assertIn(html_note_pages.OPEN_KEY, body)
+        self.assertIn("if(!e.isTrusted)return", body)
+        self.assertNotIn(html_note_pages.DASHBOARD_UI, body)
+        self.assertNotIn("nonce=", body[: body.index("</script>")])
 
     def test_a_server_drawn_page_runs_only_the_script_with_this_loads_nonce(self):
         self.mark()
@@ -539,8 +544,10 @@ class ServedPageTests(PageBase):
                 keep_title=True,
             )
         grant, res = self.served()
-        self.assertFalse(grant["links"])
+        # The links are every page's; the mark decides only the policy and the interactive script.
+        self.assertTrue(grant["links"])
         self.assertEqual(res["Content-Security-Policy"], EXPECTED_CSP)
+        self.assertNotIn(html_note_pages.DASHBOARD_UI, res.content.decode())
 
     def test_a_caller_cannot_ask_for_the_mark_through_the_save_arguments(self):
         from origin.search_engine.agent.tools.base import ToolContext  # noqa: PLC0415

@@ -30,13 +30,17 @@ page's own script can read its URL, so without single use it could hand that URL
 own, read the nonce out of the sentinel there and have a look-alike page confirm itself. With single
 use the URL is already spent when any script runs, so the nonce is learned by the viewer alone.
 
-LINKS (MIP-2417). Only for a revision the SERVER drew (`NoteHtmlRevision.server_rendered`, a
-dashboard): the sentinel also catches a click on an in-app link (`href` starting `/workspace/`),
-cancels the navigation and posts the path to the viewer with the same nonce; the viewer checks it
-again and opens it in the app. Nothing is added to the sandbox (no popups, no top navigation), and
-such a page's policy is stricter than the others': only a script carrying this load's CSP nonce
-runs, so even a flaw in the page's own escaping could not add one. Every other page is served
-exactly as before, and the viewer takes no link from it.
+LINKS (MIP-2417, MIP-3044). The sandbox has no popups and no top navigation, so a click on a link
+would navigate the frame itself, and the viewer's self-navigation guard would then replace the page
+with its notice. So the sentinel of EVERY page also catches a browser-made click on a link whose
+`href` is an `http(s)` address or an in-app path (`/workspace/...`), cancels the navigation and
+posts the `href` to the viewer with the same nonce; the viewer checks it again (its own list of
+routes, `http(s)` only, no credentials) and opens it: an in-app preview, or a new tab with no
+opener. Nothing is added to the sandbox, and a link of any other kind (`#anchor`, `mailto:`,
+`javascript:`) is left alone. Until MIP-3044 only a revision the SERVER drew
+(`NoteHtmlRevision.server_rendered`, a dashboard) had this half; that mark now decides only the
+stricter policy below. A server-drawn page's policy lets only a script carrying this load's CSP
+nonce run, so even a flaw in the page's own escaping could not add one.
 
 INTERACTIVE PARTS (MIP-2452). The same pages, and only they, get a second script of ours with the
 same CSP nonce: `dashboard_ui.js`, the same bytes on every page (`DASHBOARD_UI`), which shows and
@@ -70,7 +74,8 @@ _SCRIPT_SALT = "origin.html_note_page.script"
 
 #: The key the page's first script posts to the viewer (the same one the viewer waits for).
 LOADED_KEY = "genosHtmlNoteLoaded"
-#: The key a server-drawn page's click posts with: the in-app path the member chose.
+#: The key a click on a link posts with: the `href` the member chose (an in-app path or an `http(s)`
+#: address; MIP-2417 for a server-drawn page, MIP-3044 for every page).
 OPEN_KEY = "genosHtmlNoteOpen"
 # A modifier chord pressed while the page has the focus, for the app's keyboard shortcuts.
 KEY_KEY = "genosHtmlNoteKey"
@@ -216,16 +221,23 @@ def _js(value: str) -> str:
     return json.dumps(value).replace("<", "\\u003c")
 
 
-# The link half of the sentinel (server-drawn pages only). It shares the first half's `p` (the
-# parent, taken before any markup) and `n` (the nonce). Only a browser-made click counts.
+# The link half of the sentinel (every page, MIP-3044). It shares the first half's `p` (the parent,
+# taken before any markup), `n` (the nonce) and `R` (`Reflect.apply`, from `_KEYS`). Only a
+# browser-made click counts (a page's own `a.click()` is not trusted). The DOM functions it uses are
+# taken here, before any author markup, so a page that replaces `Element.prototype.closest` cannot make
+# a click anywhere post an address of its choosing. What is posted is the `href` as written, only when
+# it is an `http(s)` address or an in-app path: the viewer checks it again, and nothing else leaves.
 _LINKS = (
+    "var Q=Element.prototype.closest,Z=Element.prototype.getAttribute,"
+    "P=Event.prototype.preventDefault,"
+    'Y=Object.getOwnPropertyDescriptor(Event.prototype,"target").get;'
     'document.addEventListener("click",function(e){'
-    "if(!e.isTrusted)return;var t=e.target;"
-    "var a=t&&t.closest?t.closest('a'):null;if(!a)return;"
-    'var h=a.getAttribute("href")||"";'
-    'if(h.indexOf("/workspace/")!==0)return;'
-    "e.preventDefault();"
-    "try{p.postMessage({" + OPEN_KEY + ':h,nonce:n},"*")}catch(x){}},true);'
+    "if(!e.isTrusted)return;try{"
+    "var t=R(Y,e,[]),a=t&&t.nodeType===1?R(Q,t,['a']):null;if(!a)return;"
+    'var h=R(Z,a,["href"])||"";'
+    'if(h.indexOf("/workspace/")!==0&&!/^https?:\\/\\//i.test(h))return;'
+    "R(P,e,[]);"
+    "p.postMessage({" + OPEN_KEY + ':h,nonce:n},"*")}catch(y){}},true);'
 )
 
 
@@ -275,7 +287,7 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
         + json.dumps("*")
         + ")}catch(x){}});"
         + _KEYS
-        + (_LINKS if script_nonce else "")
+        + _LINKS
         + "})("
         + _js(nonce)
         + ")</script>"
