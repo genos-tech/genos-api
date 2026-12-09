@@ -440,6 +440,41 @@ class DocumentBuilder(PageBase):
         self.assertIn("if(!e.isTrusted)return", keydown)
         self.assertIn("if(!M&&!T)return", keydown)
 
+    def test_the_sentinel_of_every_page_catches_a_browser_made_click_on_a_link(self):
+        """MIP-3044: the sandbox has no popups, so a link the member clicks would navigate the frame
+        itself and the viewer's guard would replace the page with its notice. Every page, not only a
+        server-drawn one, posts the `href` of a link to the viewer instead."""
+        for script_nonce in ("", "cd" * 16):
+            with self.subTest(script_nonce=script_nonce):
+                doc = html_note_pages.document(PRE_HEAD, "abc123", script_nonce)
+                sentinel = doc[: doc.index("</script>")]
+                start = sentinel.index('document.addEventListener("click"')
+                before, catcher = sentinel[:start], sentinel[start:]
+                # only a click the browser made, never the page's own `a.click()`
+                self.assertIn("if(!e.isTrusted)return", catcher)
+                # only an in-app path or an `http(s)` address; `#anchor`, `mailto:`, `javascript:` stay
+                self.assertIn('h.indexOf("/workspace/")!==0', catcher)
+                self.assertIn("https?:", catcher)
+                # what is posted: the href and the nonce, through the parent taken first
+                self.assertIn(f"p.postMessage({{{html_note_pages.OPEN_KEY}:h,nonce:n}}", catcher)
+                self.assertNotIn("parent.postMessage", sentinel)
+                # the DOM functions are taken before any author markup, and called through
+                # `Reflect.apply`, so a page that replaces one cannot make a click post an address
+                for native in (
+                    "Element.prototype.closest",
+                    "Element.prototype.getAttribute",
+                    "Event.prototype.preventDefault",
+                ):
+                    self.assertIn(native, before)
+                for method in (".closest(", ".getAttribute(", "e.preventDefault", "e.target"):
+                    self.assertNotIn(method, catcher)
+                self.assertLess(sentinel.index("Reflect.apply"), start)
+
+    def test_the_link_catcher_cannot_end_or_reopen_the_script_element(self):
+        # It is written straight into a <script> element, as a constant.
+        for bad in ("</", "<!--", "<script"):
+            self.assertNotIn(bad, html_note_pages._LINKS.lower())
+
     def test_the_app_scrollbar_style_comes_once_after_the_sentinel_and_before_the_page(self):
         for script_nonce in ("", "cd" * 16):
             with self.subTest(script_nonce=script_nonce):

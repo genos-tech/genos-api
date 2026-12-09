@@ -96,8 +96,9 @@ class HtmlNoteFrameView(AuthenticatedAPIView):
 
     The note's own read ACL decides (`require_read_role`, the same 404 for an unknown, other-team and
     unreadable note), then this signs a short-lived token for the note's latest revision and answers
-    `{path, nonce, rev, expires_in, links}` (`links`: the server drew this revision, so the viewer
-    may open the in-app link a click in it posts, MIP-2417). `path` is relative to the API host (`/h/<token>`, served by
+    `{path, nonce, rev, expires_in, links}` (`links`: the page's first script catches a click on a link,
+    so the viewer may open the in-app path or `http(s)` address it posts, MIP-2417; every page since
+    MIP-3044, a server-drawn one before). `path` is relative to the API host (`/h/<token>`, served by
     `HtmlNotePageView`, ONCE: every frame load asks for a fresh one); `nonce` is the secret the page's
     first script reports back, given to nobody but this caller (the page route spends the URL before
     any script of the page runs, so the page cannot hand the URL on to learn it). Off (`HTML_NOTES`
@@ -125,7 +126,10 @@ class HtmlNoteFrameView(AuthenticatedAPIView):
             {
                 "path": f"{html_note_pages.PAGE_PATH_PREFIX}{token}",
                 "nonce": html_note_pages.nonce_for(token),
-                "links": revision.server_rendered,
+                # The page's first script catches a click on a link (MIP-3044): every page, no
+                # longer only a server-drawn one. The key stays, so a viewer built before this sends
+                # nothing it does not know and a newer one keeps checking the flag.
+                "links": True,
                 "rev": revision.rev,
                 "size": revision.size,
                 "warnings": revision.warnings,
