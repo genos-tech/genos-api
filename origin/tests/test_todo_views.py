@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -600,3 +600,188 @@ class TestToDoCategoryMustBelongToTheTodosTeam(TestCase):
         self.schedule_b.refresh_from_db()
         self.assertFalse(self.schedule_b.is_active)
         self.assertEqual(self.schedule_b.category_id, self.cat_b.category_id)
+
+
+class TestToDoScheduleClaim(TestCase):
+    """MIP-3052: a client claims a scheduled to-do's day before it creates the item, so two
+    tabs, browsers or devices that open the app together cannot both create it.
+
+    The claim moves `last_materialized_date` from before the day to the day in one conditional
+    UPDATE and says whether this call moved it. A client that then fails to create the item
+    hands the day back (DELETE), which only works while the cursor is still that day.
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="claimer", email="claimer@test.com", password="testpass123"
+        )
+        refresh = RefreshToken.for_user(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(refresh.access_token)}")
+        self.team = TeamMaster.objects.create(
+            team_name="Claim Team", team_email="claim@test.com", owner=self.user
+        )
+        TeamMembers.objects.create(team=self.team, attendee=self.user)
+        self.today = timezone.now().date()
+        self.schedule = ToDoSchedule.objects.create(
+            team=self.team,
+            user=self.user,
+            title="standup",
+            rrule="RRULE:FREQ=DAILY",
+            start_date=self.today - timedelta(days=30),
+        )
+
+    def _url(self, schedule=None):
+        return reverse("todo_schedule_claim", args=[(schedule or self.schedule).schedule_id])
+
+    def _claim(self, day, schedule=None):
+        return self.client.post(self._url(schedule), {"date": day.isoformat()}, format="json")
+
+    def _release(self, day, previous, schedule=None):
+        body = {"date": day.isoformat(), "previous": previous.isoformat() if previous else None}
+        return self.client.delete(self._url(schedule), body, format="json")
+
+    def _cursor(self):
+        self.schedule.refresh_from_db()
+        return self.schedule.last_materialized_date
+
+    # -- claiming ------------------------------------------------------------
+
+    def test_the_first_claim_of_a_day_wins_and_moves_the_cursor(self):
+        res = self._claim(self.today)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["claimed"])
+        self.assertEqual(res.json()["schedule"]["lastMaterializedDate"], self.today.isoformat())
+        self.assertEqual(self._cursor(), self.today)
+
+    def test_the_second_claim_of_the_same_day_loses_and_reports_the_cursor(self):
+        self._claim(self.today)
+        res = self._claim(self.today)
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()["claimed"])
+        # The loser is told where the cursor is, so it can adopt it.
+        self.assertEqual(res.json()["schedule"]["lastMaterializedDate"], self.today.isoformat())
+
+    def test_a_later_day_can_be_claimed_after_an_earlier_one(self):
+        yesterday = self.today - timedelta(days=1)
+        self.assertTrue(self._claim(yesterday).json()["claimed"])
+        self.assertTrue(self._claim(self.today).json()["claimed"])
+        self.assertEqual(self._cursor(), self.today)
+
+    def test_an_earlier_day_cannot_be_claimed_once_a_later_one_is(self):
+        # A device a zone ahead already claimed "tomorrow": this one must not create today's.
+        tomorrow = self.today + timedelta(days=1)
+        self.assertTrue(self._claim(tomorrow).json()["claimed"])
+        self.assertFalse(self._claim(self.today).json()["claimed"])
+        self.assertEqual(self._cursor(), tomorrow)
+
+    def test_a_paused_rule_cannot_be_claimed(self):
+        # A stale tab that has not heard the rule was paused must not create the item.
+        ToDoSchedule.objects.filter(pk=self.schedule.pk).update(is_active=False)
+        res = self._claim(self.today)
+        self.assertFalse(res.json()["claimed"])
+        self.assertIsNone(self._cursor())
+
+    def test_a_claim_updates_the_rules_updated_time(self):
+        before = ToDoSchedule.objects.get(pk=self.schedule.pk).ts_updated_at
+        self._claim(self.today)
+        self.assertGreater(ToDoSchedule.objects.get(pk=self.schedule.pk).ts_updated_at, before)
+
+    def test_a_date_that_is_missing_or_not_a_date_is_refused(self):
+        for body in ({}, {"date": ""}, {"date": "tomorrow"}, {"date": "2026-13-45"}):
+            res = self.client.post(self._url(), body, format="json")
+            self.assertEqual(res.status_code, 400, body)
+        self.assertIsNone(self._cursor())
+
+    def test_a_date_far_from_today_is_refused_so_it_cannot_lock_the_rule(self):
+        for day in (self.today + timedelta(days=30), self.today - timedelta(days=30)):
+            self.assertEqual(self._claim(day).status_code, 400)
+        self.assertEqual(self._claim(date(9999, 12, 30)).status_code, 400)
+        self.assertIsNone(self._cursor())
+        # Today and a day either side (every real device zone) are fine.
+        for offset in (-1, 0, 1):
+            ToDoSchedule.objects.filter(pk=self.schedule.pk).update(last_materialized_date=None)
+            self.assertTrue(self._claim(self.today + timedelta(days=offset)).json()["claimed"])
+
+    # -- whose rule ----------------------------------------------------------
+
+    def test_another_persons_rule_is_forbidden_and_not_changed(self):
+        other = User.objects.create_user(
+            username="other", email="other@test.com", password="testpass123"
+        )
+        theirs = ToDoSchedule.objects.create(
+            team=self.team,
+            user=other,
+            title="theirs",
+            rrule="RRULE:FREQ=DAILY",
+            start_date=self.today,
+        )
+        self.assertEqual(self._claim(self.today, theirs).status_code, 403)
+        self.assertEqual(self._release(self.today, None, theirs).status_code, 403)
+        theirs.refresh_from_db()
+        self.assertIsNone(theirs.last_materialized_date)
+
+    def test_a_rule_that_does_not_exist_is_a_404(self):
+        url = reverse("todo_schedule_claim", args=[self.schedule.schedule_id + 1000])
+        self.assertEqual(self.client.post(url, {"date": self.today.isoformat()}).status_code, 404)
+
+    def test_the_claim_needs_a_signed_in_caller(self):
+        res = APIClient().post(self._url(), {"date": self.today.isoformat()}, format="json")
+        self.assertIn(res.status_code, (401, 403))
+        self.assertIsNone(self._cursor())
+
+    # -- handing the day back ------------------------------------------------
+
+    def test_releasing_a_claim_puts_the_cursor_back_so_the_day_can_be_claimed_again(self):
+        yesterday = self.today - timedelta(days=1)
+        self._claim(yesterday)
+        self._claim(self.today)
+        res = self._release(self.today, yesterday)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["released"])
+        self.assertEqual(self._cursor(), yesterday)
+        self.assertTrue(self._claim(self.today).json()["claimed"])
+
+    def test_releasing_to_no_previous_day_clears_the_cursor(self):
+        self._claim(self.today)
+        self.assertTrue(self._release(self.today, None).json()["released"])
+        self.assertIsNone(self._cursor())
+
+    def test_a_release_leaves_a_cursor_that_has_moved_on(self):
+        # This client claimed today, but a device a zone ahead has since claimed tomorrow.
+        self._claim(self.today)
+        tomorrow = self.today + timedelta(days=1)
+        self._claim(tomorrow)
+        res = self._release(self.today, None)
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()["released"])
+        self.assertEqual(self._cursor(), tomorrow)
+
+    def test_a_release_with_a_previous_that_is_not_before_the_day_is_refused(self):
+        self._claim(self.today)
+        for previous in (self.today, self.today + timedelta(days=1)):
+            self.assertEqual(self._release(self.today, previous).status_code, 400)
+        self.assertEqual(self._cursor(), self.today)
+
+    def test_a_release_with_an_unreadable_date_is_refused(self):
+        self._claim(self.today)
+        for body in (
+            {"date": "nope", "previous": None},
+            {"date": self.today.isoformat(), "previous": "nope"},
+        ):
+            res = self.client.delete(self._url(), body, format="json")
+            self.assertEqual(res.status_code, 400, body)
+        self.assertEqual(self._cursor(), self.today)
+
+    # -- the existing PATCH still works for older clients ---------------------
+
+    def test_patching_the_cursor_still_works_as_before(self):
+        res = self.client.patch(
+            reverse("todo_schedule_detail", args=[self.schedule.schedule_id]),
+            {"last_materialized_date": self.today.isoformat()},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self._cursor(), self.today)
+        # ...and a claim for that day then loses, which is what keeps an old client safe.
+        self.assertFalse(self._claim(self.today).json()["claimed"])

@@ -36,4 +36,9 @@ urlpatterns = [
         ToDoScheduleDetailView.as_view(),
         name="todo_schedule_detail",
     ),
+    path(
+        "api/v2/todo/schedules/<int:schedule_id>/claim/",
+        ToDoScheduleClaimView.as_view(),
+        name="todo_schedule_claim",
+    ),
 ]
