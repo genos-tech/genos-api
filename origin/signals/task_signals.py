@@ -957,6 +957,18 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
             from origin.services.task_close_notice import post_close_notice
 
             post_close_notice(instance, row.pk)
+        if field == "status" and row is not None:
+            # The assignee and the reporter hear a close too, never the person who closed it
+            # (MIP-3057). A PR-merge close has no actor. Which statuses tell them is one set.
+            from origin.services.task_close_alert import CLOSE_TOLD, notify_task_closed
+
+            if new in CLOSE_TOLD:
+                notify_task_closed(
+                    instance,
+                    closing_activity_id=row.pk,
+                    actor_id=row.actor_id,
+                    by_pr_merge=getattr(instance, "_pr_merge_close", None) is not None,
+                )
 
     # The card names the project's status (MIP-2493), which can change on its own.
     if status_label_change is not None:

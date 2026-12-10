@@ -556,6 +556,93 @@ def create_surface_comment_activities(
     return new_rows
 
 
+def create_task_closed_activities(
+    *,
+    task,
+    actor: Optional[CustomUser],
+    closing_activity_id,
+    recipient_ids: Iterable[str],
+    by_pr_merge: bool = False,
+) -> List[Activity]:
+    """Tell `recipient_ids` that `task` was closed (MIP-3057).
+
+    A channel-less row on the task-body surface (5), the way a comment on the task is told
+    (`create_surface_comment_activities`), and for the same reasons: it needs no card in the
+    project chat (a sub-task, or a task that predates cards, has none), it does not depend on
+    the recipient being a member of that chat, and the app already routes a surface-5 row to the
+    task. `THREAD_REPLY` is the type the feed renders for such a row (a bespoke type would not
+    surface); `meta.taskClosed` is what tells the feed to read "closed" and the push to say so.
+    It is NOT a mention: it must not be counted as one, so nobody is "mentioned" by a close.
+
+    Who is told is decided by the caller (`task_closed_notice.closed_audience`: the read rule).
+    Left out here, as in every producer: the person who closed it, and a recipient who is not an
+    active member of the team (a row for them would break the foreign key).
+
+    Idempotent on the closing status row: a retried emit collapses onto the same row, while a
+    task that is reopened and closed again has a new status row, so it is new news.
+    Returns only the rows this call made, so a retry never pushes twice.
+    """
+    from origin.models.common.team_models import TeamMembers
+
+    actor_id = str(actor.id) if actor is not None else None
+    recipients = {str(u) for u in recipient_ids if u}
+    if actor_id:
+        recipients.discard(actor_id)
+    if not recipients:
+        return []
+    valid = {
+        str(uid)
+        for uid in TeamMembers.objects.filter(
+            team_id=task.team_id, attendee_id__in=list(recipients), is_deleted=False
+        ).values_list("attendee_id", flat=True)
+    }
+    targets = [uid for uid in recipients if uid in valid]
+    if not targets:
+        return []
+
+    meta: dict = {
+        "taskClosed": True,
+        "taskId": task.task_id,
+        "projectId": task.project_id,
+        "displayId": task.display_id,
+        "firstLineContent": task.title,
+    }
+    if by_pr_merge:
+        meta["closedByPrMerge"] = True
+    # A close made through a connected AI app says so, as every write that app makes does.
+    meta = inbox_via.stamped(meta) or meta
+
+    entity_key = f"task-closed:{task.task_id}:{closing_activity_id}"
+    rows = [
+        Activity(
+            id=surface_activity_id(
+                surface_type=SURFACE_TASK_BODY, entity_key=entity_key, recipient_id=uid
+            ),
+            team_id=task.team_id,
+            recipient_id=uid,
+            actor=actor,
+            activity_type=ActivityType.THREAD_REPLY,
+            channel=None,
+            message=None,
+            surface_type=SURFACE_TASK_BODY,
+            meta=meta,
+        )
+        for uid in targets
+    ]
+    existing_ids = set(
+        Activity.objects.filter(id__in=[r.id for r in rows]).values_list("id", flat=True)
+    )
+    Activity.objects.bulk_create(rows, ignore_conflicts=True)
+    new_rows = [r for r in rows if r.id not in existing_ids]
+    logger.info(
+        "[v3_activity] task closed: task=%s new=%s existing=%s",
+        task.task_id,
+        len(new_rows),
+        len(existing_ids),
+    )
+    return new_rows
+
+
 def _team_id_for_channel(channel: Channel):
     """`Activity.team` mirrors the channel's team. Cheap accessor that
     works whether `channel` was prefetched via select_related or not."""

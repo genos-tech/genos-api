@@ -222,6 +222,26 @@ def _full_push_spec(act) -> dict | None:
         return {"category": "reactions", "title": title, "body": body, "url": chat_url}
 
     if atype == ActivityType.THREAD_REPLY:
+        # A task was closed (MIP-3057): the same channel-less surface-5 row, flagged
+        # `taskClosed`. Gated under the comments group (`enable_task_comments`), the one the
+        # task's other notices ride, and not a new category.
+        if channel is None and (act.meta or {}).get("taskClosed"):
+            meta = act.meta or {}
+            if act.actor_id:
+                title = f"{actor_name} closed a task"
+            elif meta.get("closedByPrMerge"):
+                title = "A merged pull request closed a task"
+            else:
+                title = "A task was closed"
+            label = " ".join(
+                str(part) for part in (meta.get("displayId"), meta.get("firstLineContent")) if part
+            )
+            return {
+                "category": "comments",
+                "title": title,
+                "body": _truncate(label),
+                "url": _task_url(meta),
+            }
         # A channel-less THREAD_REPLY carrying a surface_type is the
         # general-comment fan-out: someone left an inline comment on a task
         # body / note and its owner + stakeholders are being told, even with

@@ -87,7 +87,11 @@ class TestTheLine(CloseNoticeBase):
         before = Activity.objects.count()
         self.close(task)
         (line,) = self.notices(channel)
-        self.assertEqual(Activity.objects.count(), before)  # no sidebar row, so no push either
+        # The LINE makes no row, so no push either. The close itself tells the task's assignee and
+        # reporter (MIP-3057): that row is theirs, on the task, and never the line's.
+        others = Activity.objects.exclude(meta__taskClosed=True)
+        self.assertEqual(others.count(), before)
+        self.assertFalse(Activity.objects.filter(message=line).exists())
         self.assertFalse(MessageMention.objects.filter(message=line).exists())
         self.assertIsNone(line.task_id)  # the one-task-per-thread guard reads the card
         self.assertNotIn("taskId", line.metadata)  # and so does the PM "one bubble per task"

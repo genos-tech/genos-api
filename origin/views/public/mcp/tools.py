@@ -2538,7 +2538,7 @@ CATALOG: tuple[McpTool, ...] = (
             "'what happened while I was away' and 'summarize my unread'. It returns no "
             "summary: you write it. `stats` counts EVERYTHING unread (`unread`, `items`, "
             "`by_place` of dm, gm, mdm, pm, task and note, `by_reason` of message, reply, "
-            "mention, comment, reaction and assigned, `inbox`), so say how much there is "
+            "mention, comment, reaction, assigned and closed, `inbox`), so say how much there is "
             "before you summarize, and say so when `truncated` shows that you were not given "
             "all of it. `items` are chats, threads, tasks and notes with unread, the newest "
             "first, each with its `unread` count, `people`, `title` and its newest `events` "
