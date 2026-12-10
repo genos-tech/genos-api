@@ -19,16 +19,24 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.test import override_settings
 
 from origin.middleware.current_user import clear_current_user, set_current_user
 from origin.models.chat.unified_models import Activity, ActivityType
+from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.common.team_models import TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ToolContext
-from origin.services import task_close_alert, unread_digest, v3_activity, webpush_dispatch
+from origin.services import (
+    email_enqueue,
+    task_close_alert,
+    unread_digest,
+    v3_activity,
+    webpush_dispatch,
+)
 from origin.services.milestone_service import ensure_backing_task, sync_backing_task
 from origin.services.task_collaborators import (
     assignee_and_reporter_ids,
@@ -559,6 +567,18 @@ class PushWordingTests(Base):
         self.close(actor=None)
 
         self.assertEqual(self.spec(self.assignee)["title"], "A task was closed")
+
+    def test_it_sends_no_email(self):
+        """It rides the `comments` category, which has no email default (so, like "X commented"
+        on a task, it is in the app and on the phone, and not in the inbox)."""
+        self.close()
+
+        with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
+            email_enqueue.enqueue_email_for_activities(
+                list(Activity.objects.filter(meta__taskClosed=True))
+            )
+
+        self.assertFalse(EmailNotificationEvent.objects.exists())
 
     def test_it_never_reads_as_a_mention_or_a_comment(self):
         self.close()
