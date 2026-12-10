@@ -203,6 +203,7 @@ REGISTRY = {
     "origin.views.chat.todo_views.ToDoItemListView": self_only(_OWN_TODO),
     "origin.views.chat.todo_views.ToDoItemReminderListView": self_only(_OWN_TODO),
     "origin.views.chat.todo_views.ToDoItemReminderView": checked("_get_owned_item"),
+    "origin.views.chat.todo_views.ToDoScheduleClaimView": checked("_get_owned"),
     "origin.views.chat.todo_views.ToDoScheduleDetailView": checked("_get_owned"),
     "origin.views.chat.todo_views.ToDoScheduleListView": self_only(_OWN_TODO),
     # views.common.api_key_views

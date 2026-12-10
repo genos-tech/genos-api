@@ -19,6 +19,7 @@ from origin.serializers.chat.todo_serializers import (
     ToDoWindowGroupSerializer,
 )
 from origin.services import todo_items, todo_reminders
+from origin.services.todo_schedule_claims import claim_day, release_day
 from origin.services.user_time import user_today, user_zone
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_int, body_object, validate_request_data
@@ -69,6 +70,14 @@ def _get_owned_item(request, item_id):
 
 
 _get_or_create_group = todo_items.get_or_create_group
+
+
+def _get_owned_schedule(request, schedule_id):
+    """The schedule `schedule_id` if it is the caller's, else None (a 404 if it does not exist)."""
+    schedule = get_object_or_404(ToDoSchedule, schedule_id=schedule_id)
+    if schedule.user_id != request.user.id:
+        return None
+    return schedule
 
 
 def _get_team_category(category_id, user_id, team_id):
@@ -748,10 +757,7 @@ class ToDoScheduleDetailView(AuthenticatedAPIView):
     """PATCH / DELETE /api/v2/todo/schedules/<schedule_id>/."""
 
     def _get_owned(self, request, schedule_id):
-        schedule = get_object_or_404(ToDoSchedule, schedule_id=schedule_id)
-        if schedule.user_id != request.user.id:
-            return None
-        return schedule
+        return _get_owned_schedule(request, schedule_id)
 
     def patch(self, request, schedule_id):
         schedule = self._get_owned(request, schedule_id)
@@ -806,3 +812,71 @@ class ToDoScheduleDetailView(AuthenticatedAPIView):
             return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
         schedule.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# A claim names the day the CLIENT is on. Any real device's date is within a day of the server's
+# UTC date (zones run from UTC-12 to UTC+14), so a date further out than this is a mistake, and
+# one far in the future would lock the rule: its cursor would stay ahead of every real day.
+CLAIM_DAY_SLACK = timedelta(days=2)
+
+
+class ToDoScheduleClaimView(AuthenticatedAPIView):
+    """POST / DELETE /api/v2/todo/schedules/<schedule_id>/claim/  (MIP-3052).
+
+    The client that is about to create a scheduled to-do's item for a day claims the day first;
+    only the call that gets `claimed: true` creates the item (see `todo_schedule_claims`).
+
+    POST   {"date": "YYYY-MM-DD"}                     -> {"claimed": bool, "schedule": {...}}
+    DELETE {"date": "YYYY-MM-DD", "previous": date|null} -> {"released": bool, "schedule": {...}}
+        The winner's way back when creating the item failed: the cursor returns to `previous`,
+        only while it is still `date`.
+
+    Either way `schedule` is the rule as it is now, so a client that lost can adopt its cursor.
+    """
+
+    def _get_owned(self, request, schedule_id):
+        return _get_owned_schedule(request, schedule_id)
+
+    @staticmethod
+    def _day(raw):
+        """The claimed day, or None when it is missing, not a date, or not near today."""
+        day = _parse_date(raw)
+        if day is None or abs(day - timezone.now().date()) > CLAIM_DAY_SLACK:
+            return None
+        return day
+
+    def post(self, request, schedule_id):
+        schedule = self._get_owned(request, schedule_id)
+        if schedule is None:
+            return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+        day = self._day(request.data.get("date"))
+        if day is None:
+            return Response({"error": "invalid date."}, status=status.HTTP_400_BAD_REQUEST)
+
+        claimed = claim_day(schedule.schedule_id, request.user.id, day)
+        schedule.refresh_from_db()
+        return Response(
+            {"claimed": claimed, "schedule": ToDoScheduleSerializer(schedule).data},
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, schedule_id):
+        schedule = self._get_owned(request, schedule_id)
+        if schedule is None:
+            return Response({"error": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+        day = self._day(request.data.get("date"))
+        previous_raw = request.data.get("previous")
+        previous = _parse_date(previous_raw)
+        if day is None or (previous_raw is not None and previous is None):
+            return Response({"error": "invalid date."}, status=status.HTTP_400_BAD_REQUEST)
+        if previous is not None and previous >= day:
+            return Response(
+                {"error": "previous must be before date."}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        released = release_day(schedule.schedule_id, request.user.id, day, previous)
+        schedule.refresh_from_db()
+        return Response(
+            {"released": released, "schedule": ToDoScheduleSerializer(schedule).data},
+            status=status.HTTP_200_OK,
+        )

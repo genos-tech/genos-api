@@ -76,10 +76,11 @@ class ToDoSchedule(models.Model):
 
     The rule itself (an RRULE string) and the "how far have we created
     items" cursor live here; the occurrence math runs on the CLIENT,
-    which expands the RRULE, creates the day's item via the normal
-    POST /todo/items/ path, then PATCHes `last_materialized_date`
-    forward. Keeping expansion off the server avoids a Python RRULE
-    dependency and lets this stay a plain CRUD store.
+    which expands the RRULE, claims the day (POST .../claim/, see
+    `services.todo_schedule_claims`), creates the day's item via the normal
+    POST /todo/items/ path only if it won the claim, and hands the claim back
+    if the create failed. Keeping expansion off the server avoids a Python
+    RRULE dependency and lets this stay a plain CRUD store.
     """
 
     schedule_id = models.BigAutoField(primary_key=True)
@@ -116,8 +117,9 @@ class ToDoSchedule(models.Model):
     # its history.
     is_active = models.BooleanField(default=True)
     # The last local_date we created an item for. The idempotency guard:
-    # re-opening the app the same day can't duplicate because the client
-    # only materializes when this is strictly before today.
+    # a client materializes a day only after it has claimed it, and the claim
+    # moves this forward from before the day to the day in one conditional
+    # UPDATE, so two tabs or devices cannot both create the item (MIP-3052).
     last_materialized_date = models.DateField(null=True, blank=True)
     ts_created_at = models.DateTimeField(auto_now_add=True)
     ts_updated_at = models.DateTimeField(auto_now=True)
