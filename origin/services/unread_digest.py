@@ -104,7 +104,7 @@ ROOT_CHARS = 400
 NOTE_CHECK_CAP = 60
 
 PLACES = ("dm", "gm", "mdm", "pm", "task", "note")
-REASONS = ("message", "reply", "mention", "comment", "reaction", "assigned")
+REASONS = ("message", "reply", "mention", "comment", "reaction", "assigned", "closed")
 
 _NOTE_KIND = {1: "personal", 2: "task", 3: "chat"}
 _SURFACE_TASK_BODY = 5
@@ -185,12 +185,16 @@ def _classify(r: dict[str, Any]) -> _Row | None:
         # A task description or note: there is no message behind the row (message is NULL).
         is_comment = bool(meta.get("isComment"))
         reason = "comment" if (kind == ActivityType.THREAD_REPLY and is_comment) else "mention"
+        # "This task was closed" (MIP-3057): a task-body row that is neither a comment nor a
+        # mention, so it must not be told to the model as one.
+        if kind == ActivityType.THREAD_REPLY and meta.get("taskClosed"):
+            reason = "closed"
         text = meta.get("firstLineContent")
         common = dict(
             at=at,
             reason=reason,
             actor_id=actor,
-            location="comment" if is_comment else "body",
+            location=None if reason == "closed" else ("comment" if is_comment else "body"),
             text=text if isinstance(text, str) else None,
         )
         if r["surface_type"] == _SURFACE_TASK_BODY:

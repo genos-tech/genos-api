@@ -103,6 +103,36 @@ def task_readers_among(task_id, candidates) -> set[str]:
     )
 
 
+def assignee_and_reporter_ids(task_id) -> set[str]:
+    """The people the task is FOR, as strings, whether or not they can open it: its assignee and
+    its reporter, and for a milestone's backing task every assignee of the milestone too.
+
+    A milestone copies only its FIRST assignee onto its backing task (`assignee_id`), so the
+    others are read from `MilestoneAssignees`; its reporter is mirrored onto the backing task's
+    `reporter_id` (`sync_backing_task`). Two queries however many people there are.
+
+    Not filtered by the read rule: pass the result through `task_readers_among`.
+    """
+    from origin.models.task.milestone_models import MilestoneAssignees
+    from origin.models.task.task_models import TaskMaster
+
+    if task_id is None:
+        return set()
+    people: set[str] = set()
+    row = TaskMaster.objects.filter(task_id=task_id).values("assignee_id", "reporter_id").first()
+    if row is not None:
+        for person in (row["assignee_id"], row["reporter_id"]):
+            if person is not None:
+                people.add(str(person))
+    people |= {
+        str(person)
+        for person in MilestoneAssignees.objects.filter(
+            milestone__task_id=task_id, milestone__is_deleted=False
+        ).values_list("user_id", flat=True)
+    }
+    return people
+
+
 def task_holder_ids(task_id) -> set[str]:
     """Everyone who holds the task, as strings, whether or not they can open it: its assignee,
     its reporter and its collaborators, and for a milestone's backing task every assignee of the
@@ -110,32 +140,16 @@ def task_holder_ids(task_id) -> set[str]:
 
     This is who a notice about the task is for. The reporter belongs here as much as the
     assignee does: they filed it and are waiting on it, and a comment nobody told them about is
-    a silence they cannot detect. A milestone copies only its FIRST assignee onto its backing
-    task (`assignee_id`), so the others are read from `MilestoneAssignees`; its reporter is
-    mirrored onto the backing task's `reporter_id` (`sync_backing_task`).
+    a silence they cannot detect. A notice only the people the task is for should get (a close,
+    MIP-3057) reads `assignee_and_reporter_ids` instead, which leaves the collaborators out.
 
     Not filtered by the read rule: pass the result through `task_readers_among`, which is what
     keeps out a collaborator who cannot open the task (MIP-1567). Three queries however many
     people hold the task.
     """
-    from origin.models.task.milestone_models import MilestoneAssignees
-    from origin.models.task.task_models import TaskMaster
-
     if task_id is None:
         return set()
-    holders = collaborator_ids(task_id)
-    row = TaskMaster.objects.filter(task_id=task_id).values("assignee_id", "reporter_id").first()
-    if row is not None:
-        for person in (row["assignee_id"], row["reporter_id"]):
-            if person is not None:
-                holders.add(str(person))
-    holders |= {
-        str(person)
-        for person in MilestoneAssignees.objects.filter(
-            milestone__task_id=task_id, milestone__is_deleted=False
-        ).values_list("user_id", flat=True)
-    }
-    return holders
+    return collaborator_ids(task_id) | assignee_and_reporter_ids(task_id)
 
 
 def notifiable_collaborator_ids(task_id) -> set[str]:
