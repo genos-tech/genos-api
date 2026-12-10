@@ -248,13 +248,16 @@ class TaskBodyCommentFanoutTests(ReadRuleBase):
 
         got = self._recipients_of_a_body_comment()
 
-        self.assertEqual(got, {str(self.assignee.id), str(self.member.id)})
+        # The reporter is a holder like the assignee (MIP-3054).
+        self.assertEqual(got, {str(self.assignee.id), str(self.reporter.id), str(self.member.id)})
 
-    def test_stakeholders_are_the_assignee_and_the_collaborators_who_can_open_it(self):
+    def test_stakeholders_are_the_assignee_the_reporter_and_the_collaborators_who_can_open_it(
+        self,
+    ):
         self.task.collaborators.set([self.member, self.teammate, self.stranger])
         self.assertEqual(
             v3_activity._task_stakeholders(self.task.task_id),
-            {str(self.assignee.id), str(self.member.id)},
+            {str(self.assignee.id), str(self.reporter.id), str(self.member.id)},
         )
 
 

@@ -30,7 +30,7 @@ from origin.services import (
     v3_activity,
     webhook_enqueue,
 )
-from origin.services.task_collaborators import collaborator_ids, task_readers_among
+from origin.services.task_collaborators import task_holder_ids, task_readers_among
 from origin.services.webpush_dispatch import schedule_push_for_activities
 from origin.views.utils.mention_handler import resolve_mentions
 
@@ -91,23 +91,18 @@ def _participant_ids(task_id: int, mentioned: set[str]) -> set[str]:
     """Who to ping for a comment that @-mentioned them or not.
 
     A comment with no @mention otherwise pings nobody, so notify the
-    task's assignee, its collaborators, and everyone who has previously
+    task's holders (its assignee, its reporter, its collaborators, and for a milestone every
+    one of its assignees: `task_holder_ids`, MIP-3054) and everyone who has previously
     commented. The commenter is skipped inside the activity helper.
 
     Only people who can open the task (MIP-1567, MIP-1579): a collaborator who is not on the
-    project, or a prior commenter who has left it, is told of nothing. The assignee passes by the
-    rule itself (`can_access_task` counts the assignee and the reporter as readers), so a
-    teammate made assignee is still told; the check is one batch for everyone.
+    project, or a prior commenter who has left it, is told of nothing. The assignee and the
+    reporter pass by the rule itself (`can_access_task` counts both as readers), so a teammate
+    made assignee is still told; the check is one batch for everyone.
     """
-    assignee_id = (
-        TaskMaster.objects.filter(task_id=task_id).values_list("assignee_id", flat=True).first()
-    )
-    candidates: set[str] = set()
-    if assignee_id is not None:
-        candidates.add(str(assignee_id))
-
-    # Collaborators are notified on task activity exactly like the assignee.
-    candidates |= collaborator_ids(task_id)
+    # Collaborators are notified on task activity exactly like the assignee, and the reporter
+    # exactly like both.
+    candidates: set[str] = set(task_holder_ids(task_id))
 
     for sender_id in (
         TaskComments.objects.filter(task=task_id, is_deleted=False)

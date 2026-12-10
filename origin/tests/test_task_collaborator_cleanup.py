@@ -354,14 +354,15 @@ class CommentFanoutTests(Base):
         self.assertEqual(res.status_code, 201)
         self.assertIn(str(self.teammate.id), json.dumps(res.data["nonMemberMentions"], default=str))
 
-    def test_a_body_comment_reaches_the_assignee_and_readable_collaborators_only(self):
+    def test_a_body_comment_reaches_the_holders_who_can_open_the_task_only(self):
         # `_task_stakeholders` already complied (MIP-1567): pinned, since the prior commenters
-        # of the legacy comment feature are deliberately not part of it.
+        # of the legacy comment feature are deliberately not part of it. The reporter is a holder
+        # like the assignee (MIP-3054).
         self.task.collaborators.set([self.member, self.teammate])
         self._prior_comment(self.leaver)
         self.assertEqual(
             v3_activity._task_stakeholders(self.task.task_id),
-            {str(self.assignee.id), str(self.member.id)},
+            {str(self.assignee.id), str(self.reporter.id), str(self.member.id)},
         )
 
 
