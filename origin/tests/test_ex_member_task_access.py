@@ -418,21 +418,29 @@ class NotificationPathsTests(Base):
     def test_a_comment_does_not_ping_an_assignee_who_left(self):
         task = self.task(assignee=self.holder, reporter=self.user)
         task.collaborators.set([self.member])
+        # `self.user` is the reporter: a holder too (MIP-3054), and still on the team.
         self.assertEqual(
-            _participant_ids(task.task_id, set()), {str(self.holder.id), str(self.member.id)}
+            _participant_ids(task.task_id, set()),
+            {str(self.holder.id), str(self.member.id), str(self.user.id)},
         )
         self.leave_team(self.holder)
-        self.assertEqual(_participant_ids(task.task_id, set()), {str(self.member.id)})
+        self.assertEqual(
+            _participant_ids(task.task_id, set()), {str(self.member.id), str(self.user.id)}
+        )
 
     def test_a_body_comment_does_not_ping_an_assignee_who_left(self):
         task = self.task(assignee=self.holder, reporter=self.user)
         task.collaborators.set([self.member])
+        # `self.user` is the reporter: a holder too (MIP-3054), and still on the team.
         self.assertEqual(
             v3_activity._task_stakeholders(task.task_id),
-            {str(self.holder.id), str(self.member.id)},
+            {str(self.holder.id), str(self.member.id), str(self.user.id)},
         )
         self.leave_team(self.holder)
-        self.assertEqual(v3_activity._task_stakeholders(task.task_id), {str(self.member.id)})
+        self.assertEqual(
+            v3_activity._task_stakeholders(task.task_id),
+            {str(self.member.id), str(self.user.id)},
+        )
 
     def test_a_guest_assignee_is_still_told(self):
         guest = _user("guest")

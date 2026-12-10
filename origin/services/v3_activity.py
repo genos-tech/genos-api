@@ -335,31 +335,24 @@ def create_surface_mention_activities(
 
 
 def _task_stakeholders(task_id) -> set:
-    """Assignee + collaborators of a task — who to tell about a comment
-    left on the task BODY (surface 5) even without an @-mention. Anyone who cannot
-    open the task is not told: a collaborator (MIP-1567), or an assignee who left the
-    team (MIP-1592).
+    """The task's holders (assignee, reporter, collaborators, and for a milestone all of its
+    assignees: `task_holder_ids`, MIP-3054) who can open it — who to tell about a comment left
+    on the task BODY (surface 5) even without an @-mention. Anyone who cannot open the task is
+    not told: a collaborator (MIP-1567), or an assignee who left the team (MIP-1592).
 
     Prior *task-comment* senders (the separate legacy task-comment feature)
     are intentionally NOT included: a BlockNote inline comment's own prior
     authors live in the collab Yjs doc, invisible to Django, so the durable
-    server-side stakeholder set for a task is its assignee + collaborators —
-    "the task's assigned user plus stakeholders", exactly the report's ask.
+    server-side stakeholder set for a task is its holders — "the task's assigned user plus
+    stakeholders", exactly the report's ask.
     """
-    from origin.models.task.task_models import TaskMaster
-    from origin.services.task_collaborators import collaborator_ids, task_readers_among
+    from origin.services.task_collaborators import task_holder_ids, task_readers_among
 
     if task_id is None:
         return set()
-    assignee_id = (
-        TaskMaster.objects.filter(task_id=task_id).values_list("assignee_id", flat=True).first()
-    )
-    candidates = collaborator_ids(task_id)
-    if assignee_id is not None:
-        candidates.add(str(assignee_id))
     # Only those who can open the task (MIP-1567): the assignee too, since one who has left the
-    # team no longer can (MIP-1592).
-    return task_readers_among(task_id, candidates)
+    # team no longer can (MIP-1592). The reporter passes by the same rule.
+    return task_readers_among(task_id, task_holder_ids(task_id))
 
 
 def _note_grant_user_ids(note_type: int, note_id) -> set:
@@ -752,7 +745,17 @@ def thread_participant_ids(*, reply: Message, parent: Message, actor: CustomUser
         .values_list("sender_id", flat=True)
         .distinct()
     )
-    return {str(s) for s in participant_ids if str(s) != actor_id}
+    participants = {str(s) for s in participant_ids}
+    # A reply under a task's card in the project chat is a comment on that task: the people
+    # who hold the task are told as they are of a task comment, not only whoever happens to
+    # have written in the thread (MIP-3054). The card's sender is whoever CREATED the task, so
+    # a reporter who is someone else, or an assignee who never replied, was told of nothing.
+    if channel.kind == ChannelKind.PM:
+        participants |= _task_stakeholders(
+            Message.objects.filter(id=root_id).values_list("task_id", flat=True).first()
+        )
+    participants.discard(actor_id)
+    return participants
 
 
 def create_thread_reply_activity(
