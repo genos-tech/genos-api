@@ -175,6 +175,8 @@ REGISTRY = {
         "_verify_member_or_404"
     ),
     "origin.views.chat.message_pin_views.MessagePinView": checked("_verify_message_member"),
+    # views.chat.pm_card_facets_views
+    "origin.views.chat.pm_card_facets_views.PmCardFacetsView": checked("_verify_member_or_404"),
     # views.chat.pin_flag_views
     "origin.views.chat.pin_flag_views.FlagListView": self_only("the caller's own flags"),
     "origin.views.chat.pin_flag_views.FlagView": checked("_verify_message_member"),

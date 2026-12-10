@@ -101,6 +101,7 @@ from origin.views.chat.pin_flag_views import (
     PinListView,
     PinView,
 )
+from origin.views.chat.pm_card_facets_views import PmCardFacetsView
 from origin.views.chat.reaction_views_v3 import MessageReactionsView
 from origin.views.chat.read_cursor_views import ReadCursorView
 from origin.views.chat.search_views_v3 import SearchTeamMembersAndGroupsView
@@ -281,6 +282,12 @@ urlpatterns = [
         "api/v3/channels/<uuid:channel_id>/messages/older/",
         OlderMessagesView.as_view(),
         name="v3_channel_messages_older",
+    ),
+    # The facts the project chat's filter reads for each task card (MIP-3053)
+    path(
+        "api/v3/channels/<uuid:channel_id>/card-facets/",
+        PmCardFacetsView.as_view(),
+        name="v3_channel_card_facets",
     ),
     # Message reminders ("remind me in 3 hours") — a flag with a time on it
     path(
