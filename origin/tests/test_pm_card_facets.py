@@ -335,7 +335,10 @@ class FieldsTests(Base):
             status="WIP",
             priority="High",
             effort_level="Low",
-            tags=["bugfix", "ui"],
+            tags=[
+                {"tagName": "bugfix", "tagColor": "#8e23ff"},
+                {"tagName": "ui", "tagColor": "#00ffff"},
+            ],
             assignee=self.other,
             due_date="2026-12-31",
         )
@@ -353,18 +356,50 @@ class FieldsTests(Base):
                 "tags": ["bugfix", "ui"],
                 "milestoneId": None,
                 "sprintId": None,
-                "assigneeId": str(self.other.id),
+                "assigneeIds": [str(self.other.id)],
                 "dueDate": "2026-12-31",
             },
         )
+
+    def test_tags_are_names_whatever_else_the_tag_rows_carry(self):
+        task = self.task(
+            tags=[{"tagName": "a"}, {"tagColor": "#fff"}, {"tagName": ""}, "stray", None]
+        )
+        self.assertEqual(self.facets()[task.task_id]["tags"], ["a"])
 
     def test_a_task_with_nothing_set_has_empty_values(self):
         task = self.task()
         got = self.facets()[task.task_id]
         self.assertEqual(got["tags"], [])
-        self.assertIsNone(got["assigneeId"])
+        self.assertEqual(got["assigneeIds"], [])
         self.assertIsNone(got["dueDate"])
         self.assertIsNone(got["priority"])
+
+    def test_a_milestone_lists_every_assignee_not_only_the_first(self):
+        milestone = MilestoneMaster.objects.create(
+            team=self.team, project=self.project, title="M", reporter=self.maker
+        )
+        backing = ensure_backing_task(milestone)
+        backing.assignee = self.other  # the backing task copies only the first assignee
+        backing.save()
+        for person in (self.other, self.user, self.maker):
+            MilestoneAssignees.objects.create(team=self.team, milestone=milestone, user=person)
+        self.card(backing)
+        self.assertEqual(
+            self.facets()[backing.task_id]["assigneeIds"],
+            [str(self.other.id), str(self.user.id), str(self.maker.id)],
+        )
+
+    def test_a_deleted_milestones_assignees_are_not_listed(self):
+        milestone = MilestoneMaster.objects.create(
+            team=self.team, project=self.project, title="M", reporter=self.maker
+        )
+        backing = ensure_backing_task(milestone)
+        MilestoneAssignees.objects.create(team=self.team, milestone=milestone, user=self.user)
+        MilestoneMaster.objects.filter(pk=milestone.pk).update(is_deleted=True)
+        self.card(backing)
+        # Only the backing task's own assignee (the reporter, by default) is left.
+        self.assertEqual(self.facets()[backing.task_id]["assigneeIds"], [str(self.maker.id)])
 
     def test_a_milestone_is_marked(self):
         milestone = MilestoneMaster.objects.create(

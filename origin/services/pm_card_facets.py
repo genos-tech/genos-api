@@ -17,6 +17,9 @@ named so that the client can let the viewer pick which ones count:
   * commenter: a live task comment of theirs, or a reply of theirs under the task's card;
   * mentioned: @mentioned in a comment or reply under the card, or in the task's description.
 
+`assigneeIds` is everyone the task counts as assigned to: its assignee, and for a milestone every
+assignee of the milestone, which the filter's Assignee choice needs.
+
 A task's own `effectiveStatus` reads the closed-ancestor rule (`task_ancestry`): a task under a
 Closed, Rejected or Deleted parent or milestone reads as that. Closing a parent changes no child
 row, so this value is a snapshot: the client re-reads it when any card changes.
@@ -44,6 +47,18 @@ ROLES = (ROLE_ASSIGNEE, ROLE_REPORTER, ROLE_COLLABORATOR, ROLE_COMMENTER, ROLE_M
 _SURFACE_TASK_BODY = 5
 
 
+def _tag_names(raw) -> list[str]:
+    """The names of a task's tags. `TaskMaster.tags` is a list of `{tagName, tagColor}` objects (the
+    table's `concatTags` is built from the names), and the filter matches by name."""
+    if not isinstance(raw, list):
+        return []
+    return [
+        tag["tagName"]
+        for tag in raw
+        if isinstance(tag, dict) and isinstance(tag.get("tagName"), str) and tag["tagName"]
+    ]
+
+
 def _int_ids(raw) -> set[int]:
     """The ints among `raw`: a JSON `meta.taskId` may be a number or a numeric string."""
     found: set[int] = set()
@@ -52,6 +67,25 @@ def _int_ids(raw) -> set[int]:
             found.add(int(value))
         except (TypeError, ValueError):
             continue
+    return found
+
+
+def _assignees(task_ids: list[int], rows: dict[int, dict]) -> dict[int, list[str]]:
+    """`{task_id: [user ids]}`: the task's assignee, and every assignee of the milestone it backs
+    (the backing task copies only the first). One query, in a fixed order."""
+    found: dict[int, list[str]] = {task_id: [] for task_id in task_ids}
+    for task_id, row in rows.items():
+        if row["assignee_id"] is not None:
+            found[task_id].append(str(row["assignee_id"]))
+    for task_id, user_id in (
+        MilestoneAssignees.objects.filter(
+            milestone__task_id__in=task_ids, milestone__is_deleted=False
+        )
+        .order_by("ts_created_at", "pk")
+        .values_list("milestone__task_id", "user_id")
+    ):
+        if task_id in found and str(user_id) not in found[task_id]:
+            found[task_id].append(str(user_id))
     return found
 
 
@@ -174,6 +208,7 @@ def card_facets(channel: Channel, user) -> list[dict]:
     task_ids = sorted(rows)
     effective = task_ancestry.effective_statuses(task_ids, channel.team_id)
     roles = _roles(channel, me, task_ids, rows)
+    assignees = _assignees(task_ids, rows)
 
     facets = []
     for task_id in task_ids:
@@ -188,10 +223,10 @@ def card_facets(channel: Channel, user) -> list[dict]:
                 "effectiveStatus": read.status if read is not None else row["status"],
                 "priority": row["priority"],
                 "effortLevel": row["effort_level"],
-                "tags": row["tags"] if isinstance(row["tags"], list) else [],
+                "tags": _tag_names(row["tags"]),
                 "milestoneId": row["milestone_id"],
                 "sprintId": row["sprint_id"],
-                "assigneeId": str(row["assignee_id"]) if row["assignee_id"] else None,
+                "assigneeIds": assignees[task_id],
                 "dueDate": row["due_date"].isoformat() if row["due_date"] else None,
                 "mine": [role for role in ROLES if role in roles[task_id]],
             }
