@@ -175,6 +175,7 @@ def _serialize_milestone(
     with_aggregates: bool = True,
     counts: tuple[int, int] | None = None,
     assignees=None,
+    with_description: bool = True,
 ) -> dict:
     """One milestone as the API describes it.
 
@@ -183,6 +184,9 @@ def _serialize_milestone(
     `MilestoneAssignees` rows with `user` loaded, from a prefetch) and `counts`
     (`(total, closed)` from `milestone_work_counts`) so that a list of N
     milestones does not cost N times those queries.
+
+    `with_description=False` leaves the `description` key out altogether (never
+    null: null means the milestone has none), for a list that asked for that.
     """
     if assignees is None:
         assignees = m.milestone_assignees.select_related("user").order_by("id")
@@ -224,7 +228,7 @@ def _serialize_milestone(
         # render an avatar / name without an extra team-member lookup.
         "reporter": _serialize_user(getattr(m, "reporter", None)),
         "title": m.title,
-        "description": m.description,
+        **({"description": m.description} if with_description else {}),
         "status": m.status,
         "customStatusId": m.custom_status_id,
         "statusCode": m.status_code,
@@ -296,8 +300,10 @@ def _all_but(model, keep, prefix=""):
     return [prefix + f.name for f in model._meta.concrete_fields if f.name not in keep]
 
 
-def _milestone_list_rows(queryset):
+def _milestone_list_rows(queryset, *, with_description=True):
     """`queryset` with the relations the list serializes, and only the columns it reads."""
+    if not with_description:
+        queryset = queryset.defer("description")
     assignees = (
         MilestoneAssignees.objects.select_related("user")
         .defer(*_all_but(CustomUser, _SENT_USER_FIELDS, "user__"))
@@ -318,7 +324,11 @@ def _milestone_list_rows(queryset):
 
 
 class ProjectMilestonesView(AuthenticatedAPIView):
-    """List milestones for a project with optional status / sprint filters."""
+    """List milestones for a project with optional status / sprint filters.
+
+    `without=description` leaves each milestone's description out; read it from
+    `GET /milestone/<id>/`. Without the parameter the answer is unchanged.
+    """
 
     def get(self, request):
         project_id = request.GET.get("project_id")
@@ -334,6 +344,7 @@ class ProjectMilestonesView(AuthenticatedAPIView):
 
         statuses_param = request.GET.get("statuses")
         sprint_id_param = request.GET.get("sprint_id")
+        with_description = "description" not in request.GET.get("without", "").split(",")
 
         # The query count of this list does not depend on how many milestones
         # there are (MIP-966): everything a milestone needs is joined, prefetched
@@ -341,7 +352,8 @@ class ProjectMilestonesView(AuthenticatedAPIView):
         # `displayId` reads the project's code; the assignees are ordered by their
         # row id so the order is the order they were added in.
         qs = _milestone_list_rows(
-            MilestoneMaster.objects.filter(project=project, is_deleted=False)
+            MilestoneMaster.objects.filter(project=project, is_deleted=False),
+            with_description=with_description,
         ).order_by("-ts_updated_at")
 
         if statuses_param:
@@ -367,7 +379,10 @@ class ProjectMilestonesView(AuthenticatedAPIView):
         counts = milestone_work_counts(milestones_list, ancestor_rule=True)
         milestones = [
             _serialize_milestone(
-                m, counts=counts[m.milestone_id], assignees=m.milestone_assignees.all()
+                m,
+                counts=counts[m.milestone_id],
+                assignees=m.milestone_assignees.all(),
+                with_description=with_description,
             )
             for m in milestones_list
         ]
