@@ -106,12 +106,12 @@
       "declaration:edit_note_block:on": "52892fbabb1b3cd155fea0499ac9d5919811e3afdd541c1648901d4822556b67",
       "declaration:get_note:off": "bb840cc407d9e9a46a894ae26e05b7c920342ea9ef61ead832107b8fb82ec6fe",
       "declaration:get_note:on": "a05a8247ce03f4847a14e1fc4256d89225e7ff46efc43d252a55dae0213cb8d5",
-      "declaration:save_html_note": "5dd188064b5e80cc876c165e7403a3d5d4fa19d833e87bb6c0be7e6076e5f678",
+      "declaration:save_html_note": "5cff5b39ed275dc1cc0f4eed3397b9d0b7ccdd0d2392f54b39a0798c3b655294",
       "declaration:update_note:off": "4714770ee5a3835cfc6d7687bf868d4f598879af719d85a38af8de868d4434e3",
       "declaration:update_note:on": "4714770ee5a3835cfc6d7687bf868d4f598879af719d85a38af8de868d4434e3",
       "guard:html_text_edit": "62391efd547d7c9c3a2f50d65152311b218151bc04181679de23d1fc8e1a98d0",
-      "prompt:make_html_note:can_save": "ed3401e22ede4815388ef87dc695e3bed8ccecfd7a18a3acb2229ced65c29b14",
-      "prompt:make_html_note:read_only": "bd5f31d4f95762ce89d5ad6e4e677dc075188c21b7f5d1a4eab57c4a5ba3849e",
+      "prompt:make_html_note:can_save": "49bd1de74c1ba04b4c9101c45ccb91c8ae770ff9a5c57bdc289c70800802f0cf",
+      "prompt:make_html_note:read_only": "0777b5cf8f79b10f1e3a6d0ea357e8199f70d5d55391cf4dc71169124c184aaa",
       "prompts:list": "8eecbd4e13b52e23480cfc8dc82175c7399d643b8572d874dd712db1e037a5ff"
     },
     "test_mcp_search_rewrite": {

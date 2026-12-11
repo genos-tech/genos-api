@@ -27,10 +27,15 @@ GENERATION_RULES: tuple[str, ...] = (
     "Support light and dark themes (prefers-color-scheme). Give every <svg> or <canvas> a <title> "
     "and <desc> (or aria-label) that says its structure in words, e.g. 'frontend -> genos-api "
     "-> Postgres'.",
-    "The page may get only 360 to 600 px, so lay it out to never overlap: every <svg> has a "
-    "viewBox and style width:100%; height:auto (no fixed pixel width); sections use flex-wrap or "
-    "grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); no position:absolute for boxes "
-    "or labels; long labels wrap. Check it at 360, 600 and 1200 px.",
+    "The same page is read on a phone (360 px wide) and a laptop (1200 px), so lay it out to "
+    "read on both without zooming or overlapping: every <svg> has a viewBox and style width:100%; "
+    "height:auto (no fixed pixel width); sections use flex-wrap or grid-template-columns: "
+    "repeat(auto-fit, minmax(160px, 1fr)); no position:absolute for boxes or labels; long labels "
+    "wrap. An <svg> shrinks its text with it (12 px in a 900-wide viewBox is 5 px on a phone): "
+    "keep each viewBox at most 420 wide with text 12 or larger, stack the diagram top to bottom "
+    "and give it max-width:560px. Draw what must run wider, such as a timeline, with HTML boxes "
+    "that reflow. Under 600 px, show a table of more than 3 columns as one card per row. Check it "
+    "at 360, 600 and 1200 px.",
     "Respect prefers-reduced-motion.",
     "Stay well under the plan's page limit "
     f"({_CORE.max_bytes // 1024} KB on Core); 200 KB is a better target.",
