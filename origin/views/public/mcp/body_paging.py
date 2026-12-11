@@ -21,6 +21,11 @@ caller say "I read the whole body" after reading a tenth of it. (`result_limits.
 the removal, so a body cut by the generic guard loses it too.) `update_note` has no such hash; the
 notice says "partial: do not write this back" and that is all that protects a note (see the PR).
 
+**One comment** (MIP-3066). A comment is cut at `MCP_ITEM_MAX_CHARS` in the ordinary answer, so
+`get_task` also takes `comment_id`: the answer is then that comment alone, whole or in parts by the
+same `offset` and `max_chars`. `comment_read.py` loads it; `page_comment` cuts it. Such a read says
+nothing about the description, so it leaves the partial-read marker below as it was.
+
 A get_task body is read together with its newest comments. When the comments leave less than
 `MIN_BODY_SHARE` characters for the body, the OLDEST comments are left out first (the newest are
 what a reader acts on) and the notice says how many.
@@ -38,6 +43,7 @@ from origin.search_engine.agent.tools.base import ToolError
 from origin.search_engine.agent.tools.note_targets import PERSONAL_FAMILY
 from origin.views.public.mcp.result_limits import (
     BODY_FIELDS,
+    CUT_COMMENT_HINT,
     MCP_RESULT_MAX_CHARS,
     Cuts,
     _env_int,
@@ -59,19 +65,27 @@ _WRITE_TOOL = {"get_task": "update_task", "get_note": "update_note"}
 _WHAT = {"get_task": "task description", "get_note": "note"}
 
 PAGE_ARGS = ("offset", "max_chars")
+#: `get_task` only: read one comment instead of the task.
+COMMENT_ARG = "comment_id"
+
+
+def arg_names(tool: str) -> tuple[str, ...]:
+    return (*PAGE_ARGS, COMMENT_ARG) if tool == "get_task" else PAGE_ARGS
 
 
 def schema_properties(tool: str) -> dict[str, dict[str, Any]]:
     """The two parameters, as published while the switch is on."""
     what = _WHAT[tool]
     field = BODY_FIELDS[tool][0]
-    return {
+    or_comment = " With `comment_id`, they count in that comment." if tool == "get_task" else ""
+    props = {
         "offset": {
             "type": "integer",
             "minimum": 0,
             "description": (
                 f"Where to start reading the {what}, in characters of `{field}`. Default 0. A long "
                 "body comes back in parts: pass the `next_offset` of the previous part."
+                f"{or_comment}"
             ),
         },
         "max_chars": {
@@ -83,6 +97,17 @@ def schema_properties(tool: str) -> dict[str, dict[str, Any]]:
             ),
         },
     }
+    if tool == "get_task":
+        props[COMMENT_ARG] = {
+            "type": "integer",
+            "minimum": 1,
+            "description": (
+                "Read one comment of this task in full instead of the task: the `comment_id` of "
+                "a comment marked `comment_truncated`. The answer holds that comment only; a long "
+                "one comes back in parts, by `offset` and `max_chars`."
+            ),
+        }
+    return props
 
 
 def _int_arg(args: dict[str, Any], name: str, default: int, low: int) -> int:
@@ -110,6 +135,7 @@ def validate(args: dict[str, Any]) -> tuple[int, int]:
     """`(offset, max_chars)` from the call, or a `ToolError` in words a model can act on."""
     offset = _int_arg(args, "offset", 0, 0)
     max_chars = _int_arg(args, "max_chars", DEFAULT_PAGE_CHARS, MIN_PAGE_CHARS)
+    _int_arg(args, COMMENT_ARG, 1, 1)
     return offset, max_chars
 
 
@@ -170,22 +196,7 @@ def page_body(
         room = cap - _fits_room(payload, field, render) - NOTICE_ROOM
     window = max(min(max_chars, room), 200)
 
-    # The part is sized in characters but the answer is measured as JSON text, where a newline, a
-    # quote or a backslash costs two: dense markdown renders far larger than it counts. Shrink the
-    # part until the answer, with the fields a partial read adds, fits, BEFORE `next_offset` is
-    # set: a part the generic guard cut afterwards would leave a gap between two parts.
-    target = cap - NOTICE_ROOM
-    for _ in range(12):
-        end = cut_point(body, offset, window)
-        payload[field] = body[offset:end]
-        probe = payload
-        if offset or end < total:
-            probe = {**payload, "body_total_chars": total, "next_offset": end}
-        size = len(render(probe))
-        if size <= target or window <= 200:
-            break
-        window = max(200, min(window - 1, int(window * target / size * 0.97)))
-    payload[field] = body
+    end = _part_end(payload, payload, field, offset, window, "body_total_chars", render, cap)
     if comments_left_out:
         cuts.drop("comments", comments_left_out)
     if offset == 0 and end >= total:
@@ -220,7 +231,86 @@ def page_body(
         sentence += (
             f" {comments_left_out} older comment(s) are left out; they are in the Genos app."
         )
+    if isinstance(comments, list) and any(c.get("comment_truncated") for c in comments):
+        sentence += f" {CUT_COMMENT_HINT}"
     cuts.next_call = sentence
+
+
+def _part_end(
+    payload: dict[str, Any],
+    holder: dict[str, Any],
+    field: str,
+    offset: int,
+    window: int,
+    total_key: str,
+    render: Callable[[dict], str],
+    cap: int,
+) -> int:
+    """Where the part of `holder[field]` that starts at `offset` ends, so that `payload` (which is
+    or holds `holder`) still fits with it. `holder` is left as it was.
+
+    The part is sized in characters but the answer is measured as JSON text, where a newline, a
+    quote or a backslash costs two: dense markdown renders far larger than it counts. Shrink the
+    part until the answer, with the fields a partial read adds, fits, BEFORE `next_offset` is set:
+    a part the generic guard cut afterwards would leave a gap between two parts."""
+    body = holder[field]
+    total = len(body)
+    target = cap - NOTICE_ROOM
+    for _ in range(12):
+        end = cut_point(body, offset, window)
+        holder[field] = body[offset:end]
+        probe = payload
+        if offset or end < total:
+            probe = {**payload, total_key: total, "next_offset": end}
+        size = len(render(probe))
+        if size <= target or window <= 200:
+            break
+        window = max(200, min(window - 1, int(window * target / size * 0.97)))
+    holder[field] = body
+    return end
+
+
+def page_comment(
+    payload: dict[str, Any],
+    args: dict[str, Any],
+    render: Callable[[dict], str],
+    cuts: Cuts,
+    cap: int | None = None,
+) -> None:
+    """`page_body` for the one comment a `comment_id` read answers with (`payload["comment"]`)."""
+    cap = cap or MCP_RESULT_MAX_CHARS
+    comment = payload["comment"]
+    offset, max_chars = validate(args)
+    body = comment["markdown"]
+    total = len(body)
+    if offset and offset >= total:
+        raise ToolError(
+            f"`offset` is past the end: the comment has {total} characters. "
+            "Pass the `next_offset` of the previous part."
+        )
+    comment["markdown"] = ""
+    room = cap - len(render(payload)) - NOTICE_ROOM
+    comment["markdown"] = body
+    window = max(min(max_chars, room), 200)
+    end = _part_end(
+        payload, comment, "markdown", offset, window, "comment_total_chars", render, cap
+    )
+    if offset == 0 and end >= total:
+        return
+    comment["markdown"] = body[offset:end]
+    payload["comment_total_chars"] = total
+    more = end < total
+    cuts.field("comment.markdown")
+    cuts.has_more = more
+    shown = f"characters {offset}-{end} of {total} of the comment"
+    if more:
+        payload["next_offset"] = end
+        cuts.next_call = (
+            f"Partial read: {shown}. Call again with the same comment_id and offset={end} for "
+            "the next part."
+        )
+    else:
+        cuts.next_call = f"Partial read: {shown}, the last part."
 
 
 # --------------------------------------------------------------------------

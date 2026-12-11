@@ -97,14 +97,16 @@ class Schemas(McpBase):
             self.assertNotIn("offset", props)
             self.assertNotIn("max_chars", props)
 
-    def test_flag_on_each_gains_exactly_offset_and_max_chars(self):
-        for name in ("get_note", "get_task"):
+    def test_flag_on_each_gains_exactly_its_paging_arguments(self):
+        added = {
+            "get_note": {"offset", "max_chars"},
+            "get_task": {"offset", "max_chars", "comment_id"},
+        }
+        for name, expected in added.items():
             off = mcp_tools.input_schema(self.tool(name))
             with on():
                 new = mcp_tools.input_schema(self.tool(name))
-            self.assertEqual(
-                set(new["properties"]) - set(off["properties"]), {"offset", "max_chars"}
-            )
+            self.assertEqual(set(new["properties"]) - set(off["properties"]), expected)
             self.assertEqual(
                 {k: new["properties"][k] for k in off["properties"]}, off["properties"]
             )
@@ -384,6 +386,132 @@ class TaskParts(McpBase):
         self.assertEqual(s["body_hash"], body_hash(small.content), "the body was read whole")
         self.assertEqual(s["content_markdown"], blocks_to_markdown(small.content))
         self.assertLess(len(s["comments"]), 20, "the generic cap drops what does not fit")
+
+
+class OneComment(McpBase):
+    """`get_task(comment_id=...)`: a comment over the per-item cap, read in full (MIP-3066)."""
+
+    # Newlines and quotes, so the JSON text is bigger than the character count.
+    LONG = "\n\n".join(f'step {i:03d}: say "go" ' + "v" * 100 for i in range(100))
+
+    def setUp(self):
+        super().setUp()
+        self.item = TaskMaster.objects.create(
+            team=self.team,
+            project=self.project,
+            reporter=self.user,
+            assignee=self.user,
+            title="Commented",
+            status="Open",
+            project_task_number=60,
+            content=mcp_big_seed.blocks(900),
+        )
+        self.comment(7, self.LONG)
+        self.markdown = blocks_to_markdown(mcp_big_seed.one(self.LONG))
+        self._key(scope=SCOPE_WRITE)
+
+    def comment(self, comment_id, text, task=None, **extra):
+        return TaskComments.objects.create(
+            task=task or self.item,
+            sender=self.user2,
+            comment_id=comment_id,
+            comment_body=mcp_big_seed.one(text),
+            **extra,
+        )
+
+    def read(self, **extra):
+        with on():
+            return self._result(self._call("get_task", {"task_id": self.item.task_id, **extra}))
+
+    def test_the_cut_comment_names_the_call_that_reads_the_rest(self):
+        self.assertGreater(len(self.markdown), 12_000)
+        s = self.read()["structuredContent"]
+        self.assertTrue(s["comments"][0]["comment_truncated"])
+        self.assertIn("with its `comment_id`", s["truncated"]["next_call"])
+
+    def test_a_twelve_thousand_character_comment_comes_back_whole_and_alone(self):
+        result = self.read(comment_id=7)
+        s = result["structuredContent"]
+        self.assertEqual(s["comment"]["markdown"], self.markdown)
+        self.assertEqual(s["comment"]["comment_id"], 7)
+        self.assertNotIn("truncated", s)
+        self.assertNotIn("content_markdown", s)
+        self.assertNotIn("comments", s)
+        self.assertLessEqual(len(text_of(result)), rl.MCP_RESULT_MAX_CHARS)
+
+    def test_its_parts_join_back_into_the_comment(self):
+        offset, parts = 0, []
+        while offset is not None:
+            self.assertLess(len(parts), 20, "the parts must advance")
+            s = self.read(comment_id=7, offset=offset, max_chars=3_000)["structuredContent"]
+            self.assertEqual(s["comment_total_chars"], len(self.markdown))
+            parts.append(s["comment"]["markdown"])
+            offset = s.get("next_offset")
+            if offset is not None:
+                self.assertIn(f"offset={offset}", s["truncated"]["next_call"])
+        self.assertGreater(len(parts), 3)
+        self.assertEqual("".join(parts), self.markdown)
+
+    def test_a_comment_longer_than_one_answer_comes_in_parts_that_fit(self):
+        text = "\n".join(f'line {i} "q"' for i in range(5_000))
+        self.comment(8, text)
+        offset, joined = 0, ""
+        while offset is not None:
+            result = self.read(comment_id=8, offset=offset)
+            self.assertLessEqual(len(text_of(result)), rl.MCP_RESULT_MAX_CHARS)
+            joined += result["structuredContent"]["comment"]["markdown"]
+            offset = result["structuredContent"].get("next_offset")
+        self.assertEqual(joined, blocks_to_markdown(mcp_big_seed.one(text)))
+
+    def test_a_comment_older_than_the_ones_listed_can_still_be_read(self):
+        for i in range(25):
+            self.comment(100 + i, f"later {i}")
+        self.assertNotIn(7, [c["comment_id"] for c in self.read()["structuredContent"]["comments"]])
+        self.assertEqual(
+            self.read(comment_id=7, max_chars=20_000)["structuredContent"]["comment"]["markdown"],
+            self.markdown,
+        )
+
+    def test_another_tasks_a_deleted_and_a_missing_comment_read_the_same(self):
+        other = TaskMaster.objects.create(
+            team=self.team,
+            project=self.project,
+            reporter=self.user,
+            assignee=self.user,
+            title="Other",
+            status="Open",
+            project_task_number=61,
+        )
+        self.comment(9, "elsewhere", task=other)
+        self.comment(10, "removed", is_deleted=True)
+        for comment_id in (9, 10, 999):
+            result = self.read(comment_id=comment_id)
+            self.assertTrue(result["isError"])
+            self.assertIn(f"This task has no comment {comment_id}.", text_of(result))
+            self.assertNotIn("elsewhere", text_of(result))
+
+    def test_bad_values_are_refused_in_words(self):
+        for extra in ({"comment_id": 0}, {"comment_id": "x"}, {"comment_id": 7, "offset": 99_999}):
+            self.assertTrue(self.read(**extra)["isError"], extra)
+
+    def test_it_does_not_lift_the_partial_body_refusal(self):
+        self.item.content = mcp_big_seed.blocks(60_000)
+        self.item.save()
+        self.read()
+        self.read(comment_id=7)
+        with on():
+            result = self._result(
+                self._call("update_task", {"task_id": self.item.task_id, "content_text": "short"})
+            )
+        self.assertTrue(result["isError"])
+        self.assertIn("read only part of this task description", text_of(result))
+
+    def test_flag_off_comment_id_is_an_unknown_argument(self):
+        result = self._result(
+            self._call("get_task", {"task_id": self.item.task_id, "comment_id": 7})
+        )
+        self.assertTrue(result["isError"])
+        self.assertIn("does not take `comment_id`", text_of(result))
 
 
 class PartialWrites(McpBase):
