@@ -15,6 +15,7 @@ DRF default.
 
 from django.db.models import Count, IntegerField, OuterRef, Prefetch, Subquery
 from django.db.models.functions import Coalesce
+from django.utils.functional import cached_property
 from rest_framework import serializers
 
 from origin.models.chat.unified_models import (
@@ -533,7 +534,18 @@ class ChannelSerializer(serializers.ModelSerializer):
         msg = getattr(obj, "_latest_message", None)
         if msg is None:
             return None
-        return MessageSerializer(msg, context=self.context).data
+        return self._message_serializer.to_representation(msg)
+
+    # The nested serializers of a chat list, built once and used for every row (MIP-3071). A
+    # serializer deep-copies its fields when it is first used, so one per row made that copy
+    # most of what the list's latest messages cost. `to_representation` is what `.data` calls.
+    @cached_property
+    def _message_serializer(self):
+        return MessageSerializer(context=self.context)
+
+    @cached_property
+    def _member_serializer(self):
+        return ChannelMemberSerializer(context=self.context)
 
     def get_members(self, obj):
         if obj.kind not in (ChannelKind.DM, ChannelKind.MDM):
@@ -541,7 +553,7 @@ class ChannelSerializer(serializers.ModelSerializer):
         members = getattr(obj, "active_members", None)
         if members is None:
             members = list(obj.members.filter(is_deleted=False).select_related("user"))
-        return ChannelMemberSerializer(members, many=True, context=self.context).data
+        return [self._member_serializer.to_representation(m) for m in members]
 
     def get_unreadCount(self, obj):
         # Annotated by the view as the number of messages whose `seq` is
