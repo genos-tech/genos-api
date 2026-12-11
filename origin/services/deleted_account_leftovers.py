@@ -18,7 +18,8 @@ DELETED, because the row exists only for the person and has no purpose without t
   receiver's history, and the sender reads "Deleted user".
 * `MessageReminder` (could still fire; the tick now also retires one of a deleted account),
   `Flag`, `Pin`, `MessageReaction`, `MessageMention` and the task-comment versions of both (a row about them, not the text),
-  `TaskRecent`, `ToDoSchedule` (a recurring personal to-do title), `NoteFolderFavorite`.
+  `TaskRecent`, `TaskReminder`, `ToDoSchedule` (a recurring personal to-do title),
+  `NoteFolderFavorite`.
 * `ModelUsageCounter` (quota counters) and `UserFeatureAccess` (a grant with a free-text note).
 
 ANONYMISED, because the row is shared and stays:
@@ -85,6 +86,7 @@ from origin.models.common.usage_models import ModelUsageCounter
 from origin.models.note.favorite_note_models import NoteFolderFavorite
 from origin.models.task.task_models import TaskCommentMentionFact, TaskCommentReactionFact
 from origin.models.task.task_recent_models import TaskRecent
+from origin.models.task.task_reminder_models import TaskReminder
 
 DELETED_SENDER_NAME = "Deleted user"
 # `item_type` of the reminder card whose `item_optionals` carry `sender_name`
@@ -118,6 +120,7 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("comment_reactions", TaskCommentReactionFact.objects.filter(**of("sender"))),
         ("comment_mentions", TaskCommentMentionFact.objects.filter(**of("mentioned_user"))),
         ("recent_tasks", TaskRecent.objects.filter(**of("user"))),
+        ("task_reminders", TaskReminder.objects.filter(**of("user"))),
         ("todo_schedules", ToDoSchedule.objects.filter(**of("user"))),
         ("folder_favorites", NoteFolderFavorite.objects.filter(**of("user"))),
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),

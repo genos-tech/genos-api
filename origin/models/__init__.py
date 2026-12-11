@@ -50,3 +50,4 @@ from .task.task_import_models import *
 from .task.task_models import *
 from .task.task_progress_models import *
 from .task.task_recent_models import *
+from .task.task_reminder_models import *

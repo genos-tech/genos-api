@@ -1,4 +1,4 @@
-"""Fire reminders that have come due — messages AND to-dos — and the first-month trial notices.
+"""Fire reminders that have come due (messages, to-dos, tasks) and the first-month trial notices.
 
 Makes a pass every minute. Each pass takes the pending reminders whose
 `remind_at` has passed, files an Inbox item in the Activities section for
@@ -50,7 +50,7 @@ import logging
 from django.utils import timezone
 
 from origin.management.cron_command import CronCommand
-from origin.services import crypto, first_month_trial_notices, todo_reminders
+from origin.services import crypto, first_month_trial_notices, task_reminders, todo_reminders
 from origin.services.message_reminders import due_reminders, fire_due
 from origin.services.webpush_sender import vapid_configured
 
@@ -64,7 +64,7 @@ LATE_MINUTES = 10
 
 
 class Command(CronCommand):
-    help = "Deliver message and to-do reminders whose time has come."
+    help = "Deliver message, to-do and task reminders whose time has come."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -90,6 +90,8 @@ class Command(CronCommand):
             todo_due = todo_reminders.due_reminders(now=now, limit=limit)
             self.stdout.write(f"{len(due)} message reminder(s) due")
             self.stdout.write(f"{len(todo_due)} to-do reminder(s) due")
+            task_due = task_reminders.due_reminders(now=now, limit=limit)
+            self.stdout.write(f"{len(task_due)} task reminder(s) due")
             trials_due = first_month_trial_notices.due_trials(now=now, limit=limit)
             self.stdout.write(f"{len(trials_due)} first-month trial notice(s) due")
             return
@@ -136,6 +138,22 @@ class Command(CronCommand):
             f"todo_reminder: {todo_counts['fired']} fired, {todo_counts['skipped']} skipped "
             f"(of {todo_counts['due']} due, oldest {todo_counts['max_late_seconds']}s late){marker}"
         )
+        # Task and milestone reminders (MIP-3058), walled off like the pass below.
+        try:
+            task_counts = task_reminders.fire_due(now=now, limit=limit)
+        except Exception:  # noqa: BLE001 - the query itself failed
+            log.exception("task_reminder: pass failed")
+        else:
+            if task_counts["max_late_seconds"] > LATE_MINUTES * 60:
+                log.warning(
+                    "task_reminder: oldest due reminder was %s minutes late",
+                    task_counts["max_late_seconds"] // 60,
+                )
+            self.stdout.write(
+                f"task_reminder: {task_counts['fired']} fired, {task_counts['skipped']} skipped "
+                f"(of {task_counts['due']} due, "
+                f"oldest {task_counts['max_late_seconds']}s late){marker}"
+            )
         # Last, and walled off: whatever this does, the reminders above are already delivered.
         try:
             trial_counts = first_month_trial_notices.fire_due(now=now, limit=limit)

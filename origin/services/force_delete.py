@@ -68,6 +68,7 @@ from origin.models.task.task_models import (
     TaskTags,
 )
 from origin.models.task.task_recent_models import TaskRecent
+from origin.models.task.task_reminder_models import TaskReminder
 from origin.services import collab_push, member_roles, message_tombstone, realtime_push
 from origin.services.activity_suppression import suppress_task_activity
 from origin.services.deleted_task_purge import (
@@ -481,6 +482,7 @@ def force_delete_task(task: TaskMaster, *, actor, request=None) -> ForceDeleteRe
         report.removed["email rows and reminder cards"] += erase_notification_traces(
             _inbox_rows(task_id),
             Message.objects.filter(task_id=task_id).values_list("id", flat=True),
+            task_ids=[task_id],
         )
         _inbox_rows(task_id).delete()
         for message in Message.objects.filter(task_id=task_id):
@@ -538,6 +540,7 @@ def _scrub(task: TaskMaster) -> None:
     TaskDelivery.objects.filter(task_id=task_id).delete()
     TaskTags.objects.filter(task_id=task_id).delete()
     TaskRecent.objects.filter(task_id=task_id).delete()
+    TaskReminder.objects.filter(task_id=task_id).delete()
     task.collaborators.clear()
     TaskMaster.objects.filter(pk=task.pk).update(
         linked_calendar_event_id=None,

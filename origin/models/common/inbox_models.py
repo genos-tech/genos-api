@@ -75,7 +75,8 @@ class InboxItems(models.Model):
     #       message_id, channel_id, chat_kind, thread_root_id,
     #       sender_name, preview, href, remind_at}. Not a request, so
     #       `request_status` is "". Lives in the Activities half of the
-    #       inbox with 0 and 6)
+    #       inbox with 0 and 6. To-do and task reminders use 9 too, told
+    #       apart by `item_optionals["kind"]`)
     #   10: "Genos report" (the report a member's own schedule produced —
     #       origin/services/schedule_delivery.py; `receiver` is the schedule's
     #       owner, `team` the schedule's team, `sender` is NULL, `item_body`

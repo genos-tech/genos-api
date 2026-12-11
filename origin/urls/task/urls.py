@@ -39,6 +39,7 @@ from origin.views.task.task_import_views import (
 from origin.views.task.task_progress_views import TaskProgressListView
 from origin.views.task.task_query_search_views import SearchTasksView
 from origin.views.task.task_recent_views import RecentTasksView, RecordTaskOpenView
+from origin.views.task.task_reminder_views import TaskReminderListView, TaskReminderView
 from origin.views.task.task_views import *
 
 # A view class that serves two routes answers on both with every handler it
@@ -161,6 +162,17 @@ urlpatterns = [
         "api/v2/task/recent/open/",
         RecordTaskOpenView.as_view(http_method_names=["post", "options"]),
         name="task_recent_open",
+    ),
+    # Reminders on a task or milestone, private to the caller (MIP-3058)
+    path(
+        "api/v2/task/reminders/",
+        TaskReminderListView.as_view(http_method_names=["get", "head", "options"]),
+        name="task_reminder_list",
+    ),
+    path(
+        "api/v2/task/<int:task_id>/reminder/",
+        TaskReminderView.as_view(http_method_names=["post", "delete", "options"]),
+        name="task_reminder",
     ),
     # Search
     path(

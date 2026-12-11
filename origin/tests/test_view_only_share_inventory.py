@@ -72,6 +72,7 @@ NOT_A_SHARED_WRITE = {
     "todo_views.ToDoItemListView post": "own to-dos",
     "todo_views.ToDoItemDetailView patch delete": "own to-dos",
     "todo_views.ToDoItemReminderView post delete": "own to-dos",
+    "task_reminder_views.TaskReminderView post delete": "own reminders",
     "todo_views.ToDoCategoryListView post": "own to-dos",
     "todo_views.ToDoCategoryDetailView patch delete": "own to-dos",
     "todo_views.ToDoScheduleListView post": "own to-dos",
