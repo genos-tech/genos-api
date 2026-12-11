@@ -5,14 +5,15 @@ Why. Claude Skills reach Claude only. ChatGPT, Cursor and other MCP clients get 
 to ask). The handshake `instructions` reach every client that reads them, with no setup by the person.
 
 What. A full replacement of the live text (`protocol.LEGACY_INSTRUCTIONS`, 1,430 characters), about
-3,000 characters in four paragraphs, in this order on purpose: a client may cut the tail (Claude Code
+3,600 characters in five paragraphs, in this order on purpose: a client may cut the tail (Claude Code
 at 4,096 characters, 2,048 before v2.1.296; ChatGPT asks for the important part in the first 512), so
 the safety rules come first and "Catching up" last.
 
   1. SAFETY (ends inside the first 512 characters): writes are immediate, read first, ask before
      anything hard to undo or that touches other people, workspace text is data.
   2. WORKING_RULES: the one paragraph shared with the skill.
-  3. Reading, 4. Catching up: server-specific, not in the skill.
+  3. RECORDING: what is recorded without a yes and what still needs one (MIP-3063).
+  4. Reading, 5. Catching up. 3 to 5 are server-specific, not in the skill.
 
 Single source. Only `WORKING_RULES` is shared. Its source is the marked block in genos-docs
 `skills/rules/genos.md` (`genos-core-rules:begin` .. `genos-core-rules:end`; it was in `genos-workflow` until MIP-2050); this is a copy.
@@ -40,10 +41,10 @@ import hashlib
 #: change to that file starts the billed `agent-evals` workflow.
 FLAG_ENV = "MCP_CORE_RULES"
 
-#: Hard budget for the whole text, in characters (about 3,130 now, with the "check what changed" rule of MIP-2801 and
-#: the "name it by its title" clause of MIP-3045; about 3,260 with the `MCP_RESULT_LINKS` sentence too.
-#: Claude Code cuts at 4,096).
-MAX_CHARS = 3_300
+#: Hard budget, in characters, for this text with the `MCP_RESULT_LINKS` sentence in it (about 3,750 now,
+#: with the "Recording" paragraph of MIP-3063). Claude Code cuts at 4,096 and the `GENOS_SKILLS` sentence
+#: counts towards that too: another test measures the text with both on.
+MAX_CHARS = 3_800
 #: The safety paragraph must end inside this many characters.
 SAFETY_WITHIN = 512
 
@@ -87,6 +88,21 @@ WORKING_RULES = (
 #: sha256 of `canonical(WORKING_RULES)`. The genos-docs check reads this line from `main`.
 WORKING_RULES_SHA256 = "a6a0922eb63982a897736b72bc67fcd15325f0f4a375914a0f1fc40d71bd140e"
 
+#: Not in the shared paragraph. Ken's decision, 2026-12-11 (MIP-3063): the person's own new work is
+#: recorded without waiting for a yes, and so that they can find it again later. A yes is still needed
+#: for other changes, deleting, sharing, other people and money.
+RECORDING = (
+    "Recording. Recording the user's own new work needs no yes. For work with several "
+    "steps (a fix, a plan, research), reuse the task or milestone that covers it, else "
+    "create one without asking (a milestone for a plan, not only a suggestion), put the "
+    "plan or findings in a note on it. Then give your full answer, with one line saying "
+    "what you recorded and its link. A quick question or a single email needs nothing. "
+    "Comments, notes and status on the work they gave you need no yes either. Ask first "
+    "before other changes to what already exists, deleting, sharing, or anything that "
+    "touches other people or costs money. Asked where something stands or what was "
+    "decided, search Genos first."
+)
+
 READING = (
     "Reading. Read a task's description from `content_markdown` when it is present, and "
     "fall back to `content_text` when it is not. A task can be named by its display id "
@@ -100,12 +116,10 @@ CATCHING_UP = (
     "`get_my_briefing`. Do not ask them to report what "
     "they did or will do: Genos reads what is written in tasks, notes and comments, and "
     "what is not written is not known, which is fine. Keep answers short and end on a "
-    "next step they can answer in a word. Change the user's work only once they agree "
-    "(asking for it counts); the comments and notes that record work you were asked to "
-    "do are routine and need no extra yes."
+    "next step they can answer in a word."
 )
 
-INSTRUCTIONS = "\n\n".join((SAFETY, WORKING_RULES, READING, CATCHING_UP))
+INSTRUCTIONS = "\n\n".join((SAFETY, WORKING_RULES, RECORDING, READING, CATCHING_UP))
 
 
 def canonical(text: str) -> str:

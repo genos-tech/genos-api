@@ -370,12 +370,12 @@ class TestTheInstructionsWithTheCoreRulesOn(TestTheInstructionsSayItToo):
         self.assertEqual(self.instructions(), core_rules.INSTRUCTIONS)
 
     def test_they_ask_for_short_answers_and_a_yes_before_a_change(self):
-        """The yes is scoped (Ken, 2026-11-20): a request counts, and the comments and notes that
-        record work the user asked for need no extra yes."""
+        """The yes is scoped (Ken, 2026-12-11): recording the user's own new work needs none; other
+        changes to what exists do."""
         text = self.instructions()
         self.assertIn("Keep answers short", text)
-        self.assertIn("only once they agree (asking for it counts)", text)
-        self.assertIn("need no extra yes", text)
+        self.assertIn("Recording the user's own new work needs no yes", text)
+        self.assertIn("Ask first before other changes to what already exists", text)
 
 
 class TestBuildingAPromptReadsNothing(SimpleTestCase):
