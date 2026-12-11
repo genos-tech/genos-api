@@ -47,7 +47,8 @@ USER_PARTS = (
 )
 TEAM_PARTS = (
     ("/api/v2/team/exist/", {"team_id": None}),
-    ("/api/v2/mention-group/", {"team_id": None}),
+    # `include=lockPlace` is what the app asks: the client only uses a part with the same query.
+    ("/api/v2/mention-group/", {"team_id": None, "include": "lockPlace"}),
     # The app asks for open to-dos and 7 days of completed ones at startup (MIP-2918).
     ("/api/v2/todo/groups/", {"team_id": None, "done_days": "7"}),
     ("/api/v2/todo/categories/", {"team_id": None}),
