@@ -29,7 +29,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
-from origin.services import ops_alerts
+from origin.services import ops_alerts, throttles
 
 
 class HealthView(APIView):
@@ -58,6 +58,10 @@ class AlertingHealthView(APIView):
     tick has succeeded within `_TICK_MAX_AGE`, 503 when it hasn't, or when
     an alert has waited longer than that to be sent. The probe failing is
     what then reaches Ken, by GitHub's own failed-run email.
+
+    It also answers 503 while Redis can't be reached (`redis: unreachable`):
+    the burst counters and several limits count there. Deliberately not part
+    of `/api/v2/health/`, which gates deploys.
 
     Each authorized call is also the probe's own heartbeat (`uptime-probe`
     in `CRON_SCHEDULES`): GitHub quietly disables a schedule, so the tick
@@ -95,15 +99,31 @@ class AlertingHealthView(APIView):
             )
         last = beat.last_succeeded_at if beat else None
         age = int((now - last).total_seconds()) if last else None
-        healthy = age is not None and age <= self._TICK_MAX_AGE.total_seconds() and not stuck
+        redis = _redis_state()
+        healthy = (
+            age is not None
+            and age <= self._TICK_MAX_AGE.total_seconds()
+            and not stuck
+            and redis == "ok"
+        )
         return Response(
             {
                 "status": "ok" if healthy else "unhealthy",
                 "tick_age_seconds": age,
                 "unsent_alerts": stuck,
+                "redis": redis,
             },
             status=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
         )
+
+
+def _redis_state() -> str:
+    """One read from the `throttle` cache, which raises on error and has short timeouts."""
+    try:
+        throttles.throttle_cache(breaker=False).get("health:redis")
+    except Exception:
+        return "unreachable"
+    return "ok"
 
 
 # The bearer token a cron that runs outside Django sends (MIP-1858). Read here, at
