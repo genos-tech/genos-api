@@ -15,9 +15,11 @@ the client asks it directly, so errors look exactly as before.
 
 import io
 import logging
+import time
 from urllib.parse import urlencode
 
 from django.core.handlers.wsgi import WSGIRequest
+from django.db import connection
 from django.urls import resolve
 from rest_framework import status
 from rest_framework.response import Response
@@ -117,6 +119,37 @@ def _read(request, sub, match):
         return None
 
 
+class _Cost:
+    """The queries of one part and the time in them, as a `connection.execute_wrapper`."""
+
+    def __init__(self):
+        self.queries = 0
+        self.db_seconds = 0.0
+
+    def __call__(self, execute, sql, params, many, context):
+        started = time.perf_counter()
+        try:
+            return execute(sql, params, many, context)
+        finally:
+            self.queries += 1
+            self.db_seconds += time.perf_counter() - started
+
+
+def _timed_read(request, sub, match, costs):
+    """`_read`, with what it cost added to `costs` as `<path>:<queries>/<db ms>/<wall ms>`. The
+    name is the listed path, never the query, so nothing about the caller reaches the log."""
+    cost = _Cost()
+    started = time.perf_counter()
+    with connection.execute_wrapper(cost):
+        response = _read(request, sub, match)
+    name = sub.path_info.removeprefix("/api/").strip("/")
+    costs.append(
+        f"{name}:{cost.queries}/{round(cost.db_seconds * 1000)}"
+        f"/{round((time.perf_counter() - started) * 1000)}"
+    )
+    return response
+
+
 class BootstrapView(AuthenticatedAPIView):
     def get(self, request):
         parts = list(USER_PARTS) + list(_filled(SELF_PARTS, str(request.user.pk)))
@@ -135,9 +168,11 @@ class BootstrapView(AuthenticatedAPIView):
             prepared.append((url, sub, match))
         _count_ahead(request, prepared)
 
-        answered = []
+        answered, costs = [], []
         for url, sub, match in prepared:
-            response = _read(request, sub, match)
+            response = _timed_read(request, sub, match, costs)
             if response is not None and response.status_code == 200 and hasattr(response, "data"):
                 answered.append({"url": url, "data": response.data})
+        # Written on the request's `perf.request` line (MIP-2998).
+        request._request.perf_parts = ",".join(costs)
         return Response({"parts": answered}, status=status.HTTP_200_OK)

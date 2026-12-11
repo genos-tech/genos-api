@@ -77,6 +77,19 @@ class BootstrapTests(CrossTeamTestCase):
             [("include", "lockPlace"), ("team_id", str(self.team_a.team_id))],
         )
 
+    def test_the_perf_line_says_what_each_part_cost(self):
+        with self.assertLogs("origin.perf", "INFO") as logs:
+            urls = [part["url"] for part in self.bootstrap(self.a_owner, **self.params())]
+        (line,) = [m for m in logs.output if "route=api/v2/bootstrap/ " in m]
+        entries = line.split(" parts=")[1].split(",")
+        self.assertEqual(len(entries), len(ALL_PATHS))
+        self.assertEqual(len(urls), len(ALL_PATHS))
+        for entry, path in zip(entries, [urlsplit(u).path for u in urls], strict=True):
+            self.assertRegex(entry, rf"^{path.removeprefix('/api/').strip('/')}:\d+/\d+/\d+$")
+        # Paths only: no id of the caller's, no team, no query string.
+        self.assertNotIn(str(self.team_a.team_id), line)
+        self.assertNotIn("?", line)
+
     def test_a_refused_part_is_left_out(self):
         got = {part["url"].split("?")[0] for part in self.bootstrap(self.c_owner, **self.params())}
         self.assertNotIn("/api/v2/sprint/config/", got)
