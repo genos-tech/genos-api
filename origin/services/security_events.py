@@ -646,7 +646,11 @@ def note_unauthenticated(request) -> None:
         window = int(time.time() // _UNAUTH_WINDOW)
         key = f"secauth401:{ip_marker(ip)}:{window}"
         cache = throttles.throttle_cache()
-        count = 1 if cache.add(key, 1, _UNAUTH_WINDOW * 2) else cache.incr(key)
+        # INCR first: one round trip for every 401 after the first of a window.
+        try:
+            count = cache.incr(key)
+        except ValueError:
+            count = 1 if cache.add(key, 1, _UNAUTH_WINDOW * 2) else cache.incr(key)
     except throttles.CACHE_ERRORS as exc:
         if not isinstance(exc, throttles.CacheDown):
             throttles._trip_breaker()
