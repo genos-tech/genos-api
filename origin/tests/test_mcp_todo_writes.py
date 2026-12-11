@@ -18,7 +18,7 @@ from django.utils import timezone
 from origin.models.chat.todo_models import ToDoGroup, ToDoItem, ToDoItemReminder
 from origin.models.common.api_key_models import SCOPE_READ, SCOPE_WRITE
 from origin.services import todo_reminders
-from origin.tests.test_mcp_endpoint import McpBase
+from origin.tests.test_mcp_endpoint import MCP, McpBase
 
 TOKYO = ZoneInfo("Asia/Tokyo")
 PURGE = "origin.services.todo_items.purge_todo_item"
@@ -77,6 +77,40 @@ class TestPublishedArguments(McpTodoBase):
         listed = self._listed()
         for name in ("list_today_todos", "list_uncompleted_todos"):
             self.assertIn("reminder_at", listed[name]["description"])
+
+
+class TestOnTheCoreAddress(McpTodoBase):
+    """`core` is what the Claude Code plugin connects to (MIP-3082)."""
+
+    def core_url(self):
+        return f"{MCP}/core?team_id={self.team.team_id}"
+
+    def test_an_older_to_do_can_be_found_and_ticked_off_there(self):
+        self._key(scope=SCOPE_WRITE)
+        self.group.local_date = self.today - timedelta(days=3)
+        self.group.save(update_fields=["local_date"])
+
+        found, is_error = self._tool_text(
+            self._call("list_uncompleted_todos", {}, url=self.core_url())
+        )
+        self.assertFalse(is_error, found)
+        self.assertIn("Call the lawyer", found)
+
+        text, is_error = self._tool_text(
+            self._call(
+                "update_todo_item",
+                {"item_id": self.item.item_id, "is_completed": True},
+                url=self.core_url(),
+            )
+        )
+        self.assertFalse(is_error, text)
+        self.item.refresh_from_db()
+        self.assertTrue(self.item.is_completed)
+
+    def test_the_delete_is_not_there(self):
+        self._key(scope=SCOPE_WRITE, allow_destructive=True)
+        listed = self._result(self._rpc("tools/list", url=self.core_url()))["tools"]
+        self.assertNotIn("delete_todo_item", {t["name"] for t in listed})
 
 
 class TestDeleteNeedsTheDestructiveOptIn(McpTodoBase):

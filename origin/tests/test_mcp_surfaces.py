@@ -69,7 +69,9 @@ class TestTheSurfaceLists(McpBase):
         # 41 + get_progress_history, which the core rules name (MIP-2801).
         # 42 + update_comment, restore_task_body and delete_comment, to fix or take back what was
         # written (MIP-3059).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 45)
+        # 45 + list_uncompleted_todos and update_todo_item, to finish a to-do added earlier
+        # (MIP-3082).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 47)
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (
