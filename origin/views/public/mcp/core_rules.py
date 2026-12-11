@@ -41,10 +41,11 @@ import hashlib
 #: change to that file starts the billed `agent-evals` workflow.
 FLAG_ENV = "MCP_CORE_RULES"
 
-#: Hard budget, in characters, for this text with the `MCP_RESULT_LINKS` sentence in it (about 3,750 now,
-#: with the "Recording" paragraph of MIP-3063). Claude Code cuts at 4,096 and the `GENOS_SKILLS` sentence
-#: counts towards that too: another test measures the text with both on.
-MAX_CHARS = 3_800
+#: Hard budget, in characters, for this text with the `MCP_RESULT_LINKS` sentence in it (about 3,950 now,
+#: with the "Pending or Blocked" rule of MIP-3089). Claude Code cuts at 4,096 and the `GENOS_SKILLS`
+#: sentence counts towards that too: another test measures the text with both on, and there is almost
+#: no room left, so a new rule has to replace words, not add to them.
+MAX_CHARS = 3_960
 #: The safety paragraph must end inside this many characters.
 SAFETY_WITHIN = 512
 
@@ -65,8 +66,7 @@ WORKING_RULES = (
     "a wider one. Before you work on a task or milestone, and again before you close or "
     "report it, check what changed since you last looked: the few latest entries of "
     "`get_task_history`, or `get_progress_history` with `since`. People and other AI apps "
-    "change the same work. Read only what a new entry points to (the comment, the "
-    "decision, the edited description). "
+    "change the same work. Read only what a new entry points to. "
     "Every decision, the user's or yours, gets its own note titled "
     '"Decision: ..." with the reason, who decided and the date; update an existing one '
     "instead of writing a second. When you finish work, leave one comment: ready or not, "
@@ -82,11 +82,14 @@ WORKING_RULES = (
     'name it by its title, never by an internal id ("note 669"). '
     "A status must be true: in progress only while someone is working on it now; after a "
     "change ships, re-read the task and update its status the same day. Every status "
-    "change gets a comment saying why."
+    "change gets a comment saying why. A task you set Pending or Blocked, or leave "
+    "unfinished, gets a comment a newcomer can act on: what is missing; who, by name, "
+    "does what (with your recommendation); by when, and a date to check again; what "
+    "happens next. No task you leave open lacks an owner and a next date."
 )
 
 #: sha256 of `canonical(WORKING_RULES)`. The genos-docs check reads this line from `main`.
-WORKING_RULES_SHA256 = "a6a0922eb63982a897736b72bc67fcd15325f0f4a375914a0f1fc40d71bd140e"
+WORKING_RULES_SHA256 = "686dde79223f9f16c963cb70deadc82d440acb0c87736a5f1b571e868df0b1d2"
 
 #: Not in the shared paragraph. Ken's decision, 2026-12-11 (MIP-3063): the person's own new work is
 #: recorded without waiting for a yes, and so that they can find it again later. A yes is still needed
@@ -104,18 +107,18 @@ RECORDING = (
 )
 
 READING = (
-    "Reading. Read a task's description from `content_markdown` when it is present, and "
-    "fall back to `content_text` when it is not. A task can be named by its display id "
-    "(e.g. PRJ-123), its URL, or its numeric id; a note needs its `note_type`. Start from "
-    "`list_my_tasks` when the user says 'my tasks'."
+    "Reading. Read a task's description from `content_markdown` when present, else "
+    "`content_text`. A task can be named by its display id (e.g. PRJ-123), its URL, or its "
+    "numeric id; a note needs its `note_type`. Start from `list_my_tasks` when the user "
+    "says 'my tasks'."
 )
 
 CATCHING_UP = (
     "Catching up. When the user asks to be caught up, what to do today, what changed or "
     "to wrap up their day, or starts a work session without naming a task, start with "
     "`get_my_briefing`. Do not ask them to report what "
-    "they did or will do: Genos reads what is written in tasks, notes and comments, and "
-    "what is not written is not known, which is fine. Keep answers short and end on a "
+    "they did or will do: Genos reads what is written in tasks, notes and comments; the "
+    "rest is unknown, which is fine. Keep answers short and end on a "
     "next step they can answer in a word."
 )
 

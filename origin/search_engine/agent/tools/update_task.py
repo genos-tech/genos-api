@@ -865,7 +865,10 @@ UPDATE_TASK = Tool(
             },
             "reason": {
                 "type": "STRING",
-                "description": ("Why `status` changes; posted as a comment."),
+                "description": (
+                    "Why `status` changes; posted as a comment. Pending or Blocked: what is "
+                    "missing, who does what (with your recommendation), by when, what is next."
+                ),
             },
             "priority": {
                 "type": "STRING",

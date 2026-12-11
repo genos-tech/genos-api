@@ -171,8 +171,21 @@ class TheSharedParagraphIsPinned(SimpleTestCase):
         self.assertNotIn("\n", core_rules.WORKING_RULES)
         # 254 words with "Every status change gets a comment saying why." (MIP-1997); 311 with the
         # "check what changed" rule (MIP-2801, approved wording); 324 with "name it by its title, never
-        # by an internal id" (MIP-3045).
-        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 330)
+        # by an internal id" (MIP-3045); 369 with the Pending / Blocked rule (MIP-3089).
+        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 370)
+
+    def test_a_waiting_task_says_why_who_what_when_and_next(self):
+        """MIP-3089: a task set Pending with one line left nobody able to act on it."""
+        for phrase in (
+            "Pending or Blocked, or leave unfinished",
+            "what is missing",
+            "who, by name, does what",
+            "with your recommendation",
+            "a date to check again",
+            "what happens next",
+            "lacks an owner and a next date",
+        ):
+            self.assertIn(phrase, core_rules.WORKING_RULES)
 
 
 class TheTextIsGenericAndStatic(SimpleTestCase):
@@ -265,7 +278,7 @@ class TheRulesAreScopedAndSafe(SimpleTestCase):
 
     def test_the_check_what_changed_rule_survives_a_2048_character_cut(self):
         text = core_rules.INSTRUCTIONS
-        end = text.index("(the comment, the decision, the edited description).")
+        end = text.index("Read only what a new entry points to.")
         self.assertLess(end, 2048 - 100)
 
     def test_a_sentence_naming_a_content_field_is_hedged_in_both_texts(self):
