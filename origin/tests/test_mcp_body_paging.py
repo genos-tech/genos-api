@@ -356,6 +356,9 @@ class TaskParts(McpBase):
         self.assertGreater(len(s["content_markdown"]), bp.MIN_BODY_SHARE - 1_000)
         self.assertIn("older comment(s) are left out", s["truncated"]["next_call"])
         self.assertEqual(s["truncated"]["omitted_items"], {"comments": 20 - len(ids)})
+        self.assertEqual(s["older_comment_ids"], list(range(1, 21 - len(ids))))
+        self.assertEqual(s["older_comment_count"], 20 - len(ids))
+        self.assertIn("older_comment_ids", s["truncated"]["next_call"])
         for comment in s["comments"]:
             self.assertTrue(comment.get("comment_truncated"))
             self.assertLessEqual(len(comment["markdown"].split("\n[…")[0]), 4_000)
@@ -471,6 +474,29 @@ class OneComment(McpBase):
             self.read(comment_id=7, max_chars=20_000)["structuredContent"]["comment"]["markdown"],
             self.markdown,
         )
+
+    def test_the_comments_older_than_the_ones_listed_are_named(self):
+        for i in range(29):
+            self.comment(100 + i, f"later {i}")
+        s = self.read()["structuredContent"]
+        self.assertEqual(s["older_comment_ids"], [7, *range(100, 109)])
+        self.assertEqual(s["older_comment_count"], 10)
+        first = self.read(comment_id=s["older_comment_ids"][0])["structuredContent"]
+        self.assertEqual(first["comment"]["markdown"], self.markdown)
+
+    def test_a_long_list_of_older_comments_keeps_the_newest_ids_and_the_full_count(self):
+        for i in range(24):
+            self.comment(100 + i, f"later {i}")
+        with mock.patch.object(bp, "MAX_OLDER_IDS", 3):
+            s = self.read()["structuredContent"]
+        self.assertEqual(s["older_comment_ids"], [101, 102, 103])
+        self.assertEqual(s["older_comment_count"], 5)
+
+    def test_a_task_with_no_older_comments_reads_as_before(self):
+        self.comment(8, "short")
+        s = self.read()["structuredContent"]
+        self.assertNotIn("older_comment_ids", s)
+        self.assertNotIn("older_comment_count", s)
 
     def test_another_tasks_a_deleted_and_a_missing_comment_read_the_same(self):
         other = TaskMaster.objects.create(
