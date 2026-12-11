@@ -25,6 +25,8 @@ reaches Railway), the numbers that can:
   * `tool`, `result_chars`  only on an MCP `tools/call` that ran a tool, appended after
                 `bytes`: the tool's name and the characters of its serialized text answer
                 (`views/public/mcp/result_log.py`, MIP-1367). Never an argument or a result.
+  * `parts`     only on `bootstrap/`, appended last: `<path>:<queries>/<db ms>/<wall ms>` for each
+                endpoint it ran (`views/common/bootstrap_views.py`). Fixed paths, no values.
   * `route`     the URL TEMPLATE (`api/v2/milestone/<int:milestone_id>/`),
                 `unresolved` when nothing matched. Never the path, the
                 query string, a header, a body or a user.
@@ -264,6 +266,12 @@ def _tool(request) -> str:
     return f" tool={name} result_chars={chars}{section_perf.take()}"
 
 
+def _parts(request) -> str:
+    """` parts=...` when the view left one (`bootstrap/`), else nothing."""
+    parts = getattr(request, "perf_parts", None)
+    return f" parts={parts}" if isinstance(parts, str) and parts else ""
+
+
 class RequestPerfMiddleware:
     def __init__(self, get_response):
         if not getattr(settings, "REQUEST_PERF_LOG", True):
@@ -311,7 +319,7 @@ class RequestPerfMiddleware:
         try:
             log.info(
                 "perf.request method=%s route=%s status=%d wall_ms=%d cpu_ms=%d "
-                "db_n=%d db_ms=%d inflight=%d bytes=%s%s",
+                "db_n=%d db_ms=%d inflight=%d bytes=%s%s%s",
                 _method(request),
                 _route(request),
                 response.status_code,
@@ -322,6 +330,7 @@ class RequestPerfMiddleware:
                 span.inflight,
                 _bytes(response),
                 _tool(request),
+                _parts(request),
             )
         except Exception:  # noqa: BLE001 — a log line must never fail a request
             pass
