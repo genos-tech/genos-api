@@ -205,7 +205,7 @@ LIST_MY_INBOX = Tool(
     description=(
         "Recent items from the current user's inbox (`InboxItems`). Two "
         "kinds. Activity: notifications (e.g. 'Alice closed task WRD-5'), the "
-        "Genos digest and reminders. Requests, which someone is "
+        "Genos digest and message reminders. Requests, which someone is "
         "waiting on: join team, project or group chat, note access, a team "
         "ownership claim, a team connection and an external share offer, "
         "each with request_status 'pending'/'approved'/'rejected'. A join-"
