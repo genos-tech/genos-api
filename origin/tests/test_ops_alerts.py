@@ -949,7 +949,9 @@ class TestAlertingHealth(TestCase):
     def test_the_answer_names_nothing(self):
         self.beat(1)
         ops_alerts.raise_alert(OpsAlertKind.SECURITY, "security:x:user:1", "Account data exported")
-        self.assertEqual(set(self.get().data), {"status", "tick_age_seconds", "unsent_alerts"})
+        self.assertEqual(
+            set(self.get().data), {"status", "tick_age_seconds", "unsent_alerts", "redis"}
+        )
 
 
 @override_settings(OPS_HEALTH_TOKEN=TOKEN)

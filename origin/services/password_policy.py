@@ -40,6 +40,14 @@ KNOWN_CODES = (
 )
 
 
+def _alert_skipped() -> None:
+    from origin.services import ops_alerts  # noqa: PLC0415 — imports models
+
+    ops_alerts.note_check_skipped(
+        "password_breach.unreachable", "Breached-password check unreachable: passwords not checked"
+    )
+
+
 class PwnedPasswordValidator:
     """Refuse a password that appears in a known breach (k-anonymity lookup)."""
 
@@ -58,10 +66,12 @@ class PwnedPasswordValidator:
             )
             if resp.status_code != 200:
                 logger.warning("Breached-password check skipped: HTTP %s", resp.status_code)
+                _alert_skipped()
                 return
             body = resp.text
         except Exception as exc:  # fail open: type only, never the password or the hash
             logger.warning("Breached-password check skipped: %s", type(exc).__name__)
+            _alert_skipped()
             return
         for line in body.splitlines():
             found, _, count = line.partition(":")

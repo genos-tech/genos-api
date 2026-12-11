@@ -20,11 +20,16 @@ from rest_framework.response import Response
 
 from origin.search_engine.quota import get_upload_max_bytes
 
-# Absolute per-file ceiling, applied when neither the tier nor the
-# endpoint supplies a limit. Matches the enterprise target value —
-# nothing in the app needs a bigger single file, and the storage
-# backend is a mounted disk today.
-ABSOLUTE_MAX_UPLOAD_BYTES = 200 * 1024 * 1024  # 200 MiB
+# The edge in front of the api (Cloudflare, free plan) refuses a request body
+# over 100 MB with its own error page, before the app sees it. Read as decimal
+# megabytes, the smaller of the two readings.
+EDGE_REQUEST_LIMIT_BYTES = 100_000_000
+
+# Absolute per-file ceiling: applied when neither the tier nor the endpoint
+# supplies a limit, and the cap on any tier value. It stays far enough under
+# the edge limit for the multipart overhead of one file and its form fields,
+# so a too-large file gets the app's own answer.
+ABSOLUTE_MAX_UPLOAD_BYTES = 95 * 1024 * 1024  # 95 MiB
 
 
 def check_upload_size(user, file, *, fallback_bytes: int | None = None) -> Response | None:
@@ -32,13 +37,16 @@ def check_upload_size(user, file, *, fallback_bytes: int | None = None) -> Respo
     limit, else None.
 
     Limit resolution: tier `upload_max_mb` → `fallback_bytes` (the
-    endpoint's historical cap) → `ABSOLUTE_MAX_UPLOAD_BYTES`.
+    endpoint's historical cap) → `ABSOLUTE_MAX_UPLOAD_BYTES`, which also caps
+    the tier value.
     `get_upload_max_bytes` fails open (returns None on infra errors),
     so an outage degrades to the fallback, never to a block.
     """
     limit = get_upload_max_bytes(user.id)
     if limit is None:
         limit = fallback_bytes if fallback_bytes is not None else ABSOLUTE_MAX_UPLOAD_BYTES
+    # A `TIER_QUOTAS_JSON` override cannot promise more than the edge accepts.
+    limit = min(limit, ABSOLUTE_MAX_UPLOAD_BYTES)
     if file.size <= limit:
         return None
     limit_mb = limit // (1024 * 1024)

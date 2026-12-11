@@ -94,6 +94,16 @@ class TestMediaAuth(MediaTestBase):
         for path in (self.avatar, self.emoji):
             self.assertEqual(self.client.get(path).status_code, 200, path)
 
+    # ---- cache headers ---------------------------------------------------
+
+    def test_per_user_answers_are_not_for_shared_caches(self):
+        anonymous = self.client.get(self.protected)
+        self.as_user()
+        refused = self.client.get(self.protected)
+        for resp in (anonymous, refused):
+            self.assertEqual(resp["Cache-Control"], "private, no-cache")
+        self.assertNotIn("Cache-Control", self.client.get(self.avatar))
+
     # ---- protected prefixes ----------------------------------------------
 
     def test_protected_requires_auth(self):
@@ -163,7 +173,9 @@ class TestMediaObjectACL(MediaTestBase):
 
     def test_i_can_read_my_own_task_attachment(self):
         self.as_user()
-        self.assertEqual(self.client.get(self.my_attachment).status_code, 200)
+        resp = self.client.get(self.my_attachment)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Cache-Control"], "private, no-cache")
 
     def test_i_cannot_read_a_task_attachment_from_a_project_i_am_not_in(self):
         self.as_user()

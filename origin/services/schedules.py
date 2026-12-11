@@ -63,6 +63,7 @@ from __future__ import annotations
 import calendar
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -110,6 +111,7 @@ from origin.services import (
     schedule_message,
     schedule_runner,
     schedule_text,
+    throttles,
 )
 from origin.services.mcp_oauth import clean_name
 from origin.services.schedule_jobs import AI_EFFORT_KEY, AUDIENCE_KEY, JOBS, SHARED_KEY, Report
@@ -1096,6 +1098,31 @@ def _require_ai_run_now_room(sched: MemberSchedule, now: datetime) -> None:
         )
 
 
+def run_now_per_hour() -> int:
+    """`SCHEDULE_RUN_NOW_PER_HOUR`: hand runs per person per hour, over all their schedules."""
+    try:
+        return int(os.environ.get("SCHEDULE_RUN_NOW_PER_HOUR", "").strip() or 30)
+    except ValueError:
+        return 30
+
+
+def _require_hourly_run_now_room(user_id: Any, now: datetime) -> None:
+    """Count this hand run against the member's clock hour. With the counter store down, refuse:
+    a hand run can wait, and the schedule still runs at its time."""
+    key = f"run_now:{user_id}:{int(now.timestamp() // 3600)}"
+    try:
+        cache = throttles.throttle_cache(breaker=False)
+        count = 1 if cache.add(key, 1, 3600) else cache.incr(key)
+    except Exception:  # noqa: BLE001
+        log.warning("schedule_run_now_counter_unavailable", exc_info=True)
+        raise ScheduleError("Run now is unavailable for a moment. Try again shortly.") from None
+    if count > run_now_per_hour():
+        raise ScheduleError(
+            f"You have run schedules by hand {run_now_per_hour()} times this hour. "
+            "Try again next hour. They still run at their set times."
+        )
+
+
 def runs_in_background(sched: MemberSchedule) -> bool:
     """Whether "Run now" of this schedule must not run inside the web request (MIP-2457): a long
     model loop, a dashboard page, or anything that spends AI usage. `SCHEDULE_RUN_NOW_MODE` =
@@ -1280,6 +1307,7 @@ def run_now(ctx: ToolContext, schedule_id: Any, *, now: datetime | None = None) 
         wait = int((RUN_NOW_COOLDOWN - (now - sched.last_run_at)).total_seconds()) + 1
         raise ScheduleError(f"This schedule ran a moment ago. Try again in {wait} seconds.")
     _require_ai_run_now_room(sched, now)
+    _require_hourly_run_now_room(ctx.user_id, now)
     if not _claim_for_run_now(sched.pk, now):
         raise ScheduleError(_busy_sentence(_get(ctx, schedule_id)))
     out: dict[str, Any] = {"status": STATUS_STARTED, "error": "", "title": "", "items": 0}

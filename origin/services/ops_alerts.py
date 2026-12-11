@@ -285,7 +285,22 @@ _SECURITY_SUMMARIES = {
     "alert.write_volume": "One key or connected app rewrote many items",
     "alert.ops_command_unlisted": "Operator ran a command outside the allowlist",
     "alert.read_volume": "Unusual read volume",
+    "alert.unauthenticated_burst": "Burst of unauthenticated requests",
+    "alert.new_address": "A key or connected app was used from a new address",
 }
+
+
+def note_check_skipped(key: str, summary: str) -> None:
+    """Open or add to the incident `key` when an outside check could not be made and the request
+    was let through. Repeats merge into one open incident with a count per UTC day. Never
+    raises: the caller's request goes on either way."""
+    try:
+        now = timezone.now()
+        raise_alert(
+            OpsAlertKind.SECURITY, key, summary, now=now, merge=_add_count("skipped", now)
+        )
+    except Exception as exc:
+        logger.warning("ops.alert write failed key=%s: %s", key, describe_exception(exc))
 
 
 def raise_security_alert(event) -> None:
@@ -406,8 +421,7 @@ def check_crons(*, now=None) -> list[str]:
     than its schedule allows without succeeding. Returns their names.
 
     A cron that has never succeeded is measured from its first start. One
-    that has never started has no row and isn't checked: it hasn't been
-    deployed with `--heartbeat` yet.
+    that has never started has no row: `_never_started` reports it.
     """
     now = now or timezone.now()
     overdue = []

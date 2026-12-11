@@ -263,6 +263,12 @@ def _may_read_media(clean: str, user_id) -> bool:
     return False
 
 
+def _private_cache(response):
+    """Per-user answers: no shared cache may keep them, and the browser re-checks each use."""
+    response["Cache-Control"] = "private, no-cache"
+    return response
+
+
 def serve_media(request, path, document_root=None):
     """Auth-gated replacement for `django.views.static.serve` on
     `/media/`, keeping the forced attachment disposition.
@@ -280,12 +286,13 @@ def serve_media(request, path, document_root=None):
     # classifications of the same path is a bypass, not a style choice.
     clean = posixpath.normpath(path).lstrip("/")
 
-    if not _is_public_media(clean):
+    private = not _is_public_media(clean)
+    if private:
         user = _media_request_user(request)
         if user is None:
-            return JsonResponse({"detail": "Authentication required."}, status=401)
+            return _private_cache(JsonResponse({"detail": "Authentication required."}, status=401))
         if not _may_read_media(clean, user.id):
-            return JsonResponse({"detail": "Not found."}, status=404)
+            return _private_cache(JsonResponse({"detail": "Not found."}, status=404))
 
     # Resolved per-request (not bound in the URLconf) so MEDIA_ROOT
     # overrides — tests, env changes — take effect without re-importing
@@ -313,4 +320,4 @@ def serve_media(request, path, document_root=None):
     response["Content-Disposition"] = (
         f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(filename)}"
     )
-    return response
+    return _private_cache(response) if private else response

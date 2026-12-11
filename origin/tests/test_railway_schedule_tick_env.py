@@ -114,6 +114,7 @@ NOT_READ_BY_A_JOB = {
     """),
     "Run now: the web server starts, times and limits its own child process (MIP-2457)": _names("""
         SCHEDULE_RUN_NOW_MAX_PROCS SCHEDULE_RUN_NOW_MODE SCHEDULE_RUN_NOW_TIMEOUT_S
+        SCHEDULE_RUN_NOW_PER_HOUR PUBLIC_API_DAILY_RATE
     """),
     "indexing, team reindex and demo provisioning, done by other processes": _names("""
         DEMO_PROVISION_IN_BACKGROUND OPENSEARCH_REFRESH_INTERVAL OPENSEARCH_REPLICAS
@@ -135,6 +136,7 @@ NOT_READ_BY_A_JOB = {
         SECURITY_READ_PLAN_PERCENT_HOUR SECURITY_READ_PLAN_PERCENT_MINUTE
         SECURITY_READ_PLAN_ALERTS
         SECURITY_READ_REFUSALS_PER_HOUR
+        SECURITY_NEW_ADDRESS_ALERTS SECURITY_UNAUTH_BURST_THRESHOLD
         RAG_JUDGE_DRIFT_THRESHOLD RAG_JUDGE_SAMPLE_RATE RAG_TOOL_SELECTION_NORTH_STAR
     """),
     "tests, other tools and files a cron container does not have": _names("""
