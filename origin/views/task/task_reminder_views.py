@@ -28,7 +28,7 @@ class TaskReminderView(AuthenticatedAPIView):
         if not can_access_task(task_id, request.user.id):
             return _not_found()
         task = TaskMaster.objects.filter(task_id=task_id).first()
-        if task is None:
+        if task is None or not task_reminders.may_remind(task, request.user.id):
             return _not_found()
         raw = body_object(request).get("remindAt")
         try:

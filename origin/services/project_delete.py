@@ -126,6 +126,11 @@ def delete_project(project: ProjectMaster) -> None:
             entity_id=project.project_id,
             action="delete",
         )
+        # A fired task reminder's card quotes the task's title (MIP-3058). Imported here: the
+        # purge module imports from this one.
+        from origin.services.deleted_task_purge import erase_notification_traces
+
+        erase_notification_traces([], [], task_ids=task_ids)
         with batched_note_cleanup(), suppress_task_activity():
             project.delete()
         forget_deleted_notes(NOTE_TYPE_TASK, note_ids)

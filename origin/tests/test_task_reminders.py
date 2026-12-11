@@ -21,6 +21,7 @@ from origin.models.task.task_reminder_models import TaskReminder
 from origin.services import task_reminders
 from origin.services.deleted_account_leftovers import _scopes
 from origin.services.deleted_task_purge import erase_notification_traces
+from origin.services.project_delete import delete_project
 from origin.services.webpush_gating import should_push
 
 User = get_user_model()
@@ -105,6 +106,15 @@ class TaskReminderViewTests(_Base):
         outsider = self._client(self._user("outsider"))
         self.assertEqual(self._set(client=outsider).status_code, 404)
         self.assertEqual(TaskReminder.objects.count(), 0)
+
+    def test_a_milestone_is_for_project_members_only(self):
+        mate = self._client(self.other)
+        TaskMaster.objects.filter(pk=self.task.pk).update(assignee=self.other)
+        ProjectMembers.objects.filter(project=self.project, attendee=self.other).delete()
+        # The assignee of a task still reaches it; of a milestone, not.
+        self.assertEqual(self._set(client=mate).status_code, 201)
+        TaskMaster.objects.filter(pk=self.task.pk).update(is_milestone=True)
+        self.assertEqual(self._set(client=mate).status_code, 404)
 
     def test_a_deleted_task_is_a_404(self):
         TaskMaster.objects.filter(pk=self.task.pk).update(is_deleted=True)
@@ -229,6 +239,14 @@ class TaskReminderSettingAndCleanupTests(_Base):
             task_reminders.fire_due()
         self.assertEqual(erase_notification_traces([], [], task_ids=[self.task.task_id + 1]), 0)
         erase_notification_traces([], [], task_ids=[self.task.task_id])
+        self.assertEqual(InboxItems.objects.count(), 0)
+
+    def test_deleting_the_project_removes_its_cards(self):
+        self._due()
+        with patch.object(task_reminders, "schedule_push_for_reminder"):
+            task_reminders.fire_due()
+        with self.captureOnCommitCallbacks(execute=False):
+            delete_project(self.project)
         self.assertEqual(InboxItems.objects.count(), 0)
 
     def test_account_deletion_covers_the_rows(self):

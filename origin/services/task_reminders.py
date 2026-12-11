@@ -30,7 +30,7 @@ from origin.services.reminder_window import (  # noqa: F401 - re-exported for th
 )
 from origin.services.reminder_window import warn_if_overdue as _warn_if_overdue
 from origin.services.webpush_dispatch import schedule_push_for_reminder
-from origin.views.utils.scope_guards import can_access_task
+from origin.views.utils.scope_guards import can_access_task, is_project_member
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,14 @@ REMINDER_KIND = "task_reminder"
 PUSH_CATEGORY = "task_reminder"
 # Matches `message_reminders.PREVIEW_MAX`.
 PREVIEW_MAX = 140
+
+
+def may_remind(task, user_id) -> bool:
+    """Whoever can read the task. A milestone is read by its project's members only, so its
+    backing task's assignee and reporter do not count on their own."""
+    if not can_access_task(task.task_id, user_id):
+        return False
+    return not task.is_milestone or is_project_member(task.project_id, user_id)
 
 
 def set_reminder(*, user, task, remind_at):
@@ -122,7 +130,7 @@ def _moot_reason(reminder) -> str | None:
         return "account deleted"
     if task.is_deleted or task.status == "Deleted":
         return "task deleted"
-    if not can_access_task(task.task_id, user.id):
+    if not may_remind(task, user.id):
         return "no longer open to this user"
     return None
 
