@@ -17,10 +17,13 @@ Who may delete (the owner) is checked by the caller: the page's view, the tool.
 from __future__ import annotations
 
 import logging
+import uuid
 
 from django.db import transaction
+from django.db.models import Q
 
-from origin.models.chat.unified_models import Channel, ChannelKind
+from origin.models.chat.unified_models import Channel, ChannelKind, Message
+from origin.models.common.inbox_models import InboxItems
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
@@ -72,6 +75,27 @@ def _revoke_chat_note_roles(project: ProjectMaster) -> None:
     for channel_id in channel_ids:
         for attendee_id, joined_at in members:
             revoke_membership_roles(user_id=attendee_id, channel_id=channel_id, joined_at=joined_at)
+
+
+def _reminded_message_ids(team_id, channel_ids, task_ids) -> list:
+    """The messages of this project that the team's reminder cards quote. Read from the cards,
+    not from `MessageReminder`: a card can outlive its reminder row. Call before the delete,
+    which unsets `Message.task`."""
+    from origin.services.message_reminders import ITEM_TYPE_MESSAGE_REMINDER
+
+    quoted = set()
+    for value in InboxItems.objects.filter(
+        team_id=team_id, item_type=ITEM_TYPE_MESSAGE_REMINDER
+    ).values_list("item_optionals__message_id", flat=True):
+        try:
+            quoted.add(uuid.UUID(str(value)))
+        except ValueError:
+            continue  # a to-do or task reminder card names no message
+    return list(
+        Message.objects.filter(
+            Q(channel_id__in=channel_ids) | Q(task_id__in=task_ids), id__in=quoted
+        ).values_list("id", flat=True)
+    )
 
 
 def delete_project(project: ProjectMaster) -> None:
@@ -126,11 +150,15 @@ def delete_project(project: ProjectMaster) -> None:
             entity_id=project.project_id,
             action="delete",
         )
-        # A fired task reminder's card quotes the task's title (MIP-3058). Imported here: the
-        # purge module imports from this one.
+        # A fired reminder's card quotes what it was about: the task's title (MIP-3058), or the
+        # text of a comment or chat message (MIP-3068). Imported here: the purge module imports
+        # from this one.
         from origin.services.deleted_task_purge import erase_notification_traces
 
-        erase_notification_traces([], [], task_ids=task_ids)
+        message_ids = _reminded_message_ids(
+            team_id, [channel_id for channel_id, _kind in chats], task_ids
+        )
+        erase_notification_traces([], message_ids, task_ids=task_ids)
         with batched_note_cleanup(), suppress_task_activity():
             project.delete()
         forget_deleted_notes(NOTE_TYPE_TASK, note_ids)
