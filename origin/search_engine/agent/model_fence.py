@@ -53,6 +53,7 @@ again would escape the web tags and hand web text to the model as workspace text
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 from origin.search_engine.agent.fence import (
@@ -81,7 +82,7 @@ FENCED_KEYS = frozenset(
 # tools an event or calendar id). `unfence_arguments` would also strip a fence
 # the model copied into an argument.
 _PEOPLE = frozenset({"username"})
-_ATTENDEE_NAMES = frozenset({"displayName"})
+_EVENT_TEXT = frozenset({"displayName", "location", "account_label"})
 FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
     # A project label's name (MIP-882). The model addresses a label by id, so the name is
     # display text; `list_project_tags` returns it under its own key because the key `name`
@@ -95,10 +96,27 @@ FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
     "get_sprint_summary": frozenset({"name"}),
     "list_sprints": frozenset({"name"}),
     "list_note_folders": frozenset({"name"}),
+    "delete_sprint": frozenset({"name"}),
+    "manage_sprint": frozenset({"name"}),
+    "delete_note_folder": frozenset({"name"}),
+    "manage_note_folder": frozenset({"name", "previous_name"}),
+    "list_note_access": frozenset({"name", "username"}),
+    # `name` is a milestone folder's here, and `folder_name` the folder a milestone is in.
+    "list_milestones": frozenset({"name", "folder_name"}),
+    "list_my_milestones": frozenset({"folder_name"}),
+    "manage_milestone": frozenset({"name", "from_project_name"}),
+    # A project's name, under `name`.
+    "manage_project": frozenset({"name"}),
+    # A mention group's name and description, the places it is linked to, and its people.
+    "list_mention_groups": frozenset({"name", "description", "username"}),
     # A person's display name.
-    "get_team_members": _PEOPLE,
+    # `role` is free text on the profile.
+    "get_team_members": _PEOPLE | {"role"},
     "list_project_members": _PEOPLE,
-    "list_channel_members": _PEOPLE,
+    "list_channel_members": _PEOPLE | {"channel_title"},
+    # The titles of the two tasks of an edge.
+    "list_task_dependencies": frozenset({"blocker_title", "blocked_title"}),
+    "update_task_dependencies": frozenset({"blocker_title", "blocked_title"}),
     # The sender of a chat message; its text is fenced by the tool itself.
     "fetch_chat_thread": frozenset({"sender_username"}),
     # A mention's sender and the chat's title (MIP-917). The chips under the
@@ -108,8 +126,20 @@ FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
     "get_workload_distribution": _PEOPLE,
     "get_top_task_closers": _PEOPLE,
     "get_milestone_assignee_counts": _PEOPLE,
-    "get_milestone_summary": _PEOPLE,
+    "get_milestone_summary": _PEOPLE | {"folder_name"},
     "get_current_user": _PEOPLE,
+    "assign_task": frozenset({"assignee_username"}),
+    "create_task": frozenset({"assignee_username"}),
+    "fetch_note_history": frozenset({"saved_by"}),
+    # The sender, and what the item says: a report, a notice or a message body.
+    "list_my_inbox": frozenset(
+        {"sender_username", "item_body", "heading", "text", "content", "name"}
+    ),
+    # A question as it was typed.
+    "search_past_conversations": frozenset({"question"}),
+    # What GitHub says was typed by whoever made the commit or named the file.
+    "list_pr_commits": frozenset({"author"}),
+    "list_pr_files": frozenset({"filename", "previous_filename"}),
     # Not in MIP-801's list: `actor.username` on every history entry. And
     # `via.key_name` (MIP-870): whoever creates an API key names it, and a write
     # through that key stamps the name on the entry. Nothing takes it back as an
@@ -118,18 +148,20 @@ FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
     # A calendar's name. An EVENT's `summary` (list/create/update_calendar_event)
     # is already fenced by `calendar.shape_event`; it is listed for
     # `create_calendar_event` so the fence holds if that changes. Idempotent.
-    "list_calendars": frozenset({"summary"}),
-    "create_calendar_event": frozenset({"summary", "displayName"}),
+    # A connected account's `label` (`account_label` on event reads) is shown beside it.
+    "list_calendars": frozenset({"summary", "label", "account_label"}),
+    "create_calendar_event": _EVENT_TEXT | {"summary"},
     # A calendar attendee's name (MIP-867), `attendees[].displayName` out of
     # `calendar.shape_event`. Google lets whoever creates an event write the
     # name of each attendee, so it is not the invitee's own word. The model
     # addresses attendees by `email`, which stays bare: `attendees` in the
     # create/update tools is a list of emails and nothing takes a name back.
-    # `get_my_schedule` is the fourth caller of `shape_event`.
-    "list_calendar_events": _ATTENDEE_NAMES,
-    "get_calendar_event": _ATTENDEE_NAMES,  # MIP-1059
-    "update_calendar_event": _ATTENDEE_NAMES,
-    "get_my_schedule": _ATTENDEE_NAMES,
+    # `get_my_schedule` is the fourth caller of `shape_event`. An event's `location` is typed
+    # by its creator too.
+    "list_calendar_events": _EVENT_TEXT | {"label"},
+    "get_calendar_event": _EVENT_TEXT,  # MIP-1059
+    "update_calendar_event": _EVENT_TEXT,
+    "get_my_schedule": _EVENT_TEXT,
 }
 
 # User-typed, but the model passes them back to a write tool verbatim, so
@@ -138,13 +170,23 @@ FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
 # test can refuse a key in both.
 EXEMPT_KEYS = {
     "tags": "a task's tag names: identifiers the model passes back verbatim as `tags=[...]`",
+    "tagName": "one tag name inside `tags`",
+    "tag_name": "a tag name, as in `tags`",
+    "custom_status": "a project's status name: passed back verbatim as `custom_status=`",
+    "category": "a to-do category: passed back by name, and only its owner sees it",
+    "category_name": "a to-do category, as `category`",
+    "email": "an address: passed back to the calendar and people tools",
+    "creator_email": "an address, as `email`",
+    "organizer_email": "an address, as `email`",
+    "code": "a project's short code: the prefix of its display ids",
 }
 
 # (tool, key) exemptions: the key is fenced in other tools, but here it holds
 # an identifier.
 EXEMPT_TOOL_KEYS = {
     ("list_project_tags", "name"): (
-        "a tag name: an identifier the model passes back verbatim as `tags=[...]`"
+        "a tag name (`tags=[...]`) or a status name in `statuses` (`custom_status=`): "
+        "identifiers the model passes back verbatim"
     ),
 }
 
@@ -195,6 +237,39 @@ def fence_for_model(value: Any, tool_name: str | None = None) -> Any:
     dict is also what the chips and the persisted step are built from.
     """
     return _fence_keys(value, FENCED_KEYS | FENCED_KEYS_BY_TOOL.get(tool_name or "", frozenset()))
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """Every string in `value`, at any depth."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _fenced_key_values(value: Any, keys: frozenset[str]) -> Iterator[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in keys and isinstance(item, str):
+                yield item
+            else:
+                yield from _fenced_key_values(item, keys)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _fenced_key_values(item, keys)
+
+
+def echoes_other_text(value: Any, tool_name: str | None, arguments: Any) -> bool:
+    """Whether `value` (a result of `tool_name`) holds text under a fenced key that is not one
+    of the caller's own `arguments`. For a surface that sends results bare and says once, in
+    words, that they carry text people wrote."""
+    keys = FENCED_KEYS | FENCED_KEYS_BY_TOOL.get(tool_name or "", frozenset())
+    own = {text.strip() for text in _strings(arguments)}
+    return any(text.strip() and text.strip() not in own for text in _fenced_key_values(value, keys))
 
 
 def _fence_keys(value: Any, keys: frozenset[str]) -> Any:
