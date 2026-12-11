@@ -26,6 +26,7 @@ Two kinds of test:
 import json
 import re
 from pathlib import Path
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -43,6 +44,10 @@ from origin.models.chat.unified_models import (
 )
 from origin.models.common.team_models import TeamMembers
 from origin.models.task.task_models import TaskMaster
+from origin.serializers.chat.unified_serializers import (
+    ChannelMemberSerializer,
+    MessageSerializer,
+)
 from origin.tests.cross_team_fixtures import CrossTeamTestCase
 from origin.tests.test_base import BaseAPITestCase
 
@@ -153,6 +158,28 @@ class ChannelListQueryCountTests(BaseAPITestCase):
         self.assertEqual(len(message["mentions"]), 1)
         self.assertEqual(small, large, f"grew with the data:\n{self._show(sqls)}")
         self.assertEqual(large, CHANNEL_LIST_BUDGET, f"budget:\n{self._show(sqls)}")
+
+    def test_the_nested_serializers_are_built_once_for_the_whole_list(self):
+        """A serializer deep-copies its fields the first time it is used, so one per row made
+        that copy most of the cost of the latest messages (MIP-3071)."""
+        self._add_channels(self.N)
+        built = []
+
+        def spy(serializer_class):
+            original = serializer_class.get_fields
+
+            def get_fields(serializer):
+                built.append(serializer_class.__name__)
+                return original(serializer)
+
+            return mock.patch.object(serializer_class, "get_fields", get_fields)
+
+        with spy(MessageSerializer), spy(ChannelMemberSerializer):
+            _, rows, _ = self._measure()
+
+        self.assertEqual(sum(row["latestMessage"] is not None for row in rows), 2 * self.N)
+        self.assertEqual(sum(bool(row["members"]) for row in rows), self.N)
+        self.assertEqual(sorted(built), ["ChannelMemberSerializer", "MessageSerializer"])
 
     def test_the_paged_list_costs_the_same(self):
         """Paging narrows the rows, not the per-page work."""
