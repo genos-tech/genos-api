@@ -9,8 +9,11 @@ the asker's own typeahead.
 This is the "Source-audience" privacy rule:
   * Leak-proof: a viewer never sees an answer derived from content they can't
     access (the answer body itself can quote a source, not just the chips).
-  * Fail-closed: a source we can't classify (or whose row is gone) drops the
-    whole run rather than risk over-sharing.
+  * Fail-closed: a source we can't classify (or whose row is gone, or soft
+    deleted, or in a deleted project) drops the whole run rather than risk
+    over-sharing.
+  * Current: every audience is read from the rows as they are now, so the same
+    rule answers at collection time and when the answer is shown.
   * Mentions count (MIP-980): an @/# mention puts the object's title in the
     prompt, so `audit_run` audits the run's persisted mentions like sources.
   * Anonymous: collected answers carry no asker identity — teammates inside
@@ -25,11 +28,13 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from origin.models.chat.unified_models import Channel
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMembers
+from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import (
     chat_acl_user_ids,
@@ -40,10 +45,12 @@ from origin.search_engine.agent.acl import (
 )
 from origin.search_engine.chunkers.base import (
     CHAT_TYPE_LABEL,
+    CHAT_TYPE_PM,
     NOTE_TYPE_CHAT,
     NOTE_TYPE_PERSONAL,
     NOTE_TYPE_TASK,
 )
+from origin.services.live_projects import live_project_ids
 
 # Minimum audience for a collected answer. The asker is always inside the
 # intersection (the agent only ever retrieves content the asker is allowed to
@@ -71,6 +78,42 @@ def _int_or_none(value: Any) -> Optional[int]:
         return None
 
 
+def _in_deleted_project(project_id) -> bool:
+    """Everything under a soft-deleted project is as gone as the project (MIP-1621)."""
+    pid = _int_or_none(project_id)
+    return pid is not None and not live_project_ids([pid])
+
+
+def _in_deleted_project_chat(chat_type_code: int, channel_id) -> bool:
+    """`_in_deleted_project` for a project chat. `channel_id` is a known channel of that kind."""
+    if chat_type_code != CHAT_TYPE_PM or not channel_id:
+        return False
+    return Channel.objects.filter(id=channel_id, project__is_deleted=True).exists()
+
+
+def _project_member_ids(project_id: int) -> Optional[set[str]]:
+    if _in_deleted_project(project_id):
+        return None
+    return {
+        str(uid)
+        for uid in ProjectMembers.objects.filter(project_id=project_id).values_list(
+            "attendee_id", flat=True
+        )
+        if uid
+    }
+
+
+def _task_audience(task_id: int) -> Optional[set[str]]:
+    row = (
+        TaskMaster.objects.filter(task_id=task_id)
+        .values("project_id", "assignee_id", "reporter_id", "is_deleted")
+        .first()
+    )
+    if row is None or row["is_deleted"] or _in_deleted_project(row["project_id"]):
+        return None
+    return task_acl_user_ids(row["project_id"], row["assignee_id"], row["reporter_id"])
+
+
 def source_acl_user_ids(
     source: dict[str, Any], asker_id: Optional[str] = None
 ) -> Optional[set[str]]:
@@ -95,60 +138,43 @@ def source_acl_user_ids(
         # Milestones are project-scoped. Their index ACL is project members +
         # assignees + reporter; resolving members-only here keeps the answer's
         # audience a SUBSET of the milestone chunk's own audience (never
-        # over-shares). Legacy sources without a project_id fall back to the
-        # backing task's ACL.
+        # over-shares). The project is the one the milestone is in NOW. A source
+        # without a milestone id falls back to its project, then to the backing
+        # task's ACL.
         pid = _int_or_none(source.get("project_id"))
+        mid = _int_or_none(str(source.get("entity_id") or "").removeprefix("milestone:"))
+        if mid is not None:
+            row = (
+                MilestoneMaster.objects.filter(milestone_id=mid)
+                .values("project_id", "is_deleted")
+                .first()
+            )
+            if row is None or row["is_deleted"]:
+                return None
+            pid = row["project_id"]
         if pid is not None:
-            return {
-                str(uid)
-                for uid in ProjectMembers.objects.filter(project_id=pid).values_list(
-                    "attendee_id", flat=True
-                )
-                if uid
-            }
+            return _project_member_ids(pid)
         tid = _int_or_none(source.get("task_id"))
-        if tid is None:
-            return None
-        row = (
-            TaskMaster.objects.filter(task_id=tid)
-            .values("project_id", "assignee_id", "reporter_id")
-            .first()
-        )
-        if row is None:
-            return None
-        return task_acl_user_ids(row["project_id"], row["assignee_id"], row["reporter_id"])
+        return None if tid is None else _task_audience(tid)
 
     if etype == "chat":
         code = _CHAT_CODE_BY_LABEL.get(source.get("chat_type"))
         chat_id = source.get("chat_id")
         if code is None or not chat_id:
             return None
-        return chat_acl_user_ids(code, chat_id)
+        members = chat_acl_user_ids(code, chat_id)
+        # `members` first: it answers a malformed id before the query below sees it.
+        if members and _in_deleted_project_chat(code, chat_id):
+            return None
+        return members
 
     if etype == "task":
         tid = _int_or_none(source.get("task_id"))
-        if tid is None:
-            return None
-        row = (
-            TaskMaster.objects.filter(task_id=tid)
-            .values("project_id", "assignee_id", "reporter_id")
-            .first()
-        )
-        if row is None:
-            return None
-        return task_acl_user_ids(row["project_id"], row["assignee_id"], row["reporter_id"])
+        return None if tid is None else _task_audience(tid)
 
     if etype == "project":
         pid = _int_or_none(source.get("project_id"))
-        if pid is None:
-            return None
-        return {
-            str(uid)
-            for uid in ProjectMembers.objects.filter(project_id=pid).values_list(
-                "attendee_id", flat=True
-            )
-            if uid
-        }
+        return None if pid is None else _project_member_ids(pid)
 
     if etype == "note":
         nid = _int_or_none(source.get("note_id"))
@@ -164,7 +190,7 @@ def source_acl_user_ids(
             row = (
                 TaskNoteMaster.objects.filter(note_id=nid).values("owner_id", "project_id").first()
             )
-            if row is None:
+            if row is None or _in_deleted_project(row["project_id"]):
                 return None
             return task_note_acl_user_ids(
                 owner_id=row["owner_id"], project_id=row["project_id"], note_id=nid
@@ -175,7 +201,7 @@ def source_acl_user_ids(
             .values("owner_id", "channel_id", "chat_type")
             .first()
         )
-        if row is None:
+        if row is None or _in_deleted_project_chat(row["chat_type"], row["channel_id"]):
             return None
         return chat_note_acl_user_ids(
             owner_id=row["owner_id"],
@@ -248,8 +274,27 @@ def _intersect_audiences(a: set[str], b: set[str]) -> set[str]:
     return both
 
 
+def _audience_of(
+    source: dict[str, Any], asker_id: Optional[str], audiences: Optional[dict]
+) -> Optional[set[str]]:
+    """`source_acl_user_ids`, looked up once per distinct source when the caller passes a dict
+    for it. The key is the source's ids and flags, which is all the rule reads (it has to work
+    on what is kept after retention). The dict must not outlive the request: access changes."""
+    if audiences is None:
+        return source_acl_user_ids(source, asker_id)
+    from origin.search_engine.agent.controller import id_only_source  # noqa: PLC0415
+
+    key = (asker_id, *sorted(id_only_source(source).items()))
+    if key not in audiences:
+        audiences[key] = source_acl_user_ids(source, asker_id)
+    return audiences[key]
+
+
 def shareable_acl_for_sources(
-    sources: list[dict[str, Any]], asker_id: Optional[str] = None
+    sources: list[dict[str, Any]],
+    asker_id: Optional[str] = None,
+    *,
+    audiences: Optional[dict] = None,
 ) -> Optional[list[str]]:
     """The sorted users who may see an answer built from `sources`, or `None`
     if the answer must NOT be collected.
@@ -266,7 +311,7 @@ def shareable_acl_for_sources(
 
     intersection: Optional[set[str]] = None
     for src in sources:
-        acl = source_acl_user_ids(src, asker_id)
+        acl = _audience_of(src, asker_id, audiences)
         if acl is None:
             return None  # unclassifiable source → fail closed
         intersection = acl if intersection is None else _intersect_audiences(intersection, acl)
@@ -278,7 +323,9 @@ def shareable_acl_for_sources(
     return sorted(intersection)
 
 
-def audit_run(run) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
+def audit_run(
+    run, *, audiences: Optional[dict] = None
+) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
     """`(sources, audience)` of a run: the sources its tools read, and the
     sorted users who may see an answer built on them, or `None` when it must
     NOT be collected. The one place the rule is applied to a run
@@ -312,7 +359,9 @@ def audit_run(run) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
     if mention_sources is None:
         return sources, None
     asker_id = str(run.user_id) if run.user_id else None
-    return sources, shareable_acl_for_sources(sources + mention_sources, asker_id=asker_id)
+    return sources, shareable_acl_for_sources(
+        sources + mention_sources, asker_id=asker_id, audiences=audiences
+    )
 
 
 def shareable_acl_for_run(run) -> Optional[list[str]]:

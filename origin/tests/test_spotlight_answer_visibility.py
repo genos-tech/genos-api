@@ -14,6 +14,7 @@ drop the run.
 """
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.source_visibility import (
     shareable_acl_for_sources,
@@ -22,10 +23,10 @@ from origin.search_engine.agent.source_visibility import (
 from origin.tests.test_base import BaseAPITestCase
 
 
-def _milestone_source(project_id=None, task_id=None):
+def _milestone_source(project_id=None, task_id=None, milestone_id=None):
     return {
         "entity_type": "milestone",
-        "entity_id": "milestone:1",
+        "entity_id": f"milestone:{milestone_id}" if milestone_id else None,
         "project_id": str(project_id) if project_id is not None else None,
         "task_id": str(task_id) if task_id is not None else None,
     }
@@ -68,13 +69,20 @@ class SpotlightAnswerVisibilityTests(BaseAPITestCase):
 
     def test_milestone_without_ids_or_row_fails_closed(self):
         self.assertIsNone(source_acl_user_ids(_milestone_source()))
+        self.assertIsNone(
+            source_acl_user_ids(
+                _milestone_source(project_id=self.project.project_id, milestone_id=999999)
+            )
+        )
         self.assertIsNone(source_acl_user_ids(_milestone_source(task_id=999999)))
 
     def test_milestone_citing_answer_is_collected(self):
         # The original prod bug: a milestone chip dropped the whole run.
-        acl = shareable_acl_for_sources(
-            [_milestone_source(project_id=self.project.project_id)], asker_id=self.uid
+        milestone = MilestoneMaster.objects.create(team=self.team, project=self.project, title="M")
+        source = _milestone_source(
+            project_id=self.project.project_id, milestone_id=milestone.milestone_id
         )
+        acl = shareable_acl_for_sources([source], asker_id=self.uid)
         self.assertEqual(acl, sorted({self.uid, self.uid2}))
 
     # ---- todo sources (asker-only audience) ----

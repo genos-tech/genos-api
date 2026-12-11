@@ -3,6 +3,8 @@
 ONE definition, used by every consumer so they cannot drift:
 
   * `chunkers/spotlight_answer_chunker.py` -- decides what is indexed;
+  * `readable_hits` -- the search view's check, before a collected answer is
+    shown, that the searcher may still read everything it was built from;
   * the `GET /api/v2/agent/shared-answers/` list -- shows a person exactly
     what is currently collected from them;
   * `purge._resolve_spotlight_answers` -- the sweep that removes chunks the
@@ -50,8 +52,9 @@ from __future__ import annotations
 
 import logging
 import threading
+import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from django.db import connection
 from django.db.models import Q, QuerySet
@@ -64,6 +67,13 @@ log = logging.getLogger(__name__)
 SKIP = "skip"
 WITHHELD = "withheld"
 COLLECT = "collect"
+
+# The index lane (entity type) of a collected answer.
+LANE = "spotlight_answer"
+
+# The most answer hits one search judges (each costs queries); further ones are left out. The
+# app asks for 20 results, so this only bounds a caller that asks for more.
+MAX_JUDGED_HITS = 20
 
 # Only clean completions are worth collecting (mirrors the conversation lane /
 # the F2 sampler scope): rejected / step_cap / error runs are not durable.
@@ -89,16 +99,15 @@ def completed_runs() -> QuerySet:
     )
 
 
-def opted_out_user_ids() -> set[str]:
+def opted_out_user_ids(among: Optional[Iterable[str]] = None) -> set[str]:
     """Ids (as text -- `AgentRun.user_id` is a CharField) of users who turned
-    "let my answers help teammates" off. Usually a handful, so it is loaded
-    once per pass instead of joined per run."""
-    return {
-        str(uid)
-        for uid in CustomUser.objects.filter(share_answers_with_team=False).values_list(
-            "id", flat=True
-        )
-    }
+    "let my answers help teammates" off, loaded once per pass instead of joined
+    per run. `among` limits it to those users, for a request that judges only a
+    few runs."""
+    users = CustomUser.objects.filter(share_answers_with_team=False)
+    if among is not None:
+        users = users.filter(id__in=list(among))
+    return {str(uid) for uid in users.values_list("id", flat=True)}
 
 
 # The `AgentSession` columns that bind a session to the thread, note, task or
@@ -149,7 +158,8 @@ def still_shareable(runs: QuerySet) -> QuerySet:
     object is unclassifiable, stays in the index with its old, wider ACL after
     this sweep. A reindex pass re-judges the runs it visits (an incremental one
     only the recent ones), and `rejudge_team_answers` does it for every
-    collected run that carries mentions."""
+    collected run that carries mentions. Until then `readable_hits` keeps such
+    a copy from being shown to anyone the rule now leaves out."""
     return (
         runs.filter(withheld_from_team_answers=False)
         .exclude(user_id__in=opted_out_user_ids())
@@ -171,8 +181,9 @@ def is_first_turn(run: AgentRun) -> bool:
     ).exists()
 
 
-def judge_run(run: AgentRun, *, opted_out: set[str]) -> Verdict:
-    """The single rule for "is this run collected into the team lane"."""
+def judge_run(run: AgentRun, *, opted_out: set[str], audiences: Optional[dict] = None) -> Verdict:
+    """The single rule for "is this run collected into the team lane". `audiences` lets one
+    request that judges several runs look each source up once (`audit_run`)."""
     if run.status != INDEXABLE_STATUS:
         return Verdict(SKIP)
     query = (run.query or "").strip()
@@ -203,11 +214,74 @@ def judge_run(run: AgentRun, *, opted_out: set[str]) -> Verdict:
     # that off this module's import path and out of any ingestion import cycle.
     from origin.search_engine.agent.source_visibility import audit_run  # noqa: PLC0415
 
-    sources, acl = audit_run(run)
+    sources, acl = audit_run(run, audiences=audiences)
     if acl is None:
         # Built from private / unclassifiable sources or mentions.
         return Verdict(WITHHELD, sources=sources)
     return Verdict(COLLECT, sources=sources, acl=acl)
+
+
+def readable_hits(results: list[dict], *, team_id: str, user_id: str) -> list[dict]:
+    """Search `results` without the collected answers this searcher may not read NOW.
+
+    The audience stored on a chunk is the one the answer had when it was collected, and access
+    can end afterwards. So each answer hit is judged again before it is shown, by the collection
+    rule itself (`judge_run`), and its audience is matched the way the query matches the stored
+    one. A hit that cannot be judged is left out. Every caller of `search()` that can return
+    this lane passes its results through here (today that is the search view). A search with no
+    answer hit costs nothing extra.
+    """
+    hits = [r for r in results if r.get("entity_type") == LANE]
+    if not hits:
+        return results
+    try:
+        readable = _readable_entity_ids(hits, team_id=team_id, user_id=user_id)
+    except Exception:  # noqa: BLE001 — unjudged answers are not shown
+        log.exception("Could not judge %d collected answer(s); leaving them out", len(hits))
+        readable = set()
+    return [r for r in results if r.get("entity_type") != LANE or r.get("entity_id") in readable]
+
+
+def _readable_entity_ids(hits: list[dict], *, team_id: str, user_id: str) -> set[str]:
+    # Lazy: search.py is the query side and imports far more than this module should.
+    from origin.search_engine.search import _viewer_acl_terms  # noqa: PLC0415
+
+    viewer = set(_viewer_acl_terms(team_id, user_id))
+    entity_ids: dict[uuid.UUID, str] = {}
+    for hit in hits[:MAX_JUDGED_HITS]:
+        entity_id = str(hit.get("entity_id") or "")
+        run_id = _as_uuid(entity_id.removeprefix(f"{LANE}:"))
+        if run_id is None:
+            log.warning("Leaving out a collected answer with a malformed id")
+        else:
+            entity_ids[run_id] = entity_id
+
+    # `AgentRun.user_id` is free text: a run whose asker is not a user id is left out, since
+    # nothing says whether they share their answers.
+    runs = [
+        run
+        for run in completed_runs().filter(run_id__in=entity_ids).prefetch_related("steps")
+        if _as_uuid(run.user_id) is not None
+    ]
+    opted_out = opted_out_user_ids(among={r.user_id for r in runs})
+    audiences: dict = {}
+    readable: set[str] = set()
+    for run in runs:
+        try:
+            verdict = judge_run(run, opted_out=opted_out, audiences=audiences)
+        except Exception:  # noqa: BLE001 — one unjudged answer must not hide the others
+            log.exception("Could not judge a collected answer; leaving it out")
+            continue
+        if verdict.state == COLLECT and viewer.intersection(verdict.acl or ()):
+            readable.add(entity_ids[run.run_id])
+    return readable
+
+
+def _as_uuid(value) -> Optional[uuid.UUID]:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
 
 
 def collectable_runs_for_user(
