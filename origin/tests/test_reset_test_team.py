@@ -14,7 +14,7 @@ from django.core.management.base import CommandError
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectTags
 from origin.models.skills.skill_models import Skill, SkillInstall
 from origin.models.task.task_models import TaskMaster
 from origin.services import team_reset
@@ -71,6 +71,40 @@ class ResetTestTeamTests(CheapFlushTransactionTestCase):
         self.assertEqual(str(event.team_id), str(self.team.team_id))
         self.assertGreater(event.metadata["found"]["projects"], 0)
         self._run("--apply")  # again: nothing left, no failure
+
+    def test_project_and_tags_are_all_that_is_left(self):
+        args = ("--project", "Pocketboard", "--tag", "bugfix", "--tag", "UI")
+
+        self._run(*args)  # a dry run makes nothing
+        self.assertFalse(ProjectMaster.objects.filter(project_name="Pocketboard").exists())
+
+        self._run(*args, "--apply")
+
+        project = ProjectMaster.objects.get(team=self.team)
+        self.assertEqual(project.project_name, "Pocketboard")
+        self.assertEqual(project.owner_id, self.team.owner_id)
+        self.assertTrue(
+            ProjectMembers.objects.filter(project=project, attendee=self.owner).exists()
+        )
+        self.assertEqual(
+            sorted(ProjectTags.objects.filter(project=project).values_list("tag_name", flat=True)),
+            ["UI", "bugfix"],
+        )
+        self.assertFalse(TaskMaster.objects.filter(team=self.team).exists())
+        self._run(*args, "--apply")  # again: the old one goes, one comes
+        self.assertEqual(ProjectMaster.objects.filter(team=self.team).count(), 1)
+
+    def test_a_bad_project_or_tag_is_refused_before_anything_goes(self):
+        before = self._counts()
+        for args in (
+            ("--tag", "UI"),
+            ("--project", " "),
+            ("--project", "P", "--tag", "UI", "--tag", "ui"),
+            ("--project", "P", "--tag", ""),
+        ):
+            with self.assertRaises(CommandError):
+                self._run(*args, "--apply")
+        self.assertEqual(self._counts(), before)
 
     def _refused(self):
         before = TaskMaster.objects.filter(team=self.team).count()

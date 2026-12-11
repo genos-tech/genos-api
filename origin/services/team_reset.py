@@ -253,6 +253,35 @@ def _steps(team):
     yield "sample data markers", lambda: SampleDataMarker.objects.filter(team_id=tid).delete()
 
 
+def seed_problem(name, tags) -> str | None:
+    """Why `seed_project` could not take these, or None. Asked before the reset deletes."""
+    from origin.services.project_catalog import TAG_NAME_MAX
+    from origin.services.project_manage import NAME_MAX
+
+    if name is None:
+        return "--tag needs --project" if tags else None
+    if not 0 < len(name.strip()) <= NAME_MAX:
+        return f"--project must be 1 to {NAME_MAX} characters"
+    if any(not 0 < len(tag) <= TAG_NAME_MAX for tag in tags):
+        return f"--tag must be 1 to {TAG_NAME_MAX} characters"
+    if len({tag.lower() for tag in tags}) != len(tags):
+        return "--tag was given twice"
+    return None
+
+
+def seed_project(team_id, name: str, tags):
+    """The one empty project a test run starts from, owned by the team's owner."""
+    from origin.services.project_catalog import add_project_tag
+    from origin.services.project_manage import create_project
+
+    team = TeamMaster.objects.get(team_id=team_id)
+    with transaction.atomic():
+        project = create_project(team=team, owner=team.owner, name=name)
+        for tag in tags:
+            add_project_tag(project, tag)
+    return project
+
+
 def reset(team_id) -> dict[str, int]:
     """Empty the team. Returns how many deletes of each kind failed (empty when all went).
 
