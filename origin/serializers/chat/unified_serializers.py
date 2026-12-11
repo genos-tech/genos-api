@@ -55,6 +55,12 @@ class UserLiteSerializer(serializers.Serializer):
     isSystemUser = serializers.BooleanField(source="is_system_user", read_only=True)
 
 
+# The columns `UserLiteSerializer` reads, for a queryset that loads people only to send them: a
+# whole user row decrypts every personal field it carries as it loads. ADDING A FIELD ABOVE? Add
+# it here too, or each person is one more query.
+USER_LITE_FIELDS = ("id", "username", "email", "profile_image_file_name", "is_system_user")
+
+
 class MessageReactionSerializer(serializers.ModelSerializer):
     """One reaction row, embedded inside `MessageSerializer.reactions`.
 

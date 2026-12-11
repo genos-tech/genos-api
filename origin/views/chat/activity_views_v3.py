@@ -32,16 +32,22 @@ import json
 import uuid
 from datetime import datetime, timedelta
 
-from django.db.models import Q
+from django.db.models import Prefetch, Q, TextField
+from django.db.models.functions import Cast
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.chat.unified_models import Activity, Channel, Message
+from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
-from origin.serializers.chat.unified_serializers import ActivitySerializer, attachments_prefetch
+from origin.serializers.chat.unified_serializers import (
+    USER_LITE_FIELDS,
+    ActivitySerializer,
+    attachments_prefetch,
+)
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_readable_comment_row_ids,
@@ -84,6 +90,12 @@ _UNSENT_TASK_FIELDS = (
     "custom_field_values",
     "mentioned_user_ids",
 )
+
+
+def _sent_people():
+    """The queryset a row's people are prefetched with: the columns the feed sends, no others.
+    `_base_manager`, as a join is: no default-manager filter may hide an actor or a sender."""
+    return CustomUser._base_manager.only(*USER_LITE_FIELDS)
 
 
 # The surfaces a client may file an activity on: a task body and the three note types (the sockets
@@ -410,10 +422,8 @@ class ActivityListView(AuthenticatedAPIView):
             )
             .exclude(id__in=lost_ids)
             .select_related(
-                "actor",
                 "channel",
                 "message",
-                "message__sender",
                 "message__channel",
                 "message__task",
                 "message__task__project",
@@ -421,6 +431,10 @@ class ActivityListView(AuthenticatedAPIView):
             # The row says of its task only `displayId` and `taskStatus` (MIP-2748).
             .defer(*(f"message__task__{field}" for field in _UNSENT_TASK_FIELDS))
             .prefetch_related(
+                # Each person read once and shared by their rows (MIP-3071). A join built a user
+                # per row and decrypted the same address 200 times for one actor.
+                Prefetch("actor", queryset=_sent_people()),
+                Prefetch("message__sender", queryset=_sent_people()),
                 "message__reactions__user",
                 "message__mentions",
                 attachments_prefetch("message__attachments"),
@@ -464,11 +478,13 @@ class ActivityListView(AuthenticatedAPIView):
                 )
                 .exclude(id__in=lost_ids)
                 .order_by("-ts_created_at", "-id")
-                .values_list("id", "is_read")[: _MAX_LISTED_IDS + 1]
+                # As text from the database: it writes an id exactly as `str(UUID)` does, and
+                # thousands of UUID objects were built only to be turned back into strings.
+                .values_list(Cast("id", output_field=TextField()), "is_read")[: _MAX_LISTED_IDS + 1]
             )
             complete = len(held) <= _MAX_LISTED_IDS
-            extra["ids"] = [str(i) for i, _ in held] if complete else None
-            extra["unread_ids"] = [str(i) for i, read in held if not read] if complete else None
+            extra["ids"] = [i for i, _ in held] if complete else None
+            extra["unread_ids"] = [i for i, read in held if not read] if complete else None
         return Response(
             {
                 **extra,
