@@ -1725,7 +1725,9 @@ SEARCH_ENGINE = {
     #   - `message_retention_days`: chat history window visible to the
     #     user (older messages are hidden, never deleted — upgrading
     #     restores them).
-    #   - `upload_max_mb`: per-file attachment size ceiling.
+    #   - `upload_max_mb`: per-file attachment size ceiling. Never above
+    #     `upload_limits.ABSOLUTE_MAX_UPLOAD_BYTES`: the edge in front of
+    #     the api caps the request body.
     # A limit value of `None` (or a missing key) means unlimited.
     # All dimensions are LIVE. Tune per environment without a deploy
     # via the TIER_QUOTAS_JSON env override below; canonical rationale
@@ -1907,7 +1909,7 @@ SEARCH_ENGINE = {
             "task_create_monthly": None,
             "note_create_monthly": None,
             "message_retention_days": None,  # unlimited from pro up
-            "upload_max_mb": 100,
+            "upload_max_mb": 95,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
@@ -1937,7 +1939,7 @@ SEARCH_ENGINE = {
             "task_create_monthly": None,
             "note_create_monthly": None,
             "message_retention_days": None,
-            "upload_max_mb": 200,
+            "upload_max_mb": 95,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
