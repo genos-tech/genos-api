@@ -26,16 +26,20 @@ collected answer is always a subset of every source's own audience.
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Any, Optional
 
-from origin.models.chat.unified_models import Channel
+from django.db.models import Q
+
+from origin.models.chat.unified_models import Channel, Message
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
-from origin.models.task.task_models import TaskMaster
+from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.acl import (
     chat_acl_user_ids,
     chat_note_acl_user_ids,
@@ -323,6 +327,54 @@ def shareable_acl_for_sources(
     return sorted(intersection)
 
 
+def _uuid_or_none(value: Any) -> Optional[uuid.UUID]:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+def removed_since(sources: list[dict[str, Any]], since: Optional[datetime]) -> bool:
+    """True if a chat message or task comment within `sources` was removed at or after `since`,
+    or if that cannot be told. A thread is checked by its root, a chat without a thread as a
+    whole. Notes are not checked. At most three queries per call."""
+    if since is None:
+        return True
+    channels: set[uuid.UUID] = set()
+    roots: set[uuid.UUID] = set()
+    tasks: set[int] = set()
+    for source in sources:
+        etype = source.get("entity_type")
+        if etype == "chat":
+            root = _uuid_or_none(source.get("thread_id"))
+            if root is not None:
+                roots.add(root)
+                continue
+            channel = _uuid_or_none(source.get("chat_id"))
+            if channel is None:
+                return True
+            channels.add(channel)
+        elif etype in ("task", "milestone"):
+            tid = _int_or_none(source.get("task_id"))
+            if tid is not None:
+                tasks.add(tid)
+    if roots and Message.objects.filter(pk__in=roots).count() != len(roots):
+        return True
+    if channels or roots:
+        # `ts_updated_at` is stamped by the same save and is the indexed column.
+        if (
+            Message.objects.filter(deleted_at__gte=since, ts_updated_at__gte=since)
+            .filter(Q(channel_id__in=channels) | Q(pk__in=roots) | Q(thread_root_id__in=roots))
+            .exists()
+        ):
+            return True
+    return bool(tasks) and (
+        TaskComments.objects.filter(
+            task_id__in=tasks, is_deleted=True, ts_updated_at__gte=since
+        ).exists()
+    )
+
+
 def audit_run(
     run, *, audiences: Optional[dict] = None
 ) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
@@ -341,7 +393,9 @@ def audit_run(
     `None` audience when:
       * no tool source was read: a mention alone never makes a run collectable;
       * a mention cannot be classified (unknown kind, missing id): fail closed;
-      * the intersection is empty (`shareable_acl_for_sources`).
+      * the intersection is empty (`shareable_acl_for_sources`);
+      * a message or task comment in what was audited was removed since the run started
+        (`removed_since`).
     """
     # Lazy import: `controller` pulls in the LLM client stack — keep it off the
     # module-import path so importing this helper is cheap and free of
@@ -359,9 +413,11 @@ def audit_run(
     if mention_sources is None:
         return sources, None
     asker_id = str(run.user_id) if run.user_id else None
-    return sources, shareable_acl_for_sources(
-        sources + mention_sources, asker_id=asker_id, audiences=audiences
-    )
+    audited = sources + mention_sources
+    acl = shareable_acl_for_sources(audited, asker_id=asker_id, audiences=audiences)
+    if acl is not None and removed_since(audited, run.started_at):
+        acl = None
+    return sources, acl
 
 
 def shareable_acl_for_run(run) -> Optional[list[str]]:
