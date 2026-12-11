@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from origin.models.common.api_key_models import SCOPE_READ, SCOPE_WRITE
 from origin.models.task.task_models import TaskComments
-from origin.tests.test_mcp_endpoint import McpBase
+from origin.tests.test_mcp_endpoint import MCP, McpBase
 from origin.views.public.mcp import tools
 
 NEW = {"update_comment", "delete_comment", "restore_task_body"}
@@ -152,3 +152,31 @@ class TestTheCallsWork(McpCommentBase):
         content = str(self.task.__class__.objects.get(pk=self.task.pk).content)
         self.assertIn("careful spec", content)
         self.assertNotIn("fragment", content)
+
+
+class TestOnTheCoreAddress(McpCommentBase):
+    """The address the Claude Code plugin connects to (MIP-3059)."""
+
+    def core_url(self):
+        return f"{MCP}/core?team_id={self.team.team_id}"
+
+    def test_a_comment_can_be_edited_there(self):
+        self._key(scope=SCOPE_WRITE)
+        cid = self.comment("first draft")
+
+        result = self._result(
+            self._call(
+                "update_comment",
+                {"task_id": "WRD-7", "comment_id": cid, "body_text": "second draft"},
+                url=self.core_url(),
+            )
+        )
+
+        self.assertFalse(result.get("isError"), result)
+        self.assertIn("second draft", str(self.row(cid).comment_body))
+
+    def test_it_lists_the_edit_and_the_restore(self):
+        self._key(scope=SCOPE_WRITE)
+        listed = self._result(self._rpc("tools/list", url=self.core_url()))["tools"]
+        names = {t["name"] for t in listed}
+        self.assertLessEqual({"update_comment", "restore_task_body"}, names)

@@ -26,7 +26,7 @@ CORE = "core"
 
 # The core: what the genos-workflow skill calls, plus the tools with the most real use in the
 # 2026-11-15..21 log window (MIP-1594, findings note). Not in it on purpose:
-# get_note_history, restore_task_body and restore_note_version (they are in the domains).
+# get_note_history and restore_note_version (they are in the domains).
 CORE_TOOLS: tuple[str, ...] = (
     "get_my_briefing",
     "search_workspace",
@@ -42,6 +42,9 @@ CORE_TOOLS: tuple[str, ...] = (
     "update_task",
     "update_tasks_bulk",
     "add_comment",
+    # MIP-3059: a client on `core` (the Claude Code plugin) must be able to fix what it wrote.
+    "update_comment",
+    "restore_task_body",
     "add_task_delivery",
     "find_task_by_delivery",
     "get_milestone_summary",
