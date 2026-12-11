@@ -1439,12 +1439,12 @@ GUIDE_NOTES: list[tuple[str, list]] = [
                     (
                         _B,
                         "Max — 500 asks and 150 web searches a day, unlimited "
-                        "tasks and notes, 100 MB uploads, unlimited Genos "
+                        "tasks and notes, 95 MB uploads, unlimited Genos "
                         "history, and a daily digest.",
                     ),
                     (
                         _B,
-                        "Enterprise — unlimited asks and searches, 200 MB "
+                        "Enterprise — unlimited asks and searches, 95 MB "
                         "uploads, arranged by contacting us rather than "
                         "bought in-app.",
                     ),
@@ -3122,11 +3122,11 @@ JAPANESE_GUIDE_NOTES: list[tuple[str, list]] = [
                     ),
                     (
                         _B,
-                        "Max：1日あたり500件の質問と150回のWeb検索、無制限のタスクとノート、100 MBのアップロード、無制限のGenos履歴、およびデイリーダイジェスト。",
+                        "Max：1日あたり500件の質問と150回のWeb検索、無制限のタスクとノート、95 MBのアップロード、無制限のGenos履歴、およびデイリーダイジェスト。",
                     ),
                     (
                         _B,
-                        "Enterprise：質問と検索は無制限で、最大200 MBのファイルをアップロードできます。アプリ内では購入できず、利用するにはお問い合わせが必要です。",
+                        "Enterprise：質問と検索は無制限で、最大95 MBのファイルをアップロードできます。アプリ内では購入できず、利用するにはお問い合わせが必要です。",
                     ),
                 ],
             ),

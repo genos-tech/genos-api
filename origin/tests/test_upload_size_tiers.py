@@ -9,6 +9,7 @@ attachment endpoints (the others share the exact same two-line guard).
 
 from types import SimpleNamespace
 
+from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 
@@ -18,7 +19,11 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine import quota
 from origin.views.utils.note_role import ROLE_OWNER
-from origin.views.utils.upload_limits import ABSOLUTE_MAX_UPLOAD_BYTES, check_upload_size
+from origin.views.utils.upload_limits import (
+    ABSOLUTE_MAX_UPLOAD_BYTES,
+    EDGE_REQUEST_LIMIT_BYTES,
+    check_upload_size,
+)
 
 from .test_base import BaseAPITestCase
 from .test_quota_monthly import TEST_QUOTAS, _search_engine_with_quotas
@@ -112,6 +117,36 @@ class FallbackBehaviorTests(UploadTestBase):
         res = check_upload_size(self.user, _stub_file(ABSOLUTE_MAX_UPLOAD_BYTES + 1))
         self.assertIsNotNone(res)
         self.assertEqual(res.status_code, 413)
+
+
+class EdgeLimitTests(UploadTestBase):
+    """Nothing the app accepts or advertises may be larger than what the edge
+    in front of it lets through."""
+
+    # Room for the multipart boundaries, part headers and the other form fields.
+    MULTIPART_ALLOWANCE = 256 * 1024
+
+    def test_the_ceiling_fits_under_the_edge_limit(self):
+        self.assertLess(
+            ABSOLUTE_MAX_UPLOAD_BYTES + self.MULTIPART_ALLOWANCE, EDGE_REQUEST_LIMIT_BYTES
+        )
+
+    def test_no_shipped_tier_promises_more_than_the_ceiling(self):
+        for tier, cfg in settings.SEARCH_ENGINE["TIER_QUOTAS"].items():
+            with self.subTest(tier=tier):
+                self.assertIsNotNone(cfg["upload_max_mb"])
+                self.assertLessEqual(cfg["upload_max_mb"] * MIB, ABSOLUTE_MAX_UPLOAD_BYTES)
+
+    @override_settings(
+        SEARCH_ENGINE=_search_engine_with_quotas(
+            {tier: {**cfg, "upload_max_mb": 500} for tier, cfg in TEST_QUOTAS.items()}
+        )
+    )
+    def test_a_larger_tier_value_is_capped(self):
+        self.assertIsNone(check_upload_size(self.user, _stub_file(ABSOLUTE_MAX_UPLOAD_BYTES)))
+        res = check_upload_size(self.user, _stub_file(ABSOLUTE_MAX_UPLOAD_BYTES + 1))
+        self.assertIsNotNone(res)
+        self.assertEqual(res.data["limit_mb"], 95)
 
 
 @override_settings(SEARCH_ENGINE=_search_engine_with_quotas(UPLOAD_QUOTAS))
