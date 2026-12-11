@@ -1,7 +1,8 @@
 """`python manage.py rotation_check` — did this container load the rotated secrets? (MIP-2687)
 
 Run by `rotate` (genos-platform tools/rotate) over `railway ssh` after each deploy. Prints one
-JSON line: a short SHA-256 of each secret's raw variable, and how session tokens are signed.
+JSON line: a short SHA-256 of each secret's raw variable, how session tokens are signed, and
+whether OpenSearch answers with the loaded settings.
 Never a value. Every listed secret is random or vendor-issued, so twelve hex characters of its
 hash say "same" or "different" and nothing else; a password a person chose must not be added.
 Writes nothing.
@@ -71,6 +72,18 @@ def token_report() -> dict:
     }
 
 
+def search_report() -> dict:
+    """One cheap request with this container's settings (TLS and sign-in). The error is its
+    class name only: a message could quote a setting."""
+    from origin.search_engine.opensearch_client import get_client
+
+    try:
+        get_client().info(request_timeout=10)
+    except Exception as exc:  # noqa: BLE001 - any failure is the answer
+        return {"ok": False, "error": type(exc).__name__}
+    return {"ok": True}
+
+
 class Command(BaseCommand):
     help = "Which secrets this container loaded (fingerprints) and how it signs session tokens."
 
@@ -81,6 +94,7 @@ class Command(BaseCommand):
                 {
                     "fingerprints": fingerprints,
                     "jwt": token_report(),
+                    "opensearch": search_report(),
                     "keyrings": {
                         "FIELD_ENCRYPTION_KEYS": len(settings.FIELD_ENCRYPTION_KEYS),
                         "BLIND_INDEX_KEYS": len(settings.BLIND_INDEX_KEYS),

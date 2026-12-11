@@ -156,6 +156,19 @@ class RotationCheck(SimpleTestCase):
             call_command("rotation_check", stdout=out)
         return out.getvalue(), json.loads(out.getvalue())
 
+    def test_it_says_whether_opensearch_answers(self):
+        with mock.patch("origin.search_engine.opensearch_client.get_client") as client:
+            _, report = self._run()
+        self.assertEqual(report["opensearch"], {"ok": True})
+        client.return_value.info.assert_called_once_with(request_timeout=10)
+
+    def test_a_failed_opensearch_request_names_the_error_class_only(self):
+        with mock.patch("origin.search_engine.opensearch_client.get_client") as client:
+            client.return_value.info.side_effect = ConnectionError("https://user:hunter2@host")
+            raw, report = self._run()
+        self.assertEqual(report["opensearch"], {"ok": False, "error": "ConnectionError"})
+        self.assertNotIn("hunter2", raw)
+
     def test_it_prints_fingerprints_and_never_a_value(self):
         value = "sk-" + "a" * 40
         raw, report = self._run(OPENAI_API_KEY=value, JWT_SECRET_KEY="j" * 40)
