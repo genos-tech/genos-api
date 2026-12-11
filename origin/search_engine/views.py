@@ -26,6 +26,7 @@ from rest_framework.response import Response
 from origin.search_engine.metered import metered_request
 from origin.search_engine.search import memory_exclude_lanes, search
 from origin.search_engine.search_budget import SearchUnavailable, search_slot
+from origin.search_engine.shared_answers import readable_hits
 from origin.services.archive import mark_archived_hits
 from origin.services.live_projects import gone_project_ids
 from origin.services.throttles import SearchThrottle, with_defaults
@@ -175,6 +176,11 @@ class SearchView(AuthenticatedAPIView):
                     )
             except SearchUnavailable:
                 return _try_again("search_unavailable")
+            # A collected answer is shown only to someone who can still read its sources
+            # (MIP-3074). Inside the slot: it is database work of the same search.
+            result["results"] = readable_hits(
+                result.get("results") or [], team_id=str(team_id), user_id=user_id
+            )
         # MIP-1852: archived items stay found and ranked as before; the row says it is archived.
         mark_archived_hits(result.get("results") or [])
         return Response(result, status=status.HTTP_200_OK)
