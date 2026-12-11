@@ -27,7 +27,6 @@ from oauth2_provider.exceptions import OAuthToolkitError
 from oauth2_provider.models import get_application_model
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from apis.mcp_oauth_settings import SCOPES
 from origin.models.common.mcp_connection_models import McpConnection
@@ -44,6 +43,7 @@ from origin.services import (
 )
 from origin.services.mcp_credential import McpOAuthCredential
 from origin.services.security_events import record_security_event
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.public.oauth_views import Library, describe_error, refusal
@@ -63,7 +63,7 @@ def _teams_of(user) -> list[TeamMaster]:
 
 
 class _ConsentBase(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [McpConsentThrottle]
 
     def initial(self, request, *args, **kwargs):

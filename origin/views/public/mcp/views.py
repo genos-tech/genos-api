@@ -20,7 +20,6 @@ from urllib.parse import urlparse
 from django.conf import settings
 from rest_framework import exceptions
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.api_key_models import SCOPE_READ
 from origin.search_engine.agent.tools.base import ToolContext
@@ -41,6 +40,7 @@ from origin.services import (
     security_events,
     write_volume,
 )
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.views.common.api_key_auth import ApiKeyAuthentication
 from origin.views.common.mcp_oauth_auth import McpOAuthAuthentication
 from origin.views.public.anonymous_throttle import McpAnonymousThrottle
@@ -134,7 +134,11 @@ class McpView(PublicApiView):
     # An API key, or a connected app's OAuth access token (MIP-1077). The OAuth one goes first
     # because both it and SimpleJWT read `Bearer`: it takes a token that is one of ours and
     # passes on any other, so a session JWT still reaches the permission's own refusal.
-    authentication_classes = [McpOAuthAuthentication, JWTAuthentication, ApiKeyAuthentication]
+    authentication_classes = [
+        McpOAuthAuthentication,
+        SessionJWTAuthentication,
+        ApiKeyAuthentication,
+    ]
     permission_classes = [HasCredential]
     throttle_classes = [McpApiThrottle]
     # POST only. Earlier MCP revisions opened a standalone SSE stream with

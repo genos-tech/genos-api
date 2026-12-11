@@ -28,7 +28,6 @@ from django.http import Http404, JsonResponse
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 
 from origin.models.common.security_event_models import SecurityAction
@@ -38,6 +37,7 @@ from origin.serializers.common.user_serializers import (
 )
 from origin.services import mfa, passkey_auth, passkey_challenges, passkeys, recent_auth
 from origin.services.security_events import record_security_event
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.common.mfa_views import _locked
@@ -238,7 +238,7 @@ class PasskeySecondStepView(_PublicPasskeyView):
 
 
 class _ReauthView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = with_defaults(PasskeyReauthThrottle)
 
     def initial(self, request, *args, **kwargs):

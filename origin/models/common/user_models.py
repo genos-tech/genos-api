@@ -122,6 +122,12 @@ class CustomUser(blind_index.BlindIndexMixin, AbstractBaseUser, PermissionsMixin
     profile_image_size_bytes = models.BigIntegerField(default=0, db_default=0, editable=False)
     profile_image_file_name = models.CharField(blank=True, null=True)
     is_offline_forced = models.BooleanField(default=False)
+    # Raised to end the sessions already open (`services/session_tokens`, MIP-3093).
+    token_version = models.PositiveIntegerField(default=0, db_default=0, editable=False)
+    # The login family that stayed signed in through the last raise, or "".
+    token_version_kept_family = models.CharField(
+        max_length=64, blank=True, default="", db_default="", editable=False
+    )
     custom_status = models.CharField(max_length=50, blank=True, null=True)
     # Absolute UTC instant at which the custom status auto-clears — Slack's
     # "clear status after". NULL = never expires. A PAST value means expired:
@@ -408,6 +414,28 @@ class CustomUser(blind_index.BlindIndexMixin, AbstractBaseUser, PermissionsMixin
 
     USERNAME_FIELD = "email"  # Use email as the unique identifier
     REQUIRED_FIELDS = ["username"]
+
+    def save(self, *args, **kwargs):
+        """A full save never writes the token version: an instance loaded before a raise
+        (`services/session_tokens`) would put the old one back. Only that service changes it."""
+        if (
+            self._state.adding
+            or self.pk is None
+            or kwargs.get("update_fields") is not None
+            or kwargs.get("force_insert")
+        ):
+            return super().save(*args, **kwargs)
+        held = {
+            name: self.__dict__[name]
+            for name in ("token_version", "token_version_kept_family")
+            if name in self.__dict__
+        }
+        for name in held:
+            setattr(self, name, models.F(name))
+        try:
+            return super().save(*args, **kwargs)
+        finally:
+            self.__dict__.update(held)
 
 
 CONNECTED_PROVIDER_CHOICES = [

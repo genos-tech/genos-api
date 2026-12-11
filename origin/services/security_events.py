@@ -212,6 +212,18 @@ def user_label(user_id) -> str:
     return str(email or "")[:_LABEL_MAX]
 
 
+def _mail_mfa_change(action: str, event, metadata: dict) -> None:
+    """Mailed from the event, so every code path that changes two-factor tells its owner."""
+    from origin.services import mfa_alert  # noqa: PLC0415 — it imports this module's users
+
+    if action == SecurityAction.OPERATOR_MFA_RESET:
+        kind = mfa_alert.PASSKEYS_RESET if metadata.get("passkeys_only") else mfa_alert.RESET
+        mfa_alert.notify(event.target_id, event=kind)
+        return
+    kind = mfa_alert.DISABLED if action == SecurityAction.MFA_DISABLED else mfa_alert.RECOVERY_USED
+    mfa_alert.notify(event.actor_id, event=kind)
+
+
 def record_security_event(
     action: str,
     *,
@@ -291,7 +303,13 @@ def record_security_event(
         event.target_id or "-",
         event.source,
     )
-    if action == SecurityAction.EXPORT:
+    if action in (
+        SecurityAction.MFA_DISABLED,
+        SecurityAction.MFA_RECOVERY_USED,
+        SecurityAction.OPERATOR_MFA_RESET,
+    ):
+        _mail_mfa_change(action, event, metadata or {})
+    elif action == SecurityAction.EXPORT:
         _alert(SecurityAction.ALERT_EXPORT, event, {"summary": "account data exported"})
     elif action.startswith("alert."):
         _page(event)

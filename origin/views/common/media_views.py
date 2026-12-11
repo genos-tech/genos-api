@@ -79,9 +79,10 @@ from django.conf import settings
 from django.http import JsonResponse
 from django.views.static import serve as _serve_static
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+from origin.services.session_auth import SessionJWTAuthentication
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def _media_request_user(request):
         except TokenError:
             pass
 
-    backend = JWTAuthentication()
+    backend = SessionJWTAuthentication()
     for token in candidates:
         try:
             user = backend.get_user(token)
