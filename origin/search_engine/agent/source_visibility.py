@@ -372,14 +372,12 @@ def removed_since(sources: list[dict[str, Any]], since: Optional[datetime]) -> b
             return True
         # An import undo leaves no tombstone: its mark is on the chat's import banner.
         thread_channels = Message.objects.filter(pk__in=roots).values("channel_id")
-        if (
-            Message.objects.filter(
-                Q(channel_id__in=channels) | Q(channel_id__in=thread_channels),
-                correlation_id__startswith=BANNER_PREFIX,
-                metadata__slackImport__undone_at__isnull=False,
-                ts_updated_at__gte=since,
-            ).exists()
-        ):
+        if Message.objects.filter(
+            Q(channel_id__in=channels) | Q(channel_id__in=thread_channels),
+            correlation_id__startswith=BANNER_PREFIX,
+            metadata__slackImport__undone_at__isnull=False,
+            ts_updated_at__gte=since,
+        ).exists():
             return True
     return bool(tasks) and (
         TaskComments.objects.filter(
