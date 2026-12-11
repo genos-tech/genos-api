@@ -16,6 +16,9 @@ This is the "Source-audience" privacy rule:
     rule answers at collection time and when the answer is shown.
   * Mentions count (MIP-980): an @/# mention puts the object's title in the
     prompt, so `audit_run` audits the run's persisted mentions like sources.
+  * Every tool is listed (MIP-3080): the audience is computed from sources, so a
+    run is collected only if each tool it called is covered by its sources or
+    returns nothing private. An unlisted tool withholds the run.
   * Anonymous: collected answers carry no asker identity — teammates inside
     the audience see the question + answer, never who asked.
 
@@ -67,6 +70,124 @@ from origin.services.slack_import import BANNER_PREFIX
 # The per-user `conversation` lane remains the agent-side memory; this lane
 # is the search-side one.
 _MIN_SHARE_AUDIENCE = 1
+
+# Every tool the app can run is in exactly one of the three sets below; a test
+# fails until a new one is added. A name in neither of the first two (an unknown
+# one included) keeps the run out of the team lane.
+
+# Everything private in the result belongs to an object the tool emits a source
+# for (`controller._sources_from_tool_result`), so the audience covers it. Add a
+# tool only after checking that for every field and row of its result.
+SOURCE_COVERED_TOOLS = frozenset(
+    {
+        "search_knowledge_base",
+        "fetch_task",
+        "fetch_chat_thread",
+        "fetch_note",
+        "list_tasks",
+        "get_stale_tasks",
+        "list_projects",
+        "list_my_chats",
+        "list_today_todos",
+        "list_uncompleted_todos",
+    }
+)
+# The result holds nothing private, so it narrows no audience.
+PUBLIC_RESULT_TOOLS = frozenset({"search_web", "get_genos_help"})
+# Everything else: no source, a source for only part of the result, not checked
+# yet, or a write.
+UNSHARED_TOOLS = frozenset(
+    {
+        # reads
+        "search_past_conversations",
+        "list_note_folders",
+        "list_note_access",
+        "fetch_note_history",
+        "get_team_members",
+        "get_current_user",
+        "get_project_summary",
+        "list_project_members",
+        "list_channel_members",
+        "list_project_tags",
+        "get_task_throughput_stats",
+        "get_top_task_closers",
+        "get_project_activity_ranking",
+        "get_workload_distribution",
+        "get_team_task_summary",
+        "list_milestones",
+        "get_milestone_summary",
+        "get_milestone_assignee_counts",
+        "list_sprints",
+        "get_sprint_summary",
+        "get_task_blockers",
+        "get_task_history",
+        "list_task_dependencies",
+        "find_task_by_delivery",
+        "fetch_pr",
+        "list_pr_comments",
+        "list_pr_files",
+        "list_pr_reviews",
+        "list_pr_commits",
+        "list_calendars",
+        "list_calendar_events",
+        "get_calendar_event",
+        "get_timeline",
+        "get_my_task_summary",
+        "get_my_focus_tasks",
+        "get_my_schedule",
+        "list_my_milestones",
+        "list_my_inbox",
+        "list_my_mentions",
+        "list_my_unread",
+        "list_my_waiting_comments",
+        "get_my_blockers",
+        "get_my_throughput",
+        # writes
+        "create_task",
+        "update_task",
+        "assign_task",
+        "create_task_plan",
+        "update_tasks_bulk",
+        "update_task_dependencies",
+        "add_comment",
+        "update_comment",
+        "delete_comment",
+        "restore_task_body",
+        "add_task_delivery",
+        "remove_task_delivery",
+        "delete_task_attachment",
+        "create_note",
+        "update_note",
+        "edit_note_block",
+        "comment_on_note",
+        "delete_note",
+        "delete_note_folder",
+        "manage_note_folder",
+        "manage_note_sharing",
+        "favorite_note",
+        "restore_note_version",
+        "create_todo_item",
+        "update_todo_item",
+        "delete_todo_item",
+        "create_calendar_event",
+        "update_calendar_event",
+        "delete_calendar_event",
+        "manage_milestone",
+        "delete_milestone",
+        "manage_sprint",
+        "delete_sprint",
+        "manage_project",
+        "manage_project_members",
+        "manage_project_labels",
+        "add_project_tag",
+        "approve_join_request",
+        "decline_join_request",
+        "delete_project",
+    }
+)
+# A step with no tool name is a model turn that only wrote text.
+SHAREABLE_STEP_NAMES = SOURCE_COVERED_TOOLS | PUBLIC_RESULT_TOOLS | {""}
+
 
 _CHAT_CODE_BY_LABEL = {label: code for code, label in CHAT_TYPE_LABEL.items()}
 _NOTE_CODE_BY_LABEL = {
@@ -402,6 +523,8 @@ def audit_run(
     does not change is unchanged.
 
     `None` audience when:
+      * a step called a tool outside `SHAREABLE_STEP_NAMES` (read by name, which
+        retention keeps);
       * no tool source was read: a mention alone never makes a run collectable;
       * a mention cannot be classified (unknown kind, missing id): fail closed;
       * the intersection is empty (`shareable_acl_for_sources`);
@@ -419,6 +542,8 @@ def audit_run(
 
     sources = _hydrate_task_display_ids(reconstruct_sources_for_run(run))
     if not sources:
+        return sources, None
+    if any(step.tool_name not in SHAREABLE_STEP_NAMES for step in run.steps.all()):
         return sources, None
     mention_sources = mention_audit_sources(run.mentions, team_id=str(run.team_id or ""))
     if mention_sources is None:

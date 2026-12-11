@@ -17,8 +17,9 @@ ONE definition, used by every consumer so they cannot drift:
   WITHHELD  would otherwise be eligible, but is not collected NOW: the asker
             opted out (`CustomUser.share_answers_with_team` False), withdrew
             this one answer (`AgentRun.withheld_from_team_answers`), asked it
-            from a thread or a note (`is_scoped_session`), or the answer is
-            built from sources no one else (or no one) may see.
+            from a thread or a note (`is_scoped_session`), the run called a
+            tool whose result its sources do not cover, or the answer is built
+            from sources no one else (or no one) may see.
             The chunker emits an empty tombstone so a full reindex purges any
             earlier copy.
   COLLECT   eligible. Carries the sources and the audience (ACL).
@@ -60,7 +61,7 @@ from django.db import connection
 from django.db.models import Q, QuerySet
 
 from origin.models.common.user_models import CustomUser
-from origin.search_engine.models import AgentRun
+from origin.search_engine.models import AgentRun, AgentStep
 
 log = logging.getLogger(__name__)
 
@@ -148,7 +149,8 @@ def scoped_session_q() -> Q:
 
 def still_shareable(runs: QuerySet) -> QuerySet:
     """The cheap, DB-only half of the rule: the runs of `runs` that are not
-    withdrawn, not owned by an opted-out user and not part of a scoped session.
+    withdrawn, not owned by an opted-out user, not part of a scoped session and
+    called only tools whose results may be shared.
     (The expensive half -- the sources' audience -- needs `judge_run`.) The
     sweep uses this to keep exactly the chunks the chunker would still emit, so
     it also removes copies collected before a rule existed.
@@ -160,10 +162,17 @@ def still_shareable(runs: QuerySet) -> QuerySet:
     only the recent ones), and `rejudge_team_answers` does it for every
     collected run that carries mentions. Until then `readable_hits` keeps such
     a copy from being shown to anyone the rule now leaves out."""
+    # Lazy: see `judge_run`.
+    from origin.search_engine.agent.source_visibility import (  # noqa: PLC0415
+        SHAREABLE_STEP_NAMES,
+    )
+
+    other_tool_steps = AgentStep.objects.exclude(tool_name__in=SHAREABLE_STEP_NAMES)
     return (
         runs.filter(withheld_from_team_answers=False)
         .exclude(user_id__in=opted_out_user_ids())
         .exclude(scoped_session_q())
+        .exclude(run_id__in=other_tool_steps.values("run_id"))
     )
 
 
