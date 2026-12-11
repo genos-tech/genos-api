@@ -564,7 +564,8 @@ UPDATE_TASKS_BULK = Tool(
                             "description": (
                                 "One sentence: WHY this change (the user reads "
                                 "this in the approval card). Posted as a comment "
-                                "if `status` changes."
+                                "if `status` changes. Pending or Blocked: what is "
+                                "missing, who does what, by when, next."
                             ),
                         },
                     },

@@ -1390,8 +1390,11 @@ CATALOG: tuple[McpTool, ...] = (
             "due date or milestone. Set status to 'WIP' when you start and "
             "'Closed' when the work is merged, or 'Rejected' when it will not be done. When "
             "you change `status`, "
-            "give a `reason` (one short sentence: why it is Pending or Blocked and "
-            "when it comes back, what shipped, why it is reopened): Genos posts "
+            "give a `reason` (short: what shipped, or why it is reopened; for Pending "
+            "or Blocked: what is missing, who by name does what with your "
+            "recommendation, by when, a date to check again and what happens next; mark "
+            "a name or date nobody gave you (proposed); if that needs more than one "
+            "line, change the status first, then `add_comment`): Genos posts "
             "it on the task as a comment in your name. Without one the change "
             "still goes through and the reply carries a `suggestions` entry "
             "asking for it. `content_text` replaces the "
@@ -1675,7 +1678,7 @@ CATALOG: tuple[McpTool, ...] = (
             "from `list_project_tags` ([] clears). Read the "
             "current state first (`list_tasks`, and `list_task_dependencies` "
             "so blockers land before what they block), since each entry needs "
-            "a one-sentence `rationale`; when an entry changes `status` it is "
+            "a short `rationale`; when an entry changes `status` it is "
             "posted on that task as a comment in your name. "
             "All-or-nothing: one invalid entry rejects the whole batch. Use "
             "`update_task` for a single task. Requires a write-scoped API key."
@@ -1692,10 +1695,12 @@ CATALOG: tuple[McpTool, ...] = (
             ("updates", "rationale"): {
                 "type": "string",
                 "description": (
-                    "One sentence: WHY this task is changing. When `status` "
-                    "changes it is posted on the task as a comment in your "
-                    "name (Pending or Blocked: what it waits for and when it "
-                    "comes back; Closed: what shipped)."
+                    "Short: WHY this task is changing. When `status` changes it is "
+                    "posted on the task as a one-line comment in your name (Closed: "
+                    "what shipped; Pending or Blocked: what is missing, who does what "
+                    "with your recommendation, by when, a date to check again, what "
+                    "happens next; mark a name or date nobody gave you (proposed); if "
+                    "that needs more, `add_comment` after this call)."
                 ),
             },
         },
