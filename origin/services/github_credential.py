@@ -158,23 +158,28 @@ class CredentialResolver:
         self._legacy = by_provider.get("github")
         self._app = by_provider.get("github_app") if github_app.is_enabled() else None
 
+    def team_ids(self) -> list:
+        """The person's teams, read once per resolver."""
+        if self._team_ids is None:
+            from origin.views.utils.scope_guards import team_ids_for_user  # noqa: PLC0415
+
+            self._team_ids = team_ids_for_user(self.user.id)
+        return self._team_ids
+
     def _linked_installations(self, owner: str) -> list[GithubAppInstallation]:
         """Active installations of `owner`'s account that are linked to a team the person is in."""
         key = owner.lower()
         if key not in self._installations:
-            if self._team_ids is None:
-                from origin.views.utils.scope_guards import team_ids_for_user  # noqa: PLC0415
-
-                self._team_ids = team_ids_for_user(self.user.id)
+            team_ids = self.team_ids()
             self._installations[key] = (
                 list(
                     GithubAppInstallation.objects.filter(
                         account_login__iexact=owner,
                         suspended_at__isnull=True,
-                        team_links__team_id__in=self._team_ids,
+                        team_links__team_id__in=team_ids,
                     ).distinct()
                 )
-                if self._team_ids
+                if team_ids
                 else []
             )
         return self._installations[key]

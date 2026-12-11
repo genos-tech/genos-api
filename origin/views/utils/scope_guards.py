@@ -896,15 +896,11 @@ def team_ids_for_user(user_id) -> list:
     """
     if user_id is None:
         return []
+    # One UNION (it also drops duplicates), not a query per table.
+    member = TeamMembers.objects.filter(attendee=user_id, is_deleted=False).order_by()
+    owned = TeamMaster.objects.filter(owner=user_id, is_deleted=False).order_by()
     return list(
-        {
-            *TeamMembers.objects.filter(attendee=user_id, is_deleted=False).values_list(
-                "team_id", flat=True
-            ),
-            *TeamMaster.objects.filter(owner=user_id, is_deleted=False).values_list(
-                "team_id", flat=True
-            ),
-        }
+        member.values_list("team_id", flat=True).union(owned.values_list("team_id", flat=True))
     )
 
 
