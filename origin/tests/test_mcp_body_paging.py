@@ -506,6 +506,19 @@ class OneComment(McpBase):
         self.assertTrue(result["isError"])
         self.assertIn("read only part of this task description", text_of(result))
 
+    def test_an_empty_comment_id_is_an_ordinary_read_and_still_guards_the_body(self):
+        self.item.content = mcp_big_seed.blocks(60_000)
+        self.item.save()
+        for empty in (None, ""):
+            self.assertIn("next_offset", self.read(comment_id=empty)["structuredContent"])
+            with on():
+                result = self._result(
+                    self._call(
+                        "update_task", {"task_id": self.item.task_id, "content_text": "short"}
+                    )
+                )
+            self.assertTrue(result["isError"], repr(empty))
+
     def test_flag_off_comment_id_is_an_unknown_argument(self):
         result = self._result(
             self._call("get_task", {"task_id": self.item.task_id, "comment_id": 7})

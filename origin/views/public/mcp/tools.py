@@ -3622,8 +3622,11 @@ def call(
             k: args.pop(k) for k in result_limits.paging_arg_names(tool.name) if k in args
         }
         # MIP-3066: `get_task(comment_id=...)` is answered by the tool's `augment`, after the
-        # registry tool has checked that the caller may read the task.
-        if "comment_id" in limit_args:
+        # registry tool has checked that the caller may read the task. A client may send null for
+        # an argument it does not use: that is an ordinary read.
+        if limit_args.get("comment_id") in (None, ""):
+            limit_args.pop("comment_id", None)
+        else:
             mcp_args["comment_id"] = limit_args["comment_id"]
         caller = result_limits.Caller(ctx.user_id, ctx.team_id, dict(args))
         try:
