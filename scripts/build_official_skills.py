@@ -135,6 +135,19 @@ _CLEAN_RULES: list[tuple[re.Pattern[str], str]] = [
     ),
     # `url_md` is a field of the connector's results; in-app answers use the chip links
     (re.compile(r"\s*In a reply outside Genos paste the result's `url_md`[^.]*\."), ""),
+    # `link_md` is a field of the connector's results too: in the app only the `[#...](...)` form the
+    # runbook gives beside it applies
+    (
+        re.compile(
+            r":\s*a write's reply has the ready link \(`link_md`, `url_md`\), so paste that"
+        ),
+        "",
+    ),
+    (
+        re.compile(r"the `link_md` the reply holds \(without one: ((?:[^()`]|`[^`]*`)+)\)"),
+        r"\1",
+    ),
+    (re.compile(r"the `link_md` the reply holds, without one "), ""),
     # the in-app search has no date filter: the runbook's own "in the period" tells the agent what to keep
     (re.compile(r" with `updated_after`"), ""),
     # a command of the plugin -> the in-app name of the skill: /genos-sales:call-follow-up -> /call-follow-up

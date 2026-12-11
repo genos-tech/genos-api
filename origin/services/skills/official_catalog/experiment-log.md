@@ -11,7 +11,7 @@ You get: a findings note that a colleague could reproduce the experiment from, l
 2. Write the note with the findings note below, in this order: **Question**, **Data** (where it came from, size, date range), **Method** (enough to rerun it: version, parameters, seed, command or steps), **Results** (the numbers exactly as given, in a table), **Conclusion** (what the numbers support and what they do not), **Not checked**, **How to reproduce**, **Next**.
 3. A negative or null result is a result: write it with the same care and say "no effect found at this sample size" rather than leaving it out. Say how sure the data lets you be (sample size, one run or many); never claim significance the person did not compute.
 4. Show the note, at most 40 lines, and mark each gap as "missing: <what>". Ask: "Save this as a note on <task> and comment on the task, yes/no?" Stop.
-5. After a yes: `create_note` (note_type task, `project_id`, `task_id`) titled "Findings: <question in a few words> <YYYY-MM-DD>". Then `add_comment` on the task, a bold first line with the conclusion and one list item per label (**Result**, **Not checked**, **Findings note:** the link). Link the note as `[#Findings: ...](note:task:<id>)` (the reply holds only the note id).
+5. After a yes: `create_note` (note_type task, `project_id`, `task_id`) titled "Findings: <question in a few words> <YYYY-MM-DD>". Then `add_comment` on the task, a bold first line with the conclusion and one list item per label (**Result**, **Not checked**, **Findings note:** the link). Link the note with `[#Findings: ...](note:task:<id>)`.
 6. Say what was saved, with links, and what is missing.
 
 ## Leaves behind
@@ -52,4 +52,4 @@ What this does not cover: conditions not tested, data not seen, things assumed.
 
 Keep what you measured apart from what you infer. A negative result is a result.
 
-Source: [Genos skills v0.8.8](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.8/plugins/genos-research/skills/experiment-log/SKILL.md), the runbook this skill was made from.
+Source: [Genos skills v0.8.10](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.10/plugins/genos-research/skills/experiment-log/SKILL.md), the runbook this skill was made from.
