@@ -21,6 +21,11 @@ Railway keeps logs for a period nobody has documented (MIP-1788).
   403s within a minute (`ForbiddenBurstMiddleware`). That is what
   walking through someone else's ids looks like.
 
+Two more page the operator only, with no row in anyone's security log (`page_operator_only`):
+
+- many 401s from one address (`note_unauthenticated`);
+- a key or connected app used from a new address (`SECURITY_NEW_ADDRESS_ALERTS`, off by default).
+
 Every `alert.*` row also opens an `OpsAlert`, which `ops_alert_tick`
 mails to `OPS_ALERT_EMAIL` (MIP-772). The WARNING line stays, as the
 copy in the logs; search them for `security.alert`. WARNING rather than
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import time
 from datetime import timedelta
 
@@ -40,6 +46,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from rest_framework.throttling import BaseThrottle
 
+from apis.log_redaction import ip_marker
 from origin.middleware import current_user
 from origin.models.common.security_event_models import (
     SecurityAction,
@@ -54,6 +61,11 @@ logger = logging.getLogger(__name__)
 # MCP is an API-key route like the rest of the public API; only the path
 # tells it apart.
 _MCP_PATH = "/api/public/v1/mcp"
+
+# Alerts that only page the operator: no `SecurityEvent` row is written, so these are not
+# `SecurityAction` choices.
+ALERT_UNAUTHENTICATED_BURST = "alert.unauthenticated_burst"
+ALERT_NEW_ADDRESS = "alert.new_address"
 
 _LABEL_MAX = 254
 
@@ -299,15 +311,15 @@ def record_security_event(
     return event
 
 
-def page_operator_only(action: str, *, request, metadata: dict) -> None:
+def page_operator_only(action: str, *, request, metadata: dict, api_key=None) -> None:
     """Page the operator about an `alert.*` without writing a security event, so nothing appears
     in anyone's security log (MIP-2636). Who it is about is worked out as `record_security_event`
-    does. Never raises."""
+    does; pass `api_key` from inside the authenticator, as there. Never raises."""
     try:
-        user = getattr(request, "user", None)
+        user = api_key.user if api_key is not None else getattr(request, "user", None)
         if user is None or not getattr(user, "is_authenticated", False):
             user = current_user.get_current_user()
-        source, api_key_id = _source(request)
+        source, api_key_id = _source(request, api_key)
         _page(
             SecurityEvent(  # never saved: only what the alert is worded and keyed from
                 action=action,
@@ -380,28 +392,45 @@ def _first_in_window(key: str, seconds: int) -> bool:
 
 _KEY_USE_WINDOW = 3600
 _NEW_ADDRESS_DAYS = 30
+_DAY = 24 * 3600
 
 
 def _key_label(key) -> str:
     return f"{key.name} ({key.prefix})"
 
 
-def _shadow_new_address(action, user_id, target_id, ip, ref: str) -> None:
-    """Log, without alerting, a use from an address not seen for this key or app in 30 days
-    (MIP-2636), so the noise can be counted before an alert is built on it. Not the first use of
-    a credential, which has no earlier address to differ from. The line names the credential,
-    never the address. Called before the use's own row is written. Never raises."""
-    if not ip or not getattr(settings, "SECURITY_NEW_ADDRESS_SHADOW", True):
+def new_address_alerts_on() -> bool:
+    """`SECURITY_NEW_ADDRESS_ALERTS=operator`; anything else is off."""
+    return os.environ.get("SECURITY_NEW_ADDRESS_ALERTS", "").strip().lower() == "operator"
+
+
+def _check_new_address(request, action, credential, user_id, ip, ref: str) -> None:
+    """Notice a use from an address not seen for this key or app in 30 days (MIP-2636). Not the
+    first use of a credential, which has no earlier address to differ from. Called before the
+    use's own row is written. Never raises.
+
+    The shadow log line names the credential, never the address. With the alert on, the operator
+    is paged (the address is in the alert, as in every security alert), at most once per
+    credential per day.
+    """
+    shadow = getattr(settings, "SECURITY_NEW_ADDRESS_SHADOW", True)
+    alert = new_address_alerts_on()
+    if not ip or not (shadow or alert):
         return
     try:
         earlier = SecurityEvent.objects.filter(
             actor_id=user_id,
             action=action,
-            target_id=str(target_id),
+            target_id=str(credential.id),
             ts_created_at__gte=timezone.now() - timedelta(days=_NEW_ADDRESS_DAYS),
         )
-        if earlier.exists() and not earlier.filter(ip=ip).exists():
+        if not earlier.exists() or earlier.filter(ip=ip).exists():
+            return
+        if shadow:
             logger.info("security.shadow new_address %s days=%s", ref, _NEW_ADDRESS_DAYS)
+        day = int(time.time() // _DAY)
+        if alert and _first_in_window(f"secnewaddr:{ref}:{day}", _DAY * 2):
+            page_operator_only(ALERT_NEW_ADDRESS, request=request, metadata={}, api_key=credential)
     except Exception:
         logger.exception("security.new address check failed")
 
@@ -422,7 +451,9 @@ def note_api_key_used(request, key) -> None:
     hour = int(time.time() // _KEY_USE_WINDOW)
     if not _first_in_window(f"seckeyuse:{key.id}:{ip}:{hour}", _KEY_USE_WINDOW * 2):
         return
-    _shadow_new_address(SecurityAction.API_KEY_USED, key.user_id, key.id, ip, f"key:{key.id}")
+    _check_new_address(
+        request, SecurityAction.API_KEY_USED, key, key.user_id, ip, f"key:{key.id}"
+    )
     record_security_event(
         SecurityAction.API_KEY_USED,
         request=request,
@@ -588,8 +619,64 @@ def note_refusal() -> None:
         logger.exception("security.refusal count failed")
 
 
+# ── 401 bursts ──────────────────────────────────────────────────────────
+
+_UNAUTH_WINDOW = 600
+
+
+def unauthenticated_burst_threshold() -> int:
+    """`SECURITY_UNAUTH_BURST_THRESHOLD`: 401s from one address in ten minutes. High on purpose,
+    so expired sessions being refreshed never reach it."""
+    try:
+        return int(os.environ.get("SECURITY_UNAUTH_BURST_THRESHOLD", "").strip() or 300)
+    except ValueError:
+        return 300
+
+
+def note_unauthenticated(request) -> None:
+    """Count one 401 against the caller's address; page the operator at the threshold.
+
+    One INCR per 401 and nothing on any other answer. The alert fires on the request that
+    reaches the threshold exactly. With the cache down nothing is counted. Never raises.
+    """
+    try:
+        ip = client_ip(request)
+        if ip is None:
+            return
+        window = int(time.time() // _UNAUTH_WINDOW)
+        key = f"secauth401:{ip_marker(ip)}:{window}"
+        cache = throttles.throttle_cache()
+        count = 1 if cache.add(key, 1, _UNAUTH_WINDOW * 2) else cache.incr(key)
+    except throttles.CACHE_ERRORS as exc:
+        if not isinstance(exc, throttles.CacheDown):
+            throttles._trip_breaker()
+        return
+    except Exception:
+        return
+    if count != unauthenticated_burst_threshold():
+        return
+    logger.warning(
+        "security.alert action=%s client=%s refused=%s window_seconds=%s path=%s",
+        ALERT_UNAUTHENTICATED_BURST,
+        ip_marker(ip),
+        count,
+        _UNAUTH_WINDOW,
+        request.path,
+    )
+    page_operator_only(
+        ALERT_UNAUTHENTICATED_BURST,
+        request=request,
+        metadata={
+            "refused": count,
+            "window_seconds": _UNAUTH_WINDOW,
+            "path": request.path,
+            "method": request.method,
+        },
+    )
+
+
 class ForbiddenBurstMiddleware:
-    """Counts every 403 the app answers, wherever it came from.
+    """Counts every 403 the app answers, wherever it came from, and every 401.
 
     A middleware, not a DRF exception handler, because most refusals
     here are an inline `Response(status=403)` and MCP's are JSON-RPC
@@ -605,6 +692,8 @@ class ForbiddenBurstMiddleware:
         response = self.get_response(request)
         if response.status_code == 403:
             note_forbidden(request)
+        elif response.status_code == 401:
+            note_unauthenticated(request)
         return response
 
 
@@ -618,10 +707,11 @@ def note_mcp_used(request, credential) -> None:
     hour = int(time.time() // _KEY_USE_WINDOW)
     if not _first_in_window(f"secmcpuse:{credential.id}:{ip}:{hour}", _KEY_USE_WINDOW * 2):
         return
-    _shadow_new_address(
+    _check_new_address(
+        request,
         SecurityAction.MCP_USED,
+        credential,
         credential.user.pk,
-        credential.id,
         ip,
         f"oauth:{credential.id}",
     )

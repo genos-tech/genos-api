@@ -11,6 +11,7 @@ import requests
 from django.core.cache import cache
 from django.test import override_settings
 
+from origin.models.common.ops_models import OpsAlert
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.services import turnstile
 from origin.tests.test_base import BaseAPITestCase
@@ -161,3 +162,29 @@ class EnforcedTests(_Base):
         self.assertIn("invalid-input-secret", output)
         self.assertNotIn("tok-secret-2", output)
         self.assertNotIn("test-secret", output)
+
+
+@override_settings(**_ON)
+class SkippedCheckAlertTests(_Base):
+    def test_unreachable_lets_through_and_merges_into_one_counted_incident(self):
+        self.post.side_effect = requests.ConnectionError("down")
+        self.assertTrue(turnstile.passes("tok"))
+        self.assertTrue(turnstile.passes("tok"))
+        alert = OpsAlert.objects.get(key="turnstile.unreachable")
+        self.assertEqual(alert.occurrences, 2)
+        (day,) = alert.detail["counts"].values()
+        self.assertEqual(day, {"skipped": 2})
+
+    def test_a_wrong_secret_is_its_own_incident(self):
+        self.post.return_value = _answer(
+            {"success": False, "error-codes": ["invalid-input-secret"]}
+        )
+        self.assertTrue(turnstile.passes("tok"))
+        self.assertTrue(OpsAlert.objects.filter(key="turnstile.misconfigured").exists())
+
+    def test_a_refused_token_alerts_nobody(self):
+        self.post.return_value = _answer(
+            {"success": False, "error-codes": ["invalid-input-response"]}
+        )
+        self.assertFalse(turnstile.passes("tok"))
+        self.assertFalse(OpsAlert.objects.exists())

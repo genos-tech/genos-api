@@ -9,6 +9,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from origin.models.common import user_models
+from origin.models.common.ops_models import OpsAlert
 from origin.services import password_policy
 from origin.services.password_policy import PwnedPasswordValidator
 
@@ -169,3 +170,17 @@ class BreachSwitchEndToEndTests(TestCase):
         self.assertEqual(r.json()["code"], "password_rejected")
         self.assertEqual(r.json()["password_errors"], ["password_breached"])
         self.assertTrue(password_policy.public_code("min_length") == "password_too_short")
+
+
+@override_settings(PASSWORD_BREACH_CHECK=True)
+class BreachCheckSkippedAlertTests(TestCase):
+    def test_a_check_that_cannot_be_made_opens_one_counted_incident(self):
+        with mock.patch(
+            "origin.services.password_policy.requests.get", side_effect=requests.Timeout()
+        ):
+            PwnedPasswordValidator().validate("a-long-enough-pass1")
+        with mock.patch("origin.services.password_policy.requests.get") as get:
+            get.return_value.status_code = 503
+            PwnedPasswordValidator().validate("a-long-enough-pass1")
+        alert = OpsAlert.objects.get(key="password_breach.unreachable")
+        self.assertEqual(alert.occurrences, 2)
