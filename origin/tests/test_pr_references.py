@@ -49,6 +49,31 @@ class ParsePrReferencesTests(SimpleTestCase):
         self.assertEqual(parse_pr_references("Closes HK-1", "Part of HK-1"), {"HK-1": PART_OF})
         self.assertEqual(parse_pr_references("Part of HK-1", "Closes HK-1"), {"HK-1": PART_OF})
 
+    def test_an_id_written_as_a_markdown_link(self):
+        url = "https://genosai.dev/workspace/tasks/project/1/task/7"
+        for label in ("HK-1", "#HK-1"):
+            link = f"[{label}]({url})"
+            self.assertEqual(parse_pr_references("", f"Part of {link}"), {"HK-1": PART_OF}, label)
+            self.assertEqual(parse_pr_references("", f"Closes: {link}."), {"HK-1": CLOSES}, label)
+
+    def test_a_list_of_linked_ids_and_part_of_winning(self):
+        body = (
+            "Closes [HK-1](https://a.example/1), [#HK-2](task:2) and [HK-3](https://a.example/3).\n"
+            "Part of [HK-1](https://a.example/1)"
+        )
+        self.assertEqual(
+            parse_pr_references("", body), {"HK-1": PART_OF, "HK-2": CLOSES, "HK-3": CLOSES}
+        )
+
+    def test_a_link_in_code_or_a_comment_is_still_ignored(self):
+        body = "`Closes [HK-1](u)`\n<!-- Closes [HK-2](u) -->\n```\nCloses [HK-3](u)\n```"
+        self.assertEqual(parse_pr_references("", body), {})
+
+    def test_a_body_of_unfinished_links_is_read_quickly(self):
+        # The link pattern must stay linear: the text is anyone's.
+        for body in ("[HK-1](" * 9_000, "[" * 60_000, "[HK-1](" + "x" * 60_000):
+            self.assertEqual(parse_pr_references("", f"Closes {body}"), {})
+
     def test_not_a_reference(self):
         for text in (
             "HK-1 is related",  # no keyword
