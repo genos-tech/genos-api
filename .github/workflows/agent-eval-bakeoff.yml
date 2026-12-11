@@ -144,7 +144,7 @@ jobs:
       - name: Fetch the prod OpenSearch image
         uses: ./.github/actions/opensearch-image
         with:
-          image: ${{ env.AR }}/opensearch-multilingual:3.6.0
+          image: ${{ env.AR }}/opensearch-multilingual:3.10.1
 
       - name: Start multilingual OpenSearch (prod image)
         run: |
@@ -153,7 +153,7 @@ jobs:
             -e discovery.type=single-node -e bootstrap.memory_lock=true \
             -e DISABLE_INSTALL_DEMO_CONFIG=true -e DISABLE_SECURITY_PLUGIN=true \
             -e OPENSEARCH_JAVA_OPTS="-Xms1g -Xmx1g" \
-            "$AR/opensearch-multilingual:3.6.0"
+            "$AR/opensearch-multilingual:3.10.1"
           echo "waiting for OpenSearch to be green..."
           for i in $(seq 1 40); do
             curl -sf localhost:9200/_cluster/health >/dev/null && { echo "up"; break; }
