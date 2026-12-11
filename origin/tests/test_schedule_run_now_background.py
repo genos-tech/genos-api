@@ -10,11 +10,13 @@ does nothing is exactly a child that was killed before it could record anything.
 
 from __future__ import annotations
 
+import os
 import time
 from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import override_settings
 
@@ -72,6 +74,27 @@ class BackgroundBase(ScheduleBase):
         """What the child process does with what it was started with."""
         schedule_id, claim = self.spawned[-1]
         call_command("schedule_run_now", "--schedule", schedule_id, "--claim", claim)
+
+
+class HandRunsPerHourTests(BackgroundBase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @mock.patch.dict(os.environ, {"SCHEDULE_RUN_NOW_PER_HOUR": "1"})
+    def test_refuses_past_the_hourly_number(self):
+        sched = self.once()
+        schedules.run_now(self.ctx, sched.pk, now=NOW)
+        with self.assertRaisesMessage(schedules.ScheduleError, "1 times this hour"):
+            schedules.run_now(self.ctx, sched.pk, now=NOW + timedelta(minutes=2))
+
+    def test_refuses_while_the_counter_store_is_down(self):
+        sched = self.once()
+        with mock.patch.object(schedules.throttles, "throttle_cache", side_effect=OSError("down")):
+            with self.assertRaisesMessage(schedules.ScheduleError, "unavailable"):
+                schedules.run_now(self.ctx, sched.pk, now=NOW)
+        self.assertEqual(self.spawned, [])
 
 
 class SlowRunsLeaveTheRequestTests(BackgroundBase):

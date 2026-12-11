@@ -443,7 +443,8 @@ class TestScopedThrottles(_ThrottleCase):
         # request to its view — in production, not at import.
         rates = api_settings.DEFAULT_THROTTLE_RATES
         for cls in _all_subclasses(throttles.WindowRateThrottle):
-            if cls.rate:
+            # `public_api_daily` takes its rate from its own variable and is off without it.
+            if cls.rate or cls.scope == "public_api_daily":
                 continue
             with self.subTest(scope=cls.scope):
                 self.assertIn(cls.scope, rates)
