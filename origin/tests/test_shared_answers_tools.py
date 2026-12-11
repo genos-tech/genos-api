@@ -58,6 +58,37 @@ class AnswerToolTests(AnswerAccessTestCase):
 
         self.assert_not_shown(run)
 
+    def test_a_run_with_a_read_that_added_no_source_is_not_shown(self):  # reproduction
+        for tool_name, result in (
+            ("list_tasks", {"tasks": []}),
+            ("get_stale_tasks", {"tasks": []}),
+            ("search_knowledge_base", {"matches": []}),
+            ("list_projects", {"projects": []}),
+            ("list_my_chats", {"chats": []}),
+            ("list_today_todos", {"local_date": "2026-01-05", "items": []}),
+            ("list_uncompleted_todos", {"items": []}),
+        ):
+            with self.subTest(tool=tool_name):
+                run = self.collect_task_answer()
+                self.assertIn(str(run.run_id), self.found(client=self.client2))
+
+                self.add_step(run, tool_name, result)
+
+                self.assertEqual(self.found(client=self.client2), [])
+                self.assertEqual(self.found(), [])
+                self.assertEqual(
+                    shared_answers.judge_run(run, opted_out=set()).state, shared_answers.WITHHELD
+                )
+                run.delete()
+                self.index.docs.clear()
+
+    def test_a_read_whose_output_is_gone_with_no_record_is_not_shown(self):
+        run = self.collect_task_answer()
+        self.add_step(run, "list_tasks", None)
+
+        self.assertEqual(self.found(client=self.client2), [])
+        self.assertEqual(self.found(), [])
+
     def test_listed_tools_and_text_turns_keep_the_answer(self):
         run = self.collect_task_answer()
         self.add_step(run, "search_web", {"results": []})
@@ -131,7 +162,7 @@ class AnswerResultTests(AnswerAccessTestCase):
     def test_a_note_search_whose_output_is_gone_is_not_shown(self):
         run = self.collect_note_search()
         source = run.steps.get().result_json["matches"][0]
-        run.kept_sources = {"sources": [source]}
+        run.kept_sources = {"sources": [source], "every_read_sourced": True}
         run.save(update_fields=["kept_sources"])
         run.steps.update(result_json=None)
 

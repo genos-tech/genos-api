@@ -65,6 +65,18 @@ class KeptSourcesTests(SharedAnswersTestCase):
             [s["entity_id"] for s in after_sources], [s["entity_id"] for s in before_sources]
         )
 
+    def test_a_read_that_added_no_source_stays_unshared_after_the_purge(self):
+        run = self.old_run()
+        empty = AgentStep.objects.create(
+            run=run, step_index=1, tool_name="list_tasks", result_json={"tasks": []}
+        )
+        AgentStep.objects.filter(pk=empty.pk).update(created_at=timezone.now() - timedelta(days=40))
+        self.assertIsNone(audit_run(run)[1])
+
+        _purge()
+
+        self.assertIsNone(audit_run(AgentRun.objects.get(pk=run.pk))[1])
+
     def test_no_content_text_survives_in_the_run(self):
         run = self.old_run()
 

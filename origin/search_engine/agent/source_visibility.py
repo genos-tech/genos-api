@@ -19,7 +19,8 @@ This is the "Source-audience" privacy rule:
   * Every tool is listed (MIP-3080): the audience is computed from sources, so a
     run is collected only if each tool it called is covered by its sources or
     returns nothing private. An unlisted tool withholds the run, and so does a
-    failed call (its error text can name things no source covers).
+    failed call (its error text can name things no source covers). Each call of
+    a source-covered tool must also have added a source of its own.
   * Anonymous: collected answers carry no asker identity — teammates inside
     the audience see the question + answer, never who asked.
 
@@ -526,6 +527,25 @@ def _may_exceed_sources(steps, sources: list[dict[str, Any]]) -> bool:
     return False
 
 
+def every_read_added_a_source(steps, kept: Optional[dict]) -> bool:
+    """True if each call of a source-covered tool added at least one source. A call that added
+    none leaves its part of the run with nothing to take an audience from, so the run is not
+    shared. A step whose output retention blanked counts only if retention recorded this answer
+    in `kept` (`AgentRun.kept_sources`) before blanking it."""
+    from origin.search_engine.agent.controller import _sources_from_steps  # noqa: PLC0415
+
+    recorded = bool((kept or {}).get("every_read_sourced"))
+    for step in steps:
+        if step.tool_name not in SOURCE_COVERED_TOOLS:
+            continue
+        if step.result_json is None:
+            if not recorded:
+                return False
+        elif not _sources_from_steps([step]):
+            return False
+    return True
+
+
 def _full_task_read_sources(steps, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Extra audit entries for a run that read a task in full: `fetch_task` also returns fields
     only project members see (custom fields, the sprint's name), so the audience is narrowed to
@@ -560,6 +580,7 @@ def audit_run(
     `None` audience when:
       * a step may exceed the sources (`_may_exceed_sources`: a tool outside
         `SHAREABLE_STEP_NAMES`, a failed call, a note's location path);
+      * a call of a source-covered tool added no source (`every_read_added_a_source`);
       * no tool source was read: a mention alone never makes a run collectable;
       * a mention cannot be classified (unknown kind, missing id): fail closed;
       * the intersection is empty (`shareable_acl_for_sources`);
@@ -579,7 +600,9 @@ def audit_run(
     if not sources:
         return sources, None
     steps = list(run.steps.all())
-    if _may_exceed_sources(steps, sources):
+    if _may_exceed_sources(steps, sources) or not every_read_added_a_source(
+        steps, run.kept_sources
+    ):
         return sources, None
     mention_sources = mention_audit_sources(run.mentions, team_id=str(run.team_id or ""))
     if mention_sources is None:
