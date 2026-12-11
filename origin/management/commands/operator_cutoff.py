@@ -331,7 +331,7 @@ class Command(BaseCommand):
             return
         with transaction.atomic():
             # The same call a member leaving the team makes.
-            revoked = sum(revoke_team_api_keys(team_id, uid) for uid in holders)
+            revoked = sum(revoke_team_api_keys(team_id, uid, by="operator") for uid in holders)
             event = self._record(
                 SecurityAction.OPERATOR_TEAM_KEYS_REVOKED,
                 team_id=team_id,

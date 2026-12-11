@@ -47,5 +47,6 @@ class LeaveCleanupTests(Base):
         self.assertIn(lonely.project_id, marked)
         connection.refresh_from_db()
         self.assertEqual(connection.team_ids, [])
+        self.assertIsNotNone(connection.revoked_at)  # no team left: ended (MIP-3094)
         # Their open work stays in their name: leaving asks nothing about it.
         self.assertTrue(TaskMaster.objects.filter(assignee=self.viewer).exists())
