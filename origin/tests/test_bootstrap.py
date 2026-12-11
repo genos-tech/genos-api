@@ -1,6 +1,7 @@
 """`GET /api/v2/bootstrap/` (MIP-2720): every part is the endpoint's own answer, to the same caller."""
 
 from unittest import mock
+from urllib.parse import parse_qsl, urlsplit
 
 from django.urls import resolve
 from rest_framework.settings import api_settings
@@ -65,6 +66,16 @@ class BootstrapTests(CrossTeamTestCase):
 
     def test_an_outsider_gets_no_more_than_each_endpoint_would_give(self):
         self.assert_same_as_each_endpoint(self.c_owner)
+
+    def test_the_mention_group_part_has_the_query_the_app_asks_with(self):
+        # The client uses a part only when path and query match its own request exactly
+        # (`getMentionGroups` in genos-frontend `src/services/mentionGroupsApi.ts`).
+        urls = [part["url"] for part in self.bootstrap(self.a_owner, **self.params())]
+        (url,) = [u for u in urls if urlsplit(u).path == "/api/v2/mention-group/"]
+        self.assertEqual(
+            sorted(parse_qsl(urlsplit(url).query)),
+            [("include", "lockPlace"), ("team_id", str(self.team_a.team_id))],
+        )
 
     def test_a_refused_part_is_left_out(self):
         got = {part["url"].split("?")[0] for part in self.bootstrap(self.c_owner, **self.params())}
