@@ -315,9 +315,7 @@ class ChangeFeedCacheTests(ChangeFeedCase):
                 self.make_task(title="written, not yet committed")
                 # The write's own signal already deleted the cache. A reader that
                 # started before the commit now re-caches the OLD answer ...
-                set_cached_project_tasks(
-                    self.team_a.team_id, self.project.project_id, [], version
-                )
+                set_cached_project_tasks(self.team_a.team_id, self.project.project_id, [], version)
             # ... and the commit happens here, when the callbacks run.
 
         # The flush deleted that stale entry BEFORE it bumped the version, so a
@@ -370,9 +368,7 @@ class ChangeFeedCacheTests(ChangeFeedCase):
         set_cached_project_tasks(upper, str(self.project.project_id), [1], 0)
         self.changed(lambda: cf.bump_tasks(self.team_a.team_id, self.project.project_id))
         self.assertIsNone(get_cached_project_tasks(upper, str(self.project.project_id), 0))
-        self.assertIsNone(
-            get_cached_project_tasks(self.team_a.team_id, self.project.project_id, 0)
-        )
+        self.assertIsNone(get_cached_project_tasks(self.team_a.team_id, self.project.project_id, 0))
 
     def test_the_cache_is_cleared_before_the_version_moves(self):
         order = []
