@@ -375,6 +375,55 @@ class MilestoneListPayloadTests(MilestoneListBase):
         self.assertTrue(item["displayId"].startswith("GEN-"))
         self.assertEqual((item["tasksTotal"], item["tasksClosed"]), (2, 1))
 
+    def test_columns_the_list_does_not_send_are_not_read(self):
+        """The list leaves the unsent columns out of its queries (MIP-3071). With every sent
+        field filled in, it still says what the single-milestone serializer (whole rows) says,
+        for the same budget: a sent field left out would be one more query per milestone."""
+        for i in range(3):
+            m = self._full_milestone(f"M{i}", i)
+            TaskMaster.objects.filter(pk=m.task_id).update(
+                content=[{"type": "paragraph", "content": "body"}],
+                custom_field_values={"f1": "x"},
+                last_progress_at=FROZEN,
+                chat_type=2,
+                chat_id="chat-1",
+                thread_id="thread-1",
+            )
+        User.objects.filter(pk__in=[p.pk for p in self.people]).update(
+            profile_image_url="profile_images/pic.png"
+        )
+
+        cache.clear()
+        with CaptureQueriesContext(connection) as ctx:
+            items = self._list().json()["milestones"]
+
+        self.assertEqual(len(ctx), MilestoneListQueryCountTests.BUDGET)
+        # The three queries that load the rows; the caller and the project are read whole before.
+        row_queries = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if q["sql"].startswith(
+                ('SELECT "origin_milestonemaster".', 'SELECT "origin_milestoneassignees".')
+            )
+            or '"origin_taskmaster_collaborators"' in q["sql"]
+        ]
+        self.assertEqual(len(row_queries), 3)
+        sql = " ".join(row_queries)
+        for column in (
+            '"origin_taskmaster"."content"',
+            '"origin_taskmaster"."mentioned_user_ids"',
+            '"origin_projectmaster"."default_task_template"',
+            '"origin_customuser"."current_location"',
+        ):
+            self.assertNotIn(column, sql)
+        self.assertTrue(items[0]["reporter"]["profileImageUrl"])
+        for item in items:
+            m = MilestoneMaster.objects.select_related("task", "reporter").get(
+                pk=item["milestoneId"]
+            )
+            single = json.loads(JSONRenderer().render(_serialize_milestone(m)))
+            self.assertEqual(item, single)
+
     def test_assignees_come_in_the_order_they_were_added(self):
         """Ordered by the join row's id. Rewriting the first row's indexed
         column moves it to the end of the table's physical order (and of the
