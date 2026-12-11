@@ -1,7 +1,7 @@
 {
-  "release": "v0.8.8",
+  "release": "v0.8.10",
   "source": "https://github.com/genos-tech/genos-claude-plugin",
-  "docs_ref": "69ad217332b389f5a3960e51cde2dabccaf0d4db",
+  "docs_ref": "143d2b8fcf3e1b481d47ed7908d41e42d597755a",
   "skills": [
     {
       "slug": "comments-waiting-on-me",
@@ -91,7 +91,7 @@
     {
       "slug": "tidy-board",
       "title": "Tidy the board",
-      "description": "Tidy a Genos project or milestone: find stale work in progress, parents that do not match their children, loose tasks with no parent, Blocked tasks with nothing blocking them, and missing links, then fix them in one batch after a yes.",
+      "description": "Tidy a Genos project or milestone: overdue and impossible due dates, statuses that are no longer true, duplicate tasks and milestones, loose tasks to group or combine, and missing dependencies, then fix them in one batch after a yes.",
       "tags": [
         "general"
       ],

@@ -13,7 +13,7 @@ You get: a one-page report built from the tools, led by what changed and what ne
 4. Call `search_knowledge_base` for "Decision:" notes in the period, and `fetch_task` for at most 5 tasks whose title does not say what changed.
 5. Write it with the report template below, at most 40 lines, grouped by project or milestone, every number from a result: **Needs a decision** (what, who decides, by when), **Changed** (closed, with links), **In progress**, **Risks** (stuck, blocked, overdue, why), **Next**. Close with "Not checked": what you could not read, and `redacted_count` if above 0.
 6. Show it. Ask: "Save as a note on <milestone or project>, yes/no?" Stop.
-7. After a yes: `create_note` (note_type task) titled "Status: <scope> <YYYY-MM-DD>". Milestone: `project_id` and the milestone's backing task as `task_id`. Project or sprint: `project_id` only. Several projects: ask which one holds it, or save a `personal` note. Say the link: the reply holds only the note id, so write `[#Status: <scope>](note:task:<id>)` (`note:personal:<id>` for a personal note).
+7. After a yes: `create_note` (note_type task) titled "Status: <scope> <YYYY-MM-DD>". Milestone: `project_id` and the milestone's backing task as `task_id`. Project or sprint: `project_id` only. Several projects: ask which one holds it, or save a `personal` note. Say the link: paste `[#Status: <scope>](note:task:<id>)`, or `note:personal:<id>` for a personal note.
 
 ## Leaves behind
 The report in the chat, and after a yes one note. No task changes.
@@ -56,4 +56,4 @@ Period: <from> to <to>. Read from Genos on <date>.
 
 Leave a heading out when it is empty; say "nothing" for Needs a decision only if you checked.
 
-Source: [Genos skills v0.8.8](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.8/plugins/genos-product/skills/status-report/SKILL.md), the runbook this skill was made from.
+Source: [Genos skills v0.8.10](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.10/plugins/genos-product/skills/status-report/SKILL.md), the runbook this skill was made from.
