@@ -53,4 +53,4 @@ jobs:
 
       - uses: ./.github/actions/opensearch-image
         with:
-          image: ${{ env.AR }}/opensearch-multilingual:3.6.0
+          image: ${{ env.AR }}/opensearch-multilingual:3.10.1
