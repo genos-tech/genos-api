@@ -73,6 +73,7 @@ from origin.services.task_cache import (
     get_cached_project_tasks,
     invalidate_for_task,
     invalidate_project_tasks_cache,
+    project_tasks_version,
     set_cached_project_tasks,
 )
 from origin.services.task_card_post import post_task_created_card
@@ -2531,7 +2532,9 @@ class GetProjectTasksView(AuthenticatedAPIView):
         # and we tolerate the 5-min window for the latency win on
         # repeat hops.
         if since is None:
-            cached = get_cached_project_tasks(team_id, project_id)
+            # Before the rows are read: see `project_tasks_version`.
+            version = project_tasks_version(project_id)
+            cached = get_cached_project_tasks(team_id, project_id, version)
             if cached is not None:
                 return Response(
                     build_delta_response(
@@ -2615,7 +2618,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
             )
 
         if since is None:
-            set_cached_project_tasks(team_id, project_id, response_data)
+            set_cached_project_tasks(team_id, project_id, response_data, version)
         if since is None:
             payload = _scoped_project_payload(response_data, wanted)
         else:

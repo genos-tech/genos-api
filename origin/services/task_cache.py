@@ -4,10 +4,13 @@ GetProjectTasksView returns every non-init TaskMaster row for a
 (team, project) on every project switch in the sidebar — a hot path that
 read-locks a chunk of the tasks table and ships up to ~1 MB of JSON.
 
-We cache the serialized response in Redis keyed by (team, project). The
-TTL is a long safety net only; correctness depends on the
-`invalidate_project_tasks_cache(...)` helper being called from every code
-path that mutates a task row. A post_save / post_delete signal in
+We cache the serialized response in Redis keyed by (team, project). Each entry
+carries the project's change-feed version (`ChangeVersion`, in the database) and
+is served only while that version is current: a delete sent while Redis is
+unreachable is silently lost (`IGNORE_EXCEPTIONS`), and Redis then comes back
+with the old entry (MIP-3034). So correctness depends on the
+`invalidate_project_tasks_cache(...)` helper, which also bumps the version,
+being called from every code path that mutates a task row. A post_save / post_delete signal in
 `origin.signals.task_signals` catches every ORM `.save()` / `.delete()`;
 view-level callers exist for queryset `.update(...)` / `.delete()` paths
 that bypass the signal layer (the milestone bulk updates in particular).
@@ -31,17 +34,30 @@ def _project_tasks_cache_key(team_id, project_id) -> str:
     # Anything that does not parse falls back to its string form.
     team = change_feed.norm_team(team_id)
     project = change_feed.norm_project(project_id)
-    return f"tasks:project:{team if team is not None else team_id}:{project if project is not None else project_id}"
+    # `v2`: the entry is `(version, rows)`, not the bare rows an older instance reads.
+    return f"tasks:project:v2:{team if team is not None else team_id}:{project if project is not None else project_id}"
 
 
-def get_cached_project_tasks(team_id, project_id):
-    return cache.get(_project_tasks_cache_key(team_id, project_id))
+def project_tasks_version(project_id) -> int:
+    """The project's change-feed version (one primary-key query; 0 = never bumped).
+
+    Read it BEFORE the rows are queried, and pass the same value to the setter: a
+    write that lands in between then leaves the entry behind the current version."""
+    key = change_feed.tasks_project_key(project_id)
+    return change_feed.read_versions([key]).get(key, 0) if key else 0
 
 
-def set_cached_project_tasks(team_id, project_id, response_data) -> None:
+def get_cached_project_tasks(team_id, project_id, version: int):
+    entry = cache.get(_project_tasks_cache_key(team_id, project_id))
+    if entry is None or entry[0] != version:
+        return None
+    return entry[1]
+
+
+def set_cached_project_tasks(team_id, project_id, response_data, version: int) -> None:
     cache.set(
         _project_tasks_cache_key(team_id, project_id),
-        response_data,
+        (version, response_data),
         timeout=PROJECT_TASKS_CACHE_TTL,
     )
 

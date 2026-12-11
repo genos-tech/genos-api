@@ -434,12 +434,12 @@ class MoveTwinTests(TwinBase):
         for name, run in moves:
             with self.subTest(path=name):
                 for project in (self.project, self.dest):
-                    set_cached_project_tasks(self.team.team_id, project.project_id, {"x": 1})
+                    set_cached_project_tasks(self.team.team_id, project.project_id, {"x": 1}, 0)
                 with self.captureOnCommitCallbacks(execute=True):
                     run()
                 for project in (self.project, self.dest):
                     self.assertIsNone(
-                        get_cached_project_tasks(self.team.team_id, project.project_id),
+                        get_cached_project_tasks(self.team.team_id, project.project_id, 0),
                         f"{project.code} still cached after the {name}'s move",
                     )
                 # put the milestone back for the next path's own world: not needed, worlds are twins

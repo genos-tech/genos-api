@@ -39,7 +39,11 @@ from origin.models.task.task_models import TaskMaster
 from origin.services import change_feed as cf
 from origin.services.milestone_service import ensure_backing_task
 from origin.services.project_delete import delete_project
-from origin.services.task_cache import get_cached_project_tasks, set_cached_project_tasks
+from origin.services.task_cache import (
+    get_cached_project_tasks,
+    project_tasks_version,
+    set_cached_project_tasks,
+)
 from origin.tests.cross_team_fixtures import CrossTeamTestCase
 
 
@@ -301,19 +305,35 @@ class ChangeFeedCacheTests(ChangeFeedCase):
 
     def test_project_tasks_cache_is_not_served_stale_after_the_flush(self):
         self.assertEqual(self.project_tasks(), [])  # caches the empty answer
-        self.assertIsNotNone(get_cached_project_tasks(self.team_a.team_id, self.project.project_id))
+        version = project_tasks_version(self.project.project_id)
+        self.assertIsNotNone(
+            get_cached_project_tasks(self.team_a.team_id, self.project.project_id, version)
+        )
 
         with self.captureOnCommitCallbacks(execute=True):
             with transaction.atomic():
                 self.make_task(title="written, not yet committed")
                 # The write's own signal already deleted the cache. A reader that
                 # started before the commit now re-caches the OLD answer ...
-                set_cached_project_tasks(self.team_a.team_id, self.project.project_id, [])
+                set_cached_project_tasks(
+                    self.team_a.team_id, self.project.project_id, [], version
+                )
             # ... and the commit happens here, when the callbacks run.
 
         # The flush deleted that stale entry BEFORE it bumped the version, so a
         # client that sees the new token and refetches gets the new row.
         self.assertEqual([t["title"] for t in self.project_tasks()], ["written, not yet committed"])
+
+    def test_a_write_whose_cache_delete_was_lost_is_still_visible(self):
+        """With Redis unreachable the delete is silently dropped, and the old entry is
+        there again when Redis is back (MIP-3034)."""
+        self.assertEqual(self.project_tasks(), [])  # caches the empty answer
+
+        with mock.patch.object(cache, "delete", return_value=False):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.make_task(title="written during the outage")
+
+        self.assertEqual([t["title"] for t in self.project_tasks()], ["written during the outage"])
 
     def test_project_list_cache_is_not_served_stale_after_the_flush(self):
         self.assertEqual(len(self.project_list()), 2)  # caches the list
@@ -347,10 +367,12 @@ class ChangeFeedCacheTests(ChangeFeedCase):
     def test_flush_clears_the_cache_of_a_project_under_a_different_spelling(self):
         # The view caches under whatever team id the request spelled.
         upper = str(self.team_a.team_id).upper()
-        set_cached_project_tasks(upper, str(self.project.project_id), [1])
+        set_cached_project_tasks(upper, str(self.project.project_id), [1], 0)
         self.changed(lambda: cf.bump_tasks(self.team_a.team_id, self.project.project_id))
-        self.assertIsNone(get_cached_project_tasks(upper, str(self.project.project_id)))
-        self.assertIsNone(get_cached_project_tasks(self.team_a.team_id, self.project.project_id))
+        self.assertIsNone(get_cached_project_tasks(upper, str(self.project.project_id), 0))
+        self.assertIsNone(
+            get_cached_project_tasks(self.team_a.team_id, self.project.project_id, 0)
+        )
 
     def test_the_cache_is_cleared_before_the_version_moves(self):
         order = []
