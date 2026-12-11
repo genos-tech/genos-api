@@ -182,6 +182,7 @@ def _full_push_spec(act) -> dict | None:
     pushable type. Routing keys, in order:
 
       - REACTION                          -> reactions
+      - THREAD_REPLY with meta.taskClosed -> task_closed
       - THREAD_REPLY on a comment mirror  -> task_comments  (message.metadata.taskCommentId)
       - THREAD_REPLY otherwise            -> thread_replies
       - MENTION + surface task/task-note  -> mention_task
@@ -223,8 +224,8 @@ def _full_push_spec(act) -> dict | None:
 
     if atype == ActivityType.THREAD_REPLY:
         # A task was closed (MIP-3057): the same channel-less surface-5 row, flagged
-        # `taskClosed`. Gated under the comments group (`enable_task_comments`), the one the
-        # task's other notices ride, and not a new category.
+        # `taskClosed`. Its own category (MIP-3072), so it can be switched off alone; the
+        # Task comments group (`enable_task_comments`) still switches it off with the rest.
         if channel is None and (act.meta or {}).get("taskClosed"):
             meta = act.meta or {}
             if act.actor_id:
@@ -237,7 +238,7 @@ def _full_push_spec(act) -> dict | None:
                 str(part) for part in (meta.get("displayId"), meta.get("firstLineContent")) if part
             )
             return {
-                "category": "comments",
+                "category": "task_closed",
                 "title": title,
                 "body": _truncate(label),
                 "url": _task_url(meta),

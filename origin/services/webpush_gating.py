@@ -42,6 +42,9 @@ _PUSH_DEFAULTS = {
     # the surface's owner + stakeholders even without an @-mention. Rides
     # the `enable_task_comments` coarse group (see `_COARSE_FIELD`).
     "comments": True,
+    # A task or milestone you are assigned or reported was closed (MIP-3057), with a switch of
+    # its own (MIP-3072) under the same group as the task's comments.
+    "task_closed": True,
     "reactions": True,
     "inbox": True,
     # Plain (non-mention) messages in any chat. Default ON per the product
@@ -88,6 +91,7 @@ _COARSE_FIELD = {
     # both are "someone commented on your work" — so a user who turned the
     # task-comments group off silences these too, no sixth master switch.
     "comments": "enable_task_comments",
+    "task_closed": "enable_task_comments",
     "inbox": "enable_inbox",
     "chats": "enable_chats",
     # Rides the `inbox` coarse column (mirrors the frontend registry in

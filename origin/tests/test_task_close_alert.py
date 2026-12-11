@@ -23,7 +23,10 @@ from django.test import override_settings
 
 from origin.middleware.current_user import clear_current_user, set_current_user
 from origin.models.chat.unified_models import Activity, ActivityType
-from origin.models.common.notification_models import EmailNotificationEvent
+from origin.models.common.notification_models import (
+    EmailNotificationEvent,
+    NotificationPreference,
+)
 from origin.models.common.team_models import TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
@@ -36,6 +39,7 @@ from origin.services import (
     unread_digest,
     v3_activity,
     webpush_dispatch,
+    webpush_gating,
 )
 from origin.services.milestone_service import ensure_backing_task, sync_backing_task
 from origin.services.task_collaborators import (
@@ -553,10 +557,10 @@ class PushWordingTests(Base):
             f"/workspace/tasks/project/{self.project.project_id}/task/{self.task.task_id}",
         )
 
-    def test_it_is_gated_with_the_comment_notices_not_as_a_mention(self):
+    def test_it_has_a_category_of_its_own(self):
         self.close()
 
-        self.assertEqual(self.spec(self.assignee)["category"], "comments")
+        self.assertEqual(self.spec(self.assignee)["category"], "task_closed")
 
     def test_a_merged_pull_request_is_named_when_nobody_closed_it(self):
         self.close(actor=None, _pr_merge_close={"prUrl": "https://example.test/pr/1"})
@@ -569,8 +573,8 @@ class PushWordingTests(Base):
         self.assertEqual(self.spec(self.assignee)["title"], "A task was closed")
 
     def test_it_sends_no_email(self):
-        """It rides the `comments` category, which has no email default (so, like "X commented"
-        on a task, it is in the app and on the phone, and not in the inbox)."""
+        """Its category has no email default (so, like "X commented" on a task, it is in the app
+        and on the phone, and not in the inbox)."""
         self.close()
 
         with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
@@ -587,6 +591,43 @@ class PushWordingTests(Base):
         self.assertNotIn("mention", spec["title"])
         self.assertNotIn("commented", spec["title"])
         self.assertNotIn("mention", spec["category"])
+
+
+class SwitchTests(Base):
+    """The "Task closed" switch (MIP-3072): its own, under the Task comments group."""
+
+    def send(self, **prefs):
+        """Close the task with the assignee's preferences, and say which categories were queued
+        for them."""
+        NotificationPreference.objects.create(user=self.assignee, **prefs)
+        self.close()
+        rows = list(Activity.objects.filter(meta__taskClosed=True, recipient_id=self.assignee.id))
+        return rows, [
+            webpush_gating.should_push(self.assignee.id, webpush_dispatch._push_spec(r)["category"])
+            for r in rows
+        ]
+
+    def test_it_is_on_until_switched_off(self):
+        _, sent = self.send()
+
+        self.assertEqual(sent, [True])
+
+    def test_switched_off_it_is_not_pushed_and_the_feed_row_stays(self):
+        rows, sent = self.send(category_settings={"task_closed": False})
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(sent, [False])
+        self.assertTrue(webpush_gating.should_push(self.assignee.id, "comments"))
+
+    def test_the_inline_comment_switch_no_longer_governs_it(self):
+        _, sent = self.send(category_settings={"comments": False})
+
+        self.assertEqual(sent, [True])
+
+    def test_the_task_comments_group_still_switches_it_off(self):
+        _, sent = self.send(enable_task_comments=False)
+
+        self.assertEqual(sent, [False])
 
 
 class FeedAndDigestTests(Base):
