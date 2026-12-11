@@ -198,13 +198,16 @@ class MentionGroupView(AuthenticatedAPIView):
         for group_id, user_id in member_rows:
             by_group[group_id].append(str(user_id))
 
+        lookups: dict = {}
         states = (
-            access.group_states(groups, request.user.id) if access.links_enabled(team_id) else {}
+            access.group_states(groups, request.user.id, lookups)
+            if access.links_enabled(team_id)
+            else {}
         )
         # `lockPlace` costs a few queries per locked group, so the list only adds it on request
         # (`include=lockPlace`); the single-group answers (PUT, roles) always carry it.
         if "lockPlace" in (request.GET.get("include") or "").split(","):
-            access.add_lock_places(groups, states, request.user.id)
+            access.add_lock_places(groups, states, request.user.id, lookups)
         payload = [
             _serialize_group(g, by_group.get(g.group_id, []), states.get(g.group_id))
             for g in groups
