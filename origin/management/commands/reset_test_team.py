@@ -2,6 +2,9 @@
 
 Usage (a dry run unless `--apply`):
     python manage.py reset_test_team <team_id> --reason "<why>" [--apply]
+        [--project "<name>" [--tag <tag> ...]]
+
+`--project` leaves the emptied team with that one new project, owned by the team's owner.
 
 Refuses unless every person tied to the team is marked internal (`mark_internal_account`), and
 for a team that shares with another team. **No audit row, no delete**: the `SecurityEvent` is
@@ -30,6 +33,10 @@ class Command(BaseCommand):
         parser.add_argument("team_id", help="The team's id (UUID).")
         parser.add_argument("--reason", required=True, help="Why. Recorded in the audit row.")
         parser.add_argument("--apply", action="store_true", help="Delete (default: dry run).")
+        parser.add_argument("--project", help="Then create this one empty project.")
+        parser.add_argument(
+            "--tag", action="append", default=[], help="A tag of that project (repeatable)."
+        )
 
     def handle(self, *args, **opts):
         reason = (opts["reason"] or "").strip()[:_REASON_MAX]
@@ -41,12 +48,20 @@ class Command(BaseCommand):
             team_id = uuid.UUID(str(opts["team_id"]).strip())
         except ValueError:
             raise CommandError("team_id must be a UUID.") from None
+        project = (opts["project"] or "").strip()
+        tags = [t.strip() for t in opts["tag"]]
+        # Checked before anything is deleted.
+        problem = team_reset.seed_problem(opts["project"], tags)
+        if problem:
+            raise CommandError(f"{problem}.")
         refused = team_reset.refusal(team_id)
         if refused:
             raise CommandError(f"Refused: {refused}.")
         counts = team_reset.survey(team_id)
         for kind, number in counts.items():
             self.stdout.write(f"  {kind}: {number}")
+        if project:
+            self.stdout.write(f"  then one new project with {len(tags)} tag(s)")
         if not opts["apply"]:
             self.stdout.write(f"[dry-run] team {team_id}: nothing was changed. Add --apply.")
             return
@@ -69,4 +84,7 @@ class Command(BaseCommand):
         self.stdout.write(f"  recorded as security event {event.event_id}.")
         if failed:
             raise CommandError(f"Not everything went (run it again): {failed}")
+        if project:
+            made = team_reset.seed_project(team_id, project, tags)
+            self.stdout.write(f"  created project {made.project_id}.")
         self.stdout.write(f"team {team_id}: reset done.")
