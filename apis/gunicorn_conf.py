@@ -1,4 +1,5 @@
-"""Gunicorn hooks: put the `--max-requests` recycle off while a long request runs (MIP-2900).
+"""Gunicorn hooks: freeze the boot-time heap, and put the `--max-requests` recycle off while a
+long request runs (MIP-2900).
 
 A retiring gthread worker takes no new request and gives the ones in flight only the
 graceful timeout, so an answer still streaming at that moment may not finish.
@@ -11,6 +12,7 @@ Loaded with `--config python:apis.gunicorn_conf`. Runs outside Django: import no
 the app here. The other settings stay on the command line in the Dockerfile.
 """
 
+import gc
 import threading
 import time
 
@@ -34,6 +36,19 @@ _waiting_since = None
 
 def _has_long_request(now):
     return any(stream or now - started >= LONG_AFTER_S for started, stream in _running.values())
+
+
+def when_ready(server):
+    """Runs once in the master, after `--preload` has loaded the app and before any fork.
+
+    Everything imported at boot (about 270,000 objects: Django, the libraries, every view) lives as
+    long as the process, yet each full garbage collection walked all of it, during some request.
+    Freezing takes those objects out of the collector's view; what requests allocate is still
+    collected as before. Every worker, the recycled ones too, is a fork that inherits this.
+    """
+    gc.collect()
+    gc.freeze()
+    server.log.info("Boot heap frozen: %d objects.", gc.get_freeze_count())
 
 
 def pre_request(worker, req):
