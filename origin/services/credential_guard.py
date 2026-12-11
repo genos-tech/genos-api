@@ -24,7 +24,8 @@ Two detectors feed one reaction.
 - `shadow`: the credential is NOT paused; the alert row says `would_suspend: true`, so the thresholds
   can be tuned against real traffic first.
 - `enforce`: the key or connection is paused (`suspended_at`), a `credential.suspended` event is
-  written, and the owner re-enables it in Settings (`resume`), which writes `credential.resumed`.
+  written, the owner is emailed (`credential_pause_alert`) and re-enables it in Settings
+  (`resume`), which writes `credential.resumed`.
 
 A suspension is reversible and is not a revocation: nothing about the credential is deleted, and a
 revoked one is never touched. Only a key or a connected app is paused; a person's own browser session

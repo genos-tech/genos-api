@@ -289,6 +289,13 @@ def record_security_event(
         from origin.services import passkey_alert  # noqa: PLC0415 — it imports this module
 
         passkey_alert.notify_paused(event.target_id)
+    elif action == SecurityAction.CREDENTIAL_SUSPENDED:
+        # Written only when a key or app really was paused (`credential_guard.suspend`).
+        from origin.services import credential_pause_alert  # noqa: PLC0415
+
+        credential_pause_alert.notify_paused(
+            event.target_type, event.target_id, reason=(metadata or {}).get("reason", "")
+        )
     return event
 
 
