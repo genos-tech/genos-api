@@ -128,11 +128,11 @@ class ImportUndoTests(AnswerAccessTestCase):
         run = self.collect(
             "fetch_chat_thread", {"chat_type": "gm", "chat_id": str(self.channel.id), **source}
         )
-        self.assertEqual(self.found(client=self.client2), [str(run.run_id)])
+        self.assertEqual(self.found(), [str(run.run_id)])
 
         self.undo()
 
-        self.assertEqual(self.found(client=self.client2), [])
+        self.assertEqual(self.found(), [])
 
     def test_a_chat_source(self):
         self.check()
