@@ -304,6 +304,32 @@ class WebhookDeliveryTests(DeliveryBase):
         row = TaskActivity.objects.get(task=self.task, action_type="status_changed")
         self.assertEqual(row.metadata.get("prUrl"), "https://github.com/owner/repo/pull/43")
 
+    def test_part_of_written_as_a_link_leaves_a_linked_task_open(self):
+        """MIP-3014: the id behind the keyword is a markdown link, and the task is tied to the
+        PR by a delivery link."""
+        self._opt_in()
+        self._link_pr42(self.task)
+        event = _pr_event(
+            "closed",
+            ref="feat/no-task-id",
+            state="closed",
+            merged=True,
+            merged_at="2026-10-18T09:30:00Z",
+        )
+        event["pull_request"]["body"] = "Part of [HK-42](https://genosai.dev/workspace/x)"
+        res = self._post(event)
+        self.assertEqual(res.data["updated"], 0)
+        self.assertEqual(self._status(), "Open")
+
+    def _link_pr42(self, task):
+        record_delivery(
+            task=task,
+            owner="owner",
+            repo="repo",
+            pr_number=42,
+            source=TaskDeliverySource.MANUAL,
+        )
+
     def test_a_draft_holds_the_close_too(self):
         self._opt_in()
         self._link(self.task, number=9, state=TaskDeliveryState.OPEN)  # a draft is OPEN

@@ -13,6 +13,7 @@ so an id the repo's teams cannot see matches nothing.
 Rules, kept small on purpose:
   * a keyword must be followed by an id (an optional colon in between); a list of ids joined by `,`,
     `and` or `&` all take the keyword ("Closes MIP-1, MIP-2 and MIP-3");
+  * an id written as a markdown link, `[MIP-1](url)` or `[#MIP-1](url)`, reads as the bare id;
   * case does not matter, and the display id is returned upper-case;
   * code (fenced or inline) and HTML comments are ignored, so a PR template's
     `<!-- Closes MIP-n -->` hint and a quoted example do nothing;
@@ -39,6 +40,9 @@ _REF_RE = re.compile(
 _ID_RE = re.compile(_ID)
 _FENCE_RE = re.compile(r"(```|~~~).*?(\1|\Z)", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+# A link whose whole label is an id (MIP-3014). The url may hold no space or bracket, so a match
+# attempt stops at the next `(` and the scan stays linear on any text.
+_LINKED_ID_RE = re.compile(rf"\[#?({_ID})\]\([^()\s]*\)")
 
 
 def _strip_html_comments(text: str) -> str:
@@ -71,6 +75,8 @@ def _strip_ignored(text: str) -> str:
 def parse_pr_references(title: str | None, body: str | None) -> dict[str, str]:
     """`{DISPLAY_ID: "closes" | "part_of"}` for every task the PR's title and description name."""
     text = _strip_ignored(f"{(title or '')[:1000]}\n{(body or '')[:MAX_TEXT_CHARS]}")
+    # After the code is gone, so a quoted example stays ignored.
+    text = _LINKED_ID_RE.sub(r"\1", text)
     found: dict[str, str] = {}
     for match in _REF_RE.finditer(text):
         rule = PART_OF if match.group("kw").lower().startswith("part") else CLOSES
