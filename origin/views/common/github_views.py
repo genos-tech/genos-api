@@ -29,8 +29,9 @@ from urllib.parse import quote
 import requests
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, prefetch_related_objects
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import permissions, status
@@ -47,7 +48,7 @@ from origin.models.common.user_models import (
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliveryState
-from origin.models.task.task_models import TaskMaster
+from origin.models.task.task_models import TaskMaster, TaskNumberAlias
 from origin.services import github_app as github_app_service
 from origin.services import pr_signals
 from origin.services.github_app_webhook import app_team_ids_for_repo
@@ -75,7 +76,7 @@ from origin.services.pr_references import parse_pr_references
 from origin.services.task_delivery import canonical_pr_url, sync_pull_request
 from origin.services.task_number_alias import display_ids, former_numbers_q
 from origin.views.common.object_body import ObjectBodyMixin
-from origin.views.utils.scope_guards import can_access_task, team_ids_for_user
+from origin.views.utils.scope_guards import readable_tasks_q, team_ids_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,23 @@ class _TimedOut(_UnreadableAnswer):
 # each read). Other GitHub calls, and the background refresh, keep `_GITHUB_TIMEOUT_SECONDS`.
 _LINK_TIMEOUT_SECONDS = 4
 _GITHUB_TIMEOUT_SECONDS = 15
+# All the link lookup calls of ONE request together: a walk makes up to three rounds (lists, open
+# lists of busy repos, PRs by number), and each had its own `_LINK_TIMEOUT_SECONDS` (MIP-2989).
+_LINK_BUDGET_SECONDS = 6
+# With less than this left, a call is not worth starting.
+_LINK_MIN_CALL_SECONDS = 0.5
+
+
+class _LinkBudget:
+    """How long one request may still wait for GitHub, counted from its first link lookup."""
+
+    def __init__(self):
+        self._until: float | None = None
+
+    def left(self) -> float:
+        if self._until is None:
+            self._until = time.monotonic() + _LINK_BUDGET_SECONDS
+        return self._until - time.monotonic()
 
 
 class _GithubCredential:
@@ -151,6 +169,7 @@ class _GithubCredential:
         # Set by the link lookups: the shorter timeout, under which a call that gets no answer
         # is "could not look" instead of an error. `timed_out` names the pulls lists it hit.
         self.link_timeout: int | None = None
+        self.budget: _LinkBudget | None = None  # shared by the request's credentials
         self.gave_up = False
         self.timed_out: set[tuple[str, str]] = set()
 
@@ -190,6 +209,10 @@ class _CredentialSet:
         self._resolver = CredentialResolver(user)
         self._by_account: dict = {}
         self._by_repo: dict[tuple[str, str], _GithubCredential | None] = {}
+        self._budget = _LinkBudget()
+
+    def team_ids(self) -> list:
+        return self._resolver.team_ids()
 
     @property
     def connected(self) -> bool:
@@ -206,6 +229,7 @@ class _CredentialSet:
                 account_id = chosen.account.id
                 if account_id not in self._by_account:
                     self._by_account[account_id] = _GithubCredential(chosen.account)
+                    self._by_account[account_id].budget = self._budget
                 self._by_repo[key] = self._by_account[account_id]
         return self._by_repo[key]
 
@@ -271,8 +295,16 @@ def _github_get(
     token = account.resolve().token
     if account.link_timeout is None:
         return _github_get_with_token(token, path, params)
+    timeout = account.link_timeout
+    if account.budget is not None:
+        left = account.budget.left()
+        if left < _LINK_MIN_CALL_SECONDS:
+            logger.warning("GitHub link lookup skipped: no time left in this request")
+            account.gave_up = True
+            return _TimedOut()
+        timeout = min(timeout, left)
     try:
-        return _github_get_with_token(token, path, params, timeout=account.link_timeout)
+        return _github_get_with_token(token, path, params, timeout=timeout)
     except requests.RequestException as exc:
         logger.warning("GitHub link lookup got no answer: %s", type(exc).__name__)
         account.gave_up = True
@@ -2377,12 +2409,14 @@ def _invalidate_branch_list(owner: str, repo: str) -> None:
         logger.exception("Branch list invalidation failed for %s/%s", owner, repo)
 
 
-def _watched_repos(user) -> list[tuple[str, str]]:
+def _watched_repos(credentials: _CredentialSet) -> list[tuple[str, str]]:
     """The repos a PR-column scan walks (MIP-2194): every legacy hook registration (install-wide,
     as before) plus the repos the GitHub App lists for the teams the requester is in, so a repo the
     App covers needs no registration row. Each repo is still read with the requester's own
     credential (`_CredentialSet`); this only decides which repos are looked at."""
-    return merge_repos(registered_repos(), app_repos(team_ids_for_user(user.id)))
+    # The teams are asked for only with the App on: without it `app_repos` reads nothing.
+    apps = app_repos(credentials.team_ids()) if github_app_service.is_enabled() else []
+    return merge_repos(registered_repos(), apps)
 
 
 def _collect_repo_pulls(
@@ -2484,17 +2518,39 @@ def _pulls_for_task(
     return pulls
 
 
-def _resolve_task_display_id(task_id: str):
-    """Common task lookup + display-id guard shared by both endpoints.
-    Returns (task, ids) on success or a Response on failure, `ids` being the
-    task's current display id and any it had before a move."""
+def _readable_tasks(user_id):
+    """The live tasks `user_id` may open (`can_access_task` as one filter, so the check and the
+    read are one query), with whether the task had another number before."""
+    return (
+        TaskMaster.objects.filter(readable_tasks_q(user_id), is_deleted=False)
+        .select_related("project")
+        .annotate(has_alias=Exists(TaskNumberAlias.objects.filter(task_id=OuterRef("pk"))))
+    )
+
+
+def _with_display_ids(tasks: list) -> list[tuple[TaskMaster, list[str]]]:
+    """Each task that has a project-scoped display id, with every id it answers to. The former
+    numbers are read only for the tasks that have one."""
+    prefetch_related_objects([t for t in tasks if t.has_alias], "number_aliases__project")
+    return [
+        (t, display_ids(t) if t.has_alias else [t.display_id])
+        for t in tasks
+        if not t.display_id.startswith("#")
+    ]
+
+
+def _resolve_task(task_id: str, user_id):
+    """Common task lookup + access and display-id guard of both single-task endpoints.
+    Returns ((task, ids), None) on success or (None, a Response) on failure, and
+    (None, None) for a task with no display id ("empty result")."""
     try:
-        task = TaskMaster.objects.select_related("project").get(task_id=task_id)
-    except TaskMaster.DoesNotExist:
+        tasks = list(_readable_tasks(user_id).filter(task_id=task_id)[:1])
+    except (DjangoValidationError, ValueError, TypeError):
+        tasks = []
+    if not tasks:
         return None, Response({"detail": "task_not_found"}, status=status.HTTP_404_NOT_FOUND)
-    if task.display_id.startswith("#"):
-        return None, None  # signal "empty result"
-    return (task, display_ids(task)), None
+    found = _with_display_ids(tasks)
+    return (found[0] if found else None), None
 
 
 class GithubBranchesForTaskView(APIView):
@@ -2512,9 +2568,7 @@ class GithubBranchesForTaskView(APIView):
         task_id = request.GET.get("task_id")
         if not task_id:
             return Response({"detail": "task_id_required"}, status=status.HTTP_400_BAD_REQUEST)
-        if not can_access_task(task_id, request.user.id):
-            return Response({"detail": "task_not_found"}, status=status.HTTP_404_NOT_FOUND)
-        resolved, err = _resolve_task_display_id(task_id)
+        resolved, err = _resolve_task(task_id, request.user.id)
         if err is not None:
             return err
         if resolved is None:
@@ -2526,7 +2580,7 @@ class GithubBranchesForTaskView(APIView):
             return Response({"branches": []})
 
         pattern = _branch_match_re(*ids)
-        repos = _watched_repos(request.user)
+        repos = _watched_repos(credentials)
         bypass_cache = request.GET.get("fresh") == "1"
 
         matches: list[dict] = []
@@ -2602,9 +2656,7 @@ class GithubPullsForTaskView(APIView):
         # id, so "no such task" and "not yours" are indistinguishable.
         # Answering `{"pulls": []}` here instead would have been an
         # existence oracle: 200 for a real task, 404 for a made-up one.
-        if not can_access_task(task_id, request.user.id):
-            return Response({"detail": "task_not_found"}, status=status.HTTP_404_NOT_FOUND)
-        resolved, err = _resolve_task_display_id(task_id)
+        resolved, err = _resolve_task(task_id, request.user.id)
         if err is not None:
             return err
         if resolved is None:
@@ -2615,7 +2667,7 @@ class GithubPullsForTaskView(APIView):
         if not credentials.connected:
             return Response({"pulls": []})
 
-        repos = _watched_repos(request.user)
+        repos = _watched_repos(credentials)
         bypass_cache = request.GET.get("fresh") == "1"
         repo_pulls = _collect_repo_pulls(credentials, repos, bypass_cache=bypass_cache)
         pulls = _pulls_for_task(credentials, task, ids, repo_pulls, bypass_cache=bypass_cache)
@@ -2681,23 +2733,16 @@ class GithubPullsForTasksView(APIView):
         if not credentials.connected:
             return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
 
-        with_display: list[tuple[TaskMaster, list[str]]] = []
         # Same walkable-id batch as the task-dependency endpoint closed
         # in #255: narrow rather than refuse, so one stray id does not
         # blank the whole PR column.
-        task_ids = [t for t in task_ids if can_access_task(t, request.user.id)]
-        for task in (
-            TaskMaster.objects.filter(task_id__in=task_ids)
-            .select_related("project")
-            .prefetch_related("number_aliases__project")
-        ):
-            if task.display_id.startswith("#"):
-                continue
-            with_display.append((task, display_ids(task)))
+        with_display = _with_display_ids(
+            list(_readable_tasks(request.user.id).filter(task_id__in=task_ids))
+        )
         if not with_display:
             return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
 
-        repos = _watched_repos(request.user)
+        repos = _watched_repos(credentials)
         bypass_cache = request.GET.get("fresh") == "1"
         repo_pulls = _collect_repo_pulls(credentials, repos, bypass_cache=bypass_cache)
 
