@@ -909,6 +909,10 @@ REGISTRY = {
     "origin.views.task.task_import_views.TaskImportView": checked("is_project_member"),
     "origin.views.task.task_progress_views.TaskProgressListView": checked("is_project_member"),
     "origin.views.task.task_recent_views.RecentTasksView": checked("visible_recents"),
+    "origin.views.task.task_reminder_views.TaskReminderListView": self_only(
+        "the caller's own pending task reminders (user=request.user)"
+    ),
+    "origin.views.task.task_reminder_views.TaskReminderView": checked("can_access_task"),
     "origin.views.task.task_recent_views.RecordTaskOpenView": checked("can_open"),
     # views.task.task_views
     "origin.views.task.task_views.ChildTaskView": checked("is_project_member"),

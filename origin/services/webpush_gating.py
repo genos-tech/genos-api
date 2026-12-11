@@ -63,6 +63,8 @@ _PUSH_DEFAULTS = {
     # `message_reminder`, so someone who wants nudges about messages but
     # not about their list has a way to say so.
     "todo_reminder": True,
+    # And about a task or milestone (MIP-3058).
+    "task_reminder": True,
     # What the member's own AI apps did over MCP (MIP-1432, MIP-1452): a switch per action
     # (`ai_app_switches`), which also decides whether the feed row is made at all. Filled in
     # below from that table; `ai_app` is the fallback for an action no rule names.
@@ -95,6 +97,7 @@ _COARSE_FIELD = {
     "agent_run_done": "enable_inbox",
     "message_reminder": "enable_inbox",
     "todo_reminder": "enable_inbox",
+    "task_reminder": "enable_inbox",
     "ai_app": "enable_ai_apps",
 }
 

@@ -1344,6 +1344,15 @@ origin.TaskRecent:
   task: none
   team: none
   ts_opened_at: none
+origin.TaskReminder:
+  id: none
+  user: none
+  task: none
+  remind_at: none
+  fired_at: none
+  cancelled_at: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.TaskTags:
   id: none
   project: none
