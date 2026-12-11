@@ -162,7 +162,7 @@ class AnswerResultTests(AnswerAccessTestCase):
     def test_a_note_search_whose_output_is_gone_is_not_shown(self):
         run = self.collect_note_search()
         source = run.steps.get().result_json["matches"][0]
-        run.kept_sources = {"sources": [source]}
+        run.kept_sources = {"sources": [source], "every_read_sourced": True}
         run.save(update_fields=["kept_sources"])
         run.steps.update(result_json=None)
 
