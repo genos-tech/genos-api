@@ -260,14 +260,8 @@ def db_timeout_options(
     options = dict(base or {})
     if connect_s > 0:
         options.setdefault("connect_timeout", connect_s)
-    if (
-        under_gunicorn
-        and statement_ms > 0
-        and "statement_timeout" not in options.get("options", "")
-    ):
-        options["options"] = (
-            options.get("options", "") + f" -c statement_timeout={statement_ms}"
-        ).strip()
+    if under_gunicorn and statement_ms > 0 and "statement_timeout" not in options.get("options", ""):
+        options["options"] = (options.get("options", "") + f" -c statement_timeout={statement_ms}").strip()
     return options
 
 
