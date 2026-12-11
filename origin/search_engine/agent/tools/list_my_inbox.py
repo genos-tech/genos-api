@@ -4,7 +4,7 @@ Surfaces the `InboxItems` model that backs the in-app `/workspace/inbox`
 route. The app splits it in two (`ACTIVITY_INBOX_ITEM_TYPES`), and so does this:
 
   * Activity — things that happened and need no answer: notices (0), the Genos
-    digest (6) and message reminders (9).
+    digest (6) and reminders (9: message, to-do, task or milestone).
   * Requests — everything else, which somebody is waiting on: join team (1),
     project (2) and GM (3), note access (4), a team ownership claim (5), a team
     connection (7) and an external share offer (8). Each carries
@@ -52,6 +52,16 @@ _ITEM_TYPE_LABELS = {
     8: "external_share_offer",
     9: "message_reminder",
 }
+
+# Type 9 is every reminder the member set. The server writes which one in `item_optionals["kind"]`.
+_REMINDER_KINDS = {"message_reminder", "todo_reminder", "task_reminder"}
+
+
+def _label(row) -> str:
+    optionals = row.item_optionals if isinstance(row.item_optionals, dict) else {}
+    if row.item_type == 9 and str(optionals.get("kind")) in _REMINDER_KINDS:
+        return str(optionals["kind"])
+    return _ITEM_TYPE_LABELS.get(row.item_type, f"type_{row.item_type}")
 
 
 def _is_request(item_type: int) -> bool:
@@ -142,7 +152,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     for row in qs:
         sender = row.sender
         body, cut = _model_body(row), None
-        label = _ITEM_TYPE_LABELS.get(row.item_type, f"type_{row.item_type}")
+        label = _label(row)
         if report_view and row.item_type == ITEM_TYPE_GENOS_REPORT:
             label = inbox_report.REPORT_LABEL
             body, cut = inbox_report.cap_report_body(body)

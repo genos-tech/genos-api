@@ -102,6 +102,21 @@ class ListMyInboxTests(BaseAPITestCase):
             },
         )
 
+    def test_each_reminder_card_is_named_by_its_kind(self):
+        for kind in ("message_reminder", "todo_reminder", "task_reminder"):
+            self.item(9, optionals={"kind": kind})
+        result = self.run_tool()
+        self.assertEqual(
+            sorted(i["item_type_label"] for i in result["items"]),
+            ["message_reminder", "task_reminder", "todo_reminder"],
+        )
+
+    def test_a_reminder_card_without_a_known_kind_keeps_the_old_label(self):
+        for optionals in (None, {}, {"kind": "something_else"}, {"kind": ["task_reminder"]}):
+            self.item(9, optionals=optionals)
+        labels = {i["item_type_label"] for i in self.run_tool()["items"]}
+        self.assertEqual(labels, {"message_reminder"})
+
     def test_only_unread_by_default(self):
         self.item(1, is_read=True)
         self.item(2)
