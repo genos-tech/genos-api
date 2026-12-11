@@ -701,7 +701,7 @@ class DescriptionTests(HtmlBase):
             "inline SVG",
             "data: URIs",
             "prefers-reduced-motion",
-            "360 to 600 px",
+            "on a phone (360 px wide)",
             "width:100%; height:auto",
             "auto-fit",
             "position:absolute",
