@@ -180,3 +180,22 @@ class TestOnTheCoreAddress(McpCommentBase):
         listed = self._result(self._rpc("tools/list", url=self.core_url()))["tools"]
         names = {t["name"] for t in listed}
         self.assertLessEqual({"update_comment", "restore_task_body"}, names)
+
+    def test_the_delete_is_listed_there_only_with_the_opt_in(self):
+        for allow in (False, True):
+            self._key(scope=SCOPE_WRITE, allow_destructive=allow)
+            listed = self._result(self._rpc("tools/list", url=self.core_url()))["tools"]
+            self.assertEqual("delete_comment" in {t["name"] for t in listed}, allow)
+
+    def test_ones_own_comment_can_be_deleted_there(self):
+        self._key(scope=SCOPE_WRITE, allow_destructive=True)
+        cid = self.comment()
+
+        result = self._result(
+            self._call(
+                "delete_comment", {"task_id": "WRD-7", "comment_id": cid}, url=self.core_url()
+            )
+        )
+
+        self.assertFalse(result.get("isError"), result)
+        self.assertTrue(self.row(cid).is_deleted)

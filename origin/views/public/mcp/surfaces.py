@@ -44,6 +44,8 @@ CORE_TOOLS: tuple[str, ...] = (
     "add_comment",
     # MIP-3059: a client on `core` (the Claude Code plugin) must be able to fix what it wrote.
     "update_comment",
+    # Listed only for a key or connection that opted into destructive tools.
+    "delete_comment",
     "restore_task_body",
     "add_task_delivery",
     "find_task_by_delivery",
