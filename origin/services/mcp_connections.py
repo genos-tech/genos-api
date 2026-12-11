@@ -71,7 +71,8 @@ def prune_left_teams(connection: McpConnection) -> bool:
 
     A call is already refused for a team they left (membership is checked live). Dropping it
     for good means that rejoining later does not hand the app the team back without asking:
-    consent was for the team as it was. The default moves to a team still granted."""
+    consent was for the team as it was. The default moves to a team still granted; with no team
+    left, the connection is ended, as `drop_team` does."""
     live = {str(t.team_id) for t in member_teams(connection.user)}
     kept = [t for t in connection.team_ids if t in live]
     if kept == list(connection.team_ids):
@@ -82,6 +83,9 @@ def prune_left_teams(connection: McpConnection) -> bool:
         connection.default_team_id = kept[0]
         fields.append("default_team")
     connection.save(update_fields=fields)
+    if not kept:
+        revoke_connection(connection, metadata={"reason": "left_team"})
+        return True
     record_security_event(
         SecurityAction.MCP_UPDATED,
         actor=connection.user,

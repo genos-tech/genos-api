@@ -43,6 +43,9 @@ OAUTH_EXPIRED_GRACE_DAYS = 30
 # A refresh token is dead when it was revoked, or when it is older than its lifetime
 # (`REFRESH_TOKEN_SECONDS`, the library does not store an expiry). Either way 30 days of margin.
 OAUTH_REFRESH_GRACE_DAYS = 30
+# A sign-in (JWT) refresh token row is unusable once expired; the same margin. Its blacklist row
+# goes with it.
+JWT_EXPIRED_GRACE_DAYS = 30
 # A revoked MCP connection or API key (and an API key that expired without being revoked) keeps
 # its owner's choices and key metadata; it can never work again. 90 days is long enough to answer
 # "what was that key" after the fact.
@@ -99,6 +102,12 @@ def oauth_grants(now) -> QuerySet:
     from oauth2_provider.models import get_grant_model  # noqa: PLC0415
 
     return get_grant_model().objects.filter(expires__lt=now - _days(OAUTH_EXPIRED_GRACE_DAYS))
+
+
+def jwt_outstanding_tokens(now) -> QuerySet:
+    from rest_framework_simplejwt.token_blacklist.models import OutstandingToken  # noqa: PLC0415
+
+    return OutstandingToken.objects.filter(expires_at__lt=now - _days(JWT_EXPIRED_GRACE_DAYS))
 
 
 def mcp_connections(now) -> QuerySet:
@@ -178,6 +187,7 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("oauth_refresh_tokens", oauth_refresh_tokens),
     PruneSet("oauth_access_tokens", oauth_access_tokens),
     PruneSet("oauth_grants", oauth_grants),
+    PruneSet("jwt_outstanding", jwt_outstanding_tokens),
     PruneSet("mcp_connections", mcp_connections),
     PruneSet("api_keys", api_keys),
     PruneSet("team_invites", team_invites),
