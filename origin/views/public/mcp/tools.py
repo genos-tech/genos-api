@@ -145,6 +145,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     ancestry,
     body_paging,
     change_reads,
+    comment_read,
     genos_help,
     history_compact,
     html_notes,
@@ -528,6 +529,8 @@ CATALOG: tuple[McpTool, ...] = (
             progress.with_task_progress,
             ancestry.with_task_ancestry,
             task_body_threads.read.with_body_threads,
+            # Last: with `comment_id` the answer is that one comment, not the task (MIP-3066).
+            comment_read.with_one_comment,
         ),
     ),
     # ---- comments on a task body (MIP-1863): MCP-only; the read is get_task's augment above ----
@@ -3618,6 +3621,13 @@ def call(
         limit_args = {
             k: args.pop(k) for k in result_limits.paging_arg_names(tool.name) if k in args
         }
+        # MIP-3066: `get_task(comment_id=...)` is answered by the tool's `augment`, after the
+        # registry tool has checked that the caller may read the task. A client may send null for
+        # an argument it does not use: that is an ordinary read.
+        if limit_args.get("comment_id") in (None, ""):
+            limit_args.pop("comment_id", None)
+        else:
+            mcp_args["comment_id"] = limit_args["comment_id"]
         caller = result_limits.Caller(ctx.user_id, ctx.team_id, dict(args))
         try:
             page = result_limits.check_args(tool.name, limit_args, caller)
@@ -3728,7 +3738,8 @@ def call(
             # After the tool's own access checks, so it says the same for a note that is missing
             # and one that is not the caller's.
             return _text_result(str(exc), is_error=True)
-        if tool.name in result_limits.BODY_FIELDS:
+        # A read of one comment shows nothing of the body: what was remembered about it stays.
+        if tool.name in result_limits.BODY_FIELDS and "comment_id" not in limit_args:
             body_paging.remember_read(tool.name, args, payload, ctx.user_id)
     text = render(payload)
     result: dict[str, Any] = {

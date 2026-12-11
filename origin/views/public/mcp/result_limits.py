@@ -328,10 +328,16 @@ def apply_item_caps(tool: str, payload: dict[str, Any], cuts: Cuts) -> None:
 #: first, so its newest messages are the ones worth keeping.
 DROP_FROM_START: frozenset[str] = frozenset({"get_chat_thread"})
 
+#: How to read a comment the per-item cap cut (`body_paging.page_comment`).
+CUT_COMMENT_HINT = (
+    "For a comment marked comment_truncated, call get_task again with its `comment_id` to read "
+    "it in full."
+)
+
 #: The narrower call, per read tool, said in the `truncated` notice. A new read tool MUST be
 #: added here (`test_every_read_tool_has_a_hint`): the generic words are the fallback, not the plan.
 HINTS: dict[str, str] = {
-    "get_task": "Pass `offset` (the `next_offset` of the answer) to read the next part of a long description; older comments are in the Genos app.",
+    "get_task": f"Pass `offset` (the `next_offset` of the answer) to read the next part of a long description. {CUT_COMMENT_HINT} Older comments are in the Genos app.",
     "get_note": "Pass `offset` (the `next_offset` of the answer) to read the next part of a long note.",
     "get_note_history": "The newest versions are listed first; pass version_no to read one version.",
     "get_chat_thread": "Call again with a smaller `limit`, or pass `before` (the oldest message shown) to read older messages; for a thread, call without thread_id for the channel.",
@@ -410,7 +416,7 @@ def paging_arg_names(tool: str) -> tuple[str, ...]:
     from origin.views.public.mcp import body_paging, list_paging  # noqa: PLC0415
 
     if tool in BODY_FIELDS:
-        return body_paging.PAGE_ARGS
+        return body_paging.arg_names(tool)
     if tool in list_paging.SPECS:
         return list_paging.PAGE_ARGS
     return ()
@@ -813,7 +819,11 @@ def apply(
     cuts = cuts if cuts is not None else Cuts()
     original = len(render(payload))
     apply_item_caps(tool, payload, cuts)
-    if tool in BODY_FIELDS:
+    if tool == "get_task" and "comment" in payload:
+        from origin.views.public.mcp import body_paging  # noqa: PLC0415
+
+        body_paging.page_comment(payload, args or {}, render, cuts, cap)
+    elif tool in BODY_FIELDS:
         # Lazily: the paging modules import this one.
         from origin.views.public.mcp import body_paging  # noqa: PLC0415
 
