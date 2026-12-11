@@ -335,7 +335,8 @@ class CostAndLimitTests(AnswerAccessTestCase):
             shown = self.read([self.hit(r) for r in runs])
 
         self.assertEqual(len(shown), 3)
-        self.assertEqual(lookup.call_count, 1)
+        # The task, and the project that a full task read adds; once each for the three answers.
+        self.assertEqual(lookup.call_count, 2)
 
     def test_hits_past_the_limit_are_left_out(self):
         runs = [self.collect_task_answer() for _ in range(3)]
