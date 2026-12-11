@@ -278,6 +278,45 @@ def _serialize_milestone(
     return out
 
 
+# What `_serialize_milestone` reads of a person (`_serialize_user`), of the backing task's project
+# (`displayId` reads its code) and what it does NOT read of the backing task. The list loads one of
+# each per milestone, so a column it never sends is read, decoded (the task body is a JSON document
+# as long as the description) and, for a person's encrypted fields, decrypted for nothing (MIP-3071).
+#
+# ADDING A FIELD TO `_serialize_milestone`? Take it off these lists too. Reading a deferred field is
+# not a wrong response, it is one query per milestone; the budget in `test_milestone_list_queries`
+# fails when that happens.
+_SENT_USER_FIELDS = ("id", "username", "email", "profile_image_url")
+_SENT_PROJECT_FIELDS = ("project_id", "code")
+_UNSENT_TASK_FIELDS = ("content", "links", "tags", "title", "mentioned_user_ids")
+
+
+def _all_but(model, keep, prefix=""):
+    """The columns of `model` to `defer`, as lookups from the queryset that joins it."""
+    return [prefix + f.name for f in model._meta.concrete_fields if f.name not in keep]
+
+
+def _milestone_list_rows(queryset):
+    """`queryset` with the relations the list serializes, and only the columns it reads."""
+    assignees = (
+        MilestoneAssignees.objects.select_related("user")
+        .defer(*_all_but(CustomUser, _SENT_USER_FIELDS, "user__"))
+        .order_by("id")
+    )
+    return (
+        queryset.select_related("task__project", "reporter")
+        .defer(
+            *(f"task__{name}" for name in _UNSENT_TASK_FIELDS),
+            *_all_but(ProjectMaster, _SENT_PROJECT_FIELDS, "task__project__"),
+            *_all_but(CustomUser, _SENT_USER_FIELDS, "reporter__"),
+        )
+        .prefetch_related(
+            Prefetch("milestone_assignees", queryset=assignees),
+            Prefetch("task__collaborators", queryset=CustomUser.objects.only(*_SENT_USER_FIELDS)),
+        )
+    )
+
+
 class ProjectMilestonesView(AuthenticatedAPIView):
     """List milestones for a project with optional status / sprint filters."""
 
@@ -301,18 +340,9 @@ class ProjectMilestonesView(AuthenticatedAPIView):
         # or counted for all of them at once. `task__project` is there because
         # `displayId` reads the project's code; the assignees are ordered by their
         # row id so the order is the order they were added in.
-        qs = (
+        qs = _milestone_list_rows(
             MilestoneMaster.objects.filter(project=project, is_deleted=False)
-            .select_related("task__project", "reporter")
-            .prefetch_related(
-                Prefetch(
-                    "milestone_assignees",
-                    queryset=MilestoneAssignees.objects.select_related("user").order_by("id"),
-                ),
-                "task__collaborators",
-            )
-            .order_by("-ts_updated_at")
-        )
+        ).order_by("-ts_updated_at")
 
         if statuses_param:
             wanted = [s.strip() for s in statuses_param.split(",") if s.strip()]
