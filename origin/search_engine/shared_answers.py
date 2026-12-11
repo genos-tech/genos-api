@@ -17,9 +17,9 @@ ONE definition, used by every consumer so they cannot drift:
   WITHHELD  would otherwise be eligible, but is not collected NOW: the asker
             opted out (`CustomUser.share_answers_with_team` False), withdrew
             this one answer (`AgentRun.withheld_from_team_answers`), asked it
-            from a thread or a note (`is_scoped_session`), the run called a
-            tool whose result its sources do not cover, or the answer is built
-            from sources no one else (or no one) may see.
+            from a thread or a note (`is_scoped_session`), ran a skill, the run
+            had a step its sources may not cover, or the answer is built from
+            sources no one else (or no one) may see.
             The chunker emits an empty tombstone so a full reindex purges any
             earlier copy.
   COLLECT   eligible. Carries the sources and the audience (ACL).
@@ -149,8 +149,8 @@ def scoped_session_q() -> Q:
 
 def still_shareable(runs: QuerySet) -> QuerySet:
     """The cheap, DB-only half of the rule: the runs of `runs` that are not
-    withdrawn, not owned by an opted-out user, not part of a scoped session and
-    called only tools whose results may be shared.
+    withdrawn, not owned by an opted-out user, not part of a scoped session, ran
+    no skill and called only listed tools, none of them failing.
     (The expensive half -- the sources' audience -- needs `judge_run`.) The
     sweep uses this to keep exactly the chunks the chunker would still emit, so
     it also removes copies collected before a rule existed.
@@ -167,12 +167,13 @@ def still_shareable(runs: QuerySet) -> QuerySet:
         SHAREABLE_STEP_NAMES,
     )
 
-    other_tool_steps = AgentStep.objects.exclude(tool_name__in=SHAREABLE_STEP_NAMES)
+    unshared_steps = AgentStep.objects.filter(~Q(tool_name__in=SHAREABLE_STEP_NAMES) | ~Q(error=""))
     return (
         runs.filter(withheld_from_team_answers=False)
         .exclude(user_id__in=opted_out_user_ids())
         .exclude(scoped_session_q())
-        .exclude(run_id__in=other_tool_steps.values("run_id"))
+        .exclude(skill_ref__isnull=False)
+        .exclude(run_id__in=unshared_steps.values("run_id"))
     )
 
 
@@ -215,6 +216,10 @@ def judge_run(run: AgentRun, *, opted_out: set[str], audiences: Optional[dict] =
     # source, so the audience below would not cover it. Withheld (a tombstone),
     # not skipped: a copy collected before this rule is purged by it.
     if is_scoped_session(run.session):
+        return Verdict(WITHHELD)
+
+    # A skill's text is put in the prompt the same way, and is no source either.
+    if run.skill_ref is not None:
         return Verdict(WITHHELD)
 
     # The source audit: the audience is the intersection of what the run READ

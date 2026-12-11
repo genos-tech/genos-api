@@ -18,7 +18,8 @@ This is the "Source-audience" privacy rule:
     prompt, so `audit_run` audits the run's persisted mentions like sources.
   * Every tool is listed (MIP-3080): the audience is computed from sources, so a
     run is collected only if each tool it called is covered by its sources or
-    returns nothing private. An unlisted tool withholds the run.
+    returns nothing private. An unlisted tool withholds the run, and so does a
+    failed call (its error text can name things no source covers).
   * Anonymous: collected answers carry no asker identity — teammates inside
     the audience see the question + answer, never who asked.
 
@@ -507,6 +508,40 @@ def removed_since(sources: list[dict[str, Any]], since: Optional[datetime]) -> b
     )
 
 
+def _may_exceed_sources(steps, sources: list[dict[str, Any]]) -> bool:
+    """True if some step may have put text in front of the model that the audience of `sources`
+    does not cover, or if that cannot be told."""
+    for step in steps:
+        if step.tool_name not in SHAREABLE_STEP_NAMES or step.error:
+            return True
+        if step.tool_name != "search_knowledge_base":
+            continue
+        # A note match can say where the note lives (`context_path`), which has narrower readers
+        # than the note. Output blanked by retention no longer says whether it did.
+        if step.result_json is None:
+            if any(source.get("entity_type") == "note" for source in sources):
+                return True
+        elif any(match.get("context_path") for match in step.result_json.get("matches") or []):
+            return True
+    return False
+
+
+def _full_task_read_sources(steps, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extra audit entries for a run that read a task in full: `fetch_task` also returns fields
+    only project members see (custom fields, the sprint's name), so the audience is narrowed to
+    the members of the projects of the tasks among `sources`."""
+    if not any(step.tool_name == "fetch_task" for step in steps):
+        return []
+    task_ids = {_int_or_none(s.get("task_id")) for s in sources if s.get("entity_type") == "task"}
+    task_ids.discard(None)
+    project_ids = (
+        TaskMaster.objects.filter(task_id__in=task_ids, project_id__isnull=False)
+        .values_list("project_id", flat=True)
+        .distinct()
+    )
+    return [{"entity_type": "project", "project_id": pid} for pid in project_ids]
+
+
 def audit_run(
     run, *, audiences: Optional[dict] = None
 ) -> tuple[list[dict[str, Any]], Optional[list[str]]]:
@@ -523,8 +558,8 @@ def audit_run(
     does not change is unchanged.
 
     `None` audience when:
-      * a step called a tool outside `SHAREABLE_STEP_NAMES` (read by name, which
-        retention keeps);
+      * a step may exceed the sources (`_may_exceed_sources`: a tool outside
+        `SHAREABLE_STEP_NAMES`, a failed call, a note's location path);
       * no tool source was read: a mention alone never makes a run collectable;
       * a mention cannot be classified (unknown kind, missing id): fail closed;
       * the intersection is empty (`shareable_acl_for_sources`);
@@ -543,13 +578,14 @@ def audit_run(
     sources = _hydrate_task_display_ids(reconstruct_sources_for_run(run))
     if not sources:
         return sources, None
-    if any(step.tool_name not in SHAREABLE_STEP_NAMES for step in run.steps.all()):
+    steps = list(run.steps.all())
+    if _may_exceed_sources(steps, sources):
         return sources, None
     mention_sources = mention_audit_sources(run.mentions, team_id=str(run.team_id or ""))
     if mention_sources is None:
         return sources, None
     asker_id = str(run.user_id) if run.user_id else None
-    audited = sources + mention_sources
+    audited = sources + mention_sources + _full_task_read_sources(steps, sources)
     acl = shareable_acl_for_sources(audited, asker_id=asker_id, audiences=audiences)
     if acl is not None and removed_since(audited, run.started_at):
         acl = None
