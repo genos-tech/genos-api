@@ -126,7 +126,7 @@ from django.conf import settings
 
 from origin.models.common.api_key_models import SCOPE_WRITE
 from origin.search_engine.agent.fence import unwrap
-from origin.search_engine.agent.model_fence import escape_user_arguments
+from origin.search_engine.agent.model_fence import echoes_other_text, escape_user_arguments
 from origin.search_engine.agent.parity import PARITY_FLAG, flag_on, parity_on
 from origin.search_engine.agent.tool_flag_params import with_flagged_params
 from origin.search_engine.agent.tool_flag_text import ADDITIONS, MCP_REPLACEMENTS
@@ -3743,8 +3743,9 @@ def call(
         payload = result_links.add_links(tool.name, payload, projects)
 
     # The notice goes ahead of everything, in the text the model actually reads, on every read and
-    # on a write that carries someone else's text (see below).
-    notice = bool(fenced or not tool.write)
+    # on a write that carries someone else's text (see below). Titles and names carry no fence
+    # from the tool, so a write is also checked for one the caller did not send.
+    notice = bool(not tool.write or fenced or echoes_other_text(payload, tool.registry_name, sent))
 
     def render(value: dict[str, Any]) -> str:
         body = json.dumps(value, indent=2, ensure_ascii=False, default=str)
