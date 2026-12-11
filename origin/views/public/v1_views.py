@@ -46,7 +46,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -68,7 +68,13 @@ from origin.services.task_status_values import status_value_error
 from origin.views.common.api_key_auth import ApiKeyAuthentication
 from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.public.credentials import credential_of, reaches_team, team_for
-from origin.views.public.permissions import HasApiKey, HasRequiredScope, PublicApiThrottle
+from origin.views.public.permissions import (
+    DAILY_LIMIT_HIT,
+    HasApiKey,
+    HasRequiredScope,
+    PublicApiDailyThrottle,
+    PublicApiThrottle,
+)
 from origin.views.utils.scope_guards import (
     can_access_task,
     is_project_member,
@@ -99,7 +105,15 @@ class PublicApiView(ObjectBodyMixin, APIView):
     # key." (403), rather than a bare 401 that reads like a broken token.
     authentication_classes = [JWTAuthentication, ApiKeyAuthentication]
     permission_classes = [HasApiKey, HasRequiredScope]
-    throttle_classes = [PublicApiThrottle]
+    throttle_classes = [PublicApiThrottle, PublicApiDailyThrottle]
+
+    def throttled(self, request, wait):
+        limit = getattr(request, DAILY_LIMIT_HIT, None)
+        if limit:
+            raise Throttled(
+                wait, detail=f"Daily limit of {limit} requests reached. It resets at 00:00 UTC."
+            )
+        super().throttled(request, wait)
 
     # Incident off switch (MIP-865). Checked in `initial`, before DRF
     # authenticates, so a refused request does no key lookup and a caller

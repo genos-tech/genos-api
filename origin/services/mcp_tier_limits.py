@@ -20,9 +20,8 @@ variable and no deploy):
            logged as `mcp.tier_would_limit tier= category= limit= used= tool=` (names and numbers,
            never a user, a team, an address or content). The call is answered exactly as without
            it. Shadow counters live under their own keys, so switching to `enforce` starts clean.
-  enforce  The LIVE `TIER_QUOTAS` values apply. They are `None` (unlimited) for every plan until a
-           person flips each one, so `enforce` with the table as shipped is the same as `off`
-           (there is a test that proves it, and one that proves no counter is written).
+  enforce  The LIVE `TIER_QUOTAS` values apply (set per plan since MIP-1614). A value of `None`
+           means unlimited.
 
 WHEN A LOOKUP FAILS. A failure to resolve the person's plan uses Core's row, never "unlimited". A
 MISSING key (a `TIER_QUOTAS_JSON` written before the key existed) is `None`, permissive, as the

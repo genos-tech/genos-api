@@ -19,6 +19,7 @@ have to be legible in one place.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 
@@ -26,7 +27,14 @@ from rest_framework import throttling
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from origin.models.common.api_key_models import SCOPE_WRITE, ApiKey
-from origin.services.throttles import CacheDown, RecordedThrottleMixin, _trip_breaker
+from origin.services.throttles import (
+    CACHE_ERRORS,
+    CacheDown,
+    RecordedThrottleMixin,
+    WindowRateThrottle,
+    _trip_breaker,
+    parse_rate,
+)
 from origin.views.public.credentials import credential_of
 
 
@@ -132,6 +140,61 @@ class PublicApiThrottle(RecordedThrottleMixin, throttling.SimpleRateThrottle):
         # An API key's bucket is its id, as it always was; another kind brings its own,
         # so two kinds can never share one.
         return self.cache_format % {"scope": self.scope, "ident": credential.throttle_ident()}
+
+
+# Set on the request by the daily throttle when it refuses, for the view's message.
+DAILY_LIMIT_HIT = "_public_api_daily_limit"
+
+
+def _daily_rate() -> tuple[int, int] | None:
+    """`PUBLIC_API_DAILY_RATE` (`3000/day`), or None: unset or unreadable means no daily cap."""
+    raw = os.environ.get("PUBLIC_API_DAILY_RATE", "").strip()
+    if not raw:
+        return None
+    try:
+        return parse_rate(raw)
+    except (ValueError, KeyError, IndexError):
+        logger.error("PUBLIC_API_DAILY_RATE is not a rate like 3000/day; no daily cap applies")
+        return None
+
+
+class PublicApiDailyThrottle(WindowRateThrottle):
+    """A daily ceiling per credential on REST v1, beside the per-minute one. Off until
+    `PUBLIC_API_DAILY_RATE` is set. The day is the UTC day. With Redis down it counts in this
+    process, as `PublicApiThrottle` does."""
+
+    scope = "public_api_daily"
+
+    def __init__(self):  # no rate is a valid state here, unlike the base class
+        self.num_requests, self.duration = _daily_rate() or (0, 0)
+        self._wait = None
+        self._cache_was_down = False
+
+    def allow_request(self, request, view):
+        credential = credential_of(request)
+        if not self.num_requests or credential is None:
+            return True
+        now = time.time()
+        window = int(now // self.duration)
+        key = f"throttle:{self.scope}:{credential.throttle_ident()}:{window}"
+        try:
+            count = self._hit(key, 1)
+        except CACHE_ERRORS as exc:
+            if not isinstance(exc, CacheDown):
+                _trip_breaker()
+            count = _local_hit(key, self.duration)
+        if count <= self.num_requests:
+            return True
+        self._wait = (window + 1) * self.duration - now
+        setattr(request, DAILY_LIMIT_HIT, self.num_requests)
+        logger.warning(
+            "throttle.denied scope=%s user=%s method=%s path=%s",
+            self.scope,
+            request.user.pk,
+            request.method,
+            request.path,
+        )
+        return False
 
 
 class McpApiThrottle(PublicApiThrottle):
