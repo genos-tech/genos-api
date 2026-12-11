@@ -1,5 +1,4 @@
 import hashlib
-import uuid
 import zoneinfo
 
 from django.utils import timezone
@@ -10,6 +9,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from origin.models.common import user_models
 from origin.models.common.invite_models import TeamInvite
 from origin.services import crypto, password_policy
+from origin.services.session_tokens import SessionRefreshToken
 
 # Ceiling on `about_me`. Generous for a profile blurb and small enough that
 # a roster of a few hundred people stays a sensible response — this field
@@ -224,13 +224,12 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     """Custom JWT Login Serializer to include user data"""
 
+    token_class = SessionRefreshToken
+
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
         token["username"] = user.username  # Add username to JWT payload
-        # Family id of this login session (MIP-1907): copied by every rotation, so signout can
-        # revoke the siblings a grace-window replay minted.
-        token["fam"] = uuid.uuid4().hex
         # No `email` claim (MIP-619): a JWT is readable by anyone holding
         # it, it outlives sign-out in `token_blacklist_outstandingtoken`,
         # and nothing reads the claim.

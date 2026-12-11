@@ -14,9 +14,9 @@ import logging
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.services import recent_auth
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
@@ -36,7 +36,7 @@ class ConfirmPasswordSustainedThrottle(WindowRateThrottle):
 
 
 class ConfirmPasswordView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [ConfirmPasswordBurstThrottle, ConfirmPasswordSustainedThrottle]
 
     def post(self, request):

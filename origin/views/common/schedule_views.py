@@ -21,7 +21,6 @@ from typing import Any
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.team_models import TeamMembers
 from origin.search_engine.agent.tools.base import ToolContext
@@ -33,6 +32,7 @@ from origin.services import (
     schedules,
 )
 from origin.services.schedule_jobs import JOBS
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.services.user_time import user_zone
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -201,7 +201,7 @@ def _camel_cost(cost: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 class _Base(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [SchedulesThrottle]
 
     def _ctx(self, request, team_id: Any) -> ToolContext | Response:

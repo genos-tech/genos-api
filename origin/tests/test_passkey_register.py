@@ -80,7 +80,7 @@ class TestSwitch(PasskeyRegisterBase):
         from origin.views.common.passkey_views import PasskeyView
 
         self.assertEqual(
-            [c.__name__ for c in PasskeyView.authentication_classes], ["JWTAuthentication"]
+            [c.__name__ for c in PasskeyView.authentication_classes], ["SessionJWTAuthentication"]
         )
 
 

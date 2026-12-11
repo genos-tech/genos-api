@@ -17,7 +17,6 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
@@ -42,6 +41,8 @@ from origin.services.demo_seeder import (
     start_demo_provisioning,
 )
 from origin.services.security_events import record_security_event, typed_address_label
+from origin.services.session_auth import SessionJWTAuthentication, session_is_current
+from origin.services.session_tokens import SessionRefreshToken
 from origin.services.throttles import AuthThrottle, WindowRateThrottle
 from origin.views.utils.request_validators import body_object
 
@@ -301,7 +302,7 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
             # The token proved the inbox, so the first month of Core can start now
             # (MIP-1737). A no-op while the offer is off; never raises.
             first_month_trial.start_for_new_account(user)
-            refresh = RefreshToken.for_user(user)
+            refresh = SessionRefreshToken.for_user(user)
             record_security_event(
                 SecurityAction.SIGNIN_SUCCEEDED,
                 request=request,
@@ -337,7 +338,7 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
         # (Defensively) non-email providers: none reach this endpoint
         # today, but they have no inbox to verify, so return a JWT for
         # immediate use.
-        refresh = RefreshToken.for_user(user)
+        refresh = SessionRefreshToken.for_user(user)
         return Response(
             {
                 "access": str(refresh.access_token),
@@ -605,7 +606,7 @@ class DemoSignInView(APIView):
         except Exception as exc:
             logger.exception("Demo workspace provisioning could not start: %s", exc)
 
-        refresh = RefreshToken.for_user(user)
+        refresh = SessionRefreshToken.for_user(user)
         record_security_event(
             SecurityAction.SIGNIN_SUCCEEDED,
             request=request,
@@ -672,8 +673,9 @@ class DemoWorkspaceView(APIView):
         return Response({"status": "ready" if is_demo_workspace_provisioned(team) else "pending"})
 
 
-def _refresh_token_password_is_current(refresh_value: str) -> bool:
-    """Whether a refresh token was minted under the user's CURRENT password.
+def _refresh_token_is_current(refresh_value: str) -> bool:
+    """Whether a refresh token is of an open session: minted under the user's CURRENT password,
+    and not ended by a raised token version (`services/session_auth`, MIP-3093).
 
     `SIMPLE_JWT["CHECK_REVOKE_TOKEN"]` binds every token to the password
     it was issued under, so a password change invalidates every token
@@ -695,9 +697,6 @@ def _refresh_token_password_is_current(refresh_value: str) -> bool:
     ("refresh 401 ⇒ sign out") intact, so a password change on one device
     cleanly signs the others out rather than zombifying them.
     """
-    if not jwt_api_settings.CHECK_REVOKE_TOKEN:
-        return True
-
     try:
         # Blacklisted tokens are decoded too: the grace path (MIP-1878) must not skip this check.
         token = _GraceRefreshToken(refresh_value)
@@ -720,6 +719,10 @@ def _refresh_token_password_is_current(refresh_value: str) -> bool:
     # at all. `!=` treats that as a mismatch, which is what we want: those
     # tokens are already dead at `get_user`, so the refresh endpoint must
     # agree rather than handing back an access token that cannot work.
+    if not session_is_current(user, token):
+        return False
+    if not jwt_api_settings.CHECK_REVOKE_TOKEN:
+        return True
     return token.get(jwt_api_settings.REVOKE_TOKEN_CLAIM) == get_md5_hash_password(user.password)
 
 
@@ -928,7 +931,7 @@ class CookieTokenRefreshView(TokenRefreshView):
         if not refresh or refresh == "":
             return Response({"error": "No refresh token provided"}, status=403)
 
-        if not _refresh_token_password_is_current(refresh):
+        if not _refresh_token_is_current(refresh):
             return Response({"error": "Invalid or expired refresh token"}, status=401)
 
         try:
@@ -1037,7 +1040,7 @@ class LogoutView(APIView):
         # to decoding the refresh cookie's claims.
         user = None
         try:
-            auth_result = JWTAuthentication().authenticate(request)
+            auth_result = SessionJWTAuthentication().authenticate(request)
             if auth_result:
                 user = auth_result[0]
         except Exception:

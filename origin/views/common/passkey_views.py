@@ -27,7 +27,6 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction
@@ -39,6 +38,8 @@ from origin.services import (
     recent_auth,
 )
 from origin.services.security_events import record_security_event
+from origin.services.session_auth import SessionJWTAuthentication
+from origin.services.session_tokens import end_other_sessions, family_of
 from origin.services.throttles import WindowRateThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import body_object
@@ -85,7 +86,7 @@ def unavailable() -> Response:
 class PasskeyView(AuthenticatedAPIView):
     """Base: 404 while the switch is off (checked before authentication), JWT only."""
 
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def initial(self, request, *args, **kwargs):
         if not passkeys.enabled():
@@ -184,7 +185,10 @@ class PasskeyDetailView(PasskeyView):
         if gate := recent_auth.passkey_refusal(request):
             return gate
         label, row_id = row.label, row.id
-        row.delete()
+        with transaction.atomic():
+            row.delete()
+            # Whatever signed in with it, or alongside it, ends; this session stays.
+            end_other_sessions(request.user, keep_family=family_of(request))
         record_security_event(
             SecurityAction.PASSKEY_REMOVED,
             request=request,

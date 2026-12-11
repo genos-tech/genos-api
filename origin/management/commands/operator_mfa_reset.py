@@ -38,6 +38,7 @@ from origin.models.common.mfa_models import MFARecoveryCode, UserMFA
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.security_event_models import SecurityAction, SecuritySource
 from origin.services.security_events import record_security_event
+from origin.services.session_tokens import end_other_sessions
 
 User = get_user_model()
 _REASON_MAX = 1000
@@ -116,6 +117,7 @@ class Command(BaseCommand):
                 metadata["recovery_codes_deleted"] = codes
             if with_passkeys:
                 metadata["passkeys_deleted"] = passkey_count
+            end_other_sessions(user)
             event = record_security_event(
                 SecurityAction.OPERATOR_MFA_RESET,
                 actor_label=f"operator:{operator}",

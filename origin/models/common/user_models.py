@@ -122,6 +122,12 @@ class CustomUser(blind_index.BlindIndexMixin, AbstractBaseUser, PermissionsMixin
     profile_image_size_bytes = models.BigIntegerField(default=0, db_default=0, editable=False)
     profile_image_file_name = models.CharField(blank=True, null=True)
     is_offline_forced = models.BooleanField(default=False)
+    # Raised to end the sessions already open (`services/session_tokens`, MIP-3093).
+    token_version = models.PositiveIntegerField(default=0, db_default=0, editable=False)
+    # The login family that stayed signed in through the last raise, or "".
+    token_version_kept_family = models.CharField(
+        max_length=64, blank=True, default="", db_default="", editable=False
+    )
     custom_status = models.CharField(max_length=50, blank=True, null=True)
     # Absolute UTC instant at which the custom status auto-clears — Slack's
     # "clear status after". NULL = never expires. A PAST value means expired:

@@ -239,6 +239,8 @@ origin.CustomUser:
   profile_image_size_bytes: none
   profile_image_file_name: pii
   is_offline_forced: none
+  token_version: none
+  token_version_kept_family: none
   custom_status: content
   custom_status_expiry: none
   role: pii

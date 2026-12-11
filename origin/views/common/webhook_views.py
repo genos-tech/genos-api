@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
@@ -31,6 +30,7 @@ from origin.search_engine import quota
 from origin.services import credential_alert, recent_auth
 from origin.services.member_roles import can_manage, resolve_team_role
 from origin.services.security_events import record_security_event
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.webhook_delivery import WebhookUrlError, validate_webhook_url
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import is_team_member
@@ -248,7 +248,7 @@ def _require_manager(request, team_id):
 
 
 class WebhookListCreateView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def get(self, request):
         team_id = request.GET.get("team_id")
@@ -347,7 +347,7 @@ class WebhookListCreateView(AuthenticatedAPIView):
 
 
 class WebhookDetailView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def delete(self, request, webhook_id):
         endpoint = WebhookEndpoint.objects.filter(id=webhook_id).first()

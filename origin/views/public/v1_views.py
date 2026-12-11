@@ -49,7 +49,6 @@ from rest_framework import status
 from rest_framework.exceptions import APIException, Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.milestone_models import MilestoneMaster
@@ -57,6 +56,7 @@ from origin.models.task.task_models import TaskMaster
 from origin.services.archive import archived_project_response
 from origin.services.milestone_service import sync_backing_task
 from origin.services.project_statuses import custom_status_ref
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.task_card_post import post_task_created_card
 from origin.services.task_status_reason import (
     locked_status_change,
@@ -103,7 +103,7 @@ class PublicApiView(ObjectBodyMixin, APIView):
     # "Authentication" above. JWT is kept beside it so a signed-in session
     # still reaches `HasApiKey` and hears "This endpoint requires an API
     # key." (403), rather than a bare 401 that reads like a broken token.
-    authentication_classes = [JWTAuthentication, ApiKeyAuthentication]
+    authentication_classes = [SessionJWTAuthentication, ApiKeyAuthentication]
     permission_classes = [HasApiKey, HasRequiredScope]
     throttle_classes = [PublicApiThrottle, PublicApiDailyThrottle]
 

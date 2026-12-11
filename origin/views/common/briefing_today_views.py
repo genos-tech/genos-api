@@ -30,7 +30,6 @@ from typing import Any
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMembers
@@ -38,6 +37,7 @@ from origin.models.task.task_activity_models import TaskActivity, TaskActivityAc
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.services import briefing
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.services.user_time import zone_for_user_id
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -221,7 +221,7 @@ def _done_today(ctx: ToolContext) -> int:
 
 
 class BriefingTodayView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [BriefingTodayThrottle]
 
     def get(self, request):

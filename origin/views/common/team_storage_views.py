@@ -12,15 +12,15 @@ from __future__ import annotations
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.storage_usage import team_storage_usage
 from origin.views.common.api_key_views import _owned_team, _team_not_found
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
 
 class TeamStorageUsageView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def get(self, request):
         team = _owned_team(request)

@@ -522,7 +522,7 @@ REST_FRAMEWORK = {
     # (`v1_views.PublicApiView`), so a key now works there and nowhere
     # else; `test_api_keys.TestKeysAreConfinedToThePublicApi` pins it.
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "origin.services.session_auth.SessionJWTAuthentication",
     ),
     # DRF's own default is AllowAny, so a view that forgot to say
     # otherwise was public. Every view today names its permissions

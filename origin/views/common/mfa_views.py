@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 
 from django.contrib.auth.models import update_last_login
+from django.db import transaction
 from django.http import JsonResponse
 from rest_framework import permissions, status
 from rest_framework.response import Response
@@ -23,6 +24,7 @@ from origin.serializers.common.user_serializers import (
 )
 from origin.services import mfa
 from origin.services.security_events import record_security_event
+from origin.services.session_tokens import end_other_sessions, family_of
 from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_defaults
 from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.utils.request_validators import body_object
@@ -155,7 +157,9 @@ class MfaDisableView(AuthenticatedAPIView):
         if not _password_ok(request):
             return _bad_password()
         try:
-            mfa.disable(request.user, request=request)
+            with transaction.atomic():
+                mfa.disable(request.user, request=request)
+                end_other_sessions(request.user, keep_family=family_of(request))
         except mfa.NotEnabled:
             return _refusal(
                 "not_enabled", "Two-factor sign-in is not on.", status.HTTP_409_CONFLICT

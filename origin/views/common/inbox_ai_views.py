@@ -15,10 +15,10 @@ from __future__ import annotations
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.inbox_models import InboxItems
 from origin.services import inbox_ai, schedules
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
@@ -34,7 +34,7 @@ def _not_found() -> Response:
 
 
 class _Base(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [InboxAiThrottle]
 
     def _item(self, request, item_id: int):

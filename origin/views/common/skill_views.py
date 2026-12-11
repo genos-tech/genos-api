@@ -46,11 +46,11 @@ from typing import Any
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.team_models import TeamMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.skills.skill_models import Skill, SkillInstall, SkillStar, SkillVersion
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.skills import effort, hub, moderation, run, service, text
 from origin.services.skills import tags as skill_tags
 from origin.services.throttles import WindowRateThrottle
@@ -263,7 +263,7 @@ def _person(user: Any) -> dict[str, str]:
 
 
 class _Base(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [SkillsThrottle]
 
     def initial(self, request, *args, **kwargs):
