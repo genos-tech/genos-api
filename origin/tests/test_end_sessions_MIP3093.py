@@ -78,6 +78,17 @@ class SessionTokenTests(PasskeyManageBase):
         self.assertEqual(device.renew(), 200)
         self.assertEqual(device.status(), 200)
 
+    def test_a_save_of_an_older_copy_keeps_the_raised_version(self):
+        stale = CustomUser.objects.get(pk=self.user.pk)
+        device = Device(self)
+        session_tokens.end_other_sessions(self.user)
+        stale.custom_status = "away"
+        stale.save()
+        self.assertEqual(device.status(), 401)
+        self.assertEqual(stale.token_version, 0)  # the copy itself is left as it was
+        fresh = CustomUser.objects.get(pk=self.user.pk)
+        self.assertEqual((fresh.token_version, fresh.custom_status), (1, "away"))
+
     def test_signing_out_one_device_keeps_the_others(self):
         here, there = Device(self), Device(self)
         self.assertLess(here.sign_out(), 300)
