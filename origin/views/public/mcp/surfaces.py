@@ -69,6 +69,10 @@ CORE_TOOLS: tuple[str, ...] = (
     "get_chat_thread",
     "list_today_todos",
     "create_todo_item",
+    # MIP-3082: tick off or move a to-do added earlier. `list_uncompleted_todos` finds the older
+    # open ones that `list_today_todos` does not show.
+    "list_uncompleted_todos",
+    "update_todo_item",
     "list_calendar_events",
     "get_stale_tasks",
     "update_task_dependencies",
