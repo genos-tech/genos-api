@@ -2,7 +2,9 @@
 name, per-link people counts, `isPrivate` on link entries, `error_code` on refusals. Every field is
 behind the links switch and none may reveal a place the viewer cannot see."""
 
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from origin.models.common.mention_group_models import (
     MentionGroupLink,
@@ -62,6 +64,39 @@ class LockFieldsTests(LinkBase):
         self.assertEqual(row["lockPlace"], {"targetType": "project", "name": "Secret"})
         # the English text stays as it was
         self.assertTrue(row["lockReason"])
+
+    def test_more_locked_groups_on_the_same_place_add_no_queries(self):
+        self.assertEqual(self.link().status_code, 201)
+
+        def queries(actor):
+            self.authenticate(actor)
+            with CaptureQueriesContext(connection) as ctx:
+                self._list(actor)
+            return len(ctx.captured_queries)
+
+        def add_locked_group(name):
+            group = MentionGroupMaster.objects.create(
+                team=self.team, group_name=name, created_by=self.owner
+            )
+            MentionGroupLink.objects.create(
+                team=self.team,
+                group=group,
+                target_type="project",
+                target_id=str(self.project.project_id),
+                role="viewer",
+            )
+
+        # From two groups on: the first without a role row also costs the team role lookup.
+        add_locked_group("second")
+        two = {actor: queries(actor) for actor in (self.owner, self.a)}
+        add_locked_group("third")
+        add_locked_group("fourth")
+        self.assertEqual({actor: queries(actor) for actor in (self.owner, self.a)}, two)
+        places = [g["lockPlace"] for g in self._list(self.owner).data["mentionGroups"]]
+        self.assertEqual(places, [{"targetType": "project", "name": "Secret"}] * 4)
+        self.assertEqual(
+            [g["lockPlace"] for g in self._list(self.a).data["mentionGroups"]], [None] * 4
+        )
 
     def test_viewer_who_cannot_see_the_place_gets_no_name(self):
         self.assertEqual(self.link().status_code, 201)

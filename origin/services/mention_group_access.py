@@ -200,9 +200,10 @@ def who_can_change_after_link(state, place_is_private) -> dict:
     return who_can_change_members(state["roles"], policy, not locked)
 
 
-def group_states(groups, viewer_id) -> dict[int, dict]:
+def group_states(groups, viewer_id, lookups: dict | None = None) -> dict[int, dict]:
     """For each group: the viewer's role, all roles, the stored and effective policy, the lock and
-    the link count. Three queries however many groups (roles, links, then one per place kind)."""
+    the link count. Three queries however many groups (roles, links, then one per place kind).
+    `lookups` receives the links and private places read here, for `add_lock_places`."""
     groups = list(groups)
     if not groups:
         return {}
@@ -213,10 +214,12 @@ def group_states(groups, viewer_id) -> dict[int, dict]:
     ):
         roles[gid].append({"userId": str(uid), "role": role})
     links = defaultdict(list)
-    all_links = list(MentionGroupLink.objects.filter(group_id__in=ids))
+    all_links = list(MentionGroupLink.objects.filter(group_id__in=ids).order_by("pk"))
     for link in all_links:
         links[link.group_id].append(link)
     private = private_target_keys(all_links) if all_links else set()
+    if lookups is not None:
+        lookups.update(links=links, private=private)
     admin_cache: dict = {}
     out = {}
     for g in groups:
@@ -253,33 +256,45 @@ def refusal_code_for_members(state: dict) -> str:
     return ERR_LOCKED if state["locked"] else ERR_MEMBERS_POLICY_MANAGERS
 
 
-def add_lock_places(groups, states, viewer_id) -> None:
+def add_lock_places(groups, states, viewer_id, lookups: dict | None = None) -> None:
     """Add `lockPlace` to the state of every locked group: the name of the first private linked
     place the VIEWER can see (`{targetType, name}`), or None when the viewer sees none of them, so
     the name of a place they cannot open never leaves the server. Not-locked groups get no key,
-    which keeps their payload as it was. Queries only for locked groups, and stops at the first
-    visible place."""
+    which keeps their payload as it was. Queries only for locked groups, stops at the first
+    visible place and reads each place once. `lookups` is what `group_states` filled in for the
+    same groups; without it the links are read here."""
     from origin.services.group_links_places import adapter_for
 
     locked = [g for g in groups if states.get(g.group_id, {}).get("locked")]
     if not locked:
         return
-    all_links = defaultdict(list)
-    for link in MentionGroupLink.objects.filter(group_id__in=[g.group_id for g in locked]).order_by(
-        "pk"
-    ):
-        all_links[link.group_id].append(link)
-    flat = [ln for lns in all_links.values() for ln in lns]
-    private = private_target_keys(flat)
+    if lookups:
+        all_links, private = lookups["links"], lookups["private"]
+    else:
+        all_links = defaultdict(list)
+        for link in MentionGroupLink.objects.filter(
+            group_id__in=[g.group_id for g in locked]
+        ).order_by("pk"):
+            all_links[link.group_id].append(link)
+        private = private_target_keys([ln for lns in all_links.values() for ln in lns])
+    seen: dict = {}  # (type, id, team) -> the name the viewer may see, or None
     for g in locked:
         found = None
         for link in all_links.get(g.group_id, []):
             if not link_locks(link, private):
                 continue
-            adapter = adapter_for(link.target_type, link.target_id, g.team_id)
-            place = adapter.load() if adapter else None
-            if place is not None and adapter.can_see(place, viewer_id):
-                found = {"targetType": link.target_type, "name": adapter.name(place)}
+            key = (link.target_type, link.target_id, g.team_id)
+            if key not in seen:
+                adapter = adapter_for(*key)
+                place = adapter.load() if adapter else None
+                visible = place is not None and adapter.can_see(place, viewer_id)
+                seen[key] = (
+                    {"targetType": link.target_type, "name": adapter.name(place)}
+                    if visible
+                    else None
+                )
+            if seen[key] is not None:
+                found = dict(seen[key])
                 break
         states[g.group_id]["lockPlace"] = found
 
