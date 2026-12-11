@@ -28,6 +28,7 @@ from origin.models.chat.unified_models import (
     ReadCursor,
 )
 from origin.models.common.notification_models import EmailNotificationEvent
+from origin.search_engine.models import AgentRun
 from origin.services import tombstone_prune as svc
 from origin.tests.test_base import BaseAPITestCase
 
@@ -183,4 +184,43 @@ class Command(Base):
         old = self.make()
         out = self.call("--apply")
         self.assertIn("APPLY", out)
+        self.assertFalse(self.exists(old))
+
+
+class MarksARunStillNeeds(Base):
+    def run_started(self, days_ago):
+        run = AgentRun.objects.create(team_id=str(self.team.pk), user_id=str(self.user.id))
+        AgentRun.objects.filter(pk=run.pk).update(
+            started_at=timezone.now() - timedelta(days=days_ago)
+        )
+
+    def test_the_chats_latest_removal_stays(self):
+        self.run_started(200)
+        earlier, latest = self.make(days=120), self.make(days=90)
+        self.run_apply()
+        self.assertFalse(self.exists(earlier))
+        self.assertTrue(self.exists(latest))
+
+    def test_the_threads_latest_removal_stays(self):
+        self.run_started(200)
+        root = self.make(live=True)
+        earlier = self.make(days=130, parent=root, thread_root=root, is_thread_reply=True)
+        latest = self.make(days=120, parent=root, thread_root=root, is_thread_reply=True)
+        self.make(days=90)  # the chat's latest, outside the thread
+        self.run_apply()
+        self.assertFalse(self.exists(earlier))
+        self.assertTrue(self.exists(latest))
+
+    def test_a_root_stays_with_the_chats_latest_removal(self):
+        self.run_started(200)
+        root = self.make(days=120)
+        reply = self.make(days=90, parent=root, thread_root=root, is_thread_reply=True)
+        self.run_apply()
+        self.assertTrue(self.exists(root))
+        self.assertTrue(self.exists(reply))
+
+    def test_a_removal_older_than_every_run_goes(self):
+        self.run_started(10)
+        old = self.make()
+        self.run_apply()
         self.assertFalse(self.exists(old))

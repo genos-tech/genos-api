@@ -55,6 +55,7 @@ from origin.search_engine.chunkers.base import (
     NOTE_TYPE_TASK,
 )
 from origin.services.live_projects import live_project_ids
+from origin.services.slack_import import BANNER_PREFIX
 
 # Minimum audience for a collected answer. The asker is always inside the
 # intersection (the agent only ever retrieves content the asker is allowed to
@@ -337,7 +338,8 @@ def _uuid_or_none(value: Any) -> Optional[uuid.UUID]:
 def removed_since(sources: list[dict[str, Any]], since: Optional[datetime]) -> bool:
     """True if a chat message or task comment within `sources` was removed at or after `since`,
     or if that cannot be told. A thread is checked by its root, a chat without a thread as a
-    whole. Notes are not checked. At most three queries per call."""
+    whole. A Slack import undo counts for every thread of its chat. Notes are not checked. At most
+    four queries per call."""
     if since is None:
         return True
     channels: set[uuid.UUID] = set()
@@ -366,6 +368,17 @@ def removed_since(sources: list[dict[str, Any]], since: Optional[datetime]) -> b
             Message.objects.filter(deleted_at__gte=since, ts_updated_at__gte=since)
             .filter(Q(channel_id__in=channels) | Q(pk__in=roots) | Q(thread_root_id__in=roots))
             .exists()
+        ):
+            return True
+        # An import undo leaves no tombstone: its mark is on the chat's import banner.
+        thread_channels = Message.objects.filter(pk__in=roots).values("channel_id")
+        if (
+            Message.objects.filter(
+                Q(channel_id__in=channels) | Q(channel_id__in=thread_channels),
+                correlation_id__startswith=BANNER_PREFIX,
+                metadata__slackImport__undone_at__isnull=False,
+                ts_updated_at__gte=since,
+            ).exists()
         ):
             return True
     return bool(tasks) and (
