@@ -5,7 +5,7 @@ Why. Claude Skills reach Claude only. ChatGPT, Cursor and other MCP clients get 
 to ask). The handshake `instructions` reach every client that reads them, with no setup by the person.
 
 What. A full replacement of the live text (`protocol.LEGACY_INSTRUCTIONS`, 1,430 characters), about
-3,600 characters in five paragraphs, in this order on purpose: a client may cut the tail (Claude Code
+3,400 characters in five paragraphs, in this order on purpose: a client may cut the tail (Claude Code
 at 4,096 characters, 2,048 before v2.1.296; ChatGPT asks for the important part in the first 512), so
 the safety rules come first and "Catching up" last.
 
@@ -41,11 +41,10 @@ import hashlib
 #: change to that file starts the billed `agent-evals` workflow.
 FLAG_ENV = "MCP_CORE_RULES"
 
-#: Hard budget, in characters, for this text with the `MCP_RESULT_LINKS` sentence in it (about 3,950 now,
-#: with the "Pending or Blocked" rule of MIP-3089). Claude Code cuts at 4,096 and the `GENOS_SKILLS`
-#: sentence counts towards that too: another test measures the text with both on, and there is almost
-#: no room left, so a new rule has to replace words, not add to them.
-MAX_CHARS = 3_960
+#: Hard budget, in characters, for this text without the sentences the switches add (about 3,400 now,
+#: after MIP-3104 condensed it). Claude Code cuts at 4,096 and the `MCP_RESULT_LINKS` and
+#: `GENOS_SKILLS` sentences count towards that too: another test measures the text with both on.
+MAX_CHARS = 3_700
 #: The safety paragraph must end inside this many characters.
 SAFETY_WITHIN = 512
 
@@ -60,36 +59,30 @@ SAFETY = (
 
 #: The paragraph shared with the skill. One line, no newline: edit it only together with the skill block.
 WORKING_RULES = (
-    "Working rules. Search (`search_workspace`) before you create a task or a note: a "
-    "duplicate is worse than a missing one. Work to do goes in a task, what happened in a "
-    "comment, anything worth finding again in a note; separate work gets a new task, not "
-    "a wider one. Before you work on a task or milestone, and again before you close or "
-    "report it, check what changed since you last looked: the few latest entries of "
-    "`get_task_history`, or `get_progress_history` with `since`. People and other AI apps "
-    "change the same work. Read only what a new entry points to. "
-    "Every decision, the user's or yours, gets its own note titled "
-    '"Decision: ..." with the reason, who decided and the date; update an existing one '
-    "instead of writing a second. When you finish work, leave one comment: ready or not, "
-    "what was done, what is left. Editing a description or a note replaces the whole body "
-    "unless you append or replace one passage, so read it first. When a task changes, "
-    "check its parent, its milestone and the tasks waiting on it. When you create a task, "
-    "decide its parent (a task or milestone that will outlive it), what blocks it and what "
-    "it blocks, and wire them. Keep what you create organized so the user can recap it "
-    "later: put each task, note and comment where a person would look for it, suggest a "
-    "new milestone when new work is its own outcome, and never create a project without "
-    "asking. Link every item you "
-    "mention (tasks, notes, pull requests, web addresses) so the reader can open it, and "
-    'name it by its title, never by an internal id ("note 669"). '
-    "A status must be true: in progress only while someone is working on it now; after a "
-    "change ships, re-read the task and update its status the same day. Every status "
-    "change gets a comment saying why. A task you set Pending or Blocked, or leave "
-    "unfinished, gets a comment a newcomer can act on: what is missing; who, by name, "
-    "does what (with your recommendation); by when, and a date to check again; what "
-    "happens next. No task you leave open lacks an owner and a next date."
+    "Working rules. Search (`search_workspace`) before creating a task or note: a duplicate "
+    "is worse than a missing one. Work goes in a task, what happened in a comment, anything "
+    "worth finding again in a note; separate work gets a new task, not a wider one. Before "
+    "working on, closing or reporting a task or milestone, check what changed since you last "
+    "looked (the few latest `get_task_history` entries, or `get_progress_history` with "
+    "`since`) as people and AI apps change the same work. Read only what a new entry points "
+    'to. Every decision, the user\'s or yours, gets its own "Decision: ..." note with reason, '
+    "who and date; update an existing one. Finishing work, leave one comment: ready or not, "
+    "done, left. Editing a description or note replaces the whole body unless you append or "
+    "replace one passage: read it first. When a task changes, check its parent, milestone "
+    "and waiting tasks. A new task gets a parent that outlives it (task or milestone) and "
+    "its blocked-by and blocking links. Keep work easy to recap: each task, note and comment "
+    "where a person would look, suggest a milestone when new work is its own outcome, no new "
+    "project without asking. Link every item you mention (tasks, notes, pull requests, URLs) "
+    'and name it by its title, never by an internal id ("note 669"). A status must be true: '
+    "in progress only while someone works on it now; once a change ships, re-read the task "
+    "and update it that day. Comment why on every status change. A task you set Pending or "
+    "Blocked, or leave unfinished, gets a comment a newcomer can act on: what is missing; "
+    "who, by name, does what (with your recommendation); by when, and a date to check again; "
+    "what happens next. No open task lacks an owner and a next date."
 )
 
 #: sha256 of `canonical(WORKING_RULES)`. The genos-docs check reads this line from `main`.
-WORKING_RULES_SHA256 = "686dde79223f9f16c963cb70deadc82d440acb0c87736a5f1b571e868df0b1d2"
+WORKING_RULES_SHA256 = "f05691e55283834c4c6d3269d64ae92c31779add63d6bf3c1edc29fb682a57ad"
 
 #: Not in the shared paragraph. Ken's decision, 2026-12-11 (MIP-3063): the person's own new work is
 #: recorded without waiting for a yes, and so that they can find it again later. A yes is still needed
@@ -100,26 +93,24 @@ RECORDING = (
     "create one without asking (a milestone for a plan, not only a suggestion), put the "
     "plan or findings in a note on it. Then give your full answer, with one line saying "
     "what you recorded and its link. A quick question or a single email needs nothing. "
-    "Comments, notes and status on the work they gave you need no yes either. Ask first "
+    "Nor do comments, notes and status on the work they gave you. Ask first "
     "before other changes to what already exists, deleting, sharing, or anything that "
     "touches other people or costs money. Asked where something stands or what was "
     "decided, search Genos first."
 )
 
 READING = (
-    "Reading. Read a task's description from `content_markdown` when present, else "
-    "`content_text`. A task can be named by its display id (e.g. PRJ-123), its URL, or its "
-    "numeric id; a note needs its `note_type`. Start from `list_my_tasks` when the user "
-    "says 'my tasks'."
+    "Reading. Read a task's body from `content_markdown` when present, else "
+    "`content_text`. A task goes by display id (PRJ-123), URL or numeric id; a note "
+    "needs its `note_type`. For 'my tasks', start with `list_my_tasks`."
 )
 
 CATCHING_UP = (
-    "Catching up. When the user asks to be caught up, what to do today, what changed or "
-    "to wrap up their day, or starts a work session without naming a task, start with "
-    "`get_my_briefing`. Do not ask them to report what "
-    "they did or will do: Genos reads what is written in tasks, notes and comments; the "
-    "rest is unknown, which is fine. Keep answers short and end on a "
-    "next step they can answer in a word."
+    "Catching up. When asked for a catch-up, today's plan, what changed or a day wrap-up, "
+    "or the user starts a work session without naming a task, start with "
+    "`get_my_briefing`. Do not ask them to report what they did or will do: Genos reads "
+    "tasks, notes and comments; the rest is unknown, which is fine. Keep answers short, "
+    "ending on a next step answerable in a word."
 )
 
 INSTRUCTIONS = "\n\n".join((SAFETY, WORKING_RULES, RECORDING, READING, CATCHING_UP))
