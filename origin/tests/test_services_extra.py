@@ -626,32 +626,37 @@ class TestTaskCache(TestCase):
 
     def test_set_then_get_round_trip(self):
         data = [{"task_id": 1, "title": "A"}]
-        self.assertIsNone(task_cache.get_cached_project_tasks(5, 9))
-        task_cache.set_cached_project_tasks(5, 9, data)
-        self.assertEqual(task_cache.get_cached_project_tasks(5, 9), data)
+        self.assertIsNone(task_cache.get_cached_project_tasks(5, 9, 0))
+        task_cache.set_cached_project_tasks(5, 9, data, 0)
+        self.assertEqual(task_cache.get_cached_project_tasks(5, 9, 0), data)
 
     def test_key_stringifies_ints_and_strings_interchangeably(self):
         # int team/project and their str equivalents must map to one key.
-        task_cache.set_cached_project_tasks(5, 9, "payload")
-        self.assertEqual(task_cache.get_cached_project_tasks("5", "9"), "payload")
+        task_cache.set_cached_project_tasks(5, 9, "payload", 0)
+        self.assertEqual(task_cache.get_cached_project_tasks("5", "9", 0), "payload")
+
+    def test_an_entry_from_another_version_is_not_served(self):
+        task_cache.set_cached_project_tasks(1, 2, "old", 3)
+        self.assertIsNone(task_cache.get_cached_project_tasks(1, 2, 4))
+        self.assertEqual(task_cache.get_cached_project_tasks(1, 2, 3), "old")
 
     def test_invalidate_clears_entry(self):
-        task_cache.set_cached_project_tasks(1, 2, "x")
+        task_cache.set_cached_project_tasks(1, 2, "x", 0)
         task_cache.invalidate_project_tasks_cache(1, 2)
-        self.assertIsNone(task_cache.get_cached_project_tasks(1, 2))
+        self.assertIsNone(task_cache.get_cached_project_tasks(1, 2, 0))
 
     def test_invalidate_with_none_is_noop(self):
-        task_cache.set_cached_project_tasks(1, 2, "keep")
+        task_cache.set_cached_project_tasks(1, 2, "keep", 0)
         # None args short-circuit and must NOT clear unrelated entries.
         task_cache.invalidate_project_tasks_cache(None, 2)
         task_cache.invalidate_project_tasks_cache(1, None)
-        self.assertEqual(task_cache.get_cached_project_tasks(1, 2), "keep")
+        self.assertEqual(task_cache.get_cached_project_tasks(1, 2, 0), "keep")
 
     def test_invalidate_for_task_uses_task_team_and_project(self):
-        task_cache.set_cached_project_tasks(7, 8, "data")
+        task_cache.set_cached_project_tasks(7, 8, "data", 0)
         fake_task = MagicMock(team_id=7, project_id=8)
         task_cache.invalidate_for_task(fake_task)
-        self.assertIsNone(task_cache.get_cached_project_tasks(7, 8))
+        self.assertIsNone(task_cache.get_cached_project_tasks(7, 8, 0))
 
     def test_invalidate_for_none_task_is_noop(self):
         # No crash, no effect.
@@ -660,16 +665,16 @@ class TestTaskCache(TestCase):
     def test_invalidate_for_task_missing_attrs_is_noop(self):
         # getattr(..., None) on a task lacking team_id/project_id → both None
         # → invalidate short-circuits, unrelated entries survive.
-        task_cache.set_cached_project_tasks(7, 8, "data")
+        task_cache.set_cached_project_tasks(7, 8, "data", 0)
         bare = object()
         task_cache.invalidate_for_task(bare)
-        self.assertEqual(task_cache.get_cached_project_tasks(7, 8), "data")
+        self.assertEqual(task_cache.get_cached_project_tasks(7, 8, 0), "data")
 
     def test_different_teams_dont_collide(self):
-        task_cache.set_cached_project_tasks(1, 9, "team1")
-        task_cache.set_cached_project_tasks(2, 9, "team2")
-        self.assertEqual(task_cache.get_cached_project_tasks(1, 9), "team1")
-        self.assertEqual(task_cache.get_cached_project_tasks(2, 9), "team2")
+        task_cache.set_cached_project_tasks(1, 9, "team1", 0)
+        task_cache.set_cached_project_tasks(2, 9, "team2", 0)
+        self.assertEqual(task_cache.get_cached_project_tasks(1, 9, 0), "team1")
+        self.assertEqual(task_cache.get_cached_project_tasks(2, 9, 0), "team2")
 
 
 # ──────────────────────────────────────────────────────────────────────
