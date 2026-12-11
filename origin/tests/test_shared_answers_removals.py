@@ -66,7 +66,7 @@ class RemovalTests(AnswerAccessTestCase):
 
     def test_a_mentioned_chat(self):
         run = self.collect_task_answer()
-        run.mentions = [{"type": "chat", "chat_type_label": "gm", "chat_id": str(self.channel.id)}]
+        run.mentions = [{"kind": "chat", "chat_type_label": "gm", "chat_id": str(self.channel.id)}]
         run.save(update_fields=["mentions"])
         self.assertEqual(self.found(client=self.client2), [str(run.run_id)])
 
