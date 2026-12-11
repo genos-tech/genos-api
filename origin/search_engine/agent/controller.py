@@ -298,6 +298,21 @@ DECISION_APPROVE = "approve"
 DECISION_REJECT = "reject"
 
 
+# Runs of this process that went on after a step row could not be saved. Held here, not
+# written at once: the database that refused the row may refuse the mark too.
+_UNSAVED_STEP_RUNS: set[UUID] = set()
+
+
+def take_unsaved_step(run_id: UUID) -> bool:
+    """Whether a step of this run's current leg could not be saved; asking clears it. The
+    stream's close asks, and keeps such a run out of shared answers in the same save
+    that records how the leg ended."""
+    if run_id not in _UNSAVED_STEP_RUNS:
+        return False
+    _UNSAVED_STEP_RUNS.discard(run_id)
+    return True
+
+
 def _persist_step(run_id: UUID | None, **fields: Any) -> AgentStep | None:
     """Best-effort write of one `AgentStep` row.
 
@@ -312,6 +327,7 @@ def _persist_step(run_id: UUID | None, **fields: Any) -> AgentStep | None:
         return AgentStep.objects.create(run_id=run_id, **fields)
     except Exception:  # noqa: BLE001 — must not fail the response stream
         log.exception("Failed to persist AgentStep for run %s", run_id)
+        _UNSAVED_STEP_RUNS.add(run_id)
         return None
 
 
