@@ -67,7 +67,8 @@ class TestTheSurfaceLists(McpBase):
         # 36 + the two reads of `unread-summary` and `comments-waiting-on-me` (MIP-2485).
         # 38 + the three skill tools (MIP-2764, MIP-2789).
         # 41 + get_progress_history, which the core rules name (MIP-2801).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 42)
+        # 42 + update_comment and restore_task_body, to fix what was written (MIP-3059).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 44)
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (
@@ -89,9 +90,9 @@ class TestTheSurfaceLists(McpBase):
             self.assertIn(name, surfaces.CORE_TOOLS)
 
     def test_the_genos_workflow_tools_the_core_is_for_are_on_it(self):
-        # The genos-workflow skill's core calls (genos-docs skills/genos-workflow). Three it names are
-        # deliberately NOT on core (get_note_history, restore_task_body,
-        # restore_note_version): they are on their domain endpoints, and the design says so.
+        # The genos-workflow skill's core calls (genos-docs skills/genos-workflow). Two it names are
+        # deliberately NOT on core (get_note_history, restore_note_version): they are on their
+        # domain endpoints, and the design says so.
         for name in (
             "get_my_briefing",
             "get_task",
