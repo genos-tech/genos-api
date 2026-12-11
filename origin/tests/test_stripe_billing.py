@@ -24,6 +24,7 @@ import os
 import time
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import override_settings
 
 from origin.models.common.team_models import TeamMembers
@@ -1114,6 +1115,144 @@ class WrongKeyKindTests(BillingTestBase):
     def test_missing_key_still_just_disabled(self):
         with override_settings(STRIPE=STRIPE_DISABLED_SETTINGS):
             self.assertFalse(stripe_billing.billing_enabled())
+
+
+@override_settings(STRIPE=STRIPE_TEST_SETTINGS)
+class FailedScheduleReleaseTests(BillingTestBase):
+    """A schedule release that fails after an upgrade is tried again from the places that
+    already read the subscription (MIP-3011), and only then: a downgrade the customer
+    scheduled themselves is never released."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.user.tier = "pro"
+        self.user.stripe_customer_id = "cus_abc"
+        self.user.save(update_fields=["tier", "stripe_customer_id"])
+
+    @staticmethod
+    def _sub(price="price_max_456", schedule="sub_sched_1"):
+        return {
+            "id": "sub_x",
+            "object": "subscription",
+            "customer": "cus_abc",
+            "status": "active",
+            "schedule": schedule,
+            "items": {"data": [{"price": {"id": price}}]},
+        }
+
+    @staticmethod
+    def _schedule(price="price_pro_123"):
+        import stripe  # noqa: PLC0415
+
+        return stripe.SubscriptionSchedule.construct_from(
+            {
+                "id": "sub_sched_1",
+                "object": "subscription_schedule",
+                "phases": [{"start_date": int(time.time()) + 3600, "items": [{"price": price}]}],
+            },
+            "sk_test_x",
+        )
+
+    def _event(self, **kw):
+        return {
+            "id": "evt_3",
+            "type": "customer.subscription.updated",
+            "data": {"object": self._sub(**kw)},
+        }
+
+    def _reconcile(self, release, *, schedule=None, **kw):
+        with (
+            ReconcileTests._list_mock(self._sub(**kw)),
+            mock.patch(
+                "stripe.SubscriptionSchedule.retrieve",
+                return_value=schedule or self._schedule(),
+            ),
+            mock.patch("stripe.SubscriptionSchedule.release", release),
+        ):
+            stripe_billing.reconcile_from_stripe(self.user)
+
+    def _fail_the_first_release(self):
+        release = mock.MagicMock(side_effect=[RuntimeError("no answer"), None, None])
+        with mock.patch("stripe.SubscriptionSchedule.release", release):
+            stripe_billing.handle_event(self._event())
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.tier, "max")
+        return release
+
+    def test_reconcile_releases_after_a_failed_release_and_only_once(self):
+        release = self._fail_the_first_release()
+        self._reconcile(release)
+        self._reconcile(release)
+        self.assertEqual(release.call_count, 2)
+
+    def test_a_later_subscription_event_releases_too(self):
+        release = self._fail_the_first_release()
+        with (
+            mock.patch("stripe.SubscriptionSchedule.retrieve", return_value=self._schedule()),
+            mock.patch("stripe.SubscriptionSchedule.release", release),
+        ):
+            stripe_billing.handle_event(self._event())
+        self.assertEqual(release.call_count, 2)
+
+    def test_a_scheduled_downgrade_with_no_failed_release_is_left_alone(self):
+        self.user.tier = "max"
+        self.user.save(update_fields=["tier"])
+        release = mock.MagicMock()
+        self._reconcile(release)
+        release.assert_not_called()
+
+    def test_a_team_refresh_that_sees_the_upgrade_first_releases_and_retries(self):
+        """The refresh can run before the webhook, which then sees no plan move."""
+        self.team.plan = "pro"
+        self.team.stripe_customer_id = "cus_abc"
+        self.team.save(update_fields=["plan", "stripe_customer_id"])
+        release = mock.MagicMock(side_effect=[RuntimeError("no answer"), None, None])
+        for _ in range(3):
+            with (
+                ReconcileTests._list_mock(self._sub()),
+                mock.patch("stripe.SubscriptionSchedule.retrieve", return_value=self._schedule()),
+                mock.patch("stripe.SubscriptionSchedule.release", release),
+            ):
+                stripe_billing.reconcile_team_from_stripe(self.team)
+        self.assertEqual(release.call_count, 2)
+
+    def test_another_schedule_is_left_alone(self):
+        release = self._fail_the_first_release()
+        self._reconcile(release, schedule="sub_sched_2")
+        self.assertEqual(release.call_count, 1)
+
+
+@override_settings(STRIPE=STRIPE_TEST_SETTINGS)
+class CustomerCreateRepeatTests(BillingTestBase):
+    """A create that got no answer, then tried again, ends with ONE Stripe customer
+    (MIP-3011): the fake keeps Stripe's idempotency rule."""
+
+    def setUp(self):
+        super().setUp()
+        self.made: dict[str, str] = {}
+        self.lost = 1
+
+    def _create(self, **kwargs):
+        key = kwargs.get("idempotency_key") or f"no-key-{len(self.made)}-{self.lost}"
+        self.made.setdefault(key, f"cus_{len(self.made) + 1}")
+        if self.lost:
+            self.lost -= 1
+            raise RuntimeError("no answer")
+        return {"id": self.made[key]}
+
+    def _twice(self, ensure, row):
+        with mock.patch("stripe.Customer.create", side_effect=self._create):
+            with self.assertRaises(stripe_billing.BillingError):
+                ensure(row)
+            self.assertEqual(ensure(row), "cus_1")
+        self.assertEqual(len(self.made), 1)
+
+    def test_a_person(self):
+        self._twice(stripe_billing.ensure_customer, self.user)
+
+    def test_a_team(self):
+        self._twice(stripe_billing.ensure_team_customer, self.team)
 
 
 @override_settings(STRIPE=STRIPE_TEST_SETTINGS)

@@ -52,6 +52,7 @@ so Stripe's at-least-once delivery needs no dedup table.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -408,6 +409,17 @@ def _customer_is_alive(stripe, customer_id: str) -> bool:
     return not customer.get("deleted", False)
 
 
+def _customer_create_key(owner: str, replaced: str | None, *params: str | None) -> str:
+    """The idempotency key of a `Customer.create`, so that trying again after a create that got
+    no answer returns the SAME customer instead of making a second one (MIP-3011).
+
+    The hour is part of it because Stripe also replays an error it recorded under a key, for 24
+    hours. The parameters are too (hashed, no address in the key): Stripe refuses a key reused
+    with different ones. `replaced` is the deleted customer being replaced, if any."""
+    digest = hashlib.sha256(json.dumps(params).encode()).hexdigest()[:16]
+    return f"genos-customer:{owner}:{replaced or 'new'}:{int(time.time() // 3600)}:{digest}"
+
+
 def ensure_customer(user: CustomUser) -> str:
     """Return a USABLE Stripe customer id for this user, creating one
     when needed. The customer carries our user id in metadata for
@@ -428,11 +440,15 @@ def ensure_customer(user: CustomUser) -> str:
             user.stripe_customer_id,
             user.pk,
         )
+    name = user.username or ""
     try:
         customer = stripe.Customer.create(
             email=user.email,
-            name=user.username or "",
+            name=name,
             metadata={"genos_user_id": str(user.id)},
+            idempotency_key=_customer_create_key(
+                f"user:{user.id}", user.stripe_customer_id, user.email, name
+            ),
         )
     except Exception as e:  # noqa: BLE001
         raise BillingError("Could not create Stripe customer.") from e
@@ -921,6 +937,15 @@ def _subscription_price_id(subscription) -> str | None:
     return ((items[0] or {}).get("price") or {}).get("id")
 
 
+# A release that failed is tried again for this long. Not longer: after a day, a schedule still
+# attached may be a downgrade the customer has asked for since.
+_RELEASE_RETRY_SECONDS = 24 * 60 * 60
+
+
+def _release_retry_key(customer_id) -> str:
+    return f"stripe:release-retry:{customer_id}"
+
+
 def _release_pending_change_on_upgrade(stripe_sub: dict, previous_tier: str, new_tier: str) -> bool:
     """Release a scheduled downgrade when the customer upgrades (MIP-1848).
 
@@ -932,7 +957,9 @@ def _release_pending_change_on_upgrade(stripe_sub: dict, previous_tier: str, new
     for the higher one. Releasing the schedule keeps the current items and
     removes the pending change. Only a tier move UP releases; scheduling a
     downgrade (current price unchanged) never does. A failed release is
-    logged and never fails the webhook.
+    logged, never fails the webhook, and is remembered for
+    `_retry_failed_release` (the webhook is not sent again, and a second
+    delivery would see no tier move).
     """
     if new_tier not in PURCHASABLE_PLANS:
         return False
@@ -945,13 +972,48 @@ def _release_pending_change_on_upgrade(stripe_sub: dict, previous_tier: str, new
     schedule_id = schedule.get("id") if isinstance(schedule, dict) else schedule
     if not schedule_id:
         return False
+    if not _release_schedule(stripe_sub, schedule_id):
+        return False
+    log.info("released schedule %s: upgraded %s -> %s", schedule_id, previous_tier, new_tier)
+    return True
+
+
+def _release_schedule(stripe_sub: dict, schedule_id: str) -> bool:
+    key = _release_retry_key(stripe_sub.get("customer"))
     try:
         _stripe().SubscriptionSchedule.release(schedule_id)
     except Exception:  # noqa: BLE001
         log.warning("could not release schedule %s after an upgrade", schedule_id, exc_info=True)
+        cache.set(key, schedule_id, _RELEASE_RETRY_SECONDS)
         return False
-    log.info("released schedule %s: upgraded %s -> %s", schedule_id, previous_tier, new_tier)
+    cache.delete(key)
     return True
+
+
+def _retry_failed_release(stripe_sub: dict, tier: str) -> None:
+    """Release a schedule whose release failed after an upgrade (MIP-3011).
+
+    Only the schedule that was remembered, and only while its next phase is still below the
+    plan the subscription is on: a downgrade nobody tried to release is never touched."""
+    schedule = stripe_sub.get("schedule")
+    schedule_id = schedule.get("id") if isinstance(schedule, dict) else schedule
+    wanted = cache.get(_release_retry_key(stripe_sub.get("customer")))
+    if not wanted or wanted != schedule_id:
+        return
+    pending, _ = _pending_plan_change(_stripe(), stripe_sub, tier)
+    if pending not in PURCHASABLE_PLANS or tier not in PURCHASABLE_PLANS:
+        return
+    if PURCHASABLE_PLANS.index(pending) < PURCHASABLE_PLANS.index(tier):
+        if _release_schedule(stripe_sub, schedule_id):
+            log.info("released schedule %s on a retry (plan %s)", schedule_id, tier)
+
+
+def _settle_pending_change(stripe_sub: dict, previous_tier: str, new_tier: str) -> None:
+    """After a plan write: release on an upgrade, else retry a release that failed."""
+    if previous_tier == new_tier:
+        _retry_failed_release(stripe_sub, new_tier)
+    else:
+        _release_pending_change_on_upgrade(stripe_sub, previous_tier, new_tier)
 
 
 def handle_event(event) -> str:
@@ -1038,11 +1100,11 @@ def handle_event(event) -> str:
                 _set_team_plan(team, tier, reason=f"{etype}:{status_}")
                 # MIP-1892: same as the personal path; the team portal shares the
                 # account-level configuration, so a team can schedule a downgrade too.
-                _release_pending_change_on_upgrade(obj, previous_plan, tier)
+                _settle_pending_change(obj, previous_plan, tier)
                 return f"team plan set to {tier}"
             previous_tier = user.tier or "free"
             _set_personal_tier(user, tier, reason=f"{etype}:{status_}")
-            _release_pending_change_on_upgrade(obj, previous_tier, tier)
+            _settle_pending_change(obj, previous_tier, tier)
             return f"tier set to {tier}"
         if status_ in ("canceled", "unpaid", "incomplete_expired"):
             # Summaries are phrased from what the write RETURNED, here
@@ -1201,11 +1263,15 @@ def ensure_team_customer(team: TeamMaster) -> str:
             team.stripe_customer_id,
             team.team_id,
         )
+    email = team_billing_email(team)
     try:
         customer = stripe.Customer.create(
-            email=team_billing_email(team),
+            email=email,
             name=team.team_name,
             metadata={"genos_team_id": str(team.team_id)},
+            idempotency_key=_customer_create_key(
+                f"team:{team.team_id}", team.stripe_customer_id, email, team.team_name
+            ),
         )
     except Exception as e:  # noqa: BLE001
         raise BillingError("Could not create the team's Stripe customer.") from e
@@ -1394,6 +1460,7 @@ def reconcile_team_from_stripe(team: TeamMaster) -> str:
         raise BillingError("Could not list the team's subscriptions.") from e
     subs = (json.loads(str(resp)) or {}).get("data") or []
     active_plans: list[str] = []
+    active_subs: list[tuple[str, dict]] = []
     unmapped_active = False
     in_grace = False
     for sub in subs:
@@ -1404,11 +1471,15 @@ def reconcile_team_from_stripe(team: TeamMaster) -> str:
                 unmapped_active = True
             else:
                 active_plans.append(plan)
+                active_subs.append((plan, sub))
         elif status_ in ("past_due", "incomplete", "paused"):
             in_grace = True
     if active_plans:
         best = max(active_plans, key=PURCHASABLE_PLANS.index)
+        previous = team.plan or "free"
         _set_team_plan(team, best, reason="reconcile")
+        # As the personal twin: a lost webhook must not leave a downgrade behind an upgrade.
+        _settle_pending_change(next(s for p, s in active_subs if p == best), previous, best)
         return f"team plan set to {best}"
     if unmapped_active:
         log.warning(
@@ -1580,7 +1651,7 @@ def reconcile_from_stripe(user: CustomUser) -> str:
         previous = user.tier or "free"
         _set_personal_tier(user, best, reason="reconcile")
         best_sub = next(s for t, s in active_subs if t == best)
-        _release_pending_change_on_upgrade(best_sub, previous, best)
+        _settle_pending_change(best_sub, previous, best)
         return f"tier set to {best}"
     if unmapped_active:
         log.warning(
