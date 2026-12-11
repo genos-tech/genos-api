@@ -67,8 +67,9 @@ class TestTheSurfaceLists(McpBase):
         # 36 + the two reads of `unread-summary` and `comments-waiting-on-me` (MIP-2485).
         # 38 + the three skill tools (MIP-2764, MIP-2789).
         # 41 + get_progress_history, which the core rules name (MIP-2801).
-        # 42 + update_comment and restore_task_body, to fix what was written (MIP-3059).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 44)
+        # 42 + update_comment, restore_task_body and delete_comment, to fix or take back what was
+        # written (MIP-3059).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 45)
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (
@@ -133,7 +134,12 @@ class TestWhatEachEndpointLists(McpBase):
 
     def test_core_lists_exactly_the_core_names(self):
         listed = _names(self._list(self._core_url()))
-        expected = [n for n in surfaces.CORE_TOOLS if n not in GATED_ON_CORE]
+        # The key here has no destructive opt-in.
+        expected = [
+            n
+            for n in surfaces.CORE_TOOLS
+            if n not in GATED_ON_CORE and not tools.BY_NAME[n].destructive
+        ]
         self.assertEqual(sorted(listed), sorted(expected))
 
     def test_save_html_note_is_on_core_only_while_html_notes_is_on(self):
@@ -159,7 +165,8 @@ class TestWhatEachEndpointLists(McpBase):
         full = {t["name"]: t for t in self._list(self._url())}
         core = {t["name"]: t for t in self._list(self._core_url())}
         for name in surfaces.CORE_TOOLS:
-            if name in GATED_ON_CORE:  # absent from both while their switch is off
+            # Absent from both: a switch that is off, or a delete this key did not opt into.
+            if name in GATED_ON_CORE or tools.BY_NAME[name].destructive:
                 continue
             self.assertEqual(full[name], core[name], name)
 
