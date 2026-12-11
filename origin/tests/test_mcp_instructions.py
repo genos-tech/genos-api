@@ -225,7 +225,7 @@ class TheRulesAreScopedAndSafe(SimpleTestCase):
         for phrase in (
             "reuse the task or milestone that covers it",
             "put the plan or findings in a note on it",
-            "say in one line what you recorded, with its link",
+            "Then give your full answer, with one line saying what you recorded and its link",
             "Asked where something stands or what was decided, search Genos first",
         ):
             self.assertIn(phrase, text)

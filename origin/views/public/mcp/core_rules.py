@@ -95,11 +95,12 @@ RECORDING = (
     "Recording. Recording the user's own new work needs no yes. For work with several "
     "steps (a fix, a plan, research), reuse the task or milestone that covers it, else "
     "create one without asking (a milestone for a plan, not only a suggestion), put the "
-    "plan or findings in a note on it, and say in one line what you recorded, with its link. A quick question "
-    "or a single email needs nothing. Comments, notes and status on the work they gave "
-    "you need no yes either. Ask first before other changes to what already exists, "
-    "deleting, sharing, or anything that touches other people or costs money. Asked "
-    "where something stands or what was decided, search Genos first."
+    "plan or findings in a note on it. Then give your full answer, with one line saying "
+    "what you recorded and its link. A quick question or a single email needs nothing. "
+    "Comments, notes and status on the work they gave you need no yes either. Ask first "
+    "before other changes to what already exists, deleting, sharing, or anything that "
+    "touches other people or costs money. Asked where something stands or what was "
+    "decided, search Genos first."
 )
 
 READING = (
