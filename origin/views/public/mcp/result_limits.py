@@ -333,11 +333,15 @@ CUT_COMMENT_HINT = (
     "For a comment marked comment_truncated, call get_task again with its `comment_id` to read "
     "it in full."
 )
+#: How to read a comment an answer leaves out (MIP-3067).
+OLDER_COMMENTS_HINT = (
+    "To read one, call get_task again with an id from older_comment_ids as `comment_id`."
+)
 
 #: The narrower call, per read tool, said in the `truncated` notice. A new read tool MUST be
 #: added here (`test_every_read_tool_has_a_hint`): the generic words are the fallback, not the plan.
 HINTS: dict[str, str] = {
-    "get_task": f"Pass `offset` (the `next_offset` of the answer) to read the next part of a long description. {CUT_COMMENT_HINT} Older comments are in the Genos app.",
+    "get_task": f"Pass `offset` (the `next_offset` of the answer) to read the next part of a long description. {CUT_COMMENT_HINT} Comments left out are listed by id in the answer. {OLDER_COMMENTS_HINT}",
     "get_note": "Pass `offset` (the `next_offset` of the answer) to read the next part of a long note.",
     "get_note_history": "The newest versions are listed first; pass version_no to read one version.",
     "get_chat_thread": "Call again with a smaller `limit`, or pass `before` (the oldest message shown) to read older messages; for a thread, call without thread_id for the channel.",

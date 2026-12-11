@@ -28,7 +28,9 @@ nothing about the description, so it leaves the partial-read marker below as it 
 
 A get_task body is read together with its newest comments. When the comments leave less than
 `MIN_BODY_SHARE` characters for the body, the OLDEST comments are left out first (the newest are
-what a reader acts on) and the notice says how many.
+what a reader acts on) and the notice says how many. Their ids join `older_comment_ids`, with the
+ids of the comments older than the ones the tool lists (`comment_read.py`), so each can still be
+read by `comment_id` (MIP-3067).
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from origin.views.public.mcp.result_limits import (
     BODY_FIELDS,
     CUT_COMMENT_HINT,
     MCP_RESULT_MAX_CHARS,
+    OLDER_COMMENTS_HINT,
     Cuts,
     _env_int,
 )
@@ -67,6 +70,18 @@ _WHAT = {"get_task": "task description", "get_note": "note"}
 PAGE_ARGS = ("offset", "max_chars")
 #: `get_task` only: read one comment instead of the task.
 COMMENT_ARG = "comment_id"
+#: How many ids of left-out comments one answer lists (the newest of them).
+MAX_OLDER_IDS = 200
+
+
+def add_older_comments(payload: dict[str, Any], ids: list[int]) -> None:
+    """Add left-out comments, oldest first and all newer than the ones already listed, to
+    `older_comment_ids`. `older_comment_count` counts them all, past `MAX_OLDER_IDS` too."""
+    if not ids:
+        return
+    listed = payload.get("older_comment_ids", [])
+    payload["older_comment_count"] = payload.get("older_comment_count", 0) + len(ids)
+    payload["older_comment_ids"] = [*listed, *ids][-MAX_OLDER_IDS:]
 
 
 def arg_names(tool: str) -> tuple[str, ...]:
@@ -103,8 +118,9 @@ def schema_properties(tool: str) -> dict[str, dict[str, Any]]:
             "minimum": 1,
             "description": (
                 "Read one comment of this task in full instead of the task: the `comment_id` of "
-                "a comment marked `comment_truncated`. The answer holds that comment only; a long "
-                "one comes back in parts, by `offset` and `max_chars`."
+                "a comment marked `comment_truncated`, or one of `older_comment_ids` (the "
+                "comments an answer leaves out). The answer holds that comment only; a long one "
+                "comes back in parts, by `offset` and `max_chars`."
             ),
         }
     return props
@@ -191,7 +207,7 @@ def page_body(
     room = cap - _fits_room(payload, field, render) - NOTICE_ROOM
     wanted = min(max_chars, max(total - offset, 0))
     while isinstance(comments, list) and comments and room < min(wanted, MIN_BODY_SHARE):
-        comments.pop(0)
+        add_older_comments(payload, [comments.pop(0)["comment_id"]])
         comments_left_out += 1
         room = cap - _fits_room(payload, field, render) - NOTICE_ROOM
     window = max(min(max_chars, room), 200)
@@ -204,7 +220,7 @@ def page_body(
             cuts.has_more = False
             cuts.next_call = (
                 f"{comments_left_out} older comment(s) are left out to make room for the "
-                "description; they are in the Genos app."
+                f"description. {OLDER_COMMENTS_HINT}"
             )
         return
 
@@ -228,9 +244,7 @@ def page_body(
             f"it back with {write}."
         )
     if comments_left_out:
-        sentence += (
-            f" {comments_left_out} older comment(s) are left out; they are in the Genos app."
-        )
+        sentence += f" {comments_left_out} older comment(s) are left out. {OLDER_COMMENTS_HINT}"
     if isinstance(comments, list) and any(c.get("comment_truncated") for c in comments):
         sentence += f" {CUT_COMMENT_HINT}"
     cuts.next_call = sentence
