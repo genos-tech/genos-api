@@ -102,20 +102,53 @@ def lock_live_milestone(
     return milestone
 
 
-def set_milestone_dates(milestone: MilestoneMaster, dates: dict[str, Any]) -> None:
-    """Put the dates a save set on a milestone's backing row onto the milestone (MIP-3187).
+# What the app's task save can change on a milestone's backing row and the milestone owns:
+# the row's column -> the milestone's (a `PATCHABLE_FIELDS` column).
+_ROW_COLUMNS = {
+    **{name: name for name in PATCHABLE_FIELDS if name not in ("description", "reporter_id")},
+    "content": "description",
+}
 
-    `dates` holds `start_date` and / or `due_date` as `date` or None. Unlike
-    `update_milestone` it does not mirror the milestone back onto the row: the caller has
-    just written the row, and a mirror would replace the other columns of that same save.
-    The caller must be inside `transaction.atomic()`; a milestone that is deleted or
-    converted by now is left alone.
+
+def row_save_changes(task: TaskMaster, sent: dict[str, Any]) -> dict[str, Any]:
+    """The `update_milestone` arguments for what a task save changes on a milestone's backing
+    row (MIP-3193), or `{}` when it changes nothing the milestone owns.
+
+    `sent` is the save's validated data, with None for a field it clears. Compared with the row
+    as stored, so call it before the row is written: a full save restating a value says nothing,
+    and so does one empty value in place of another (the app reads a stored null tag list as []).
+    Custom field values and collaborators are stored on the row only and are not here.
     """
-    if lock_live_milestone(milestone) is None:
-        return
-    for field, value in dates.items():
-        setattr(milestone, field, value)
-    milestone.save()
+
+    def changed(column: str, value: Any) -> bool:
+        stored = getattr(task, column)
+        empty = (None, "", [], {})
+        return value != stored and not (value in empty and stored in empty)
+
+    fields = {
+        milestone_column: sent[column]
+        for column, milestone_column in _ROW_COLUMNS.items()
+        if column in sent and changed(column, sent[column])
+    }
+    for name in ("reporter", "custom_status", "sprint", "assignee"):
+        if name in sent and getattr(sent[name], "pk", None) != getattr(task, f"{name}_id"):
+            fields[name] = sent[name]
+
+    changes: dict[str, Any] = {}
+    if "reporter" in fields:
+        fields["reporter_id"] = getattr(fields.pop("reporter"), "pk", None)
+    if "sprint" in fields:
+        changes["sprint"] = fields.pop("sprint")
+    # The row shows one assignee, so picking one replaces the set, as the app's table does.
+    if "assignee" in fields:
+        picked = fields.pop("assignee")
+        changes["assignee_ids"] = [picked.pk] if picked else []
+    for name in ("start_date", "due_date"):
+        if name in sent and changed(name, sent[name]):
+            changes[name] = sent[name]
+    if fields or changes:
+        changes["fields"] = fields
+    return changes
 
 
 def move_assignee_problem(
