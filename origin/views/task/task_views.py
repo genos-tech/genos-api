@@ -83,6 +83,7 @@ from origin.services.task_collaborators import refuse_new_people, sync_task_coll
 from origin.services.task_comment_fanout import fan_out_task_comment, task_team_id
 from origin.services.task_comment_ids import next_task_comment_id
 from origin.services.task_comment_manage import soft_delete_comment
+from origin.services.task_dependency_loops import path_along_blocks
 from origin.services.task_milestone_move import (
     bridge_milestone_to_parent as _bridge_milestone_to_parent,
 )
@@ -3694,6 +3695,48 @@ def _openable_task_q(user_id, prefix):
     ) & not_in_gone_project(prefix)
 
 
+# A longer loop keeps its two ends in the refusal and counts the middle.
+_LOOP_NAMES_SHOWN = 7
+_LOOP_TITLE_CHARS = 40
+
+
+def _loop_refusal(loop, user_id):
+    """The 400 text for an edge that would close `loop` (task ids, first repeated at the end).
+
+    The chain can run through tasks the caller cannot open, or deleted ones: those are
+    counted as links of the loop but not named.
+    """
+    named = {
+        task.task_id: task
+        for task in TaskMaster.objects.filter(
+            _openable_task_q(user_id, ""), task_id__in=loop, is_deleted=False
+        ).select_related("project")
+    }
+
+    def _name(task_id):
+        task = named.get(task_id)
+        if task is None:
+            return "(a task you can't see)"
+        title = task.title or ""
+        if len(title) > _LOOP_TITLE_CHARS:
+            title = title[: _LOOP_TITLE_CHARS - 1].rstrip() + "…"
+        return f"{task.display_id} “{title}”" if task.display_id else f"“{title}”"
+
+    if len(loop) > _LOOP_NAMES_SHOWN:
+        head, tail = loop[:4], loop[-3:]
+        names = [
+            *map(_name, head),
+            f"({len(loop) - len(head) - len(tail)} more)",
+            *map(_name, tail),
+        ]
+    else:
+        names = [_name(t) for t in loop]
+    return (
+        "This link would make a loop: " + " → ".join(names) + ", each blocking the next. "
+        "To add it, remove one of the other links in that loop first."
+    )
+
+
 class TaskDependencyView(AuthenticatedAPIView):
     """CRUD for task↔task dependency edges.
 
@@ -3826,6 +3869,13 @@ class TaskDependencyView(AuthenticatedAPIView):
         ).exists():
             return Response(
                 {"error": "This dependency already exists."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # The longer loops: does the blocked task already block the blocker through others?
+        if chain := path_along_blocks(blocker.team_id, blocked.task_id, blocker.task_id):
+            return Response(
+                {"error": _loop_refusal([*chain, blocked.task_id], request.user.id)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
