@@ -58,6 +58,7 @@ from origin.services.mention_extractor import (
     extract_mention_group_ids,
     extract_mentioned_user_ids,
 )
+from origin.services.milestone_manage import set_milestone_dates
 from origin.services.project_statuses import (
     StatusError,
     is_same_status_id,
@@ -679,6 +680,8 @@ class TaskMasterView(AuthenticatedAPIView):
         return Response(error, status=status.HTTP_400_BAD_REQUEST)
 
     def put(self, request):
+        from origin.models.task.milestone_models import MilestoneMaster
+
         try:
             task_id = request.data.get("task_id")
             if task_id is None:
@@ -1112,8 +1115,6 @@ class TaskMasterView(AuthenticatedAPIView):
             # belongs to the destination project; otherwise force the
             # bridge's CLEAR branch, which also detaches a task whose only
             # parent was the stale milestone's backing task.
-            from origin.models.task.milestone_models import MilestoneMaster
-
             keep_requested_milestone = (
                 requested_milestone_id is not None
                 and MilestoneMaster.objects.filter(
@@ -1193,7 +1194,41 @@ class TaskMasterView(AuthenticatedAPIView):
                             "project_id", "project_task_number", "task_id"
                         )
                     )
+                # A milestone's dates live on the milestone and its row only mirrors them,
+                # so a date this save changes is written to both (MIP-3187). Judged
+                # against the row before `serializer.save()` rewrites it: a full save
+                # restating the stored date says nothing.
+                milestone_dates = {}
+                if task.is_milestone:
+                    sent = dict(serializer.validated_data)
+                    if clear_due_date:
+                        sent["due_date"] = None
+                    if clear_start_date:
+                        sent["start_date"] = None
+                    milestone_dates = {
+                        field: sent[field]
+                        for field in ("start_date", "due_date")
+                        if field in sent and sent[field] != getattr(task, field)
+                    }
+                milestone = (
+                    MilestoneMaster.objects.filter(task_id=task.task_id, is_deleted=False).first()
+                    if milestone_dates
+                    else None
+                )
+                # The bar `MilestoneView.patch` sets: the row's access check is wider.
+                if milestone is not None and not is_project_member(
+                    milestone.project_id, request.user.id
+                ):
+                    return Response(
+                        {
+                            "error": "Only members of the project can change a milestone's dates.",
+                            "code": "milestone_dates",
+                        },
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
                 serializer.save()
+                if milestone is not None:
+                    set_milestone_dates(milestone, milestone_dates)
 
             # Collaborators M2M: absent key => leave untouched, a list
             # (incl. []) => wholesale replace. Read from data (not

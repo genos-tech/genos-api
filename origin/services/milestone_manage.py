@@ -102,6 +102,22 @@ def lock_live_milestone(
     return milestone
 
 
+def set_milestone_dates(milestone: MilestoneMaster, dates: dict[str, Any]) -> None:
+    """Put the dates a save set on a milestone's backing row onto the milestone (MIP-3187).
+
+    `dates` holds `start_date` and / or `due_date` as `date` or None. Unlike
+    `update_milestone` it does not mirror the milestone back onto the row: the caller has
+    just written the row, and a mirror would replace the other columns of that same save.
+    The caller must be inside `transaction.atomic()`; a milestone that is deleted or
+    converted by now is left alone.
+    """
+    if lock_live_milestone(milestone) is None:
+        return
+    for field, value in dates.items():
+        setattr(milestone, field, value)
+    milestone.save()
+
+
 def move_assignee_problem(
     milestone: MilestoneMaster,
     destination: ProjectMaster,
