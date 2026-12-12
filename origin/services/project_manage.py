@@ -233,6 +233,31 @@ def set_project_name(project: ProjectMaster, raw, actor_id) -> ProjectMaster:
     return project
 
 
+def set_project_working_days(project: ProjectMaster, raw) -> ProjectMaster:
+    """Set the weekdays the project works (ISO numbers, 1 = Monday ... 7 = Sunday)."""
+    ensure_project_writable(project.project_id, ProjectRefused)
+    # `bool` is an int subclass: `true` is not a weekday.
+    if not isinstance(raw, list) or not all(type(d) is int and 1 <= d <= 7 for d in raw):
+        raise ProjectRefused("working_days must be a list of weekday numbers from 1 to 7.", 400)
+    days = sorted(set(raw))
+    if not days:
+        raise ProjectRefused("A project needs at least one working day.", 400)
+    if days == project.working_days:
+        return project
+    with transaction.atomic():
+        project.working_days = days
+        project.save(update_fields=["working_days", "ts_updated_at"])
+        record_workspace_change(
+            team_id=project.team_id,
+            project_id=project.project_id,
+            entity_kind="project",
+            entity_id=project.project_id,
+            action="update",
+            fields=["working_days"],
+        )
+    return project
+
+
 def change_member_role(project: ProjectMaster, user_id, role, *, request=None, actor=None) -> str:
     """Set a member's role to `editor` or `viewer`; return the role they had."""
     if not is_assignable(role):

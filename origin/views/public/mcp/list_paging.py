@@ -277,7 +277,11 @@ def run_list_projects(args: dict[str, Any], ctx) -> dict[str, Any]:
     two against each other. Rows are ordered by name, then id, so a page boundary is stable."""
     from django.db.models import Count, Q  # noqa: PLC0415
 
-    from origin.models.project.prj_models import ProjectMaster, ProjectMembers  # noqa: PLC0415
+    from origin.models.project.prj_models import (  # noqa: PLC0415
+        ProjectMaster,
+        ProjectMembers,
+        working_days_field,
+    )
 
     member_project_ids = set(
         ProjectMembers.objects.filter(
@@ -302,6 +306,7 @@ def run_list_projects(args: dict[str, Any], ctx) -> dict[str, Any]:
             "is_private": p.is_private,
             "member_count": p.member_count,
             **({"archived": True} if p.archived_at else {}),  # MIP-1852: only when true
+            **working_days_field(p),
         }
         for p in qs.annotate(member_count=Count("project_members")).order_by(
             "project_name", "project_id"

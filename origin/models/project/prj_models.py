@@ -15,6 +15,23 @@ def profile_image_path(instance, filename):
     )
 
 
+# ISO 8601 weekdays, 1 = Monday ... 7 = Sunday.
+DEFAULT_WORKING_DAYS = (1, 2, 3, 4, 5)
+
+
+def default_working_days() -> list[int]:
+    return list(DEFAULT_WORKING_DAYS)
+
+
+def working_days_field(project) -> dict:
+    """What `list_projects` adds to a row: `{"working_days": ["Mon", ...]}`, only when the project
+    does not work Monday to Friday (MIP-3182)."""
+    if project.working_days == list(DEFAULT_WORKING_DAYS):
+        return {}
+    names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    return {"working_days": [names[day - 1] for day in project.working_days]}
+
+
 class ProjectMaster(models.Model):
     team = models.ForeignKey(
         TeamMaster,
@@ -87,6 +104,13 @@ class ProjectMaster(models.Model):
     # (MIP-2495). Shared by the project's members, set by its owner or an editor. Off by
     # default; it changes nothing for a project that set up no statuses.
     board_columns_per_status = models.BooleanField(default=False, db_default=False)
+    # The days of the week the project's members work, as ISO weekday numbers (MIP-3182). The
+    # schedule views count estimates and spare days in these. At least one day; set by the
+    # project's owner or an editor. It never moves a due date: any day can be one.
+    working_days = models.JSONField(
+        default=default_working_days,
+        db_default=models.Value(list(DEFAULT_WORKING_DAYS), models.JSONField()),
+    )
     ts_created_at = models.DateTimeField(auto_now_add=True)
     ts_updated_at = models.DateTimeField(auto_now=True)
 
