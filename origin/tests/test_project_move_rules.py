@@ -270,15 +270,18 @@ class TaskProjectMoveRuleTests(ProjectMoveTestBase):
         self.assertEqual(sub.project_id, self.project_a.project_id)
 
     def test_a_milestones_backing_row_is_not_treated_as_nested(self):
-        """It has no parent task, so the rule lets it through. Milestones are
-        moved through `milestone_views.patch`, which is also what resets the
-        sprint — this only pins that the rule does not stand in the way."""
+        """It has no parent task, so the sub-task rule is not what answers. A task save
+        still does not move it (MIP-3193): the milestone would stay behind. Milestones are
+        moved through `milestone_views.patch`."""
         milestone = self._make_milestone(self.project_a)
         backing = TaskMaster.objects.get(task_id=milestone.task_id)
 
         res = self._move_task(backing, self.project_b)
 
-        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertEqual(res.data.get("code"), "milestone_place")
+        backing.refresh_from_db()
+        self.assertEqual(backing.project_id, self.project_a.project_id)
 
     def test_sub_task_cannot_move_on_its_own(self):
         parent = self._make_task(self.project_a, title="parent")

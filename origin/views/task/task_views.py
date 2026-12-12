@@ -58,13 +58,20 @@ from origin.services.mention_extractor import (
     extract_mention_group_ids,
     extract_mentioned_user_ids,
 )
-from origin.services.milestone_manage import set_milestone_dates
+from origin.services.milestone_manage import (
+    lock_live_milestone,
+    row_save_changes,
+    update_milestone,
+)
 from origin.services.project_statuses import (
     StatusError,
     is_same_status_id,
     pick_custom_status,
 )
-from origin.services.task_assignment_notice import notify_task_assigned
+from origin.services.task_assignment_notice import (
+    notify_milestone_assigned,
+    notify_task_assigned,
+)
 from origin.services.task_attachment_manage import (
     add_attachment,
     delete_attachment,
@@ -358,6 +365,17 @@ def _is_stale_project_echo(task, data) -> bool:
     if base in (None, "") or requested in (None, "") or task.is_init_task:
         return False
     return str(requested) == str(base) and str(requested) != str(task.project_id)
+
+
+def _refuse_milestone_row_move(milestone, project_changed, milestone_id, new_parent_id):
+    """Why a task save may not move a milestone's row (MIP-3193), or None."""
+    if project_changed:
+        return "Move a milestone to another project from the milestone itself."
+    if milestone_id not in (None, "", "null") and str(milestone_id) != str(milestone.milestone_id):
+        return "A milestone can't be put into another milestone."
+    if new_parent_id is not None:
+        return "A milestone can't be moved under a task."
+    return None
 
 
 class TaskMasterView(AuthenticatedAPIView):
@@ -1042,31 +1060,23 @@ class TaskMasterView(AuthenticatedAPIView):
         # After the destination's own answers, so a refusal here says nothing about a project
         # the writer is not on.
         update_data.pop("custom_status", None)
-        if custom_status_picked:
-            if task.is_milestone:
-                # A null is a full save echoing a row it holds no label for: dropped, not refused.
-                if data.get("custom_status") not in (None, ""):
-                    return Response(
-                        {
-                            "error": "Set a milestone's status on the milestone.",
-                            "code": "milestone_status",
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-            else:
-                try:
-                    row, implied = pick_custom_status(
-                        people_project.project_id if people_project else None,
-                        data.get("custom_status"),
-                        current_id=task.custom_status_id,
-                        current_status=task.status,
-                        requested_status=data.get("status"),
-                    )
-                except StatusError as exc:
-                    return _status_refusal(exc)
-                update_data["custom_status"] = row.status_id if row else None
-                if implied:
-                    update_data["status"] = implied
+        # On a milestone's row a null is a full save echoing a row it holds no label for: dropped.
+        if custom_status_picked and not (
+            task.is_milestone and data.get("custom_status") in (None, "")
+        ):
+            try:
+                row, implied = pick_custom_status(
+                    people_project.project_id if people_project else None,
+                    data.get("custom_status"),
+                    current_id=task.custom_status_id,
+                    current_status=task.status,
+                    requested_status=data.get("status"),
+                )
+            except StatusError as exc:
+                return _status_refusal(exc)
+            update_data["custom_status"] = row.status_id if row else None
+            if implied:
+                update_data["status"] = implied
 
         # `project_task_number` is only unique WITHIN a project, so it can't
         # ride along on a move: re-sending the source project's number with
@@ -1133,6 +1143,28 @@ class TaskMasterView(AuthenticatedAPIView):
                 milestone_in_request = True
                 requested_milestone_id = None
 
+        # A milestone's row is the milestone: where it sits is not something a task save sets
+        # (MIP-3193). `milestone` naming itself, or null, is a full save's echo.
+        milestone = (
+            MilestoneMaster.objects.filter(task_id=task.task_id, is_deleted=False).first()
+            if task.is_milestone
+            else None
+        )
+        if milestone is not None:
+            if message := _refuse_milestone_row_move(
+                milestone,
+                project_changed,
+                requested_milestone_id,
+                parent_task_id if parent_changed else None,
+            ):
+                return Response(
+                    {"error": message, "code": "milestone_place"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            milestone_in_request = False
+            requested_milestone_id = None
+            update_data.pop("milestone", None)
+
         # The tree wins over a milestone that contradicts it (MIP-1168).
         #
         # A task's milestone, sprint and root are consequences of where it
@@ -1184,42 +1216,48 @@ class TaskMasterView(AuthenticatedAPIView):
         # one field" usage patterns.
         serializer = TaskMasterSerializer(task, data=update_data, partial=True)
         if serializer.is_valid():
-            # A milestone's dates live on the milestone and its row only mirrors them,
-            # so a date this save changes is written to both (MIP-3187). Judged
-            # against the row before `serializer.save()` rewrites it: a full save
-            # restating the stored date says nothing.
-            milestone_dates = {}
-            if task.is_milestone:
+            # A milestone's values live on the milestone and its row only mirrors them, so
+            # what this save changes is written to both (MIP-3187, MIP-3193). Judged against
+            # the row before `serializer.save()` rewrites it.
+            milestone_changes = {}
+            if milestone is not None:
                 sent = dict(serializer.validated_data)
                 if clear_due_date:
                     sent["due_date"] = None
                 if clear_start_date:
                     sent["start_date"] = None
-                milestone_dates = {
-                    field: sent[field]
-                    for field in ("start_date", "due_date")
-                    if field in sent and sent[field] != getattr(task, field)
-                }
-            milestone = (
-                MilestoneMaster.objects.filter(task_id=task.task_id, is_deleted=False).first()
-                if milestone_dates
-                else None
-            )
-            # The bar `MilestoneView.patch` sets: the row's access check is wider.
-            if milestone is not None and not is_project_member(
-                milestone.project_id, request.user.id
-            ):
-                return Response(
-                    {
-                        "error": "Only members of the project can change a milestone's dates.",
-                        "code": "milestone_dates",
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+                milestone_changes = row_save_changes(task, sent)
+            if milestone_changes:
+                # The bar `MilestoneView.patch` sets: the row's access check is wider.
+                if not is_project_member(milestone.project_id, request.user.id):
+                    return Response(
+                        {
+                            "error": "Only members of the project can change a milestone.",
+                            "code": "milestone_members_only",
+                        },
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+                sprint = milestone_changes.get("sprint")
+                if sprint and (sprint.project_id != milestone.project_id or sprint.is_deleted):
+                    return Response(
+                        {"error": "Target sprint not found in this project."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            added_assignee_ids: list[str] = []
             # `task` still holds the project and number it is leaving; the save
             # below nulls the number, so the old display id is kept first, in
             # one transaction with it (MIP-2497).
             with transaction.atomic():
+                # Locked before the row is written, the order the milestone PATCH takes them.
+                # Deleted, converted or moved since the checks above read it: nothing is
+                # written, as the PATCH answers.
+                if (
+                    milestone_changes
+                    and lock_live_milestone(milestone, project_id=milestone.project_id) is None
+                ):
+                    return Response(
+                        {"error": "Milestone not found."}, status=status.HTTP_404_NOT_FOUND
+                    )
                 if project_changed and not was_scaffold:
                     remember_numbers(
                         TaskMaster.objects.filter(task_id=task.task_id).values_list(
@@ -1227,8 +1265,10 @@ class TaskMasterView(AuthenticatedAPIView):
                         )
                     )
                 serializer.save()
-                if milestone is not None:
-                    set_milestone_dates(milestone, milestone_dates)
+                if milestone_changes:
+                    # The PATCH's own write, which also mirrors the milestone onto the row.
+                    added_assignee_ids = update_milestone(milestone, **milestone_changes)
+                    task.refresh_from_db()
 
             # Collaborators M2M: absent key => leave untouched, a list
             # (incl. []) => wholesale replace. Read from data (not
@@ -1351,6 +1391,11 @@ class TaskMasterView(AuthenticatedAPIView):
             invalidate_for_task(task)
             if project_changed:
                 invalidate_project_tasks_cache(old_team_id, old_project_id)
+
+            if added_assignee_ids:
+                notify_milestone_assigned(
+                    milestone, actor_id=request.user.id, added_user_ids=added_assignee_ids
+                )
 
             if not was_scaffold:
                 notify_task_assigned(

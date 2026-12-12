@@ -696,7 +696,7 @@ class MilestoneCustomStatusTests(StatusTestBase):
         self.assertIsNone(closed.data["milestone"]["customStatusId"])
         self.assertIsNone(self.fresh(backing).custom_status_id)
 
-    def test_the_backing_task_is_not_the_place_to_set_it(self):
+    def test_the_backing_task_save_sets_it_on_the_milestone(self):
         review = self.builtin("In Review")
         milestone = create_milestone(self.project, reporter_id=self.user.id, title="M")
         response = self.client.put(
@@ -704,7 +704,9 @@ class MilestoneCustomStatusTests(StatusTestBase):
             {"task_id": milestone.task_id, "custom_status": review.pk},
             format="json",
         )
-        self.assertEqual(response.data["code"], "milestone_status")
+        self.assertEqual(response.status_code, 200, response.data)
+        milestone.refresh_from_db()
+        self.assertEqual(milestone.custom_status_id, review.pk)
 
     def test_a_full_save_of_the_backing_task_may_echo_a_null(self):
         review = self.builtin("In Review")
