@@ -85,8 +85,8 @@ from origin.models.common.security_event_models import (
 from origin.models.common.team_models import TeamMaster
 from origin.services.mcp_connections import revoke_connection
 from origin.services.pii_mask import mask_email
-from origin.services.realtime_push import push_user_disconnect
 from origin.services.security_events import record_security_event
+from origin.services.session_tokens import end_other_sessions
 from origin.services.team_membership import revoke_team_api_keys
 
 User = get_user_model()
@@ -255,8 +255,9 @@ class Command(BaseCommand):
             BlacklistedToken.objects.bulk_create(
                 [BlacklistedToken(token=t) for t in tokens], ignore_conflicts=True
             )
-            # An open socket checked its token at connect only (MIP-2241): close them after commit.
-            push_user_disconnect(user_id)
+            # Ends the access tokens already out, also after a later reactivation, and closes the
+            # open sockets after commit (MIP-2241).
+            end_other_sessions(user)
             event = self._record(
                 SecurityAction.OPERATOR_USER_DEACTIVATED,
                 target_type="user",
@@ -331,7 +332,7 @@ class Command(BaseCommand):
             return
         with transaction.atomic():
             # The same call a member leaving the team makes.
-            revoked = sum(revoke_team_api_keys(team_id, uid) for uid in holders)
+            revoked = sum(revoke_team_api_keys(team_id, uid, by="operator") for uid in holders)
             event = self._record(
                 SecurityAction.OPERATOR_TEAM_KEYS_REVOKED,
                 team_id=team_id,

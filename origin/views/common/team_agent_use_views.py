@@ -28,7 +28,6 @@ from django.db.models.functions import TruncWeek
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.agent_call_models import (
     CREDENTIAL_API_KEY,
@@ -42,6 +41,7 @@ from origin.models.common.agent_call_models import (
 )
 from origin.models.common.api_key_models import ApiKey
 from origin.models.common.user_models import CustomUser
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.views.common.api_key_views import _owned_team, _team_not_found
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
@@ -120,7 +120,7 @@ def _uuids(values) -> list:
 
 
 class TeamAgentUseView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def get(self, request):
         team = _owned_team(request)

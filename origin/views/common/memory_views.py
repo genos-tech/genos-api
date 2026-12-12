@@ -31,12 +31,12 @@ from typing import Any
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.member_importance_models import ALL_MARKS
 from origin.search_engine.agent.fence import unwrap
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.services import importance, memory_control
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_int, as_uuid
@@ -87,7 +87,7 @@ def _error(message: str, http: int = status.HTTP_400_BAD_REQUEST, **extra: Any) 
 
 
 class _Base(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [MemoryThrottle]
 
     def _ctx(self, request) -> ToolContext | Response:

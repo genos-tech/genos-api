@@ -4,7 +4,10 @@ The tools keep returning bare values (the source chips and the persisted step
 read them), and only what is turned into a `function_response` is fenced.
 """
 
+import ast
 import copy
+import re
+from pathlib import Path
 
 from django.test import SimpleTestCase
 
@@ -15,6 +18,7 @@ from origin.search_engine.agent.model_fence import (
     FENCED_KEYS,
     FENCED_KEYS_BY_TOOL,
     UNFENCED_FOLLOW_UP,
+    echoes_other_text,
     fence_for_model,
     unfence_arguments,
 )
@@ -259,29 +263,59 @@ class FenceByToolTests(SimpleTestCase):
                 "get_sprint_summary": ["name"],
                 "list_sprints": ["name"],
                 "list_note_folders": ["name"],
-                "get_team_members": ["username"],
+                "delete_sprint": ["name"],
+                "manage_sprint": ["name"],
+                "delete_note_folder": ["name"],
+                "manage_note_folder": ["name", "previous_name"],
+                "list_note_access": ["name", "username"],
+                "list_milestones": ["folder_name", "name"],
+                "list_my_milestones": ["folder_name"],
+                "manage_milestone": ["from_project_name", "name"],
+                "manage_project": ["name"],
+                "list_mention_groups": ["description", "name", "username"],
+                "get_team_members": ["role", "username"],
                 "list_project_members": ["username"],
-                "list_channel_members": ["username"],
+                "list_channel_members": ["channel_title", "username"],
+                "list_task_dependencies": ["blocked_title", "blocker_title"],
+                "update_task_dependencies": ["blocked_title", "blocker_title"],
                 "fetch_chat_thread": ["sender_username"],
                 "list_my_mentions": ["channel_title", "sender_username"],
                 "get_workload_distribution": ["username"],
                 "get_top_task_closers": ["username"],
                 "get_milestone_assignee_counts": ["username"],
-                "get_milestone_summary": ["username"],
+                "get_milestone_summary": ["folder_name", "username"],
                 "get_current_user": ["username"],
+                "assign_task": ["assignee_username"],
+                "create_task": ["assignee_username"],
+                "fetch_note_history": ["saved_by"],
+                "list_my_inbox": [
+                    "content",
+                    "heading",
+                    "item_body",
+                    "name",
+                    "sender_username",
+                    "text",
+                ],
+                "search_past_conversations": ["question"],
+                "list_pr_commits": ["author"],
+                "list_pr_files": ["filename", "previous_filename"],
                 "get_task_history": ["key_name", "username"],
-                "list_calendars": ["summary"],
-                "create_calendar_event": ["displayName", "summary"],
-                "list_calendar_events": ["displayName"],
-                "get_calendar_event": ["displayName"],
-                "update_calendar_event": ["displayName"],
-                "get_my_schedule": ["displayName"],
+                "list_calendars": ["account_label", "label", "summary"],
+                "create_calendar_event": ["account_label", "displayName", "location", "summary"],
+                "list_calendar_events": ["account_label", "displayName", "label", "location"],
+                "get_calendar_event": ["account_label", "displayName", "location"],
+                "update_calendar_event": ["account_label", "displayName", "location"],
+                "get_my_schedule": ["account_label", "displayName", "location"],
             },
         )
 
     def test_every_listed_tool_exists(self):
         """A renamed or mistyped tool would silently fence nothing."""
-        from origin.search_engine.agent.tools import FLAGGED_REGISTRY, REGISTRY
+        from origin.search_engine.agent.tools import (
+            FLAGGED_REGISTRY,
+            MCP_ONLY_REGISTRY,
+            REGISTRY,
+        )
 
         names = (
             set(FENCED_KEYS_BY_TOOL)
@@ -290,7 +324,8 @@ class FenceByToolTests(SimpleTestCase):
         )
 
         # A flag-gated tool (`get_calendar_event`, MIP-1059) is fenced like any other once its flag is on.
-        self.assertEqual(sorted(names - set(REGISTRY) - set(FLAGGED_REGISTRY)), [])
+        known = set(REGISTRY) | set(FLAGGED_REGISTRY) | set(MCP_ONLY_REGISTRY)
+        self.assertEqual(sorted(names - known), [])
 
 
 class RealToolOutputIsFencedTests(BaseAPITestCase):
@@ -831,3 +866,279 @@ class TaskHistoryValueTests(BaseAPITestCase):
         self.assertEqual(
             self._entry(A.CUSTOM_FIELD)["new_value"], wrap_workspace_content(INJECTION)
         )
+
+
+AGENT_DIR = Path(__file__).resolve().parents[1] / "search_engine" / "agent"
+
+# A result key whose name says a person may have typed its value.
+_TEXT_KEY = re.compile(
+    r"^(editor|author|owner|assignee|reporter|location|actor|by|people|heading|filename|"
+    r"previous_filename|topic|snippet|notes|goal|where|"
+    r"(.*_)?(name|title|label|summary|username|description|text|reason|question|email|"
+    r"category|prompt|body|content|value|role|slug|code|key)s?|.*_by|.*Name)$"
+)
+# Attributes that hold what a person typed, under whatever key they are returned.
+_TEXT_ATTRIBUTES = frozenset(
+    "username name title label description project_name group_name team_name filter_name "
+    "field_name original_filename role".split()
+)
+
+# Modules that are not a tool but build part of one's result, and which tools those are.
+HELPER_TOOLS = {
+    "calendar": (
+        "list_calendar_events",
+        "get_calendar_event",
+        "create_calendar_event",
+        "update_calendar_event",
+        "get_my_schedule",
+        "list_calendars",
+    ),
+    "custom_status": ("list_project_tags",),
+}
+
+_SERVER_TEXT = "the product's own words or a fixed set"
+_REQUEST = "built for a request to another service, a query or a stored row, not a result"
+_CONTAINER = "a list or object, whose own keys are scanned"
+_LOGIN = "a GitHub account or repository name, in GitHub's restricted character set"
+
+# (module, key) that is not user text. A new entry needs to be true: user text goes in a
+# fenced or an exempt set in `model_fence` instead.
+NOT_USER_TEXT = {
+    **dict.fromkeys(
+        [
+            ("calendar", "reason"),
+            ("get_task_history", "reason"),
+            ("list_my_inbox", "item_type_label"),
+            ("list_my_mentions", "chat_type_label"),
+            ("list_channel_members", "role"),
+            ("list_mention_groups", "role"),
+            ("list_mention_groups", "lock_reason"),
+            ("list_mention_groups", "roles"),
+            ("list_note_access", "role"),
+            ("list_note_access", "your_role"),
+            ("list_note_folders", "your_role"),
+            ("manage_group_access", "role"),
+            ("manage_group_access", "set_role"),
+            ("manage_note_sharing", "role"),
+            ("manage_project_members", "role"),
+            ("manage_project_members", "previous_role"),
+            ("manage_project_members", "set_role"),
+            ("find_task_by_delivery", "matched_by"),
+            ("list_calendars", "access_role"),
+            ("manage_note_sharing", "editor"),
+        ],
+        _SERVER_TEXT,
+    ),
+    **dict.fromkeys(
+        [
+            ("delete_project", "contents"),
+            ("list_note_access", "people"),
+            ("list_note_folders", "notes"),
+            ("get_my_blockers", "blocked_by"),
+            ("get_task_blockers", "blocked_by"),
+            ("get_task_history", "actor"),
+            ("list_project_tags", "labels"),
+            ("manage_project_labels", "labels"),
+            ("task_attachments", "uploaded_by"),
+        ],
+        _CONTAINER,
+    ),
+    **dict.fromkeys(
+        [
+            ("fetch_pr", "author"),
+            ("fetch_pr", "owner"),
+            ("list_pr_comments", "author"),
+            ("list_pr_comments", "owner"),
+            ("list_pr_commits", "owner"),
+            ("list_pr_files", "owner"),
+            ("list_pr_reviews", "author"),
+            ("list_pr_reviews", "owner"),
+        ],
+        _LOGIN,
+    ),
+    # `values_for_task` wraps these in the same function unless they are a date or a user id.
+    ("task_custom_fields", "value"): "wrapped where it is typed text",
+    ("task_custom_fields", "values"): "wrapped where it is typed text",
+    **dict.fromkeys(
+        [
+            ("add_comment", "content"),
+            ("add_comment", "text"),
+            ("blocknote_md", "text"),
+            ("blocknote_md", "content"),
+            ("remove_task_delivery", "repo_name"),
+            ("body_mentions", "noteTitle"),
+            ("manage_milestone", "description"),
+            ("body_mentions", "projectName"),
+            ("create_calendar_event", "summary"),
+            ("create_calendar_event", "description"),
+            ("create_calendar_event", "location"),
+            ("create_task", "content"),
+            ("create_task", "custom_field_values"),
+            ("plan_task_bodies", "content"),
+            ("plan_task_bodies", "text"),
+            ("todo_source", "content"),
+            ("todo_source", "text"),
+            ("update_calendar_event", "summary"),
+            ("update_calendar_event", "description"),
+            ("update_calendar_event", "location"),
+        ],
+        _REQUEST,
+    ),
+}
+
+
+def _wrapped(node: ast.expr) -> bool:
+    if isinstance(node, ast.Call):
+        func = node.func
+        return str(getattr(func, "id", getattr(func, "attr", ""))).startswith("wrap")
+    if isinstance(node, ast.IfExp):
+        return _wrapped(node.body) or _wrapped(node.orelse)
+    if isinstance(node, ast.ListComp):
+        return _wrapped(node.elt)
+    return False
+
+
+def _is_schema(node: ast.expr) -> bool:
+    return isinstance(node, ast.Dict) and any(
+        isinstance(key, ast.Constant) and key.value in ("type", "description", "enum")
+        for key in node.keys
+    )
+
+
+def _reads_typed_text(node: ast.expr) -> bool:
+    """`x.title`, `x.title or ""`, `x.name if x else None`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in _TEXT_ATTRIBUTES
+    if isinstance(node, ast.BoolOp):
+        return any(_reads_typed_text(v) for v in node.values)
+    if isinstance(node, ast.IfExp):
+        return _reads_typed_text(node.body) or _reads_typed_text(node.orelse)
+    return False
+
+
+def _is_declaration(node: ast.Dict) -> bool:
+    """A parameter schema or a tool declaration: its keys describe arguments, not results."""
+    return any(
+        isinstance(key, ast.Constant)
+        and (
+            key.value == "parameters"
+            or (
+                key.value == "type"
+                and isinstance(value, ast.Constant)
+                and str(value.value).upper()
+                in ("STRING", "OBJECT", "ARRAY", "INTEGER", "NUMBER", "BOOLEAN")
+            )
+        )
+        for key, value in zip(node.keys, node.values, strict=True)
+    )
+
+
+def _text_keys(source: str) -> set[str]:
+    """The string keys `source` puts in a dict that may hold what a person typed, leaving out
+    constants, values wrapped where they are built, and parameter declarations."""
+    pairs: list[tuple[str, ast.expr]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Dict) and not _is_declaration(node):
+            pairs += [
+                (key.value, value)
+                for key, value in zip(node.keys, node.values, strict=True)
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            ]
+        elif isinstance(node, ast.Assign):
+            pairs += [
+                (target.slice.value, node.value)
+                for target in node.targets
+                if isinstance(target, ast.Subscript)
+                and isinstance(target.slice, ast.Constant)
+                and isinstance(target.slice.value, str)
+            ]
+    return {
+        key
+        for key, value in pairs
+        if (_TEXT_KEY.match(key) or _reads_typed_text(value))
+        and not isinstance(value, ast.Constant)
+        and not _wrapped(value)
+        and not _is_schema(value)
+    }
+
+
+def _undecided(module: str, key: str, tools: tuple[str, ...]) -> list[str]:
+    if key in FENCED_KEYS or key in EXEMPT_KEYS or (module, key) in NOT_USER_TEXT:
+        return []
+    return [
+        tool
+        for tool in tools
+        if key not in FENCED_KEYS_BY_TOOL.get(tool, ())
+        and (tool, key) not in EXEMPT_TOOL_KEYS
+        and (tool, key) not in FENCED_IN_TOOL
+    ]
+
+
+class EveryTextKeyIsDecidedTests(SimpleTestCase):
+    """Every key a tool returns that may hold typed text is fenced or declared."""
+
+    def _modules(self):
+        return sorted([*(AGENT_DIR / "tools").glob("*.py"), AGENT_DIR / "calendar.py"])
+
+    def test_no_tool_returns_an_undecided_text_key(self):
+        missing = []
+        for path in self._modules():
+            for key in sorted(_text_keys(path.read_text())):
+                tools = HELPER_TOOLS.get(path.stem, (path.stem,))
+                # One decided tool is enough for a helper: it builds one field for each.
+                undecided = _undecided(path.stem, key, tools)
+                if len(undecided) == len(tools):
+                    missing.append((path.stem, key))
+
+        self.assertEqual(missing, [], "fence it or declare it in model_fence")
+
+    def test_the_scan_sees_a_new_bare_key(self):
+        for source in (
+            'out = {"folder_name": folder.name}',
+            'out = {"kind": row.label if row else None}',
+            'out["owner_name"] = user.username',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(len(_text_keys(source)), 1)
+        self.assertEqual(_text_keys('out = {"name": wrap_workspace_content(x.name)}'), set())
+
+    def test_the_names_now_fenced(self):
+        for tool, key in (
+            ("list_milestones", "name"),
+            ("list_milestones", "folder_name"),
+            ("manage_milestone", "name"),
+            ("manage_note_folder", "name"),
+            ("list_note_access", "name"),
+            ("delete_sprint", "name"),
+            ("manage_sprint", "name"),
+            ("list_calendars", "label"),
+            ("list_calendar_events", "label"),
+        ):
+            with self.subTest(tool=tool, key=key):
+                seen = fence_for_model({"items": [{key: "Typed"}]}, tool)
+
+                self.assertEqual(seen["items"][0][key], wrap_workspace_content("Typed"))
+
+    def test_a_status_name_stays_bare(self):
+        data = {"statuses": [{"name": "In review"}]}
+
+        self.assertEqual(fence_for_model(data, "list_project_tags"), data)
+
+
+class EchoesOtherTextTests(SimpleTestCase):
+    def test_a_title_the_caller_did_not_send(self):
+        self.assertTrue(echoes_other_text({"title": "Theirs"}, "update_task", {"task_id": 1}))
+
+    def test_the_callers_own_words(self):
+        sent = {"tasks": [{"title": " Mine "}]}
+
+        self.assertFalse(
+            echoes_other_text({"tasks": [{"title": "Mine"}]}, "create_task_plan", sent)
+        )
+
+    def test_a_per_tool_key(self):
+        self.assertTrue(echoes_other_text({"name": "Theirs"}, "delete_sprint", {}))
+        self.assertFalse(echoes_other_text({"name": "bug"}, "list_project_tags", {}))
+
+    def test_nothing_typed(self):
+        self.assertFalse(echoes_other_text({"task_id": 1, "title": ""}, "update_task", {}))

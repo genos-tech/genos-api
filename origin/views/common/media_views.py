@@ -79,9 +79,10 @@ from django.conf import settings
 from django.http import JsonResponse
 from django.views.static import serve as _serve_static
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+from origin.services.session_auth import SessionJWTAuthentication
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def _media_request_user(request):
         except TokenError:
             pass
 
-    backend = JWTAuthentication()
+    backend = SessionJWTAuthentication()
     for token in candidates:
         try:
             user = backend.get_user(token)
@@ -263,6 +264,12 @@ def _may_read_media(clean: str, user_id) -> bool:
     return False
 
 
+def _private_cache(response):
+    """Per-user answers: no shared cache may keep them, and the browser re-checks each use."""
+    response["Cache-Control"] = "private, no-cache"
+    return response
+
+
 def serve_media(request, path, document_root=None):
     """Auth-gated replacement for `django.views.static.serve` on
     `/media/`, keeping the forced attachment disposition.
@@ -280,12 +287,13 @@ def serve_media(request, path, document_root=None):
     # classifications of the same path is a bypass, not a style choice.
     clean = posixpath.normpath(path).lstrip("/")
 
-    if not _is_public_media(clean):
+    private = not _is_public_media(clean)
+    if private:
         user = _media_request_user(request)
         if user is None:
-            return JsonResponse({"detail": "Authentication required."}, status=401)
+            return _private_cache(JsonResponse({"detail": "Authentication required."}, status=401))
         if not _may_read_media(clean, user.id):
-            return JsonResponse({"detail": "Not found."}, status=404)
+            return _private_cache(JsonResponse({"detail": "Not found."}, status=404))
 
     # Resolved per-request (not bound in the URLconf) so MEDIA_ROOT
     # overrides — tests, env changes — take effect without re-importing
@@ -313,4 +321,4 @@ def serve_media(request, path, document_root=None):
     response["Content-Disposition"] = (
         f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(filename)}"
     )
-    return response
+    return _private_cache(response) if private else response

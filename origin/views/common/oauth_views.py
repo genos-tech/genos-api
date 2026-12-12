@@ -43,7 +43,6 @@ from rest_framework import permissions, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import MULTI_ACCOUNT_PROVIDERS, ConnectedAccount
@@ -61,6 +60,7 @@ from origin.services.oauth import revoke
 from origin.services.oauth.base import FlowIntent, OAuthProvider, ProviderProfile, TokenResponse
 from origin.services.oauth.registry import get_provider, supported_provider_names
 from origin.services.security_events import record_security_event
+from origin.services.session_tokens import SessionRefreshToken
 from origin.views.common.object_body import ObjectBodyMixin
 
 from .auth_views import OAuthCallbackThrottle, _set_refresh_cookie
@@ -871,7 +871,7 @@ class OAuthCallbackView(APIView):
 
     @staticmethod
     def _issue_jwt(user) -> tuple[str, str]:
-        refresh = RefreshToken.for_user(user)
+        refresh = SessionRefreshToken.for_user(user)
         # When the provider sign-in happened. Refresh rotation copies it unchanged, so it stays
         # the time of the real sign-in; adding a passkey to a password-less account asks for it
         # to be recent (`recent_auth.passkey_refusal`).

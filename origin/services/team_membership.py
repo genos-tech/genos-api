@@ -185,7 +185,7 @@ def drop_in_team_access(team_id, attendee_id) -> None:
     revoke_team_api_keys(team_id, attendee_id)
 
 
-def revoke_team_api_keys(team_id, user_id) -> int:
+def revoke_team_api_keys(team_id, user_id, *, by: str = "left_team") -> int:
     """Revoke every live key `user_id` holds that is bound to `team_id`.
 
     A team key acts on the team's behalf, so it was justified by the
@@ -196,13 +196,15 @@ def revoke_team_api_keys(team_id, user_id) -> int:
     key that would quietly start working again on a re-invite. Personal
     tokens are left alone: they span every team the person is in, and
     leaving one team is no reason to break their scripts for the rest.
-    Returns how many were revoked.
+    Each key writes its own security event, `by` saying who ended it. Returns how many were
+    revoked.
     """
     from origin.models.common.api_key_models import ApiKey
+    from origin.services.api_keys import revoke_api_key
 
-    return ApiKey.objects.filter(team_id=team_id, user_id=user_id, revoked_at__isnull=True).update(
-        revoked_at=timezone.now(), ts_updated_at=timezone.now()
-    )
+    with transaction.atomic():
+        keys = ApiKey.objects.filter(team_id=team_id, user_id=user_id, revoked_at__isnull=True)
+        return sum(revoke_api_key(key, by=by) for key in keys)
 
 
 class TeamBillingCancelFailed(Exception):

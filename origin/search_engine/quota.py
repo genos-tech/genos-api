@@ -138,7 +138,11 @@ def resolve_effective_tier(user_id: str) -> dict:
     paths).
     """
     cache_key = f"{_EFFECTIVE_TIER_CACHE_PREFIX}{user_id}"
-    cached = cache.get(cache_key)
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001 - the database below answers instead
+        log.warning("effective tier cache read failed for user_id=%s", user_id, exc_info=True)
+        cached = None
     # `is_demo` is part of a valid entry: an entry cached by the release before it was added is
     # read again rather than trusted as "not a demo user".
     if isinstance(cached, dict) and "tier" in cached and "is_demo" in cached:
@@ -180,7 +184,10 @@ def resolve_effective_tier(user_id: str) -> dict:
             ttl = max(1, min(ttl, int(left)))
 
     resolved = {**resolved, "is_demo": is_demo}
-    cache.set(cache_key, resolved, ttl)
+    try:
+        cache.set(cache_key, resolved, ttl)
+    except Exception:  # noqa: BLE001
+        log.warning("effective tier cache write failed for user_id=%s", user_id, exc_info=True)
     return resolved
 
 

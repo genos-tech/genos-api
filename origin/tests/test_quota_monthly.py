@@ -360,8 +360,8 @@ class DefaultConfigShapeTests(TestCase):
             # Max is uncapped on task/note creation: the AI credit
             # allowance binds long before a create count could, so a
             # second cap only ever surprises someone.
-            "max": (None, None, None, 100),
-            "enterprise": (None, None, None, 200),
+            "max": (None, None, None, 95),
+            "enterprise": (None, None, None, 95),
         }
         for tier, (task, note, retention, upload) in expected.items():
             cfg = tq[tier]

@@ -6,8 +6,8 @@ siteverify whether a person's browser earned it, before any password is checked.
 - **Off unless both** `TURNSTILE_ENFORCE` is on and `TURNSTILE_SECRET_KEY` is set. Off, nothing
   is read and nothing is sent anywhere.
 - A missing or refused token is refused. Everything that is not Cloudflare's judgement of the
-  token **fails open** with a log line: unreachable, slow, an unreadable answer, or our own
-  secret being wrong. The per-address throttles and the per-account backoff still apply.
+  token **fails open** with a log line and an ops alert: unreachable, slow, an unreadable
+  answer, or our own secret being wrong. The per-address throttles and the per-account backoff still apply.
 - Neither the token, the visitor's address, nor anything else about the request is logged.
   The visitor's address is not sent to siteverify (it is optional there, and the widget's own
   call already reaches Cloudflare from the browser).
@@ -59,14 +59,22 @@ def passes(token: object) -> bool:
     except Exception as exc:
         # The type only: a requests error's text can carry the URL and more.
         logger.warning("turnstile.unreachable, letting the request through: %s", type(exc).__name__)
+        _alert_skipped("turnstile.unreachable", "Human check unreachable: requests let through")
         return True
     if errors & _OUR_FAULT:
         logger.error(
             "turnstile.misconfigured, letting the request through: %s",
             ",".join(sorted(errors & _OUR_FAULT)),
         )
+        _alert_skipped("turnstile.misconfigured", "Human check misconfigured: requests let through")
         return True
     return False
+
+
+def _alert_skipped(key: str, summary: str) -> None:
+    from origin.services import ops_alerts  # noqa: PLC0415 — imports models
+
+    ops_alerts.note_check_skipped(key, summary)
 
 
 def refusal(request) -> Response | None:

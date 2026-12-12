@@ -21,7 +21,6 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.api_key_models import (
     DISPLAY_PREFIX_LEN,
@@ -44,6 +43,7 @@ from origin.services import (
 from origin.services.api_keys import key_label, revoke_api_key
 from origin.services.member_roles import OWNER, can_manage, can_remove_member, resolve_team_role
 from origin.services.security_events import record_security_event
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import is_team_member
 
@@ -85,7 +85,7 @@ def _active_key_count(user) -> int:
 
 class ApiKeyListCreateView(AuthenticatedAPIView):
     # JWT only — see the module docstring.
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def get(self, request):
         keys = ApiKey.objects.filter(user=request.user, revoked_at__isnull=True)
@@ -253,7 +253,7 @@ class ApiKeyResumeView(AuthenticatedAPIView):
     someone else's or revoked key is the same 404. Asks for the password again, as making a key
     does (MIP-2697): a stolen session must not be able to undo the pause."""
 
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def post(self, request, key_id):
         key = ApiKey.objects.filter(id=key_id, user=request.user, revoked_at__isnull=True).first()
@@ -266,7 +266,7 @@ class ApiKeyResumeView(AuthenticatedAPIView):
 
 
 class ApiKeyDetailView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def delete(self, request, key_id):
         # Scoped to the caller's own keys: 404 rather than 403 so the id
@@ -329,7 +329,7 @@ class TeamApiKeyListView(AuthenticatedAPIView):
     only for the team's owner.
     """
 
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def get(self, request):
         team, role = _managed_team(request)
@@ -371,7 +371,7 @@ def _may_revoke(request, team, role, key: ApiKey) -> bool:
 
 
 class TeamApiKeyDetailView(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
 
     def delete(self, request, key_id):
         team, role = _managed_team(request)

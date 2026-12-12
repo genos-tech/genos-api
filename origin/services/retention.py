@@ -300,13 +300,14 @@ def _keep_sources_then_blank_steps(batch: QuerySet) -> int:
     """Blank a batch of agent steps, after keeping what their runs' answers were built on (MIP-2288).
 
     The tool output is what History's citations and the shared-answer audit read. Before it goes, each
-    run in the batch gets `kept_sources`: its source IDS and flags (no title, snippet or other text)
-    and the audience computed from them. Both readers fall back to it, so a run keeps its citations
-    and its shared answer for its own 180 days. The sources are written first, so a crash between the
-    two leaves a step still holding its output, which the next pass handles.
+    run in the batch gets `kept_sources`: its source IDS and flags (no title, snippet or other text),
+    the audience computed from them, and whether every read added a source. Both readers fall back to
+    it, so a run keeps its citations and its shared answer for its own 180 days. The sources are
+    written first, so a crash between the two leaves a step still holding its output, which the next
+    pass handles.
     """
     from origin.search_engine.agent.controller import id_only_source, reconstruct_sources_for_run
-    from origin.search_engine.agent.source_visibility import audit_run
+    from origin.search_engine.agent.source_visibility import audit_run, every_read_added_a_source
     from origin.search_engine.models import AgentRun
 
     run_ids = set(batch.values_list("run_id", flat=True))
@@ -323,6 +324,8 @@ def _keep_sources_then_blank_steps(batch: QuerySet) -> int:
             run.kept_sources = {
                 "sources": [id_only_source(s) for s in sources],
                 "audience": audience,
+                # Read from the output that is about to go; the shared-answer audit needs it.
+                "every_read_sourced": every_read_added_a_source(run.steps.all(), run.kept_sources),
             }
             run.save(update_fields=["kept_sources"])
         return batch.update(**_STEP_BLANK_TO)

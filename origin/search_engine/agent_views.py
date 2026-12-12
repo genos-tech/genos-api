@@ -109,6 +109,7 @@ from origin.search_engine.agent.controller import (
     reconstruct_sources_for_run,
     resume_agent,
     run_agent,
+    take_unsaved_step,
 )
 from origin.search_engine.agent.languages import normalize_locale
 from origin.search_engine.agent.mention_tokens import model_query_of, neutral_query
@@ -3153,6 +3154,13 @@ def _stream_ndjson(
         if run is None:
             return
         try:
+            # The shared-answer rule judges a run by its saved steps, so one with a
+            # step missing is not shared. Saved together with the status below.
+            unshared_fields: list[str] = []
+            if take_unsaved_step(run.run_id):
+                run.withheld_from_team_answers = True
+                unshared_fields = ["withheld_from_team_answers"]
+
             if was_cancelled:
                 # The client is gone. This is a real terminal state, not
                 # an error: nothing failed, the reader left. Recorded as
@@ -3170,6 +3178,7 @@ def _stream_ndjson(
                 run.resume_context = None
                 run.save(
                     update_fields=["status", "final_answer_text", "finished_at", "resume_context"]
+                    + unshared_fields
                 )
                 return
 
@@ -3190,7 +3199,7 @@ def _stream_ndjson(
                 if resume_context is not None:
                     run.resume_context = resume_context
                     pause_fields.append("resume_context")
-                run.save(update_fields=pause_fields)
+                run.save(update_fields=pause_fields + unshared_fields)
                 return
 
             # Terminal close.
@@ -3213,6 +3222,7 @@ def _stream_ndjson(
                     "error_message",
                     "finished_at",
                     "resume_context",
+                    *unshared_fields,
                 ]
             )
 

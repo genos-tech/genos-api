@@ -15,6 +15,7 @@ Three things are pinned here, in this order of importance:
 Plus the owner's read endpoint, and the two alerts.
 """
 
+import os
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -29,6 +30,7 @@ from django_redis.exceptions import ConnectionInterrupted
 
 from origin.models.common.api_key_models import SCOPE_READ, ApiKey, generate_key, hash_key
 from origin.models.common.invite_models import TeamInvite
+from origin.models.common.ops_models import OpsAlert
 from origin.models.common.security_event_models import (
     AppendOnlyError,
     SecurityAction,
@@ -1148,6 +1150,90 @@ class TestForbiddenBurst(MidMinute, SecurityEventCase):
         for _ in range(5):
             security_events.note_forbidden(request)
         self.assertFalse(self.events(SecurityAction.ALERT_FORBIDDEN_BURST))
+
+
+class TestUnauthenticatedBurst(SecurityEventCase):
+    def setUp(self):
+        super().setUp()
+        for patcher in (
+            mock.patch.dict(os.environ, {"SECURITY_UNAUTH_BURST_THRESHOLD": "3"}),
+            # Mid-window, so a run never straddles two of the ten-minute windows.
+            mock.patch.object(security_events.time, "time", return_value=1_800_000_300.0),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _refused(self, n, address="203.0.113.5"):
+        self.client.credentials()
+        for _ in range(n):
+            res = self.client.put("/api/v2/team/profile/", {}, format="json", REMOTE_ADDR=address)
+            self.assertEqual(res.status_code, 401)
+
+    def _alerts(self):
+        return list(OpsAlert.objects.filter(key__startswith="security:alert.unauthenticated_burst"))
+
+    def test_pages_the_operator_once_at_the_threshold_and_writes_no_event(self):
+        with self.assertLogs("origin.services.security_events", "WARNING") as logs:
+            self._refused(6)
+        (alert,) = self._alerts()
+        self.assertEqual(alert.occurrences, 1)
+        self.assertEqual(alert.detail["ip"], "203.0.113.5")
+        self.assertIn("3 in 600 s", alert.summary)
+        self.assertNotIn("203.0.113.5", "\n".join(logs.output))
+        self.assertFalse(SecurityEvent.objects.filter(action__startswith="alert.").exists())
+
+    def test_addresses_are_counted_separately(self):
+        self._refused(2)
+        self._refused(2, address="203.0.113.6")
+        self.assertFalse(self._alerts())
+
+    def test_the_default_threshold_is_high(self):
+        os.environ.pop("SECURITY_UNAUTH_BURST_THRESHOLD")
+        self.assertEqual(security_events.unauthenticated_burst_threshold(), 300)
+
+    def test_with_the_cache_down_requests_are_unaffected(self):
+        with mock.patch.object(throttles, "throttle_cache", return_value=_Dead()):
+            self._refused(5)
+        self.assertFalse(self._alerts())
+
+
+class TestNewAddressAlert(SecurityEventCase):
+    def setUp(self):
+        super().setUp()
+        self.api_key, self.raw = self.key(team=self.team)
+
+    def _use(self, address):
+        self.as_key(self.raw)
+        res = self.client.get("/api/public/v1/projects/", REMOTE_ADDR=address)
+        self.assertEqual(res.status_code, 200)
+
+    def _alerts(self):
+        return list(OpsAlert.objects.filter(key__startswith="security:alert.new_address"))
+
+    def test_off_by_default(self):
+        os.environ.pop("SECURITY_NEW_ADDRESS_ALERTS", None)
+        self._use("203.0.113.5")
+        self._use("203.0.113.6")
+        self.assertFalse(self._alerts())
+
+    def test_on_pages_once_per_credential_per_day(self):
+        with mock.patch.dict(os.environ, {"SECURITY_NEW_ADDRESS_ALERTS": "operator"}):
+            self._use("203.0.113.5")
+            self.assertFalse(self._alerts())  # the first use differs from nothing
+            self._use("203.0.113.6")
+            self._use("203.0.113.7")
+        (alert,) = self._alerts()
+        self.assertEqual(alert.key, f"security:alert.new_address:key:{self.api_key.id}")
+        self.assertEqual(alert.occurrences, 1)
+        self.assertEqual(alert.detail["ip"], "203.0.113.6")
+        self.assertFalse(SecurityEvent.objects.filter(action__startswith="alert.").exists())
+
+    @override_settings(SECURITY_NEW_ADDRESS_SHADOW=False)
+    def test_the_alert_does_not_depend_on_the_shadow_log(self):
+        with mock.patch.dict(os.environ, {"SECURITY_NEW_ADDRESS_ALERTS": "operator"}):
+            self._use("203.0.113.5")
+            self._use("203.0.113.6")
+        self.assertEqual(len(self._alerts()), 1)
 
 
 # ── 8. the owner's view ────────────────────────────────────────────────

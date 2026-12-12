@@ -19,7 +19,6 @@ from django.db import transaction
 from django.http import Http404
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.security_event_models import SecurityAction
@@ -34,6 +33,7 @@ from origin.services import (
 )
 from origin.services.member_roles import OWNER, can_remove_member, resolve_team_role
 from origin.services.security_events import record_security_event
+from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.api_key_views import _managed_team
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -72,7 +72,7 @@ def _serialize(connection: McpConnection, teams: dict[str, str], *, paused: bool
 
 
 class _Base(AuthenticatedAPIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [McpConnectionsThrottle]
 
     @staticmethod

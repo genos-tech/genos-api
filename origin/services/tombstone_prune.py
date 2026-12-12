@@ -13,7 +13,10 @@ A row is purged only when ALL of these hold:
   * no read cursor points at it (`last_read_message` is SET_NULL: removing it would reset a
     person's unread count);
   * no reply of its thread is live or was deleted inside the window (replies cascade with their
-    root; they are checked because the cascade must never take a live message).
+    root; they are checked because the cascade must never take a live message);
+  * it is not the latest removal of its chat or of its reply thread while a Spotlight run began
+    before that removal: collected answers are judged by it (`source_visibility.removed_since`).
+    A root also stays while one of its replies is the chat's latest such removal.
 Its `Activity` rows go with it, and the outbox rows and reminder cards that quote them first
 (`erase_notification_traces`), because those links are SET_NULL.
 
@@ -33,6 +36,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from origin.models.chat.unified_models import Activity, Message, MessageAttachment, ReadCursor
+from origin.search_engine.models import AgentRun
 from origin.services import message_tombstone
 from origin.services.deleted_task_purge import erase_notification_traces
 from origin.views.utils.incremental import MAX_DELTA_AGE_DAYS
@@ -49,6 +53,16 @@ class PruneResult:
     kept: dict[str, int] = field(default_factory=dict)
 
 
+def _latest_removal(scope: str) -> Q:
+    """The latest removal within `scope` ("channel" or "thread_root") that some run predates."""
+    later = Message.objects.filter(**{scope: OuterRef(scope)}).filter(
+        Q(deleted_at__gt=OuterRef("deleted_at"))
+        | Q(deleted_at=OuterRef("deleted_at"), pk__gt=OuterRef("pk"))
+    )
+    older_run = AgentRun.objects.filter(started_at__lte=OuterRef("deleted_at"))
+    return Q(~Exists(later), Exists(older_run), deleted_at__isnull=False)
+
+
 def _candidates(cutoff: datetime):
     """Deleted, quiet, empty-looking rows: the cheap part of the rule, in SQL."""
     newer_seq = Message.objects.filter(channel=OuterRef("channel"), seq__gt=OuterRef("seq"))
@@ -58,15 +72,21 @@ def _candidates(cutoff: datetime):
         .filter(Exists(newer_seq))
         .exclude(Exists(MessageAttachment.objects.filter(message=OuterRef("pk"))))
         .exclude(Exists(ReadCursor.objects.filter(last_read_message=OuterRef("pk"))))
+        .exclude(_latest_removal("channel"))
+        .exclude(Q(thread_root__isnull=False) & _latest_removal("thread_root"))
     )
 
 
 def _blocked_by_replies(message_ids: list, cutoff: datetime) -> set:
-    """Roots with a reply that is live or was deleted inside the window."""
+    """Roots with a reply that is live, was deleted inside the window, or is the chat's latest
+    removal that a run predates."""
     return set(
         Message.objects.filter(thread_root_id__in=message_ids)
         .filter(
-            Q(deleted_at__isnull=True) | Q(deleted_at__gte=cutoff) | Q(ts_updated_at__gte=cutoff)
+            Q(deleted_at__isnull=True)
+            | Q(deleted_at__gte=cutoff)
+            | Q(ts_updated_at__gte=cutoff)
+            | _latest_removal("channel")
         )
         .values_list("thread_root_id", flat=True)
     )

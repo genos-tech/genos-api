@@ -126,11 +126,11 @@ from django.conf import settings
 
 from origin.models.common.api_key_models import SCOPE_WRITE
 from origin.search_engine.agent.fence import unwrap
-from origin.search_engine.agent.model_fence import escape_user_arguments
+from origin.search_engine.agent.model_fence import echoes_other_text, escape_user_arguments
 from origin.search_engine.agent.parity import PARITY_FLAG, flag_on, parity_on
 from origin.search_engine.agent.tool_flag_params import with_flagged_params
 from origin.search_engine.agent.tool_flag_text import ADDITIONS, MCP_REPLACEMENTS
-from origin.search_engine.agent.tools import get_mcp_tool, search_window
+from origin.search_engine.agent.tools import custom_status, get_mcp_tool, search_window
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
@@ -392,6 +392,10 @@ class McpTool:
     gated_by: str = ""
     # Applied to the registry schema after dialect conversion.
     schema_overrides: dict[str, Any] = field(default_factory=dict)
+    # A fuller description for an argument, for external clients only (the in-app tool keeps its own,
+    # which is inside the agent's prefix budget). An argument that is not published, because its flag
+    # is off, stays unpublished (`schema_overrides` would add it).
+    arg_descriptions: dict[str, str] = field(default_factory=dict)
     # Applied to a property nested inside an array item's schema, keyed
     # `(list_arg, item_key)` — the schema half of `nested_task_ref_args`.
     nested_schema_overrides: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
@@ -1390,8 +1394,11 @@ CATALOG: tuple[McpTool, ...] = (
             "due date or milestone. Set status to 'WIP' when you start and "
             "'Closed' when the work is merged, or 'Rejected' when it will not be done. When "
             "you change `status`, "
-            "give a `reason` (one short sentence: why it is Pending or Blocked and "
-            "when it comes back, what shipped, why it is reopened): Genos posts "
+            "give a `reason` (short: what shipped, or why it is reopened; for Pending "
+            "or Blocked: what is missing, who by name does what with your "
+            "recommendation, by when, a date to check again and what happens next; mark "
+            "a name or date nobody gave you (proposed); if that needs more than one "
+            "line, change the status first, then `add_comment`): Genos posts "
             "it on the task as a comment in your name. Without one the change "
             "still goes through and the reply carries a `suggestions` entry "
             "asking for it. `content_text` replaces the "
@@ -1428,6 +1435,18 @@ CATALOG: tuple[McpTool, ...] = (
             "Send `collaborators` and `custom_fields` without `project_id`. "
             "Requires a write-scoped API key."
         ),
+        # MIP-3106: what each status means, where the status is chosen.
+        arg_descriptions={
+            "status": (
+                "Open: unchecked. WIP: worked on now. Pending: an outside wait (answer, merge, "
+                "date), never unstarted work. Blocked: waits on a linked task. Closed: done. "
+                "Rejected: won't be done. Omit to leave unchanged."
+            ),
+            "custom_status": (
+                f"{custom_status.PROPERTIES[custom_status.ARG]['description']} 'Ready', where "
+                "listed: Open, checked, nothing missing."
+            ),
+        },
         write=True,
         task_ref_args=("task_id", "parent_task_id"),
         clearable_task_ref_args=("parent_task_id",),
@@ -1675,7 +1694,7 @@ CATALOG: tuple[McpTool, ...] = (
             "from `list_project_tags` ([] clears). Read the "
             "current state first (`list_tasks`, and `list_task_dependencies` "
             "so blockers land before what they block), since each entry needs "
-            "a one-sentence `rationale`; when an entry changes `status` it is "
+            "a short `rationale`; when an entry changes `status` it is "
             "posted on that task as a comment in your name. "
             "All-or-nothing: one invalid entry rejects the whole batch. Use "
             "`update_task` for a single task. Requires a write-scoped API key."
@@ -1692,10 +1711,12 @@ CATALOG: tuple[McpTool, ...] = (
             ("updates", "rationale"): {
                 "type": "string",
                 "description": (
-                    "One sentence: WHY this task is changing. When `status` "
-                    "changes it is posted on the task as a comment in your "
-                    "name (Pending or Blocked: what it waits for and when it "
-                    "comes back; Closed: what shipped)."
+                    "Short: WHY this task is changing. When `status` changes it is "
+                    "posted on the task as a one-line comment in your name (Closed: "
+                    "what shipped; Pending or Blocked: what is missing, who does what "
+                    "with your recommendation, by when, a date to check again, what "
+                    "happens next; mark a name or date nobody gave you (proposed); if "
+                    "that needs more, `add_comment` after this call)."
                 ),
             },
         },
@@ -2919,6 +2940,11 @@ def input_schema(tool: McpTool) -> dict[str, Any]:
         properties = dict(schema.get("properties") or {})
         properties.update(tool.schema_overrides)
         schema = {**schema, "properties": properties}
+    for arg, description in tool.arg_descriptions.items():
+        properties = dict(schema.get("properties") or {})
+        if arg in properties:
+            properties[arg] = {**properties[arg], "description": description}
+            schema = {**schema, "properties": properties}
     if tool.mcp_only_args or tool.surface_args:
         # An MCP-only argument keeps its own place even when a flag adds a property of the same name to
         # the in-app tool (`include_blocks`, MIP-1656): drop it first, so the order never depends on a flag.
@@ -3717,8 +3743,9 @@ def call(
         payload = result_links.add_links(tool.name, payload, projects)
 
     # The notice goes ahead of everything, in the text the model actually reads, on every read and
-    # on a write that carries someone else's text (see below).
-    notice = bool(fenced or not tool.write)
+    # on a write that carries someone else's text (see below). Titles and names carry no fence
+    # from the tool, so a write is also checked for one the caller did not send.
+    notice = bool(not tool.write or fenced or echoes_other_text(payload, tool.registry_name, sent))
 
     def render(value: dict[str, Any]) -> str:
         body = json.dumps(value, indent=2, ensure_ascii=False, default=str)

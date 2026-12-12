@@ -27,6 +27,7 @@ import re
 from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 
 from origin.tests.test_mcp_endpoint import LEGACY, MODERN, McpBase
@@ -171,8 +172,36 @@ class TheSharedParagraphIsPinned(SimpleTestCase):
         self.assertNotIn("\n", core_rules.WORKING_RULES)
         # 254 words with "Every status change gets a comment saying why." (MIP-1997); 311 with the
         # "check what changed" rule (MIP-2801, approved wording); 324 with "name it by its title, never
-        # by an internal id" (MIP-3045).
-        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 330)
+        # by an internal id" (MIP-3045); 369 with the Pending / Blocked rule (MIP-3089); 302 condensed
+        # (MIP-3104); 321 with what each status means (MIP-3106).
+        self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 370)
+
+    def test_it_says_what_each_status_means(self):
+        """MIP-3106: agents left new tasks Pending although nothing outside the work held them."""
+        for phrase in (
+            "Open (unchecked)",
+            "Ready (if listed; nothing missing)",
+            "WIP (worked on now)",
+            "Pending (outside wait, never unstarted work)",
+            "Blocked (by a linked task)",
+            "Closed (done)",
+            "Rejected (won't do)",
+            "Start given work that can start (WIP)",
+        ):
+            self.assertIn(phrase, core_rules.WORKING_RULES)
+
+    def test_a_waiting_task_says_why_who_what_when_and_next(self):
+        """MIP-3089: a task set Pending with one line left nobody able to act on it."""
+        for phrase in (
+            "Pending or Blocked, or leave unfinished",
+            "what is missing",
+            "who, by name, does what",
+            "with your recommendation",
+            "a date to check again",
+            "what happens next",
+            "lacks an owner and a next date",
+        ):
+            self.assertIn(phrase, core_rules.WORKING_RULES)
 
 
 class TheTextIsGenericAndStatic(SimpleTestCase):
@@ -265,7 +294,7 @@ class TheRulesAreScopedAndSafe(SimpleTestCase):
 
     def test_the_check_what_changed_rule_survives_a_2048_character_cut(self):
         text = core_rules.INSTRUCTIONS
-        end = text.index("(the comment, the decision, the edited description).")
+        end = text.index("Read only what a new entry points to.")
         self.assertLess(end, 2048 - 100)
 
     def test_a_sentence_naming_a_content_field_is_hedged_in_both_texts(self):
@@ -304,6 +333,26 @@ class WhenToCallIsInTheTools(SimpleTestCase):
         text = self.description("add_comment")
         self.assertIn("When you finish work on a task, leave one", text)
         self.assertIn("what is left", text)
+
+    def test_update_task_says_what_a_status_means(self):
+        properties = mcp_tools.input_schema(mcp_tools.BY_NAME["update_task"])["properties"]
+        text = properties["status"]["description"]
+        for status in properties["status"]["enum"]:
+            if status != "Deleted":
+                self.assertIn(f"{status}: ", text)
+        self.assertIn("never unstarted work", text)
+
+    def test_ready_is_explained_only_while_custom_status_is_published(self):
+        tool = mcp_tools.BY_NAME["update_task"]
+        for on in (False, True):
+            with self.subTest(AGENT_CUSTOM_STATUS=on):
+                with override_settings(
+                    SEARCH_ENGINE={**settings.SEARCH_ENGINE, "AGENT_CUSTOM_STATUS": on}
+                ):
+                    properties = mcp_tools.input_schema(tool)["properties"]
+                self.assertEqual("custom_status" in properties, on)
+                if on:
+                    self.assertIn("'Ready', where listed", properties["custom_status"]["description"])
 
     def test_create_note_is_where_a_decision_is_written(self):
         text = self.description("create_note")

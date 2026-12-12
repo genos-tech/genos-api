@@ -388,3 +388,27 @@ class GetTaskCommentTests(McpBase):
                     ),
                 )
                 self.assertEqual(out["comments"], [])
+
+
+class WriteResultNoticeTests(McpBase):
+    """A write that hands back a title the caller did not send says it is data."""
+
+    def setUp(self):
+        super().setUp()
+        self._key()
+
+    def _write(self, name, args):
+        from origin.views.public.mcp.tools import UNTRUSTED_NOTICE
+
+        result = self._result(self._call(name, args))
+        text = result["content"][0]["text"]
+        self.assertFalse(result["isError"], text)
+        return UNTRUSTED_NOTICE in text
+
+    def test_another_persons_title_carries_the_notice(self):
+        self.assertTrue(self._write("update_task", {"task_id": "WRD-7", "priority": "High"}))
+
+    def test_the_title_the_caller_sent_does_not(self):
+        self.assertFalse(
+            self._write("create_todo_item", {"title": "My own to-do"}),
+        )
