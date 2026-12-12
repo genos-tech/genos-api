@@ -40,6 +40,7 @@ from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.services.task_cache import invalidate_project_tasks_cache
+from origin.services.task_dependency_loops import path_along_blocks
 
 _MAX_EDGES = 30
 
@@ -151,46 +152,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # An added edge A→B (A blocks B) closes a cycle iff A is already
     # downstream of B, in the graph as it will be after the batch. Only
-    # added edges are checked: the UI refuses just the 2-cycle, so a
-    # longer cycle may already exist, and refusing every batch near it
-    # would also refuse the removal that breaks it.
-    downstream: dict[int, set[int]] = {}
-
-    def _blocked_by(tids: set[int]) -> None:
-        missing = tids - downstream.keys()
-        if not missing:
-            return
-        for tid in missing:
-            downstream[tid] = set()
-        rows = TaskDependency.objects.filter(
-            team_id=ctx.team_id, blocker_task_id__in=missing
-        ).values_list("blocker_task_id", "blocked_task_id")
-        for blocker, blocked in rows:
-            if (blocker, blocked) not in removing:
-                downstream[blocker].add(blocked)
-        for blocker, blocked in adding:
-            if blocker in missing:
-                downstream[blocker].add(blocked)
-
+    # added edges are checked: a longer cycle may already be saved (the
+    # app refused only the 2-cycle before MIP-3157), and refusing every
+    # batch near it would also refuse the removal that breaks it.
+    saved_links: dict[int, list[int]] = {}
     for blocker, blocked in to_add:
-        # Breadth-first from `blocked`; `parent` doubles as the visited set
-        # and lets the cycle be spelled out for the model.
-        parent: dict[int, int | None] = {blocked: None}
-        frontier = {blocked}
-        while frontier and blocker not in parent:
-            _blocked_by(frontier)
-            nxt: set[int] = set()
-            for tid in frontier:
-                for child in downstream[tid]:
-                    if child not in parent:
-                        parent[child] = tid
-                        nxt.add(child)
-            frontier = nxt
-        if blocker in parent:
-            chain = [blocker]
-            while (up := parent[chain[-1]]) is not None:
-                chain.append(up)
-            chain.reverse()  # blocked -> … -> blocker
+        chain = path_along_blocks(
+            ctx.team_id, blocked, blocker, adding=adding, removing=removing, cache=saved_links
+        )
+        if chain:
             # The path can run through tasks outside the batch; name the
             # ones the caller may see, and only those.
             for task in TaskMaster.objects.select_related("project").filter(
