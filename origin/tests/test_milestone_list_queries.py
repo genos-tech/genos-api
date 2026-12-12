@@ -707,3 +707,50 @@ EXPECTED_MILESTONES = [
         "tasksClosed": 1,
     },
 ]
+
+
+class MilestoneListWithoutDescriptionTests(MilestoneListBase):
+    """`without=description` leaves the key out; nothing else changes (MIP-3076)."""
+
+    BODY = [{"type": "paragraph", "content": [{"type": "text", "text": "the plan"}]}]
+
+    def _rows(self, **params):
+        cache.clear()
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(
+                reverse("project_milestones"),
+                {"project_id": self.project.project_id, **params},
+            )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["milestones"], [q["sql"] for q in ctx.captured_queries]
+
+    def test_only_the_description_key_is_left_out(self):
+        for i in range(3):
+            m = self._full_milestone(f"m{i}", minutes=i)
+            MilestoneMaster.objects.filter(pk=m.pk).update(description=self.BODY)
+        full, full_sql = self._rows()
+        lean, lean_sql = self._rows(without="description")
+
+        self.assertEqual([r["description"] for r in full], [self.BODY] * 3)
+        self.assertEqual(lean, [{k: v for k, v in r.items() if k != "description"} for r in full])
+        # Not read from the database either, and not one row at a time.
+        self.assertEqual(len(lean_sql), len(full_sql))
+        self.assertFalse(any('"description"' in sql for sql in lean_sql))
+
+    def test_another_value_changes_nothing(self):
+        self._milestone("m", description=self.BODY)
+        for value in ("", "title", "descriptions"):
+            rows, _ = self._rows(without=value)
+            self.assertEqual(rows[0]["description"], self.BODY, value)
+
+    def test_the_detail_answer_keeps_it(self):
+        m = self._milestone("m", description=self.BODY)
+        res = self.client.get(reverse("milestone_detail", args=[m.milestone_id]))
+        self.assertEqual(res.json()["milestone"]["description"], self.BODY)
+
+    def test_a_legacy_milestone_still_hands_its_description_to_the_backing_task(self):
+        m = self._milestone("legacy", backing=False, description=self.BODY)
+        self._rows(without="description")
+        m.refresh_from_db()
+        self.assertEqual(m.task.content, self.BODY)
+        self.assertEqual(m.description, self.BODY)
