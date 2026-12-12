@@ -21,6 +21,11 @@ caller say "I read the whole body" after reading a tenth of it. (`result_limits.
 the removal, so a body cut by the generic guard loses it too.) `update_note` has no such hash; the
 notice says "partial: do not write this back" and that is all that protects a note (see the PR).
 
+**An HTML note's page** (MIP-3144). `get_note(include_html=true)` also carries the page as `html`,
+up to 512 KB. An answer that fits is left as it is. One that does not holds the page only, in parts
+by `html_offset` (`html_next_offset`, `html_total_chars`), and not the text made from that page. A
+later part of the TEXT (`offset`) of such a note leaves the page out, and says there is more.
+
 **One comment** (MIP-3066). A comment is cut at `MCP_ITEM_MAX_CHARS` in the ordinary answer, so
 `get_task` also takes `comment_id`: the answer is then that comment alone, whole or in parts by the
 same `offset` and `max_chars`. `comment_read.py` loads it; `page_comment` cuts it. Such a read says
@@ -39,6 +44,7 @@ import hashlib
 import logging
 from typing import Any, Callable
 
+from django.conf import settings
 from django.core.cache import cache
 
 from origin.search_engine.agent.tools.base import ToolError
@@ -70,6 +76,8 @@ _WHAT = {"get_task": "task description", "get_note": "note"}
 PAGE_ARGS = ("offset", "max_chars")
 #: `get_task` only: read one comment instead of the task.
 COMMENT_ARG = "comment_id"
+#: `get_note` only, while `HTML_NOTES` is on: where to start reading an HTML note's page.
+HTML_ARG = "html_offset"
 #: How many ids of left-out comments one answer lists (the newest of them).
 MAX_OLDER_IDS = 200
 
@@ -84,8 +92,14 @@ def add_older_comments(payload: dict[str, Any], ids: list[int]) -> None:
     payload["older_comment_ids"] = [*listed, *ids][-MAX_OLDER_IDS:]
 
 
+def _pages_html(tool: str) -> bool:
+    return tool == "get_note" and bool(getattr(settings, "HTML_NOTES", False))
+
+
 def arg_names(tool: str) -> tuple[str, ...]:
-    return (*PAGE_ARGS, COMMENT_ARG) if tool == "get_task" else PAGE_ARGS
+    if tool == "get_task":
+        return (*PAGE_ARGS, COMMENT_ARG)
+    return (*PAGE_ARGS, HTML_ARG) if _pages_html(tool) else PAGE_ARGS
 
 
 def schema_properties(tool: str) -> dict[str, dict[str, Any]]:
@@ -112,6 +126,16 @@ def schema_properties(tool: str) -> dict[str, dict[str, Any]]:
             ),
         },
     }
+    if _pages_html(tool):
+        props[HTML_ARG] = {
+            "type": "integer",
+            "minimum": 0,
+            "description": (
+                "For an HTML note whose page is too long for one answer: where to start reading "
+                "`html`. Implies `include_html`. Pass the `html_next_offset` of the previous part "
+                "and join the parts in order; `max_chars` caps each one."
+            ),
+        }
     if tool == "get_task":
         props[COMMENT_ARG] = {
             "type": "integer",
@@ -152,6 +176,7 @@ def validate(args: dict[str, Any]) -> tuple[int, int]:
     offset = _int_arg(args, "offset", 0, 0)
     max_chars = _int_arg(args, "max_chars", DEFAULT_PAGE_CHARS, MIN_PAGE_CHARS)
     _int_arg(args, COMMENT_ARG, 1, 1)
+    _int_arg(args, HTML_ARG, 0, 0)
     return offset, max_chars
 
 
@@ -190,10 +215,20 @@ def page_body(
     """Cut `payload`'s body to the part asked for, in place, and say so in `cuts` and in the
     fields a partial read carries. A complete read changes nothing."""
     cap = cap or MCP_RESULT_MAX_CHARS
+    offset, max_chars = validate(args)
+    page_left_out = False
+    if tool == "get_note" and isinstance(payload.get("html"), str):
+        html_offset = _int_arg(args, HTML_ARG, 0, 0)
+        if html_offset or _page_needs_the_room(payload, max_chars, render, cap):
+            if offset and args.get(HTML_ARG) in (None, ""):
+                del payload["html"]
+                page_left_out = True
+            else:
+                _page_html(payload, html_offset, max_chars, render, cuts, cap)
+                return
     field = next((f for f in BODY_FIELDS[tool] if isinstance(payload.get(f), str)), None)
     if field is None:
         return
-    offset, max_chars = validate(args)
     body = payload[field]
     total = len(body)
     if offset and offset >= total:
@@ -247,7 +282,99 @@ def page_body(
         sentence += f" {comments_left_out} older comment(s) are left out. {OLDER_COMMENTS_HINT}"
     if isinstance(comments, list) and any(c.get("comment_truncated") for c in comments):
         sentence += f" {CUT_COMMENT_HINT}"
+    if page_left_out:
+        cuts.field("html (left out)")
+        cuts.has_more = True
+        sentence += (
+            " The page (`html`) is left out of a part of the text: to read it, call again with "
+            "html_offset=0 and no offset."
+        )
     cuts.next_call = sentence
+
+
+def _page_needs_the_room(
+    payload: dict[str, Any], max_chars: int, render: Callable[[dict], str], cap: int
+) -> bool:
+    """Would the answer not fit with the text AND the page? Over the cap, or so close under it that
+    trimming the text for the page (and saying so) would push it over, and the size guard would
+    then cut the page with no way to read the rest."""
+    size = len(render(payload))
+    if size > cap:
+        return True
+    field = next((f for f in BODY_FIELDS["get_note"] if isinstance(payload.get(f), str)), None)
+    if field is None or size <= cap - NOTICE_ROOM:
+        return False
+    room = cap - _fits_room(payload, field, render) - NOTICE_ROOM
+    return len(payload[field]) > max(min(max_chars, room), 200)
+
+
+def _page_html(
+    payload: dict[str, Any],
+    start: int,
+    max_chars: int,
+    render: Callable[[dict], str],
+    cuts: Cuts,
+    cap: int,
+) -> None:
+    """The part of an HTML note's page that starts at `start`, in place of the whole answer's body
+    text, which is only made from the page and would take the room the page needs."""
+    html = payload["html"]
+    total = len(html)
+    if start and start >= total:
+        raise ToolError(
+            f"`{HTML_ARG}` is past the end: the page has {total} characters. "
+            "Pass the `html_next_offset` of the previous part."
+        )
+    dropped = [f for f in BODY_FIELDS["get_note"] if payload.pop(f, None) is not None]
+    room = cap - _fits_room(payload, "html", render) - NOTICE_ROOM
+    # Long comment threads or a block list would leave the page a sliver per call: they go first.
+    crowded = []
+    for extra in ("comment_threads", "blocks"):
+        if room < min(max_chars, total - start, MIN_BODY_SHARE) and payload.get(extra):
+            del payload[extra]
+            crowded.append(extra)
+            room = cap - _fits_room(payload, "html", render) - NOTICE_ROOM
+    window = max(min(max_chars, room), 200)
+    end = _part_end(
+        payload,
+        payload,
+        "html",
+        start,
+        window,
+        "html_total_chars",
+        render,
+        cap,
+        next_key="html_next_offset",
+    )
+    for field in (*dropped, *crowded):
+        cuts.field(f"{field} (left out)")
+    text_note = " `body_markdown`, the text made from the page, is left out to make room."
+    if crowded:
+        names = " and ".join(f"`{name}`" for name in crowded)
+        text_note += f" So is {names}: call without include_html to read it."
+    if start == 0 and end >= total:
+        if dropped or crowded:
+            # `has_more` is left to the notice: True if the size guard drops list items too.
+            cuts.next_call = (
+                f"The page is complete.{text_note} Call without include_html to read the text."
+            )
+        return
+
+    payload["html"] = html[start:end]
+    payload["html_total_chars"] = total
+    more = end < total
+    cuts.field("html")
+    cuts.has_more = more
+    shown = f"characters {start}-{end} of {total} of the page (`html`)"
+    if more:
+        payload["html_next_offset"] = end
+        lead = f"Partial read: {shown}. Pass html_offset={end} for the next part."
+    else:
+        lead = f"Partial read: {shown}, the last part."
+    cuts.next_call = (
+        f"{lead} Join the parts in order, and start again if `html_rev` changes between them. "
+        f"Do not save one part with save_html_note: it replaces the whole page.{text_note}"
+    )
 
 
 def _part_end(
@@ -259,6 +386,7 @@ def _part_end(
     total_key: str,
     render: Callable[[dict], str],
     cap: int,
+    next_key: str = "next_offset",
 ) -> int:
     """Where the part of `holder[field]` that starts at `offset` ends, so that `payload` (which is
     or holds `holder`) still fits with it. `holder` is left as it was.
@@ -275,7 +403,7 @@ def _part_end(
         holder[field] = body[offset:end]
         probe = payload
         if offset or end < total:
-            probe = {**payload, total_key: total, "next_offset": end}
+            probe = {**payload, total_key: total, next_key: end}
         size = len(render(probe))
         if size <= target or window <= 200:
             break
