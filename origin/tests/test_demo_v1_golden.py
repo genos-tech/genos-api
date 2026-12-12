@@ -54,7 +54,9 @@ GOLDEN = {
     # MIP-1805: re-recorded once, for the Japanese card labels alone (ステータス： etc, the
     # server's words, were ステータス: etc). The en digest did not move; the labels are not
     # in any eval's body_text and evals/fixture.py seeds en only.
-    "ja": "a65e8b11079eaf186b0fa20b082391d2210fffbd0911951858d44392edf317a0",
+    # MIP-3143: re-recorded for one card label alone (the due date reads 期限： as the
+    # app does). With the old word turned back, the digest equals the old hash.
+    "ja": "c47389439b6150399d268c1b55e8759d5e4b6cfed8ce3fc5a6818d8e3f3fa30d",
 }
 
 
