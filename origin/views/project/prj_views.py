@@ -50,6 +50,7 @@ from origin.services.project_manage import (
     remove_member,
     set_project_code,
     set_project_name,
+    set_project_working_days,
 )
 from origin.services.project_status_actions import (
     create_action,
@@ -117,14 +118,15 @@ CREATE_PROJECT_SERVER_VALUES = {
     "default_milestone_template": None,
     "task_field_rules": {},
     "board_columns_per_status": False,
+    "working_days": list(DEFAULT_WORKING_DAYS),
     "project_system_user": None,
 }
 
 
 class ProjectMasterView(AuthenticatedAPIView):
     def put(self, request):
-        """Update editable project fields: `code`, `project_name`, and
-        `owner_id`. `code` is open to any caller (display-id prefix);
+        """Update editable project fields: `code`, `project_name`,
+        `working_days` (owner or editor), and `owner_id`. `code` is open to any caller (display-id prefix);
         `project_name` and `owner_id` are gated to the project owner so
         the existing owner can hand off before leaving. The new owner
         must already be a member of the project."""
@@ -134,6 +136,7 @@ class ProjectMasterView(AuthenticatedAPIView):
         new_owner_id = request.data.get("owner_id")
         new_private = request.data.get("is_private")
         new_hidden = request.data.get("is_hidden")
+        new_working_days = request.data.get("working_days")
         if not project_id:
             return Response(
                 {"error": "project_id is required."},
@@ -156,9 +159,8 @@ class ProjectMasterView(AuthenticatedAPIView):
         # exists (MIP-1699): the response below is the whole project row.
         if actor_role == VIEWER and not is_project_member(project.project_id, request.user.id):
             return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-        if (
-            new_code is not None or new_name is not None or new_owner_id is not None
-        ) and not can_manage(actor_role):
+        managed_edits = (new_code, new_name, new_owner_id, new_working_days)
+        if any(value is not None for value in managed_edits) and not can_manage(actor_role):
             return Response(
                 {"error": "Only the project owner or an editor can edit the project."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -202,6 +204,8 @@ class ProjectMasterView(AuthenticatedAPIView):
                 set_project_code(project, new_code, request.user.id)
             if new_name is not None:
                 set_project_name(project, new_name, request.user.id)
+            if new_working_days is not None:
+                set_project_working_days(project, new_working_days)
         except ProjectRefused as refused:
             return Response({"error": refused.message}, status=refused.status)
 
@@ -484,6 +488,7 @@ class ProjectMasterView(AuthenticatedAPIView):
                 "profileImagePath": project_data["profile_image_file_name"],
                 "isPrivate": project_data["is_private"],
                 "isHidden": project_data["is_hidden"],
+                "workingDays": project_data["working_days"],
                 "tsCreatedAt": project_data["ts_created_at"],
                 "projectMembers": project_members,
                 "projectLabels": project_labels,
@@ -731,6 +736,7 @@ class ProjectsView(AuthenticatedAPIView):
                 "projectLabels": project_labels[project.project_id],
                 "isPrivate": project.is_private,
                 "isHidden": project.is_hidden,
+                "workingDays": project.working_days,
                 "isJoined": project.is_joined,
                 # Archived projects come back only with `include_archived=true` (MIP-1693); the
                 # row says so itself (MIP-1853), so the client needs no second request.
