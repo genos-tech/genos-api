@@ -257,6 +257,7 @@ class ProjectListPayloadTests(CrossTeamTestCase):
             "projectLabels": list(labels),
             "isPrivate": project.is_private,
             "isHidden": project.is_hidden,
+            "workingDays": [1, 2, 3, 4, 5],
             "isJoined": joined,
             "archived": False,
             "archivedAt": None,

@@ -17,7 +17,11 @@ from typing import Any
 
 from django.db.models import Q
 
-from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.project.prj_models import (
+    ProjectMaster,
+    ProjectMembers,
+    working_days_field,
+)
 from origin.search_engine.agent.tools.base import Tool, ToolContext
 
 
@@ -60,6 +64,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 "member_count": member_count,
                 # MIP-1852: only when true. An archived project is read-only: no new work in it.
                 **({"archived": True} if p.archived_at else {}),
+                **working_days_field(p),
             }
         )
 

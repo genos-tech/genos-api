@@ -866,6 +866,7 @@ origin.ProjectMaster:
   default_milestone_template: none
   task_field_rules: none
   board_columns_per_status: none
+  working_days: none
   ts_created_at: none
   ts_updated_at: none
 origin.ProjectMembers:
