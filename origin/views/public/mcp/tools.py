@@ -3654,6 +3654,9 @@ def call(
             limit_args.pop("comment_id", None)
         else:
             mcp_args["comment_id"] = limit_args["comment_id"]
+        # MIP-3144: asking for a part of an HTML note's page asks for the page.
+        if limit_args.get("html_offset") not in (None, ""):
+            mcp_args["html_offset"] = limit_args["html_offset"]
         caller = result_limits.Caller(ctx.user_id, ctx.team_id, dict(args))
         try:
             page = result_limits.check_args(tool.name, limit_args, caller)

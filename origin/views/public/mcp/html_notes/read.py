@@ -48,7 +48,7 @@ def with_html_fields(
         }
     )
     wanted = mcp_args.get("include_html")
-    if wanted is True or str(wanted).lower() == "true":
+    if wanted is True or str(wanted).lower() == "true" or "html_offset" in mcp_args:
         out["html"] = revision.html
     else:
         out["html_note"] = (
