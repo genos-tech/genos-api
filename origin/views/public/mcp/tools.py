@@ -130,7 +130,7 @@ from origin.search_engine.agent.model_fence import echoes_other_text, escape_use
 from origin.search_engine.agent.parity import PARITY_FLAG, flag_on, parity_on
 from origin.search_engine.agent.tool_flag_params import with_flagged_params
 from origin.search_engine.agent.tool_flag_text import ADDITIONS, MCP_REPLACEMENTS
-from origin.search_engine.agent.tools import get_mcp_tool, search_window
+from origin.search_engine.agent.tools import custom_status, get_mcp_tool, search_window
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
@@ -392,6 +392,10 @@ class McpTool:
     gated_by: str = ""
     # Applied to the registry schema after dialect conversion.
     schema_overrides: dict[str, Any] = field(default_factory=dict)
+    # A fuller description for an argument, for external clients only (the in-app tool keeps its own,
+    # which is inside the agent's prefix budget). An argument that is not published, because its flag
+    # is off, stays unpublished (`schema_overrides` would add it).
+    arg_descriptions: dict[str, str] = field(default_factory=dict)
     # Applied to a property nested inside an array item's schema, keyed
     # `(list_arg, item_key)` — the schema half of `nested_task_ref_args`.
     nested_schema_overrides: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
@@ -1431,6 +1435,18 @@ CATALOG: tuple[McpTool, ...] = (
             "Send `collaborators` and `custom_fields` without `project_id`. "
             "Requires a write-scoped API key."
         ),
+        # MIP-3106: what each status means, where the status is chosen.
+        arg_descriptions={
+            "status": (
+                "Open: unchecked. WIP: worked on now. Pending: an outside wait (answer, merge, "
+                "date), never unstarted work. Blocked: waits on a linked task. Closed: done. "
+                "Rejected: won't be done. Omit to leave unchanged."
+            ),
+            "custom_status": (
+                f"{custom_status.PROPERTIES[custom_status.ARG]['description']} 'Ready', where "
+                "listed: Open, checked, nothing missing."
+            ),
+        },
         write=True,
         task_ref_args=("task_id", "parent_task_id"),
         clearable_task_ref_args=("parent_task_id",),
@@ -2924,6 +2940,11 @@ def input_schema(tool: McpTool) -> dict[str, Any]:
         properties = dict(schema.get("properties") or {})
         properties.update(tool.schema_overrides)
         schema = {**schema, "properties": properties}
+    for arg, description in tool.arg_descriptions.items():
+        properties = dict(schema.get("properties") or {})
+        if arg in properties:
+            properties[arg] = {**properties[arg], "description": description}
+            schema = {**schema, "properties": properties}
     if tool.mcp_only_args or tool.surface_args:
         # An MCP-only argument keeps its own place even when a flag adds a property of the same name to
         # the in-app tool (`include_blocks`, MIP-1656): drop it first, so the order never depends on a flag.

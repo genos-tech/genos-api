@@ -59,30 +59,32 @@ SAFETY = (
 
 #: The paragraph shared with the skill. One line, no newline: edit it only together with the skill block.
 WORKING_RULES = (
-    "Working rules. Search (`search_workspace`) before creating a task or note: a duplicate "
-    "is worse than a missing one. Work goes in a task, what happened in a comment, anything "
-    "worth finding again in a note; separate work gets a new task, not a wider one. Before "
-    "working on, closing or reporting a task or milestone, check what changed since you last "
-    "looked (the few latest `get_task_history` entries, or `get_progress_history` with "
-    "`since`) as people and AI apps change the same work. Read only what a new entry points "
-    'to. Every decision, the user\'s or yours, gets its own "Decision: ..." note with reason, '
-    "who and date; update an existing one. Finishing work, leave one comment: ready or not, "
-    "done, left. Editing a description or note replaces the whole body unless you append or "
-    "replace one passage: read it first. When a task changes, check its parent, milestone "
-    "and waiting tasks. A new task gets a parent that outlives it (task or milestone) and "
-    "its blocked-by and blocking links. Keep work easy to recap: each task, note and comment "
-    "where a person would look, suggest a milestone when new work is its own outcome, no new "
-    "project without asking. Link every item you mention (tasks, notes, pull requests, URLs) "
-    'and name it by its title, never by an internal id ("note 669"). A status must be true: '
-    "in progress only while someone works on it now; once a change ships, re-read the task "
-    "and update it that day. Comment why on every status change. A task you set Pending or "
-    "Blocked, or leave unfinished, gets a comment a newcomer can act on: what is missing; "
-    "who, by name, does what (with your recommendation); by when, and a date to check again; "
-    "what happens next. No open task lacks an owner and a next date."
+    "Working rules. Search (`search_workspace`) before creating a task or note: a duplicate is "
+    "worse than a missing one. Work goes in a task, what happened in a comment, anything worth "
+    "finding again in a note; separate work gets a new task, not a wider one. Before working "
+    "on, closing or reporting a task or milestone, check what changed since you last looked "
+    "(the few latest `get_task_history` entries, or `get_progress_history` with `since`) as "
+    "people and AI apps change the same work. Read only what a new entry points to. Every "
+    "decision, the user's or yours, gets its own \"Decision: ...\" note with reason, who and "
+    "date; update an existing one. Finishing work, leave one comment: ready or not, done, "
+    "left. Editing a description or note replaces the whole body unless you append or replace "
+    "one passage: read it first. When a task changes, check its parent, milestone and waiting "
+    "tasks. A new task gets a parent that outlives it (task or milestone) and its blocked-by "
+    "and blocking links. Keep work easy to recap: each task, note and comment where a person "
+    "would look, suggest a milestone when new work is its own outcome, no new project without "
+    "asking. Link every item you mention (tasks, notes, pull requests, URLs) and name it by "
+    'its title, never by an internal id ("note 669"). A status must be true: Open (unchecked), '
+    "Ready (if listed; nothing missing), WIP (worked on now), Pending (outside wait, never "
+    "unstarted work), Blocked (by a linked task), Closed (done), Rejected (won't do). Start "
+    "given work that can start (WIP). Update it when a change ships. Comment why on each "
+    "status change. A task you set Pending or Blocked, or leave unfinished, gets a comment a "
+    "newcomer can act on: what is missing; who, by name, does what (with your recommendation); "
+    "by when, and a date to check again; what happens next. No open task lacks an owner and a "
+    "next date."
 )
 
 #: sha256 of `canonical(WORKING_RULES)`. The genos-docs check reads this line from `main`.
-WORKING_RULES_SHA256 = "f05691e55283834c4c6d3269d64ae92c31779add63d6bf3c1edc29fb682a57ad"
+WORKING_RULES_SHA256 = "29989426d108d21c914f92289a34eb3b4bf582c9a4fbd8ca82d48c45374811f9"
 
 #: Not in the shared paragraph. Ken's decision, 2026-12-11 (MIP-3063): the person's own new work is
 #: recorded without waiting for a yes, and so that they can find it again later. A yes is still needed
