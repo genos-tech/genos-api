@@ -96,7 +96,7 @@ _COPY: dict[str, dict] = {
         "url_missing": "(ask your Genos admin for the API address; it ends in {path})",
         "h_claude": "claude.ai and Claude Desktop",
         "claude_steps": [
-            "In Claude, open the connectors settings and add a custom connector.",
+            "In Claude, open Plugins (or Customize, then Connectors). Press Add, then Add custom connector.",
             "Paste the address above.",
             "Sign in to Genos when asked, check what the app asks for, then approve.",
         ],
@@ -139,7 +139,7 @@ _COPY: dict[str, dict] = {
         "url_missing": "（API のアドレスは管理者に確認してください。末尾は {path} です）",
         "h_claude": "claude.ai と Claude Desktop",
         "claude_steps": [
-            "Claude のコネクタ設定を開き、カスタムコネクタを追加します。",
+            "Claude で Plugins を開き（または Customize の Connectors）、Add、Add custom connector の順に押します。",
             "上のアドレスを貼り付けます。",
             "求められたら Genos にサインインし、アプリの要求内容を確認して承認します。",
         ],
@@ -184,7 +184,7 @@ _COPY: dict[str, dict] = {
         "url_missing": "(pide a tu administrador de Genos la dirección de la API; termina en {path})",
         "h_claude": "claude.ai y Claude Desktop",
         "claude_steps": [
-            "En Claude, abre los ajustes de conectores y añade un conector personalizado.",
+            "En Claude, abre Plugins (o Customize y luego Connectors). Pulsa Add y después Add custom connector.",
             "Pega la dirección de arriba.",
             "Inicia sesión en Genos cuando te lo pida, revisa lo que solicita la app y aprueba.",
         ],
@@ -232,7 +232,7 @@ _COPY: dict[str, dict] = {
         ),
         "h_claude": "claude.ai et Claude Desktop",
         "claude_steps": [
-            "Dans Claude, ouvrez les réglages des connecteurs et ajoutez un connecteur personnalisé.",
+            "Dans Claude, ouvrez Plugins (ou Customize puis Connectors). Appuyez sur Add, puis Add custom connector.",
             "Collez l'adresse ci-dessus.",
             "Connectez-vous à Genos quand on vous le demande, vérifiez ce que l'app demande, puis "
             "approuvez.",
@@ -279,7 +279,7 @@ _COPY: dict[str, dict] = {
         "url_missing": "(API का पता अपने Genos एडमिन से पूछें; वह {path} पर खत्म होता है)",
         "h_claude": "claude.ai और Claude Desktop",
         "claude_steps": [
-            "Claude में कनेक्टर सेटिंग्स खोलें और एक कस्टम कनेक्टर जोड़ें।",
+            "Claude में Plugins खोलें (या Customize, फिर Connectors)। Add दबाएँ, फिर Add custom connector चुनें।",
             "ऊपर दिया गया पता पेस्ट करें।",
             "पूछे जाने पर Genos में साइन इन करें, देखें कि ऐप क्या माँग रहा है, फिर मंज़ूर करें।",
         ],
@@ -318,7 +318,7 @@ _COPY: dict[str, dict] = {
         "url_missing": "（请向 Genos 管理员询问 API 地址，它以 {path} 结尾）",
         "h_claude": "claude.ai 和 Claude Desktop",
         "claude_steps": [
-            "在 Claude 中打开连接器设置，添加自定义连接器。",
+            "在 Claude 中打开 Plugins（或 Customize 中的 Connectors）。点击 Add，再点击 Add custom connector。",
             "粘贴上面的地址。",
             "按提示登录 Genos，查看应用请求的内容，然后批准。",
         ],
@@ -360,7 +360,7 @@ _COPY: dict[str, dict] = {
         "url_missing": "(اطلب عنوان واجهة API من مسؤول Genos؛ وينتهي بـ {path})",
         "h_claude": "claude.ai وClaude Desktop",
         "claude_steps": [
-            "في Claude افتح إعدادات الموصّلات وأضف موصّلًا مخصصًا.",
+            "في Claude، افتح Plugins (أو Customize ثم Connectors). اضغط Add ثم Add custom connector.",
             "الصق العنوان أعلاه.",
             "سجّل الدخول إلى Genos عند الطلب، وراجع ما يطلبه التطبيق، ثم وافق.",
         ],
