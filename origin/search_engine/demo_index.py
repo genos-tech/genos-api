@@ -44,7 +44,7 @@ _VECTOR_KEY = "rag:demo-vec:{model}:{dims}:{digest}"
 _VECTOR_TTL_S = 7 * 24 * 3600
 # `write_keywords` wrote vectors for this team, so a tracked vector no longer says the first pass ran.
 _HEAD_START_KEY = "rag:demo-head-start:{team_id}"
-_HEAD_START_TTL_S = 600
+_HEAD_START_TTL_S = 3600  # longer than a child waits for a free slot plus its own run
 
 # The same chunkers, in the same order, as the team pass of `ingest_all`.
 _LANES = {
