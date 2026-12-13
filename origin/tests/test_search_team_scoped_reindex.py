@@ -209,7 +209,9 @@ class TestTeamReindexSpawner(BaseAPITestCase):
         self.assertEqual(argv[2:4], ["opensearch_reindex", "--as-child"])
         # The command takes the line the service builds (the audit matches it before parsing).
         parser = opensearch_reindex.Command().create_parser("manage.py", "opensearch_reindex")
-        self.assertTrue(parser.parse_args(argv[3:]).as_child)
+        args = parser.parse_args(argv[3:])
+        self.assertTrue(args.as_child)
+        self.assertTrue(args.skip_checks)
 
     def test_same_team_in_flight_queues_one_rerun_and_merges_types(self):
         team_reindex._start(self.tid, ())

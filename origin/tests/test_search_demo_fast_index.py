@@ -2,12 +2,14 @@
 
 - chunks are written without vectors first, then with them;
 - vectors are reused across demo teams by text, and the rest are embedded several at a time;
+- the web process's first write carries the vectors already cached (MIP-3258);
 - a failure in either head start leaves the ordinary pass to do the work;
 - only demo teams take this path.
 """
 
 from unittest import mock
 
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
@@ -175,6 +177,59 @@ class TestIndexDemoTeam(DemoIndexCase):
         set_many.assert_called_once()
         self.assertEqual(set(self.documents()), written)
         self.assert_fully_indexed()
+
+    def next_visitor(self):
+        """The same sample as a team nothing is tracked for yet, with a warm cache."""
+        demo_index.index_demo_team(self.tid)
+        first = self.documents()
+        RagChunk.objects.all().delete()
+        self.log.clear()
+        return first
+
+    def test_the_first_write_carries_the_cached_vectors(self):
+        first = self.next_visitor()
+
+        demo_index.write_keywords(self.tid)
+
+        self.assertEqual(self.embedded(), [])
+        self.assertEqual(self.documents(), first)
+        self.assertEqual({a["_op_type"] for _, a in self.log}, {"create"})
+        self.assertEqual(set(RagChunk.objects.values_list("embedding_model", flat=True)), {"m1"})
+        self.log.clear()
+        demo_index.index_demo_team(self.tid)
+        self.assertEqual(self.log, [])
+        self.assert_fully_indexed()
+
+    def test_a_text_that_is_not_cached_is_left_for_the_pass_that_follows_and_remembered(self):
+        self.next_visitor()
+        channel = Channel.objects.get(project__team=self.team, kind=CHAT_TYPE_PM)
+        Message.objects.create(channel=channel, sender=self.user, seq=4, body=_bn("only here"))
+
+        demo_index.write_keywords(self.tid)
+        pending = RagChunk.objects.filter(embedding_model=ingestion.VECTOR_PENDING).count()
+        self.assertGreater(pending, 0)
+        self.assertGreater(RagChunk.objects.filter(embedding_model="m1").count(), 0)
+        with mock.patch.object(demo_index.cache, "set_many") as set_many:
+            demo_index.index_demo_team(self.tid)
+
+        self.assertTrue(self.embedded())
+        self.assertTrue(all("only here" in t for t in self.embedded()))
+        set_many.assert_called_once()
+        self.assert_fully_indexed()
+        # The mark is read once: a later pass, which sees what the visitor wrote, adds nothing.
+        Message.objects.create(channel=channel, sender=self.user, seq=5, body=_bn("typed later"))
+        with mock.patch.object(demo_index.cache, "set_many") as set_many:
+            demo_index.index_demo_team(self.tid)
+        set_many.assert_not_called()
+
+    def test_the_first_write_sends_the_documents_in_slices(self):
+        total = len(self.next_visitor())
+        with self.settings(SEARCH_ENGINE={**settings.SEARCH_ENGINE, "RAG_INGEST_SLICE_SIZE": 2}):
+            demo_index.write_keywords(self.tid)
+
+        sizes = [len(c.args[0]) for c in ingestion._bulk_index.call_args_list]
+        self.assertEqual(sum(sizes[-((total + 1) // 2) :]), total)
+        self.assertLessEqual(max(sizes[-((total + 1) // 2) :]), 2)
 
     def test_the_keyword_write_does_not_query_per_chunk(self):
         entities = list(

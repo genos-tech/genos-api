@@ -126,7 +126,8 @@ ALLOWED_EXACT_ARGV = {
 
 def _is_team_index_child(rest: list[str]) -> bool:
     """Whether `opensearch_reindex`'s arguments are what `team_reindex._spawn_argv` builds:
-    `--as-child --team-id <uuid>`, then optionally `--entity-types` and team-scoped types. The
+    `--as-child --team-id <uuid> --skip-checks`, then optionally `--entity-types` and team-scoped
+    types. The
     team and the types vary per run, so this is a shape, not an entry in `ALLOWED_EXACT_ARGV`.
     Nothing else may follow: no window, `--repair`, `--apply` or `--dry-run`."""
     if rest[:2] != ["--as-child", "--team-id"] or len(rest) < 3:
@@ -136,7 +137,9 @@ def _is_team_index_child(rest: list[str]) -> bool:
             return False
     except ValueError:
         return False
-    tail = rest[3:]
+    if rest[3:4] != ["--skip-checks"]:
+        return False
+    tail = rest[4:]
     if not tail:
         return True
     from origin.search_engine.ingestion import TEAM_SCOPED_ENTITY_TYPES  # noqa: PLC0415 - heavy

@@ -11,6 +11,8 @@ after about 95 s. A demo team is indexed in three steps instead, ending in the s
 
 A visitor's first build also runs step 1 alone, in the web process, as soon as the content is
 committed (`write_keywords`): the child process that does the rest starts several seconds later.
+There the cached vectors are written along with the text (no AI call), so for them search by meaning
+is ready as soon as search by keyword is (MIP-3258).
 
 Only demo teams take this path. If step 1 or 2 fails, step 3 still indexes everything the slow way.
 """
@@ -40,6 +42,9 @@ _WORKERS = 4
 _MAX_FAILURES = 5
 _VECTOR_KEY = "rag:demo-vec:{model}:{dims}:{digest}"
 _VECTOR_TTL_S = 7 * 24 * 3600
+# `write_keywords` wrote vectors for this team, so a tracked vector no longer says the first pass ran.
+_HEAD_START_KEY = "rag:demo-head-start:{team_id}"
+_HEAD_START_TTL_S = 600
 
 # The same chunkers, in the same order, as the team pass of `ingest_all`.
 _LANES = {
@@ -60,12 +65,15 @@ def index_demo_team(
     """`ingest_all(team_id=...)` for a demo team, faster."""
     wanted = set(entity_types or ingestion.TEAM_SCOPED_ENTITY_TYPES)
     entities = list(_team_entities(str(team_id), wanted))
-    # Before this pass writes: no vector tracked means it is the pass over the fresh sample.
-    first_pass = not (
+    # Before this pass writes: no vector tracked means it is the pass over the fresh sample, and so
+    # does the mark `write_keywords` leaves (read once: a later pass sees what the visitor wrote).
+    head_start = _HEAD_START_KEY.format(team_id=team_id)
+    first_pass = bool(cache.get(head_start)) or not (
         RagChunk.objects.filter(team_id=str(team_id))
         .exclude(embedding_model=ingestion.VECTOR_PENDING)
         .exists()
     )
+    cache.delete(head_start)
     vectors: dict[str, list[float]] = {}
     # One attribution for the whole pass, as in `ingest_all`.
     with spend.spend_context(surface="index"), spend.spend_purpose("index"):
@@ -89,10 +97,18 @@ def index_demo_team(
 
 
 def write_keywords(team_id: str) -> None:
-    """Step 1 alone: make a demo team's content findable by keyword. No AI call. Never raises."""
+    """Make a demo team's content findable now: by keyword, and by meaning where the sample's
+    vector is already cached. No AI call. Never raises."""
     try:
         wanted = set(ingestion.TEAM_SCOPED_ENTITY_TYPES)
-        ingestion.write_without_vectors(list(_team_entities(str(team_id), wanted)))
+        entities = list(_team_entities(str(team_id), wanted))
+        cached = _cached_vectors([c.search_text for e in entities for c in e.chunks])
+        if cached:
+            cache.set(_HEAD_START_KEY.format(team_id=team_id), 1, _HEAD_START_TTL_S)
+        # Unpacked one write slice at a time: the whole sample as float lists is tens of MB.
+        ingestion.write_without_vectors(
+            entities, vector_of=lambda t: _unpack(cached[t]) if t in cached else None
+        )
     except Exception:  # noqa: BLE001 - a head start only: the full pass follows
         log.warning("Demo index keyword write failed for team=%s", team_id, exc_info=True)
 
@@ -126,20 +142,36 @@ def _texts_to_embed(entities: list[EntityChunks]) -> list[str]:
     )
 
 
+def _vector_keys(texts: list[str]) -> dict[str, str]:
+    model = ingestion.get_active_embedding_model_name()
+    dims = get_active_embedding_dimensions()
+    return {
+        t: _VECTOR_KEY.format(model=model, dims=dims, digest=ingestion.hash_text(t)) for t in texts
+    }
+
+
+def _cached_vectors(texts: list[str]) -> dict[str, bytes]:
+    """The cached vectors, still packed, by text."""
+    if not texts:
+        return {}
+    keys = _vector_keys(texts)
+    cached = cache.get_many(list(keys.values())) or {}
+    return {t: cached[key] for t, key in keys.items() if key in cached}
+
+
+def _unpack(packed: bytes) -> list[float]:
+    # float32, which is what the index searches with.
+    return array("f", packed).tolist()
+
+
 def _vectors_for(texts: list[str], *, remember: bool) -> dict[str, list[float]]:
     """Vectors by text: cached ones, then new ones. A text that failed is left out."""
     if not texts:
         return {}
-    model = ingestion.get_active_embedding_model_name()
-    dims = get_active_embedding_dimensions()
-    keys = {
-        t: _VECTOR_KEY.format(model=model, dims=dims, digest=ingestion.hash_text(t)) for t in texts
-    }
-    cached = cache.get_many(list(keys.values())) or {}
-    # float32, which is what the index searches with.
-    vectors = {t: array("f", cached[key]).tolist() for t, key in keys.items() if key in cached}
+    vectors = {t: _unpack(packed) for t, packed in _cached_vectors(texts).items()}
     fresh = _embed_concurrently([t for t in texts if t not in vectors])
     if fresh and remember:
+        keys = _vector_keys(list(fresh))
         cache.set_many(
             {keys[t]: array("f", vec).tobytes() for t, vec in fresh.items()}, _VECTOR_TTL_S
         )

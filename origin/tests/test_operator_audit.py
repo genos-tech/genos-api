@@ -241,11 +241,12 @@ class OperatorAuditTests(TestCase):
 
     def test_reindex_typed_by_hand_or_with_anything_else_still_alerts(self):
         web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
-        child = ["--as-child", "--team-id", TEAM]
+        child = ["--as-child", "--team-id", TEAM, "--skip-checks"]
         by_hand = (
             [],
             ["--team-id", TEAM],
             ["--as-child"],
+            ["--as-child", "--team-id", TEAM],
             ["--as-child", "--team-id"],
             ["--as-child", "--team-id", "not-a-uuid"],
             ["--as-child", "--team-id", TEAM.replace("-", "")],
