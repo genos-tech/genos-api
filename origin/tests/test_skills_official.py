@@ -61,6 +61,12 @@ class CatalogTests(SkillBase):
         self.assertTrue(all(manifest["excluded"].values()))
         self.assertFalse(set(manifest["excluded"]) & set(OFFICIAL_SLUGS))
 
+    def test_every_text_that_may_change_things_says_when_to_ask(self):
+        """MIP-3237: a connected app is told to follow an official text's own rule on asking."""
+        for spec in official.load_catalog():
+            if spec.tool_level == "act":
+                self.assertRegex(spec.body_markdown, r"\byes\b", spec.slug)
+
     def test_every_text_closes_with_a_link_to_its_release(self):
         for spec in official.load_catalog():
             last = spec.body_markdown.rstrip().split("\n")[-1]
