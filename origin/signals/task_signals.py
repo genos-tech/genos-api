@@ -725,7 +725,26 @@ def _update_tasks_recorded(queryset, *, cascade: str, fields: dict) -> int:
     if shown:
         for pk in _changed_with_a_card(ids, before, shown):
             _schedule_card_refresh(task_id=pk)
+    # What a card does not show (a sprint deleted, a milestone moved) still moves an open list.
+    if row_only := _ROW_ONLY_FIELDS.intersection(tracked):
+        _refresh_open_lists(ids, before, row_only)
     return count
+
+
+def _refresh_open_lists(ids, before: dict, fields: frozenset) -> None:
+    """One list signal per project whose tasks had one of `fields` changed (MIP-3250)."""
+    changed: dict = {}
+    for row in TaskMaster.objects.filter(pk__in=ids).values("pk", "project_id", *fields):
+        old = before.get(row["pk"])
+        if old is None or old["is_init_task"] or row["project_id"] is None:
+            continue
+        if any(row[f] != old[f] for f in fields):
+            changed.setdefault(row["project_id"], []).append(row["pk"])
+    if changed:
+        from origin.services.task_card_post import schedule_list_refresh  # noqa: PLC0415
+
+        for project_id, task_ids in changed.items():
+            schedule_list_refresh(project_id, task_ids)
 
 
 def _changed_with_a_card(ids, before: dict, shown: frozenset) -> list:

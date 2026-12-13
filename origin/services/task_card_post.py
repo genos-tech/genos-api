@@ -347,10 +347,10 @@ def schedule_refresh(*, task_id=None, milestone_id=None, push_unchanged: bool = 
 
 
 def schedule_list_refresh(project_id, task_ids) -> None:
-    """One signal for a write that changed many tasks of a project in a way their cards do not show
-    (a tag renamed or removed): after the commit, send ONE of their cards again, unchanged, so an
-    open list reads its rows again (MIP-3250). The caller keeps the single saves quiet with
-    `_quiet_row_change`.
+    """One signal for a write that changed many tasks of a project in a way their cards do not
+    show (a tag renamed or removed, a sprint deleted): after the commit, send ONE of their cards
+    again, unchanged, so an open list reads its rows again (MIP-3250). A caller that saves the
+    rows one by one keeps each save quiet with `_quiet_row_change`.
     """
     try:
         if activity_suppressed() or not task_ids:

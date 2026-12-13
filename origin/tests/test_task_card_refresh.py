@@ -142,6 +142,18 @@ class TaskCardRefreshTests(RefreshBase):
                 self._save(**fields)
                 self._assert_sent_again_unwritten()
 
+    def test_a_queryset_update_of_a_list_field_sends_one_card_per_project(self):
+        ids = [self.task.task_id, self._create(title="Second").task_id]
+        self.pushed.reset_mock()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            update_tasks_recorded(
+                TaskMaster.objects.filter(task_id__in=ids), cascade="test", start_date="2026-12-01"
+            )
+
+        self.pushed.assert_called_once()
+        self.assertIn(self.pushed.call_args.args[0].task_id, ids)
+
     def test_a_write_over_many_tasks_sends_one_card(self):
         ids = [self.task.task_id, self._create(title="Second").task_id]
         self.pushed.reset_mock()
