@@ -16,8 +16,9 @@ Only when `RAILWAY_ENVIRONMENT=production`. What is written:
   `ALLOWED_WITHOUT_ARGS` and run bare also writes an `alert.ops_command_unlisted` row, which
   opens an `OpsAlert` that `ops_alert_tick` mails (the alert states the command name and nothing
   else). `ALLOWED_EXACT_ARGV` lists a command that is quiet with one exact argument list
-  (the file purge run that backend-django starts itself), and `_is_team_index_child` the one
-  shape of the one-team search indexing run it starts after a sign-up or join.
+  (the file purge run that backend-django starts itself). Two other runs it starts vary per run,
+  so each has its own shape check: `_is_team_index_child` (the one-team search indexing run after
+  a sign-up or join) and `_is_schedule_run_child` (a schedule's "Run now").
 - **`shell`** writes `ops.shell_opened` and `ops.shell_closed` and is never on
   the allowlist, so it alerts too. What is typed inside it is NOT captured:
   the row says that a shell was open, not what ran in it. The arguments of
@@ -58,6 +59,7 @@ import sys
 import time
 import uuid
 import warnings
+from datetime import datetime
 
 from django.core.management.base import BaseCommand
 
@@ -148,6 +150,21 @@ def _is_team_index_child(rest: list[str]) -> bool:
     )
 
 
+def _is_schedule_run_child(rest: list[str]) -> bool:
+    """Whether `schedule_run_now`'s arguments are what `schedule_runner._spawn_argv` builds:
+    `--as-child --schedule <uuid> --claim <datetime>`, both values in the form the service writes
+    them, and nothing after."""
+    if len(rest) != 5 or (rest[0], rest[1], rest[3]) != ("--as-child", "--schedule", "--claim"):
+        return False
+    try:
+        return (
+            str(uuid.UUID(rest[2])) == rest[2]
+            and datetime.fromisoformat(rest[4]).isoformat() == rest[4]
+        )
+    except ValueError:
+        return False
+
+
 SHELL_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
 
 # The service a person's `railway ssh` lands in. No cron runs there.
@@ -228,6 +245,7 @@ def _is_allowed(name: str, rest: list[str]) -> bool:
         or (name in ALLOWED_WITHOUT_ARGS and not rest)
         or ALLOWED_EXACT_ARGV.get(name) == tuple(rest)
         or (name == "opensearch_reindex" and _is_team_index_child(rest))
+        or (name == "schedule_run_now" and _is_schedule_run_child(rest))
     )
 
 

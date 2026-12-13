@@ -24,6 +24,7 @@ from origin.services import operator_audit
 
 PROD = {"RAILWAY_ENVIRONMENT": "production"}
 TEAM = "0f8b6a52-1c2d-4e3f-9a4b-5c6d7e8f9012"
+SCHEDULE = "1a9c7b63-2d3e-4f50-8b5c-6d7e8f901234"
 
 
 class _Cmd(BaseCommand):
@@ -51,6 +52,8 @@ def _accept_real_flags(self, parser):
     parser.add_argument("--entity-types", nargs="+")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--repair", action="store_true")
+    parser.add_argument("--schedule", default="")
+    parser.add_argument("--claim", default="")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--days", default="")
     parser.add_argument("--heartbeat", default="")
@@ -266,6 +269,53 @@ class OperatorAuditTests(TestCase):
                     # argparse refuses some of these; the audit has already run by then.
                     with contextlib.suppress(SystemExit):
                         _run("opensearch_reindex", *args, env=web)
+                self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
+
+    def test_run_now_child_the_service_starts_does_not_alert_but_is_recorded(self):
+        from django.utils import timezone
+
+        from origin.services import schedule_runner
+
+        web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
+        claims = (timezone.now(), timezone.now().replace(microsecond=0))
+        for claim in claims:
+            with self.subTest(claim=claim):
+                # After python and manage.py: what `run_from_argv` sees.
+                name, *argv = schedule_runner._spawn_argv(SCHEDULE, claim.isoformat())[2:]
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    _run(name, *argv, env=web)
+                self.assertFalse(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+        self.assertEqual(len(_rows(SecurityAction.OPS_COMMAND)), 4)
+        self.assertFalse(OpsAlert.objects.exists())
+
+    def test_run_now_typed_by_hand_or_with_anything_else_still_alerts(self):
+        web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
+        claim = "2026-01-02T03:04:05.000006+00:00"
+        pair = ["--schedule", SCHEDULE, "--claim", claim]
+        child = ["--as-child", *pair]
+        by_hand = (
+            [],
+            pair,
+            ["--as-child"],
+            child[:-1],
+            [*pair, "--as-child"],
+            ["--as-child", "--claim", claim, "--schedule", SCHEDULE],
+            ["--as-child", f"--schedule={SCHEDULE}", "--claim", claim],
+            ["--as-child", "--schedule", "not-a-uuid", "--claim", claim],
+            ["--as-child", "--schedule", SCHEDULE.replace("-", ""), "--claim", claim],
+            ["--as-child", "--schedule", SCHEDULE.upper(), "--claim", claim],
+            ["--as-child", "--schedule", SCHEDULE, "--claim", "now"],
+            ["--as-child", "--schedule", SCHEDULE, "--claim", "2026-01-02"],
+            [*child, "--traceback"],
+            [*child, "--claim", claim],
+        )
+        for args in by_hand:
+            with self.subTest(args=args):
+                seen = len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    # argparse refuses some of these; the audit has already run by then.
+                    with contextlib.suppress(SystemExit):
+                        _run("schedule_run_now", *args, env=web)
                 self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
 
     def test_every_allowed_name_is_a_real_command(self):

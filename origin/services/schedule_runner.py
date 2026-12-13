@@ -36,18 +36,25 @@ class RunnerUnavailable(Exception):
     """No child was started. The message is a sentence for the member."""
 
 
+def _spawn_argv(schedule_id: str, claim: str) -> list[str]:
+    """The child's command line. `operator_audit._is_schedule_run_child` accepts this exact shape
+    as a planned run, so a change here needs one there (a test ties the two)."""
+    return [
+        sys.executable,
+        str(settings.BASE_DIR / "manage.py"),
+        "schedule_run_now",
+        "--as-child",
+        "--schedule",
+        schedule_id,
+        "--claim",
+        claim,
+    ]
+
+
 def _spawn_process(schedule_id: str, claim: str) -> subprocess.Popen:
     """The one place a child is created, so a test can replace it."""
     return subprocess.Popen(  # noqa: S603 - fixed argv; the id is a UUID, the claim a datetime
-        [
-            sys.executable,
-            str(settings.BASE_DIR / "manage.py"),
-            "schedule_run_now",
-            "--schedule",
-            schedule_id,
-            "--claim",
-            claim,
-        ],
+        _spawn_argv(schedule_id, claim),
         stdin=subprocess.DEVNULL,
         close_fds=True,
         start_new_session=True,
