@@ -403,7 +403,7 @@ class JudgeCronAttributionTests(_RestoresRecorder, TestCase):
 
 
 class IngestionAttributionTests(_RestoresRecorder, TestCase):
-    def _fake_ingest_entity(self, entity, stats, *, dry_run):
+    def _fake_ingest_entity(self, entity, stats, *, dry_run, embed=None):
         spend.record_units(
             unit_kind=spend.UNIT_EMBED,
             units=1,
