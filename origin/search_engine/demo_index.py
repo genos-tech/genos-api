@@ -9,6 +9,9 @@ after about 95 s. A demo team is indexed in three steps instead, ending in the s
    Only a team's first pass adds to the cache: later passes also see what the visitor wrote;
 3. the ordinary pass over the same chunks, with those vectors.
 
+A visitor's first build also runs step 1 alone, in the web process, as soon as the content is
+committed (`write_keywords`): the child process that does the rest starts several seconds later.
+
 Only demo teams take this path. If step 1 or 2 fails, step 3 still indexes everything the slow way.
 """
 
@@ -57,8 +60,12 @@ def index_demo_team(
     """`ingest_all(team_id=...)` for a demo team, faster."""
     wanted = set(entity_types or ingestion.TEAM_SCOPED_ENTITY_TYPES)
     entities = list(_team_entities(str(team_id), wanted))
-    # Before anything is written: nothing tracked means this is the pass over the fresh sample.
-    first_pass = not RagChunk.objects.filter(team_id=str(team_id)).exists()
+    # Before this pass writes: no vector tracked means it is the pass over the fresh sample.
+    first_pass = not (
+        RagChunk.objects.filter(team_id=str(team_id))
+        .exclude(embedding_model=ingestion.VECTOR_PENDING)
+        .exists()
+    )
     vectors: dict[str, list[float]] = {}
     # One attribution for the whole pass, as in `ingest_all`.
     with spend.spend_context(surface="index"), spend.spend_purpose("index"):
@@ -79,6 +86,15 @@ def index_demo_team(
 
         # Read again: the content may have changed while the vectors were made.
         return ingestion.ingest_entity_stream(_team_entities(str(team_id), wanted), embed=embed)
+
+
+def write_keywords(team_id: str) -> None:
+    """Step 1 alone: make a demo team's content findable by keyword. No AI call. Never raises."""
+    try:
+        wanted = set(ingestion.TEAM_SCOPED_ENTITY_TYPES)
+        ingestion.write_without_vectors(list(_team_entities(str(team_id), wanted)))
+    except Exception:  # noqa: BLE001 - a head start only: the full pass follows
+        log.warning("Demo index keyword write failed for team=%s", team_id, exc_info=True)
 
 
 def _team_entities(team_id: str, wanted: set[str]) -> Iterator[EntityChunks]:

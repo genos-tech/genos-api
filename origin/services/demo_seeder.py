@@ -463,18 +463,15 @@ def _backdate(model, pks, **fields) -> None:
 
 
 def _backdate_each(model, pk_to_value: dict, field: str) -> None:
-    """Per-row backdate: one `.update()` per distinct value.
+    """Per-row backdate: one UPDATE for all of them.
 
     `_backdate` sets one timestamp on many rows; this sets a different
     timestamp on each row, which is what a conversation needs (messages
-    must march forward, not share an instant). Groups by value so N rows
-    with M distinct timestamps cost M queries, not N.
+    must march forward, not share an instant). `bulk_update` writes only
+    `field`, and a visitor waits for this, so it is not one query per row.
     """
-    by_value: dict = {}
-    for pk, value in pk_to_value.items():
-        by_value.setdefault(value, []).append(pk)
-    for value, pks in by_value.items():
-        model.objects.filter(pk__in=pks).update(**{field: value})
+    rows = [model(pk=pk, **{field: v}) for pk, v in pk_to_value.items()]
+    model.objects.bulk_update(rows, [field])
 
 
 def _backdate_comments(pk_to_value: dict) -> None:
@@ -482,13 +479,12 @@ def _backdate_comments(pk_to_value: dict) -> None:
 
     The only `ts_updated_at` the seeder sets, and only because the comment
     bubble shows "edited" when the two differ (see the module comment above:
-    why it is safe for the search index). One `.update()` per distinct value.
+    why it is safe for the search index). One UPDATE for all of them.
     """
-    by_value: dict = {}
-    for pk, value in pk_to_value.items():
-        by_value.setdefault(value, []).append(pk)
-    for value, pks in by_value.items():
-        TaskComments.objects.filter(pk__in=pks).update(ts_sent_at=value, ts_updated_at=value)
+    TaskComments.objects.bulk_update(
+        [TaskComments(pk=pk, ts_sent_at=v, ts_updated_at=v) for pk, v in pk_to_value.items()],
+        ["ts_sent_at", "ts_updated_at"],
+    )
 
 
 # How far back the workspace's history reaches. 12 weeks reads as "this
@@ -1361,6 +1357,9 @@ def provision_demo_workspace(team_id) -> bool:
                 return False
         if is_demo_workspace_provisioned(team):
             return True
+        # Registered before the content is written, so it is the first thing to run at commit:
+        # the content queues dozens of chat-card refreshes, and search must not wait for them.
+        transaction.on_commit(lambda: _write_demo_keywords(team.team_id), robust=True)
         _seed_content(team, demo_user, bots, _short_of(team), lang, True)
         # The visitor may have loaded an empty project list while this ran: drop it and move the
         # change tokens so the app refetches.
@@ -1370,6 +1369,17 @@ def provision_demo_workspace(team_id) -> bool:
     # After the commit: the seeded rows must be visible to the reindexer.
     kick_off_demo_reindex(team.team_id)
     return True
+
+
+def _write_demo_keywords(team_id) -> None:
+    """Make the new sample findable by keyword now (MIP-3255), when search indexing is on."""
+    from django.conf import settings
+
+    if getattr(settings, "SEARCH_TEAM_REINDEX_MODE", "subprocess") == "off":
+        return
+    from origin.search_engine.demo_index import write_keywords
+
+    write_keywords(team_id)
 
 
 def _spawn(fn) -> None:

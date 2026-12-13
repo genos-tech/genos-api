@@ -10,6 +10,8 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from origin.models.chat.unified_models import Channel, Message
 from origin.search_engine import demo_index, ingestion
@@ -158,6 +160,38 @@ class TestIndexDemoTeam(DemoIndexCase):
                 demo_index.index_demo_team(self.tid)
 
         self.assert_fully_indexed()
+
+    def test_a_keyword_write_beforehand_leaves_it_the_first_pass(self):
+        demo_index.write_keywords(self.tid)
+        self.assertEqual(self.embedded(), [])
+        written = {a["_id"] for kind, a in self.log if kind == "write"}
+        self.assertEqual(
+            set(RagChunk.objects.values_list("chunk_id", "embedding_model")),
+            {(cid, ingestion.VECTOR_PENDING) for cid in written},
+        )
+        with mock.patch.object(demo_index.cache, "set_many") as set_many:
+            demo_index.index_demo_team(self.tid)
+
+        set_many.assert_called_once()
+        self.assertEqual(set(self.documents()), written)
+        self.assert_fully_indexed()
+
+    def test_the_keyword_write_does_not_query_per_chunk(self):
+        entities = list(
+            demo_index._team_entities(self.tid, set(ingestion.TEAM_SCOPED_ENTITY_TYPES))
+        )
+        self.assertGreater(len(entities), 1)
+        with CaptureQueriesContext(connection) as queries:
+            written = ingestion.write_without_vectors(entities)
+
+        self.assertEqual(written, sum(len(e.chunks) for e in entities))
+        statements = [q["sql"] for q in queries if "search_engine_ragchunk" in q["sql"]]
+        self.assertEqual([s.split()[0] for s in statements], ["SELECT", "INSERT"])
+
+    def test_the_keyword_write_alone_never_raises(self):
+        with mock.patch.object(ingestion, "write_without_vectors", side_effect=RuntimeError("x")):
+            with self.assertLogs(demo_index.log, "WARNING"):
+                demo_index.write_keywords(self.tid)
 
     def test_it_runs_every_team_lane(self):
         self.assertEqual(tuple(demo_index._LANES), ingestion.TEAM_SCOPED_ENTITY_TYPES)

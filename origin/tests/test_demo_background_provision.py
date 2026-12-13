@@ -59,6 +59,33 @@ class BackgroundProvisionTests(BaseAPITestCase):
         res = self.client.post("/api/v2/user/demo/workspace/")
         self.assertEqual(res.json(), {"status": "ready"})
 
+    def test_keyword_search_is_written_first_at_commit(self):
+        from origin.search_engine import demo_index
+        from origin.services import task_card_post
+
+        spawned, calls = [], []
+        data = self._sign_in(spawned)
+        with (
+            override_settings(SEARCH_TEAM_REINDEX_MODE="subprocess"),
+            mock.patch.object(
+                demo_index, "write_keywords", side_effect=lambda t: calls.append("keywords")
+            ) as write,
+            mock.patch.object(
+                task_card_post,
+                "refresh_task_card",
+                side_effect=lambda *a, **k: calls.append("card"),
+            ),
+            mock.patch(REINDEX, side_effect=lambda t: calls.append("reindex")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            spawned[0]()
+        self.assertEqual(str(write.call_args.args[0]), data["team_id"])
+        # A test's transaction runs the commit callbacks late, so only their order among
+        # themselves is meaningful here.
+        self.assertEqual([c for c in calls if c != "reindex"][0], "keywords")
+        self.assertEqual(calls.count("keywords"), 1)
+        self.assertIn("card", calls)
+
     def test_a_search_says_the_index_is_not_ready_until_it_is(self):
         from origin.search_engine import team_reindex
 
