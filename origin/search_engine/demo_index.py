@@ -5,7 +5,8 @@ after about 95 s. A demo team is indexed in three steps instead, ending in the s
 
 1. write the chunks without vectors, so keyword search finds them at once;
 2. get the vectors: every demo team is seeded with the same sample, so most come from the cache
-   (keyed by model and text hash, holding no text); the rest are embedded several at a time;
+   (keyed by model and text hash, holding no text); the rest are embedded several at a time.
+   Only a team's first pass adds to the cache: later passes also see what the visitor wrote;
 3. the ordinary pass over the same chunks, with those vectors.
 
 Only demo teams take this path. If step 1 or 2 fails, step 3 still indexes everything the slow way.
@@ -29,8 +30,9 @@ from origin.search_engine.models import RagChunk
 
 log = logging.getLogger(__name__)
 
-# Embedding calls in flight for one demo team (at most two teams are indexed at once).
-_WORKERS = 8
+# Embedding calls in flight for one demo team (at most two teams per web worker). Low, because
+# the quota is shared with search and each thread records its spend on its own connection.
+_WORKERS = 4
 # Stop embedding ahead after this many failures; the ordinary pass retries what is left.
 _MAX_FAILURES = 5
 _VECTOR_KEY = "rag:demo-vec:{model}:{dims}:{digest}"
@@ -55,6 +57,8 @@ def index_demo_team(
     """`ingest_all(team_id=...)` for a demo team, faster."""
     wanted = set(entity_types or ingestion.TEAM_SCOPED_ENTITY_TYPES)
     entities = list(_team_entities(str(team_id), wanted))
+    # Before anything is written: nothing tracked means this is the pass over the fresh sample.
+    first_pass = not RagChunk.objects.filter(team_id=str(team_id)).exists()
     vectors: dict[str, list[float]] = {}
     # One attribution for the whole pass, as in `ingest_all`.
     with spend.spend_context(surface="index"), spend.spend_purpose("index"):
@@ -63,7 +67,7 @@ def index_demo_team(
         except Exception:  # noqa: BLE001 - a head start only
             log.warning("Demo index keyword write failed for team=%s", team_id, exc_info=True)
         try:
-            vectors = _vectors_for(_texts_to_embed(entities))
+            vectors = _vectors_for(_texts_to_embed(entities), remember=first_pass)
         except Exception:  # noqa: BLE001 - the full pass embeds instead
             log.warning("Demo index embed-ahead failed for team=%s", team_id, exc_info=True)
 
@@ -73,7 +77,8 @@ def index_demo_team(
                 vectors.update(zip(missing, ingestion.embed_texts(missing)))
             return [vectors[t] for t in texts]
 
-        return ingestion.ingest_entity_stream(entities, embed=embed)
+        # Read again: the content may have changed while the vectors were made.
+        return ingestion.ingest_entity_stream(_team_entities(str(team_id), wanted), embed=embed)
 
 
 def _team_entities(team_id: str, wanted: set[str]) -> Iterator[EntityChunks]:
@@ -105,7 +110,7 @@ def _texts_to_embed(entities: list[EntityChunks]) -> list[str]:
     )
 
 
-def _vectors_for(texts: list[str]) -> dict[str, list[float]]:
+def _vectors_for(texts: list[str], *, remember: bool) -> dict[str, list[float]]:
     """Vectors by text: cached ones, then new ones. A text that failed is left out."""
     if not texts:
         return {}
@@ -118,7 +123,7 @@ def _vectors_for(texts: list[str]) -> dict[str, list[float]]:
     # float32, which is what the index searches with.
     vectors = {t: array("f", cached[key]).tolist() for t, key in keys.items() if key in cached}
     fresh = _embed_concurrently([t for t in texts if t not in vectors])
-    if fresh:
+    if fresh and remember:
         cache.set_many(
             {keys[t]: array("f", vec).tobytes() for t, vec in fresh.items()}, _VECTOR_TTL_S
         )

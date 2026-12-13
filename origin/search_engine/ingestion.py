@@ -298,8 +298,9 @@ VECTOR_PENDING = ""
 def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
     """Make chunks that are not indexed yet findable by keyword before they are embedded.
 
-    Only chunks with no tracking row are written, so a stored vector is never overwritten. The
-    caller must then index the same entities in full. Returns the number of chunks written.
+    Only chunks with no tracking row are written, and with `create`, so a document another writer
+    embedded meanwhile is never replaced by one without a vector. The caller must then index the
+    same entities in full. Returns the number of chunks written.
     """
     written = 0
     model = get_active_embedding_model_name()
@@ -317,6 +318,7 @@ def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
         for cid in fresh:
             action = _to_os_doc(chunks[cid], [], model)
             del action["_source"]["embedding"], action["_source"]["embedding_model"]
+            action["_op_type"] = "create"
             actions.append(action)
         failed = _bulk_index(actions).failed
         landed = {cid for cid in fresh if cid not in failed}

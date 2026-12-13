@@ -11,10 +11,12 @@ from unittest import mock
 from django.core.cache import cache
 from django.core.management import call_command
 
+from origin.models.chat.unified_models import Channel, Message
 from origin.search_engine import demo_index, ingestion
+from origin.search_engine.chunkers.base import CHAT_TYPE_PM
 from origin.search_engine.management.commands import opensearch_reindex
 from origin.search_engine.models import RagChunk
-from origin.tests.test_search_team_scoped_reindex import TeamScopedFixture
+from origin.tests.test_search_team_scoped_reindex import TeamScopedFixture, _bn
 
 
 def _vector(text):
@@ -94,6 +96,7 @@ class TestIndexDemoTeam(DemoIndexCase):
         early = [a for _, a in self.log[:first_embed]]
         self.assertEqual({a["_id"] for a in early}, set(self.documents()))
         for action in early:
+            self.assertEqual(action["_op_type"], "create")
             self.assertNotIn("embedding", action["_source"])
             self.assertNotIn("embedding_model", action["_source"])
             self.assertTrue(action["_source"]["search_text"])
@@ -109,6 +112,16 @@ class TestIndexDemoTeam(DemoIndexCase):
 
         self.assertEqual(self.embedded(), [])
         self.assertEqual(self.documents(), first)
+
+    def test_only_the_first_pass_of_a_team_adds_to_the_cache(self):
+        demo_index.index_demo_team(self.tid)
+        channel = Channel.objects.get(project__team=self.team, kind=CHAT_TYPE_PM)
+        Message.objects.create(channel=channel, sender=self.user, seq=4, body=_bn("typed later"))
+        with mock.patch.object(demo_index.cache, "set_many") as set_many:
+            demo_index.index_demo_team(self.tid)
+
+        self.assertTrue(any("typed later" in t for t in self.embedded()))
+        set_many.assert_not_called()
 
     def test_a_second_run_leaves_the_stored_vectors_alone(self):
         demo_index.index_demo_team(self.tid)
