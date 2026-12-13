@@ -14,6 +14,8 @@ stored, whatever wrote it (MIP-2483):
     stale. No client writes a card: there is no endpoint for it (MIP-2568);
   * **sent again, unchanged**, to a milestone's open chat when tasks join or leave it or one is
     deleted (`schedule_membership_refresh`, MIP-2570): the progress it shows is not in its body;
+    and after a change an open task list shows and the card does not (`push_unchanged`,
+    `schedule_list_refresh`, MIP-3250), because the app reads the list again when it hears a card;
   * **made whole** when a comment arrives on a task that has none (`header_parts`): the comment
     needs a message to thread under, and it used to get a bare title.
 
@@ -317,13 +319,15 @@ def _refresh(
     return card
 
 
-def schedule_refresh(*, task_id=None, milestone_id=None) -> None:
+def schedule_refresh(*, task_id=None, milestone_id=None, push_unchanged: bool = False) -> None:
     """After the current write commits, refresh the task's (or milestone's) card (MIP-1460).
 
     For every write, whoever made it, the app included (MIP-2483): leaving the app's edits to the
     browser left the card stale after any screen that sent no rewrite, and after a tab closed too
     soon. A card that already shows the row is not written, so a browser rewrite that follows costs
     a read. Nothing is scheduled inside `suppress_task_activity()` (bulk seeding and teardown).
+    `push_unchanged` sends such a card all the same, for a change the list shows and the card does
+    not (tags, custom fields, start date, parent, links; MIP-3250).
 
     An observer, like the webhook: best effort, never fails the write.
     """
@@ -333,13 +337,45 @@ def schedule_refresh(*, task_id=None, milestone_id=None) -> None:
 
         def _run() -> None:
             if milestone_id is not None:
-                refresh_milestone_card(milestone_id)
+                refresh_milestone_card(milestone_id, push_unchanged=push_unchanged)
             else:
-                refresh_task_card(task_id)
+                refresh_task_card(task_id, push_unchanged=push_unchanged)
 
         transaction.on_commit(_run, robust=True)
     except Exception:  # noqa: BLE001 — never break a write
         log.warning("card refresh could not be scheduled", exc_info=True)
+
+
+def schedule_list_refresh(project_id, task_ids) -> None:
+    """One signal for a write that changed many tasks of a project in a way their cards do not show
+    (a tag renamed or removed): after the commit, send ONE of their cards again, unchanged, so an
+    open list reads its rows again (MIP-3250). The caller keeps the single saves quiet with
+    `_quiet_row_change`.
+    """
+    try:
+        if activity_suppressed() or not task_ids:
+            return
+
+        def _run() -> None:
+            channel = _pm_channel(project_id)
+            if channel is None:
+                return
+            card = (
+                Message.objects.select_related("channel", "sender")
+                .filter(
+                    channel=channel,
+                    task_id__in=task_ids,
+                    is_thread_reply=False,
+                    deleted_at__isnull=True,
+                )
+                .first()
+            )
+            if card is not None:
+                realtime_push.push_message(card, realtime_push.UPDATED)
+
+        transaction.on_commit(_run, robust=True)
+    except Exception:  # noqa: BLE001 — never break a write
+        log.warning("task list refresh could not be scheduled", exc_info=True)
 
 
 def schedule_membership_refresh(*, milestone_ids=(), parent_task_ids=()) -> None:
@@ -394,7 +430,9 @@ def _announce_memberships(pending: set, asked: set) -> None:
         log.warning("milestone card refresh failed", exc_info=True)
 
 
-def refresh_task_card(task_id, *, announce: bool = True) -> Message | None:
+def refresh_task_card(
+    task_id, *, announce: bool = True, push_unchanged: bool = False
+) -> Message | None:
     """Bring a task's chat card up to date with the row. A milestone's backing task refreshes
     the milestone's card instead. Never raises.
     """
@@ -406,12 +444,15 @@ def refresh_task_card(task_id, *, announce: bool = True) -> Message | None:
             milestone = _fresh_milestone(task_id=task_id)
             if milestone is None:
                 return None
-            return refresh_milestone_card(milestone.milestone_id, announce=announce)
+            return refresh_milestone_card(
+                milestone.milestone_id, announce=announce, push_unchanged=push_unchanged
+            )
         return _refresh(
             task.project,
             task.task_id,
             lambda lang: _task_card_parts(task, lang),
             announce=announce,
+            push_unchanged=push_unchanged,
         )
     except Exception:  # noqa: BLE001 — the task is saved; an observer must not fail the write
         log.warning("task card refresh failed task=%s", task_id, exc_info=True)

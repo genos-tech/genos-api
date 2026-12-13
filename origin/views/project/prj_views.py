@@ -72,6 +72,7 @@ from origin.services.project_statuses import (
 from origin.services.realtime_push import push_membership_removed
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import view_only_project_response
+from origin.services.task_card_post import schedule_list_refresh
 from origin.services.workspace_changes import record as record_workspace_change
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.forged_fields import refuse_forged_fields
@@ -1244,7 +1245,9 @@ class ProjectTagsView(AuthenticatedAPIView):
                 task.tags = updated_tags
                 # `auto_now` is written only for a field named in update_fields.
                 # Without ts_updated_at the delta refresh never sends this row.
+                task._quiet_row_change = True
                 task.save(update_fields=["tags", "ts_updated_at"])
+            schedule_list_refresh(tag.project_id, [task.task_id for task in tasks])
         elif "tag_color" in body or "tag_text_color" in body:
             from origin.models.task.task_models import TaskMaster
 
@@ -1267,7 +1270,9 @@ class ProjectTagsView(AuthenticatedAPIView):
                 task.tags = updated_tags
                 # `auto_now` is written only for a field named in update_fields.
                 # Without ts_updated_at the delta refresh never sends this row.
+                task._quiet_row_change = True
                 task.save(update_fields=["tags", "ts_updated_at"])
+            schedule_list_refresh(tag.project_id, [task.task_id for task in tasks])
 
         return Response(
             {
@@ -1319,7 +1324,9 @@ class ProjectTagsView(AuthenticatedAPIView):
         for task in tasks:
             task.tags = [t for t in task.tags if t.get("tagName") != tag_name]
             # See the rename above: ts_updated_at puts the row in the delta.
+            task._quiet_row_change = True
             task.save(update_fields=["tags", "ts_updated_at"])
+        schedule_list_refresh(tag.project_id, [task.task_id for task in tasks])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
