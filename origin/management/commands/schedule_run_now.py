@@ -31,6 +31,11 @@ class Command(BaseCommand):
     help = 'Run one claimed schedule (started by "Run now").'
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--as-child",
+            action="store_true",
+            help="Set by the service when it starts this run itself. Not for hand use.",
+        )
         parser.add_argument("--schedule", required=True)
         parser.add_argument("--claim", required=True)
 

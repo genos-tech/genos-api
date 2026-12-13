@@ -72,8 +72,8 @@ class BackgroundBase(ScheduleBase):
 
     def run_child(self):
         """What the child process does with what it was started with."""
-        schedule_id, claim = self.spawned[-1]
-        call_command("schedule_run_now", "--schedule", schedule_id, "--claim", claim)
+        # After python and manage.py: the command line the service builds.
+        call_command(*schedule_runner._spawn_argv(*self.spawned[-1])[2:])
 
 
 class HandRunsPerHourTests(BackgroundBase):
