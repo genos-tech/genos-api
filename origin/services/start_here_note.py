@@ -79,6 +79,11 @@ _COPY: dict[str, dict] = {
             "A company with many departments: once you have a team, open “Organising a large "
             "workspace: one team, many departments” in your Genos Guide folder.",
         ],
+        "graph": (
+            "Task graph: open it on a milestone to see when the work will finish, who carries what and what to start now."
+        ),
+        "graph_link": "With pictures: {link}",
+        "graph_label": "The task graph",
         "h_connect": "Connect your AI app",
         "connect_intro": (
             "You can let an AI app such as Claude work in Genos as you. When you approve "
@@ -117,6 +122,11 @@ _COPY: dict[str, dict] = {
             "Spotlight：AI アシスタント。Cmd-K（Windows は Ctrl-K）で開き、見える範囲のことを質問できます。",
             "たくさんの部署がある会社：チームを作ったら、Genos ガイドフォルダの「大きなワークスペースの整え方: 1 つのチームに多くの部署」を開いてください。",
         ],
+        "graph": (
+            "タスクグラフ：マイルストーンから開くと、いつ終わるか、誰が何を持っているか、今すぐ着手するものがわかります。"
+        ),
+        "graph_link": "画像つきの説明：{link}",
+        "graph_label": "タスクグラフ",
         "h_connect": "AI アプリをつなぐ",
         "connect_intro": (
             "Claude などの AI アプリに、あなたとして Genos の中で作業させることができます。"
@@ -157,6 +167,11 @@ _COPY: dict[str, dict] = {
             "todo lo que puedes ver.",
             "Una empresa con muchos departamentos: cuando tengas un equipo, abre «Organising a large workspace: one team, many departments» en la carpeta Genos Guide.",
         ],
+        "graph": (
+            "Gráfico de tareas: ábrelo en un hito para ver cuándo terminará el trabajo, quién lleva qué y qué empezar ya."
+        ),
+        "graph_link": "Con imágenes: {link}",
+        "graph_label": "El gráfico de tareas",
         "h_connect": "Conecta tu app de IA",
         "connect_intro": (
             "Puedes dejar que una app de IA como Claude trabaje en Genos como tú. Al aprobar "
@@ -197,6 +212,11 @@ _COPY: dict[str, dict] = {
             "questions sur tout ce que vous pouvez voir.",
             "Une entreprise avec plusieurs départements : une fois votre équipe créée, ouvrez « Organising a large workspace: one team, many departments » dans le dossier Genos Guide.",
         ],
+        "graph": (
+            "Graphique des tâches : ouvrez-le sur un jalon pour voir quand le travail sera fini, qui porte quoi et quoi commencer maintenant."
+        ),
+        "graph_link": "En images : {link}",
+        "graph_label": "Le graphique des tâches",
         "h_connect": "Connectez votre app d'IA",
         "connect_intro": (
             "Vous pouvez laisser une app d'IA comme Claude travailler dans Genos en votre nom. "
@@ -241,6 +261,11 @@ _COPY: dict[str, dict] = {
             "उसके बारे में पूछें।",
             "कई विभागों वाली कंपनी: टीम बनने के बाद Genos Guide फ़ोल्डर में “Organising a large workspace: one team, many departments” खोलें।",
         ],
+        "graph": (
+            "कार्य ग्राफ़: इसे किसी माइलस्टोन पर खोलें और देखें कि काम कब पूरा होगा, किसके पास क्या है और अभी क्या शुरू करना है।"
+        ),
+        "graph_link": "चित्रों के साथ: {link}",
+        "graph_label": "कार्य ग्राफ़",
         "h_connect": "अपना AI ऐप कनेक्ट करें",
         "connect_intro": (
             "आप Claude जैसे AI ऐप को अपनी ओर से Genos में काम करने दे सकते हैं। कनेक्शन मंज़ूर "
@@ -278,6 +303,9 @@ _COPY: dict[str, dict] = {
             "Spotlight：AI 助手。按 Cmd-K（Windows 为 Ctrl-K），即可询问你能看到的任何内容。",
             "有多个部门的公司：创建团队后，请在 Genos Guide 文件夹中打开《Organising a large workspace: one team, many departments》。",
         ],
+        "graph": ("任务图：在里程碑上打开它，查看工作何时完成、谁负责什么，以及现在该开始什么。"),
+        "graph_link": "图文说明：{link}",
+        "graph_label": "任务图",
         "h_connect": "连接你的 AI 应用",
         "connect_intro": (
             "你可以让 Claude 等 AI 应用以你的身份在 Genos 中工作。批准连接时会显示它请求的权限；"
@@ -315,6 +343,11 @@ _COPY: dict[str, dict] = {
             "أي شيء يمكنك رؤيته.",
             "شركة بها أقسام كثيرة: بعد إنشاء فريقك، افتح «Organising a large workspace: one team, many departments» في مجلد Genos Guide.",
         ],
+        "graph": (
+            "الرسم البياني للمهمة: افتحه من أي مرحلة لترى متى ينتهي العمل، ومن يتولى ماذا، وما الذي تبدأ به الآن."
+        ),
+        "graph_link": "بالصور: {link}",
+        "graph_label": "الرسم البياني للمهمة",
         "h_connect": "اربط تطبيق الذكاء الاصطناعي",
         "connect_intro": (
             "يمكنك السماح لتطبيق ذكاء اصطناعي مثل Claude بالعمل في Genos نيابةً عنك. عند الموافقة "
@@ -377,16 +410,27 @@ def mcp_url() -> str:
     return mcp_oauth.resource_identifier()
 
 
+def docs_url(page: str) -> str:
+    """A public docs page, or "" when the app's own address is not known."""
+    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").rstrip("/")
+    return f"{base}/docs/{page}" if base else ""
+
+
 def quick_start_url() -> str:
     """The public quick start page (MIP-2692), or "" when the app's own address is not known."""
-    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").rstrip("/")
-    return f"{base}/docs/quick-start" if base else ""
+    return docs_url("quick-start")
 
 
 def _markdown(locale: str) -> str:
     copy = _COPY[locale]
     lines = [copy["intro"], ""]
-    lines += [f"- {bullet}" for bullet in copy["bullets"]]
+    # The task graph follows the Tasks bullet (the second one), with its picture guide (MIP-3207).
+    graph = copy["graph"]
+    graph_url = docs_url("task-graph")
+    if graph_url:
+        graph += " " + copy["graph_link"].format(link=f"[{copy['graph_label']}]({graph_url})")
+    bullets = [*copy["bullets"][:2], graph, *copy["bullets"][2:]]
+    lines += [f"- {bullet}" for bullet in bullets]
 
     url = mcp_url()
     lines += ["", f"## {copy['h_connect']}", "", copy["connect_intro"], ""]

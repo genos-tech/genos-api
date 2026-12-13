@@ -27,9 +27,10 @@ SECTION_MAX_CHARS = 1200
 
 _CJK_RE = re.compile(r"[぀-ヿ㐀-鿿]")
 _WORD_RE = re.compile(r"[a-z0-9]+")
+# "them" is here because `_stem` turns "theme" into it.
 _STOP = frozenset(
     "a an and are as at be by can do does for from genos how i in is it me my of on or the "
-    "to turn what where which with you your change set make find want need should would".split()
+    "to turn what where which with you your change set make find want need should would them".split()
 )
 
 # Japanese words a question may carry -> the English terms they stand for in the English manual.
@@ -87,6 +88,11 @@ _JA_TERMS: dict[str, str] = {
     "スレッド": "thread",
     "タスク": "tasks",
     "プロジェクト": "projects",
+    "タスクグラフ": "task graph",
+    "ラインマップ": "line map",
+    "作業量": "workload",
+    "ランウェイ": "runway",
+    "稼働日": "working days",
     "マイルストーン": "milestones",
     "スプリント": "sprints",
     "カレンダー": "calendar",

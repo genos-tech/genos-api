@@ -107,6 +107,24 @@ class SeedingFromTheManualTests(BaseAPITestCase):
         self.assertIn("Settings A-Z", titles)
         self.assertEqual(titles, {t["title"] for t in guide_manual.manual_topics("en")})
 
+    def test_a_new_members_guide_describes_the_task_graph_views_and_working_days(self):
+        # MIP-3207: the features of December 2026, in both editions, each under its own heading.
+        for lang, title, headings in (
+            ("en", "Task graph: ", ("Graph", "Line map", "Workload", "Runway", "Working days")),
+            (
+                "ja",
+                "タスクグラフ: ",
+                ("グラフ", "ラインマップ", "作業量", "ランウェイ", "稼働日"),
+            ),
+        ):
+            with self.subTest(lang=lang):
+                body = next(
+                    b for t, b in guide_notes.current_guide_notes(lang) if t.startswith(title)
+                )
+                found = [_text([b]) for b in body if b["type"] == "heading"]
+                for heading in headings:
+                    self.assertIn(heading, found)
+
     def test_add_company_notes_writes_the_manuals_version(self):
         with mock.patch("origin.services.demo_seeder.kick_off_demo_reindex"):
             guide_notes.seed_guide_notes(self.user, self.team)
