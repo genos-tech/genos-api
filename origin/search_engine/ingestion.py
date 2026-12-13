@@ -300,40 +300,47 @@ def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
 
     Only chunks with no tracking row are written, and with `create`, so a document another writer
     embedded meanwhile is never replaced by one without a vector. The caller must then index the
-    same entities in full. Returns the number of chunks written.
+    same entities in full. One lookup, one bulk write and one insert for the whole set (a visitor
+    waits for this). Returns the number of chunks written.
     """
-    written = 0
     model = get_active_embedding_model_name()
-    for entity in entities:
-        chunks = {c.chunk_id: c for c in entity.chunks}
-        if not chunks:
-            continue
-        known = set(
-            RagChunk.objects.filter(chunk_id__in=list(chunks)).values_list("chunk_id", flat=True)
-        )
-        fresh = [cid for cid in chunks if cid not in known]
-        if not fresh:
-            continue
-        actions = []
-        for cid in fresh:
-            action = _to_os_doc(chunks[cid], [], model)
-            del action["_source"]["embedding"], action["_source"]["embedding_model"]
-            action["_op_type"] = "create"
-            actions.append(action)
-        failed = _bulk_index(actions).failed
-        landed = {cid for cid in fresh if cid not in failed}
-        _upsert_tracking(
-            entity_type=entity.entity_type,
-            entity_id=entity.entity_id,
-            chunks=chunks,
-            hashes={cid: hash_text(chunks[cid].search_text or "") for cid in landed},
-            meta_hashes={cid: _meta_fingerprint(chunks[cid]) for cid in landed},
-            model=VECTOR_PENDING,
-            affected_ids=landed,
-        )
-        written += len(landed)
+    chunks = {c.chunk_id: (entity, c) for entity in entities for c in entity.chunks}
+    if not chunks:
+        return 0
+    known = set(
+        RagChunk.objects.filter(chunk_id__in=list(chunks)).values_list("chunk_id", flat=True)
+    )
+    fresh = [cid for cid in chunks if cid not in known]
+    if not fresh:
+        return 0
+    actions = []
+    for cid in fresh:
+        action = _to_os_doc(chunks[cid][1], [], model)
+        del action["_source"]["embedding"], action["_source"]["embedding_model"]
+        action["_op_type"] = "create"
+        actions.append(action)
+    failed = _bulk_index(actions).failed
+    landed = sorted(cid for cid in fresh if cid not in failed)
+    # A row another writer made meanwhile is kept: it describes a document with a vector.
+    RagChunk.objects.bulk_create(
+        [
+            RagChunk(
+                chunk_id=cid,
+                entity_type=chunks[cid][0].entity_type,
+                entity_id=chunks[cid][0].entity_id,
+                chunk_type=chunks[cid][1].chunk_type,
+                team_id=chunks[cid][1].team_id,
+                text_hash=hash_text(chunks[cid][1].search_text or ""),
+                meta_hash=_meta_fingerprint(chunks[cid][1]),
+                embedding_model=VECTOR_PENDING,
+                index_schema_version=INDEX_SCHEMA_VERSION,
+            )
+            for cid in landed
+        ],
+        ignore_conflicts=True,
+    )
     _refresh_if_deferred()
-    return written
+    return len(landed)
 
 
 def ingest_conversation_run(run) -> bool:
