@@ -49,7 +49,9 @@ _LANES = {
 }
 
 
-def index_demo_team(team_id: str, entity_types: Optional[list[str]] = None) -> ingestion.IngestionStats:
+def index_demo_team(
+    team_id: str, entity_types: Optional[list[str]] = None
+) -> ingestion.IngestionStats:
     """`ingest_all(team_id=...)` for a demo team, faster."""
     wanted = set(entity_types or ingestion.TEAM_SCOPED_ENTITY_TYPES)
     entities = list(_team_entities(str(team_id), wanted))
