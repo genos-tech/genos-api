@@ -16,6 +16,9 @@ Request body (JSON):
       "use_vector":    true                               # optional, default true
     }
 
+The answer carries `"indexing": true` while the team's index is still being built (a new demo
+workspace, MIP-3244): an empty answer then does not mean there is nothing to find.
+
 Authenticated `request.user.id` is used as the ACL filter — clients
 do not need to pass user_id explicitly.
 """
@@ -27,6 +30,7 @@ from origin.search_engine.metered import metered_request
 from origin.search_engine.search import memory_exclude_lanes, search
 from origin.search_engine.search_budget import SearchUnavailable, search_slot
 from origin.search_engine.shared_answers import readable_hits
+from origin.search_engine.team_reindex import is_indexing
 from origin.services.archive import mark_archived_hits
 from origin.services.live_projects import gone_project_ids
 from origin.services.throttles import SearchThrottle, with_defaults
@@ -148,6 +152,9 @@ class SearchView(AuthenticatedAPIView):
         # and the spend stays grouped under the ask's request_id —
         # that's `metered_request`'s re-entrancy, not an accident.
         # MIP-2898: only so many searches at once, so the rest of the API keeps its threads.
+        # MIP-3244: asked before the search, so a run that ends during it cannot leave an empty
+        # answer that looks final.
+        indexing = is_indexing(team_id)
         with search_slot() as free:
             if not free:
                 return _try_again("search_busy")
@@ -183,4 +190,6 @@ class SearchView(AuthenticatedAPIView):
             )
         # MIP-1852: archived items stay found and ranked as before; the row says it is archived.
         mark_archived_hits(result.get("results") or [])
+        if indexing:
+            result["indexing"] = True
         return Response(result, status=status.HTTP_200_OK)

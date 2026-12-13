@@ -59,6 +59,19 @@ class BackgroundProvisionTests(BaseAPITestCase):
         res = self.client.post("/api/v2/user/demo/workspace/")
         self.assertEqual(res.json(), {"status": "ready"})
 
+    def test_a_search_says_the_index_is_not_ready_until_it_is(self):
+        from origin.search_engine import team_reindex
+
+        data = self._sign_in([])
+        body = {"query": "homepage", "team_id": data["team_id"]}
+        with mock.patch("origin.search_engine.views.search", side_effect=lambda **_: {"results": []}):
+            res = self.client.post("/api/v2/search/", body, format="json")
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertIs(res.json().get("indexing"), True)
+            team_reindex._clear_indexing(data["team_id"])
+            res = self.client.post("/api/v2/search/", body, format="json")
+        self.assertNotIn("indexing", res.json())
+
     def test_a_second_build_adds_nothing(self):
         spawned = []
         data = self._sign_in(spawned)
