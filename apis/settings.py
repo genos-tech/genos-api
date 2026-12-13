@@ -68,12 +68,15 @@ if _private_domain and _private_domain not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_private_domain)
 
 # Refuse requests that did not come through the edge proxy (MIP-3088,
-# origin/middleware/edge_secret.py). OFF unless the secret is set; a comma-separated list, for
-# changing the value. With `EDGE_ENFORCE` off, answers only say whether the header arrived.
-EDGE_SHARED_SECRETS = [
-    k.strip() for k in os.environ.get("EDGE_SHARED_SECRET", "").split(",") if k.strip()
-]
-EDGE_ENFORCE = os.environ.get("EDGE_ENFORCE", "").strip().lower() in {"1", "true", "yes", "on"}
+# origin/middleware/edge_secret.py). OFF unless the secret is set; with
+# `GENOS_EDGE_ENFORCE` off, answers only say whether the header arrived.
+GENOS_EDGE_SECRET = os.environ.get("GENOS_EDGE_SECRET", "").strip()
+GENOS_EDGE_ENFORCE = os.environ.get("GENOS_EDGE_ENFORCE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 
 # -- Unified messaging dual-write (Track B Phase 1) --------------------------
@@ -127,7 +130,7 @@ MIDDLEWARE = [
     # it times every layer below and its line carries the reference.
     # `REQUEST_PERF_LOG=0` removes it.
     "origin.middleware.request_perf.RequestPerfMiddleware",
-    # Off unless EDGE_SHARED_SECRET is set: refuses requests that did not come through the
+    # Off unless GENOS_EDGE_SECRET is set: refuses requests that did not come through the
     # edge proxy (MIP-3088). Early, so a refused request costs nothing further down.
     "origin.middleware.edge_secret.EdgeSecretMiddleware",
     # Behind Cloudflare, puts the visitor's address (CF-Connecting-IP, trusted only when the
