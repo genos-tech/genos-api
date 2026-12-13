@@ -67,6 +67,17 @@ _private_domain = os.environ.get("RAILWAY_PRIVATE_DOMAIN", "").strip()
 if _private_domain and _private_domain not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_private_domain)
 
+# Refuse requests that did not come through the edge proxy (MIP-3088,
+# origin/middleware/edge_secret.py). OFF unless the secret is set; with
+# `GENOS_EDGE_ENFORCE` off, answers only say whether the header arrived.
+GENOS_EDGE_SECRET = os.environ.get("GENOS_EDGE_SECRET", "").strip()
+GENOS_EDGE_ENFORCE = os.environ.get("GENOS_EDGE_ENFORCE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+
 
 # -- Unified messaging dual-write (Track B Phase 1) --------------------------
 #
@@ -119,6 +130,9 @@ MIDDLEWARE = [
     # it times every layer below and its line carries the reference.
     # `REQUEST_PERF_LOG=0` removes it.
     "origin.middleware.request_perf.RequestPerfMiddleware",
+    # Off unless GENOS_EDGE_SECRET is set: refuses requests that did not come through the
+    # edge proxy (MIP-3088). Early, so a refused request costs nothing further down.
+    "origin.middleware.edge_secret.EdgeSecretMiddleware",
     # Behind Cloudflare, puts the visitor's address (CF-Connecting-IP, trusted only when the
     # peer Railway saw is a Cloudflare range) where NUM_PROXIES=1 reads it (MIP-2235). Before
     # anything that reads the client address; a no-op without Cloudflare.
