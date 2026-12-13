@@ -113,4 +113,4 @@ marked "(proposed)". Post a new one when a line stops being true.
 
 Not Closed after the hand-off: it also has the five Waiting lines.
 
-Source: [Genos skills v0.8.18](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.18/plugins/genos-sales/skills/pipeline-review/SKILL.md), the runbook this skill was made from.
+Source: [Genos skills v0.8.19](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.19/plugins/genos-sales/skills/pipeline-review/SKILL.md), the runbook this skill was made from.

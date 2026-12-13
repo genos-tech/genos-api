@@ -202,6 +202,16 @@ PATCHES: dict[str, list[tuple[str, str]]] = {
         ),
     ],
     "record-decision": [(", or `edit_note_block` for one passage", "")],
+    # over the size limit: the section only sums up the "You get" line, the steps and the "Never" list
+    "plan-project": [
+        (
+            "## Leaves behind\nA milestone, its tasks with blockers and parents, and a plan note "
+            "linked from the milestone's task. In investigation mode: a milestone, one task that "
+            "waits for decisions, one plan. Nothing that changes other work or involves other "
+            "people without a yes.\n\n",
+            "",
+        )
+    ],
     "account-brief": [
         (
             'then again with `order: "newest"` and `updated_after` 60 days back',

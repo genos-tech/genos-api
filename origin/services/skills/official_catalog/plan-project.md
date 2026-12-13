@@ -27,9 +27,6 @@ You get: a milestone with a goal, an order of work and 3 to 10 tasks wired with 
 4. Set the task Pending with the reason "Waits for your decisions: ...", then `add_comment` in the Waiting form (the completion comment below: why, who, the decisions with your recommendations, when, what happens next), and answer: how hard, your recommendation, the decisions to make, the plan as a link.
 5. When they answer, write what they decided with /record-decision and update the same plan. What they put off stays open and the task stays Pending. "Your recommendation is fine" covers only the choices they have seen: show any other choice and wait. Close the task only when every choice is made and seen. Then offer the build tasks (steps 3 to 7 into this milestone, `existing_milestone_id`).
 
-## Leaves behind
-A milestone, its tasks with blockers and parents, and a plan note linked from the milestone's task. In investigation mode: a milestone, one task that waits for decisions, one plan. Nothing that changes other work or involves other people without a yes.
-
 ## Never
 - Turn work with several steps into one big task with sub-tasks, or create a build task while the person still investigates or decides.
 - Create a project, or tasks without a body, parent or blockers (a task that starts at once says so), or stop before the read-back.
@@ -83,7 +80,7 @@ Run this every time you create a task, one or many, or a milestone with tasks. A
 2. **A parent that will outlive the new task.** Either a task (`parent_task_id`) or a milestone (`milestone_id`), **never both**. Not the task you are working on: it closes with its change and its open children then read as closed. Several siblings of one outcome go under one parent task (or one milestone), not flat at the top. Nothing fits and the work is its own outcome: suggest a new milestone and say why; never create a project without asking. Nothing fits and it is a bug or small work: propose one standing parent task, "Backlog: bugs and small changes" (it stays Open), in the same reply. After a yes create it. Once it exists, move every task with no parent under it, also the one being worked on or just closed.
 3. **What blocks it, and what it blocks.** Read the neighbours that already exist: `list_tasks` on the parent or milestone, and `list_task_dependencies` (with `milestone_id` for a milestone). Look for tasks it must wait for and tasks that must wait for it, including old ones. A task with no blocker is fine only when it can start at once; say "starts at once" in the plan you show. A task with no parent and no milestone is never fine.
 4. **Ids only from read results.** Every parent, milestone and blocker id comes from a tool result in this conversation (`list_tasks`, `list_milestones`, `search_knowledge_base`, `create_task`). Never from memory, never guessed.
-5. **Show it before writing.** The plan or draft lists, for each task: parent or milestone, blocked by, blocks (or "starts at once").
+5. **Show it first only when a yes is needed.** The person's own new work (they gave it to you to do, or asked for the task) needs no yes: create it, then say in one line what you created, with its link. Show it and wait for a yes first when they only mentioned a problem in passing, it is work you thought of yourself, it would assign or mention other people, it changes work that already exists (also a link that makes an existing task wait), they asked to see it before it is saved, or the skill you are running says to ask. The plan or draft lists, for each task: parent or milestone, blocked by, blocks (or "starts at once").
 
 ## Reference: Completion comment
 
@@ -111,4 +108,4 @@ For someone who was not here. All five lines:
 Change the status first, then post this, so it is the latest comment. A name or date nobody gave you is
 marked "(proposed)". Post a new one when a line stops being true.
 
-Source: [Genos skills v0.8.18](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.18/plugins/genos/skills/plan-project/SKILL.md), the runbook this skill was made from.
+Source: [Genos skills v0.8.19](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.19/plugins/genos/skills/plan-project/SKILL.md), the runbook this skill was made from.

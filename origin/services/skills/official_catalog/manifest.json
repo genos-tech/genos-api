@@ -1,7 +1,7 @@
 {
-  "release": "v0.8.18",
+  "release": "v0.8.19",
   "source": "https://github.com/genos-tech/genos-claude-plugin",
-  "docs_ref": "ab635349def8ccf4080002bd5cac82a4cf0e5cfa",
+  "docs_ref": "67c8196482bfc05b54068269b9c0fafc2d386475",
   "skills": [
     {
       "slug": "comments-waiting-on-me",
