@@ -89,7 +89,7 @@ class CardIsWrittenInTheMakersLanguageTests(CardPostBase):
                 "Effortレベル：—",
                 "担当者：",
                 "報告者：",
-                "期限：📅 —",
+                "締切：📅 —",
                 "",
             ],
         )

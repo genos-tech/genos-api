@@ -18878,6 +18878,337 @@
     "commit": "d6015c9e",
     "date": "2026-08-09",
     "sha256": "b8a7173ca57e3e1639b05e174b4f8c79e1ef590a71544a8dffe14fb934eec1a4"
+   },
+   {
+    "commit": "24e13cd3",
+    "date": "2026-12-11",
+    "sha256": "8718d3535cd343feac563b6a07210da98aad576cce96a623c11d5cf1fb942f40",
+    "body": [
+     {
+      "id": "2163ad39-00e3-4915-b1ca-31b441f3956b",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロジェクト",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "52f59763-2f72-49fa-a038-3d2ad4df3ce0",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロジェクトとは、タスク、マイルストーン、スプリント、および専用のチャットチャンネルをまとめる容器のようなものです。「タスク」サイドバーからプロジェクトを作成し、公開（チーム全員に表示）または非公開（メンバーのみ表示）に設定できます。各プロジェクトには短縮コードが割り当てられるため、タスクには「WRD-12」のような読みやすいIDが付与されます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "c1c1b0ed-7064-4864-bb89-d080f0b89cab",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロジェクトオーナーは、タスクごとにプロジェクト固有のカスタムフィールドを定義したり、特定のフィールドを必須項目に指定したり、再利用可能なタスク本文テンプレートを設定したりすることができます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "367cf36f-2284-4413-94a9-8445b383c38d",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロジェクトラベルは、サイドバー内のプロジェクトをグループ分けし、サイドバーではラベルごとにフィルタリングすることができます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "d59f1442-c0c8-4ae6-a2a1-88c7da33dc4c",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "5b4d1f5c-7dfa-4a04-9652-101c0fa9d7da",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "タスク",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "6a3afe67-72b2-4c2c-9f6f-5f6af4608d10",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "タスクには、ステータス（「未処理」、「進行中」、「保留中」、「ブロック中」、「完了」、「Rejected」（対応しない））、優先度、担当者、任意の共同作業者、期限、タグ、およびその下にコメントが記載された詳細な説明があります。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "aa05c11f-ab65-42a4-a248-7893649babc6",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "作業をサブタスクに分割します。タスクのページには、そのタスクのサブツリー全体が表示されます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "af69b7ed-81a1-48dd-aaf2-21400ae7dda9",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "依存関係：タスクBがタスクAによってブロックされていることを示します。Genosは、ブロックされているタスクのステータスを自動的に「ブロック中」に設定し、ブロック元が完了するとそのステータスを解除します。タスクグラフビューでは、依存関係の全体像が表示されます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "9cc58bf0-92d7-40e9-b50a-74e90aa64ea9",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "「タスクの重み（1～25）」は、優先度と時間的プレッシャーを組み合わせたもので、「次に何をすべきか」という問いに対する答えとなるものです。チームのキャパシティやペースの把握は、これを基盤としています。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "3c9174f4-d461-4876-8c5d-b2d8c91f73b1",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "コメントでは@メンションやリアクションが利用でき、タスクへの変更はすべて「アクティビティ」フィードに記録されます。これは、タスクごとの変更履歴となります。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "e32cca06-9094-4a8b-8972-540fc4c16874",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "42958322-0d46-4bc7-ba31-b979ebbcaaf6",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "マイルストーンとスプリント",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "76a8a8b6-a091-4ca2-9d4b-08599816384c",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "マイルストーンは、特定の日付を目標とするタスクをまとめ、進捗状況を表示します。タスクを割り当てると、その完了状況を追跡します。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "74bba14c-6a6e-459d-9603-71bf5eebbc7d",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "スプリントは各プロジェクトに定期的なリズムをもたらします。スプリントボードには現在のスプリントのタスクがステータス別に表示され、タスクテーブルではフィルタリングや並べ替えが可能なスプレッドシート形式で表示されます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "385dac07-1471-4bf6-bfa1-0c823d7ae963",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "フィルター（担当者、ステータス、タグなど）は、名前を付けたフィルターセットとして保存し、プロジェクト内で共有することができます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "112641b8-23a3-4212-89b9-7a1c80cd9dae",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "d97acedb-fe3c-4953-a453-293b6354597e",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "GitHub",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "85eb4091-c069-4db5-87c0-9837b0b7f2d1",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "「設定」→「連携」でGitHubを連携させると、プルリクエストをタスクにリンクできます。リンクされたタスクは、そのプルリクエストがマージされると自動的にクローズされます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "a35b5fb1-3f85-4c57-bb6b-861fca3c7006",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     }
+    ]
    }
   ],
   "チャット：メッセージ、スレッド、メンション": [
@@ -22263,6 +22594,674 @@
     "commit": "b1db4c51",
     "date": "2026-11-24",
     "sha256": "87d2d200ff7a2fa17015fa16cbbc4fac4f271bf6d24dca33f03d4b81f58ac300"
+   },
+   {
+    "commit": "24e13cd3",
+    "date": "2026-12-11",
+    "sha256": "8a0b6070b9cca7c7b8e4a42ae082663fb1729d82178ab35c4d04e5380040cd81",
+    "body": [
+     {
+      "id": "17cc75bc-408e-4822-88e4-ae3b2db104b1",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "このページの読み方",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "f2208268-4df3-4a24-b86f-d4ce919d1a06",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "Genosは、ユーザーがソフトウェア開発者であることを前提としていません。以下に、業務の種類ごとに1つの基本レイアウトを示します。最も近いものを選び、残りは無視してください。これらはすべて、同じ3つの要素（チャット、タスク、ノート）を異なる配置で組み合わせたものなので、ここに示されているものには、すでに持っていない設定は必要ありません。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "909bf32e-15c3-4584-a6f7-d2683ba83634",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "676742f2-6081-4d70-9de6-71d70df93ed5",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "エンジニア",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "dbe2085b-0bb5-4a89-886f-776209c95af6",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "サービスまたはリポジトリごとに1つのプロジェクトを作成します。GitHubを連携させてプルリクエストをタスクに紐付け、プルリクエストがマージされた際にタスクを完了するように設定すれば、ボードは自動的に最新の状態に保たれます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "cf873d83-e100-49bb-89ad-d99161472201",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "真のブロック要因には依存関係を活用しましょう。BがAによってブロックされているとマークすると、Genosが自動的にBの「ブロック中」ステータスを設定・解除します。グラフビューでは、実際にリリースを妨げている要因が確認できます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "6425a89e-8ebc-4d14-b662-e7d4946bc74a",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "設計ドキュメントをタスクノートとして保存し、計画が作業に反映されるようにするとともに、チャンネル全体を読む代わりに、Genosに「今週、#APIでは何が変更されましたか？」といった質問を投げかけましょう。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "076258fc-f4a4-43f1-99ed-d1528f3cecd1",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "40efe03c-097d-4a2f-8d96-ce9929f23667",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロダクト／プロジェクトマネージャー",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "c9745dcc-5b4b-4384-a511-bf333a9e822e",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "期限付きの成果物には「マイルストーン」、ペース管理には「スプリント」、スプレッドシート形式での表示が必要な場合は「タスクテーブル」を活用しましょう。繰り返し設定しているフィルターは、名前付きフィルターセットとして保存し、プロジェクト内で共有しましょう。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "54d65be8-a475-452c-b893-65ef3ade067e",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロセスに必要なカスタムフィールドを定義し、それらを必須項目として設定してください。そうすることで、タスクが不完全な状態で登録されるのを防ぐことができます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "6ae97a4c-02ee-4c68-8d9c-e68f945fcbfd",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "「タスクの重み」「キャパシティ」「ペース」の各ビューは、「この計画は現実的か？」という疑問に答えます。また、上位プランのプロアクティブダイジェストにより、スタンドアップミーティングが行われる前に、期限切れや滞っている作業が明らかになります。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "b65c21e8-5dfc-4ac3-888e-9f8e87b62770",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "自分で情報を集めて進捗をまとめる代わりに、Genosへ状況を質問しましょう。「金曜日までにリスクとなる要素は何か？」「前回のスプリントで何を完了させたか？」",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "7d65d616-1c19-41ae-8d93-367ad60d8849",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "aff71896-1e24-4f2d-a217-033f435ee9d8",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "マーケティング",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "a98bc94d-15ca-4118-83b3-7ad129d5f6cc",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "キャンペーンまたはチャネルごとに1つのプロジェクトを作成し、公開日ごとにマイルストーンを設定します。媒体（ブログ、メール、SNS、有料広告）ごとにタグを付け、それらを1つずつ絞り込んでいきます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "859eb4d6-95b4-4a43-8e11-21c2f99968f5",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "ノートに下書きを作成し、複数の人が同じドキュメントに同時に書き込めるようにし、下書きの上にはタスクノートとして概要を記載しておいてください。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "d5587685-feb3-4f54-9c68-69cd3b475c8d",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "キャンペーンのチャンネルでは、作業に対する承認情報を常に紐付けておきます。最終承認済みのアセットをチャンネルにピン留めしておけば、先週のバージョンが誤って出荷されるのを防げます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "489fd6e5-d920-4e9b-b0ee-9c8adc3fcb4a",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "c2527202-a651-44e3-866a-5d8978ed5e51",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "調査と分析",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "84a7b569-3e4a-47ad-8b62-bce36173f97c",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "情報源やインタビューごとに1つのノートを作成し、研究ごとに1つのフォルダーにまとめ、未解決の質問ごとに1つのタスクを設定します。ノートは収集した資料であり、タスクは未解決の課題です。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "0809737d-3d78-4497-a630-d6bee26881ae",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "Genosは出典を明記しているため、インタビューの資料一式を調べてみれば、確認可能な答えが得られます。引用する前に、出典となったノートをクリックして内容を確認してください。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "d28c1607-1167-4a9a-a870-01888c88e4c6",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "1つの長い文書に対して、そのノートの「質問」ボタンから質問を投げかけ、その回答を新しいノートとして保存することで、生の資料の上に要約の層を構築することができます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "d8b4245f-a13a-473e-b005-a9bedb7d47f0",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "e4db491b-facf-4666-b146-d0b48de50297",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "学生",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "17bf8859-ae67-45b3-b8c8-e79e01d9d328",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "科目ごとに1つのプロジェクト、試験や締め切りごとに1つのマイルストーン、そして科目ごとのフォルダーに講義ノート。提出期限を設定することで、すべての科目を1つのカレンダーにまとめられます。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "e2da1a43-e3e3-4ff2-bfd0-e313dc6fcd64",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "チャットの横にある「毎日のToDo」パネルは、勉強の時間にぴったりです。これは、実際の課題とは別の、1日ごとのチェックリストです。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "114f5e54-49ba-4cfa-8f20-13c7c95d0d93",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "試験の前に、自分のノートに質問を投げかけてみましょう――「弾力性について書いた内容を説明してください」といった具合に――、また、グループチャットを活用して勉強会を開きましょう。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "39fbe12f-343b-43d5-81a4-983ed7f9378d",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "105e176e-04e0-4374-a017-1f4401c2c9ae",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "運用、バックオフィス、サポート",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "7a325336-4e0f-4750-a3e9-ad9049212386",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "繰り返し行う手順は、チェックリストとしてノートにまとめ、実行ごとに1つのタスクとして記載します。タスク本文のテンプレートを再利用することで、各実行は誰かの記憶に頼るのではなく、同じ手順から開始できるようになります。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "1d7a9f10-abcc-445a-86b2-787e9f4555d9",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "プロセスごとに1つのプロジェクト（オンボーディング、請求書発行、ベンダー評価など）を設定し、絶対に欠けてはならない詳細情報については必須項目として指定します。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "8b627ffc-f542-44e6-9a3a-846ac881bb29",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "メッセージにフラグを立てて、チャットで届いたリクエストを個人的なフォローアップ事項に変え、追跡が必要なものはタスクとして登録し、誰かの頭の中だけで終わらないようにしましょう。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "50de5481-aad4-4d2f-98b5-a311d3ed7429",
+      "type": "bulletListItem",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "すべてのタスクには、誰が、何を、いつ変更したかというアクティビティ履歴が記録されており、これは通常、監査で求められる情報そのものです。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "0d87201f-c37c-4849-b702-baae28ea1c8a",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "6270da9a-1a96-45c1-b2d4-dd37064f74d8",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "どんな仕事でも",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "4ef78c16-4150-4cbd-8c32-7900bd5782da",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "これらすべてに共通する仕組みとは、チャットでの議論、タスクとしてのコミットメント、ノートにまとめられた永続的な知識――そして、これら3つすべてをGenosが読み取ることで、自分で探し回る必要がなく、質問するだけで済むようにすることです。完璧な構造を目指すよりも、まずは実際のプロジェクトを1つ始めてみましょう。構造は後で簡単に変更できますし、空っぽのワークスペースからは何も学べないからです。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "3c73215a-123f-478f-9522-66df5d564a4a",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     },
+     {
+      "id": "715a7eea-f476-4414-8769-133ef74e5751",
+      "type": "heading",
+      "props": {
+       "level": 3,
+       "textColor": "default",
+       "isToggleable": false,
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "会社全体で使う",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "b8cd50e5-fa4a-4228-bbd6-463a0349fc8c",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [
+       {
+        "text": "たくさんの部署がある会社でGenosを使い始めるときは、このフォルダの最後の2つのノート「大きなワークスペースの整え方: 1 つのチームに多くの部署」と「会社で Genos を始める: オーナー向けチェックリスト」を読んでください。",
+        "type": "text",
+        "styles": {}
+       }
+      ],
+      "children": []
+     },
+     {
+      "id": "3ece20ce-31f9-40c2-b639-3ba109218446",
+      "type": "paragraph",
+      "props": {
+       "textColor": "default",
+       "textAlignment": "left",
+       "backgroundColor": "default"
+      },
+      "content": [],
+      "children": []
+     }
+    ]
    }
   ],
   "他の会社との連携：チーム間共有": [
