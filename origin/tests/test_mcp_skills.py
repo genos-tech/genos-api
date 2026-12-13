@@ -476,6 +476,37 @@ class RunTests(McpSkillBase):
         self.assertNotIn("may only read", act["instructions"])
         self.assertEqual(act["tool_level"], "act")
 
+    def test_an_official_act_skill_follows_its_own_rule_on_when_to_ask(self):
+        official = self.public_skill(slug="ours", tool_level="act", body_markdown="OURS")
+        Skill.objects.filter(pk=official.pk).update(is_official=True)
+        _, data = self.ok("run_skill", skill="ours")
+        self.assertEqual(data["author"], "official")
+        text = data["instructions"]
+        self.assertIn("Its text says when to ask the person before one: follow that rule", text)
+        # A text that says nothing still asks.
+        self.assertIn("where it does not say", text)
+        self.assertNotIn("Before each one", text)
+        self.assertIn("Never delete", text)
+        self.assertIn(run.CANNOT_CHANGE_RULES, text)
+
+    def test_an_official_read_skill_may_still_only_read(self):
+        official = self.public_skill(slug="ours", tool_level="read", body_markdown="OURS")
+        Skill.objects.filter(pk=official.pk).update(is_official=True)
+        _, data = self.ok("run_skill", skill="ours")
+        self.assertIn("may only read", data["instructions"])
+        self.assertNotIn("follow that rule", data["instructions"])
+
+    def test_every_other_authors_act_skill_waits_for_a_yes_before_each_change(self):
+        self.skill(self.user, slug="mine", tool_level="act")
+        self.skill(self.user2, "team", slug="theirs", tool_level="act")
+        self.public_skill(slug="stranger", tool_level="act")
+        for slug, author in (("mine", "you"), ("theirs", "teammate"), ("stranger", "outside")):
+            _, data = self.ok("run_skill", skill=slug)
+            self.assertEqual(data["author"], author)
+            self.assertIn("Before each one", data["instructions"], slug)
+            self.assertIn("wait for their yes", data["instructions"], slug)
+            self.assertNotIn("follow that rule", data["instructions"], slug)
+
     def test_an_outside_authors_skill_may_only_lead_to_a_new_task_note_or_todo(self):
         # Main's agreed rule (MIP-2044): a stranger's skill keeps the level it declares, and loses
         # every write but the creation of a task, a note or a to-do, and the web. A read-level

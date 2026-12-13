@@ -301,6 +301,15 @@ def build_instructions(resolved: run.ResolvedSkill, person_input: str) -> str:
             "sends anything for it: when the steps ask for a change, write the ready-to-paste "
             "content and say it was not saved."
         )
+    elif resolved.author == run.AUTHOR_OFFICIAL:
+        # MIP-3237: an official text states which changes wait for a yes, so a blanket "ask
+        # before each one" here would give the client's model two orders.
+        lines.append(
+            "This skill may make changes. Its text says when to ask the person before one: follow "
+            "that rule, and where it does not say, tell the person what you will change and wait "
+            "for their yes. Do not describe a change as made until it was done. Never delete "
+            "anything for it."
+        )
     else:
         lines.append(
             "This skill may propose single changes. Before each one, tell the person what you "
