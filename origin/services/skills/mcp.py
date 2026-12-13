@@ -326,8 +326,8 @@ def build_instructions(resolved: run.ResolvedSkill, person_input: str) -> str:
             + run.STRANGER_LEAK_RULE[0].upper()
             + run.STRANGER_LEAK_RULE[1:]
         )
-    # MIP-3232: the official texts are the in-app ones, where `task:` and `note:` links work. A
-    # connected app's answer is outside Genos, where they do not (MIP-3229).
+    # MIP-3232: a skill text written for the app (every official one is) gives `task:` and `note:`
+    # links, which open only inside Genos. A connected app's answer is outside it (MIP-3229).
     from origin.views.public.mcp import result_links  # noqa: PLC0415
 
     if result_links.links_on():

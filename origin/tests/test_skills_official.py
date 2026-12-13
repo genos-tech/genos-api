@@ -94,6 +94,7 @@ class CatalogTests(SkillBase):
         }
         # Offered only while their flag is on (`custom_status`).
         params |= {p for a in tool_flag_params.ADDITIONS for p in a.properties}
+        params |= {p for a in tool_flag_params.ADDITIONS for _, rows in a.nested for p in rows}
         fields = {"effective_status", "last_progress_at"}
         for slug in converted:
             body = slugs[slug].body_markdown
