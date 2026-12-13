@@ -723,7 +723,8 @@ def _backdate_history(team, demo_user, bots, seeded_projects, now) -> None:
 
 
 def _assign_tasks_to_sprints(project) -> None:
-    """Re-home each task into the sprint whose window contains its date.
+    """Re-home each task into the sprint whose window contains its date. Milestone rows are not
+    moved.
 
     Runs after the task backdating in the same pass, because a task's
     sprint is only decidable once it has a date. `_create_sprint` happens
@@ -756,8 +757,13 @@ def _assign_tasks_to_sprints(project) -> None:
 
     first_pk, cadence_start, _ = sprints[0]
     by_sprint: dict[object, list[object]] = {}
-    for task_pk, created in TaskMaster.objects.filter(project=project).values_list(
-        "pk", "ts_created_at"
+    # A milestone's own row stays where it was born, in the milestone's sprint: the app keeps the
+    # two equal (`milestone_service`), and the task graph header reads the row while the panel
+    # reads the milestone (MIP-3225).
+    for task_pk, created in (
+        TaskMaster.objects.filter(project=project)
+        .exclude(is_milestone=True)
+        .values_list("pk", "ts_created_at")
     ):
         # `localdate`, not `.date()`. The window bounds are plain
         # DateFields built from `date.today()`, which follows TIME_ZONE
