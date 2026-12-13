@@ -148,6 +148,29 @@ _CLEAN_RULES: list[tuple[re.Pattern[str], str]] = [
         r"\1",
     ),
     (re.compile(r"the `link_md` the reply holds, without one "), ""),
+    # MIP-3229: the plugin's answer links with `url_md` and keeps the chip for text saved in Genos.
+    # In the app an answer is text in Genos, so the chip is the only form.
+    (
+        re.compile(
+            r"Put a `task:` or `note:` link in your answer.*?use the chip: a task as", re.DOTALL
+        ),
+        "Link a task as",
+    ),
+    (
+        re.compile(
+            r":\s*a write's reply has both ready \(`url_md` for your answer, `link_md` for saved "
+            r"text\), so paste that"
+        ),
+        "",
+    ),
+    (
+        re.compile(r"the `url_md` the reply holds \(without one: its title, no link\)"),
+        "`[#<title>](note:task:<id>)`",
+    ),
+    (
+        re.compile(r"Say a personal note's link with the `url_md` the reply holds\."),
+        "Link a personal note as `[#<title>](note:personal:<id>)`.",
+    ),
     # the in-app search has no date filter: the runbook's own "in the period" tells the agent what to keep
     (re.compile(r" with `updated_after`"), ""),
     # a command of the plugin -> the in-app name of the skill: /genos-sales:call-follow-up -> /call-follow-up
@@ -186,7 +209,8 @@ _REF_RE = re.compile(r"`references/([a-z-]+)\.md`")
 # What the translated text may not contain: it would send the in-app agent to something it lacks.
 _FORBIDDEN = re.compile(
     r"`[a-z/-]+` address(?:es)?|this address|core address|\bMCP\b|connector|/genos|briefing|"
-    r"\bgh [a-z]|\bgit [a-z]|CLAUDE\.md|Claude|memory file|plugin|worktree|`references/",
+    r"\bgh [a-z]|\bgit [a-z]|CLAUDE\.md|Claude|memory file|plugin|worktree|`references/|"
+    r"\burl_md\b|\blink_md\b",
     re.IGNORECASE,
 )
 _TOOL_WORD = re.compile(r"`([a-z]+(?:_[a-z0-9]+)+)`")

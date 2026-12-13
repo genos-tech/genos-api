@@ -230,6 +230,13 @@ class Instructions(SimpleTestCase):
             with off():
                 self.assertNotIn("internal id", protocol.instructions())
 
+    def test_a_reply_is_told_to_use_the_web_address_before_the_chip_is_named(self):
+        """MIP-3229: an answer in a terminal or a chat is outside Genos, where a `task:` target
+        opens nothing. The sentence names the reply's form first and limits the chip to saved text."""
+        self.assertLess(links.INSTRUCTION.index("`url_md`"), links.INSTRUCTION.index("`link_md`"))
+        self.assertIn("In your reply, link items with `url_md`", links.INSTRUCTION)
+        self.assertIn("`link_md` only works in text saved in Genos", links.INSTRUCTION)
+
     def test_off_they_are_what_they_were(self):
         for core, text in (("", protocol.LEGACY_INSTRUCTIONS), ("1", core_rules.INSTRUCTIONS)):
             with off(), mock.patch.dict(os.environ, {core_rules.FLAG_ENV: core}):
