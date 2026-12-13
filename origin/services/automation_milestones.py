@@ -24,6 +24,7 @@ from origin.models.task.task_models import TaskMaster
 from origin.services import automation_rules as rules
 from origin.services.task_assignment_notice import notify_milestone_assigned
 from origin.services.task_cache import invalidate_project_tasks_cache
+from origin.services.task_card_post import schedule_list_refresh
 from origin.services.task_project_move import DEPTH_LIMIT
 
 #: The most tasks (not counting the milestone itself) a rule moves with a milestone. A bigger one
@@ -164,7 +165,9 @@ def apply(rule, milestone: MilestoneMaster) -> str:
         for row in TaskMaster.objects.filter(task_id__in=tag_names):
             if tags := _remap(tag_names[row.task_id], milestone.project_id, folded):
                 row.tags = tags
+                row._quiet_row_change = True
                 row.save(update_fields=["tags", "ts_updated_at"])
+        schedule_list_refresh(milestone.project_id, list(tag_names))
 
     if added:
         # After the commit: a run that is rolled back has told nobody.

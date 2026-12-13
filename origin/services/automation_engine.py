@@ -55,6 +55,7 @@ from origin.services.task_assignment_notice import (
     notify_task_moved_by_rule,
 )
 from origin.services.task_cache import invalidate_for_task
+from origin.services.task_card_post import schedule_list_refresh
 from origin.services.task_project_move import (
     collect_descendant_task_ids,
     task_move_assignee_problem,
@@ -532,7 +533,9 @@ def _apply(rule: AutomationRule, task: TaskMaster) -> str:
                     wanted.append(rule.add_tag)
                 if tags := _remap_tags(wanted, task.project_id, folded):
                     row.tags = tags
+                    row._quiet_row_change = True
                     row.save(update_fields=["tags", "ts_updated_at"])
+            schedule_list_refresh(task.project_id, list(moving))
             task.refresh_from_db()
         elif rule.add_tag:
             have = {t.casefold() for t in rules.tag_names_of(task)}

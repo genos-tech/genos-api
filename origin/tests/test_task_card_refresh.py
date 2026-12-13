@@ -8,6 +8,7 @@ from unittest import mock
 
 from origin.middleware.current_user import clear_current_user, set_current_user
 from origin.models.chat.unified_models import Message, MessageMention
+from origin.models.project.prj_models import ProjectCustomField
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskDependency, TaskMaster
@@ -102,23 +103,75 @@ class TaskCardRefreshTests(RefreshBase):
 
         self.assertTrue(self._card().metadata["fromBrowser"])
 
-    def test_an_edit_to_something_the_card_does_not_show_leaves_it_alone(self):
-        self._tool(UPDATE_TASK, content_text="A new description", tags=[])
+    def _save(self, **fields):
+        with self.captureOnCommitCallbacks(execute=True):
+            task = TaskMaster.objects.get(pk=self.task.pk)
+            for name, value in fields.items():
+                setattr(task, name, value)
+            task.save()
+
+    def _assert_sent_again_unwritten(self):
+        self.pushed.assert_called_once()
+        message, event = self.pushed.call_args.args
+        self.assertEqual((message.id, event), (self.card.id, realtime_push.UPDATED))
+        card = self._card()
+        self.assertEqual(card.body, self.card.body)
+        self.assertEqual(card.edited_at, self.card.edited_at)
+
+    def test_a_new_description_leaves_the_card_alone(self):
+        self._tool(UPDATE_TASK, content_text="A new description")
 
         self.pushed.assert_not_called()
         self.assertEqual(self._card().body, self.card.body)
 
-    def test_an_audited_field_the_card_does_not_show_leaves_it_alone(self):
-        """`start_date` is tracked (it writes a history row) but the card does not show it."""
-        with mock.patch.object(task_card_post, "refresh_task_card") as refresh:
-            self._tool(UPDATE_TASK, start_date="2026-12-01")
+    def test_what_only_the_list_shows_sends_the_card_again_unwritten(self):
+        """MIP-3250: an open list reads its rows again when it hears the task's card."""
+        parent = self._create(title="Parent")
+        customer = ProjectCustomField.objects.create(
+            team=self.team, project=self.project, field_name="Customer", field_type="text"
+        )
+        for fields in (
+            {"start_date": "2026-12-01"},
+            {"tags": [{"tagName": "Genos"}]},
+            {"custom_field_values": {str(customer.field_id): "Acme"}},
+            {"links": [{"url": "https://example.com", "title": "Spec"}]},
+            {"parent_task_id": parent.task_id},
+        ):
+            with self.subTest(fields=list(fields)):
+                self.pushed.reset_mock()
+                self._save(**fields)
+                self._assert_sent_again_unwritten()
 
-            # Not even looked at: the equality check would hide a wasted lookup from the card.
-            refresh.assert_not_called()
-            self._tool(UPDATE_TASK, status="WIP")
-            refresh.assert_called_once_with(self.task.task_id)
-        self.pushed.assert_not_called()
-        self.assertEqual(self._card().body, self.card.body)
+    def test_a_queryset_update_of_a_list_field_sends_one_card_per_project(self):
+        ids = [self.task.task_id, self._create(title="Second").task_id]
+        self.pushed.reset_mock()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            update_tasks_recorded(
+                TaskMaster.objects.filter(task_id__in=ids), cascade="test", start_date="2026-12-01"
+            )
+
+        self.pushed.assert_called_once()
+        self.assertIn(self.pushed.call_args.args[0].task_id, ids)
+
+    def test_a_write_over_many_tasks_sends_one_card(self):
+        ids = [self.task.task_id, self._create(title="Second").task_id]
+        self.pushed.reset_mock()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            for task in TaskMaster.objects.filter(task_id__in=ids):
+                task.tags = [{"tagName": "Renamed"}]
+                task._quiet_row_change = True
+                task.save(update_fields=["tags", "ts_updated_at"])
+            task_card_post.schedule_list_refresh(self.project.project_id, ids)
+
+        self.pushed.assert_called_once()
+        self.assertIn(self.pushed.call_args.args[0].task_id, ids)
+
+    def test_a_start_date_over_mcp_sends_the_card_again(self):
+        self._tool(UPDATE_TASK, start_date="2026-12-01")
+
+        self._assert_sent_again_unwritten()
 
     def test_a_save_that_changes_nothing_writes_nothing(self):
         self._tool(UPDATE_TASK, status="WIP")

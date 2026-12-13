@@ -101,6 +101,12 @@ _CARD_FIELDS = frozenset(
 )
 
 
+# What an open task list or task page shows and the card does not. A change to one of these sends
+# the unchanged card again, which is what makes an open list read its rows again (MIP-3250).
+# `custom_field_values` and `links` are compared beside the loop over the tracked fields.
+_ROW_ONLY_FIELDS = frozenset({"parent_task_id", "sprint_id", "start_date", "tags"})
+
+
 _FIELD_TO_ACTION = {
     "title": TaskActivityActionType.TITLE,
     "status": TaskActivityActionType.STATUS,
@@ -719,7 +725,26 @@ def _update_tasks_recorded(queryset, *, cascade: str, fields: dict) -> int:
     if shown:
         for pk in _changed_with_a_card(ids, before, shown):
             _schedule_card_refresh(task_id=pk)
+    # What a card does not show (a sprint deleted, a milestone moved) still moves an open list.
+    if row_only := _ROW_ONLY_FIELDS.intersection(tracked):
+        _refresh_open_lists(ids, before, row_only)
     return count
+
+
+def _refresh_open_lists(ids, before: dict, fields: frozenset) -> None:
+    """One list signal per project whose tasks had one of `fields` changed (MIP-3250)."""
+    changed: dict = {}
+    for row in TaskMaster.objects.filter(pk__in=ids).values("pk", "project_id", *fields):
+        old = before.get(row["pk"])
+        if old is None or old["is_init_task"] or row["project_id"] is None:
+            continue
+        if any(row[f] != old[f] for f in fields):
+            changed.setdefault(row["project_id"], []).append(row["pk"])
+    if changed:
+        from origin.services.task_card_post import schedule_list_refresh  # noqa: PLC0415
+
+        for project_id, task_ids in changed.items():
+            schedule_list_refresh(project_id, task_ids)
 
 
 def _changed_with_a_card(ids, before: dict, shown: frozenset) -> list:
@@ -770,6 +795,7 @@ def _snapshot_of(previous: TaskMaster) -> dict:
     # location a moved task left (MIP-970).
     snapshot["team_id"] = previous.team_id
     snapshot["content"] = previous.content
+    snapshot["links"] = previous.links
     snapshot["custom_field_values"] = previous.custom_field_values
     snapshot["custom_status_id"] = previous.custom_status_id
     # Captured so post_save can recognise the init→real "finalize" save
@@ -914,6 +940,7 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
     )
 
     card_changed = False
+    row_changed = original.get("links") != instance.links
     for field in _TRACKED_TASK_FIELDS:
         old = _tracked_value(field, original.get(field))
         new = _tracked_value(field, getattr(instance, field))
@@ -924,6 +951,8 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
             continue
         if field in _CARD_FIELDS or (field == "sprint_id" and instance.is_milestone):
             card_changed = True
+        elif field in _ROW_ONLY_FIELDS:
+            row_changed = True
         metadata = _metadata_for_change(field, old, new)
         # PR-merge auto-close: the GitHub webhook stashes `_pr_merge_close`
         # on the instance before flipping status to Closed. Tag the status
@@ -977,6 +1006,7 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
     for change in _custom_field_changes(
         instance, original.get("custom_field_values"), instance.custom_field_values
     ):
+        row_changed = True
         _record(task=instance, **change)
     if status_label_change is not None and original.get("status") == instance.status:
         _record_custom_status_row(instance, status_label_change)
@@ -988,8 +1018,10 @@ def task_record_changes(sender, instance: TaskMaster, created: bool, **kwargs):
     new_status = instance.status if original.get("status") != instance.status else None
     _schedule_task_webhook(instance, created=False, status_changed_to=new_status)
 
-    if card_changed:
-        _schedule_card_refresh(task_id=instance.task_id)
+    # A bulk write sends one signal for all its rows (`schedule_list_refresh`).
+    row_changed = row_changed and not getattr(instance, "_quiet_row_change", False)
+    if card_changed or row_changed:
+        _schedule_card_refresh(task_id=instance.task_id, push_unchanged=row_changed)
     _refresh_milestone_progress(
         [(original, {f: getattr(instance, f) for f in (*_MEMBERSHIP_FIELDS, "is_deleted")})]
     )
@@ -1128,12 +1160,12 @@ def _refresh_milestone_progress(changes) -> None:
         schedule_membership_refresh(milestone_ids=milestone_ids, parent_task_ids=parent_task_ids)
 
 
-def _schedule_card_refresh(*, task_id=None, milestone_id=None) -> None:
+def _schedule_card_refresh(*, task_id=None, milestone_id=None, push_unchanged=False) -> None:
     """Bring the chat card up to date once the write commits (MIP-1460); see
     `task_card_post.schedule_refresh`."""
     from origin.services.task_card_post import schedule_refresh  # noqa: PLC0415
 
-    schedule_refresh(task_id=task_id, milestone_id=milestone_id)
+    schedule_refresh(task_id=task_id, milestone_id=milestone_id, push_unchanged=push_unchanged)
 
 
 def _schedule_task_webhook(instance, *, created: bool, status_changed_to=None) -> None:
