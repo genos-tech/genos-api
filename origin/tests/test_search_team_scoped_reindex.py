@@ -174,6 +174,8 @@ class TestReindexCommandTeamMode(BaseAPITestCase):
         with self.assertRaises(CommandError):
             call_command("opensearch_reindex", team_id="not-a-uuid")
         with self.assertRaises(CommandError):
+            call_command("opensearch_reindex", as_child=True)
+        with self.assertRaises(CommandError):
             call_command("opensearch_reindex", team_id=tid, entity_types=["conversation"])
         self.m["ingest"].assert_not_called()
 
@@ -204,6 +206,10 @@ class TestTeamReindexSpawner(BaseAPITestCase):
         self.assertIn("--team-id", argv)
         self.assertEqual(argv[argv.index("--team-id") + 1], self.tid)
         self.assertNotIn("--since-minutes", argv)
+        self.assertEqual(argv[2:4], ["opensearch_reindex", "--as-child"])
+        # The command takes the line the service builds (the audit matches it before parsing).
+        parser = opensearch_reindex.Command().create_parser("manage.py", "opensearch_reindex")
+        self.assertTrue(parser.parse_args(argv[3:]).as_child)
 
     def test_same_team_in_flight_queues_one_rerun_and_merges_types(self):
         team_reindex._start(self.tid, ())

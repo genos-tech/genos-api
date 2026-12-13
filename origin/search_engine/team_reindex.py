@@ -24,6 +24,7 @@ import logging
 import subprocess
 import sys
 import threading
+import uuid
 from typing import Optional, Sequence
 
 from django.conf import settings
@@ -112,19 +113,26 @@ def _run_in_thread(team_id: str, entity_types: tuple[str, ...]) -> None:
         connection.close()
 
 
-def _spawn_process(team_id: str, entity_types: tuple[str, ...]) -> subprocess.Popen:
-    """The one place a child is created, so a test can replace it."""
+def _spawn_argv(team_id: str, entity_types: tuple[str, ...]) -> list[str]:
+    """The child's command line. `operator_audit._is_team_index_child` accepts this exact shape as
+    a planned run, so a change here needs one there (a test ties the two)."""
     argv = [
         sys.executable,
         str(settings.BASE_DIR / "manage.py"),
         "opensearch_reindex",
+        "--as-child",
         "--team-id",
-        team_id,
+        str(uuid.UUID(team_id)),
     ]
     if entity_types:
         argv += ["--entity-types", *entity_types]
+    return argv
+
+
+def _spawn_process(team_id: str, entity_types: tuple[str, ...]) -> subprocess.Popen:
+    """The one place a child is created, so a test can replace it."""
     return subprocess.Popen(  # noqa: S603 - fixed argv, the team id is validated as a UUID below
-        argv,
+        _spawn_argv(team_id, entity_types),
         stdin=subprocess.DEVNULL,
         close_fds=True,
         start_new_session=True,
@@ -132,8 +140,6 @@ def _spawn_process(team_id: str, entity_types: tuple[str, ...]) -> subprocess.Po
 
 
 def _start_process(team_id: str, entity_types: tuple[str, ...]) -> None:
-    import uuid
-
     uuid.UUID(team_id)  # refuses anything that is not a UUID before it reaches an argv
     with _LOCK:
         if team_id in _RUNNING:

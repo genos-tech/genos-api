@@ -16,7 +16,8 @@ Only when `RAILWAY_ENVIRONMENT=production`. What is written:
   `ALLOWED_WITHOUT_ARGS` and run bare also writes an `alert.ops_command_unlisted` row, which
   opens an `OpsAlert` that `ops_alert_tick` mails (the alert states the command name and nothing
   else). `ALLOWED_EXACT_ARGV` lists a command that is quiet with one exact argument list
-  (the file purge run that backend-django starts itself).
+  (the file purge run that backend-django starts itself), and `_is_team_index_child` the one
+  shape of the one-team search indexing run it starts after a sign-up or join.
 - **`shell`** writes `ops.shell_opened` and `ops.shell_closed` and is never on
   the allowlist, so it alerts too. What is typed inside it is NOT captured:
   the row says that a shell was open, not what ran in it. The arguments of
@@ -55,6 +56,7 @@ import os
 import re
 import sys
 import time
+import uuid
 import warnings
 
 from django.core.management.base import BaseCommand
@@ -120,6 +122,31 @@ ALLOWED_EXACT_ARGV = {
     # reads it from there. `backfill_api_key_expiry` is run by hand and stays unlisted.
     "notify_expiring_api_keys": ("--apply", "--heartbeat", "api-key-expiry-notice"),
 }
+
+
+def _is_team_index_child(rest: list[str]) -> bool:
+    """Whether `opensearch_reindex`'s arguments are what `team_reindex._spawn_argv` builds:
+    `--as-child --team-id <uuid>`, then optionally `--entity-types` and team-scoped types. The
+    team and the types vary per run, so this is a shape, not an entry in `ALLOWED_EXACT_ARGV`.
+    Nothing else may follow: no window, `--repair`, `--apply` or `--dry-run`."""
+    if rest[:2] != ["--as-child", "--team-id"] or len(rest) < 3:
+        return False
+    try:
+        if str(uuid.UUID(rest[2])) != rest[2]:
+            return False
+    except ValueError:
+        return False
+    tail = rest[3:]
+    if not tail:
+        return True
+    from origin.search_engine.ingestion import TEAM_SCOPED_ENTITY_TYPES  # noqa: PLC0415 - heavy
+
+    return (
+        tail[0] == "--entity-types"
+        and len(tail) > 1
+        and all(t in TEAM_SCOPED_ENTITY_TYPES for t in tail[1:])
+    )
+
 
 SHELL_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
 
@@ -200,6 +227,7 @@ def _is_allowed(name: str, rest: list[str]) -> bool:
         name in ALLOWED_INTERACTIVE
         or (name in ALLOWED_WITHOUT_ARGS and not rest)
         or ALLOWED_EXACT_ARGV.get(name) == tuple(rest)
+        or (name == "opensearch_reindex" and _is_team_index_child(rest))
     )
 
 
