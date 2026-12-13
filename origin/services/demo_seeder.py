@@ -513,9 +513,10 @@ def _timeline(count: int, *, oldest_days_ago: int, newest_days_ago: int, now):
     span_days = max(oldest_days_ago - newest_days_ago, 1)
     out = []
     for i in range(count):
-        # Even spread across the span, then nudged by a per-index offset.
-        frac = i / max(count - 1, 1)
-        days_ago = oldest_days_ago - frac * span_days
+        # Even spread across the span, in WHOLE days: a fraction of a day
+        # would make the date, and so the sprint a task lands in, depend on
+        # the hour of `now`.
+        days_ago = oldest_days_ago - i * span_days // max(count - 1, 1)
         ts = now - timedelta(days=days_ago)
         # Deterministic jitter: minutes from a cheap hash of the index.
         # Also pulls timestamps toward working hours so the history reads
