@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import subprocess
@@ -22,6 +23,7 @@ from origin.models.common.security_event_models import (
 from origin.services import operator_audit
 
 PROD = {"RAILWAY_ENVIRONMENT": "production"}
+TEAM = "0f8b6a52-1c2d-4e3f-9a4b-5c6d7e8f9012"
 
 
 class _Cmd(BaseCommand):
@@ -45,6 +47,10 @@ def _accept_real_flags(self, parser):
     parser.add_argument("--recreate", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--as-child", action="store_true")
+    parser.add_argument("--team-id", default="")
+    parser.add_argument("--entity-types", nargs="+")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--repair", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--days", default="")
     parser.add_argument("--heartbeat", default="")
@@ -216,6 +222,50 @@ class OperatorAuditTests(TestCase):
                 seen = len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
                 with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
                     _run("run_file_purge", *args, env=web)
+                self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
+
+    def test_team_index_run_the_service_starts_does_not_alert_but_is_recorded(self):
+        from origin.search_engine import team_reindex
+        from origin.search_engine.ingestion import TEAM_SCOPED_ENTITY_TYPES
+
+        web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
+        for types in ((), ("note",), TEAM_SCOPED_ENTITY_TYPES):
+            with self.subTest(types=types):
+                # After python and manage.py: what `run_from_argv` sees.
+                name, *argv = team_reindex._spawn_argv(TEAM, types)[2:]
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    _run(name, *argv, env=web)
+                self.assertFalse(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+        self.assertEqual(len(_rows(SecurityAction.OPS_COMMAND)), 6)
+        self.assertFalse(OpsAlert.objects.exists())
+
+    def test_reindex_typed_by_hand_or_with_anything_else_still_alerts(self):
+        web = {**PROD, "RAILWAY_SERVICE_NAME": "backend-django"}
+        child = ["--as-child", "--team-id", TEAM]
+        by_hand = (
+            [],
+            ["--team-id", TEAM],
+            ["--as-child"],
+            ["--as-child", "--team-id"],
+            ["--as-child", "--team-id", "not-a-uuid"],
+            ["--as-child", "--team-id", TEAM.replace("-", "")],
+            ["--as-child", f"--team-id={TEAM}"],
+            ["--team-id", TEAM, "--as-child"],
+            [*child, "--dry-run"],
+            [*child, "--repair"],
+            [*child, "--apply"],
+            [*child, "--team-id", TEAM],
+            [*child, "--entity-types"],
+            [*child, "--entity-types", "conversation"],
+            [*child, "--entity-types", "note", "--repair"],
+        )
+        for args in by_hand:
+            with self.subTest(args=args):
+                seen = len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED))
+                with mock.patch.object(_Cmd, "add_arguments", _accept_real_flags):
+                    # argparse refuses some of these; the audit has already run by then.
+                    with contextlib.suppress(SystemExit):
+                        _run("opensearch_reindex", *args, env=web)
                 self.assertEqual(len(_rows(SecurityAction.ALERT_OPS_COMMAND_UNLISTED)), seen + 1)
 
     def test_every_allowed_name_is_a_real_command(self):

@@ -141,6 +141,11 @@ class Command(CronCommand):
             ),
         )
         parser.add_argument(
+            "--as-child",
+            action="store_true",
+            help="Set by the service when it starts a --team-id run itself. Not for hand use.",
+        )
+        parser.add_argument(
             "--entity-types",
             nargs="+",
             default=None,
@@ -209,6 +214,8 @@ class Command(CronCommand):
             raise CommandError("--apply and --repair-metadata only make sense with --repair.")
         if options.get("repair_metadata") and not options.get("apply"):
             raise CommandError("--repair-metadata needs --apply.")
+        if options.get("as_child") and not options.get("team_id"):
+            raise CommandError("--as-child needs --team-id.")
         # Schema-version sanity check. Best-effort: a mismatched index
         # is still indexable (writes succeed; just the new fields are
         # absent from the live mappings), but the operator should know
