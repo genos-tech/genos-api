@@ -39,7 +39,7 @@ import json
 import logging
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from django.conf import settings
 from django.db import transaction
@@ -261,7 +261,10 @@ def _refresh_if_deferred() -> None:
 
 
 def ingest_entity_stream(
-    entities: Iterable[EntityChunks], *, abort_after_errors: Optional[int] = None
+    entities: Iterable[EntityChunks],
+    *,
+    abort_after_errors: Optional[int] = None,
+    embed: Optional[Callable[[list[str]], list[list[float]]]] = None,
 ) -> IngestionStats:
     """Index an explicit stream of entities, e.g. one user's runs for a lane,
     through the same per-entity path `ingest_all` uses (hash-diff against
@@ -274,13 +277,63 @@ def ingest_entity_stream(
     it best-effort. `abort_after_errors` stops the pass after that many
     consecutive failed entities: an index that is down fails every entity, and
     each one would otherwise be embedded (billed) before its write fails.
+
+    `embed` replaces `embed_texts`, for a caller that already holds the vectors.
     """
     stats = IngestionStats()
     # Same cost-meter binding as `ingest_all`: this is index work, not an ask.
     with spend.spend_context(surface="index"), spend.spend_purpose("index"):
-        _ingest_stream(entities, stats, dry_run=False, abort_after_errors=abort_after_errors)
+        _ingest_stream(
+            entities, stats, dry_run=False, abort_after_errors=abort_after_errors, embed=embed
+        )
     _refresh_if_deferred()
     return stats
+
+
+# `RagChunk.embedding_model` of a chunk written without its vector. It matches no model, so the
+# next pass that sees the chunk embeds it.
+VECTOR_PENDING = ""
+
+
+def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
+    """Make chunks that are not indexed yet findable by keyword before they are embedded.
+
+    Only chunks with no tracking row are written, and with `create`, so a document another writer
+    embedded meanwhile is never replaced by one without a vector. The caller must then index the
+    same entities in full. Returns the number of chunks written.
+    """
+    written = 0
+    model = get_active_embedding_model_name()
+    for entity in entities:
+        chunks = {c.chunk_id: c for c in entity.chunks}
+        if not chunks:
+            continue
+        known = set(
+            RagChunk.objects.filter(chunk_id__in=list(chunks)).values_list("chunk_id", flat=True)
+        )
+        fresh = [cid for cid in chunks if cid not in known]
+        if not fresh:
+            continue
+        actions = []
+        for cid in fresh:
+            action = _to_os_doc(chunks[cid], [], model)
+            del action["_source"]["embedding"], action["_source"]["embedding_model"]
+            action["_op_type"] = "create"
+            actions.append(action)
+        failed = _bulk_index(actions).failed
+        landed = {cid for cid in fresh if cid not in failed}
+        _upsert_tracking(
+            entity_type=entity.entity_type,
+            entity_id=entity.entity_id,
+            chunks=chunks,
+            hashes={cid: hash_text(chunks[cid].search_text or "") for cid in landed},
+            meta_hashes={cid: _meta_fingerprint(chunks[cid]) for cid in landed},
+            model=VECTOR_PENDING,
+            affected_ids=landed,
+        )
+        written += len(landed)
+    _refresh_if_deferred()
+    return written
 
 
 def ingest_conversation_run(run) -> bool:
@@ -332,12 +385,13 @@ def _ingest_stream(
     *,
     dry_run: bool,
     abort_after_errors: Optional[int] = None,
+    embed: Optional[Callable[[list[str]], list[list[float]]]] = None,
 ) -> None:
     consecutive_failures = 0
     for entity in stream:
         errors_before = len(stats.errors)
         try:
-            _ingest_entity(entity, stats, dry_run=dry_run)
+            _ingest_entity(entity, stats, dry_run=dry_run, embed=embed)
             stats.entities_processed += 1
         except Exception as e:  # noqa: BLE001 — keep one bad entity from killing run
             log.exception("Failed to ingest entity %s/%s", entity.entity_type, entity.entity_id)
@@ -355,7 +409,13 @@ def _ingest_stream(
             break
 
 
-def _ingest_entity(entity: EntityChunks, stats: IngestionStats, *, dry_run: bool) -> None:
+def _ingest_entity(
+    entity: EntityChunks,
+    stats: IngestionStats,
+    *,
+    dry_run: bool,
+    embed: Optional[Callable[[list[str]], list[list[float]]]] = None,
+) -> None:
     if not entity.chunks:
         # Nothing to index, but we may still need to delete stale rows
         # that existed under this entity previously.
@@ -450,7 +510,7 @@ def _ingest_entity(entity: EntityChunks, stats: IngestionStats, *, dry_run: bool
 
     for start in range(0, len(to_embed_ids), slice_size):
         ids = to_embed_ids[start : start + slice_size]
-        vectors = embed_texts([incoming[cid].search_text for cid in ids])
+        vectors = (embed or embed_texts)([incoming[cid].search_text for cid in ids])
         result = _bulk_index(
             [_to_os_doc(incoming[cid], vec, model) for cid, vec in zip(ids, vectors)]
         )

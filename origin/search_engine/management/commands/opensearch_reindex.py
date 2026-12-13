@@ -71,7 +71,9 @@ from django.core.management.base import CommandError
 from opensearchpy.exceptions import NotFoundError
 
 from origin.management.cron_command import CronCommand
+from origin.models.common.team_models import TeamMaster
 from origin.search_engine import acl_dirty, repair
+from origin.search_engine.demo_index import index_demo_team
 from origin.search_engine.index_config import INDEX_SCHEMA_VERSION
 from origin.search_engine.ingestion import TEAM_SCOPED_ENTITY_TYPES, ingest_all
 from origin.search_engine.opensearch_client import get_client, get_index_alias
@@ -294,7 +296,8 @@ class Command(CronCommand):
         self.stdout.write(json.dumps(payload, indent=2))
 
     def _handle_team(self, options):
-        """One team's pass: `ingest_all(team_id=...)` and nothing else."""
+        """One team's pass and nothing else: `ingest_all(team_id=...)`, or for a demo team the
+        faster `index_demo_team`, which writes the same documents."""
         for flag in (
             "since",
             "since_minutes",
@@ -315,7 +318,10 @@ class Command(CronCommand):
             raise CommandError(f"--team-id covers only {', '.join(TEAM_SCOPED_ENTITY_TYPES)}.")
         dry_run = options.get("dry_run", False)
         self.stdout.write(f"Team reindex starting for {team_id}...")
-        stats = ingest_all(team_id=team_id, entity_types=entity_types, dry_run=dry_run)
+        if not dry_run and TeamMaster.objects.filter(team_id=team_id, is_demo=True).exists():
+            stats = index_demo_team(team_id, entity_types)
+        else:
+            stats = ingest_all(team_id=team_id, entity_types=entity_types, dry_run=dry_run)
         self.stdout.write(self.style.SUCCESS("Team reindex complete."))
         self.stdout.write(json.dumps({"team_id": team_id, "ingestion": stats.as_dict()}, indent=2))
 
