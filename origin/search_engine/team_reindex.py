@@ -123,6 +123,9 @@ def _spawn_argv(team_id: str, entity_types: tuple[str, ...]) -> list[str]:
         "--as-child",
         "--team-id",
         str(uuid.UUID(team_id)),
+        # Django's system checks: the web process and the release already run them, and they
+        # delayed the child's work by seconds (MIP-3258).
+        "--skip-checks",
     ]
     if entity_types:
         argv += ["--entity-types", *entity_types]

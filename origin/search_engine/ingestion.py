@@ -295,13 +295,18 @@ def ingest_entity_stream(
 VECTOR_PENDING = ""
 
 
-def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
-    """Make chunks that are not indexed yet findable by keyword before they are embedded.
+def write_without_vectors(
+    entities: Iterable[EntityChunks],
+    *,
+    vector_of: Optional[Callable[[str], Optional[list[float]]]] = None,
+) -> int:
+    """Make chunks that are not indexed yet findable before the ordinary pass runs: by keyword,
+    and by meaning too where `vector_of` already holds the text's vector. Nothing is embedded.
 
     Only chunks with no tracking row are written, and with `create`, so a document another writer
-    embedded meanwhile is never replaced by one without a vector. The caller must then index the
-    same entities in full. One lookup, one bulk write and one insert for the whole set (a visitor
-    waits for this). Returns the number of chunks written.
+    embedded meanwhile is never replaced. The caller must then index the same entities in full.
+    One lookup and one insert for the whole set, and the bulk writes in slices (a visitor waits for
+    this). Returns the number of chunks written.
     """
     model = get_active_embedding_model_name()
     chunks = {c.chunk_id: (entity, c) for entity in entities for c in entity.chunks}
@@ -313,13 +318,22 @@ def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
     fresh = [cid for cid in chunks if cid not in known]
     if not fresh:
         return 0
-    actions = []
-    for cid in fresh:
-        action = _to_os_doc(chunks[cid][1], [], model)
-        del action["_source"]["embedding"], action["_source"]["embedding_model"]
-        action["_op_type"] = "create"
-        actions.append(action)
-    failed = _bulk_index(actions).failed
+    failed: set[str] = set()
+    with_vector: set[str] = set()
+    size = _write_slice_size()
+    for start in range(0, len(fresh), size):
+        actions = []
+        for cid in fresh[start : start + size]:
+            chunk = chunks[cid][1]
+            vector = vector_of(chunk.search_text) if vector_of else None
+            action = _to_os_doc(chunk, vector, model)
+            if vector is None:
+                del action["_source"]["embedding"], action["_source"]["embedding_model"]
+            else:
+                with_vector.add(cid)
+            action["_op_type"] = "create"
+            actions.append(action)
+        failed |= set(_bulk_index(actions).failed)
     landed = sorted(cid for cid in fresh if cid not in failed)
     # A row another writer made meanwhile is kept: it describes a document with a vector.
     RagChunk.objects.bulk_create(
@@ -332,7 +346,7 @@ def write_without_vectors(entities: Iterable[EntityChunks]) -> int:
                 team_id=chunks[cid][1].team_id,
                 text_hash=hash_text(chunks[cid][1].search_text or ""),
                 meta_hash=_meta_fingerprint(chunks[cid][1]),
-                embedding_model=VECTOR_PENDING,
+                embedding_model=model if cid in with_vector else VECTOR_PENDING,
                 index_schema_version=INDEX_SCHEMA_VERSION,
             )
             for cid in landed
