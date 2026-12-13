@@ -55,10 +55,12 @@ _TRUE = frozenset({"1", "true", "yes", "on"})
 #: A title in a label is cut here: the row already has the full one.
 LABEL_MAX_CHARS = 60
 
-#: Said once, in the server instructions, while the switch is on.
+#: Said once, in the server instructions, while the switch is on. The reply comes first (MIP-3229):
+#: a `task:` target opens only inside Genos, and a model reading "replies outside it" used `link_md`
+#: in a terminal answer.
 INSTRUCTION = (
-    "Paste `link_md` to name an item in Genos text, `url_md` in replies outside it; "
-    'never name an item by its internal id ("note 669").'
+    "In your reply, link items with `url_md`; `link_md` only works in text saved in Genos; "
+    "never name an item by its internal id."
 )
 
 #: Rows of these tools are notes of one family and do not say so.
