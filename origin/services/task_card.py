@@ -62,7 +62,7 @@ _LABELS_BY_LANGUAGE = {
         "effort": "Effortレベル：",
         "assignee": "担当者：",
         "reporter": "報告者：",
-        "due": "期限：",
+        "due": "締切：",
         "unassigned": "未割り当て",
         "sprint": "スプリント：",
         "assignees": "担当者：",
