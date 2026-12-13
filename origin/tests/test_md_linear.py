@@ -13,7 +13,7 @@ Two things are pinned:
   drift: on a table of cases, on every string up to a length over small alphabets that hit each
   corner (newlines, Unicode spaces and digits, runs of backticks and brackets), and on seeded random
   strings;
-* the cost is linear: 4x the input costs about 4x the CPU, where the regexes cost 16x, and a
+* the cost is linear: 16x the input costs about 16x the CPU, where the regexes cost 256x, and a
   200,000-character hostile body is scanned in a fraction of a second where the regexes needed
   minutes. CPU time, not wall clock (MIP-914): the machine may be busy.
 """
@@ -219,7 +219,9 @@ class TheCostIsLinear(SimpleTestCase):
 
     SIZE = 40_000
     CEILING_CPU_SECONDS = 5.0
-    GROWTH_LIMIT = 9.0  # 4x the input: linear is ~4x, quadratic ~16x
+    GROWTH_SMALL = SIZE // 2
+    GROWTH_LARGE = SIZE * 8
+    GROWTH_LIMIT = 64.0  # 16x the input: linear is ~16x, quadratic ~256x
     RUNS = 3
     GROWTH_RUNS = 5
     SAMPLE_CPU_SECONDS = 0.02  # a growth sample repeats the small scan up to about this
@@ -233,12 +235,14 @@ class TheCostIsLinear(SimpleTestCase):
         return min(self._cpu(fn, text) for _ in range(self.RUNS))
 
     def _growth(self, fn, small: str, large: str) -> float:
-        """How many times the CPU of `small` one pass over `large` costs.
+        """How many times the CPU of one pass over `small` one pass over `large` costs.
 
-        Steady on a loaded machine (MIP-2435): a scan of a few milliseconds is repeated until a
-        sample is long enough to time, the two sizes take turns so a slow spell reaches both, and
-        the collector is off (as in `timeit`), or a full collection of the suite's heap lands in
-        whichever sample allocates enough to start one.
+        Steady on a loaded machine (MIP-2435): the two inputs are 16x apart, so the limit sits far
+        from both a linear and a quadratic scan. A larger input also costs more per character (it
+        fits the CPU caches less well), more so when other work shares them, which is what the room
+        above 16x is for. The small scan is repeated until a sample is long enough to time, the two
+        sizes take turns so a slow spell reaches both, and the collector is off (as in `timeit`),
+        or a full collection of the suite's heap lands in whichever sample starts one.
         """
         enabled = gc.isenabled()
         gc.disable()
@@ -250,13 +254,13 @@ class TheCostIsLinear(SimpleTestCase):
                     fn(text)
 
             samples = [
-                (self._cpu(many, small), self._cpu(many, large)) for _ in range(self.GROWTH_RUNS)
+                (self._cpu(many, small), self._cpu(fn, large)) for _ in range(self.GROWTH_RUNS)
             ]
         finally:
             if enabled:
                 gc.enable()
         smalls, larges = zip(*samples)
-        return min(larges) / min(smalls)
+        return min(larges) / (min(smalls) / repeats)
 
     def _inputs(self, size: int):
         return {
@@ -288,10 +292,11 @@ class TheCostIsLinear(SimpleTestCase):
             with self.subTest(name):
                 self.assertLess(self._best(self._scan, text), self.CEILING_CPU_SECONDS)
 
-    def test_four_times_the_input_costs_well_under_sixteen_times_the_cpu(self):
-        for name, small in self._inputs(self.SIZE).items():
+    def test_sixteen_times_the_input_costs_nowhere_near_256_times_the_cpu(self):
+        larges = self._inputs(self.GROWTH_LARGE)
+        for name, small in self._inputs(self.GROWTH_SMALL).items():
             with self.subTest(name):
-                large = self._inputs(self.SIZE * 4)[name]
+                large = larges[name]
                 self.assertLess(self._growth(self._scan, small, large), self.GROWTH_LIMIT)
 
     def test_the_converter_survives_a_hostile_body(self):
