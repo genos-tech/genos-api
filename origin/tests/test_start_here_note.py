@@ -237,6 +237,26 @@ class ContentTests(TestCase):
         with override_settings(FRONTEND_BASE_URL="", **ON):
             self.assertNotIn("quick-start", str(start_here_note.build("en")[1]))
 
+    def test_every_locale_tells_a_new_member_about_the_task_graph(self):
+        # MIP-3207: after the Tasks line, with a link to the page that shows it in pictures.
+        with override_settings(FRONTEND_BASE_URL="https://app.example.test/", **ON):
+            for locale in start_here_note.LOCALES:
+                with self.subTest(locale=locale):
+                    copy = start_here_note._COPY[locale]
+                    markdown = start_here_note._markdown(locale)
+                    bullets = [x for x in markdown.split("\n") if x.startswith("- ")]
+                    self.assertEqual(bullets[1], f"- {copy['bullets'][1]}")
+                    self.assertTrue(bullets[2].startswith(f"- {copy['graph']}"))
+                    self.assertIn("(https://app.example.test/docs/task-graph)", bullets[2])
+                    self.assertIn(
+                        "https://app.example.test/docs/task-graph",
+                        str(start_here_note.build(locale)[1]),
+                    )
+        with override_settings(FRONTEND_BASE_URL="", **ON):
+            text = start_here_note._markdown("en")
+            self.assertIn("Task graph: open it on a milestone", text)
+            self.assertNotIn("/docs/", text)
+
     def test_spanish_and_chinese_menu_paths_match_the_app_labels(self):
         # MIP-2333: the app shows "Desarrolladores" (es) and "开发者" (zh) in
         # Settings; the note used "Revelador" and "开发商".

@@ -139,6 +139,7 @@
   },
   "Task graph: Graph, Line map, Workload and Runway": {
    "sha256": [
+    "c9c0791c775805213f44941f90e4242fb77dc7cbebd3b58f2962992007565481",
     "d4809dced4794c2c9d8156a110bc6a1f74aeaf1ac020c08c7bf86a393e8f4bfd"
    ]
   },
@@ -269,6 +270,7 @@
   "タスクとプロジェクト": {
    "sha256": [
     "04f8292deb34320a72c57baf1c54c1c84df2a332a73f8431fa3b1159d87828db",
+    "1b381ad40b684b18e10d39dc43784732a6d54b6469e7054dfd456799bb02df38",
     "272c8ebd19008f5fba4b6e763eff71839618c4592119c6660af2df1fcec0cf14",
     "27e963997cdf876d9f9606360d62545e9b2aebfb4688b8708353140ec3d14dc3",
     "3088b8e20787acc75f6bd7565565141708cdc5ab59f621a616b51a51e66c0ed8",
@@ -302,7 +304,8 @@
   },
   "タスクグラフ: グラフ、ラインマップ、作業量、ランウェイ": {
    "sha256": [
-    "8266087ff70f57e8b92a6f3cb7528aa46a91ccbfe3ca8c40c1e480e8ee575813"
+    "8266087ff70f57e8b92a6f3cb7528aa46a91ccbfe3ca8c40c1e480e8ee575813",
+    "ebb480742c54a941c6949475d3d9b590ff0cab884dfd311928e251dab543002f"
    ]
   },
   "チャット: メッセージ、スレッド、メンション": {
