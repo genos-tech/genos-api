@@ -33,6 +33,7 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, Message
 from origin.models.project.prj_models import ProjectMaster
+from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.chunkers.task_chunker import iter_task_chunks
@@ -587,7 +588,8 @@ class DemoBackdatingTests(TestCase):
             if not sprints:
                 continue
             cadence_start = min(s.start_date for s in sprints.values())
-            for task in TaskMaster.objects.filter(project=project):
+            # A milestone's row is in the milestone's sprint, whenever it was filed.
+            for task in TaskMaster.objects.filter(project=project).exclude(is_milestone=True):
                 sprint = sprints.get(task.sprint_id)
                 if sprint is None:
                     continue
@@ -624,7 +626,7 @@ class DemoBackdatingTests(TestCase):
         checked = 0
         for task in TaskMaster.objects.filter(
             team=self.team_id, status__in=CLOSED_STATUSES
-        ):
+        ).exclude(is_milestone=True):
             sprint = Sprint.objects.filter(pk=task.sprint_id).first()
             self.assertIsNotNone(sprint, f"closed task {task.title!r} has no sprint")
             created = timezone.localdate(task.ts_created_at)
@@ -635,6 +637,19 @@ class DemoBackdatingTests(TestCase):
                 f"{sprint.name} runs {sprint.start_date}..{sprint.end_date}",
             )
         self.assertGreater(checked, 1, "too few closed tasks — proves little")
+
+    def test_a_milestone_and_its_row_are_in_the_same_current_sprint(self):
+        """The panel reads the milestone's sprint and the task graph header reads the sprint of
+        the milestone's row. A seeded workspace showed two sprints, one of them past."""
+        today = timezone.localdate()
+        milestones = MilestoneMaster.objects.filter(team=self.team_id).select_related(
+            "task", "sprint"
+        )
+        self.assertGreater(len(milestones), 2, "too few milestones — proves little")
+        for milestone in milestones:
+            self.assertEqual(milestone.task.sprint_id, milestone.sprint_id, milestone.title)
+            self.assertLessEqual(milestone.sprint.start_date, today, milestone.title)
+            self.assertGreaterEqual(milestone.sprint.end_date, today, milestone.title)
 
     def test_the_sprint_cadence_reaches_the_oldest_task(self):
         """`prior_sprints` is the MINIMUM that spans the history, not a
@@ -758,15 +773,13 @@ class SprintClampFallbackTests(TestCase):
         # The FK is SET_NULL, so blank the assignments first: otherwise a
         # clamp that silently skipped a task would still read correct,
         # because the task kept its previous (right) answer.
-        TaskMaster.objects.filter(project=self.project).update(sprint_id=None)
+        # Milestone rows are not re-homed (MIP-3225), so they keep theirs.
+        work = TaskMaster.objects.filter(project=self.project).exclude(is_milestone=True)
+        work.update(sprint_id=None)
 
         _assign_tasks_to_sprints(self.project)
 
-        rows = list(
-            TaskMaster.objects.filter(project=self.project).values_list(
-                "task_id", "ts_created_at", "sprint_id"
-            )
-        )
+        rows = list(work.values_list("task_id", "ts_created_at", "sprint_id"))
         pre_cadence = [
             (task_id, sprint_id)
             for task_id, created, sprint_id in rows
