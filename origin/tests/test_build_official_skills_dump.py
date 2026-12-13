@@ -38,6 +38,28 @@ class ConnectorLinkFieldsTests(SimpleTestCase):
         for runbook, in_app in cases.items():
             self.assertEqual(script.translate_body("x", runbook, {}), in_app)
 
+    def test_the_answer_link_rule_of_a_connected_app_stays_out_of_the_in_app_text(self):
+        """MIP-3229: in the app an answer is Genos text, so only the chip form stays."""
+        script = build_script()
+        runbook = (
+            "- Put a `task:` or `note:` link in your answer, also when you show text you saved: it "
+            "opens only inside Genos and is dead in a chat or a terminal. Link each item there with "
+            "the result's `url_md` (a web address); no `url_md`: name it without a link. Only in text "
+            "saved in Genos (a body, comment or note) use the chip: a task as "
+            "`[#<title>](task:<numeric id>)`.\n"
+            "A link's text is the title: a write's reply has both ready (`url_md` for your answer, "
+            "`link_md` for saved text), so paste that.\n"
+            "Say the link: paste the `url_md` the reply holds (without one: its title, no link).\n"
+            "Say a personal note's link with the `url_md` the reply holds."
+        )
+        self.assertEqual(
+            script.translate_body("x", runbook, {}),
+            "- Link a task as `[#<title>](task:<numeric id>)`.\n"
+            "A link's text is the title.\n"
+            "Say the link: paste `[#<title>](note:task:<id>)`.\n"
+            "Link a personal note as `[#<title>](note:personal:<id>)`.",
+        )
+
 
 class BuildNeedsTheToolDumpTests(SimpleTestCase):
     def test_without_the_dump_nothing_is_built_or_written_and_it_says_why(self):
