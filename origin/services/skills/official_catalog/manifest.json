@@ -1,7 +1,7 @@
 {
-  "release": "v0.8.10",
+  "release": "v0.8.18",
   "source": "https://github.com/genos-tech/genos-claude-plugin",
-  "docs_ref": "143d2b8fcf3e1b481d47ed7908d41e42d597755a",
+  "docs_ref": "ab635349def8ccf4080002bd5cac82a4cf0e5cfa",
   "skills": [
     {
       "slug": "comments-waiting-on-me",
@@ -91,7 +91,7 @@
     {
       "slug": "tidy-board",
       "title": "Tidy the board",
-      "description": "Tidy a Genos project or milestone: overdue and impossible due dates, statuses that are no longer true, duplicate tasks and milestones, loose tasks to group or combine, and missing dependencies, then fix them in one batch after a yes.",
+      "description": "Tidy a Genos project or milestone: overdue and impossible due dates, statuses that are no longer true, waiting tasks with no clear next step, duplicate tasks and milestones, loose tasks to group or combine, and missing dependencies, then fix them in one batch after a yes.",
       "tags": [
         "general"
       ],
@@ -164,7 +164,7 @@
     {
       "slug": "design-handoff",
       "title": "Design handoff",
-      "description": "Hand a finished design to the people who build it: a spec note with what to build, states and edge cases, a link to it on every build task, and the open questions as comments. Shows the note and the list of tasks first; writes only after a yes.",
+      "description": "Hand a finished design to the people who build it: a spec note with what to build, states and edge cases, a link to it on every build task, and the open questions as comments. Saves the new handoff note without asking for a yes; changes to the build tasks are shown first.",
       "tags": [
         "design"
       ],
@@ -176,7 +176,7 @@
     {
       "slug": "ui-check",
       "title": "UI check",
-      "description": "Turn the UI problems the person found while checking a build into one Genos task per problem, each with the device, steps, expected and actual, and a reference to the screenshot. Searches for duplicates first; creates the tasks in one call after a yes.",
+      "description": "Turn the UI problems the person found while checking a build into one Genos task per problem, each with the device, steps, expected and actual, and a reference to the screenshot. Searches for duplicates first.",
       "tags": [
         "design"
       ],
@@ -200,7 +200,7 @@
     {
       "slug": "feedback-to-tasks",
       "title": "Feedback to tasks",
-      "description": "Turn a pile of customer feedback into a short list of requests: group it into themes, search for what is already tracked, and create one task per new request under one parent after a yes, with no personal data copied.",
+      "description": "Turn a pile of customer feedback into a short list of requests: group it into themes, search for what is already tracked, and create one task per new request under one parent without asking for a yes, with no personal data copied. Comments on tracked tasks wait for a yes.",
       "tags": [
         "founder"
       ],
@@ -212,7 +212,7 @@
     {
       "slug": "investor-update",
       "title": "Investor update",
-      "description": "Draft an investor or stakeholder update from what really shipped: highlights from closed work and milestones, what is next, the risks and the asks, with the figures the person gives. It is a draft note only and is never sent.",
+      "description": "Draft an investor or stakeholder update from what really shipped: highlights from closed work and milestones, what is next, the risks and the asks, with the figures the person gives. It is a draft note only, saved without asking for a yes, and is never sent.",
       "tags": [
         "founder"
       ],
@@ -237,7 +237,7 @@
     {
       "slug": "campaign-plan",
       "title": "Campaign plan",
-      "description": "Plan a marketing campaign in Genos: a milestone with a goal, audience and success numbers, one task per content piece with an owner and a date counted back from the launch, and a plan note. Shows the plan first and creates it in one call after a yes.",
+      "description": "Plan a marketing campaign in Genos: a milestone with a goal, audience and success numbers, one task per content piece with an owner and a date counted back from the launch, and a plan note. Creates the person's own new plan in one call without asking for a yes, then shows it.",
       "tags": [
         "marketing"
       ],
@@ -249,7 +249,7 @@
     {
       "slug": "campaign-recap",
       "title": "Campaign recap",
-      "description": "Write the results note for a finished campaign: what was planned, what shipped, the numbers the person provides against the goal, what worked, what did not, and what to change next time. Saves it as a note after a yes.",
+      "description": "Write the results note for a finished campaign: what was planned, what shipped, the numbers the person provides against the goal, what worked, what did not, and what to change next time. Saves the person's own recap note without asking for a yes, then shows it.",
       "tags": [
         "marketing"
       ],
@@ -274,7 +274,7 @@
     {
       "slug": "launch-checklist",
       "title": "Launch checklist",
-      "description": "Build a launch checklist in Genos: one checklist task under the launch milestone with every item to check, and each approval (legal, product, leadership) as its own task that blocks the launch task. Shows the list and the blockers first; creates them after a yes.",
+      "description": "Build a launch checklist in Genos: one checklist task under the launch milestone with every item to check, and each approval (legal, product, leadership) as its own task that blocks the launch task.",
       "tags": [
         "marketing"
       ],
@@ -286,7 +286,7 @@
     {
       "slug": "release-notes",
       "title": "Release notes",
-      "description": "Write release notes from what really closed in a Genos milestone or sprint, in plain words for the reader, and save them as a note. Lists only tasks that are Closed and whose pull requests merged, and says what did not ship.",
+      "description": "Write release notes from what really closed in a Genos milestone or sprint, in plain words for the reader, and save them as a new note without asking for a yes. Lists only tasks that are Closed and whose pull requests merged, and says what did not ship.",
       "tags": [
         "product"
       ],
@@ -310,7 +310,7 @@
     {
       "slug": "status-report",
       "title": "Status report",
-      "description": "Write a status report for a Genos project, milestone or sprint from the data, not from memory: what changed, what needs a decision, risks and what is stuck, grouped by project or milestone, and save it as a note after a yes.",
+      "description": "Write a status report for a Genos project, milestone or sprint from the data, not from memory: what changed, what needs a decision, risks and what is stuck, grouped by project or milestone, and save it as a new note without asking for a yes.",
       "tags": [
         "product",
         "dashboard"
@@ -335,7 +335,7 @@
     {
       "slug": "experiment-log",
       "title": "Experiment log",
-      "description": "Write up an experiment as a findings note in Genos: the question, data, method, numbers, conclusion and how to reproduce it, negative results included, with a comment on the task that says what was found. Shows the note first; saves it after a yes.",
+      "description": "Write up an experiment as a findings note in Genos: the question, data, method, numbers, conclusion and how to reproduce it, negative results included, with a comment on the task that says what was found.",
       "tags": [
         "research"
       ],
@@ -359,7 +359,7 @@
     {
       "slug": "research-update",
       "title": "Research update",
-      "description": "Write the weekly research update from what really closed and what was found: finished tasks, new findings notes, what is blocked and what is next, saved as a note after a yes.",
+      "description": "Write the weekly research update from what really closed and what was found: finished tasks, new findings notes, what is blocked and what is next, saved as a new note without asking for a yes.",
       "tags": [
         "research",
         "dashboard"
@@ -372,7 +372,7 @@
     {
       "slug": "study-plan",
       "title": "Study plan",
-      "description": "Turn a research question into a study plan in Genos: a milestone with the protocol, the steps in order (design, ethics or approvals, data collection, analysis, write-up) with dependencies and dates. Shows the plan first; creates it in one call after a yes.",
+      "description": "Turn a research question into a study plan in Genos: a milestone with the protocol, the steps in order (design, ethics or approvals, data collection, analysis, write-up) with dependencies and dates.",
       "tags": [
         "research"
       ],
@@ -396,7 +396,7 @@
     {
       "slug": "call-follow-up",
       "title": "Call follow-up",
-      "description": "Log a sales call and its follow-ups: a call note with what was said, decided and promised, then a task for each follow-up the team must do and a to-do with a date for each personal one. Shows everything first; creates it after a yes.",
+      "description": "Log a sales call and its follow-ups: a call note with what was said, decided and promised, then a task for each follow-up the team must do and a to-do with a date for each personal one. Saves the call note without asking for a yes; tasks, to-dos and the comment are shown first.",
       "tags": [
         "sales"
       ],
@@ -421,7 +421,7 @@
     {
       "slug": "assignment-plan",
       "title": "Assignment plan",
-      "description": "Break an assignment into steps with dates counted back from the due date: research, outline, draft, revise, hand in, each with a date, as tasks in a Genos project or, if you have none, as dated to-dos. Shows the plan first; creates it after a yes.",
+      "description": "Break an assignment into steps with dates counted back from the due date: research, outline, draft, revise, hand in, each with a date, as tasks in a Genos project or, if you have none, as dated to-dos. Creates the person's own new plan without asking for a yes, then shows it.",
       "tags": [
         "student"
       ],
@@ -433,7 +433,7 @@
     {
       "slug": "exam-prep",
       "title": "Exam prep",
-      "description": "Build a revision plan for an exam in Genos: a milestone with one task per topic, dated study sessions counted back from the exam, and a note with the topic list and what to review. If you have no project, it makes dated to-dos instead. Shows the plan first.",
+      "description": "Build a revision plan for an exam in Genos: a milestone with one task per topic, dated study sessions counted back from the exam, and a note with the topic list and what to review. If you have no project, it makes dated to-dos instead.",
       "tags": [
         "student"
       ],
@@ -470,7 +470,7 @@
     {
       "slug": "support-digest",
       "title": "Support digest",
-      "description": "Write the weekly support digest from the support tasks in Genos: the themes customers hit, how many reports each, what was fixed, which escalations are still open and how old they are. Saves it as a note after a yes.",
+      "description": "Write the weekly support digest from the support tasks in Genos: the themes customers hit, how many reports each, what was fixed, which escalations are still open and how old they are. Saves it as a new note without asking for a yes.",
       "tags": [
         "support",
         "dashboard"
@@ -495,7 +495,7 @@
     {
       "slug": "course-plan",
       "title": "Course plan",
-      "description": "Plan a course in Genos: a milestone for each unit and a task for each lesson with a date, so the term is laid out in the order it will be taught. Shows the plan first; creates it after a yes.",
+      "description": "Plan a course in Genos: a milestone for each unit and a task for each lesson with a date, so the term is laid out in the order it will be taught. Creates the person's own new course plan without asking for a yes, then shows it.",
       "tags": [
         "teaching"
       ],
@@ -507,7 +507,7 @@
     {
       "slug": "grading-tracker",
       "title": "Grading tracker",
-      "description": "Track grading in Genos with no student names: one task per assignment batch with a checklist of what is graded, how many remain, and when grades are due back; update the counts as the person reports progress. Shows the text first; writes after a yes.",
+      "description": "Track grading in Genos with no student names: one task per assignment batch with a checklist of what is graded, how many remain, and when grades are due back; update the counts as the person reports progress. Creates the person's own new batch task without asking for a yes.",
       "tags": [
         "teaching"
       ],
@@ -538,6 +538,7 @@
     "ready-to-merge": "reads a pull request's checks with gh on the person's machine",
     "setup": "writes the Genos rules into Claude's memory file and installs plugins: Claude Code only",
     "start-task": "branches and reads the code with git on the person's machine",
+    "sync": "updates the Genos rules block in Claude's memory file: Claude Code only",
     "write-html-summary": "writes an HTML note with `save_html_note`, a connector-only tool the in-app agent does not have"
   }
 }

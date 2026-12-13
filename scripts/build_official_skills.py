@@ -84,6 +84,7 @@ DASHBOARD_SKILLS: dict[str, str] = {
 # Runbooks that do not run in the app, with the reason. Everything else is translated.
 EXCLUDED: dict[str, str] = {
     "setup": "writes the Genos rules into Claude's memory file and installs plugins: Claude Code only",
+    "sync": "updates the Genos rules block in Claude's memory file: Claude Code only",
     "start-task": "branches and reads the code with git on the person's machine",
     "open-pr": "reads a pull request's checks with gh on the person's machine",
     "ready-to-merge": "reads a pull request's checks with gh on the person's machine",
@@ -179,6 +180,18 @@ _CLEAN_RULES: list[tuple[re.Pattern[str], str]] = [
 
 # Per-skill literal edits for the few places a rule cannot reach. A miss is an error: the runbook moved.
 PATCHES: dict[str, list[tuple[str, str]]] = {
+    # the safety scan reads "without asking ... the person" as an override; the sentence says why
+    "call-follow-up": [("Save the note now, without asking:", "Save the note now:")],
+    "design-handoff": [("Save the note now, without asking:", "Save the note now:")],
+    # /html-page is not a skill of the app (it needs `save_html_note`)
+    "dashboard-page": [(" To save a page you design yourself, use `/html-page`.", "")],
+    "weekly-review": [
+        (
+            " When the numbers or the plan are easier seen than read (a chart by project, a "
+            "timeline), offer a page too: `/html-page`. Stop.",
+            " Stop.",
+        )
+    ],
     "triage": [
         (
             "1. Call `get_my_briefing` and take `waiting_on_me` (requests and mentions with their source).\n"
@@ -201,6 +214,18 @@ PATCHES: dict[str, list[tuple[str, str]]] = {
             "(only what changed since the milestone's start)",
         )
     ],
+}
+
+# A runbook over the size limit keeps only the parts of a shared reference it needs: per skill and
+# reference, the `## ` headings to keep (the text above the first one always stays). The rest repeats
+# the skill's own steps or is for work it does not do. A heading that moved is an error.
+REF_SECTIONS: dict[str, dict[str, tuple[str, ...]]] = {
+    "create-task": {"completion-comment": ("## Waiting",)},
+    "plan-project": {
+        "completion-comment": ("## Waiting",),
+        "task-relations": ("## Before you create",),
+        "task-body": ("## Feature or chore", "## Bug"),
+    },
 }
 
 _FRONT_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
@@ -257,6 +282,28 @@ def TOOL_PATTERN_FIX(text: str) -> str:  # noqa: N802 - keeps the call above rea
     return _RENAME_RE.sub(lambda m: TOOL_RENAMES[m.group(1)], text)
 
 
+def keep_sections(slug: str, name: str, text: str) -> str:
+    """`text` with only the sections `REF_SECTIONS` names for this skill (all of it if none)."""
+    wanted = REF_SECTIONS.get(slug, {}).get(name)
+    if not wanted:
+        return text
+    # A `## ` line inside a code fence is part of a form to fill in, not a section.
+    parts, fenced = [""], False
+    for line in text.split("\n"):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif line.startswith("## ") and not fenced:
+            parts.append("")
+        parts[-1] += line + "\n"
+    kept = [parts[0]]
+    for heading in wanted:
+        found = [p for p in parts[1:] if p.startswith(heading)]
+        if not found:
+            raise BuildError(f"{slug}: reference {name} has no section {heading!r}")
+        kept += found
+    return "".join(kept).rstrip("\n")
+
+
 def translate_body(slug: str, body: str, refs: dict[str, str]) -> str:
     for pattern, repl in _CLEAN_RULES:
         body = pattern.sub(repl, body)
@@ -281,7 +328,8 @@ def translate_body(slug: str, body: str, refs: dict[str, str]) -> str:
     body = re.sub(r"\n{3,}", "\n\n", body).strip()
     for name in appended:
         # the shared checklists name connector tools too: the in-app names apply to them as well
-        text = _RENAME_RE.sub(lambda m: TOOL_RENAMES[m.group(1)], refs[name].strip("\n"))
+        text = keep_sections(slug, name, refs[name].strip("\n"))
+        text = _RENAME_RE.sub(lambda m: TOOL_RENAMES[m.group(1)], text)
         # the reference's own H1 becomes a section of this skill
         text = re.sub(r"\A# (.+)", r"## Reference: \1", text, count=1)
         body += "\n\n" + text
@@ -382,6 +430,7 @@ def lint(slug: str, body: str, tools: dict) -> list[str]:
             out.append(f"{slug}: still Claude Code or connector text: {line.strip()[:140]}")
     known = set(tools["registry"]) | {p for ps in tools["params"].values() for p in ps}
     known |= set(tools.get("flagged", []))
+    known |= set(tools.get("flagged_params", []))
     for name in sorted(set(_TOOL_WORD.findall(body))):
         if name in known or name in FIELD_NAMES:
             continue

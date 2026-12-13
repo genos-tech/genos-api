@@ -326,6 +326,15 @@ def build_instructions(resolved: run.ResolvedSkill, person_input: str) -> str:
             + run.STRANGER_LEAK_RULE[0].upper()
             + run.STRANGER_LEAK_RULE[1:]
         )
+    # MIP-3232: a skill text written for the app (every official one is) gives `task:` and `note:`
+    # links, which open only inside Genos. A connected app's answer is outside it (MIP-3229).
+    from origin.views.public.mcp import result_links  # noqa: PLC0415
+
+    if result_links.links_on():
+        lines.append(
+            "Links: in your answer to the person, link items with the result's `url_md`. A "
+            "`task:`, `note:` or `milestone:` link the steps give is only for text saved in Genos."
+        )
     lines.append(
         "The person's input for the steps: "
         + (person_input.strip() if person_input.strip() else "(none given)")

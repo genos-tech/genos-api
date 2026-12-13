@@ -27,6 +27,7 @@ from django.test import override_settings
 from origin.models.common.team_models import TeamMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.skills.skill_models import Skill, SkillInstall, SkillStar, SkillVersion
+from origin.search_engine.agent import tool_flag_params
 from origin.search_engine.agent.tools import base as tool_base
 from origin.services import blind_index
 from origin.services.skills import official, run, service, text
@@ -91,6 +92,9 @@ class CatalogTests(SkillBase):
             for t in tool_base.REGISTRY.values()
             for p in (t.parameters_schema or {}).get("properties", {})
         }
+        # Offered only while their flag is on (`custom_status`).
+        params |= {p for a in tool_flag_params.ADDITIONS for p in a.properties}
+        params |= {p for a in tool_flag_params.ADDITIONS for _, rows in a.nested for p in rows}
         fields = {"effective_status", "last_progress_at"}
         for slug in converted:
             body = slugs[slug].body_markdown

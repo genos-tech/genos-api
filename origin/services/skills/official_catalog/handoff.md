@@ -10,10 +10,10 @@ You get: a hand-off note, a completion comment and a status that is true, so the
 1. Call `fetch_task` (read every comment and the body) and `get_task_history`.
 2. Call `list_task_dependencies` (scope: the task's project or milestone) and keep the edges that touch this task: what blocks it, what waits for it. Check its parent and milestone.
 3. Draft the comment from the completion comment below (hand-off form): state at an absolute date and time, status, done, next, what waits on someone, what not to redo, deliverables with links and whether each is safe on its own, the order, what was checked and what was not. A finished sub-task gets its own one-line comment too. A choice the person made that is in no decision note yet: /record-decision.
-4. Decide the true status: Closed only if nothing is left and the person has seen every choice made in it (list any still marked unseen and update the decision note first); Pending, never Open, when it waits for the person's answer, look or merge; Blocked with what it waits for; WIP only if someone works on it now (not after a hand-off). Say it with its reason.
+4. Decide the true status: Closed only if nothing is left and the person has seen every choice made in it (list any still marked unseen and update the decision note first); Pending, never Open, when it waits for the person's answer, look or merge; Blocked with what it waits for; WIP only if someone works on it now (not after a hand-off). Say it with its reason. Not Closed: the comment has the five Waiting lines (why, who by name, what they do, when and when to check again, what happens next).
 5. If the next steps need more than a comment (a design, a long list), draft a note "Hand-off: <task title> <YYYY-MM-DD>" for the task's project.
 6. Show the comment, the status with its reason, and the note outline. Ask: "Post this, yes/no?" Stop.
-7. After a yes: first read the few latest entries of `get_task_history` again; if someone else changed the task since step 1, read what the entry points to and show the new draft before posting. Then `create_note` (note_type task, project and task ids) if there is a note; `add_comment` with the comment, written as a bold first line and then one list item per label (`- **Next:** ...`), because a single line break shows as a space and the labels would run together; `update_task` with the status and a `reason` (it is posted as a comment). Say what changed, with links.
+7. After a yes: first read the few latest entries of `get_task_history` again; if someone else changed the task since step 1, read what the entry points to and show the new draft before posting. Then `create_note` (note_type task, project and task ids) if there is a note; `update_task` with the status and a `reason` (it is posted as a comment); then `add_comment` with the comment, so it is the latest one, written as a bold first line and then one list item per label (`- **Next:** ...`), because a single line break shows as a space and the labels would run together. Say what changed, with links.
 
 ## Leaves behind
 One completion comment, optionally a hand-off note, and a status that is true.
@@ -70,26 +70,32 @@ into one paragraph. Write a bold first line, then one list item per label
 
 A status reason with a commit and a test count is not enough: say what was not checked.
 
-## Blocked
+## Waiting: Pending, Blocked, or stopping before Closed
+
+For someone who was not here. All five lines:
 
 ```
-**Blocked on: the API key for the billing sandbox.**
+**Pending: waits for your choice of file size limit.**
 
-- **Tried:** ...
-- **Needed:** someone with admin access.
-- **Next step once unblocked:** re-run the import.
+- **Why:** the import cannot be finished until the largest file size is chosen.
+- **Who:** Sam.
+- **Do this:** reply here with 10 MB (my recommendation: covers the files we have) or 100 MB (needs a queue).
+- **When:** by 2026-03-06; check again 2026-03-07.
+- **Then:** I set the limit and open the pull request; merging it closes this task.
 ```
+
+Change the status first, then post this, so it is the latest comment. A name or date nobody gave you is
+marked "(proposed)". Post a new one when a line stops being true.
 
 ## Status change (always with a reason)
 
 ```
-**Status: Pending.** Done in <pull request link>; waits for the merge, which closes this task.
-**Status: Pending.** Waits for your answer: <the questions, each with a recommendation>.
 **Status: Closed.** Shipped in <link>; nothing is left.
 **Status: Open again.** <why it is not finished>.
 ```
 
-(Pick one. A status change made with `update_task` or `update_tasks_bulk` posts its own reason as a comment.)
+(Pick one. For Pending or Blocked use the Waiting form above. A status change made with `update_task` or
+`update_tasks_bulk` posts its own reason as a one-line comment.)
 
 ## Hand-off (end of a session)
 
@@ -105,4 +111,6 @@ A status reason with a commit and a test count is not enough: say what was not c
 - **Checked / not checked:** <evidence>; <what was not run>.
 ```
 
-Source: [Genos skills v0.8.10](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.10/plugins/genos/skills/handoff/SKILL.md), the runbook this skill was made from.
+Not Closed after the hand-off: it also has the five Waiting lines.
+
+Source: [Genos skills v0.8.18](https://github.com/genos-tech/genos-claude-plugin/blob/v0.8.18/plugins/genos/skills/handoff/SKILL.md), the runbook this skill was made from.
