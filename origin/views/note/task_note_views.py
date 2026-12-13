@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from apis.request_id import describe_exception, error_response
-from origin.models.project.prj_models import ProjectMembers
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
@@ -384,6 +384,29 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
         return Response(notes, status=status.HTTP_200_OK)
 
 
+def _refuse_task_note_access(request, team_id, task_id):
+    """The refusal of a note on a task the caller cannot reach, or None."""
+    # The note goes on a task the caller can open, in a team they take part in.
+    if not can_access_task(task_id, request.user.id):
+        return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+    return require_team_participant_or_response(request.user, team_id)
+
+
+def _refuse_project_note_access(request, team_id, project_id):
+    """The refusal of a project note with no task, or None: a live project of the named team that
+    the caller owns or is a member of (the rule of the `create_note` tool)."""
+    if res := require_team_participant_or_response(request.user, team_id):
+        return res
+    project_id = as_int(project_id)
+    if (
+        project_id is None
+        or not is_project_member(project_id, request.user.id, live_only=True)
+        or not ProjectMaster.objects.filter(project_id=project_id, team_id=team_id).exists()
+    ):
+        return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
+    return None
+
+
 class TaskNoteMasterView(AuthenticatedAPIView):
     def get(self, request):
         data = {
@@ -451,16 +474,19 @@ class TaskNoteMasterView(AuthenticatedAPIView):
             "body": request.data.get("body"),
         }
 
-        if res := validate_request_data(data):
+        # A project note may belong to no task (the `create_note` tool makes such notes).
+        required = {key: value for key, value in data.items() if key != "task"}
+        if res := validate_request_data(required):
             return res
 
         if res := validate_request_user(str(request_user_id), str(data["owner"])):
             return res
 
-        # The note goes on a task the caller can open, in a team they take part in.
-        if not can_access_task(data["task"], request_user_id):
-            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
-        if res := require_team_participant_or_response(request.user, data["team"]):
+        if data["task"] is None:
+            res = _refuse_project_note_access(request, data["team"], data["project"])
+        else:
+            res = _refuse_task_note_access(request, data["team"], data["task"])
+        if res:
             return res
 
         # The named project AND the task's own project: the body's `project_id` is the client's, so
@@ -473,7 +499,9 @@ class TaskNoteMasterView(AuthenticatedAPIView):
                 return res
 
         # Under the task's own project, never another the client names.
-        if not TaskMaster.objects.filter(task_id=data["task"], project_id=data["project"]).exists():
+        if data["task"] is not None and not (
+            TaskMaster.objects.filter(task_id=data["task"], project_id=data["project"]).exists()
+        ):
             return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
 
         # Tier quota: monthly note-creation cap (shared across
@@ -482,11 +510,20 @@ class TaskNoteMasterView(AuthenticatedAPIView):
             return res
 
         data["parent_note_id"] = request.data.get("parent_note_id")
-        # A sub-note stays on its parent's task.
+        # A sub-note stays on its parent's task, or, with no task, in its parent's project.
         if data["parent_note_id"] is not None:
             parent_id = as_int(data["parent_note_id"])
+            if data["task"] is None:
+                parents = TaskNoteMaster.objects.filter(
+                    note_id=parent_id,
+                    team=data["team"],
+                    project=data["project"],
+                    task__isnull=True,
+                )
+            else:
+                parents = TaskNoteMaster.objects.filter(note_id=parent_id, task_id=data["task"])
             if (
-                not TaskNoteMaster.objects.filter(note_id=parent_id, task_id=data["task"]).exists()
+                not parents.exists()
                 or get_effective_role(request_user_id, NOTE_TYPE, parent_id) is None
             ):
                 return Response(
@@ -522,6 +559,8 @@ class TaskNoteMasterView(AuthenticatedAPIView):
                     # correct folder without waiting for a full meta
                     # refetch.
                     note.update(_task_hierarchy_fields(data["team"], data["task"]))
+                    if data["task"] is None:
+                        note["projectName"] = serializer.instance.project.project_name
 
                     # Second, create the associated role for that note
                     team_obj = TeamMaster.objects.get(team_id=data["team"])
