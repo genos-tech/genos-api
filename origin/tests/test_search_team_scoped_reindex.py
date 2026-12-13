@@ -184,6 +184,8 @@ class TestTeamReindexSpawner(BaseAPITestCase):
         super().setUp()
         team_reindex._RUNNING.clear()
         team_reindex._PENDING.clear()
+        team_reindex._WAITING.clear()
+        self.addCleanup(team_reindex._WAITING.clear)
         self.addCleanup(team_reindex._RUNNING.clear)
         self.addCleanup(team_reindex._PENDING.clear)
         self.tid = str(self.team.team_id)
@@ -212,17 +214,50 @@ class TestTeamReindexSpawner(BaseAPITestCase):
         team_reindex._start(self.tid, ())  # a request for every lane widens the queued re-run
         self.assertIsNone(team_reindex._PENDING[self.tid])
 
-    def test_cap_leaves_the_team_to_the_cron(self):
-        for _ in range(3):
-            team_reindex._start(
-                str(
-                    TeamMaster.objects.create(
-                        team_name=f"t{_}", team_email=f"t{_}@example.com", owner=self.user
-                    ).team_id
-                ),
-                (),
-            )
+    def _other_team(self, n):
+        return str(
+            TeamMaster.objects.create(
+                team_name=f"t{n}", team_email=f"t{n}@example.com", owner=self.user
+            ).team_id
+        )
+
+    def test_over_the_cap_waits_and_starts_when_a_slot_frees(self):
+        first, second, third = (self._other_team(n) for n in range(3))
+        for tid in (first, second, third):
+            team_reindex._start(tid, ())
         self.assertEqual(self.popen.call_count, 2)
+        self.assertEqual(list(team_reindex._WAITING), [third])
+        team_reindex._reap(first, mock.Mock(wait=mock.Mock(return_value=0)))
+        self.assertEqual(self.popen.call_count, 3)
+        self.assertIn(third, team_reindex._RUNNING)
+        self.assertEqual(team_reindex._WAITING, {})
+
+    def test_a_waiting_team_asked_again_is_queued_once_with_every_type_asked(self):
+        for n in range(2):
+            team_reindex._start(self._other_team(n), ())
+        team_reindex._start(self.tid, ("note",))
+        team_reindex._start(self.tid, ("note_folder",))
+        self.assertEqual(team_reindex._WAITING, {self.tid: ("note", "note_folder")})
+        team_reindex._start(self.tid, ())
+        self.assertEqual(team_reindex._WAITING, {self.tid: ()})
+
+    def test_indexing_mark_stays_until_the_run_succeeds(self):
+        team_reindex.mark_indexing(self.tid)
+        self.addCleanup(team_reindex._clear_indexing, self.tid)
+        team_reindex._start(self.tid, ())
+        team_reindex._reap(self.tid, mock.Mock(wait=mock.Mock(return_value=1)))
+        self.assertTrue(team_reindex.is_indexing(self.tid))
+        team_reindex._start(self.tid, ())
+        team_reindex._reap(self.tid, mock.Mock(wait=mock.Mock(return_value=0)))
+        self.assertFalse(team_reindex.is_indexing(self.tid))
+
+    def test_indexing_mark_stays_while_a_rerun_is_queued(self):
+        team_reindex.mark_indexing(self.tid)
+        self.addCleanup(team_reindex._clear_indexing, self.tid)
+        team_reindex._start(self.tid, ())
+        team_reindex._start(self.tid, ())
+        team_reindex._reap(self.tid, mock.Mock(wait=mock.Mock(return_value=0)))
+        self.assertTrue(team_reindex.is_indexing(self.tid))
 
     def test_spawn_failure_never_propagates(self):
         self.popen.side_effect = OSError("no fork")

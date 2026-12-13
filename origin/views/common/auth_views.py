@@ -29,6 +29,7 @@ from apis.request_id import describe_exception
 from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
+from origin.search_engine.team_reindex import mark_indexing
 from origin.services import demo_v2, mfa, passkeys, signin_backoff, turnstile
 from origin.services.credential_revocation import end_all_credentials, recent_webhooks
 from origin.services.demo_seeder import (
@@ -602,6 +603,7 @@ class DemoSignInView(APIView):
         # makes it searchable runs right after it, inside `provision_demo_workspace`. A failure
         # is logged, never raised: the visitor is signed in and the status endpoint retries.
         try:
+            mark_indexing(team_info["team_id"])
             start_demo_provisioning(team_info["team_id"])
         except Exception as exc:
             logger.exception("Demo workspace provisioning could not start: %s", exc)
