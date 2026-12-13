@@ -61,6 +61,30 @@ class ConnectorLinkFieldsTests(SimpleTestCase):
         )
 
 
+class ReferenceSectionTests(SimpleTestCase):
+    """MIP-3232: a runbook over the size limit keeps only the named sections of a reference."""
+
+    REF = (
+        "# Comment\n\nIntro.\n\n## Ready\n\nr\n\n## Waiting: later\n\n```\n## not a section\n```\n"
+        "\n## Status\n\ns"
+    )
+
+    def test_keeps_the_intro_and_the_named_sections_and_reads_past_a_fence(self):
+        script = build_script()
+        with mock.patch.dict(script.REF_SECTIONS, {"x": {"c": ("## Waiting",)}}):
+            self.assertEqual(
+                script.keep_sections("x", "c", self.REF),
+                "# Comment\n\nIntro.\n\n## Waiting: later\n\n```\n## not a section\n```",
+            )
+        self.assertEqual(script.keep_sections("y", "c", self.REF), self.REF)
+
+    def test_a_heading_that_moved_stops_the_build(self):
+        script = build_script()
+        with mock.patch.dict(script.REF_SECTIONS, {"x": {"c": ("## Gone",)}}):
+            with self.assertRaisesRegex(script.BuildError, "no section '## Gone'"):
+                script.keep_sections("x", "c", self.REF)
+
+
 class BuildNeedsTheToolDumpTests(SimpleTestCase):
     def test_without_the_dump_nothing_is_built_or_written_and_it_says_why(self):
         script = build_script()

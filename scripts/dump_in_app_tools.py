@@ -11,6 +11,7 @@ import json
 import django
 
 django.setup()
+from origin.search_engine.agent import tool_flag_params  # noqa: E402
 from origin.search_engine.agent.tools import base  # noqa: E402
 from origin.views.public.mcp import tools as mcp  # noqa: E402
 
@@ -25,6 +26,16 @@ out = {
     # In the app only while their flag is on (MIP-2485): a runbook may name one.
     "flagged": sorted(base.FLAGGED_REGISTRY),
     "catalog": {t.name: t.registry_name for t in mcp.CATALOG},
+    # Parameters the model is offered only while their flag is on (`custom_status`): the dump runs
+    # with the flags off, and a runbook may name one.
+    "flagged_params": sorted(
+        {
+            name
+            for a in tool_flag_params.ADDITIONS
+            for props in (a.properties, *(rows for _, rows in a.nested))
+            for name in props
+        }
+    ),
 }
 with open("tools.json", "w") as f:
     json.dump(out, f, indent=1)

@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+from unittest import mock
 
 from django.test import SimpleTestCase, override_settings
 
@@ -85,6 +87,21 @@ class SwitchOffPins(SimpleTestCase):
                 self.assertEqual(names & set(SKILL_TOOLS), set())
         for name in SKILL_TOOLS:
             self.assertFalse(tools.published(tools.BY_NAME[name]), name)
+
+
+class AnswerLinkLine(SimpleTestCase):
+    """MIP-3232: an official skill's text gives `task:` links, which open only inside Genos. While
+    results carry web addresses, the run says which one an answer uses."""
+
+    def test_said_only_while_results_carry_web_addresses(self):
+        resolved = _resolved(run.AUTHOR_OFFICIAL, "read")
+        for flag, said in (("1", True), ("", False)):
+            with self.subTest(flag=flag), mock.patch.dict(os.environ, {"MCP_RESULT_LINKS": flag}):
+                text = skills_mcp.build_instructions(resolved, "")
+                self.assertEqual("link items with the result's `url_md`" in text, said)
+                # Above the skill's own text: it is Genos speaking, not the author.
+                if said:
+                    self.assertLess(text.index("`url_md`"), text.index(BODY))
 
 
 class InstructionPins(SimpleTestCase):
