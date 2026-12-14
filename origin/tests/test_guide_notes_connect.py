@@ -139,8 +139,10 @@ class ConnectSectionContentTests(SimpleTestCase):
             copy_ = start_here_note._COPY[locale]
             for title in titles:
                 text = _text(_notes(locale)[title])
-                for step in copy_["claude_steps"]:
+                for step in start_here_note.claude_steps_plain(locale):
                     self.assertIn(step, text)
+                self.assertIn(copy_["claude_fallback"], text)
+                self.assertNotIn("{link}", text)
                 for key in ("connect_intro", "url_hint", "code_signin", "plan", "code_run"):
                     self.assertIn(copy_[key], text, (locale, key))
                 self.assertIn(copy_["revoke"].format(menu=MENU[locale]), text)

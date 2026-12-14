@@ -446,6 +446,14 @@ def quick_start_url() -> str:
     return docs_url("quick-start")
 
 
+def claude_steps_plain(locale: str) -> list[str]:
+    """The claude.ai steps as plain text, for a note that cannot carry a link: the directory link
+    reads "label (address)" (MIP-3261). `_markdown` writes the same step with a real link."""
+    copy = _COPY[locale]
+    plain = f"{copy['claude_directory_label']} ({CLAUDE_DIRECTORY_URL})"
+    return [step.format(link=plain) for step in copy["claude_steps"]]
+
+
 def _markdown(locale: str) -> str:
     copy = _COPY[locale]
     lines = [copy["intro"], ""]
