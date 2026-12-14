@@ -63,6 +63,10 @@ DEFAULT_LOCALE = "en"
 # language (Settings > Developer > Connected apps), taken from the frontend
 # dictionaries. Anthropic's own screens are described generically on purpose:
 # their labels are Anthropic's to change.
+# Genos in Claude's connector directory (a Community connector, published 2026-12-14, MIP-3261).
+# The main way to connect claude.ai; the custom connector address is the fallback.
+CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/genos"
+
 _COPY: dict[str, dict] = {
     "en": {
         "title": "Start here",
@@ -95,9 +99,12 @@ _COPY: dict[str, dict] = {
         "url_hint": "Type it exactly as shown: no slash at the end and nothing after it.",
         "url_missing": "(ask your Genos admin for the API address; it ends in {path})",
         "h_claude": "claude.ai and Claude Desktop",
+        "claude_directory_label": "Genos in the Claude directory",
+        "claude_fallback": (
+            "Can't find Genos, or does your organization limit the directory? Add it by address instead: open Plugins (or Customize, then Connectors), press Add, then Add custom connector, paste the address above, press Continue, then Add. Then sign in as in step 2."
+        ),
         "claude_steps": [
-            "In Claude, open Plugins (or Customize, then Connectors). Press Add, then Add custom connector.",
-            "Paste the address above.",
+            "Open {link} (a Community connector) and press Connect to Claude or Add, whichever the page shows.",
             "Sign in to Genos when asked, check what the app asks for, then approve.",
         ],
         "h_code": "Claude Code",
@@ -138,9 +145,12 @@ _COPY: dict[str, dict] = {
         "url_hint": "表示のとおりに入力してください。末尾にスラッシュや「?」以降は付けません。",
         "url_missing": "（API のアドレスは管理者に確認してください。末尾は {path} です）",
         "h_claude": "claude.ai と Claude Desktop",
+        "claude_directory_label": "Claude のディレクトリにある Genos",
+        "claude_fallback": (
+            "Genos が見つからない、または組織がディレクトリを制限している場合は、アドレスで追加します。Plugins（または Customize の Connectors）を開き、Add、Add custom connector の順に押し、上のアドレスを貼り付けて、Continue、Add の順に押します。そのあと手順 2 のようにサインインします。"
+        ),
         "claude_steps": [
-            "Claude で Plugins を開き（または Customize の Connectors）、Add、Add custom connector の順に押します。",
-            "上のアドレスを貼り付けます。",
+            "{link} を開きます（Community コネクタです）。ページに表示される Connect to Claude または Add を押します。",
             "求められたら Genos にサインインし、アプリの要求内容を確認して承認します。",
         ],
         "h_code": "Claude Code",
@@ -183,9 +193,12 @@ _COPY: dict[str, dict] = {
         "url_hint": "Escríbela tal cual: sin barra al final y sin nada después.",
         "url_missing": "(pide a tu administrador de Genos la dirección de la API; termina en {path})",
         "h_claude": "claude.ai y Claude Desktop",
+        "claude_directory_label": "Genos en el directorio de Claude",
+        "claude_fallback": (
+            "¿No encuentras Genos, o tu organización limita el directorio? Añádelo por su dirección: abre Plugins (o Customize y luego Connectors), pulsa Add y después Add custom connector, pega la dirección de arriba, pulsa Continue y luego Add. Después inicia sesión como en el paso 2."
+        ),
         "claude_steps": [
-            "En Claude, abre Plugins (o Customize y luego Connectors). Pulsa Add y después Add custom connector.",
-            "Pega la dirección de arriba.",
+            "Abre {link} (es un conector Community) y pulsa Connect to Claude o Add, según lo que muestre la página.",
             "Inicia sesión en Genos cuando te lo pida, revisa lo que solicita la app y aprueba.",
         ],
         "h_code": "Claude Code",
@@ -231,9 +244,12 @@ _COPY: dict[str, dict] = {
             "(demandez l'adresse de l'API à votre administrateur Genos ; elle se termine par {path})"
         ),
         "h_claude": "claude.ai et Claude Desktop",
+        "claude_directory_label": "Genos dans l'annuaire de Claude",
+        "claude_fallback": (
+            "Vous ne trouvez pas Genos, ou votre organisation limite l'annuaire ? Ajoutez-le par son adresse : ouvrez Plugins (ou Customize puis Connectors), appuyez sur Add, puis Add custom connector, collez l'adresse ci-dessus, appuyez sur Continue puis sur Add. Connectez-vous ensuite comme à l'étape 2."
+        ),
         "claude_steps": [
-            "Dans Claude, ouvrez Plugins (ou Customize puis Connectors). Appuyez sur Add, puis Add custom connector.",
-            "Collez l'adresse ci-dessus.",
+            "Ouvrez {link} (c'est un connecteur Community) et appuyez sur Connect to Claude ou sur Add, selon ce que la page affiche.",
             "Connectez-vous à Genos quand on vous le demande, vérifiez ce que l'app demande, puis "
             "approuvez.",
         ],
@@ -278,9 +294,12 @@ _COPY: dict[str, dict] = {
         "url_hint": "इसे ठीक वैसे ही लिखें: अंत में स्लैश नहीं और उसके बाद कुछ नहीं।",
         "url_missing": "(API का पता अपने Genos एडमिन से पूछें; वह {path} पर खत्म होता है)",
         "h_claude": "claude.ai और Claude Desktop",
+        "claude_directory_label": "Claude डायरेक्टरी में Genos",
+        "claude_fallback": (
+            "Genos नहीं मिल रहा, या आपका संगठन डायरेक्टरी सीमित करता है? तो पते से जोड़ें: Plugins खोलें (या Customize, फिर Connectors), Add दबाएँ, फिर Add custom connector चुनें, ऊपर दिया गया पता चिपकाएँ, Continue और फिर Add दबाएँ। फिर चरण 2 की तरह साइन इन करें।"
+        ),
         "claude_steps": [
-            "Claude में Plugins खोलें (या Customize, फिर Connectors)। Add दबाएँ, फिर Add custom connector चुनें।",
-            "ऊपर दिया गया पता पेस्ट करें।",
+            "{link} खोलें (यह एक Community कनेक्टर है) और पेज पर जो दिखे, वह Connect to Claude या Add दबाएँ।",
             "पूछे जाने पर Genos में साइन इन करें, देखें कि ऐप क्या माँग रहा है, फिर मंज़ूर करें।",
         ],
         "h_code": "Claude Code",
@@ -317,9 +336,12 @@ _COPY: dict[str, dict] = {
         "url_hint": "请按原样输入：末尾不要加斜杠，后面也不要加任何内容。",
         "url_missing": "（请向 Genos 管理员询问 API 地址，它以 {path} 结尾）",
         "h_claude": "claude.ai 和 Claude Desktop",
+        "claude_directory_label": "Claude 目录中的 Genos",
+        "claude_fallback": (
+            "找不到 Genos，或你的组织限制了目录？请改用地址添加：打开 Plugins（或 Customize 中的 Connectors），点击 Add，再点击 Add custom connector，粘贴上面的地址，依次点击 Continue 和 Add。然后按第 2 步登录。"
+        ),
         "claude_steps": [
-            "在 Claude 中打开 Plugins（或 Customize 中的 Connectors）。点击 Add，再点击 Add custom connector。",
-            "粘贴上面的地址。",
+            "打开 {link}（它是 Community 连接器），然后点击页面上显示的 Connect to Claude 或 Add。",
             "按提示登录 Genos，查看应用请求的内容，然后批准。",
         ],
         "h_code": "Claude Code",
@@ -359,9 +381,12 @@ _COPY: dict[str, dict] = {
         "url_hint": "اكتبه تمامًا كما هو: بلا شرطة مائلة في النهاية ولا شيء بعده.",
         "url_missing": "(اطلب عنوان واجهة API من مسؤول Genos؛ وينتهي بـ {path})",
         "h_claude": "claude.ai وClaude Desktop",
+        "claude_directory_label": "Genos في دليل Claude",
+        "claude_fallback": (
+            "لا تجد Genos، أو تقيّد مؤسستك الدليل؟ أضِفه بالعنوان بدلًا من ذلك: افتح Plugins (أو Customize ثم Connectors)، اضغط Add ثم Add custom connector، والصق العنوان أعلاه، ثم اضغط Continue ثم Add. بعد ذلك سجّل الدخول كما في الخطوة 2."
+        ),
         "claude_steps": [
-            "في Claude، افتح Plugins (أو Customize ثم Connectors). اضغط Add ثم Add custom connector.",
-            "الصق العنوان أعلاه.",
+            "افتح {link} (وهو موصّل Community) ثم اضغط Connect to Claude أو Add، حسب ما تعرضه الصفحة.",
             "سجّل الدخول إلى Genos عند الطلب، وراجع ما يطلبه التطبيق، ثم وافق.",
         ],
         "h_code": "Claude Code",
@@ -421,6 +446,14 @@ def quick_start_url() -> str:
     return docs_url("quick-start")
 
 
+def claude_steps_plain(locale: str) -> list[str]:
+    """The claude.ai steps as plain text, for a note that cannot carry a link: the directory link
+    reads "label (address)" (MIP-3261). `_markdown` writes the same step with a real link."""
+    copy = _COPY[locale]
+    plain = f"{copy['claude_directory_label']} ({CLAUDE_DIRECTORY_URL})"
+    return [step.format(link=plain) for step in copy["claude_steps"]]
+
+
 def _markdown(locale: str) -> str:
     copy = _COPY[locale]
     lines = [copy["intro"], ""]
@@ -441,7 +474,12 @@ def _markdown(locale: str) -> str:
     if url:
         lines += [copy["url_label"], "", f"`{url}`", "", copy["url_hint"], ""]
     lines += [f"### {copy['h_claude']}", ""]
-    lines += [f"{i}. {step}" for i, step in enumerate(copy["claude_steps"], start=1)]
+    directory = f"[{copy['claude_directory_label']}]({CLAUDE_DIRECTORY_URL})"
+    steps = [step.format(link=directory) for step in copy["claude_steps"]]
+    lines += [f"{i}. {step}" for i, step in enumerate(steps, start=1)]
+    # The fallback (the custom connector address) only reads when the address is shown above it.
+    if url:
+        lines += ["", copy["claude_fallback"]]
     if url:
         lines += ["", f"### {copy['h_code']}", "", copy["code_run"], ""]
         lines += ["```", f"claude mcp add --transport http genos {url}", "```", ""]

@@ -200,7 +200,9 @@ class ContentTests(TestCase):
         for needle in (
             "Connect your AI app",
             "claude.ai and Claude Desktop",
-            "custom connector",
+            "Connect to Claude",
+            "Community connector",
+            "Add custom connector",
             "Claude Code",
             "/mcp",
             "Genos Core or above",
@@ -225,6 +227,25 @@ class ContentTests(TestCase):
                     self.assertNotIn("}", text)
         self.assertEqual(len(titles), 7)
         self.assertEqual(set(start_here_note.LOCALES), {"ar", "en", "es", "fr", "hi", "ja", "zh"})
+
+    def test_every_locale_adds_from_the_directory_first_and_keeps_the_address_as_fallback(self):
+        # MIP-3261: the listing link comes first, in every language; the custom connector is the
+        # fallback, and nobody is told Genos may not be listed yet. The link's address is not in the
+        # note's plain text, so it is read from the Markdown the blocks are made from.
+        with override_settings(**ON):
+            for locale in start_here_note.LOCALES:
+                with self.subTest(locale=locale):
+                    markdown = start_here_note._markdown(locale)
+                    link = f"]({start_here_note.CLAUDE_DIRECTORY_URL})"
+                    self.assertIn(link, markdown)
+                    self.assertIn("Connect to Claude", markdown)
+                    self.assertIn("Community", markdown)
+                    self.assertIn("Add custom connector", markdown)
+                    self.assertLess(markdown.index(link), markdown.index("Add custom connector"))
+                    self.assertNotIn("not listed yet", markdown)
+                    # The same link survives into the note's blocks.
+                    blocks = start_here_note.build(locale)[1]
+                    self.assertIn(start_here_note.CLAUDE_DIRECTORY_URL, str(blocks))
 
     def test_every_locale_links_the_quick_start_page(self):
         # MIP-2692: the page with every step in pictures.
