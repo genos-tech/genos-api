@@ -202,7 +202,6 @@ class ContentTests(TestCase):
             "claude.ai and Claude Desktop",
             "Connect to Claude",
             "Community connector",
-            "Genos in the Claude directory",
             "Add custom connector",
             "Claude Code",
             "/mcp",
