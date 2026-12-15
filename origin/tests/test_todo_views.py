@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -9,6 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup, ToDoItem, ToDoSchedule
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.services.todo_schedule_claims import claim_day_and_create_item
 
 User = get_user_model()
 
@@ -772,6 +774,85 @@ class TestToDoScheduleClaim(TestCase):
             res = self.client.delete(self._url(), body, format="json")
             self.assertEqual(res.status_code, 400, body)
         self.assertEqual(self._cursor(), self.today)
+
+    # -- the server creates the to-do with the claim --------------------------
+
+    def _claim_and_create(self, day=None):
+        day = day or self.today
+        body = {"date": day.isoformat(), "create_item": True}
+        return self.client.post(self._url(), body, format="json")
+
+    def test_claim_with_create_item_makes_the_to_do_and_returns_it(self):
+        category = ToDoCategory.objects.create(team=self.team, user=self.user, name="ops")
+        self.schedule.category = category
+        self.schedule.save()
+
+        res = self._claim_and_create()
+
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["claimed"])
+        item = ToDoItem.objects.get()
+        self.assertEqual(res.json()["item"]["itemId"], item.item_id)
+        self.assertEqual(
+            (item.title, item.category, item.group.local_date, item.group.user),
+            ("standup", category, self.today, self.user),
+        )
+        self.assertFalse(item.group.is_completed)
+        self.assertEqual(self._cursor(), self.today)
+
+    def test_a_lost_claim_with_create_item_makes_nothing(self):
+        self._claim_and_create()
+
+        res = self._claim_and_create()
+
+        self.assertFalse(res.json()["claimed"])
+        self.assertIsNone(res.json()["item"])
+        self.assertEqual(ToDoItem.objects.count(), 1)
+
+    def test_a_paused_rule_makes_no_to_do(self):
+        ToDoSchedule.objects.filter(pk=self.schedule.pk).update(is_active=False)
+
+        res = self._claim_and_create()
+
+        self.assertFalse(res.json()["claimed"])
+        self.assertFalse(ToDoItem.objects.exists())
+
+    def test_a_day_that_already_has_the_to_do_is_claimed_without_a_second_one(self):
+        group = ToDoGroup.objects.create(team=self.team, user=self.user, local_date=self.today)
+        ToDoItem.objects.create(group=group, title="standup")
+
+        res = self._claim_and_create()
+
+        self.assertTrue(res.json()["claimed"])
+        self.assertIsNone(res.json()["item"])
+        self.assertEqual(ToDoItem.objects.count(), 1)
+        self.assertEqual(self._cursor(), self.today)
+
+    def test_a_tag_of_another_team_is_not_put_on_the_to_do(self):
+        other = TeamMaster.objects.create(
+            team_name="Other", team_email="other-claim@test.com", owner=self.user
+        )
+        self.schedule.category = ToDoCategory.objects.create(team=other, user=self.user, name="x")
+        self.schedule.save()
+
+        self._claim_and_create()
+
+        self.assertIsNone(ToDoItem.objects.get().category)
+
+    def test_a_to_do_that_cannot_be_made_leaves_the_day_unclaimed(self):
+        with patch.object(ToDoItem.objects, "create", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                claim_day_and_create_item(self.schedule.schedule_id, self.user.id, self.today)
+
+        self.assertIsNone(self._cursor())
+        self.assertFalse(ToDoItem.objects.exists())
+        self.assertFalse(ToDoGroup.objects.exists())
+
+    def test_a_claim_without_create_item_answers_as_before(self):
+        res = self._claim(self.today)
+
+        self.assertNotIn("item", res.json())
+        self.assertFalse(ToDoItem.objects.exists())
 
     # -- the existing PATCH still works for older clients ---------------------
 

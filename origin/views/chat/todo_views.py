@@ -19,7 +19,11 @@ from origin.serializers.chat.todo_serializers import (
     ToDoWindowGroupSerializer,
 )
 from origin.services import todo_items, todo_reminders
-from origin.services.todo_schedule_claims import claim_day, release_day
+from origin.services.todo_schedule_claims import (
+    claim_day,
+    claim_day_and_create_item,
+    release_day,
+)
 from origin.services.user_time import user_today, user_zone
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_int, body_object, validate_request_data
@@ -823,10 +827,13 @@ CLAIM_DAY_SLACK = timedelta(days=2)
 class ToDoScheduleClaimView(AuthenticatedAPIView):
     """POST / DELETE /api/v2/todo/schedules/<schedule_id>/claim/  (MIP-3052).
 
-    The client that is about to create a scheduled to-do's item for a day claims the day first;
-    only the call that gets `claimed: true` creates the item (see `todo_schedule_claims`).
+    A client claims a scheduled to-do's day; only one call gets `claimed: true` (see
+    `todo_schedule_claims`). With `create_item: true` the server creates the to-do in the same
+    transaction and returns it (`item` is null when the claim was lost or the day already has
+    it). Without it, an older client creates the to-do itself after winning.
 
-    POST   {"date": "YYYY-MM-DD"}                     -> {"claimed": bool, "schedule": {...}}
+    POST   {"date": "YYYY-MM-DD", "create_item"?: bool}
+                                        -> {"claimed": bool, "schedule": {...}, "item"?: {...}|null}
     DELETE {"date": "YYYY-MM-DD", "previous": date|null} -> {"released": bool, "schedule": {...}}
         The winner's way back when creating the item failed: the cursor returns to `previous`,
         only while it is still `date`.
@@ -853,12 +860,16 @@ class ToDoScheduleClaimView(AuthenticatedAPIView):
         if day is None:
             return Response({"error": "invalid date."}, status=status.HTTP_400_BAD_REQUEST)
 
-        claimed = claim_day(schedule.schedule_id, request.user.id, day)
+        create_item = request.data.get("create_item") is True
+        if create_item:
+            claimed, item = claim_day_and_create_item(schedule.schedule_id, request.user.id, day)
+        else:
+            claimed = claim_day(schedule.schedule_id, request.user.id, day)
         schedule.refresh_from_db()
-        return Response(
-            {"claimed": claimed, "schedule": ToDoScheduleSerializer(schedule).data},
-            status=status.HTTP_200_OK,
-        )
+        body = {"claimed": claimed, "schedule": ToDoScheduleSerializer(schedule).data}
+        if create_item:
+            body["item"] = item and ToDoItemSerializer(item, context=_viewer(request)).data
+        return Response(body, status=status.HTTP_200_OK)
 
     def delete(self, request, schedule_id):
         schedule = self._get_owned(request, schedule_id)

@@ -12,16 +12,23 @@ two claims that arrive together (the second UPDATE waits for the first one's row
 the cursor already at `day` and changes nothing), so exactly one client wins and only the winner
 creates the item.
 
-A winner that then fails to create the item hands the day back with `release_day`, so the
-next open creates it, as it did before the cursor was advanced up front.
+`claim_day_and_create_item` creates the day's to-do in the same transaction as the claim, so the
+two happen together or not at all. A client that claimed first and created in a second request
+could stop between them (a computer going back to sleep, a closed tab), which left the day marked
+done with no to-do and nothing to retry it.
+
+Clients from before that still claim and then create. One that fails to create hands the day back
+with `release_day`, so the next open creates it.
 """
 
 from datetime import date
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from origin.models.chat.todo_models import ToDoSchedule
+from origin.models.chat.todo_models import ToDoItem, ToDoSchedule
+from origin.services.todo_items import get_or_create_group, recompute_group_completion
 
 
 def claim_day(schedule_id: int, user_id, day: date) -> bool:
@@ -37,6 +44,31 @@ def claim_day(schedule_id: int, user_id, day: date) -> bool:
         .update(last_materialized_date=day, ts_updated_at=timezone.now())
     )
     return moved == 1
+
+
+def claim_day_and_create_item(
+    schedule_id: int, user_id, day: date
+) -> tuple[bool, ToDoItem | None]:
+    """`claim_day`, and in the same transaction the day's to-do: `(claimed, item)`.
+
+    `item` is None when the claim was lost, or when the day already holds a to-do with the
+    rule's title (the day is still claimed, so deleting that to-do does not bring it back).
+    """
+    with transaction.atomic():
+        if not claim_day(schedule_id, user_id, day):
+            return False, None
+        # Read under the claim's row lock: the title and tag the rule has now.
+        schedule = ToDoSchedule.objects.select_related("category").get(schedule_id=schedule_id)
+        group = get_or_create_group(schedule.team_id, user_id, day)
+        if ToDoItem.objects.filter(group=group, title=schedule.title).exists():
+            return True, None
+        category = schedule.category
+        # A tag of another team never goes on a to-do (`_get_team_category`).
+        if category is not None and category.team_id != schedule.team_id:
+            category = None
+        item = ToDoItem.objects.create(group=group, category=category, title=schedule.title)
+        recompute_group_completion(group.group_id)
+    return True, item
 
 
 def release_day(schedule_id: int, user_id, day: date, previous: date | None) -> bool:
