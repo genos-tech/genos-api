@@ -8,6 +8,7 @@ the attachment detached with its file in storage.
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from io import StringIO
 from unittest import mock
@@ -28,24 +29,24 @@ from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
 from origin.services import detached_note_attachments as svc
-from origin.tests.media_support import remove_media_root
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.utils.note_role import NOTE_TYPE_PERSONAL, ROLE_OWNER
 
 User = get_user_model()
 BODY = [{"type": "paragraph", "content": [{"type": "text", "text": "x"}]}]
-_MEDIA_ROOT = tempfile.mkdtemp(prefix="test-detached-attachments-")
 
 
-@override_settings(MEDIA_ROOT=_MEDIA_ROOT)
 class DetachedBase(BaseAPITestCase):
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        remove_media_root(_MEDIA_ROOT)
-
     def setUp(self):
         super().setUp()
+        # One folder per test. Under `--parallel` each worker has its own database, so two
+        # workers number their notes the same and write the same path; a folder made at import
+        # is shared by all of them, and one test found a file it had just removed (MIP-3273).
+        media_root = tempfile.mkdtemp(prefix="test-detached-attachments-")
+        self.addCleanup(shutil.rmtree, media_root, ignore_errors=True)
+        media = override_settings(MEDIA_ROOT=media_root)
+        media.enable()
+        self.addCleanup(media.disable)
         project = ProjectMaster.objects.create(
             team=self.team, project_name="P", owner=self.user, project_system_user=self.user
         )
