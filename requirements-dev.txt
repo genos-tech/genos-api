@@ -13,5 +13,5 @@ pytest-timeout>=2.4.0
 coverage>=7.17.5
 # Lets `manage.py test --parallel` hand a failure back from a worker; without it the first
 # failing test aborts the run with "cannot pickle 'traceback' object" (MIP-2447).
-tblib>=3
+tblib>=3.2.2
 ruff==0.17.7
