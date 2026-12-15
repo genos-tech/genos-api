@@ -132,3 +132,19 @@ class TodoScheduleClaimRaceTests(CheapFlushTransactionTestCase):
         created = self._together(client_opens_the_app)
         self.assertEqual(created.count(True), 1)
         self.assertEqual(ToDoItem.objects.filter(title="standup").count(), 1)
+
+    def test_clients_asking_the_server_to_create_it_together_leave_one_item(self):
+        token = str(RefreshToken.for_user(self.user).access_token)
+        claim_url = reverse("todo_schedule_claim", args=[self.schedule.schedule_id])
+
+        def client_opens_the_app(i):
+            api = APIClient()
+            api.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+            body = {"date": self.today.isoformat(), "create_item": True}
+            res = api.post(claim_url, body, format="json")
+            assert res.status_code == 200, res.content
+            return res.json()["item"] is not None
+
+        created = self._together(client_opens_the_app)
+        self.assertEqual(created.count(True), 1)
+        self.assertEqual(ToDoItem.objects.filter(title="standup").count(), 1)
