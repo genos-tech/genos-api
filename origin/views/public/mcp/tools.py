@@ -1802,7 +1802,8 @@ CATALOG: tuple[McpTool, ...] = (
             "'Decision: ...' with the reason, who decided and the date, and tag it "
             "`Decision` (search first: update an existing one rather than writing a "
             "second). Tag research write-ups `Findings` and plans `Plan`: `tags` takes "
-            "names, and the team can add its own. Requires a write-scoped API key."
+            "names of the team's tags (Decision, Findings, Plan and any the team added in "
+            "the app); an unknown name is refused. Requires a write-scoped API key."
         ),
         write=True,
         task_ref_args=("task_id",),
@@ -1864,7 +1865,7 @@ CATALOG: tuple[McpTool, ...] = (
             "carries the new `body_hash`. To change one paragraph, list or heading, "
             "especially in a long note, use `edit_note_block` instead: it leaves the "
             "rest alone. `tags` sets the note's tags by name (Decision, Findings, Plan or "
-            "any other the team uses); it REPLACES them, so start from the `tags` "
+            "any other the team has; an unknown name is refused); it REPLACES them, so start from the `tags` "
             "`get_note` returned. Requires a write-scoped API key."
         ),
         write=True,

@@ -118,26 +118,29 @@ def usage_counts(tag_ids: Iterable[int]) -> dict[int, int]:
     return counts
 
 
-def get_or_create_by_name(team_id, name: str, *, created_by_id=None) -> NoteTag:
-    """The team's tag called `name` (any case), made if it is new."""
-    name = clean_name(name)
+def match_names(team_id, names: Iterable[Any]) -> list[NoteTag]:
+    """The team's tags for a list of names (any case), repeats collapsed.
+
+    A name the team does not have is REFUSED, never created (an agent that writes "Retro" once and
+    "retrospective" the next time would otherwise grow the vocabulary by one a call). The error lists
+    the tags there are. New tags are made in the app, where a person picks the colour."""
     ensure_default_tags(team_id)
-    existing = NoteTag.objects.filter(team=team_id, name__iexact=name).first()
-    if existing is not None:
-        return existing
-    try:
-        with transaction.atomic():
-            return NoteTag.objects.create(team_id=team_id, name=name, created_by_id=created_by_id)
-    except IntegrityError:
-        return NoteTag.objects.get(team=team_id, name__iexact=name)
-
-
-def resolve_names(team_id, names: Iterable[Any], *, created_by_id=None) -> list[NoteTag]:
-    """Tags for a list of names, new ones created, repeats (in any case) collapsed."""
+    by_name = {t.name.casefold(): t for t in NoteTag.objects.filter(team=team_id)}
     tags: dict[int, NoteTag] = {}
+    unknown: list[str] = []
     for raw in names:
-        tag = get_or_create_by_name(team_id, raw, created_by_id=created_by_id)
-        tags[tag.tag_id] = tag
+        name = clean_name(raw)
+        tag = by_name.get(name.casefold())
+        if tag is None:
+            unknown.append(name)
+        else:
+            tags[tag.tag_id] = tag
+    if unknown:
+        valid = ", ".join(t.name for t in vocabulary(team_id))
+        raise NoteTagError(
+            f"Not a tag of this team: {', '.join(repr(n) for n in dict.fromkeys(unknown))}. "
+            f"The team's tags: {valid}. A new tag is made in the app (a note's Tags dialog)."
+        )
     return list(tags.values())
 
 

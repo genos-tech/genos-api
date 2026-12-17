@@ -84,12 +84,38 @@ class CreateTests(Base):
         self.assertEqual(made["tags"], ["Decision"])
         self.assertEqual(self.names(1, made["note_id"]), ["Decision"])
 
-    def test_names_match_any_case_and_new_names_become_tags(self):
-        made = self.make(tags=["decision", "Retro", "retro"])
-        self.assertEqual(self.names(1, made["note_id"]), ["Decision", "Retro"])
+    def test_names_match_any_case(self):
+        made = self.make(tags=["decision", "PLAN", "plan"])
+        self.assertEqual(self.names(1, made["note_id"]), ["Decision", "Plan"])
         # One "Decision" for the team, the seeded one.
         self.assertEqual(NoteTag.objects.filter(team=self.team, name__iexact="decision").count(), 1)
-        self.assertEqual(NoteTag.objects.get(name="Retro").created_by_id, self.user.id)
+
+    def test_a_tag_the_team_added_in_the_app_is_a_tag(self):
+        NoteTag.objects.create(team=self.team, name="Retro", created_by=self.user)
+        made = self.make(tags=["retro"])
+        self.assertEqual(self.names(1, made["note_id"]), ["Retro"])
+
+    def test_an_unknown_name_is_refused_with_the_tags_there_are_and_no_note_is_made(self):
+        text = self.refused(
+            "create_note", note_type="personal", title="Nope", content_text="x", tags=["Retro"]
+        )
+        self.assertIn("'Retro'", text)
+        self.assertIn("Decision, Findings, Plan", text)
+        self.assertIn("Nothing was changed", text)
+        self.assertFalse(PersonalNoteMaster.objects.exists())
+        # No tag was made either: asking for one is not how the vocabulary grows.
+        self.assertFalse(NoteTag.objects.filter(name="Retro").exists())
+
+    def test_one_unknown_name_among_known_ones_refuses_the_whole_call(self):
+        self.refused(
+            "create_note",
+            note_type="personal",
+            title="Nope",
+            content_text="x",
+            tags=["Decision", "Retro"],
+        )
+        self.assertFalse(PersonalNoteMaster.objects.exists())
+        self.assertFalse(NoteTagLink.objects.exists())
 
     def test_without_tags_the_note_has_none_and_the_vocabulary_is_untouched(self):
         made = self.make()
@@ -137,6 +163,22 @@ class UpdateTests(Base):
         res = self.ok("update_note", note_type="personal", note_id=note_id, tags=[])
         self.assertEqual(self.names(1, note_id), [])
         self.assertEqual(res["changed_fields"], ["tags"])
+
+    def test_an_unknown_name_on_update_changes_nothing(self):
+        made = self.make(tags=["Decision"])
+        text = self.refused(
+            "update_note",
+            note_type="personal",
+            note_id=made["note_id"],
+            title="Renamed",
+            tags=["Decision", "Retro"],
+        )
+        self.assertIn("'Retro'", text)
+        self.assertEqual(self.names(1, made["note_id"]), ["Decision"])
+        self.assertEqual(
+            PersonalNoteMaster.objects.get(note_id=made["note_id"]).title, "Decision: use Postgres"
+        )
+        self.assertFalse(NoteTag.objects.filter(name="Retro").exists())
 
     def test_leaving_tags_out_keeps_them(self):
         made = self.make(tags=["Decision"])
