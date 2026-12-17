@@ -85,6 +85,7 @@ NOT_A_SHARED_WRITE = {
     "note_folder_tag_views.NoteFolderTagView post put delete": "note folders: the folder role decides",
     "note_folder_tag_views.NoteFolderTagLinkView put": "note folders: the folder role decides",
     "note_role_views.NoteRoleCheckView post": "a read",
+    "note_tag_views.NoteTagView post put delete": "the team's own note tag vocabulary: team members only",
     "note_template_views.NoteTemplateView post put delete": "templates of the person or their team",
     "personal_note_folder_views.PersonalNoteFolderView post put delete": "personal notes",
     "personal_note_folder_views.PersonalNoteMoveView put": "personal notes",

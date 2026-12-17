@@ -49,6 +49,7 @@ from origin.search_engine.agent.tools.field_limits import NOTE_TITLE_MAX, check_
 from origin.search_engine.agent.tools.html_note_guard import refuse_html_text_edit
 from origin.search_engine.agent.tools.note_access import has_write_permission, note_not_found
 from origin.search_engine.agent.tools.note_body_hash import note_body_hash
+from origin.search_engine.agent.tools.note_tag_args import apply_tag_names, parse_tag_names
 from origin.search_engine.agent.tools.note_targets import (
     PERSONAL_FAMILY,
     chat_note_parent_context,
@@ -105,8 +106,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     has_folder = "folder_id" in args
     if has_folder and note_type != "personal":
         raise ToolError("`folder_id` is only valid for personal, team and shared notes.")
-    if not has_title and not has_body and not has_folder:
-        raise ToolError("At least one of `title`, `content_text`, or `folder_id` must be provided.")
+    # MCP only (MIP-3276): the in-app declaration has no `tags`, and the argument is ignored there.
+    has_tags = parse_tag_names(args, ctx) is not None
+    if not has_title and not has_body and not has_folder and not has_tags:
+        raise ToolError(
+            "At least one of `title`, `content_text`, `folder_id`, or `tags` must be provided."
+        )
 
     note_type_code = _NOTE_TYPE_CODE[note_type]
 
@@ -360,6 +365,30 @@ def _apply_changes(
 
     parent_context = _note_parent_context(note, note_type)
 
+    # MCP only (MIP-3276). Checked above, written below once the title and body have saved.
+    tag_names = parse_tag_names(args, ctx)
+
+    if not changed and tag_names is not None:
+        # Tags are all this call changes: write them now, there is no save to wait for.
+        tags_now, tags_changed = apply_tag_names(
+            tag_names, ctx=ctx, note_type_code=note_type_code, note_id=note_id
+        )
+        result = {
+            "note_id": note_id,
+            "note_type": note_type,
+            "title": note.title,
+            "changed_fields": ["tags"] if tags_changed else [],
+            "tags": tags_now,
+            "__summary__": (
+                f"Updated {note_type} note #{note_id}: tags"
+                if tags_changed
+                else f"No changes applied to {note_type} note #{note_id}."
+            ),
+        }
+        if parent_context:
+            result["parent_context"] = parent_context
+        return _with_body_hash(result, note, ctx, wanted=base_hash is not None)
+
     if not changed:
         result = {
             "note_id": note_id,
@@ -435,6 +464,13 @@ def _apply_changes(
             note, note_type=note_type_code, actor_id=ctx.user_id, previous_body=body_before
         )
 
+    tags_now = None
+    if tag_names is not None:
+        tags_now, tags_changed = apply_tag_names(
+            tag_names, ctx=ctx, note_type_code=note_type_code, note_id=note_id
+        )
+        if tags_changed:
+            changed.append("tags")
     summary = f"Updated {note_type} note #{note_id}: {', '.join(changed)}"
     result = {
         "note_id": note_id,
@@ -442,6 +478,8 @@ def _apply_changes(
         "title": note.title,
         "changed_fields": changed,
     }
+    if tags_now is not None:
+        result["tags"] = tags_now
     if live_editor is not None:
         result["live_editor"] = live_editor.value
     if live_editor == PushOutcome.FAILED:

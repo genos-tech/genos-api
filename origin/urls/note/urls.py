@@ -22,6 +22,7 @@ from origin.views.note.note_role_views import (
     NoteRoleView,
     SharedPersonalNoteMetaView,
 )
+from origin.views.note.note_tag_views import NoteTagLinksView, NoteTagLinkView, NoteTagView
 from origin.views.note.note_template_views import NoteTemplateView
 from origin.views.note.note_version_views import (
     NoteVersionDetailView,
@@ -102,6 +103,11 @@ urlpatterns = [
         NoteFolderTagLinkView.as_view(),
         name="note_folder_tag_link",
     ),
+    # Tags on notes of every family (MIP-3276): the team's vocabulary, which tags the notes carry,
+    # and setting the tags of one note.
+    path("api/v2/note/tag/", NoteTagView.as_view(), name="note_tag"),
+    path("api/v2/note/tag/links/", NoteTagLinksView.as_view(), name="note_tag_links"),
+    path("api/v2/note/tag/link/", NoteTagLinkView.as_view(), name="note_tag_link"),
     path("api/v2/note/task/", TaskNoteMasterView.as_view(), name="task_note"),
     path(
         "api/v2/note/task/single/",

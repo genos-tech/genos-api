@@ -130,8 +130,14 @@ from origin.search_engine.agent.model_fence import echoes_other_text, escape_use
 from origin.search_engine.agent.parity import PARITY_FLAG, flag_on, parity_on
 from origin.search_engine.agent.tool_flag_params import with_flagged_params
 from origin.search_engine.agent.tool_flag_text import ADDITIONS, MCP_REPLACEMENTS
-from origin.search_engine.agent.tools import custom_status, get_mcp_tool, search_window
+from origin.search_engine.agent.tools import (
+    custom_status,
+    get_mcp_tool,
+    note_tag_args,
+    search_window,
+)
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
+from origin.services import note_tags
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
 from origin.services.security_events import (
@@ -455,6 +461,24 @@ def _with_comment_threads(
             note_type, note_id, ctx, include_resolved=include_resolved, include_via=True
         ),
     }
+
+
+_NOTE_TAG_CODE = {"personal": 1, "team": 1, "shared": 1, "task": 2, "chat": 3}
+
+
+def _with_note_tags(
+    payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
+    """`get_note` on MCP also carries the note's tags, by name (MIP-3276). Read after
+    `fetch_note` has checked that the caller may read the note."""
+    code = _NOTE_TAG_CODE.get(str(args.get("note_type") or "").lower().strip())
+    try:
+        note_id = int(args.get("note_id"))
+    except (TypeError, ValueError):
+        return payload
+    if code is None:
+        return payload
+    return {**payload, "tags": [t.name for t in note_tags.tags_of_note(code, note_id)]}
 
 
 def _with_blocks(
@@ -867,7 +891,12 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             },
         },
-        augment=_chain(_with_comment_threads, _with_blocks, html_notes.read.with_html_fields),
+        augment=_chain(
+            _with_comment_threads,
+            _with_blocks,
+            _with_note_tags,
+            html_notes.read.with_html_fields,
+        ),
         # MIP-2214: only while `HTML_NOTES` is on; off, this entry is what it was.
         gated_by="HTML_NOTES",
         gated_args={
@@ -1770,9 +1799,10 @@ CATALOG: tuple[McpTool, ...] = (
             "headings, lists and code fences are preserved. When the work "
             "wants TASKS rather than a document, use `create_task_plan`. When you or "
             "the user decide something, write it down as a note titled "
-            "'Decision: ...' with the reason, who decided and the date (search "
-            "first: update an existing one rather than writing a second). "
-            "Requires a write-scoped API key."
+            "'Decision: ...' with the reason, who decided and the date, and tag it "
+            "`Decision` (search first: update an existing one rather than writing a "
+            "second). Tag research write-ups `Findings` and plans `Plan`: `tags` takes "
+            "names, and the team can add its own. Requires a write-scoped API key."
         ),
         write=True,
         task_ref_args=("task_id",),
@@ -1786,6 +1816,8 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             }
         },
+        # MIP-3276: published over MCP only, so the in-app model's declaration is what it was.
+        surface_args={"tags": note_tag_args.TAGS_ARG_SCHEMA},
     ),
     McpTool(
         name="save_html_note",
@@ -1831,7 +1863,9 @@ CATALOG: tuple[McpTool, ...] = (
             "to refuse the edit if the body changed since you read it; the result "
             "carries the new `body_hash`. To change one paragraph, list or heading, "
             "especially in a long note, use `edit_note_block` instead: it leaves the "
-            "rest alone. Requires a write-scoped API key."
+            "rest alone. `tags` sets the note's tags by name (Decision, Findings, Plan or "
+            "any other the team uses); it REPLACES them, so start from the `tags` "
+            "`get_note` returned. Requires a write-scoped API key."
         ),
         write=True,
         note_ref_args=("note_id",),
@@ -1846,7 +1880,8 @@ CATALOG: tuple[McpTool, ...] = (
                     "body has changed since, the whole call is refused and nothing is "
                     "written. Omit to skip the check."
                 ),
-            }
+            },
+            "tags": note_tag_args.TAGS_ARG_SCHEMA,
         },
     ),
     McpTool(

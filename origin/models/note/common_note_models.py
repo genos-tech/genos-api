@@ -190,3 +190,78 @@ class NoteFolderTagLink(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["folder", "tag"], name="uniq_note_folder_tag_link")
         ]
+
+
+class NoteTag(models.Model):
+    """A team's vocabulary of tags for NOTES of every family (MIP-3276).
+
+    Distinct from `NoteFolderTag` (which sorts team *folders*): a note tag says what kind of
+    document a note is ("Decision", "Findings", "Plan") and is the same word on a personal, a team,
+    a task and a chat note. The vocabulary is team-scoped, so a tag means the same thing to
+    everyone and filtering by it is useful.
+
+    `tag_id` is the stable identity: a rename or a recolour changes the row, never the links, so
+    nothing assigned to a note breaks. `default_key` marks the seeded set (`services/note_tags.py`):
+    it names which default the row is ("decision", "findings", "plan"), so a default stays
+    recognisable after a rename. A default can be renamed or recoloured like any tag, but not
+    deleted: it is the vocabulary every team starts with.
+    """
+
+    # CASCADE, unlike the SET_NULL team keys around it: a tag has no meaning outside its team and
+    # nobody reads one without it, so a deleted team takes its vocabulary (and, through the
+    # links, the tags on its notes) rather than leaving rows for the orphan sweep to find.
+    team = models.ForeignKey(
+        TeamMaster,
+        on_delete=models.CASCADE,
+        to_field="team_id",
+    )
+    tag_id = models.BigAutoField(primary_key=True, unique=True)
+    name = models.CharField(max_length=40)
+    # Chip background / foreground, as in `NoteFolderTag`; null renders the neutral chip.
+    color = models.CharField(max_length=16, blank=True, null=True)
+    text_color = models.CharField(max_length=16, blank=True, null=True)
+    default_key = models.CharField(max_length=16, blank=True, null=True)
+    created_by = models.ForeignKey(
+        CustomUser,
+        on_delete=models.SET_NULL,
+        null=True,
+        to_field="id",
+    )
+    ts_created_at = models.DateTimeField(auto_now_add=True)
+    ts_updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["team", "name"], name="uniq_note_tag_per_team"),
+            models.UniqueConstraint(
+                fields=["team", "default_key"],
+                condition=models.Q(default_key__isnull=False),
+                name="uniq_note_tag_default_per_team",
+            ),
+        ]
+
+
+class NoteTagLink(models.Model):
+    """Which tags a note carries. `note_type` is the `NOTE_TYPE_*` code of the note's family
+    (personal/team/shared = 1, task = 2, chat = 3): note ids are unique only within a family,
+    and the three tables share no parent, so the pair is a plain reference, not a foreign key.
+    A note's links go with it: `services/note_satellites.py` deletes them
+    whenever a note row is deleted."""
+
+    tag = models.ForeignKey(
+        NoteTag,
+        on_delete=models.CASCADE,
+        to_field="tag_id",
+        related_name="note_links",
+    )
+    note_type = models.IntegerField()
+    note_id = models.BigIntegerField()
+    ts_created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tag", "note_type", "note_id"], name="uniq_note_tag_link"
+            )
+        ]
+        indexes = [models.Index(fields=["note_type", "note_id"], name="note_tag_link_note_idx")]
