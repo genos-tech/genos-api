@@ -5,9 +5,10 @@ is what it was; the tool reads it only when the call came through MCP (`ctx.surf
 does `base_body_hash`. The work itself is `services/note_tags.py`, shared with the REST views.
 
 `tags` is a list of tag NAMES, matched without regard to case: "decision" is the team's "Decision".
-A name the team has not got is created, which is how a team grows its vocabulary from the agents
-that write to it. On `create_note` the list is the note's tags; on `update_note` it REPLACES them,
-so a caller that means to add one reads the note's `tags` with `get_note` first.
+A name the team has not got is REFUSED before anything is written (the error lists the team's tags),
+as task tags are: the vocabulary grows in the app, not one agent spelling at a time. On
+`create_note` the list is the note's tags; on `update_note` it REPLACES them, so a caller that means
+to add one reads the note's `tags` with `get_note` first.
 """
 
 from __future__ import annotations
@@ -23,8 +24,8 @@ TAGS_ARG_SCHEMA: dict[str, Any] = {
     "items": {"type": "string"},
     "description": (
         'Tags for the note, by name, e.g. ["Decision"]. The team starts with Decision, '
-        "Findings and Plan; any other name you give is created as a new tag. Matched without "
-        "regard to case; at most 10 per note, 40 characters each. On `create_note` these are "
+        "Findings and Plan, and people add more in the app; a name the team does not have is "
+        "refused (the error lists the tags there are). Matched without regard to case; at most 10 per note, 40 characters each. On `create_note` these are "
         "the note's tags. On `update_note` they REPLACE the note's tags, so read them with "
         "`get_note` first to keep the ones you do not mean to remove; `[]` removes every tag; "
         "omit to leave the tags unchanged."
@@ -54,6 +55,11 @@ def parse_tag_names(args: dict[str, Any], ctx: ToolContext) -> list[str] | None:
         raise ToolError(
             f"A note can carry at most {note_tags.MAX_TAGS_PER_NOTE} tags. Nothing was changed."
         )
+    # Before the caller writes anything, so a name that is not a tag makes no note and changes none.
+    try:
+        note_tags.match_names(ctx.team_id, names)
+    except note_tags.NoteTagError as e:
+        raise ToolError(f"{e} Nothing was changed.")
     return names
 
 
@@ -70,7 +76,7 @@ def apply_tag_names(
         )
     )
     try:
-        tags = note_tags.resolve_names(ctx.team_id, names, created_by_id=ctx.user_id)
+        tags = note_tags.match_names(ctx.team_id, names)
         saved = note_tags.set_note_tags(ctx.team_id, note_type_code, note_id, tags)
     except note_tags.NoteTagError as e:
         raise ToolError(f"{e} The note's tags were not changed.")
