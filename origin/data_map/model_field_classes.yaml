@@ -719,6 +719,22 @@ origin.NoteRecentMaster:
   note_type: none
   ts_created_at: none
   ts_opened_at: none
+origin.NoteTag:
+  team: none
+  tag_id: none
+  name: content
+  color: none
+  text_color: none
+  default_key: none
+  created_by: none
+  ts_created_at: none
+  ts_updated_at: none
+origin.NoteTagLink:
+  id: none
+  tag: none
+  note_type: none
+  note_id: none
+  ts_created_at: none
 origin.NoteTemplate:
   template_id: none
   team: none

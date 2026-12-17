@@ -732,6 +732,12 @@ REGISTRY = {
     "origin.views.note.note_folder_tag_views.NoteFolderTagView": checked(
         "_can_edit_vocabulary", "is_team_member"
     ),
+    # views.note.note_tag_views (MIP-3276)
+    "origin.views.note.note_tag_views.NoteTagLinkView": checked("require_write_role"),
+    "origin.views.note.note_tag_views.NoteTagLinksView": checked("is_team_member"),
+    "origin.views.note.note_tag_views.NoteTagView": checked(
+        "_can_edit_vocabulary", "is_team_member"
+    ),
     # views.note.note_template_views
     "origin.views.note.note_template_views.NoteTemplateView": checked(
         "is_team_member", "_can_modify", "get_folder_role"

@@ -49,6 +49,7 @@ from origin.search_engine.agent.tools.body_mentions import notify_note_mentions
 from origin.search_engine.agent.tools.entity_chips import chip_resolver
 from origin.search_engine.agent.tools.entity_links import resolve_note_entity_link
 from origin.search_engine.agent.tools.field_limits import NOTE_TITLE_MAX, check_text_length
+from origin.search_engine.agent.tools.note_tag_args import apply_tag_names, parse_tag_names
 from origin.search_engine.agent.tools.note_targets import (
     chat_note_parent_context,
     normalize_note_type,
@@ -165,6 +166,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     body = _wrap_blocknote(content_text, ctx)
 
     folder_id = _resolve_folder_id(args, note_type, ctx)
+    # MCP only; refused here, before anything is written.
+    tag_names = parse_tag_names(args, ctx)
 
     # Tier quota: monthly note-creation cap (shared across personal /
     # task / chat notes). Pre-flight (fail-open on infra errors);
@@ -185,6 +188,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     else:
         result = _create_chat_note(args=args, title=title, body=body, ctx=ctx)
     increment_usage(ctx.user_id, NOTE_CREATE_KEY)
+    if tag_names:
+        _tag_created_note(result, tag_names, ctx)
     # Undo (`agent/undo.py`): the note as made and who can reach it, so that
     # deleting it is refused once it has changed or been shared.
     if ctx.capture_undo and (
@@ -192,6 +197,35 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ):
         result[UNDO_KEY] = image
     return result
+
+
+_NOTE_TYPE_CODE = {"personal": NOTE_TYPE_PERSONAL, "task": NOTE_TYPE_TASK, "chat": NOTE_TYPE_CHAT}
+
+
+def _tag_created_note(result: dict[str, Any], tag_names: list[str], ctx: ToolContext) -> None:
+    """Put the asked-for tags on the note just made (MIP-3276). The note is already saved, so a
+    failure here does not fail the call (the agent would retry it and write the note twice): the
+    result says the note has no tags and why."""
+    try:
+        saved, _changed = apply_tag_names(
+            tag_names,
+            ctx=ctx,
+            note_type_code=_NOTE_TYPE_CODE[result["note_type"]],
+            note_id=result["note_id"],
+        )
+    except ToolError as e:
+        result["tags"] = []
+        result["tags_error"] = str(e)
+        result["__summary__"] += f". The tags were not added: {e}"
+        return
+    except Exception as e:  # noqa: BLE001
+        ref = log_failure("create_note tags failed", e)
+        result["tags"] = []
+        result["tags_error"] = f"The tags could not be saved (ref {ref})."
+        result["__summary__"] += f". The tags could not be added (ref {ref})"
+        return
+    result["tags"] = saved
+    result["__summary__"] += f" [tags: {', '.join(saved)}]"
 
 
 def _create_personal(
