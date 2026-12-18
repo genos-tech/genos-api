@@ -39,6 +39,7 @@ from origin.views.task.task_import_views import (
 from origin.views.task.task_presence_views import TaskAgentPresenceView
 from origin.views.task.task_progress_views import TaskProgressListView
 from origin.views.task.task_query_search_views import SearchTasksView
+from origin.views.task.task_question_answer_views import AnswerTaskQuestionView
 from origin.views.task.task_questions_views import OpenTaskQuestionsView
 from origin.views.task.task_recent_views import RecentTasksView, RecordTaskOpenView
 from origin.views.task.task_reminder_views import TaskReminderListView, TaskReminderView
@@ -110,6 +111,11 @@ urlpatterns = [
         "api/v2/task/questions/open/",
         OpenTaskQuestionsView.as_view(http_method_names=["get", "options"]),
         name="task_questions_open",
+    ),
+    path(
+        "api/v2/task/questions/answer/",
+        AnswerTaskQuestionView.as_view(http_method_names=["post", "options"]),
+        name="task_questions_answer",
     ),
     path(
         "api/v2/task/agentPresence/",
