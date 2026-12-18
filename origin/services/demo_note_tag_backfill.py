@@ -18,13 +18,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from django.db import transaction
+
 from origin.models.common.team_models import TeamMaster
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NoteTag, NoteTagLink
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
-from django.db import transaction
-
 from origin.models.project.prj_models import ProjectMaster
 from origin.services import demo_launch_plan, demo_seeder, note_tags
 from origin.views.utils.note_role import NOTE_TYPE_CHAT, NOTE_TYPE_PERSONAL, NOTE_TYPE_TASK
