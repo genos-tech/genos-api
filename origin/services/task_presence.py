@@ -17,6 +17,17 @@ agent), `last_seen` (ISO time of its last call on the task), `last_op` (`read` o
 Newest first, at most `MAX_SESSIONS` per task. The viewer's current MCP session is left out through
 `exclude_run_id`.
 
+**A session that cannot be matched** (MIP-3293). A run id is only as stable as the cache entry that
+names it: after 20 quiet minutes, a reconnect with a new session id, or more than five windows, the
+caller's own earlier calls carry another run id. For a call over MCP (`own_credential` and
+`live_runs` given), a row of the viewer's own CREDENTIAL is therefore shown only when its run is
+one of `live_runs`: a window of that credential and client with a session id other than the
+caller's. Anything else of the same credential is taken to be the caller and left out. A reconnect
+with a NEW session id looks like a second window and shows (they cannot be told apart); a window
+pushed out of the five remembered ids, or a second client app on the same key, is left out.
+Another credential or another person is unaffected, and so are the REST routes (the chip means
+"your Claude is on it").
+
 **Bounded.** One indexed query (`agentcall_ts`, the window is a short range) for all the tasks asked
 about, capped at `SCAN_LIMIT` rows, one query for the readable tasks and one for the names.
 
@@ -84,7 +95,14 @@ def _calls(task_ids: set[int], viewer_id: Any, team_id: Any, since: datetime):
     else:
         qs = qs.exclude(targets=[])
     return qs.order_by("-ts", "-id").values_list(
-        "ts", "targets", "run_id", "user_id", "app_family", "op"
+        "ts",
+        "targets",
+        "run_id",
+        "user_id",
+        "app_family",
+        "op",
+        "credential_kind",
+        "credential_id",
     )[:SCAN_LIMIT]
 
 
@@ -94,6 +112,8 @@ def presence_for_tasks(
     team_id: Any,
     *,
     exclude_run_id: str | None = None,
+    own_credential: tuple[str, str] | None = None,
+    live_runs: set[str] | None = None,
     already_readable: bool = False,
     now: datetime | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
@@ -110,9 +130,18 @@ def presence_for_tasks(
     viewer = str(viewer_id)
     # (task_id, run_id) -> newest call; rows arrive newest first, so the first one seen wins.
     seen: dict[tuple[int, str], dict[str, Any]] = {}
-    for ts, targets, run_id, user_id, app, op in _calls(ids, viewer_id, team_id, since):
+    for ts, targets, run_id, user_id, app, op, cred_kind, cred_id in _calls(
+        ids, viewer_id, team_id, since
+    ):
         if exclude_run_id and run_id and run_id == exclude_run_id:
             continue
+        if (
+            own_credential is not None
+            and str(user_id) == viewer
+            and (cred_kind, str(cred_id)) == own_credential
+            and run_id not in (live_runs or ())
+        ):
+            continue  # the caller's own credential and not a clearly other window: the caller
         for target in targets if isinstance(targets, list) else ():
             if not isinstance(target, dict) or target.get("type") != "task":
                 continue

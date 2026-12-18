@@ -84,6 +84,17 @@ def set_current_run_id(run_id):
     _state.run_id = run_id
 
 
+def get_current_run_scope():
+    """Whose session the pinned run id belongs to: `(credential_kind, credential_id, client,
+    by_conversation)` of the MCP call in progress, or None (MIP-3293)."""
+    return getattr(_state, "run_scope", None)
+
+
+def set_current_run_scope(scope):
+    """Pin the MCP call's run scope next to its run id. Cleared with the request."""
+    _state.run_scope = scope
+
+
 def set_current_user(user, via=None):
     """Manually set the current user (and, optionally, the `via` source
     `get_current_source` reports). Pair with `clear_current_user()` in a
@@ -141,7 +152,7 @@ def acting_as(user, via):
 
 def clear_current_user():
     """Drop the explicit user/source and cached request from this thread."""
-    for attr in ("user", "via", "request", "run_id"):
+    for attr in ("user", "via", "request", "run_id", "run_scope"):
         if hasattr(_state, attr):
             delattr(_state, attr)
 
