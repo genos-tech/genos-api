@@ -352,6 +352,23 @@ def _credits_for(request_id: str | None) -> Decimal | None:
         return None
 
 
+def _pair_key(credential_kind: str, credential_id: str, client: str) -> str:
+    return f"agentcall:run:{credential_kind}:{credential_id}:{client or '-'}"
+
+
+def window_runs(credential_kind: str, credential_id: str, client: str) -> set[str]:
+    """The runs of the windows this credential and client have presented a session id for, while
+    the pair is live (MIP-3293). A run not in it cannot be told apart from the caller's own session
+    after a quiet gap, a reconnect or an eviction. Never raises: a cache that cannot answer gives
+    an empty set."""
+    try:
+        state = cache.get(_pair_key(credential_kind, credential_id, client))
+        sids = state.get("sids") if isinstance(state, dict) else None
+        return {r for r in (sids or {}).values() if isinstance(r, str)}
+    except Exception:  # noqa: BLE001 - a hint must never break a call
+        return set()
+
+
 def _run_id(credential_kind: str, credential_id: str, keys: RunKeys | None = None) -> str:
     """The run this call belongs to (see the module docstring). A cache that cannot answer gives a
     fresh id, never an error."""
@@ -359,7 +376,7 @@ def _run_id(credential_kind: str, credential_id: str, keys: RunKeys | None = Non
     if keys.conversation:
         # The client says which conversation this is: no gap, no cache.
         return _keyed("run", credential_kind, credential_id, keys.conversation)
-    key = f"agentcall:run:{credential_kind}:{credential_id}:{keys.client or '-'}"
+    key = _pair_key(credential_kind, credential_id, keys.client)
     try:
         fresh = new_run_id()
         # `add` first: parallel calls at the start of a session must all land in ONE run.
@@ -568,10 +585,15 @@ def start_run(trace: CallTrace) -> None:
     """Fix the call's run id now and pin it for the writes the call makes (MIP-2053), so the
     activity rows carry the same id as the `AgentCall` row. Never raises."""
     try:
-        from origin.middleware.current_user import set_current_run_id  # noqa: PLC0415
+        from origin.middleware.current_user import (  # noqa: PLC0415
+            set_current_run_id,
+            set_current_run_scope,
+        )
 
         kind, credential_id, _family = _credential_facts(trace.credential)
-        trace.run_id = _run_id(kind, credential_id, trace.run_keys)
+        keys = trace.run_keys or RunKeys()
+        trace.run_id = _run_id(kind, credential_id, keys)
         set_current_run_id(trace.run_id)
+        set_current_run_scope((kind, credential_id, keys.client, bool(keys.conversation)))
     except Exception:  # noqa: BLE001 - the log never fails a call
         log.warning("agent call run id failed", exc_info=True)
