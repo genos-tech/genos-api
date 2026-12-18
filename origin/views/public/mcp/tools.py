@@ -1866,6 +1866,8 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             },
         },
+        # MIP-3290: published over MCP only, like `create_note`'s.
+        surface_args={"tags": note_tag_args.HTML_TAGS_ARG_SCHEMA},
         # Exists only while `HTML_NOTES` is on (MIP-2214).
         setting="HTML_NOTES",
     ),

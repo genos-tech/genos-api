@@ -47,6 +47,7 @@ from origin.search_engine.agent.tools.create_note import (
     _resolve_folder_id,
 )
 from origin.search_engine.agent.tools.note_access import has_write_permission, load_readable_note
+from origin.search_engine.agent.tools.note_tag_args import apply_tag_names, parse_tag_names
 from origin.search_engine.agent.tools.note_targets import normalize_note_type
 from origin.search_engine.quota import NOTE_CREATE_KEY, check_remaining_monthly, increment_usage
 from origin.services import html_note_limits
@@ -911,9 +912,43 @@ def save_page(
         check_title_possible(args["html"], args.get("title"))
     except HtmlNoteRefused as refused:
         raise ToolError(str(refused)) from None
+    # MCP only (MIP-3290, as `create_note`); an unknown name is refused here, before anything is written.
+    tag_names = parse_tag_names(args, ctx)
     if args.get("note_id") not in (None, ""):
-        return _replace_page(args, ctx, limits, server_rendered=server_rendered)
-    return _create_page(args, ctx, limits, server_rendered=server_rendered)
+        result = _replace_page(args, ctx, limits, server_rendered=server_rendered)
+    else:
+        result = _create_page(args, ctx, limits, server_rendered=server_rendered)
+    if tag_names is not None and result.get("note_id") is not None:
+        _tag_saved_page(result, tag_names, ctx)
+    return result
+
+
+def _tag_saved_page(result: dict[str, Any], tag_names: list[str], ctx: ToolContext) -> None:
+    """Make `tag_names` the note's tags once the page is saved (MIP-3290). The page is already
+    stored, so a failure here does not fail the call (the agent would retry and save a second
+    page): the result says the tags were not changed and why. The caller's right to write the note
+    was checked by the save itself. `[]` clears the tags, as in `update_note`."""
+    try:
+        saved, changed = apply_tag_names(
+            tag_names,
+            ctx=ctx,
+            note_type_code=_CODE[result["note_type"]],
+            note_id=result["note_id"],
+        )
+    except ToolError as e:
+        result["tags_error"] = str(e)
+        result["__summary__"] += f". The tags were not changed: {e}"
+        return
+    except Exception as e:  # noqa: BLE001
+        ref = log_failure("save_html_note tags failed", e)
+        result["tags_error"] = f"The tags could not be saved (ref {ref})."
+        result["__summary__"] += f". The tags could not be saved (ref {ref})"
+        return
+    result["tags"] = saved
+    if changed:
+        result["changed_fields"] = [*result.get("changed_fields", []), "tags"]
+    if saved:
+        result["__summary__"] += f" [tags: {', '.join(saved)}]"
 
 
 def _replace_page(
