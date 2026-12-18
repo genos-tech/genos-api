@@ -239,6 +239,19 @@ _SURFACE_TOOLS: dict[str, frozenset[str]] = {
 }
 
 
+# MIP-3263: tools a plugin hook calls (`hook_tools`). They are NOT in the catalog and in no list above,
+# so no `tools/list` shows them and the partition test still holds; a surface in this set only
+# ACCEPTS a call to them. `core` is where the Claude Code plugin connects.
+HOOK_SURFACES: frozenset[str] = frozenset({CORE})
+
+
+def is_hook_call(surface: str | None, name: str) -> bool:
+    """Is `name` a callable-but-not-listed hook tool on this surface?"""
+    from origin.views.public.mcp import hook_tools  # noqa: PLC0415 - hook_tools imports services
+
+    return surface in HOOK_SURFACES and name in hook_tools.HOOK_TOOL_NAMES
+
+
 def tool_names(surface: str | None) -> frozenset[str] | None:
     """The names a surface publishes, or None for the full catalog (no filter)."""
     if surface is None or surface == FULL:

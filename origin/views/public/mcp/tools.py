@@ -155,6 +155,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     comment_read,
     genos_help,
     history_compact,
+    hook_tools,
     html_notes,
     note_blocks,
     note_threads,
@@ -3628,6 +3629,10 @@ def call(
     the call came through (MIP-1594): a name that endpoint does not list
     is unknown there, as it would be on a server that never published it.
     """
+    if surfaces.is_hook_call(surface, name):
+        # MIP-3263: a plugin hook's tool: read-only, not in the catalog, not listed, answered as
+        # hook JSON and not through the renderer below (which puts a notice before the text).
+        return hook_tools.call(name, ctx)
     tool = BY_NAME.get(name)
     if (
         tool is None
