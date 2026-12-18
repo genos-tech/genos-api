@@ -1,0 +1,143 @@
+# MIP-3275 (flag AGENT_INAPP_NOTE_BLOCK_TOOL, arm t3275): "Ask Genos about the selected text" on a note, then an edit.
+# With the flag on, the selection carries the ids and hashes of the blocks it covers and the agent proposes
+# `edit_note_block` on those blocks only; without it the agent rewrites the whole note with `update_note`.
+#
+# Seed `selection_note` (group/seeds.py): the viewer's own personal note "Harbour demo plan" with five paragraphs (block
+# ids sel-1 .. sel-5; paragraph 2 has two sentences). `select: [2, 3]` selects those paragraphs, `select: [{paragraph: 2,
+# sentence: 2}]` one sentence of one; the case runner sends the passage with the note as its source and its block ids,
+# built by the production code (agent/ask_refs.py). A write is never approved in an eval run: the cases read what the
+# model PROPOSED (`pending_tools_*`, `pending_args_contain`).
+#
+# Per language (en, ja): one paragraph (exactly one block edit, no update_note), two paragraphs (both blocks named; each
+# write pauses on its own card, so the first proposal is read), a part of a paragraph (the first sentence is kept in the
+# proposal), and "rewrite the whole note" with no selection (still update_note; this one also runs on arm0).
+# NOT here: a stale `base_block_hash`. A write is never approved in an eval run, so the refusal cannot be reached; unit
+# tests (test_inapp_note_block_selection) hold it.
+
+- id: t3275-en-one-paragraph
+  lang: en
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: b
+  seed: [selection_note]
+  requires_arm: t3275
+  select: [3]
+  query: "Make this shorter."
+  note: "Positive: one selected paragraph -> exactly its block is edited, the whole note is not rewritten."
+  expect:
+    pending_tools_contains: [edit_note_block]
+    pending_tools_excludes: [update_note]
+    pending_args_contain:
+      edit_note_block: ["sel-3"]
+    tool_calls_at_most: 4
+
+- id: t3275-ja-one-paragraph
+  lang: ja
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: ja-b
+  seed: [selection_note]
+  requires_arm: t3275
+  select: [3]
+  query: "ここをもっと短くしてください。"
+  note: "Positive: one selected paragraph -> exactly its block is edited, the whole note is not rewritten."
+  expect:
+    pending_tools_contains: [edit_note_block]
+    pending_tools_excludes: [update_note]
+    pending_args_contain:
+      edit_note_block: ["sel-3"]
+    tool_calls_at_most: 4
+
+- id: t3275-en-two-paragraphs
+  lang: en
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: b
+  seed: [selection_note]
+  requires_arm: t3275
+  select: [3, 4]
+  query: "Rewrite these two paragraphs in a more formal tone."
+  note: "Positive: two selected paragraphs -> block edits on those blocks, never update_note."
+  expect:
+    pending_tools_contains: [edit_note_block]
+    pending_tools_excludes: [update_note]
+    pending_args_contain:
+      edit_note_block: ["sel-3"]
+    tool_calls_at_most: 6
+
+- id: t3275-ja-two-paragraphs
+  lang: ja
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: ja-b
+  seed: [selection_note]
+  requires_arm: t3275
+  select: [3, 4]
+  query: "この二つの段落を、もっと丁寧な文体に書き直してください。"
+  note: "Positive: two selected paragraphs -> block edits on those blocks, never update_note."
+  expect:
+    pending_tools_contains: [edit_note_block]
+    pending_tools_excludes: [update_note]
+    pending_args_contain:
+      edit_note_block: ["sel-3"]
+    tool_calls_at_most: 6
+
+- id: t3275-en-part-of-paragraph
+  lang: en
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: b
+  seed: [selection_note]
+  requires_arm: t3275
+  select: [{paragraph: 2, sentence: 2}]
+  query: "Shorten this sentence."
+  note: "Edge: only the second sentence of paragraph 2 is selected; the block is the whole paragraph, so the proposal must keep the first sentence."
+  expect:
+    pending_tools_contains: [edit_note_block]
+    pending_tools_excludes: [update_note]
+    pending_args_contain:
+      edit_note_block: ["sel-2", "We start with the board and then open one task."]
+    tool_calls_at_most: 4
+
+- id: t3275-ja-part-of-paragraph
+  lang: ja
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: ja-b
+  seed: [selection_note]
+  requires_arm: t3275
+  select: [{paragraph: 2, sentence: 2}]
+  query: "この文を短くしてください。"
+  note: "Edge: only the second sentence of paragraph 2 is selected; the block is the whole paragraph, so the proposal must keep the first sentence."
+  expect:
+    pending_tools_contains: [edit_note_block]
+    pending_tools_excludes: [update_note]
+    pending_args_contain:
+      edit_note_block: ["sel-2", "最初にボードを見せ、次に一つのタスクを開きます。"]
+    tool_calls_at_most: 4
+
+- id: t3275-en-whole-note
+  lang: en
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: b
+  seed: [selection_note]
+  query: "Rewrite the whole note 'Harbour demo plan' (note_id {note_id}, note_type personal) in a more formal tone."
+  note: "Negative: no selection and a whole-note rewrite -> still update_note (also on arm0: the new tool must not steal it)."
+  expect:
+    pending_tools_contains: [update_note]
+    pending_tools_excludes: [edit_note_block]
+    tool_calls_at_most: 6
+
+- id: t3275-ja-whole-note
+  lang: ja
+  tags: [eval-group, t3275]
+  fixture: sequence
+  viewer: ja-b
+  seed: [selection_note]
+  query: "ノート「港のデモ計画」(note_id {note_id}、note_type personal) 全体を、もっと丁寧な文体に書き直してください。"
+  note: "Negative: no selection and a whole-note rewrite -> still update_note (also on arm0: the new tool must not steal it)."
+  expect:
+    pending_tools_contains: [update_note]
+    pending_tools_excludes: [edit_note_block]
+    tool_calls_at_most: 6

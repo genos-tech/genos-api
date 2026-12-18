@@ -1016,6 +1016,34 @@ def _friendly_update_note_arguments(
         out["note_title"] = title
 
 
+#: The most characters of the block's old text the approval card carries (MIP-3275).
+_BLOCK_OLD_TEXT_CHARS = 2000
+
+
+def _friendly_edit_note_block_arguments(
+    out: dict[str, Any], args: dict[str, Any], access: LabelAccess
+) -> None:
+    """`update_note`'s enrichment, plus the text of the block as it is now (MIP-3275), so the approval card can
+    show the old words next to the new ones. Only for a note the caller may read, and only for the block the
+    call names; nothing is added when the block cannot be found. The text is the card's, never the model's."""
+    _friendly_update_note_arguments(out, args, access)
+    if "note_title" not in out:
+        return
+    from origin.search_engine.agent.tools.note_access import load_readable_note  # noqa: PLC0415
+    from origin.views.public.mcp.note_blocks import _stored  # noqa: PLC0415
+
+    ref = load_readable_note(
+        {"note_type": args.get("note_type"), "note_id": args.get("note_id")},
+        ToolContext(team_id=access.team_id, user_id=access.user_id),
+    )
+    block = _stored.find_block(ref.note.body, str(args.get("block_id") or ""))
+    if block is None:
+        return
+    text = _stored.inline_text(block.get("content"))
+    out["block_old_text"] = text[:_BLOCK_OLD_TEXT_CHARS]
+    out["block_old_type"] = block.get("type") or "paragraph"
+
+
 def _friendly_create_note_arguments(
     out: dict[str, Any], args: dict[str, Any], access: LabelAccess
 ) -> None:
@@ -1393,7 +1421,7 @@ _FRIENDLY_NESTED_ENRICHERS: dict[
     "update_task_dependencies": _friendly_dependency_arguments,
     "update_note": _friendly_update_note_arguments,
     # MIP-1656 (flag-gated): the card names the note, not just its id.
-    "edit_note_block": _friendly_update_note_arguments,
+    "edit_note_block": _friendly_edit_note_block_arguments,
     "create_note": _friendly_create_note_arguments,
     "create_task": _friendly_create_task_arguments,
 }

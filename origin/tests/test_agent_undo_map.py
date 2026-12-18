@@ -109,11 +109,13 @@ class MapCompletenessTests(SimpleTestCase):
                 "create_note",
                 "update_note",
                 "restore_note_version",
+                # MIP-3275: a replace and an insert_after of one block (a delete is refused).
+                "edit_note_block",
             },
         )
         self.assertEqual(
             {name for name, level in undo.UNDO_SUPPORT.items() if level == undo.PARTIAL},
-            {"update_task", "update_note"},
+            {"update_task", "update_note", "edit_note_block"},
         )
 
     def test_every_mcp_destructive_tool_is_none(self):

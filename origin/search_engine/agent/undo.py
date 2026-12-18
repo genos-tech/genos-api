@@ -166,7 +166,7 @@ UNDO_SUPPORT: dict[str, str] = {
     # --- a comment thread on a passage of a note (MIP-1671; flag-gated in the app) ---
     "comment_on_note": NONE,
     # --- one block of a note (MIP-1656; flag-gated in the app) ---
-    "edit_note_block": NONE,
+    "edit_note_block": PARTIAL,  # replace and insert_after; a delete is not covered (MIP-3275)
 }
 
 # tool name -> (reason code, one line) for every tool that is not `full`. The
@@ -258,9 +258,9 @@ UNDO_REASONS: dict[str, tuple[str, str]] = {
         "mark from the note's document is not built",
     ),
     "edit_note_block": (
-        NOT_YET,
-        "the replaced block is kept in the note's version history (restore_note_version puts it back by "
-        "hand); a one-block undo on the live document is not built",
+        UNSUPPORTED_FIELDS,
+        "a `delete` has no stored place to put the block back to; replace and insert_after are put back "
+        "while the blocks are still what the edit left",
     ),
 }
 
@@ -381,6 +381,8 @@ def proposal(tool_name: str, args: dict[str, Any] | None) -> Proposal:
             reason = update_task_blocker(args, is_milestone=_is_milestone_task(args.get("task_id")))
         elif tool_name == "update_note":
             reason = update_note_blocker(args)
+        elif tool_name == "edit_note_block":
+            reason = UNSUPPORTED_FIELDS if args.get("op") == "delete" else None
         else:  # a new `partial` tool must say how it decides
             reason = UNDO_REASONS.get(tool_name, (NO_SNAPSHOT, ""))[0]
         if reason:
@@ -820,5 +822,43 @@ def note_edit_capture(
             "note_id": int(note_id),
             "pre": {"version_no": before.version_no, "state": version_state(before)},
             "post": {"version_no": after.version_no, "state": state},
+        },
+    }
+
+
+def block_edit_capture(
+    family: str,
+    note_id: int,
+    title: Any,
+    *,
+    op: str,
+    block_id: str,
+    old_block: dict[str, Any] | None,
+    body_after: Any,
+    new_ids: list[str],
+) -> dict[str, Any] | None:
+    """The pre-image of `edit_note_block` (MIP-3275): the replaced block as JSON and the hash
+    of every block the edit left, so an undo can refuse when a person has changed them since."""
+    from origin.views.public.mcp.note_blocks import _stored  # noqa: PLC0415 (circular at import)
+
+    ids = [block_id, *new_ids] if op == "replace" else list(new_ids)
+    hashes: dict[str, str] = {}
+    for bid in ids:
+        block = _stored.find_block(body_after, bid)
+        if block is None:
+            return None
+        hashes[bid] = _stored.block_hash(block)
+    if not hashes:
+        return None
+    return {
+        "entity": note_entity(family, note_id, title),
+        "image": {
+            "family": family,
+            "note_id": int(note_id),
+            "op": op,
+            "block_id": block_id,
+            "old_block": old_block,
+            "new_ids": list(new_ids),
+            "post_hashes": hashes,
         },
     }

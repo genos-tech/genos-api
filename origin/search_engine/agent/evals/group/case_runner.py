@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 import importlib
 import json
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -129,7 +130,33 @@ def prepare_case(case: GroupCase) -> dict[str, Any]:
             mapping["{note_id}"] = str(info["note_id"])
         _substitute(raw, mapping)
         _reject_placeholders(raw, case.id)
+        _selection_from_note(raw, info, case.id)
     return raw
+
+
+def _selection_from_note(raw: dict[str, Any], info: dict[str, Any], case_id: str) -> None:
+    """A case with `select: [2, 3]` selects those paragraphs (1-based) of the `selection_note` seed's note, or
+    `select: [{paragraph: 2, sentence: 2}]` the second sentence of one (MIP-3275). The case runner then sends the passage
+    with the note as its source and its block ids, as the app does."""
+    spec = raw.pop("select", None)
+    if spec is None:
+        return
+    from origin.search_engine.agent.evals.group import seeds  # noqa: PLC0415
+
+    if "selection_note" not in info:
+        raise HarnessError(f"case {case_id}: `select` needs the `selection_note` seed")
+    paragraphs = seeds.SELECTION_NOTE_PARAGRAPHS[info["selection_note"]["lang"]]
+    texts, ids = [], []
+    for item in spec:
+        number = item["paragraph"] if isinstance(item, dict) else int(item)
+        text = paragraphs[number - 1]
+        if isinstance(item, dict) and item.get("sentence"):
+            parts = [p for p in re.split(r"(?<=[.。])\s*", text) if p]
+            text = parts[int(item["sentence"]) - 1]
+        texts.append(text)
+        ids.append(f"sel-{number}")
+    raw["selected_text"] = "\n".join(texts)
+    raw["selected_from_note"] = {"note_id": info["selection_note"]["note_id"], "blocks": ids}
 
 
 def resolve_sequence(viewer: str | None) -> dict[str, Any]:

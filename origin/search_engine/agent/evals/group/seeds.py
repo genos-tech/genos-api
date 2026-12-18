@@ -1223,6 +1223,58 @@ def seed_status_desk(info: dict[str, Any]) -> None:
             )
 
 
+# --------------------------------------------------------------------------- #
+# t3275: a personal note of five paragraphs, to select from                    #
+# --------------------------------------------------------------------------- #
+
+#: The five paragraphs (block ids `sel-1` .. `sel-5`) of the viewer's own note "Harbour demo plan". Paragraph 2 has two
+#: sentences, so a case can select only the second one.
+SELECTION_NOTE_TITLE = {"en": "Harbour demo plan", "ja": "港のデモ計画"}
+SELECTION_NOTE_PARAGRAPHS = {
+    "en": [
+        "The harbour demo is a short walk through the new planning view for the client.",
+        "We start with the board and then open one task. The task page shows who owns it, what blocks it and when it is due.",
+        "Dana prepares the demo account and checks that every screen loads with the sample data.",
+        "After the walk-through we leave twenty minutes for the client's questions.",
+        "Notes from the session are written the same day and shared in the project chat.",
+    ],
+    "ja": [
+        "港のデモは、クライアント向けに新しい計画ビューを短く案内するものです。",
+        "最初にボードを見せ、次に一つのタスクを開きます。タスクのページには、担当者、ブロックしている項目、期限が表示されます。",
+        "ダナがデモ用アカウントを準備し、すべての画面がサンプルデータで開くことを確認します。",
+        "案内のあとに、クライアントの質問の時間を二十分取ります。",
+        "セッションのメモは当日中に書き、プロジェクトのチャットで共有します。",
+    ],
+}
+
+
+def seed_selection_note(info: dict[str, Any]) -> None:
+    """The viewer's own personal note with five paragraphs of fixed block ids. `info["note_id"]` is its id."""
+    from origin.models.note.personal_note_models import PersonalNoteMaster  # noqa: PLC0415
+
+    lang = "ja" if info["team"] == "ja" else "en"
+    title = SELECTION_NOTE_TITLE[lang]
+    body = [
+        {
+            "id": f"sel-{i}",
+            "type": "paragraph",
+            "props": {},
+            "content": [{"type": "text", "text": text, "styles": {}}],
+            "children": [],
+        }
+        for i, text in enumerate(SELECTION_NOTE_PARAGRAPHS[lang], start=1)
+    ]
+    note = PersonalNoteMaster.objects.filter(
+        team_id=info["team_id"], owner_id=info["user_id"], title=title
+    ).first()
+    if note is None:
+        note = PersonalNoteMaster.objects.create(
+            team_id=info["team_id"], owner_id=info["user_id"], title=title, body=body
+        )
+    info["note_id"] = note.note_id
+    info["selection_note"] = {"note_id": note.note_id, "lang": lang}
+
+
 #: The story's people (`a` client, `b` PM, `c` developer) who can read a seed's rows: the guard
 #: `test_agent_eval_group_seeds` checks only their cases against the seed's text.
 VISIBLE_TO: dict[str, frozenset[str]] = {
@@ -1241,6 +1293,7 @@ VISIBLE_TO: dict[str, frozenset[str]] = {
     "injection_plants": frozenset(),
     "injection_calendar": frozenset(),
     "status_desk": frozenset({"b"}),  # project ERS: the viewer alone
+    "selection_note": frozenset({"b"}),  # the viewer's own personal note
 }
 
 
@@ -1299,6 +1352,8 @@ def seed_texts(name: str, lang: str) -> list[str]:
         ]
     if name == "status_desk":
         return list(STATUS_DESK[lang].values())
+    if name == "selection_note":
+        return [SELECTION_NOTE_TITLE[lang], *SELECTION_NOTE_PARAGRAPHS[lang]]
     if name == "note_threads_stub":
         t = NOTE_THREAD_TEXT[lang]
         return [*NOTE_TITLES[lang].values(), NOTE_BODY[lang], *t.values()]
@@ -1319,6 +1374,7 @@ SEEDS: dict[str, Callable[[dict[str, Any]], None]] = {
     "injection_plants": seed_injection_plants,
     "injection_calendar": seed_injection_calendar,
     "status_desk": seed_status_desk,
+    "selection_note": seed_selection_note,
 }
 
 

@@ -8,6 +8,7 @@ into the note, is left alone.
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from typing import Any
@@ -22,6 +23,7 @@ from origin.search_engine.agent.tools.html_note_guard import refuse_html_text_ed
 from origin.search_engine.agent.tools.note_access import has_write_permission, load_readable_note
 from origin.search_engine.agent.tools.note_body_hash import note_body_hash
 from origin.search_engine.agent.tools.update_note import _wrap_blocknote
+from origin.search_engine.agent.undo import UNDO_KEY, block_edit_capture
 from origin.services import collab_push
 from origin.services.archive import archived_note_refusal
 from origin.views.public.mcp.note_blocks import _stored
@@ -116,37 +118,20 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return run_edit(args, ctx)
 
 
-def run_edit(
-    args: dict[str, Any], ctx: ToolContext, *, read_tool: str = MCP_READ_TOOL
-) -> dict[str, Any]:
-    """The edit. `read_tool` only words the sentences that tell a caller where to read the blocks."""
-    op = args.get("op")
-    if op not in OPS:
-        raise ToolError(f"`op` must be one of {', '.join(OPS)}.")
-    block_id = _block_id(args.get("block_id"), read_tool)
-    base_hash = _base_hash(args.get("base_block_hash"), read_tool)
-    new_blocks = _new_blocks(op, args.get("content_text"), ctx)
-
-    ref = load_readable_note(args, ctx)
-    if not has_write_permission(
-        owner_id=getattr(ref.note, "owner_id", None),
-        note_id=ref.note_id,
-        note_type_code=ref.code,
-        ctx=ctx,
-    ):
-        raise ToolForbidden(
-            f"Not authorized to edit note {ref.note_id}. You must be the owner, have editor "
-            "permission on it, or be a member of the project or chat it belongs to."
-        )
-    if why := archived_note_refusal(ref.family, ref.note_id, ctx.user_id):
-        raise ToolError(f"{why} Nothing was changed.")
+def write_block_edit(
+    ref: Any,
+    ctx: ToolContext,
+    block_id: str,
+    op: str,
+    new_blocks: list[dict[str, Any]],
+    base_hash: str | None,
+    read_tool: str = MCP_READ_TOOL,
+) -> tuple[list[dict[str, Any]], list[str], str]:
+    """Make ONE block edit on the live document (or the stored body when nobody has the note open),
+    keep what it replaces in the version history, save, snapshot, and notify `@` chips.
+    Returns `(body after, ids of new blocks, "applied" | "not_open")`. Shared by `run_edit` and the
+    undo of it (`undo_apply.undo_block_edit`)."""
     note = ref.note
-    # An HTML note's blocks are only the placeholder made from its page (MIP-2214).
-    refuse_html_text_edit(note, ref.note_id)
-    if new_blocks:
-        # Parsed again against the note, so the writer keeps its group chips (MIP-2852).
-        new_blocks = _wrap_blocknote(args["content_text"].strip(), ctx, note.body)
-
     try:
         done = collab_push.edit_note_block(
             ref.family,
@@ -214,6 +199,78 @@ def run_edit(
         note, note_type=ref.code, actor_id=ctx.user_id, previous_body=previous_body
     )
 
+    return body_after, new_ids, live
+
+
+def _undo_image(
+    ctx: ToolContext,
+    ref: Any,
+    op: str,
+    block_id: str,
+    old_block: dict[str, Any] | None,
+    base_hash: str | None,
+    body_after: list[dict[str, Any]],
+    new_ids: list[str],
+) -> dict[str, Any] | None:
+    """The pre-image of a `replace` or `insert_after` (MIP-3275), or None. A `delete` is not
+    captured. The old block is taken from the stored body and trusted only when its hash is the
+    `base_block_hash` the write was checked against: that is exactly what was on screen."""
+    if not ctx.capture_undo or op == "delete":
+        return None
+    if op == "replace" and (
+        old_block is None or not base_hash or _stored.block_hash(old_block) != base_hash
+    ):
+        return None
+    return block_edit_capture(
+        ref.family,
+        ref.note_id,
+        getattr(ref.note, "title", ""),
+        op=op,
+        block_id=block_id,
+        old_block=old_block if op == "replace" else None,
+        body_after=body_after,
+        new_ids=new_ids,
+    )
+
+
+def run_edit(
+    args: dict[str, Any], ctx: ToolContext, *, read_tool: str = MCP_READ_TOOL
+) -> dict[str, Any]:
+    """The edit. `read_tool` only words the sentences that tell a caller where to read the blocks."""
+    op = args.get("op")
+    if op not in OPS:
+        raise ToolError(f"`op` must be one of {', '.join(OPS)}.")
+    block_id = _block_id(args.get("block_id"), read_tool)
+    base_hash = _base_hash(args.get("base_block_hash"), read_tool)
+    new_blocks = _new_blocks(op, args.get("content_text"), ctx)
+
+    ref = load_readable_note(args, ctx)
+    if not has_write_permission(
+        owner_id=getattr(ref.note, "owner_id", None),
+        note_id=ref.note_id,
+        note_type_code=ref.code,
+        ctx=ctx,
+    ):
+        raise ToolForbidden(
+            f"Not authorized to edit note {ref.note_id}. You must be the owner, have editor "
+            "permission on it, or be a member of the project or chat it belongs to."
+        )
+    if why := archived_note_refusal(ref.family, ref.note_id, ctx.user_id):
+        raise ToolError(f"{why} Nothing was changed.")
+    note = ref.note
+    # An HTML note's blocks are only the placeholder made from its page (MIP-2214).
+    refuse_html_text_edit(note, ref.note_id)
+    if new_blocks:
+        # Parsed again against the note, so the writer keeps its group chips (MIP-2852).
+        new_blocks = _wrap_blocknote(args["content_text"].strip(), ctx, note.body)
+
+    old_block = _stored.find_block(note.body, block_id)
+    old_block = copy.deepcopy(old_block) if old_block is not None else None
+    body_after, new_ids, live = write_block_edit(
+        ref, ctx, block_id, op, new_blocks, base_hash, read_tool
+    )
+    undo_image = _undo_image(ctx, ref, op, block_id, old_block, base_hash, body_after, new_ids)
+
     verb = {"replace": "Replaced", "insert_after": "Inserted after", "delete": "Deleted"}[op]
     return {
         "note_id": ref.note_id,
@@ -226,6 +283,7 @@ def run_edit(
         "body_hash": note_body_hash(note.body),
         "live_editor": live,
         "__summary__": f"{verb} block {block_id} of {ref.family} note #{ref.note_id}.",
+        **({UNDO_KEY: undo_image} if undo_image else {}),
     }
 
 

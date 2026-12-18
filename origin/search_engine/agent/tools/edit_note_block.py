@@ -19,8 +19,9 @@ a note of an archived project is refused before collab is asked) are the MCP too
 runs (a top-level import is circular: see `comment_on_note.py`). Only the name of the tool that lists blocks differs
 in what the model reads.
 
-**Approval.** A write: the member answers a card first. Nothing is editable on the card and it is not undone from the
-card (`approval_edits.EDITABLE_FIELDS`, `undo.UNDO_SUPPORT`): the replaced block stays in the note's version history.
+**Approval.** A write: the member answers a card first. Nothing is editable on the card. A `replace` and an
+`insert_after` can be undone from the card (MIP-3275: `undo_apply.undo_block_edit`); a `delete` cannot, and the
+deleted block stays in the note's version history.
 """
 
 from __future__ import annotations
@@ -49,7 +50,10 @@ EDIT_NOTE_BLOCK_INAPP = Tool(
         "REQUIRES USER APPROVAL. First call fetch_note with include_blocks: true and take `block_id` "
         "(and its `block_hash`, as `base_block_hash`) from `blocks`. `op`: replace, insert_after or "
         "delete; `content_text` is markdown as for update_note. The old block is kept in the note's "
-        "version history."
+        "version history. When the user's message names selected text with its blocks, edit ONLY those "
+        "blocks, one call per block, with each block's hash as `base_block_hash`; keep the words of a "
+        "block that were not selected. If a block changed since, nothing is written: tell the user the "
+        "text changed and offer to try again."
     ),
     parameters_schema={
         "type": "OBJECT",

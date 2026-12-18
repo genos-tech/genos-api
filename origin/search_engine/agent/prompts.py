@@ -657,6 +657,33 @@ def _with_help_routing(prompt: str) -> str:
     )
 
 
+# MIP-3275: with `AGENT_INAPP_NOTE_BLOCK_TOOL` on, a change to PART of a note goes to `edit_note_block` and only a
+# rewrite of the whole note stays with `update_note`. One cheat-sheet line; nothing else moves.
+_REFINE_NOTE_LINE = (
+    '  - "refine / rewrite / improve / restructure note X" → fetch_note\n'
+    "    FIRST (read what's there), then ONE update_note carrying the FULL\n"
+    "    new body — reproduce every section you are not changing; keep the\n"
+    "    title unless asked.\n"
+)
+_REFINE_NOTE_LINE_WITH_BLOCKS = (
+    '  - "refine / rewrite / improve / restructure note X" → fetch_note\n'
+    "    FIRST (read what's there). A change to PART of the note (a selected\n"
+    "    passage, one paragraph, one section) → edit_note_block on those\n"
+    "    blocks only. A rewrite of the WHOLE note → ONE update_note carrying\n"
+    "    the FULL new body — reproduce every section you are not changing;\n"
+    "    keep the title unless asked.\n"
+)
+
+
+def _with_block_edit_routing(prompt: str) -> str:
+    return _splice(
+        prompt,
+        _REFINE_NOTE_LINE,
+        _REFINE_NOTE_LINE_WITH_BLOCKS,
+        what="the refine-note cheat-sheet line (_REFINE_NOTE_LINE, MIP-3275)",
+    )
+
+
 def agent_system_prompt() -> str:
     """The active system prompt — flag-gated, model-visible.
 
@@ -679,6 +706,8 @@ def agent_system_prompt() -> str:
         prompt = _with_calendar_event_citation(prompt)
     if settings.SEARCH_ENGINE.get("AGENT_INAPP_HELP_TOOL", False):
         prompt = _with_help_routing(prompt)
+    if settings.SEARCH_ENGINE.get("AGENT_INAPP_NOTE_BLOCK_TOOL", False):
+        prompt = _with_block_edit_routing(prompt)
     return prompt
 
 
