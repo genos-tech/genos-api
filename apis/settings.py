@@ -2166,6 +2166,14 @@ SEARCH_ENGINE["AGENT_HISTORY_RULES"] = (
     os.environ.get("AGENT_HISTORY_RULES", "false").lower() == "true"
 )
 
+# MIP-1656 / MIP-3275 (model-visible, dark-shipped OFF): the in-app `edit_note_block` (change ONE block of a note), the
+# `include_blocks` option of `fetch_note`, the block ids of a note selection and one prompt line. OFF = the prompt and
+# declarations are byte-identical to before and a selection carries no block ids. Needs the grouped behaviour eval
+# before it is turned on. Rollback: unset or `false`.
+SEARCH_ENGINE["AGENT_INAPP_NOTE_BLOCK_TOOL"] = (
+    os.environ.get("AGENT_INAPP_NOTE_BLOCK_TOOL", "false").lower() == "true"
+)
+
 SEARCH_ENGINE["AGENT_INAPP_NOTE_COMMENT_TOOL"] = (
     os.environ.get("AGENT_INAPP_NOTE_COMMENT_TOOL", "false").lower() == "true"
 )

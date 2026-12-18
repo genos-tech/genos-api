@@ -170,9 +170,19 @@ class Selection:
     truncated: bool = False
     #: What the passage was selected from, as ids and enums only (`provenance_token`), or None.
     source: str | None = None
+    #: The blocks of the source note the passage covers, `(block_id, block_hash)` in order, checked
+    #: against that note (MIP-3275). Empty unless `AGENT_INAPP_NOTE_BLOCK_TOOL` is on.
+    blocks: tuple[tuple[str, str], ...] = ()
 
     def as_json(self) -> dict[str, Any]:
-        return {"text": self.text, "truncated": self.truncated, "source": self.source}
+        out: dict[str, Any] = {
+            "text": self.text,
+            "truncated": self.truncated,
+            "source": self.source,
+        }
+        if self.blocks:
+            out["blocks"] = [list(b) for b in self.blocks]
+        return out
 
     @classmethod
     def from_json(cls, value: Any) -> Selection | None:
@@ -186,7 +196,56 @@ class Selection:
             text,
             bool(value.get("truncated")) or cut,
             source if isinstance(source, str) and source else None,
+            _clean_blocks(value.get("blocks")),
         )
+
+
+#: The most blocks a selection may name (MIP-3275).
+MAX_SELECTED_BLOCKS = 20
+
+
+def _clean_blocks(raw: Any) -> tuple[tuple[str, str], ...]:
+    out: list[tuple[str, str]] = []
+    for item in raw if isinstance(raw, (list, tuple)) else ():
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) == 2
+            and all(isinstance(x, str) and x for x in item)
+            and len(out) < MAX_SELECTED_BLOCKS
+        ):
+            out.append((item[0], item[1]))
+    return tuple(out)
+
+
+def resolve_selected_blocks(
+    raw: Any, note_type: str, note_id: int, ctx
+) -> tuple[tuple[str, str], ...]:
+    """The blocks a selection covers, as `(block_id, block_hash)` (MIP-3275).
+
+    `raw` is the list of block ids the browser sent. Only ids that are in the stored body of the note the
+    passage was selected from (already checked as readable by the caller) are kept, at most
+    `MAX_SELECTED_BLOCKS`, in the order sent and without repeats; the hash is read from the note, never
+    taken from the browser. Anything else is dropped without a word: the passage is then used as before.
+    """
+    if not isinstance(raw, list):
+        return ()
+    from origin.search_engine.agent.tools.note_access import load_readable_note  # noqa: PLC0415
+    from origin.views.public.mcp.note_blocks import _stored  # noqa: PLC0415
+
+    try:
+        note = load_readable_note({"note_type": note_type, "note_id": note_id}, ctx).note
+    except Exception:  # noqa: BLE001 — a note that cannot be read gives no blocks
+        return ()
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or item in seen or len(out) >= MAX_SELECTED_BLOCKS:
+            continue
+        seen.add(item)
+        block = _stored.find_block(note.body, item)
+        if block is not None:
+            out.append((item, _stored.block_hash(block)))
+    return tuple(out)
 
 
 def parse_selection(raw: Any) -> Selection | None:
@@ -326,6 +385,23 @@ def _selection_section(s: Selection) -> str:
         f"The passage is between the markers. {_DATA_RULE}\n"
         f"{wrap(WORKSPACE_TAG, s.text)}\n"
         'Answer about this passage; refer to it as "the selected text".'
+        f"{_blocks_line(s)}"
+    )
+
+
+def _blocks_line(s: Selection) -> str:
+    """What to say about the blocks the passage covers (MIP-3275): ids and hashes, and the one rule.
+    Per ask, outside the cached prefix. Empty while the flag is off or when no block was checked."""
+    if not s.blocks or not s.source or not s.source.startswith("note:"):
+        return ""
+    _, label, note_id = (s.source.split(":") + ["", ""])[:3]
+    rows = "\n".join(f"  - block_id={bid} block_hash={h}" for bid, h in s.blocks)
+    return (
+        f"\nThe passage is in these blocks of note {label}:{note_id}, in order:\n{rows}\n"
+        "To change the selected text, edit only these blocks with edit_note_block "
+        f"(note_type='{label}', note_id={note_id}, op='replace', one block per call, "
+        "base_block_hash from the list above). Keep the words of a block that were not selected. "
+        "Use update_note only when the user asks to rewrite the whole note."
     )
 
 

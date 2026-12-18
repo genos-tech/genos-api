@@ -88,6 +88,7 @@ from origin.search_engine.agent.ask_refs import (
     Selection,
     build_reference_block,
     parse_selection,
+    resolve_selected_blocks,
     resume_refs,
     valid_message_id,
 )
@@ -1678,6 +1679,18 @@ class AgentAskView(AuthenticatedAPIView):
                     dropped_references.append("selected_from")
                 else:
                     selection = dataclasses.replace(selection, source=provenance_token(source))
+                    # MIP-3275: the blocks the passage covers, only while the block tool is on and
+                    # only for a note the asker can read (the source was checked just above).
+                    if (
+                        settings.SEARCH_ENGINE.get("AGENT_INAPP_NOTE_BLOCK_TOOL", False)
+                        and source.kind == "note"
+                        and data.get("selected_blocks")
+                    ):
+                        blocks = resolve_selected_blocks(
+                            data["selected_blocks"], source.note_type_label, source.note_id, ctx
+                        )
+                        if blocks:
+                            selection = dataclasses.replace(selection, blocks=blocks)
                     if is_new:
                         resolved_mentions.append(source)
         try:

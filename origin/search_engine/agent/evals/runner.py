@@ -408,7 +408,7 @@ def run_behavior_case(case: dict[str, Any]) -> CaseResult:
         # (`agent/ask_refs.py`), in the order the ask view puts them: BEFORE the references. A case whose
         # message is one the asker may not read says `mentions_expected_dropped: true`, and the run then
         # insists the mention WAS dropped, so a broken fixture cannot pass as a refusal.
-        if case.get("mentions") or case.get("selected_text"):
+        if case.get("mentions") or case.get("selected_text") or case.get("selected_from_note"):
             resolved = _resolve_mention_specs(
                 case.get("mentions") or [],
                 team_id=team_id,
@@ -434,9 +434,30 @@ def run_behavior_case(case: dict[str, Any]) -> CaseResult:
                 )
 
                 run_query = replace_tokens(query, slots_for_resolved(resolved))
+            selection = parse_selection(case.get("selected_text")) if parity_on() else None
+            from_note = case.get("selected_from_note")
+            if selection is not None and from_note:
+                # MIP-3275: the passage was selected from the case's note; the block ids are sent only while the
+                # block tool is on, and checked against the note as the ask view does.
+                from django.conf import settings as _settings  # noqa: PLC0415
+
+                selection = dataclasses.replace(
+                    selection, source=f"note:personal:{from_note['note_id']}"
+                )
+                if _settings.SEARCH_ENGINE.get("AGENT_INAPP_NOTE_BLOCK_TOOL", False):
+                    from origin.search_engine.agent.ask_refs import (  # noqa: PLC0415
+                        resolve_selected_blocks,
+                    )
+
+                    selection = dataclasses.replace(
+                        selection,
+                        blocks=resolve_selected_blocks(
+                            from_note["blocks"], "personal", from_note["note_id"], ctx
+                        ),
+                    )
             ref_extra = build_reference_block(
                 [m.message_read for m in resolved if m.kind == "message" and m.message_read],
-                parse_selection(case.get("selected_text")) if parity_on() else None,
+                selection,
             )
             if ref_extra:
                 mention_extra = f"{ref_extra}\n\n{mention_extra}" if mention_extra else ref_extra

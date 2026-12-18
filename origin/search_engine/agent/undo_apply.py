@@ -502,6 +502,56 @@ def undo_note_edit(undoing: Undoing, image: dict[str, Any]) -> Outcome:
     )
 
 
+def undo_block_edit(undoing: Undoing, image: dict[str, Any]) -> Outcome:
+    """Put back what `edit_note_block` replaced (MIP-3275): the old block over the new one, or the
+    inserted blocks removed, while every block the edit left still has the hash it left. Other
+    blocks, and what people type in them, are not touched (one splice per block, as the edit was)."""
+    from origin.search_engine.agent.tools.base import ToolError  # noqa: PLC0415
+    from origin.search_engine.agent.tools.note_access import load_readable_note  # noqa: PLC0415
+    from origin.views.public.mcp.note_blocks import _stored  # noqa: PLC0415
+    from origin.views.public.mcp.note_blocks.edit_note_block import (  # noqa: PLC0415
+        write_block_edit,
+    )
+
+    family = image["family"]
+    note_id = int(image["note_id"])
+    note, code = _locked_note(undoing, family, note_id)
+    title = note.title or "Untitled"
+    ctx = undoing.tool_context()
+    if not has_write_permission(
+        owner_id=getattr(note, "owner_id", None), note_id=note_id, note_type_code=code, ctx=ctx
+    ):
+        raise _no_access(f'the note "{title}"')
+    hashes: dict[str, str] = image["post_hashes"]
+    for bid, wanted in hashes.items():
+        current = _stored.find_block(note.body, bid)
+        if current is None or _stored.block_hash(current) != wanted:
+            raise _changed(f'The text of the note "{title}"')
+    ref = load_readable_note({"note_type": family, "note_id": note_id}, ctx)
+    block_id = image["block_id"]
+    steps: list[tuple[str, str, list[dict[str, Any]]]] = []
+    if image["op"] == "replace":
+        steps.append(("replace", block_id, [image["old_block"]]))
+        steps += [("delete", bid, []) for bid in image["new_ids"]]
+    else:
+        steps += [("delete", bid, []) for bid in image["new_ids"]]
+    try:
+        for op, bid, blocks in steps:
+            # A new block nested in the first one went with the replace: nothing is left to delete.
+            if op == "delete" and _stored.find_block(ref.note.body, bid) is None:
+                continue
+            write_block_edit(ref, ctx, bid, op, blocks, hashes.get(bid))
+    except ToolError as refused:
+        raise _changed(f'The text of the note "{title}"', detail=str(refused))
+    store_note_mention_baseline(note)
+    return Outcome(
+        action=RESTORED,
+        entity=undo.note_entity(family, note_id, title),
+        restored=["body"],
+        summary=f'Put back the earlier text in "{title}".',
+    )
+
+
 # --------------------------------------------------------------------------- #
 # The registry                                                                #
 # --------------------------------------------------------------------------- #
@@ -516,6 +566,7 @@ HANDLERS: dict[str, Callable[[Undoing, dict[str, Any]], Outcome]] = {
     "create_note": undo_create_note,
     "update_note": undo_note_edit,
     "restore_note_version": undo_note_edit,
+    "edit_note_block": undo_block_edit,
 }
 
 

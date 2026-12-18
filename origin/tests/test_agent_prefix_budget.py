@@ -126,7 +126,11 @@ from origin.search_engine.agent.prompts import AGENT_SYSTEM_PROMPT, agent_system
 # stays under 143,000; with every flag on 144,391, so the constant goes up to 144,500. NOT measured by a paid eval.
 # MIP-2546: one sentence on `custom_status` (3 write tools, flag on only: send an unlisted name, do not stop to ask). The
 # flag-off prefix does not move; with every flag on it passes 144,500, so the constant goes up to 145,000. Not measured.
-BUDGET_CHARS = 145_000
+# MIP-3275: the all-on union now holds `AGENT_INAPP_NOTE_BLOCK_TOOL` (`edit_note_block`, two `fetch_note` parameters, one
+# cheat-sheet line): 147,291 characters, and `test_agent_all_flags_on` holds the union to this number too, so it goes up to
+# 147,500 (209 left) and `ALL_ON_BUDGET_CHARS` to 149,000. Production does not send these characters while the flag is
+# off (the fingerprint golden). Measured by the tests; the grouped eval run is the master's (MIP-3275).
+BUDGET_CHARS = 147_500
 
 
 def _declared_chars() -> int:

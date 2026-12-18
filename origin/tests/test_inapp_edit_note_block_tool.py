@@ -11,7 +11,7 @@ tool needs a routing and behaviour eval, see the module docstring of `agent/tool
 - running it is the MCP tool's work with the MCP tool's checks: a viewer, a stranger and an archived project are
   refused before collab is asked; the sentences name `fetch_note`, never `get_note`;
 - the blocks the model reads are fenced;
-- the approval card has nothing editable and the call cannot be undone, and both are declared.
+- the approval card has nothing editable; a replace and an insert can be undone, a delete cannot (MIP-3275).
 """
 
 from __future__ import annotations
@@ -172,11 +172,14 @@ class ApprovalAndUndoTests(SimpleTestCase):
     def test_nothing_is_editable_on_the_card(self):
         self.assertEqual(approval_edits.EDITABLE_FIELDS[NAME], {})
 
-    def test_it_cannot_be_undone_and_says_why(self):
-        self.assertEqual(undo.UNDO_SUPPORT[NAME], undo.NONE)
-        code, line = undo.UNDO_REASONS[NAME]
-        self.assertEqual(code, undo.NOT_YET)
-        self.assertIn("version history", line)
+    def test_a_replace_can_be_undone_and_a_delete_cannot(self):
+        # MIP-3275: replace and insert_after are put back; a delete has no stored place to go back to.
+        self.assertEqual(undo.UNDO_SUPPORT[NAME], undo.PARTIAL)
+        self.assertTrue(undo.proposal(NAME, {"op": "replace"}).undoable)
+        self.assertTrue(undo.proposal(NAME, {"op": "insert_after"}).undoable)
+        refused = undo.proposal(NAME, {"op": "delete"})
+        self.assertFalse(refused.undoable)
+        self.assertIn(NAME, undo.UNDO_REASONS)
 
 
 class RunTests(BlockBase):

@@ -76,7 +76,10 @@ from origin.tests.test_eval_group_resume_runner import PROMPT_CHECKS, RunnerBase
 # MIP-2494: the value "Rejected" (unflagged) and the arm `t2494` (`AGENT_CUSTOM_STATUS`: `custom_status` on five writes,
 # three description sentences): 145,846 with a Long member's block, so 146,000. Not measured by a paid eval.
 # MIP-2546 (the sentence in `test_agent_prefix_budget`): 146,243 with a Long member's block, so 146,500.
-ALL_ON_BUDGET_CHARS = 146_500
+# MIP-3275: the arm `t3275` puts `AGENT_INAPP_NOTE_BLOCK_TOOL` into the union (the `edit_note_block` declaration, the two
+# `fetch_note` block parameters, the cheat-sheet line): 147,291 all-on, 148,746 with a Long member's block, so 149,000 (254
+# left). Measured by this test, not by a paid eval yet (the grouped run is the master's).
+ALL_ON_BUDGET_CHARS = 149_000
 ALL_ON = dict(harness.all_on_arm(harness.load_arms()).effective)
 # Turned on by default by MIP-1089 (grouped eval 2026-11-14; the timeline tool the same day after the
 # Japanese cases were re-read; content length 2026-11-14; the parity batch 2026-11-15 after the grouped
@@ -186,6 +189,7 @@ class AllOnDeclarationTests(SimpleTestCase):
             extra,
             [
                 "get_timeline",
+                "edit_note_block",
                 "delete_task_attachment",
                 "get_calendar_event",
                 "get_genos_help",
@@ -278,6 +282,7 @@ class AllOnDeclarationTests(SimpleTestCase):
                 [t.name for t in flagged_tools()],
                 [
                     "get_timeline",
+                    "edit_note_block",
                     "delete_task_attachment",
                     "get_calendar_event",
                     "get_genos_help",
@@ -333,6 +338,7 @@ class AllOnDeclarationTests(SimpleTestCase):
                 "AGENT_REJECT_REASON": True,
                 "AGENT_PARITY_TOOLS": True,
                 "AGENT_INAPP_HELP_TOOL": True,
+                "AGENT_INAPP_NOTE_BLOCK_TOOL": True,
             }
         ):
             both = agent_system_prompt()
@@ -366,9 +372,10 @@ class AllOnProviderTests(SimpleTestCase):
             names = [t.get("name") or t["function"]["name"] for t in tools]
             self.assertEqual(names, [d.name for d in decls], client_cls)
             self.assertEqual(
-                names[-5:],
+                names[-6:],
                 [
                     "get_timeline",
+                    "edit_note_block",
                     "delete_task_attachment",
                     "get_calendar_event",
                     "get_genos_help",
@@ -593,7 +600,12 @@ class AllOnLoopTests(LoopBase):
         calls = transcript(self.run_all_on("plain", "long").calls)
         system = calls[0]["system"]
         with settings_with(
-            {"AGENT_REJECT_REASON": True, "AGENT_PARITY_TOOLS": True, "AGENT_INAPP_HELP_TOOL": True}
+            {
+                "AGENT_REJECT_REASON": True,
+                "AGENT_PARITY_TOOLS": True,
+                "AGENT_INAPP_HELP_TOOL": True,
+                "AGENT_INAPP_NOTE_BLOCK_TOOL": True,
+            }
         ):
             rule = agent_system_prompt()
         self.assertTrue(

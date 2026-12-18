@@ -1,0 +1,7 @@
+# MIP-3275 (flag AGENT_INAPP_NOTE_BLOCK_TOOL): the in-app `edit_note_block` is declared and runnable, `fetch_note` takes
+# `include_blocks`, the cheat-sheet line routes a change to PART of a note to it, and a selection from a note carries the
+# ids and hashes of its blocks. Measured by the cases of `t3275-note-blocks.yaml`.
+arm: t3275
+overrides:
+    AGENT_INAPP_NOTE_BLOCK_TOOL: true
+requires: []
