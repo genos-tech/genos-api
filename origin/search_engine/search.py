@@ -217,6 +217,13 @@ def _log_stage_timing(mode: str, stages: dict[str, float], total_s: float, resul
     )
 
 
+def normalise_note_tags(names) -> list[str]:
+    """Tag names as the index holds them: trimmed, case-folded, repeats dropped."""
+    if not names:
+        return []
+    return sorted({" ".join(str(n).split()).casefold() for n in names if str(n).strip()})
+
+
 def search(
     *,
     query: str,
@@ -243,6 +250,7 @@ def search(
     person_id: Optional[str] = None,
     exclude_lanes: Optional[frozenset[str]] = None,
     exclude_project_ids: Optional[list[str]] = None,
+    note_tags: Optional[list[str]] = None,
 ) -> dict:
     """Run a hybrid search and return entity-grouped results.
 
@@ -424,6 +432,7 @@ def search(
         milestone_ids=milestone_ids,
         exclude_lanes=exclude_lanes,
         exclude_project_ids=exclude_project_ids,
+        note_tags=note_tags,
     )
 
     # --- Phase 10: query rewriting (optional) ---
@@ -1207,6 +1216,7 @@ def _build_filter(
     milestone_ids: Optional[list[str]] = None,
     exclude_lanes: Optional[frozenset[str]] = None,
     exclude_project_ids: Optional[list[str]] = None,
+    note_tags: Optional[list[str]] = None,
 ) -> list[dict]:
     # `acl_user_ids` holds user ids plus, for content readable by the
     # whole team (a public Team Notes folder), a `team:<team_id>`
@@ -1295,6 +1305,12 @@ def _build_filter(
         # Deliberately a filter and not a boost — see the `project_ids`
         # note in `search()`'s docstring for why both exist.
         filt.append({"terms": {"project_id": [str(p) for p in project_ids]}})
+    folded_tags = normalise_note_tags(note_tags)
+    if folded_tags:
+        # Note tags (MIP-3277): a note carrying ANY of the names. Only note chunks have the
+        # field, so this keeps notes and nothing else; it composes with the ACL filter above,
+        # so a tag never reaches a note the viewer cannot read.
+        filt.append({"terms": {"note_tags": folded_tags}})
     if milestone_ids:
         # Milestone scoping (MIP-797): the tasks filed under it (and their
         # comments: `task_milestone_id` is on every task chunk, the milestone's

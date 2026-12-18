@@ -194,7 +194,15 @@ class InAppAgentIsUnchangedTests(SimpleTestCase):
         props = search_kb.SEARCH_KNOWLEDGE_BASE.parameters_schema["properties"]
         self.assertEqual(
             sorted(props),
-            ["entity_types", "limit", "milestone_id", "person_id", "project_id", "query"],
+            [
+                "entity_types",
+                "limit",
+                "milestone_id",
+                "note_tags",
+                "person_id",
+                "project_id",
+                "query",
+            ],
         )
 
     def test_the_shared_declaration_hash_is_pinned(self):

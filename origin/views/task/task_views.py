@@ -44,6 +44,7 @@ from origin.services import (
     realtime_push,
     task_ancestry,
     task_comment_reactions,
+    task_presence,
     unified_writer,
 )
 from origin.services.activity_minimal_card import (
@@ -2491,6 +2492,12 @@ class GetTaskView(AuthenticatedAPIView):
                     "milestoneId": t.milestone_id,
                     "sprintId": t.sprint_id,
                     "customFieldValues": t.custom_field_values or {},
+                    # MIP-3283: AI sessions on this task in the last 30 minutes (a hint).
+                    "agentsRecentlyOnIt": task_presence.rest_rows(
+                        task_presence.presence_for_task(
+                            t.task_id, request.user.id, t.team_id, already_readable=True
+                        )
+                    ),
                 },
             )
 

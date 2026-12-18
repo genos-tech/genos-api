@@ -152,9 +152,11 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     ancestry,
     body_paging,
     change_reads,
+    changed_since,
     comment_read,
     genos_help,
     history_compact,
+    hook_tools,
     html_notes,
     note_blocks,
     note_threads,
@@ -165,6 +167,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     skills,
     surfaces,
     task_body_threads,
+    task_presence,
     task_questions,
     via_privacy,
 )
@@ -544,12 +547,15 @@ CATALOG: tuple[McpTool, ...] = (
             "or milestone counts as that status even when its own `status` is still "
             "open, and then `closed_by_ancestor` names that ancestor. Its own `status` is "
             "never changed by this, so do not 'fix' it. This is the first call when the "
-            "user names a task to work on: read its comments before you start. Also returns the comments left ON THE TASK BODY as "
+            "user names a task to work on: read its comments before you start."
+            + changed_since.DESCRIPTION
+            + " Also returns the comments left ON THE TASK BODY as "
             "`body_comment_threads`: each with the `anchor_text` it sits on, its replies (`author`, `ts`, "
             "`markdown`, and `via` on a comment an AI app wrote) and whether it is `resolved`. Open "
             "threads come first; resolved ones are left out unless `include_resolved` is true. Answer one "
             "with `reply_to_task_body_comment`, settle it with `resolve_task_body_comment`, start a new one "
-            "on a passage with `comment_on_task_body`; all three take the task and the `thread_id`."
+            "on a passage with `comment_on_task_body`; all three take the task and the `thread_id`. "
+            + task_presence.DESCRIPTION
         ),
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
@@ -560,9 +566,11 @@ CATALOG: tuple[McpTool, ...] = (
             },
         },
         augment=_chain(
+            changed_since.with_changed_since_last_read,
             progress.with_task_progress,
             ancestry.with_task_ancestry,
             task_body_threads.read.with_body_threads,
+            task_presence.with_agents_recently_on_it,
             task_questions_service.with_task_questions,
             # Last: with `comment_id` the answer is that one comment, not the task (MIP-3066).
             comment_read.with_one_comment,
@@ -815,7 +823,9 @@ CATALOG: tuple[McpTool, ...] = (
             "task or chat name also finds the notes inside it. Pass "
             "`project_id` (from `list_projects`) or `milestone_id` (from "
             "`list_milestones`) to search only that project or milestone; "
-            "the limit is filled from it, not from other projects. Each "
+            "the limit is filled from it, not from other projects. "
+            '`note_tags` (such as `["Decision"]`) keeps only notes with one of '
+            "those tags. Each "
             "returned chunk's `text` is cut at 1,000 characters, and a cut "
             "chunk carries `truncated: true`: call `get_task` / `get_note` "
             "for the full text. By default it searches chats, tasks, notes, "
@@ -3649,6 +3659,10 @@ def call(
     the call came through (MIP-1594): a name that endpoint does not list
     is unknown there, as it would be on a server that never published it.
     """
+    if surfaces.is_hook_call(surface, name):
+        # MIP-3263: a plugin hook's tool: read-only, not in the catalog, not listed, answered as
+        # hook JSON and not through the renderer below (which puts a notice before the text).
+        return hook_tools.call(name, ctx)
     tool = BY_NAME.get(name)
     if (
         tool is None

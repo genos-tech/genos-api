@@ -258,6 +258,8 @@ def build_mappings():
             # traversal without DB lookups.
             "note_owner_id": {"type": "keyword"},
             "note_parent_id": {"type": "keyword"},
+            # MIP-3277: the case-folded names of a note's tags; a search's `note_tags` filter.
+            "note_tags": {"type": "keyword"},
             # Searchable text fields. `title` and `search_text` carry
             # v2 multi-fields for retrieval-quality tuning:
             #   title.prefix    — edge n-gram for fast Cmd-K typeahead

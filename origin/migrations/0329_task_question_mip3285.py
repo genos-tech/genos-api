@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0327_note_tags_mip3276"),
+        ("origin", "0328_agentcall_team_ts_mip3283"),
     ]
 
     operations = [
