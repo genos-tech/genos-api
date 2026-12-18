@@ -164,6 +164,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     skills,
     surfaces,
     task_body_threads,
+    task_presence,
     via_privacy,
 )
 from origin.views.public.mcp.history_window import hide_old_messages  # noqa: E402
@@ -543,7 +544,8 @@ CATALOG: tuple[McpTool, ...] = (
             "`markdown`, and `via` on a comment an AI app wrote) and whether it is `resolved`. Open "
             "threads come first; resolved ones are left out unless `include_resolved` is true. Answer one "
             "with `reply_to_task_body_comment`, settle it with `resolve_task_body_comment`, start a new one "
-            "on a passage with `comment_on_task_body`; all three take the task and the `thread_id`."
+            "on a passage with `comment_on_task_body`; all three take the task and the `thread_id`. "
+            + task_presence.DESCRIPTION
         ),
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
@@ -557,6 +559,7 @@ CATALOG: tuple[McpTool, ...] = (
             progress.with_task_progress,
             ancestry.with_task_ancestry,
             task_body_threads.read.with_body_threads,
+            task_presence.with_agents_recently_on_it,
             # Last: with `comment_id` the answer is that one comment, not the task (MIP-3066).
             comment_read.with_one_comment,
         ),

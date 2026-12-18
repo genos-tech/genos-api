@@ -138,6 +138,9 @@ class TestGetTaskAttachmentModes(TestCase):
         # their request names their own team, and every filter here reads
         # `team_id`. One indexed lookup, cached per object for five
         # minutes, and both are fixed costs rather than N+1s.
-        with self.assertNumQueries(6):
+        #
+        # + 1 for the AI sessions on the task in the last 30 minutes (MIP-3283: one call-log
+        # query; a second, for names, only when someone is on it).
+        with self.assertNumQueries(7):
             resp = self._get_task("&attachments=meta")
         self.assertEqual(resp.status_code, 200)
