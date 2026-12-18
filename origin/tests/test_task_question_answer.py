@@ -104,6 +104,48 @@ class AnswerTaskQuestionTests(BaseAPITestCase):
             self.client.get(OPEN, {"team_id": str(self.team.team_id)}).json()["count"], 0
         )
 
+    def _open(self, **params):
+        self.authenticate(self.user)
+        return self.client.get(OPEN, {"team_id": str(self.team.team_id), **params}).json()
+
+    def test_include_answered_lists_recent_answers_wherever_given_and_leaves_count_alone(self):
+        terminal = self._question(20)
+        task_questions.record_answer(
+            self._ctx(),
+            task_id=self.task.task_id,
+            question_comment_id=terminal.comment_id,
+            answer_text="ship it",
+            answered_where="Claude Code terminal",
+        )
+        self._post(choice="Yes")
+        old = self._question(30)
+        TaskQuestion.objects.filter(pk=old.pk).update(
+            answered_at=timezone.now() - timedelta(days=15), answer_option="No"
+        )
+        self.assertNotIn("answered", self._open())
+        body = self._open(include_answered="1")
+        self.assertEqual(body["count"], 0)
+        got = body["answered"]
+        self.assertEqual({r["comment_id"] for r in got}, {1, 20})
+        by_id = {r["comment_id"]: r for r in got}
+        self.assertEqual(by_id[1]["answer"]["choice"], "Yes")
+        self.assertEqual(by_id[1]["answer"]["where"], "Genos")
+        self.assertEqual(by_id[20]["answer"]["text"], "ship it")
+        self.assertEqual(by_id[20]["answer"]["where"], "Claude Code terminal")
+        self.assertEqual(by_id[20]["answer"]["by"], self.user.username)
+        self.assertTrue(by_id[20]["answer"]["at"])
+
+    def test_include_answered_is_only_the_callers_and_empty_while_the_switch_is_off(self):
+        self._post(choice="Yes")
+        self.authenticate(self.user2)
+        other = self.client.get(
+            OPEN, {"team_id": str(self.team.team_id), "include_answered": "1"}
+        ).json()
+        self.assertEqual(other["answered"], [])
+        with override_settings(AGENT_QUESTIONS=False):
+            off = self._open(include_answered="1")
+        self.assertEqual(off, {"questions": [], "count": 0})
+
     def test_the_choice_matches_any_letter_case_and_the_place_can_be_named(self):
         res = self._post(choice="no", answered_where="Inbox card")
         self.assertEqual(res.status_code, 200, res.content)

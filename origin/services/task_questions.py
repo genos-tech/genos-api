@@ -399,6 +399,19 @@ def open_for_decider(ctx: ToolContext, limit: int = OPEN_CAP) -> list[TaskQuesti
     return list(qs.order_by(F("due_date").asc(nulls_last=True), "created_at")[:limit])
 
 
+def recently_answered_for_decider(ctx: ToolContext, limit: int = SHOWN_CAP) -> list[TaskQuestion]:
+    """The caller's questions answered in the last two weeks, wherever they were answered (the
+    app's Requests tab keeps them as a quiet line): newest answer first, tasks the caller can read."""
+    since = timezone.now() - timedelta(days=RECENT_DAYS)
+    qs = (
+        _live(TaskQuestion.objects.filter(team_id=ctx.team_id, decider_id=ctx.user_id))
+        .filter(answered_at__gte=since)
+        .filter(readable_task_q(ctx, "task__"))
+        .select_related("task__project", "asked_by", "answered_by")
+    )
+    return list(qs.order_by("-answered_at")[:limit])
+
+
 def with_questions_for_you(
     payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
 ) -> dict[str, Any]:
