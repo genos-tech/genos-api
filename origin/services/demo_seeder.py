@@ -55,7 +55,7 @@ from origin.models.common.notification_models import NotificationPreference
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import TIER_SET_BY_OPERATOR, CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
-from origin.models.note.common_note_models import NotePermissionMaster
+from origin.models.note.common_note_models import NotePermissionMaster, NoteTagLink
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.note.version_note_models import NoteVersionMaster
@@ -70,7 +70,7 @@ from origin.models.task.sprint_models import Sprint, SprintConfig
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
 from origin.search_engine.models import AgentRun, AgentSession, RagChunk
-from origin.services import demo_v2, member_events, task_card
+from origin.services import demo_v2, member_events, note_tags, task_card
 from origin.services.activity_suppression import suppress_task_activity
 
 # BlockNote body builders live in `demo_blocks` so the per-language
@@ -1206,6 +1206,9 @@ def _seed_content(
             label=labels[PRODUCT],
             sprint_name=content.SPRINT_NAME,
         )
+        # 16d. v2 only: the default note tags (MIP-3304), so the tag chips and the filter show
+        #      something real on first open. v1 stays untagged: it is the eval corpus.
+        _tag_demo_notes(team, content)
 
     # 17. Push DISPLAY timestamps into the past so the workspace reads
     #     as three months of real use instead of "created 8 seconds
@@ -2820,6 +2823,54 @@ def _create_notes(team, demo_user, bots, seeded_projects, content):
     )
 
     NotePermissionMaster.objects.bulk_create(permissions)
+
+
+# Seeded notes that carry a default tag although their title does not start with its name: the
+# backfill's title rule (`note_tags.default_key_for_title`) cannot see them. Keyed by the
+# `NOTE_TITLES` key, so it holds in every language. (family model, titles key, default tag key)
+_DEMO_NOTE_TAGS = (
+    (TaskNoteMaster, "task_synthesis", "findings"),
+    (PersonalNoteMaster, "weekly_priorities", "plan"),
+)
+
+
+def tag_demo_note(note_type: int, note_id: int, tag) -> None:
+    """Put a default tag on a seeded note. The link is written directly, not through
+    `note_tags.add_note_tags`: that schedules a search re-index of the note at commit, which would
+    embed text (paid) a second time, and the demo's own full re-index (`kick_off_demo_reindex`)
+    already reads the tags. Idempotent."""
+    NoteTagLink.objects.bulk_create(
+        [NoteTagLink(tag_id=tag.tag_id, note_type=note_type, note_id=note_id)],
+        ignore_conflicts=True,
+    )
+
+
+def _tag_demo_notes(team, content) -> None:
+    """Give the v2 demo's notes their default tags (MIP-3304), as `backfill_note_tags` would for
+    a real workspace: a title that starts "Decision:", "Findings:" or "Plan:" takes that tag.
+    The seeded notes whose titles are not written that way are listed in `_DEMO_NOTE_TAGS`."""
+    note_tags.ensure_default_tags(team.team_id)
+    by_key = {t.default_key: t for t in note_tags.vocabulary(team.team_id) if t.default_key}
+    titles = content.NOTE_TITLES
+    families = (
+        (note_tags.NOTE_TYPE_PERSONAL, PersonalNoteMaster),
+        (note_tags.NOTE_TYPE_TASK, TaskNoteMaster),
+        (note_tags.NOTE_TYPE_CHAT, ChatNoteMaster),
+    )
+    for note_type, model in families:
+        for note_id, title in model.objects.filter(team=team).values_list("note_id", "title"):
+            key = note_tags.default_key_for_title(title)
+            if key is None:
+                key = next(
+                    (
+                        k
+                        for m, title_key, k in _DEMO_NOTE_TAGS
+                        if m is model and titles.get(title_key) == title
+                    ),
+                    None,
+                )
+            if key in by_key:
+                tag_demo_note(note_type, note_id, by_key[key])
 
 
 def _create_todos(team, demo_user, content):

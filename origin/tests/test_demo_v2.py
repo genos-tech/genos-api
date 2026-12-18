@@ -176,3 +176,51 @@ class DemoV2SignInTests(TestCase):
                 self.assertIn(body["team_name"], demo_v2.TEAM_NAMES[lang])
                 self.assertNotIn("demo", body["team_name"].lower())
                 self.assertEqual(User.objects.get(pk=body["user_id"]).username, body["username"])
+
+
+class DemoV2NoteTagsTests(TestCase):
+    """MIP-3304: a new v2 demo workspace shows note tags on first open; v1 stays untagged."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.en_team = create_demo_environment(
+            _user("tag_en"), short="tagen", lang="en", version="v2"
+        )
+        cls.ja_team = create_demo_environment(
+            _user("tag_ja"), short="tagja", lang="ja", version="v2"
+        )
+
+    def _tagged(self, team):
+        from origin.models.note.common_note_models import NoteTagLink
+
+        links = NoteTagLink.objects.filter(tag__team_id=team["team_id"])
+        return {
+            key: links.filter(tag__default_key=key).count()
+            for key in ("decision", "findings", "plan")
+        }
+
+    def test_each_default_tag_is_on_a_note_in_both_languages(self):
+        for team in (self.en_team, self.ja_team):
+            counts = self._tagged(team)
+            self.assertTrue(all(n >= 1 for n in counts.values()), counts)
+            self.assertGreaterEqual(sum(counts.values()), 3)
+
+    def test_the_decision_note_carries_the_decision_tag(self):
+        from origin.models.note.common_note_models import NoteTagLink
+        from origin.models.note.task_note_models import TaskNoteMaster
+
+        for team in (self.en_team, self.ja_team):
+            note = TaskNoteMaster.objects.get(
+                team_id=team["team_id"], title__regex=r"^(Decision|決定)[:：]"
+            )
+            self.assertTrue(
+                NoteTagLink.objects.filter(
+                    note_type=2, note_id=note.note_id, tag__default_key="decision"
+                ).exists()
+            )
+
+    def test_v1_stays_untagged(self):
+        from origin.models.note.common_note_models import NoteTagLink
+
+        team = create_demo_environment(_user("tag_v1"), short="tagv1", lang="en")
+        self.assertFalse(NoteTagLink.objects.filter(tag__team_id=team["team_id"]).exists())

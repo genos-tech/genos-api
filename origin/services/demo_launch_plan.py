@@ -57,7 +57,7 @@ from django.utils import timezone
 
 from origin.middleware.current_user import via_override
 from origin.models.chat.unified_models import Channel, ChannelKind, Message
-from origin.models.note.common_note_models import NotePermissionMaster
+from origin.models.note.common_note_models import NotePermissionMaster, NoteTag
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import (
     ProjectLabelAssignment,
@@ -68,7 +68,7 @@ from origin.models.project.prj_models import (
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskComments, TaskMaster
-from origin.services import demo_v2, message_via
+from origin.services import demo_v2, message_via, note_tags
 from origin.services.demo_blocks import _body, _text_body
 from origin.services.demo_seeder import (
     _acting_as,
@@ -78,6 +78,7 @@ from origin.services.demo_seeder import (
     _backdate_pm_channel,
     _create_milestone_with_backing_task,
     _create_sprint,
+    tag_demo_note,
 )
 from origin.services.mcp_credential import McpOAuthCredential
 from origin.services.project_code import derive_project_code
@@ -605,6 +606,11 @@ def create_launch_plan(team, demo_user, bots, lang, *, label, sprint_name) -> Pr
             title=note.title,
             body=note.body,
         )
+    # The decision note is a decision in every language ("決定:" is not the backfill's prefix).
+    note_tags.ensure_default_tags(team.team_id)
+    decision = NoteTag.objects.filter(team=team, default_key="decision").first()
+    if decision is not None:
+        tag_demo_note(NOTE_TYPE_TASK, note.note_id, decision)
     backdate_launch_plan(project, timezone.now())
     return project
 
