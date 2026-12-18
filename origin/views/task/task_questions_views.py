@@ -18,6 +18,22 @@ Reopening the task brings it back; answering it is still accepted. They are not 
 `path` is the app path of the question's comment. While `AGENT_QUESTIONS` is off the answer is
 `{"questions": [], "count": 0}`. The person answers wherever they are; the card only shows what is
 open, and an agent that hears the answer elsewhere records it, which removes the question here.
+
+`GET /api/v2/task/questions/by-task/?team_id=&task_id=` (MIP-3352) is the same data for one task's
+comment list, for anyone who can open the task (the decider answers, the others read). No time
+window, no 50 cap (the newest 200): every question on the task whose comment is still there.
+
+    {"questions": [{"comment_id", "question", "options", "recommendation", "due_date",
+                    "decider": {"id", "name"}, "asked_by": {"id", "name"} | null, "asked_at",
+                    "state": "open" | "answered" | "closed_with_task", "can_answer",
+                    "answer": {"choice", "text", "by", "where", "at"} | null,
+                    "closed_at"?: only when closed with the task}]}
+
+`can_answer` is true for the decider of a question that is still open, unless a View only share
+forbids posting on the task. It is false once the question is answered or closed with its task: the
+app shows a quiet line there, though the answer route would still accept an answer on a closed one
+(MIP-3348). Read only. 404 when the caller is not in the team or cannot open the
+task; `{"questions": []}` while `AGENT_QUESTIONS` is off.
 """
 
 from __future__ import annotations
@@ -26,14 +42,19 @@ from django.conf import settings
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.search_engine.agent.tools.base import ToolContext
+from origin.search_engine.agent.tools.base import ToolContext, ToolError
+from origin.services import task_questions
+from origin.services.share_roles import view_only_task_response
 from origin.services.task_questions import (
+    STATE_CLOSED_WITH_TASK,
     closed_when,
     open_for_decider,
+    questions_on_task,
     recently_answered_for_decider,
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_uuid
+from origin.views.utils.scope_guards import is_team_member
 
 
 class OpenTaskQuestionsView(AuthenticatedAPIView):
@@ -49,6 +70,16 @@ class OpenTaskQuestionsView(AuthenticatedAPIView):
         if request.GET.get("include_answered") == "1":
             body["answered"] = [_row(q, answered=True) for q in recently_answered_for_decider(ctx)]
         return Response(body, status=status.HTTP_200_OK)
+
+
+def _answer(q) -> dict:
+    return {
+        "choice": q.answer_option or None,
+        "text": q.answer_text or None,
+        "by": q.answered_by.username if q.answered_by else None,
+        "where": q.answered_where or None,
+        "at": q.answered_at.isoformat() if q.answered_at else None,
+    }
 
 
 def _row(q, answered: bool = False) -> dict:
@@ -74,11 +105,64 @@ def _row(q, answered: bool = False) -> dict:
         row["closed_at"] = closed_when(q).isoformat()
         row["answer"] = None
     elif answered:
-        row["answer"] = {
-            "choice": q.answer_option or None,
-            "text": q.answer_text or None,
-            "by": q.answered_by.username if q.answered_by else None,
-            "where": q.answered_where or None,
-            "at": q.answered_at.isoformat() if q.answered_at else None,
-        }
+        row["answer"] = _answer(q)
+    return row
+
+
+NOT_FOUND = {"error": "Task not found."}
+
+
+class TaskQuestionsOfTaskView(AuthenticatedAPIView):
+    def get(self, request):
+        team = as_uuid(request.GET.get("team_id"))
+        if team is None:
+            return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if not getattr(settings, "AGENT_QUESTIONS", False):
+            return Response({"questions": []}, status=status.HTTP_200_OK)
+        if not is_team_member(team, request.user.id):
+            return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        ctx = ToolContext(team_id=str(team), user_id=str(request.user.id))
+        try:
+            task = task_questions._readable_task(request.GET.get("task_id"), ctx)
+        except ToolError:
+            return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        rows, closed = questions_on_task(task)
+        # A View only share reads but may not answer (the answer posts a comment): looked up once,
+        # and only when this person decides a question that is still open.
+        mine_open = any(not q.answered_at and str(q.decider_id) == ctx.user_id for q in rows)
+        may_answer = (
+            mine_open
+            and not closed
+            and view_only_task_response(task.task_id, request.user.id) is None
+        )
+        return Response(
+            {"questions": [_task_row(q, task, closed, may_answer, ctx.user_id) for q in rows]},
+            status=status.HTTP_200_OK,
+        )
+
+
+def _who(user_id, user) -> dict | None:
+    return {"id": str(user_id), "name": user.username} if user_id and user else None
+
+
+def _task_row(q, task, closed: bool, may_answer: bool, viewer_id: str) -> dict:
+    """One question on the task, for the task's comment list (MIP-3352): the question, who decides,
+    and where it stands. `state` is `open`, `answered` or `closed_with_task`; `can_answer` is true
+    only for the decider of a question that is still open, who is allowed to post on the task."""
+    state = "answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"
+    row = {
+        "comment_id": q.comment_id,
+        "question": q.question,
+        "options": q.options,
+        "recommendation": q.recommendation,
+        "due_date": q.due_date.isoformat() if q.due_date else None,
+        "decider": _who(q.decider_id, q.decider),
+        "asked_by": _who(q.asked_by_id, q.asked_by),
+        "asked_at": q.created_at.isoformat(),
+        "state": state,
+        "can_answer": state == "open" and may_answer and str(q.decider_id) == viewer_id,
+        "answer": _answer(q) if state == "answered" else None,
+    }
+    if state == STATE_CLOSED_WITH_TASK:
+        row["closed_at"] = task.ts_updated_at.isoformat()
     return row
