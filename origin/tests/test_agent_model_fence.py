@@ -266,7 +266,7 @@ class FenceByToolTests(SimpleTestCase):
                 "delete_sprint": ["name"],
                 "manage_sprint": ["name"],
                 "delete_note_folder": ["name"],
-                "manage_note_folder": ["name", "previous_name"],
+                "manage_note_folder": ["name", "path", "previous_name", "previous_path"],
                 "list_note_access": ["name", "username"],
                 "list_milestones": ["folder_name", "name"],
                 "list_my_milestones": ["folder_name"],

@@ -32,6 +32,7 @@ from origin.models.note.personal_note_models import PersonalNoteFolder, Personal
 from origin.services.note_delete import DeleteRefused, delete_personal_folder
 from origin.services.note_folder_manage import (
     FolderRefused,
+    check_personal_move,
     clean_name,
     create_personal_folder,
 )
@@ -70,31 +71,6 @@ def _get_owned_folder(folder_id, team_id, owner_id):
     return PersonalNoteFolder.objects.get(
         folder_id=as_int(folder_id), team=as_uuid(team_id), owner=owner_id, scope=SCOPE
     )
-
-
-def _creates_cycle(owner_id, team_id, folder_id, target_parent_id) -> bool:
-    """True if putting `folder_id` under `target_parent_id` would create
-    a cycle (target is the folder itself or one of its descendants).
-    Walks the target's ancestor chain upward; the visited set defends
-    against pre-existing corrupt loops."""
-    current = target_parent_id
-    visited = set()
-    while current is not None:
-        if current == folder_id:
-            return True
-        if current in visited:
-            # Pre-existing loop that doesn't include folder_id — treat
-            # as invalid target rather than spinning forever.
-            return True
-        visited.add(current)
-        current = (
-            PersonalNoteFolder.objects.filter(
-                folder_id=current, team=team_id, owner=owner_id, scope=SCOPE
-            )
-            .values_list("parent_folder_id", flat=True)
-            .first()
-        )
-    return False
 
 
 class PersonalNoteFolderView(AuthenticatedAPIView):
@@ -177,21 +153,15 @@ class PersonalNoteFolderView(AuthenticatedAPIView):
         # folder to root.
         if "parent_folder_id" in request.data:
             target_parent_id = request.data.get("parent_folder_id")
-            if target_parent_id is not None:
-                try:
-                    _get_owned_folder(target_parent_id, data["team_id"], data["user_id"])
-                except PersonalNoteFolder.DoesNotExist:
-                    return Response(
-                        {"error": "Target folder not found."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if _creates_cycle(
-                    data["user_id"], data["team_id"], folder.folder_id, target_parent_id
-                ):
-                    return Response(
-                        {"error": "Cannot move a folder into its own descendant."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
+            try:
+                check_personal_move(
+                    team_id=data["team_id"],
+                    owner_id=data["user_id"],
+                    folder=folder,
+                    target_parent_id=target_parent_id,
+                )
+            except FolderRefused as refused:
+                return Response({"error": refused.message}, status=refused.status)
             folder.parent_folder_id = target_parent_id
 
         folder.save()

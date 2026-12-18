@@ -1,4 +1,4 @@
-"""`manage_note_folder` creates and renames note folders by the pages' rules (MIP-883).
+"""`manage_note_folder` creates, renames and moves note folders by the pages' rules (MIP-883).
 
 Two spaces share one table. A My Notes folder is one person's; a Team Notes folder
 carries the access rules for every note filed in it, so what the tool may do there is
@@ -585,3 +585,260 @@ def get_effective_role_for_folder(user, folder):
     from origin.views.utils.note_folder_role import get_folder_role  # noqa: PLC0415
 
     return get_folder_role(user.id, folder.folder_id, folder.team_id)
+
+
+class MovingAFolder(FolderBase):
+    """`move` (MIP-3355): the page's own move rules, with Owner asked on a team folder."""
+
+    def move(self, folder, parent, **kw):
+        return self.run_tool(
+            {"action": "move", "folder_id": folder.folder_id, "parent_folder_id": parent}, **kw
+        )
+
+    def parent_of(self, folder):
+        folder.refresh_from_db()
+        return folder.parent_folder_id
+
+    def assert_unchanged_refusal(self, folder, parent, message, **kw):
+        before = (self.parent_of(folder), self.count())
+        text = self.refused(
+            {"action": "move", "folder_id": folder.folder_id, "parent_folder_id": parent},
+            message,
+            **kw,
+        )
+        self.assertIn("Nothing was changed", text)
+        self.assertEqual((self.parent_of(folder), self.count()), before)
+
+    # --- success ---
+
+    def test_a_my_notes_folder_moves_into_a_folder_to_the_top_and_back(self):
+        work = self.personal_folder("Work")
+        plans = self.personal_folder("Plans")
+        out = self.move(plans, work.folder_id)
+        self.assertEqual(self.parent_of(plans), work.folder_id)
+        self.assertEqual(out["parent_folder_id"], work.folder_id)
+        self.assertIsNone(out["previous_parent_folder_id"])
+        self.assertEqual((out["previous_path"], out["path"]), ("Plans", "Work / Plans"))
+        self.assertIn('from the top level to "Work"', out["__summary__"])
+        self.assertIn("Work / Plans", out["__summary__"])
+
+        out = self.move(plans, None)
+        self.assertIsNone(self.parent_of(plans))
+        self.assertEqual(out["previous_parent_folder_id"], work.folder_id)
+        self.assertEqual((out["previous_path"], out["path"]), ("Work / Plans", "Plans"))
+        self.assertIn('from "Work"', out["__summary__"])
+        self.assertIn("to the top level", out["__summary__"])
+
+        self.move(plans, work.folder_id)
+        self.assertEqual(self.parent_of(plans), work.folder_id)
+
+    def test_a_team_folder_owned_by_the_caller_moves_and_the_index_is_corrected(self):
+        a = self.team_folder("Articles")
+        b = self.team_folder("Marketing")
+        with mock.patch("origin.services.note_folder_manage.resync_folder_subtree") as resync:
+            out = self.move(a, b.folder_id)
+            self.assertEqual(self.parent_of(a), b.folder_id)
+            self.assertEqual(out["space"], "team")
+            self.assertEqual(out["path"], "Marketing / Articles")
+            self.assertIn('to "Marketing"', out["__summary__"])
+            resync.assert_called_once_with(a.folder_id, str(self.team.team_id))
+            self.move(a, b.folder_id)  # already there: nothing to resync
+            resync.assert_called_once()
+
+    def test_a_team_subfolder_with_its_own_visibility_goes_to_the_top_and_back(self):
+        top = self.team_folder("Top")
+        sub = self.team_folder("Sub", parent=top.folder_id, visibility="private")
+        with mock.patch("origin.services.note_folder_manage.resync_folder_subtree"):
+            out = self.move(sub, None)
+            self.assertIsNone(self.parent_of(sub))
+            self.assertEqual(out["path"], "Sub")
+            self.move(sub, top.folder_id)
+            self.assertEqual(self.parent_of(sub), top.folder_id)
+
+    # --- refusals: each says why and changes nothing ---
+
+    def test_not_into_itself_or_its_own_subfolder_my_notes(self):
+        top = self.personal_folder("Top")
+        child = self.personal_folder("Child", parent=top.folder_id)
+        grandchild = self.personal_folder("Grand", parent=child.folder_id)
+        self.assert_unchanged_refusal(top, top.folder_id, "into its own descendant")
+        self.assert_unchanged_refusal(top, child.folder_id, "into its own descendant")
+        self.assert_unchanged_refusal(top, grandchild.folder_id, "into its own descendant")
+
+    def test_not_into_itself_or_its_own_subfolder_team_notes(self):
+        top = self.team_folder("Top")
+        child = self.team_folder("Child", parent=top.folder_id)
+        self.assert_unchanged_refusal(top, top.folder_id, "into its own descendant")
+        self.assert_unchanged_refusal(top, child.folder_id, "into its own descendant")
+
+    def test_not_across_spaces(self):
+        mine = self.personal_folder("Mine")
+        shared = self.team_folder("Shared")
+        self.assert_unchanged_refusal(mine, shared.folder_id, "Target folder not found")
+        self.assert_unchanged_refusal(shared, mine.folder_id, "Target folder not found")
+
+    def test_a_folder_that_inherits_cannot_go_to_the_top(self):
+        top = self.team_folder("Top")
+        sub = self.team_folder("Sub", parent=top.folder_id, visibility=None)
+        self.assert_unchanged_refusal(sub, None, "inherits its visibility cannot move to the top")
+
+    def test_a_team_folder_needs_owner_not_only_editor(self):
+        folder = self.team_folder("Docs", visibility="public")  # teammates are Editors
+        target = self.team_folder("Target", visibility="public")
+        self.assert_unchanged_refusal(
+            folder, target.folder_id, "Only the folder's Owner may move it", user=self.user2
+        )
+
+    def test_a_viewer_and_a_teammate_with_no_role_may_not_move(self):
+        folder = self.team_folder("Docs", visibility="private")
+        target = self.team_folder("Target")
+        self.grant(folder, self.user2, ROLE_VIEWER)
+        self.assert_unchanged_refusal(folder, target.folder_id, "Owner may move", user=self.user2)
+        other = self.team_folder("Other", visibility="private")
+        self.assert_unchanged_refusal(other, target.folder_id, "Owner may move", user=self.user2)
+
+    def test_an_owner_without_editor_on_the_target_may_not_move_there(self):
+        mine = self.team_folder("Mine")
+        mine.owner = self.user2
+        mine.save()
+        # user2 owns `mine` but only views the target.
+        NoteFolderPermission.objects.filter(folder=mine, user=self.user).update(user=self.user2)
+        target = self.team_folder("Target", visibility="private")
+        self.grant(target, self.user2, ROLE_VIEWER)
+        self.assert_unchanged_refusal(
+            mine, target.folder_id, "permission to move it there", user=self.user2
+        )
+
+    def test_another_teams_folder_reads_as_missing_as_folder_and_as_target(self):
+        foreign = self.team_folder("Foreign", team=self.other_team)
+        mine = self.team_folder("Mine")
+        self.refused(
+            {"action": "move", "folder_id": foreign.folder_id, "parent_folder_id": None},
+            f"Folder {foreign.folder_id} not found",
+        )
+        self.refused(
+            {
+                "action": "move",
+                "folder_id": mine.folder_id,
+                "parent_folder_id": foreign.folder_id,
+            },
+            "Target folder not found",
+        )
+        self.assertIsNone(self.parent_of(foreign))
+        self.assertIsNone(self.parent_of(mine))
+
+    def test_someone_elses_my_notes_folder_reads_as_missing_as_folder_and_as_target(self):
+        theirs = self.personal_folder("Theirs", owner=self.user2)
+        mine = self.personal_folder("Mine")
+        self.refused(
+            {"action": "move", "folder_id": theirs.folder_id, "parent_folder_id": None},
+            f"Folder {theirs.folder_id} not found",
+        )
+        self.refused(
+            {
+                "action": "move",
+                "folder_id": mine.folder_id,
+                "parent_folder_id": theirs.folder_id,
+            },
+            "Target folder not found",
+        )
+        self.assertIsNone(self.parent_of(theirs))
+        self.assertIsNone(self.parent_of(mine))
+
+    def test_an_outsider_editor_may_not_move(self):
+        folder = self.team_folder("Shared")
+        self.grant(folder, self.stranger, ROLE_OWNER)
+        target = self.team_folder("Target")
+        self.refused(
+            {"action": "move", "folder_id": folder.folder_id, "parent_folder_id": target.folder_id},
+            "not found",
+            user=self.stranger,
+            team=self.other_team,
+        )
+        self.assertIsNone(self.parent_of(folder))
+
+    def test_the_arguments_are_checked(self):
+        folder = self.personal_folder("F")
+        self.refused(
+            {"action": "move", "folder_id": folder.folder_id}, "`parent_folder_id` is required"
+        )
+        self.refused({"action": "move", "parent_folder_id": None}, "`folder_id` must be an integer")
+        self.refused(
+            {"action": "move", "folder_id": folder.folder_id, "parent_folder_id": "abc"},
+            "`parent_folder_id` must be an integer",
+        )
+        self.refused(
+            {"action": "move", "folder_id": folder.folder_id, "parent_folder_id": 999999},
+            "Target folder not found",
+        )
+        self.assertIsNone(self.parent_of(folder))
+
+    def test_a_move_changes_nothing_but_the_parent(self):
+        parent = self.personal_folder("P")
+        folder = self.personal_folder("F")
+        self.move(folder, parent.folder_id)
+        folder.refresh_from_db()
+        self.assertEqual(
+            (folder.name, folder.scope, folder.owner_id), ("F", "personal", self.user.id)
+        )
+
+
+class TheMovePagesDidNotChange(FolderBase):
+    """The pages now run the same checks through the service; their answers stay."""
+
+    def params(self, user=None):
+        return {"team_id": self.team.team_id, "user_id": str((user or self.user).id)}
+
+    def put(self, url, body, user=None):
+        self.authenticate(user or self.user)
+        return self.client.put(url, {**self.params(user), **body}, format="json")
+
+    def test_the_personal_page_and_the_tool_move_and_refuse_alike(self):
+        a = self.personal_folder("A")
+        b = self.personal_folder("B", parent=a.folder_id)
+        res = self.put(
+            PERSONAL_FOLDER_URL, {"folder_id": a.folder_id, "parent_folder_id": b.folder_id}
+        )
+        self.assertEqual(
+            (res.status_code, res.data["error"]),
+            (400, "Cannot move a folder into its own descendant."),
+        )
+        res = self.put(PERSONAL_FOLDER_URL, {"folder_id": a.folder_id, "parent_folder_id": 999999})
+        self.assertEqual((res.status_code, res.data["error"]), (400, "Target folder not found."))
+        res = self.put(PERSONAL_FOLDER_URL, {"folder_id": b.folder_id, "parent_folder_id": None})
+        self.assertEqual(res.status_code, 200)
+        b.refresh_from_db()
+        self.assertIsNone(b.parent_folder_id)
+
+    def test_the_team_page_still_moves_and_refuses_as_before(self):
+        a = self.team_folder("A")
+        b = self.team_folder("B", parent=a.folder_id)
+        top = self.team_folder("Top")
+        res = self.put(TEAM_FOLDER_URL, {"folder_id": a.folder_id, "parent_folder_id": b.folder_id})
+        self.assertEqual(
+            (res.status_code, res.data["error"]),
+            (400, "Cannot move a folder into its own descendant."),
+        )
+        res = self.put(TEAM_FOLDER_URL, {"folder_id": a.folder_id, "parent_folder_id": 999999})
+        self.assertEqual((res.status_code, res.data["error"]), (400, "Target folder not found."))
+        with mock.patch("origin.views.note.team_note_folder_views.resync_folder_subtree"):
+            res = self.put(
+                TEAM_FOLDER_URL, {"folder_id": a.folder_id, "parent_folder_id": top.folder_id}
+            )
+        self.assertEqual(res.status_code, 200)
+        a.refresh_from_db()
+        self.assertEqual(a.parent_folder_id, top.folder_id)
+
+    def test_the_team_page_lets_an_editor_move_where_the_tool_asks_owner(self):
+        """The page's rule is Editor on the folder; only the tool asks Owner."""
+        folder = self.team_folder("Docs", visibility="public")
+        target = self.team_folder("Target", visibility="public")
+        with mock.patch("origin.views.note.team_note_folder_views.resync_folder_subtree"):
+            res = self.put(
+                TEAM_FOLDER_URL,
+                {"folder_id": folder.folder_id, "parent_folder_id": target.folder_id},
+                user=self.user2,
+            )
+        self.assertEqual(res.status_code, 200)
+        folder.refresh_from_db()
+        self.assertEqual(folder.parent_folder_id, target.folder_id)
