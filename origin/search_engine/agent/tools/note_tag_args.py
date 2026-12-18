@@ -32,6 +32,20 @@ TAGS_ARG_SCHEMA: dict[str, Any] = {
     ),
 }
 
+# `save_html_note` (MIP-3290): same names, same refusal; on a replace the list REPLACES the tags.
+HTML_TAGS_ARG_SCHEMA: dict[str, Any] = {
+    **TAGS_ARG_SCHEMA,
+    "description": (
+        'Tags for the note, by name, e.g. ["Findings"]. The team starts with Decision, '
+        "Findings and Plan, and people add more in the app; a name the team does not have is "
+        "refused before anything is saved (the error lists the tags there are). Matched without "
+        "regard to case; at most 10 per note, 40 characters each. When you create a note these "
+        "are its tags. With `note_id` they REPLACE the note's tags, so read them with `get_note` "
+        "first to keep the ones you do not mean to remove; `[]` removes every tag; omit to "
+        "leave the tags unchanged."
+    ),
+}
+
 
 def parse_tag_names(args: dict[str, Any], ctx: ToolContext) -> list[str] | None:
     """The tag names the call asks for, cleaned; None when it asks for nothing (not MCP, or the
