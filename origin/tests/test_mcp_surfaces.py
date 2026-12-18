@@ -73,7 +73,26 @@ class TestTheSurfaceLists(McpBase):
         # (MIP-3082).
         # 47 + record_question_answer, so an agent that hears a person's answer can record it
         # (MIP-3285).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 48)
+        # 48 + list_note_folders and manage_note_folder, so a client on `core` can find a folder and
+        # make one (MIP-3354).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 50)
+
+    def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):
+        # MIP-3354: `create_note` with `note_type: team` needs a `folder_id` that only
+        # `list_note_folders` gives, and a folder to put it in is made by `manage_note_folder`.
+        # Core repeats tools from the domains on purpose, so both are in `notes` as well.
+        for name in ("list_note_folders", "manage_note_folder"):
+            self.assertIn(name, surfaces.CORE_TOOLS)
+            self.assertIn(name, surfaces.DOMAIN_TOOLS["notes"])
+            self.assertTrue(surfaces.publishes(surfaces.CORE, name))
+            self.assertTrue(surfaces.publishes("notes", name))
+
+    def test_the_delete_tools_for_notes_are_not_on_core_yet(self):
+        # MIP-3357 puts them there, behind the key's destructive opt-in. Until then a core client
+        # is never offered a way to delete a note or a folder.
+        for name in ("delete_note", "delete_note_folder"):
+            self.assertNotIn(name, surfaces.CORE_TOOLS)
+            self.assertIn(name, surfaces.DOMAIN_TOOLS["notes"])
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (
@@ -191,10 +210,11 @@ class TestACallOutsideTheSurfaceIsUnknown(McpBase):
     def test_a_name_the_core_does_not_list_is_refused(self):
         self._key(scope=SCOPE_WRITE)
         url = f"{MCP}/core?team_id={self.team.team_id}"
-        resp = self._call("list_note_folders", {}, url=url)
+        # `favorite_note` is a notes-domain tool that is deliberately not on core.
+        resp = self._call("favorite_note", {"folder_id": 1}, url=url)
         body = resp.json()
         self.assertIn("error", body, body)
-        self.assertIn("Unknown tool: list_note_folders", body["error"]["message"])
+        self.assertIn("Unknown tool: favorite_note", body["error"]["message"])
         # The message lists what THIS endpoint has, not the whole catalog.
         self.assertNotIn("delete_note", body["error"]["message"])
 
@@ -208,9 +228,10 @@ class TestACallOutsideTheSurfaceIsUnknown(McpBase):
 
     def test_the_full_endpoint_still_runs_a_non_core_name(self):
         self._key(scope=SCOPE_WRITE)
-        resp = self._call("list_note_folders", {}, url=self._url())
+        resp = self._call("list_my_chats", {}, url=self._url())
         body = resp.json()
         self.assertNotIn("error", body, body)
+        self.assertNotIn("list_my_chats", surfaces.CORE_TOOLS)
 
 
 class TestSurfaceAuthorityIsUnchanged(McpBase):
@@ -223,6 +244,85 @@ class TestSurfaceAuthorityIsUnchanged(McpBase):
         self.assertNotIn("update_task", listed)
         self.assertNotIn("create_task", listed)
         self.assertIn("get_task", listed)
+
+    # -- MIP-3354: the two folder tools put on core change nothing about who may use them --
+
+    def _core(self):
+        return f"{MCP}/core?team_id={self.team.team_id}"
+
+    def _listed(self):
+        return {
+            t["name"]: t
+            for t in self._rpc("tools/list", url=self._core()).json()["result"]["tools"]
+        }
+
+    def test_a_read_key_on_core_finds_folders_but_is_not_offered_the_write(self):
+        from origin.models.common.api_key_models import SCOPE_READ
+
+        self._key(scope=SCOPE_READ)
+        listed = self._listed()
+        self.assertIn("list_note_folders", listed)
+        self.assertNotIn("manage_note_folder", listed)
+
+    def test_a_read_key_on_core_is_refused_manage_note_folder_and_nothing_is_made(self):
+        from origin.models.common.api_key_models import SCOPE_READ
+        from origin.models.note.personal_note_models import PersonalNoteFolder
+
+        self._key(scope=SCOPE_READ)
+        before = PersonalNoteFolder.objects.count()
+        res = self._call(
+            "manage_note_folder", {"action": "create", "name": "Articles"}, url=self._core()
+        )
+        text, is_error = self._tool_text(res)
+        self.assertTrue(is_error, text)
+        self.assertIn("read-only", text)
+        self.assertEqual(PersonalNoteFolder.objects.count(), before)
+
+    def test_manage_note_folder_on_core_is_announced_as_a_change_a_client_asks_about(self):
+        # A client that asks before a write does it from these hints (`tools.annotations`): the tool
+        # is not read-only and is announced as destructive, exactly as on the full endpoint.
+        # The in-app agent's own approval pause (`requires_approval`) is the same tool's and unchanged.
+        from origin.search_engine.agent.tools import MCP_ONLY_REGISTRY, REGISTRY
+
+        self._key(scope=SCOPE_WRITE)
+        listed = self._listed()
+        self.assertEqual(
+            listed["manage_note_folder"]["annotations"],
+            {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
+        )
+        self.assertEqual(
+            listed["list_note_folders"]["annotations"],
+            {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+        )
+        registry = {**REGISTRY, **MCP_ONLY_REGISTRY}
+        self.assertTrue(registry["manage_note_folder"].requires_approval)
+        self.assertFalse(registry["list_note_folders"].requires_approval)
+
+    def test_the_folder_tools_are_not_destructive_so_a_key_needs_no_opt_in_for_them(self):
+        # Unchanged by being on core: a write key without the destructive opt-in already had them on
+        # the full endpoint. The delete tools (MIP-3357) are what the opt-in is for.
+        self.assertFalse(tools.BY_NAME["manage_note_folder"].destructive)
+        self.assertFalse(tools.BY_NAME["list_note_folders"].destructive)
+        self._key(scope=SCOPE_WRITE, allow_destructive=False)
+        listed = self._listed()
+        self.assertIn("manage_note_folder", listed)
+        self.assertIn("list_note_folders", listed)
+        for name in ("delete_note", "delete_note_folder"):
+            self.assertNotIn(name, listed)
+
+    def test_a_client_on_core_can_make_a_folder_and_find_it_again(self):
+        self._key(scope=SCOPE_WRITE)
+        made, made_error = self._tool_text(
+            self._call(
+                "manage_note_folder",
+                {"action": "create", "name": "Articles", "space": "personal"},
+                url=self._core(),
+            )
+        )
+        self.assertFalse(made_error, made)
+        found, found_error = self._tool_text(self._call("list_note_folders", {}, url=self._core()))
+        self.assertFalse(found_error, found)
+        self.assertIn("Articles", found)
 
 
 CORE_URL = f"{MCP}/core"
