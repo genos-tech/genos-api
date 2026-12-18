@@ -1,5 +1,5 @@
-"""Create and rename note folders: one set of rules for the pages' views and the
-agent's tools (MIP-883).
+"""Create, rename and move note folders: one set of rules for the pages' views and
+the agent's tools (MIP-883, MIP-3355).
 
 Both note spaces keep their folders in `PersonalNoteFolder`, told apart by `scope`:
 My Notes folders belong to one person; Team Notes folders carry the access rules for
@@ -10,7 +10,9 @@ caller keeps its own authentication and response shape, and every refusal here i
 
 A Team Notes folder is created by the page with a roster, groups and tags; those
 stay in the view and run through `after_create`, inside the same transaction.
-Moving a folder, changing its visibility and deleting it are not here.
+Changing a folder's visibility and deleting it are not here. A move is: the checks
+(`check_personal_move`, `check_team_move`) are what the pages run before they set
+the new parent, and `move_personal_folder` / `move_team_folder` run them and save.
 """
 
 from __future__ import annotations
@@ -21,8 +23,10 @@ from django.db import transaction
 
 from origin.models.note.common_note_models import NoteFolderPermission
 from origin.models.note.personal_note_models import PersonalNoteFolder
+from origin.views.utils.note_acl_resync import resync_folder_subtree
 from origin.views.utils.note_folder_role import get_folder_role, is_team_member
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER
+from origin.views.utils.request_validators import as_int
 
 NAME_MAX = 255
 VALID_VISIBILITIES = {
@@ -182,4 +186,144 @@ def rename_team_folder(*, team_id, user_id, folder_id, name) -> PersonalNoteFold
         raise FolderRefused("Only members of the owning team can manage this folder.", 403)
     folder.name = clean_name(name)
     folder.save(update_fields=["name", "ts_updated_at"])
+    return folder
+
+
+def _creates_cycle_personal(owner_id, team_id, folder_id, target_parent_id) -> bool:
+    """True if putting `folder_id` under `target_parent_id` would create a cycle
+    (target is the folder itself or one of its descendants). Walks the target's
+    ancestor chain upward; the visited set defends against pre-existing corrupt
+    loops."""
+    current = target_parent_id
+    visited = set()
+    while current is not None:
+        if current == folder_id:
+            return True
+        if current in visited:
+            # A pre-existing loop that doesn't include folder_id: an invalid target
+            # rather than an endless walk.
+            return True
+        visited.add(current)
+        current = (
+            PersonalNoteFolder.objects.filter(
+                folder_id=current,
+                team=team_id,
+                owner=owner_id,
+                scope=PersonalNoteFolder.SCOPE_PERSONAL,
+            )
+            .values_list("parent_folder_id", flat=True)
+            .first()
+        )
+    return False
+
+
+def _creates_cycle_team(team_id, folder_id, target_parent_id) -> bool:
+    """As above for Team Notes. Walks by TEAM only: a team folder's ancestor chain
+    crosses owners, so the owner-filtered walk used for My Notes folders would stop
+    early and wave a real cycle through."""
+    current = target_parent_id
+    visited = set()
+    while current is not None:
+        if current == folder_id:
+            return True
+        if current in visited:
+            return True
+        visited.add(current)
+        current = (
+            PersonalNoteFolder.objects.filter(
+                folder_id=current, team=team_id, scope=PersonalNoteFolder.SCOPE_TEAM
+            )
+            .values_list("parent_folder_id", flat=True)
+            .first()
+        )
+    return False
+
+
+def check_personal_move(*, team_id, owner_id, folder, target_parent_id) -> None:
+    """Raise `FolderRefused` unless the owner's My Notes `folder` may go under
+    `target_parent_id` (None = the top). The target must be one of the owner's own
+    folders in the same team, and not the folder or one of its descendants."""
+    if target_parent_id is None:
+        return
+    # A garbage id parses to None, which matches no row: "not found", not a 500.
+    target_parent_id = as_int(target_parent_id)
+    if not PersonalNoteFolder.objects.filter(
+        folder_id=target_parent_id,
+        team=team_id,
+        owner=owner_id,
+        scope=PersonalNoteFolder.SCOPE_PERSONAL,
+    ).exists():
+        raise FolderRefused("Target folder not found.", 400)
+    if _creates_cycle_personal(owner_id, team_id, folder.folder_id, target_parent_id):
+        raise FolderRefused("Cannot move a folder into its own descendant.", 400)
+
+
+def check_team_move(*, user_id, folder, owning_team_id, target_parent_id) -> None:
+    """Raise `FolderRefused` unless `user_id` may move this Team Notes `folder` under
+    `target_parent_id` (None = the top). Editor on the target, which is in the same
+    team (a folder cannot change hands by being moved), no cycle, and a folder that
+    inherits its visibility cannot go to the top, where it would have nothing to
+    inherit from. The caller has already checked the right on the folder itself."""
+    if target_parent_id is None:
+        if folder.visibility is None:
+            raise FolderRefused(
+                "A folder that inherits its visibility cannot move to the top.", 400
+            )
+        return
+    if not PersonalNoteFolder.objects.filter(
+        folder_id=target_parent_id, team=owning_team_id, scope=PersonalNoteFolder.SCOPE_TEAM
+    ).exists():
+        raise FolderRefused("Target folder not found.", 400)
+    if not _can_write(get_folder_role(user_id, target_parent_id, owning_team_id)):
+        raise FolderRefused("You do not have permission to move it there.", 403)
+    if _creates_cycle_team(owning_team_id, folder.folder_id, target_parent_id):
+        raise FolderRefused("Cannot move a folder into its own descendant.", 400)
+
+
+def move_personal_folder(*, team_id, owner_id, folder_id, target_parent_id) -> PersonalNoteFolder:
+    """Move one of the owner's My Notes folders. Nothing changes on a refusal."""
+    folder = PersonalNoteFolder.objects.filter(
+        folder_id=folder_id,
+        team=team_id,
+        owner=owner_id,
+        scope=PersonalNoteFolder.SCOPE_PERSONAL,
+    ).first()
+    if folder is None:
+        raise FolderRefused("Folder not found.", 404)
+    check_personal_move(
+        team_id=team_id, owner_id=owner_id, folder=folder, target_parent_id=target_parent_id
+    )
+    folder.parent_folder_id = target_parent_id
+    folder.save(update_fields=["parent_folder_id", "ts_updated_at"])
+    return folder
+
+
+def move_team_folder(
+    *, team_id, user_id, folder_id, target_parent_id, require_owner=False
+) -> PersonalNoteFolder:
+    """Move a Team Notes folder of this team: Editor or stronger on it (Owner when
+    `require_owner`, which the agent's tool asks for), a member of the team, and the
+    target rules of `check_team_move`. Moving can narrow who reads what is inside, so
+    the search index is corrected for the whole subtree, as the page does."""
+    folder = PersonalNoteFolder.objects.filter(
+        folder_id=folder_id, team=team_id, scope=PersonalNoteFolder.SCOPE_TEAM
+    ).first()
+    if folder is None:
+        raise FolderRefused("Folder not found.", 404)
+    role = get_folder_role(user_id, folder.folder_id, team_id)
+    if require_owner:
+        if role != ROLE_OWNER:
+            raise FolderRefused("Only the folder's Owner may move it.", 403)
+    elif not _can_write(role):
+        raise FolderRefused("You do not have permission to modify this folder.", 403)
+    if not is_team_member(team_id, user_id):
+        raise FolderRefused("Only members of the owning team can manage this folder.", 403)
+    check_team_move(
+        user_id=user_id, folder=folder, owning_team_id=team_id, target_parent_id=target_parent_id
+    )
+    changed = target_parent_id != folder.parent_folder_id
+    folder.parent_folder_id = target_parent_id
+    folder.save(update_fields=["parent_folder_id", "ts_updated_at"])
+    if changed:
+        resync_folder_subtree(folder.folder_id, team_id)
     return folder

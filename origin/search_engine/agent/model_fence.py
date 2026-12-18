@@ -99,7 +99,7 @@ FENCED_KEYS_BY_TOOL: dict[str, frozenset[str]] = {
     "delete_sprint": frozenset({"name"}),
     "manage_sprint": frozenset({"name"}),
     "delete_note_folder": frozenset({"name"}),
-    "manage_note_folder": frozenset({"name", "previous_name"}),
+    "manage_note_folder": frozenset({"name", "previous_name", "path", "previous_path"}),
     "list_note_access": frozenset({"name", "username"}),
     # `name` is a milestone folder's here, and `folder_name` the folder a milestone is in.
     "list_milestones": frozenset({"name", "folder_name"}),

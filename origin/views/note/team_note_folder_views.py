@@ -53,6 +53,7 @@ from origin.services.note_delete import DeleteRefused, delete_team_folder
 from origin.services.note_folder_manage import (
     VALID_VISIBILITIES,
     FolderRefused,
+    check_team_move,
     create_team_folder,
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -228,27 +229,6 @@ def _guest_may_rename(folder, user_id, team_id, payload) -> bool:
     if get_folder_role(user_id, folder.folder_id, team_id) != ROLE_OWNER:
         return False
     return set(payload.keys()) <= {"team_id", "user_id", "folder_id", "name"}
-
-
-def _creates_cycle(team_id, folder_id, target_parent_id) -> bool:
-    """True if putting `folder_id` under `target_parent_id` would create
-    a cycle. Walks by TEAM only — a team folder's ancestor chain crosses
-    owners, so the owner-filtered walk used for personal folders would
-    stop early and wave a real cycle through."""
-    current = target_parent_id
-    visited = set()
-    while current is not None:
-        if current == folder_id:
-            return True
-        if current in visited:
-            return True
-        visited.add(current)
-        current = (
-            PersonalNoteFolder.objects.filter(folder_id=current, team=team_id, scope=SCOPE)
-            .values_list("parent_folder_id", flat=True)
-            .first()
-        )
-    return False
 
 
 def _walks_up_to(folder_id, roots: set, folders) -> bool:
@@ -557,34 +537,15 @@ class TeamNoteFolderView(AuthenticatedAPIView):
 
         if "parent_folder_id" in request.data:
             target_parent_id = request.data.get("parent_folder_id")
-            if target_parent_id is not None:
-                # Within the owning team only: a folder cannot change hands
-                # by being moved, and the owning team is the one whose tree
-                # this folder lives in.
-                if not PersonalNoteFolder.objects.filter(
-                    folder_id=target_parent_id, team=owning_team_id, scope=SCOPE
-                ).exists():
-                    return Response(
-                        {"error": "Target folder not found."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if not _can_write(
-                    get_folder_role(request_user_id, target_parent_id, owning_team_id)
-                ):
-                    return Response(
-                        {"error": "You do not have permission to move it there."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
-                if _creates_cycle(owning_team_id, folder.folder_id, target_parent_id):
-                    return Response(
-                        {"error": "Cannot move a folder into its own descendant."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-            elif folder.visibility is None:
-                return Response(
-                    {"error": "A folder that inherits its visibility cannot move to the top."},
-                    status=status.HTTP_400_BAD_REQUEST,
+            try:
+                check_team_move(
+                    user_id=request_user_id,
+                    folder=folder,
+                    owning_team_id=owning_team_id,
+                    target_parent_id=target_parent_id,
                 )
+            except FolderRefused as refused:
+                return Response({"error": refused.message}, status=refused.status)
             # Re-parenting re-resolves inherited access for the whole
             # subtree; treat it as narrowing since we can't cheaply prove
             # it isn't.

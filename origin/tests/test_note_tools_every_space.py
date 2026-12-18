@@ -260,10 +260,14 @@ class ChatNoteToolTests(EverySpaceBase):
         push.assert_called_once_with("chat-note:7", [])
 
     def test_approval_card_names_the_chat_and_the_note(self):
-        out = _friendly_arguments({"note_type": "chat", "chat_id": str(self.gm.id)}, "create_note", ctx=self.ctx)
+        out = _friendly_arguments(
+            {"note_type": "chat", "chat_id": str(self.gm.id)}, "create_note", ctx=self.ctx
+        )
         self.assertEqual(out["chat_name"], "Design")
         note_id = self._create(self.ctx, chat_id=str(self.gm.id))["note_id"]
-        out = _friendly_arguments({"note_type": "chat", "note_id": note_id}, "update_note", ctx=self.ctx)
+        out = _friendly_arguments(
+            {"note_type": "chat", "note_id": note_id}, "update_note", ctx=self.ctx
+        )
         self.assertEqual(out["note_title"], "Decisions")
 
     def test_written_chat_note_gets_a_chip(self):
@@ -405,3 +409,57 @@ class ListFoldersTests(EverySpaceBase):
         NoteFolderPermission.objects.filter(folder=self.board, user=self.user2).delete()
         res = list_folders_run({}, self.ctx2)
         self.assertNotIn("Board", [f["name"] for f in res["team_folders"]])
+
+
+class UpdateNoteMovesBetweenFolders(EverySpaceBase):
+    """`update_note` with `folder_id` moves a note between folders (MIP-3355): My Notes
+    and Team Notes, to a folder, to another, and out to the top, with the REST move's
+    own authorization."""
+
+    def _folder_of(self, note):
+        return PersonalNoteMaster.objects.get(note_id=note.note_id).folder_id
+
+    def _move(self, note, folder_id, ctx=None):
+        return update_note_run(
+            {"note_type": "personal", "note_id": note.note_id, "folder_id": folder_id},
+            ctx or self.ctx,
+        )
+
+    def test_a_personal_note_moves_between_my_notes_folders_and_to_the_top(self):
+        other = PersonalNoteFolder.objects.create(team=self.team, owner=self.user, name="Other")
+        note = self._note(folder=self.my_folder)
+        res = self._move(note, other.folder_id)
+        self.assertEqual(res["changed_fields"], ["folder"])
+        self.assertEqual(self._folder_of(note), other.folder_id)
+        self._move(note, None)
+        self.assertIsNone(self._folder_of(note))
+        self._move(note, self.my_folder.folder_id)
+        self.assertEqual(self._folder_of(note), self.my_folder.folder_id)
+
+    def test_a_team_note_moves_between_team_folders_and_back(self):
+        other = self._team_folder("Archive", visibility="public")
+        note = self._note(folder=self.handbook)
+        self._move(note, other.folder_id)
+        self.assertEqual(self._folder_of(note), other.folder_id)
+        self._move(note, self.handbook.folder_id)
+        self.assertEqual(self._folder_of(note), self.handbook.folder_id)
+
+    def test_a_note_moves_into_team_notes_and_out_by_its_owner(self):
+        note = self._note(folder=self.my_folder)
+        self._move(note, self.handbook.folder_id)
+        self.assertEqual(self._folder_of(note), self.handbook.folder_id)
+        self._move(note, self.my_folder.folder_id)
+        self.assertEqual(self._folder_of(note), self.my_folder.folder_id)
+
+    def test_refusals_leave_the_note_where_it_was(self):
+        # A Viewer of the target may not file there; a teammate may not take a note out
+        # of Team Notes; nobody files into someone else's My Notes folder.
+        note = self._note(owner=self.user, folder=self.handbook)
+        with self.assertRaises(ToolError):
+            self._move(note, self.board.folder_id, self.ctx2)
+        with self.assertRaises(ToolError):
+            self._move(note, None, self.ctx2)
+        theirs = PersonalNoteFolder.objects.create(team=self.team, owner=self.user2, name="Theirs")
+        with self.assertRaises(ToolError):
+            self._move(note, theirs.folder_id)
+        self.assertEqual(self._folder_of(note), self.handbook.folder_id)
