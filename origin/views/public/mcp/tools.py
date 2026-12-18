@@ -3632,6 +3632,11 @@ def call(
     if surfaces.is_hook_call(surface, name):
         # MIP-3263: a plugin hook's tool: read-only, not in the catalog, not listed, answered as
         # hook JSON and not through the renderer below (which puts a notice before the text).
+        # MIP-3294: the operator kill-list names it like any tool (it is matched on the hook
+        # tool's own name, which is not a registry tool), and then it is unknown here too. The
+        # call log row is written by the view from the trace, as for every `tools/call`.
+        if name in _disabled_tools():
+            raise on_unknown_tool(name)
         return hook_tools.call(name, ctx)
     tool = BY_NAME.get(name)
     if (
