@@ -26,7 +26,7 @@ from origin.search_engine.chunkers.note_chunker import (
     iter_task_note_chunks,
 )
 from origin.search_engine.search import _build_filter, normalise_note_tags
-from origin.services import note_tags
+from origin.services import after_save, note_tags
 from origin.tests.test_note_tags import TAG_URL, Base
 from origin.views.utils.note_role import NOTE_TYPE_PERSONAL, NOTE_TYPE_TASK
 
@@ -143,6 +143,47 @@ class RefreshOnChangeTests(Base):
             res = self.client.delete(f"{TAG_URL}?team_id={self.team.team_id}&tag_id={tag.tag_id}")
         self.assertEqual(res.status_code, 200, res.content)
         refresh.assert_called_once_with(NOTE_TYPE_PERSONAL, {note.note_id})
+
+    def test_a_small_set_is_refreshed_inline(self):
+        pairs = [(NOTE_TYPE_PERSONAL, n) for n in range(1, note_tags.INLINE_REINDEX_NOTES + 1)]
+        with (
+            mock.patch(REFRESH) as refresh,
+            mock.patch("origin.services.note_tags.after_save.submit") as submit,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                note_tags.reindex_notes(pairs)
+            refresh.assert_called_once()
+            submit.assert_not_called()
+
+    def test_a_large_set_is_handed_to_the_after_save_thread(self):
+        pairs = [(NOTE_TYPE_PERSONAL, n) for n in range(1, note_tags.INLINE_REINDEX_NOTES + 2)]
+        with (
+            mock.patch(REFRESH) as refresh,
+            mock.patch("origin.services.note_tags.after_save.submit") as submit,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                note_tags.reindex_notes(pairs)
+            refresh.assert_not_called()  # nothing ran in the request
+            submit.assert_called_once()
+            lane, _key, job = submit.call_args.args
+            self.assertEqual(lane, after_save.REINDEX)
+            job()  # what the thread runs: the same refresh, for every note
+            refresh.assert_called_once_with(NOTE_TYPE_PERSONAL, set(range(1, len(pairs) + 1)))
+
+    def test_a_failure_to_queue_is_swallowed_and_the_delete_still_succeeds(self):
+        tag = NoteTag.objects.create(team=self.team, name="Retro")
+        note = self.personal_note()
+        self.set_tags(note, [tag.tag_id])
+        with (
+            mock.patch.object(note_tags, "INLINE_REINDEX_NOTES", 0),
+            mock.patch(
+                "origin.services.note_tags.after_save.submit", side_effect=RuntimeError("no thread")
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            res = self.client.delete(f"{TAG_URL}?team_id={self.team.team_id}&tag_id={tag.tag_id}")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(NoteTag.objects.filter(tag_id=tag.tag_id).exists())
 
     def test_reindexing_with_nothing_to_do_schedules_nothing(self):
         with mock.patch(REFRESH) as refresh, self.captureOnCommitCallbacks(execute=True):

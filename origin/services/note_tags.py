@@ -17,6 +17,7 @@ checks only that every tag belongs to the note's team.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -24,8 +25,10 @@ from typing import Any
 from django.db import IntegrityError, transaction
 
 from origin.models.note.common_note_models import NoteTag, NoteTagLink
-from origin.services import change_feed
+from origin.services import after_save, change_feed
 from origin.views.utils.note_role import NOTE_TYPE_CHAT, NOTE_TYPE_PERSONAL, NOTE_TYPE_TASK
+
+log = logging.getLogger(__name__)
 
 MAX_TAG_NAME = 40
 # More than this on one note is clutter, not classification.
@@ -188,21 +191,39 @@ def tag_names_by_note(note_type: int, note_ids: Iterable[int]) -> dict[int, list
     }
 
 
+# Up to this many notes a tag change refreshes in the request itself; more go to the after-save
+# thread (MIP-3295). A default tag can sit on hundreds of notes, and the chunker must not run for
+# that long in a web request.
+INLINE_REINDEX_NOTES = 25
+
+
 def reindex_notes(pairs: Iterable[tuple[int, int]]) -> None:
     """Put the notes' current tags into the search index once the surrounding transaction commits.
     `pairs` are `(note_type, note_id)`. A tag shows in the index as a keyword on the note's chunks
-    and moves no text, so it is the cheap metadata-only refresh."""
+    and moves no text, so it is the cheap metadata-only refresh. Above `INLINE_REINDEX_NOTES`
+    notes it runs on the after-save thread (where there are none, as in tests and crons, at once);
+    a failure is logged and never fails the rename or delete that caused it."""
     by_type: dict[int, set[int]] = {}
     for note_type, note_id in pairs:
         by_type.setdefault(int(note_type), set()).add(int(note_id))
     if not by_type:
         return
+    total = sum(len(ids) for ids in by_type.values())
 
-    def _run() -> None:
+    def _refresh() -> None:
         from origin.search_engine.chunkers.note_chunker import refresh_notes  # noqa: PLC0415
 
         for note_type, ids in by_type.items():
             refresh_notes(note_type, ids)
+
+    def _run() -> None:
+        try:
+            if total <= INLINE_REINDEX_NOTES:
+                _refresh()
+            else:
+                after_save.submit(after_save.REINDEX, "note-tags", _refresh)
+        except Exception:  # noqa: BLE001 - the tag change is committed; a full reindex reconciles
+            log.warning("note tag re-index failed", exc_info=True)
 
     transaction.on_commit(_run)
 
