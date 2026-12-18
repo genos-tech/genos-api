@@ -373,6 +373,40 @@ def parse_since(raw: Any) -> datetime | None:
     return when if timezone.is_aware(when) else timezone.make_aware(when, dt_timezone.utc)
 
 
+def history_entries(
+    rows: list[TaskActivity], viewer_id: Any, project_id: int | None
+) -> list[dict[str, Any]]:
+    """The entries the history answer shows for `rows` (with `actor` loaded), as `viewer_id` may read
+    them. Shared with MCP `get_task`'s "changed since your last read" block (MIP-3287)."""
+    from origin.models.common.user_models import CustomUser  # noqa: PLC0415
+
+    user_ids = {
+        str(v)
+        for r in rows
+        if r.action_type in _USER_ACTIONS
+        for v in (r.old_value, r.new_value)
+        if v
+    }
+    usernames = (
+        {
+            str(uid): name
+            for uid, name in CustomUser.objects.filter(id__in=user_ids).values_list(
+                "id", "username"
+            )
+        }
+        if user_ids
+        else {}
+    )
+    # A name this reader may not see (a relation's, a custom field's, a custom status's) is not
+    # handed to the model either (MIP-2523, MIP-2532); in memory only.
+    labels = HistoryLabels(rows, viewer_id=viewer_id, task_project_id=project_id)
+    for r in rows:
+        labels.cut(r)
+    names = rule_names(rows)
+    history = [_entry(r, usernames, viewer_id, names) for r in rows]
+    return history
+
+
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     raw_task_id = args.get("task_id")
     try:
@@ -420,32 +454,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     has_more = len(rows) > limit
     rows = rows[:limit]
 
-    from origin.models.common.user_models import CustomUser  # noqa: PLC0415
-
-    user_ids = {
-        str(v)
-        for r in rows
-        if r.action_type in _USER_ACTIONS
-        for v in (r.old_value, r.new_value)
-        if v
-    }
-    usernames = (
-        {
-            str(uid): name
-            for uid, name in CustomUser.objects.filter(id__in=user_ids).values_list(
-                "id", "username"
-            )
-        }
-        if user_ids
-        else {}
-    )
-    # A name this reader may not see (a relation's, a custom field's, a custom status's) is not
-    # handed to the model either (MIP-2523, MIP-2532); in memory only.
-    labels = HistoryLabels(rows, viewer_id=ctx.user_id, task_project_id=task.project_id)
-    for r in rows:
-        labels.cut(r)
-    names = rule_names(rows)
-    history = [_entry(r, usernames, ctx.user_id, names) for r in rows]
+    history = history_entries(rows, ctx.user_id, task.project_id)
 
     return {
         "task_id": task.task_id,
