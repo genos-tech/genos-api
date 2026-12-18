@@ -55,6 +55,13 @@ CORE_TOOLS: tuple[str, ...] = (
     "create_note",
     "update_note",
     "edit_note_block",
+    # MIP-3354: a client on `core` could not find a folder or make one, and `create_note` with
+    # `note_type: team` needs a `folder_id` from `list_note_folders`. `manage_note_folder` is a write
+    # (create, rename): not a delete tool (`McpTool.destructive` is off, so no opt-in), but still
+    # announced as a change a client asks about, and it cannot move, share or delete a folder. The
+    # delete tools are a later change (MIP-3357). Both stay in the `notes` domain too.
+    "list_note_folders",
+    "manage_note_folder",
     # MIP-2343: exists only while `HTML_NOTES` is on (`McpTool.setting`); the plugin and the setup
     # guide hand out `core`, so an agent can only save an HTML note from here if it is listed.
     "save_html_note",
