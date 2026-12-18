@@ -1,0 +1,344 @@
+"""MIP-3285: an agent's question to a person is a kind of task comment, answerable anywhere.
+
+Pinned: ask and answer round trip; an answer recorded by another app than the asker; a plain reply
+by the decider as the answer; the decider is a project member and defaults to the assignee; only
+people who can open the task answer; an answered question is refused; get_task and
+list_my_waiting_comments show it; the app's read; query counts do not grow with the questions;
+everything is off while `AGENT_QUESTIONS` is off; task status is never touched.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest import mock
+
+from django.test import override_settings
+
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.task.task_models import TaskComments, TaskMaster
+from origin.models.task.task_question_models import TaskQuestion
+from origin.search_engine.agent.tools import ToolContext, ToolError
+from origin.tests.test_base import BaseAPITestCase
+from origin.views.public.mcp import tools as mcp_tools
+
+URL = "/api/v2/task/questions/open/"
+
+
+def _unknown(name):
+    return ToolError(f"unknown tool {name}")
+
+
+@override_settings(AGENT_QUESTIONS=True)
+class TaskQuestionsTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.project = ProjectMaster.objects.create(
+            team=self.team,
+            project_name="P",
+            code="PRJ",
+            owner=self.user,
+            project_system_user=self.user,
+        )
+        for user in (self.user, self.user2):
+            ProjectMembers.objects.create(team=self.team, project=self.project, attendee=user)
+        self.outsider = self._make_user("outsider")
+        self.task = TaskMaster.objects.create(
+            team=self.team,
+            project=self.project,
+            reporter=self.user2,
+            assignee=self.user,
+            title="Decide",
+            status="WIP",
+        )
+
+    def _make_user(self, name):
+        from origin.models.common.team_models import TeamMembers
+        from origin.models.common.user_models import CustomUser
+
+        user = CustomUser.objects.create_user(
+            username=name, email=f"{name}@example.com", password="pw-123456"
+        )
+        TeamMembers.objects.create(team=self.team, attendee=user)
+        return user
+
+    def _ctx(self, user):
+        return ToolContext(team_id=str(self.team.team_id), user_id=str(user.id), surface="mcp")
+
+    def _call(self, name, args, user=None, via=None):
+        patch = mock.patch(
+            "origin.services.task_questions.recorded_via", return_value=via or {"kind": "oauth"}
+        )
+        with patch:
+            res = mcp_tools.call(
+                name,
+                dict(args),
+                self._ctx(user or self.user),
+                "write",
+                on_unknown_tool=_unknown,
+            )
+        if res.get("isError"):
+            raise ToolError(res["content"][0]["text"])
+        return res["structuredContent"]
+
+    def _ask(self, user=None, **question):
+        question = {"text": "Ship on Friday?", "options": ["Yes", "No"], **question}
+        return self._call(
+            "add_comment",
+            {"task_id": self.task.task_id, "body_text": "Blocked on a call.", "question": question},
+            user=user,
+        )
+
+    # -- asking -----------------------------------------------------------------------------
+
+    def test_ask_writes_a_readable_comment_and_a_question(self):
+        out = self._ask(recommendation="Yes: tests are green", due_date="2026-12-20")
+        q = TaskQuestion.objects.get(task=self.task, comment_id=out["comment_id"])
+        self.assertEqual(q.decider_id, self.user.id)  # the assignee, by default
+        self.assertEqual(q.options, ["Yes", "No"])
+        text = json.dumps(
+            TaskComments.objects.get(task=self.task, comment_id=q.comment_id).comment_body
+        )
+        for part in ("Ship on Friday?", "Recommended", "2026-12-20", "Blocked on a call."):
+            self.assertIn(part, text)
+        self.assertIn(str(self.user.id), text)  # the decider is @mentioned
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.status, "WIP")  # status is never touched
+
+    def test_decider_must_be_a_project_member(self):
+        with self.assertRaises(ToolError):
+            self._ask(decider_id=str(self.outsider.id))
+        self.assertFalse(TaskComments.objects.filter(task=self.task).exists())
+
+    def test_decider_can_be_named_and_a_task_without_assignee_needs_one(self):
+        self._ask(decider_id=str(self.user2.id))
+        self.assertTrue(TaskQuestion.objects.filter(decider=self.user2).exists())
+        self.task.assignee = None
+        self.task.save()
+        with self.assertRaises(ToolError):
+            self._ask()
+
+    def test_bad_options_and_dates_are_refused_before_anything_is_written(self):
+        for bad in (
+            {"options": ["a"] * 7},
+            {"options": ["Yes", "yes"]},
+            {"due_date": "tomorrow"},
+            {"text": ""},
+        ):
+            with self.assertRaises(ToolError, msg=bad):
+                self._ask(**bad)
+        self.assertFalse(TaskComments.objects.filter(task=self.task).exists())
+
+    def test_the_question_argument_is_unknown_while_the_switch_is_off(self):
+        with override_settings(AGENT_QUESTIONS=False):
+            with self.assertRaises(ToolError):
+                self._ask()
+            names = {t.name for t in mcp_tools.visible_tools("write")}
+            self.assertNotIn("record_question_answer", names)
+        self.assertIn("record_question_answer", {t.name for t in mcp_tools.visible_tools("write")})
+
+    # -- answering --------------------------------------------------------------------------
+
+    def test_round_trip_answer_by_another_app_shows_where_and_via(self):
+        asked = self._ask()
+        out = self._call(
+            "record_question_answer",
+            {
+                "task_id": self.task.task_id,
+                "question_comment_id": asked["comment_id"],
+                "choice": "yes",
+                "answered_where": "Claude Code terminal",
+            },
+            via={"kind": "oauth", "app": "chatgpt"},
+        )
+        self.assertEqual(out["answered"], "Yes")
+        q = TaskQuestion.objects.get(task=self.task, comment_id=asked["comment_id"])
+        self.assertEqual(q.answered_by_id, self.user.id)
+        self.assertEqual(q.answered_where, "Claude Code terminal")
+        self.assertEqual(q.answer_via["app"], "chatgpt")
+        self.assertEqual(q.ask_via, {"kind": "oauth"})
+        # A short answer comment is posted, so people see it without a new screen.
+        self.assertTrue(
+            TaskComments.objects.filter(
+                task=self.task, comment_id=out["answer_comment_id"]
+            ).exists()
+        )
+
+    def test_a_plain_reply_by_the_decider_counts(self):
+        asked = self._ask()
+        reply = TaskComments.objects.create(
+            task=self.task,
+            sender=self.user,
+            comment_id=asked["comment_id"] + 1,
+            comment_body=[
+                {
+                    "type": "paragraph",
+                    "content": [{"type": "text", "text": "No, wait", "styles": {}}],
+                }
+            ],
+        )
+        # Recorded by the other member's agent: the answer is still the decider's.
+        self._call(
+            "record_question_answer",
+            {
+                "task_id": self.task.task_id,
+                "question_comment_id": asked["comment_id"],
+                "reply_comment_id": reply.comment_id,
+            },
+            user=self.user2,
+        )
+        q = TaskQuestion.objects.get(task=self.task, comment_id=asked["comment_id"])
+        self.assertEqual(q.answered_by_id, self.user.id)
+        self.assertEqual(q.answer_comment_id, reply.comment_id)
+        self.assertIn("No, wait", q.answer_text)
+        self.assertEqual(q.answer_recorded_by_id, self.user2.id)
+
+    def test_a_reply_by_someone_else_or_earlier_is_refused(self):
+        asked = self._ask()
+        other = TaskComments.objects.create(
+            task=self.task, sender=self.user2, comment_id=asked["comment_id"] + 1, comment_body=[]
+        )
+        with self.assertRaises(ToolError):
+            self._call(
+                "record_question_answer",
+                {
+                    "task_id": self.task.task_id,
+                    "question_comment_id": asked["comment_id"],
+                    "reply_comment_id": other.comment_id,
+                },
+            )
+
+    def test_an_answered_question_is_refused_with_who_and_when(self):
+        asked = self._ask()
+        args = {
+            "task_id": self.task.task_id,
+            "question_comment_id": asked["comment_id"],
+            "answer_text": "Friday",
+        }
+        self._call("record_question_answer", args)
+        with self.assertRaisesRegex(ToolError, "Already answered by testuser"):
+            self._call("record_question_answer", args, user=self.user2)
+
+    def test_choice_must_be_an_option_and_an_answer_is_needed(self):
+        asked = self._ask()
+        base = {"task_id": self.task.task_id, "question_comment_id": asked["comment_id"]}
+        with self.assertRaises(ToolError):
+            self._call("record_question_answer", {**base, "choice": "Maybe"})
+        with self.assertRaises(ToolError):
+            self._call("record_question_answer", base)
+
+    def test_someone_who_cannot_open_the_task_cannot_answer_or_be_the_answerer(self):
+        asked = self._ask()
+        args = {
+            "task_id": self.task.task_id,
+            "question_comment_id": asked["comment_id"],
+            "answer_text": "x",
+        }
+        with self.assertRaises(ToolError):
+            self._call("record_question_answer", args, user=self.outsider)
+        with self.assertRaises(ToolError):
+            self._call("record_question_answer", {**args, "answered_by": str(self.outsider.id)})
+        self.assertFalse(TaskQuestion.objects.get(task=self.task).answered_at)
+
+    def test_a_plain_comment_is_not_a_question(self):
+        plain = self._call("add_comment", {"task_id": self.task.task_id, "body_text": "hi"})
+        with self.assertRaisesRegex(ToolError, "not a question"):
+            self._call(
+                "record_question_answer",
+                {
+                    "task_id": self.task.task_id,
+                    "question_comment_id": plain["comment_id"],
+                    "answer_text": "x",
+                },
+            )
+
+    # -- reading ----------------------------------------------------------------------------
+
+    def test_get_task_shows_open_and_recently_answered_questions(self):
+        first = self._ask(text="One?")
+        self._ask(text="Two?")
+        self._call(
+            "record_question_answer",
+            {
+                "task_id": self.task.task_id,
+                "question_comment_id": first["comment_id"],
+                "answer_text": "ok",
+            },
+        )
+        got = self._call("get_task", {"task_id": self.task.task_id})
+        self.assertEqual([q["status"] for q in got["questions"]], ["answered", "open"])
+        self.assertEqual(got["questions"][0]["answer"]["text"].count("ok"), 1)
+        with override_settings(AGENT_QUESTIONS=False):
+            self.assertNotIn("questions", self._call("get_task", {"task_id": self.task.task_id}))
+
+    def test_waiting_comments_lists_the_deciders_open_questions_even_if_replied(self):
+        self._ask(user=self.user2)  # asked by user2's agent, decided by the assignee (user)
+        TaskComments.objects.create(
+            task=self.task, sender=self.user, comment_id=99, comment_body=[]
+        )
+        got = self._call("list_my_waiting_comments", {})
+        self.assertEqual(len(got["questions_for_you"]), 1)
+        self.assertEqual(got["questions_for_you"][0]["question"].count("Ship on Friday?"), 1)
+        self.assertNotIn(
+            "questions_for_you", self._call("list_my_waiting_comments", {}, user=self.user2)
+        )
+
+    def test_deleted_question_comment_is_not_open(self):
+        asked = self._ask()
+        TaskComments.objects.filter(task=self.task, comment_id=asked["comment_id"]).update(
+            is_deleted=True
+        )
+        self.assertNotIn("questions", self._call("get_task", {"task_id": self.task.task_id}))
+
+    def test_queries_do_not_grow_with_the_questions(self):
+        def count(fn):
+            from django.db import connection
+            from django.test.utils import CaptureQueriesContext
+
+            with CaptureQueriesContext(connection) as c:
+                fn()
+            return len(c)
+
+        self._ask(text="q0")
+        read = lambda: self._call("get_task", {"task_id": self.task.task_id})  # noqa: E731
+        wait = lambda: self._call("list_my_waiting_comments", {})  # noqa: E731
+        read(), wait()
+        base_read, base_wait = count(read), count(wait)
+        for n in range(4):
+            self._ask(text=f"q{n + 1}")
+        self.assertLessEqual(count(read), base_read + 2)  # comments list grows by rows, not queries
+        self.assertLessEqual(count(wait), base_wait + 1)
+
+    # -- the app's read ---------------------------------------------------------------------
+
+    def _rest(self, user, **params):
+        self.authenticate(user)
+        return self.client.get(URL, {"team_id": str(self.team.team_id), **params})
+
+    def test_rest_lists_the_callers_open_questions(self):
+        asked = self._ask(due_date="2026-12-20")
+        body = self._rest(self.user).json()
+        self.assertEqual(body["count"], 1)
+        row = body["questions"][0]
+        self.assertEqual(row["task_id"], self.task.task_id)
+        self.assertEqual(row["comment_id"], asked["comment_id"])
+        self.assertEqual(row["options"], ["Yes", "No"])
+        self.assertEqual(row["due_date"], "2026-12-20")
+        self.assertEqual(row["asked_by"]["id"], str(self.user.id))
+        self.assertEqual(self._rest(self.user2).json(), {"questions": [], "count": 0})
+        # Answered anywhere: it leaves the list.
+        self._call(
+            "record_question_answer",
+            {
+                "task_id": self.task.task_id,
+                "question_comment_id": asked["comment_id"],
+                "answer_text": "ok",
+            },
+        )
+        self.assertEqual(self._rest(self.user).json()["count"], 0)
+
+    def test_rest_needs_a_team_and_is_empty_while_off(self):
+        self._ask()
+        self.authenticate(self.user)
+        self.assertEqual(self.client.get(URL).status_code, 400)
+        with override_settings(AGENT_QUESTIONS=False):
+            self.assertEqual(self._rest(self.user).json(), {"questions": [], "count": 0})

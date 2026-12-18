@@ -112,6 +112,27 @@ origin.AgentCall:
   duration_ms: none
   result_chars: none
   credits: none
+origin.TaskQuestion:
+  id: none
+  team: none
+  task: none
+  comment_id: none
+  asked_by: none
+  decider: none
+  question: content
+  options: content
+  recommendation: content
+  due_date: none
+  ask_via: none
+  created_at: none
+  answered_at: none
+  answer_option: content
+  answer_text: content
+  answered_by: none
+  answered_where: content
+  answer_via: none
+  answer_recorded_by: none
+  answer_comment_id: none
 origin.ApiKey:
   id: none
   user: none

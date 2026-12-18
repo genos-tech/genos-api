@@ -71,7 +71,9 @@ class TestTheSurfaceLists(McpBase):
         # written (MIP-3059).
         # 45 + list_uncompleted_todos and update_todo_item, to finish a to-do added earlier
         # (MIP-3082).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 47)
+        # 47 + record_question_answer, so an agent that hears a person's answer can record it
+        # (MIP-3285).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 48)
 
     def test_the_tools_the_general_skills_call_are_on_core(self):
         for name in (
@@ -120,7 +122,13 @@ class TestTheSurfaceLists(McpBase):
 
 
 # On core but published only while their switch is on (off by default in tests).
-GATED_ON_CORE = ("save_html_note", "list_my_skills", "get_skill", "run_skill")
+GATED_ON_CORE = (
+    "save_html_note",
+    "list_my_skills",
+    "get_skill",
+    "run_skill",
+    "record_question_answer",
+)
 
 
 @override_settings(GENOS_SKILLS=False)
