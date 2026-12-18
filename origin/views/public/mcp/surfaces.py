@@ -59,9 +59,14 @@ CORE_TOOLS: tuple[str, ...] = (
     # `note_type: team` needs a `folder_id` from `list_note_folders`. `manage_note_folder` is a write
     # (create, rename): not a delete tool (`McpTool.destructive` is off, so no opt-in), but still
     # announced as a change a client asks about, and it cannot move, share or delete a folder. The
-    # delete tools are a later change (MIP-3357). Both stay in the `notes` domain too.
+    # delete tools follow below (MIP-3357). Both stay in the `notes` domain too.
     "list_note_folders",
     "manage_note_folder",
+    # MIP-3357: listed only for a key or connection that opted into destructive tools (as
+    # `delete_comment`), and only with a write scope. Each call still asks for approval, and the
+    # tools' own rules are unchanged (author or owner only, no sub-notes, `include_contents`).
+    "delete_note",
+    "delete_note_folder",
     # MIP-2343: exists only while `HTML_NOTES` is on (`McpTool.setting`); the plugin and the setup
     # guide hand out `core`, so an agent can only save an HTML note from here if it is listed.
     "save_html_note",
