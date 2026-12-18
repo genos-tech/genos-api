@@ -151,6 +151,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     ancestry,
     body_paging,
     change_reads,
+    changed_since,
     comment_read,
     genos_help,
     history_compact,
@@ -539,7 +540,9 @@ CATALOG: tuple[McpTool, ...] = (
             "or milestone counts as that status even when its own `status` is still "
             "open, and then `closed_by_ancestor` names that ancestor. Its own `status` is "
             "never changed by this, so do not 'fix' it. This is the first call when the "
-            "user names a task to work on: read its comments before you start. Also returns the comments left ON THE TASK BODY as "
+            "user names a task to work on: read its comments before you start."
+            + changed_since.DESCRIPTION
+            + " Also returns the comments left ON THE TASK BODY as "
             "`body_comment_threads`: each with the `anchor_text` it sits on, its replies (`author`, `ts`, "
             "`markdown`, and `via` on a comment an AI app wrote) and whether it is `resolved`. Open "
             "threads come first; resolved ones are left out unless `include_resolved` is true. Answer one "
@@ -556,6 +559,7 @@ CATALOG: tuple[McpTool, ...] = (
             },
         },
         augment=_chain(
+            changed_since.with_changed_since_last_read,
             progress.with_task_progress,
             ancestry.with_task_ancestry,
             task_body_threads.read.with_body_threads,
