@@ -44,10 +44,11 @@ from origin.models.common.agent_call_models import (
 )
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskComments
+from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.tools.base import ToolContext, wrap_workspace_content
 from origin.search_engine.agent.tools.get_task_history import history_entries
 from origin.search_engine.text_extraction import extract_text
-from origin.services import agent_calls, briefing
+from origin.services import agent_calls, briefing, task_questions
 from origin.services.mcp_client_family import APP_FAMILIES
 from origin.views.public.mcp.history_compact import _short_row
 
@@ -55,6 +56,7 @@ from origin.views.public.mcp.history_compact import _short_row
 SLACK = timedelta(seconds=5)
 MAX_COMMENTS = 5
 MAX_CHANGES = 8
+MAX_ANSWERS = 5
 #: Rows looked at; a longer history is counted, not read.
 SCAN_LIMIT = 40
 READ_TOOL = "get_task"
@@ -144,9 +146,26 @@ def made_by(via: Any) -> str:
 
 
 def _answers_since(task_id: int, since: Any, ctx: ToolContext) -> list[dict[str, Any]]:
-    """Answers to agent questions on this task since `since`. Hook for MIP-3285 (questions an
-    agent asked a person): it returns nothing until that feature is on main."""
-    return []
+    """Answers to agent questions on this task since `since` (MIP-3285, MIP-3306).
+
+    The caller has already read the task, so its questions and answers are theirs to see, exactly
+    as `get_task` shows them (`questions`): same row shape, text fenced, an answer's `via` reduced
+    for anyone but whoever recorded it. Newest first, at most `MAX_ANSWERS + 1` (the extra one lets
+    the caller count what it leaves out). One query. Nothing while `AGENT_QUESTIONS` is off.
+    """
+    if not task_questions.enabled():
+        return []
+    rows = list(
+        task_questions._live(
+            TaskQuestion.objects.filter(task_id=task_id, answered_at__gt=since - SLACK)
+        ).order_by("-answered_at")[: MAX_ANSWERS + 1]
+    )
+    out = []
+    for q in rows:
+        row = task_questions._row(q, ctx, None)
+        row["made_by"] = made_by(q.answer_via)
+        out.append(row)
+    return out
 
 
 def _shape(entry: dict[str, Any], credential: tuple[str, str, str], viewer_id: str) -> dict:
@@ -255,16 +274,18 @@ def since_last_read(
                 }
             ),
         }
-    if answers := _answers_since(task_id, read_at, ctx):
-        out["answers"] = answers
+    answers = _answers_since(task_id, read_at, ctx)
+    if answers:
+        out["answers"] = answers[:MAX_ANSWERS]
     if other:
         out["other_changes"] = other
 
     left_out = (len(comment_rows) - len(shown_comments)) + (len(change_rows) - len(shown_changes))
     left_out += total - len(rows)
+    left_out += len(answers) - len(answers[:MAX_ANSWERS])
     if left_out:
         out["more"] = left_out
         out["rest"] = _REST
-    if comment_rows or change_rows or body_rows or other or total > len(rows):
+    if comment_rows or change_rows or body_rows or answers or other or total > len(rows):
         out["state"] = STATE_CHANGES
     return out
