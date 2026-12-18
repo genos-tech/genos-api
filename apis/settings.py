@@ -2166,12 +2166,13 @@ SEARCH_ENGINE["AGENT_HISTORY_RULES"] = (
     os.environ.get("AGENT_HISTORY_RULES", "false").lower() == "true"
 )
 
-# MIP-1656 / MIP-3275 (model-visible, dark-shipped OFF): the in-app `edit_note_block` (change ONE block of a note), the
+# MIP-1656 / MIP-3275 (model-visible): the in-app `edit_note_block` (change ONE block of a note), the
 # `include_blocks` option of `fetch_note`, the block ids of a note selection and one prompt line. OFF = the prompt and
-# declarations are byte-identical to before and a selection carries no block ids. Needs the grouped behaviour eval
-# before it is turned on. Rollback: unset or `false`.
+# declarations are byte-identical to before and a selection carries no block ids.
+# DEFAULT ON (MIP-3309, 2026-12-18): the grouped paid eval passed 10 of 10 (MIP-3289, MIP-3275) and Ken said yes.
+# Rollback: `AGENT_INAPP_NOTE_BLOCK_TOOL=false` on the service and redeploy (no data to undo).
 SEARCH_ENGINE["AGENT_INAPP_NOTE_BLOCK_TOOL"] = (
-    os.environ.get("AGENT_INAPP_NOTE_BLOCK_TOOL", "false").lower() == "true"
+    os.environ.get("AGENT_INAPP_NOTE_BLOCK_TOOL", "true").lower() == "true"
 )
 
 SEARCH_ENGINE["AGENT_INAPP_NOTE_COMMENT_TOOL"] = (
