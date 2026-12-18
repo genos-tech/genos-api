@@ -867,8 +867,8 @@ CATALOG: tuple[McpTool, ...] = (
             "`markdown`, and `via` on a comment an AI app wrote: its `kind`, and "
             "`app` for Claude or ChatGPT) and whether it is `resolved`. Open threads come "
             "first; resolved ones are left out unless `include_resolved` is "
-            "true. Answer a thread with `reply_to_note_comment`, settle it with "
-            "`resolve_note_comment`; both take its `thread_id`. Returns `body_hash`: "
+            "true. On the full endpoint (not `core`) answer a thread with `reply_to_note_comment` "
+            "and settle it with `resolve_note_comment`; both take its `thread_id`. Returns `body_hash`: "
             "pass it to `update_note` as `base_body_hash` to refuse an edit that "
             "would overwrite text added since you read the note. Pass "
             "`include_blocks: true` to also list the note's blocks (`blocks`: "
@@ -1819,7 +1819,7 @@ CATALOG: tuple[McpTool, ...] = (
             "Team Notes folder you can add to; needs `folder_id`), 'task' "
             "(shared with a project, needs `project_id`, optionally `task_id` "
             "to attach it to one task) or 'chat' (on a chat you're in, needs "
-            "`chat_id` — its id (from `list_my_chats`) or Genos URL — optionally `thread_id`). Folder "
+            "`chat_id` — its id (a search result's `chat_id`) or Genos URL — optionally `thread_id`). Folder "
             "ids come from `list_note_folders`. `content_text` is markdown — "
             "headings, lists and code fences are preserved. When the work "
             "wants TASKS rather than a document, use `create_task_plan`. When you or "
@@ -2252,14 +2252,16 @@ CATALOG: tuple[McpTool, ...] = (
         name="manage_note_folder",
         registry_name="manage_note_folder",
         description=(
-            "Create a folder for notes, or rename one. `action` 'create' makes a "
+            "Create a folder for notes, rename one, or move one. `action` 'create' makes a "
             "My Notes folder (`space` 'personal', the default) or a Team Notes "
             "folder (`space` 'team'), at the top or inside `parent_folder_id`; the "
             "space then follows the parent. A new top-level Team Notes folder is "
             "private to its creator, and this tool can't share a folder or change "
             "who sees it. `action` 'rename' renames `folder_id` (Editor on a Team "
-            "Notes folder). Ids come from `list_note_folders`. It can't move or "
-            "delete a folder. To file a note in a folder use `create_note` or "
+            "Notes folder). `action` 'move' puts `folder_id` inside `parent_folder_id` "
+            "(null = top level; the key is required), in the same space, never inside "
+            "itself; a Team Notes folder needs Owner. Ids come from `list_note_folders`. "
+            "It can't delete a folder: ask the person to do that in the Genos app. To file a note in a folder use `create_note` or "
             "`update_note` with `folder_id`. Requires a write-scoped API key."
         ),
         write=True,
