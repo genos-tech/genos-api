@@ -10,7 +10,10 @@ tasks they can open, due date first then oldest, at most 50. Answer shape:
 With `include_answered=1` the answer also carries `"answered": [...]`: the caller's questions answered
 in the last 14 days, wherever (card, terminal, a reply comment, another app), newest answer first, at
 most 20, each the same shape plus `"answer": {"choice", "text", "by", "where", "at"}` (`by` is the
-answerer's name). They are not counted in `count`, which stays the open ones.
+answerer's name). A question whose task reads as Closed, Rejected or Deleted (also through a closed parent or
+milestone) is not open (MIP-3348): it leaves `questions` and `count` and, when the task changed in the
+last 14 days, comes in `answered` with `"closed_with_task": true`, `"closed_at"` and `"answer": null`.
+Reopening the task brings it back; answering it is still accepted. They are not counted in `count`, which stays the open ones.
 
 `path` is the app path of the question's comment. While `AGENT_QUESTIONS` is off the answer is
 `{"questions": [], "count": 0}`. The person answers wherever they are; the card only shows what is
@@ -24,7 +27,11 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.search_engine.agent.tools.base import ToolContext
-from origin.services.task_questions import open_for_decider, recently_answered_for_decider
+from origin.services.task_questions import (
+    closed_when,
+    open_for_decider,
+    recently_answered_for_decider,
+)
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_uuid
 
@@ -61,7 +68,12 @@ def _row(q, answered: bool = False) -> dict:
         "asked_at": q.created_at.isoformat(),
         "path": f"/workspace/tasks/project/{q.task.project_id}/task/{q.task_id}",
     }
-    if answered:
+    if answered and not q.answered_at:
+        # Closed with its task (MIP-3348): no answer, only when it closed.
+        row["closed_with_task"] = True
+        row["closed_at"] = closed_when(q).isoformat()
+        row["answer"] = None
+    elif answered:
         row["answer"] = {
             "choice": q.answer_option or None,
             "text": q.answer_text or None,

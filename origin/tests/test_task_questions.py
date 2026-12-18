@@ -10,9 +10,11 @@ everything is off while `AGENT_QUESTIONS` is off; task status is never touched.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest import mock
 
 from django.test import override_settings
+from django.utils import timezone
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
@@ -342,3 +344,111 @@ class TaskQuestionsTests(BaseAPITestCase):
         self.assertEqual(self.client.get(URL).status_code, 400)
         with override_settings(AGENT_QUESTIONS=False):
             self.assertEqual(self._rest(self.user).json(), {"questions": [], "count": 0})
+
+    # -- closed with the task (MIP-3348) ----------------------------------------------------
+
+    def _set_status(self, task, status):
+        TaskMaster.objects.filter(pk=task.pk).update(status=status)
+
+    def _answer(self, asked, text="ok"):
+        return self._call(
+            "record_question_answer",
+            {
+                "task_id": self.task.task_id,
+                "question_comment_id": asked["comment_id"],
+                "answer_text": text,
+            },
+        )
+
+    def test_a_question_closes_with_its_task_and_comes_back_when_it_reopens(self):
+        asked = self._ask()
+        self._set_status(self.task, "Closed")
+        body = self._rest(self.user, include_answered="1").json()
+        self.assertEqual((body["count"], body["questions"]), (0, []))
+        [row] = body["answered"]
+        self.assertTrue(row["closed_with_task"])
+        self.assertIsNone(row["answer"])
+        self.assertEqual(row["comment_id"], asked["comment_id"])
+        self.assertTrue(row["closed_at"])
+        # Agents see it in get_task and it is not in the waiting list.
+        [q] = self._call("get_task", {"task_id": self.task.task_id})["questions"]
+        self.assertEqual(q["status"], "closed_with_task")
+        self.assertNotIn(
+            "questions_for_you", self._call("list_my_waiting_comments", {})
+        )
+        # Nothing was rewritten: reopening brings it back.
+        self._set_status(self.task, "WIP")
+        body = self._rest(self.user, include_answered="1").json()
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["answered"], [])
+        [q] = self._call("get_task", {"task_id": self.task.task_id})["questions"]
+        self.assertEqual(q["status"], "open")
+        self.assertTrue(TaskQuestion.objects.filter(comment_id=asked["comment_id"]).exists())
+
+    def test_rejected_and_a_closed_parent_or_milestone_close_it_too(self):
+        parent = TaskMaster.objects.create(
+            team=self.team, project=self.project, reporter=self.user, title="Parent", status="WIP"
+        )
+        TaskMaster.objects.filter(pk=self.task.pk).update(parent_task_id=parent.task_id)
+        self._ask()
+        self.assertEqual(self._rest(self.user).json()["count"], 1)
+        self._set_status(self.task, "Rejected")
+        self.assertEqual(self._rest(self.user).json()["count"], 0)
+        self._set_status(self.task, "WIP")
+        self._set_status(parent, "Closed")
+        body = self._rest(self.user, include_answered="1").json()
+        self.assertEqual(body["count"], 0)
+        self.assertEqual(len(body["answered"]), 1)
+        self._set_status(parent, "WIP")
+        self.assertEqual(self._rest(self.user).json()["count"], 1)
+
+    def test_an_answer_is_still_accepted_on_a_closed_question_and_closes_it_normally(self):
+        asked = self._ask()
+        self._set_status(self.task, "Closed")
+        self._answer(asked, "Friday")
+        body = self._rest(self.user, include_answered="1").json()
+        [row] = body["answered"]
+        self.assertNotIn("closed_with_task", row)
+        self.assertEqual(row["answer"]["text"], "Friday")
+        self.assertEqual(body["count"], 0)
+
+    def test_old_closed_questions_leave_the_quiet_list_and_the_task_status_is_not_written(self):
+        self._ask()
+        self._set_status(self.task, "Closed")
+        TaskMaster.objects.filter(pk=self.task.pk).update(
+            ts_updated_at=timezone.now() - timedelta(days=20)
+        )
+        body = self._rest(self.user, include_answered="1").json()
+        self.assertEqual((body["count"], body["answered"]), (0, []))
+        self.assertEqual(TaskMaster.objects.get(pk=self.task.pk).status, "Closed")
+
+    def test_closed_check_costs_the_same_queries_for_many_tasks(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def count():
+            with CaptureQueriesContext(connection) as c:
+                self._rest(self.user, include_answered="1")
+            return len(c)
+
+        self._ask()
+        count()
+        base = count()
+        for n in range(4):
+            other = TaskMaster.objects.create(
+                team=self.team,
+                project=self.project,
+                reporter=self.user2,
+                assignee=self.user,
+                title=f"T{n}",
+                status="Closed" if n % 2 else "WIP",
+            )
+            self._call(
+                "add_comment",
+                {
+                    "task_id": other.task_id,
+                    "body_text": "q",
+                    "question": {"text": "Go?", "options": ["Yes"]},
+                },
+            )
+        self.assertLessEqual(count(), base + 2)

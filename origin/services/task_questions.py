@@ -8,8 +8,11 @@ decider can be recorded as the answer by pointing at it.
 
 Rules, from the owner's decision note (MIP-3282):
   * nothing here asks the person for a step; a person who never opens Genos can still answer;
-  * task status is never read or written;
-  * open = `answered_at` is null and the question's comment is not deleted;
+  * task status is never written; it is read only to close a question with its task (MIP-3348);
+  * open = `answered_at` is null, the question's comment is not deleted and its task does not read
+    as Closed, Rejected or Deleted (`effective_status`, so also through a closed parent or
+    milestone). That is derived at read time: nothing is rewritten, so reopening the task brings
+    the question back, and an answer is still accepted on a question closed with its task;
   * the whole feature is MCP-side and exists only while `AGENT_QUESTIONS` is on.
 """
 
@@ -38,6 +41,7 @@ from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.search_engine.text_extraction import extract_text
 from origin.services import app_links
 from origin.services.item_lines import readable_task_q
+from origin.services.task_ancestry import CLOSED, DELETED, REJECTED, effective_statuses
 from origin.services.write_via import recorded_via
 
 log = logging.getLogger(__name__)
@@ -50,6 +54,7 @@ MAX_ANSWER_TEXT = 1000
 MAX_WHERE = 60
 RECENT_DAYS = 14
 OPEN_CAP = 50
+OPEN_SCAN_CAP = 500
 SHOWN_CAP = 20
 
 DESCRIPTION = (
@@ -318,7 +323,23 @@ def task_acl_names(user_id: str) -> str:
 # --- reading --------------------------------------------------------------------------------
 
 
-def _row(q: TaskQuestion, ctx: ToolContext, project_id: int | None) -> dict[str, Any]:
+STATE_CLOSED_WITH_TASK = "closed_with_task"
+_FINISHED = (CLOSED, REJECTED, DELETED)
+
+
+def closed_task_ids(task_ids, team_id) -> set[int]:
+    """Which of these tasks read as Closed, Rejected or Deleted, through their ancestors too (the
+    `effective_status` rule of `get_task`): two queries for any number of tasks."""
+    return {
+        task_id
+        for task_id, e in effective_statuses(set(task_ids), team_id).items()
+        if e.status in _FINISHED
+    }
+
+
+def _row(
+    q: TaskQuestion, ctx: ToolContext, project_id: int | None, closed: bool = False
+) -> dict[str, Any]:
     from origin.views.public.mcp.via_privacy import via_for_viewer  # noqa: PLC0415
 
     out: dict[str, Any] = {
@@ -328,7 +349,9 @@ def _row(q: TaskQuestion, ctx: ToolContext, project_id: int | None) -> dict[str,
         "decider_id": str(q.decider_id),
         "asked_by": str(q.asked_by_id) if q.asked_by_id else None,
         "asked_at": q.created_at.isoformat(),
-        "status": "answered" if q.answered_at else "open",
+        "status": (
+            "answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"
+        ),
     }
     if q.recommendation:
         out["recommendation"] = wrap_workspace_content(q.recommendation)
@@ -370,8 +393,11 @@ def task_question_fields(task_id: int, ctx: ToolContext) -> dict[str, Any]:
     )
     if not rows:
         return {}
+    closed = (
+        closed_task_ids([task_id], ctx.team_id) if any(not q.answered_at for q in rows) else set()
+    )
     return {
-        "questions": [_row(q, ctx, None) for q in rows[:SHOWN_CAP]],
+        "questions": [_row(q, ctx, None, task_id in closed) for q in rows[:SHOWN_CAP]],
         **({"questions_capped": True} if len(rows) > SHOWN_CAP else {}),
     }
 
@@ -386,30 +412,55 @@ def with_task_questions(
     return {**payload, **task_question_fields(task_id, ctx)}
 
 
-def open_for_decider(ctx: ToolContext, limit: int = OPEN_CAP) -> list[TaskQuestion]:
-    """The caller's open questions on tasks they can read: due date first, then oldest."""
-    qs = (
-        _live(TaskQuestion.objects.filter(team_id=ctx.team_id, decider_id=ctx.user_id))
-        .filter(answered_at__isnull=True)
-        .filter(readable_task_q(ctx, "task__"))
-        .select_related("task__project", "asked_by")
+def _decider_qs(ctx: ToolContext):
+    return _live(TaskQuestion.objects.filter(team_id=ctx.team_id, decider_id=ctx.user_id)).filter(
+        readable_task_q(ctx, "task__")
     )
+
+
+def open_for_decider(ctx: ToolContext, limit: int = OPEN_CAP) -> list[TaskQuestion]:
+    """The caller's open questions on tasks they can read: due date first, then oldest. A question
+    whose task reads as closed does not wait any more (MIP-3348): it is left out here and shows in
+    `recently_answered_for_decider` as closed with the task."""
     from django.db.models import F  # noqa: PLC0415
 
-    return list(qs.order_by(F("due_date").asc(nulls_last=True), "created_at")[:limit])
+    rows = list(
+        _decider_qs(ctx)
+        .filter(answered_at__isnull=True)
+        .select_related("task__project", "asked_by")
+        .order_by(F("due_date").asc(nulls_last=True), "created_at")[:OPEN_SCAN_CAP]
+    )
+    closed = closed_task_ids({q.task_id for q in rows}, ctx.team_id)
+    return [q for q in rows if q.task_id not in closed][:limit]
+
+
+def closed_when(q: TaskQuestion) -> Any:
+    """When a question closed with its task: the task's last change (the close is usually it)."""
+    return q.task.ts_updated_at
 
 
 def recently_answered_for_decider(ctx: ToolContext, limit: int = SHOWN_CAP) -> list[TaskQuestion]:
     """The caller's questions answered in the last two weeks, wherever they were answered (the
-    app's Requests tab keeps them as a quiet line): newest answer first, tasks the caller can read."""
+    app's Requests tab keeps them as a quiet line): newest answer first, tasks the caller can read.
+    Unanswered questions whose task closed in the last two weeks come with them, newest first
+    (`closed_with_task`; they have no answer, `closed_when` says when)."""
     since = timezone.now() - timedelta(days=RECENT_DAYS)
-    qs = (
-        _live(TaskQuestion.objects.filter(team_id=ctx.team_id, decider_id=ctx.user_id))
+    answered = list(
+        _decider_qs(ctx)
         .filter(answered_at__gte=since)
-        .filter(readable_task_q(ctx, "task__"))
         .select_related("task__project", "asked_by", "answered_by")
+        .order_by("-answered_at")[:limit]
     )
-    return list(qs.order_by("-answered_at")[:limit])
+    unanswered = list(
+        _decider_qs(ctx)
+        .filter(answered_at__isnull=True, task__ts_updated_at__gte=since)
+        .select_related("task__project", "asked_by")
+        .order_by("-task__ts_updated_at")[:OPEN_SCAN_CAP]
+    )
+    closed = closed_task_ids({q.task_id for q in unanswered}, ctx.team_id)
+    merged = answered + [q for q in unanswered if q.task_id in closed]
+    merged.sort(key=lambda q: q.answered_at or closed_when(q), reverse=True)
+    return merged[:limit]
 
 
 def with_questions_for_you(
