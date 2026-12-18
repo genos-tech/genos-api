@@ -130,7 +130,8 @@ from origin.search_engine.agent.prompts import AGENT_SYSTEM_PROMPT, agent_system
 # cheat-sheet line): 147,291 characters, and `test_agent_all_flags_on` holds the union to this number too, so it goes up to
 # 147,500 (209 left) and `ALL_ON_BUDGET_CHARS` to 149,000. Production does not send these characters while the flag is
 # off (the fingerprint golden). Measured by the tests; the grouped eval run is the master's (MIP-3275).
-BUDGET_CHARS = 147_500
+# MIP-3356: `list_note_folders` find/page arguments, +~450: 147,600 all-on, so 148,000 (400 left).
+BUDGET_CHARS = 148_000
 
 
 def _declared_chars() -> int:

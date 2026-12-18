@@ -79,7 +79,9 @@ from origin.tests.test_eval_group_resume_runner import PROMPT_CHECKS, RunnerBase
 # MIP-3275: the arm `t3275` puts `AGENT_INAPP_NOTE_BLOCK_TOOL` into the union (the `edit_note_block` declaration, the two
 # `fetch_note` block parameters, the cheat-sheet line): 147,291 all-on, 148,746 with a Long member's block, so 149,000 (254
 # left). Measured by this test, not by a paid eval yet (the grouped run is the master's).
-ALL_ON_BUDGET_CHARS = 149_000
+# MIP-3356: `list_note_folders` takes five optional arguments (`name`, `path`, `folder_id`, `note_title`, `cursor`) and a
+# `path` on every folder: +~450 characters. 147,600 all-on, 149,055 with a Long member's block, so 149,500 (445 left).
+ALL_ON_BUDGET_CHARS = 149_500
 ALL_ON = dict(harness.all_on_arm(harness.load_arms()).effective)
 # Turned on by default by MIP-1089 (grouped eval 2026-11-14; the timeline tool the same day after the
 # Japanese cases were re-read; content length 2026-11-14; the parity batch 2026-11-15 after the grouped
