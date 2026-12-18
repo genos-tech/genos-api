@@ -26,6 +26,7 @@ from oauth2_provider.models import AccessToken
 
 from origin.models.common.api_key_models import SCOPE_WRITE
 from origin.models.common.security_event_models import SecurityEvent
+from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.services import mcp_oauth, security_events
 from origin.tests.test_mcp_endpoint import MCP, McpBase
 from origin.tests.test_mcp_oauth_flow import METADATA, FlowBase
@@ -211,6 +212,7 @@ class TestACallOutsideTheSurfaceIsUnknown(McpBase):
         self._key(scope=SCOPE_WRITE)
         url = f"{MCP}/core?team_id={self.team.team_id}"
         # `favorite_note` is a notes-domain tool that is deliberately not on core.
+        self.assertNotIn("favorite_note", surfaces.CORE_TOOLS)
         resp = self._call("favorite_note", {"folder_id": 1}, url=url)
         body = resp.json()
         self.assertIn("error", body, body)
@@ -266,7 +268,6 @@ class TestSurfaceAuthorityIsUnchanged(McpBase):
 
     def test_a_read_key_on_core_is_refused_manage_note_folder_and_nothing_is_made(self):
         from origin.models.common.api_key_models import SCOPE_READ
-        from origin.models.note.personal_note_models import PersonalNoteFolder
 
         self._key(scope=SCOPE_READ)
         before = PersonalNoteFolder.objects.count()
@@ -323,6 +324,28 @@ class TestSurfaceAuthorityIsUnchanged(McpBase):
         found, found_error = self._tool_text(self._call("list_note_folders", {}, url=self._core()))
         self.assertFalse(found_error, found)
         self.assertIn("Articles", found)
+
+    def test_a_client_on_core_can_file_a_team_note_in_a_folder_it_made(self):
+        # The reason for MIP-3354: `create_note` with `note_type: team` needs a `folder_id`.
+        self._key(scope=SCOPE_WRITE)
+        made = self._result(
+            self._call(
+                "manage_note_folder",
+                {"action": "create", "name": "Articles", "space": "team"},
+                url=self._core(),
+            )
+        )
+        self.assertFalse(made.get("isError", False), made)
+        folder_id = made["structuredContent"]["folder_id"]
+        text, is_error = self._tool_text(
+            self._call(
+                "create_note",
+                {"note_type": "team", "title": "Master note", "folder_id": folder_id},
+                url=self._core(),
+            )
+        )
+        self.assertFalse(is_error, text)
+        self.assertEqual(PersonalNoteMaster.objects.get(title="Master note").folder_id, folder_id)
 
 
 CORE_URL = f"{MCP}/core"
