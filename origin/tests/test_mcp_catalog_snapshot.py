@@ -91,5 +91,6 @@ class TestMcpCatalogSnapshot(SimpleTestCase):
                 "AGENT_PARITY_TOOLS",
                 "AGENT_CHANGE_READS",
                 "AGENT_TRACK_RECORD",
+                "AGENT_QUESTIONS",
             }
         )

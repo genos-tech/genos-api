@@ -636,6 +636,8 @@ class SentenceTests(NoticeBase):
 class EveryWriteToolIsDecidedTests(NoticeBase):
     # Writes that deliberately never notify: small edits, settings, the member's own tuning.
     SILENT = {
+        # MIP-3285: the answer is a short comment the tool posts itself, which already notifies.
+        "record_question_answer",
         # MIP-2941: a role in a mention group or its members policy; the app's feed has no wording for it
         # yet, so it is silent like the other group-admin changes.
         "manage_group_access",

@@ -907,6 +907,9 @@ REGISTRY = {
     "origin.views.task.task_activity_views.TaskVelocityView": checked("task_reader_pairs"),
     "origin.views.task.task_change_reads_views.TaskChangeReadsView": checked("can_access_task"),
     # views.task.task_delivery_views
+    "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
+        "only the caller's own open questions (decider = request.user)"
+    ),
     "origin.views.task.task_delivery_views.TaskDeliveryListView": checked("can_access_task"),
     # views.task.task_progress_views (MIP-1365): project membership, not can_access_task
     "origin.views.task.task_import_views.TaskImportPreviewView": checked("is_project_member"),

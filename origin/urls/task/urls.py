@@ -38,6 +38,7 @@ from origin.views.task.task_import_views import (
 )
 from origin.views.task.task_progress_views import TaskProgressListView
 from origin.views.task.task_query_search_views import SearchTasksView
+from origin.views.task.task_questions_views import OpenTaskQuestionsView
 from origin.views.task.task_recent_views import RecentTasksView, RecordTaskOpenView
 from origin.views.task.task_reminder_views import TaskReminderListView, TaskReminderView
 from origin.views.task.task_views import *
@@ -104,6 +105,11 @@ urlpatterns = [
     path("api/v2/task/comment/", TaskCommentsView.as_view(), name="add_task_comment"),
     path("api/v2/task/activity/", TaskActivityListView.as_view(), name="task_activity_list"),
     path("api/v2/task/progress/", TaskProgressListView.as_view(), name="task_progress_list"),
+    path(
+        "api/v2/task/questions/open/",
+        OpenTaskQuestionsView.as_view(http_method_names=["get", "options"]),
+        name="task_questions_open",
+    ),
     path(
         "api/v2/task/activity/reads/",
         TaskChangeReadsView.as_view(http_method_names=["get", "options"]),

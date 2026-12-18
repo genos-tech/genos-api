@@ -3209,6 +3209,12 @@ AGENT_MAX_BODY_BYTES = int(os.environ.get("AGENT_MAX_BODY_BYTES") or "262144")
 # call is answered as for an unknown tool). Off by default: the owner's own apps try it first.
 AGENT_CHANGE_READS = os.environ.get("AGENT_CHANGE_READS", "false").lower() == "true"
 
+# --- Questions an agent asks a person (MIP-3285) ---
+# AGENT_QUESTIONS lets `add_comment` take a `question` over MCP, publishes `record_question_answer`
+# and shows questions in get_task and list_my_waiting_comments (MCP only; the in-app agent is
+# unchanged). Off by default; the app's open-questions read answers an empty list while it is off.
+AGENT_QUESTIONS = os.environ.get("AGENT_QUESTIONS", "false").lower() == "true"
+
 # --- Genos Skills (MIP-2040) ---
 # GENOS_SKILLS turns the skills REST API on (`/api/v2/skills/`); off, every route answers 404 as
 # if it did not exist. Dark-shipped: the page, the `/` picker and the runner are later tasks.

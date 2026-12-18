@@ -48,10 +48,12 @@ MCP_ONLY = 25
 # (off by default). MIP-2833 added a fifth, a read: `get_change_reads`, published only while the
 # setting AGENT_CHANGE_READS is on (off by default). MIP-2834 added a sixth, a read:
 # `get_my_agent_track_record`, published only while AGENT_TRACK_RECORD is on (off by default).
+# MIP-3285 added a seventh, a write: `record_question_answer`, published only while AGENT_QUESTIONS is on
+# (off by default).
 # `SKILLS_GATED` are the three skills reads;
 # `SETTING_GATED` is all of them.
 SKILLS_GATED = 3
-SETTING_GATED = 6
+SETTING_GATED = 7
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
 MCP_ONLY_READS = 10
 MCP_ONLY_WRITES = 15
@@ -114,7 +116,13 @@ class McpToolCountTests(SimpleTestCase):
         self.assertEqual(len(self.gated), SETTING_GATED, HOW)
         self.assertEqual(
             {t.setting for t in self.gated},
-            {"GENOS_SKILLS", "HTML_NOTES", "AGENT_CHANGE_READS", "AGENT_TRACK_RECORD"},
+            {
+                "GENOS_SKILLS",
+                "HTML_NOTES",
+                "AGENT_CHANGE_READS",
+                "AGENT_TRACK_RECORD",
+                "AGENT_QUESTIONS",
+            },
         )
         record = [t for t in self.gated if t.setting == "AGENT_TRACK_RECORD"]
         self.assertEqual(

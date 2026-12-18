@@ -138,6 +138,7 @@ from origin.search_engine.agent.tools import (
 )
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.services import note_tags
+from origin.services import task_questions as task_questions_service
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
 from origin.services.security_events import (
@@ -164,6 +165,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     skills,
     surfaces,
     task_body_threads,
+    task_questions,
     via_privacy,
 )
 from origin.views.public.mcp.history_window import hide_old_messages  # noqa: E402
@@ -431,6 +433,10 @@ class McpTool:
         Callable[[dict[str, Any], dict[str, Any], dict[str, Any], ToolContext], dict[str, Any]]
         | None
     ) = None
+    # `(args, mcp_args, ctx) -> args`: checks the MCP-only arguments and adjusts the call BEFORE the
+    # registry tool runs (it may replace a value in `mcp_args` for `augment`). Raises `ToolError`
+    # to refuse, so nothing is written. (MIP-3285: a question is written out after the comment.)
+    prepare: Callable[[dict[str, Any], dict[str, Any], ToolContext], dict[str, Any]] | None = None
 
 
 def _chain(*augments):
@@ -557,6 +563,7 @@ CATALOG: tuple[McpTool, ...] = (
             progress.with_task_progress,
             ancestry.with_task_ancestry,
             task_body_threads.read.with_body_threads,
+            task_questions_service.with_task_questions,
             # Last: with `comment_id` the answer is that one comment, not the task (MIP-3066).
             comment_read.with_one_comment,
         ),
@@ -1505,6 +1512,11 @@ CATALOG: tuple[McpTool, ...] = (
         write=True,
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
+        gated_by="AGENT_QUESTIONS",
+        gated_args={"question": task_questions_service.QUESTION_ARG},
+        gated_text=task_questions_service.DESCRIPTION,
+        prepare=task_questions_service.prepare_question,
+        augment=task_questions_service.save_question,
     ),
     McpTool(
         name="update_comment",
@@ -2651,6 +2663,23 @@ CATALOG: tuple[McpTool, ...] = (
         ),
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
+        augment=task_questions_service.with_questions_for_you,
+    ),
+    McpTool(
+        name="record_question_answer",
+        registry_name="record_question_answer",
+        description=(
+            "Record the answer to a question an agent asked in a task comment (see `questions` "
+            "on get_task, `questions_for_you` on list_my_waiting_comments), wherever the person "
+            "gave it: this chat, a terminal, a plain reply. Give `choice` (one of its options) "
+            "or `answer_text`, and `answered_where` in a few words. If the person answered with "
+            "a plain comment on the task, pass `reply_comment_id` instead. An answered question "
+            "is refused, so read the task first. Changes no task status. Requires a write-scoped API key."
+        ),
+        write=True,
+        task_ref_args=("task_id",),
+        schema_overrides={"task_id": _TASK_REF_SCHEMA},
+        setting="AGENT_QUESTIONS",
     ),
     McpTool(
         name="get_my_importance",
@@ -3246,6 +3275,7 @@ OVERWRITE_TOOLS = frozenset(
 ADDITIVE_WRITE_TOOLS = frozenset(
     {
         "add_comment",
+        "record_question_answer",
         "add_project_tag",
         "add_task_delivery",
         "create_my_schedule",
@@ -3701,6 +3731,8 @@ def call(
     try:
         _require_task_refs(tool, args)
         args = resolve_references(tool, args, ctx.team_id, ctx.user_id)
+        if tool.prepare is not None:
+            args = tool.prepare(args, mcp_args, ctx)
         if tool.write and tool.name in ARCHIVE_GUARDED_TOOLS:
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.

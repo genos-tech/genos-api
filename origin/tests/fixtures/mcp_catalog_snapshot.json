@@ -612,6 +612,12 @@
     "switch": ""
   },
   {
+    "name": "record_question_answer",
+    "write": true,
+    "destructive": false,
+    "switch": "AGENT_QUESTIONS"
+  },
+  {
     "name": "get_my_importance",
     "write": false,
     "destructive": false,

@@ -80,6 +80,8 @@ CORE_TOOLS: tuple[str, ...] = (
     # every tool a shipped general skill calls).
     "list_my_unread",
     "list_my_waiting_comments",
+    # MIP-3285: exists only while `AGENT_QUESTIONS` is on (`McpTool.setting`).
+    "record_question_answer",
     # MIP-2764: saved Genos skills run in any AI app (ChatGPT, Codex, Gemini connect to `core`), at no
     # Genos AI credits. Reverses the MIP-2049 "not on core" choice (Ken, 2026-12-05). Exist only while
     # `GENOS_SKILLS` is on (`McpTool.setting`).
@@ -109,6 +111,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "update_tasks_bulk",
         "assign_task",
         "add_comment",
+        "record_question_answer",
         "update_comment",
         "delete_comment",
         "delete_task_attachment",

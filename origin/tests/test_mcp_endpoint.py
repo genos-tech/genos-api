@@ -1108,6 +1108,7 @@ class TestTheCatalogContract(McpBase):
             "assignee_id": "get_team_members",
             "folder_id": "list_note_folders",
             "comment_id": "get_task",
+            "question_comment_id": "get_task",  # `questions` (MIP-3285)
             # A task's files are listed by `get_task` while `AGENT_PARITY_TOOLS` is on (MIP-1563).
             "attachment_id": "get_task",
             "activity_id": "get_task_history",
@@ -1755,7 +1756,7 @@ class TestTheNewWrites(McpBase):
         # HTML_NOTES on, so the setting-gated write `save_html_note` (MIP-2214) is one.
         with (
             patch.dict(settings.SEARCH_ENGINE, {"AGENT_PARITY_TOOLS": True}),
-            override_settings(HTML_NOTES=True),
+            override_settings(HTML_NOTES=True, AGENT_QUESTIONS=True),
         ):
             for tool in tools.CATALOG:
                 if not tool.write:
