@@ -92,7 +92,10 @@ def _resolve_folder_id(args: dict[str, Any], note_type: str, ctx: ToolContext):
         if raw is None or raw == "":
             raise ToolError(
                 "`folder_id` is required for note_type='team': the Team Notes folder to "
-                "put the note in. Call list_note_folders to see the team folders."
+                "put the note in. Find its id with list_note_folders: pass `name` (part of "
+                'the folder\'s name) or `path` (e.g. "Genos Dev/Marketing"), then use the '
+                "`folder_id` of the folder in `team_folders`. A note in a My Notes folder "
+                "needs note_type='personal' instead."
             )
         return writable_team_folder(raw, ctx)
     if raw is None or raw == "":
@@ -107,7 +110,8 @@ def _resolve_folder_id(args: dict[str, Any], note_type: str, ctx: ToolContext):
         raise ToolError(
             f"Folder {folder_id} is not one of your personal-note folders. "
             "For a Team Notes folder use note_type='team'. "
-            "Call list_note_folders to see the available folders and their ids."
+            "Call list_note_folders (pass `name` or `path` to find one) to see your My Notes "
+            "folders and their ids."
         )
     return folder_id
 
@@ -518,8 +522,7 @@ CREATE_NOTE = Tool(
                 "type": "STRING",
                 "description": (
                     "Required when note_type='chat': the chat's id (a UUID, "
-                    "e.g. a search result's chat_id, or one from "
-                    "list_my_chats) or its Genos URL."
+                    "e.g. a search result's chat_id) or its Genos URL."
                 ),
             },
             "thread_id": {
