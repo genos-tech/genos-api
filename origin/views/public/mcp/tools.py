@@ -1092,11 +1092,14 @@ CATALOG: tuple[McpTool, ...] = (
             "How the caller's notes are filed into sidebar folders: their own "
             "My-Notes folders (`folders`) and the Team Notes folders they can "
             "reach (`team_folders`, each with `your_role` and `can_add_notes`), "
-            "with each folder's id and the notes in it. This is the only tool "
-            "that lists the whole tree — `search_workspace` finds a folder by "
-            'name only with `entity_types=["note_folder"]` and never shows '
-            "its contents. Call this to turn a folder NAME into the "
-            "`folder_id` that `create_note` and `update_note` take."
+            "with each folder's id, `path` (names from the root) and the notes in "
+            "it. To find a folder pass `name` (part of it) or `path` (e.g. "
+            '"Genos Dev/Marketing/Articles"): read from the database, so a folder created a moment '
+            "ago is found at once, which `search_workspace` cannot promise (it sees "
+            "a folder only after the next reindex). To read one folder's notes pass "
+            "`folder_id` (with `cursor`, `note_title`): 50 a page, "
+            "no cap. Call this to turn a folder NAME into the `folder_id` that "
+            "`create_note` and `update_note` take."
         ),
     ),
     McpTool(
