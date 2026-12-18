@@ -54,10 +54,11 @@ def declared():
 
 
 class DarkWhileOffTests(SimpleTestCase):
-    def test_the_flag_is_off_by_default_in_production(self):
+    def test_the_flag_is_on_by_default_in_production(self):
+        # MIP-3309: turned on after the grouped eval (10 of 10); `AGENT_INAPP_NOTE_BLOCK_TOOL=false` switches it off.
         from apis import settings as production  # noqa: PLC0415
 
-        self.assertIs(production.SEARCH_ENGINE.get(FLAG, False), False)
+        self.assertIs(production.SEARCH_ENGINE.get(FLAG, False), True)
 
     def test_off_the_tool_is_not_declared_and_not_runnable(self):
         with flag(False):
