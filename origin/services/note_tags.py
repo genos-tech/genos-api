@@ -180,6 +180,40 @@ def tags_by_note(note_type: int, note_ids: Iterable[int]) -> dict[int, list[Note
     return out
 
 
+def tag_names_by_note(note_type: int, note_ids: Iterable[int]) -> dict[int, list[str]]:
+    """Each note's tag names, case-folded: what the search index stores (MIP-3277)."""
+    return {
+        note_id: [t.name.casefold() for t in tags]
+        for note_id, tags in tags_by_note(note_type, note_ids).items()
+    }
+
+
+def reindex_notes(pairs: Iterable[tuple[int, int]]) -> None:
+    """Put the notes' current tags into the search index once the surrounding transaction commits.
+    `pairs` are `(note_type, note_id)`. A tag shows in the index as a keyword on the note's chunks
+    and moves no text, so it is the cheap metadata-only refresh."""
+    by_type: dict[int, set[int]] = {}
+    for note_type, note_id in pairs:
+        by_type.setdefault(int(note_type), set()).add(int(note_id))
+    if not by_type:
+        return
+
+    def _run() -> None:
+        from origin.search_engine.chunkers.note_chunker import refresh_notes  # noqa: PLC0415
+
+        for note_type, ids in by_type.items():
+            refresh_notes(note_type, ids)
+
+    transaction.on_commit(_run)
+
+
+def linked_notes(tag_ids: Iterable[int]) -> list[tuple[int, int]]:
+    """`(note_type, note_id)` of every note carrying any of the tags."""
+    return list(
+        NoteTagLink.objects.filter(tag_id__in=list(tag_ids)).values_list("note_type", "note_id")
+    )
+
+
 def _bump(team_id, note_type: int) -> None:
     change_feed.bump_notes(
         team_id,
@@ -220,6 +254,7 @@ def set_note_tags(team_id, note_type: int, note_id: int, tags: Iterable[NoteTag]
         )
     if have != want_ids:
         _bump(team_id, note_type)
+        reindex_notes([(note_type, note_id)])
     return sorted(wanted, key=lambda t: t.name.casefold())
 
 

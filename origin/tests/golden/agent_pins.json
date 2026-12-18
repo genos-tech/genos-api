@@ -2,7 +2,7 @@
   "about": "sha256 pins on what the in-app agent's model is sent, one object per pin module. Do not edit by hand: re-record all of them with `python manage.py record_agent_goldens` (origin/services/agent_pins.py lists the modules).",
   "pins": {
     "test_agent_closed_ancestor_rule": {
-      "declarations": "4caffd5ccf5527f4b4da25f563498c79f901ca699532e6aa859fa68b6050e89e",
+      "declarations": "c26608262234af177c8d42852bdfdbf234f51b54089eca24727673d615d9ed5b",
       "tool/fetch_task": "ed42299a027f7691caddc6436558e294a1facd301fd221d195ba1abce30297bf",
       "tool/get_milestone_summary": "ca2a3b2683ce4faa2bca33fb310345ec9f3567721ea57b5b238e79f2b192b335",
       "tool/get_milestone_summary_closed": "059e73781be0b721a63ec94a8176cce072362c23d4086eac1d179ebd9969074c",
@@ -15,16 +15,16 @@
       "tool/list_tasks_overdue": "5514d527ce3f8604ce6f4b412586e7a286fa052a3987ca070bada3e776a6052c"
     },
     "test_agent_content_length_pins": {
-      "digest-like": "a8c052ae4f03d3831ce268ce64bb3a04b9fa68245673b7ee0384ddedce92a6c1",
-      "effort-low-thinking/gemini": "53f33bf5a4f41425323809d392c53be84ffb3828934c9651dd7903d15c619489",
-      "effort-low/gemini": "eb886d32029dd021be7edcb649768cdc0d48eed7a94e5087a0a237eeff5f21b4",
-      "effort-medium/gemini": "c9afa0295bc7b9350438ce92dc256613566dadfb7af2e706c12d89d0df6201e8",
-      "plain": "c9afa0295bc7b9350438ce92dc256613566dadfb7af2e706c12d89d0df6201e8",
-      "plain-ja": "b93c9e5e8728197ce3fdb689ce65b54c358269057b39234ad11591a3b97098b4",
-      "two-tier-write": "70de326657ec2b89fbccbec43a07b1c8822b1e07f688ce6472e09abeba7154a0"
+      "digest-like": "62a618302411542de3a0126d767f9729eabf790d1632c0b8fa99f84ac4392aa9",
+      "effort-low-thinking/gemini": "cb7fb38b4b0fbb44fa7b1fee09ab1c3e81cbf512a82293bc52539dae01ba90e8",
+      "effort-low/gemini": "642a5a302b4cac0fc54cbc9de57d77e8fd27f4b38fa236df541beb77e1832e33",
+      "effort-medium/gemini": "86fe078ec78ccc367c5472fc77e3aebf5789b929e5ce27f9d0fe80eee7ba2b12",
+      "plain": "86fe078ec78ccc367c5472fc77e3aebf5789b929e5ce27f9d0fe80eee7ba2b12",
+      "plain-ja": "527599c0c50b4cf1121579dd1112299aa165fe07bdc3496cb1473d88c5485340",
+      "two-tier-write": "e53740cd4a3fecf1d54c10de8e8242854dfa69da7d6de84df5ad6bc32cc1133d"
     },
     "test_agent_fetch_task_anchors": {
-      "declarations": "4caffd5ccf5527f4b4da25f563498c79f901ca699532e6aa859fa68b6050e89e",
+      "declarations": "c26608262234af177c8d42852bdfdbf234f51b54089eca24727673d615d9ed5b",
       "prompt/legacy": "5c584581f941d6eaf4464bb4e5dede88bb9a0fecc149641af789ba7d7b4d2ab2",
       "prompt/registry": "06561aa5442dd7d0c7ea7461edb8daf7172760b9a800cb10584182629bf1ecb6",
       "result/client": "ba60f8481e34decbcac4abb246c8cc6fee9b7b54a34efe469f3f011154c5aec0",
@@ -32,14 +32,14 @@
       "result/pm": "ba60f8481e34decbcac4abb246c8cc6fee9b7b54a34efe469f3f011154c5aec0"
     },
     "test_agent_inbox_report_label": {
-      "declarations": "4caffd5ccf5527f4b4da25f563498c79f901ca699532e6aa859fa68b6050e89e",
+      "declarations": "c26608262234af177c8d42852bdfdbf234f51b54089eca24727673d615d9ed5b",
       "inbox/activity": "d9e1938fa41cc6f8a4b2060bddff28612112845e0fcae08adf593b359e0fa769",
       "inbox/all": "3b8c6ad4cb42d1c9a5ce80f1116d9c572e4fe5ace60e4526d19a9c8539794e1d",
       "inbox/limit-1": "df5493ac8c0e0128c606a9a8a5144ec1a91316510075316309565c8660de0ed9",
       "inbox/requests": "ea7240167db1c3a878fcc951c7a2e5e8851bf5789a3fe000fe472821cb1e74ac"
     },
     "test_agent_note_threads_in_get_note": {
-      "declarations": "4caffd5ccf5527f4b4da25f563498c79f901ca699532e6aa859fa68b6050e89e",
+      "declarations": "c26608262234af177c8d42852bdfdbf234f51b54089eca24727673d615d9ed5b",
       "note/chat": "b0f5d9c91710855e966508fcb8c5aca955f595242f72149169a79f4b705002d0",
       "note/personal": "aa59ecc86ceeb706c4ac5a6d9db2215a4063e497269daceeebd848212c8926fd",
       "note/task": "ad6e3e528a723ff873c8697bff048df07118f7dc7429aef14333361b9528697f"
@@ -76,7 +76,7 @@
       "thread+mention": "35a4e6a3995cbb3e5ba314b3fbf04da3060dd9f25d844587cf6b35a552bb7ccf"
     },
     "test_agent_team_in_current_user": {
-      "declarations": "4caffd5ccf5527f4b4da25f563498c79f901ca699532e6aa859fa68b6050e89e",
+      "declarations": "c26608262234af177c8d42852bdfdbf234f51b54089eca24727673d615d9ed5b",
       "result/member": "1a691af10b63e1660567a3f26713d2c8c635701bf4e06ec58bdae4c2570daac0",
       "result/owner": "3417294ac02371656656cec58ee9633307781a651582b0e8c80d573074865f5a"
     },
@@ -86,16 +86,16 @@
       "undo/next-turn": "11e484359bd58a2f66792280330cda44b8764e7a7487d4571141f1dceff2e1f9"
     },
     "test_agent_truncation_pins": {
-      "digest-like": "a8c052ae4f03d3831ce268ce64bb3a04b9fa68245673b7ee0384ddedce92a6c1",
-      "effort-low-thinking/gemini": "53f33bf5a4f41425323809d392c53be84ffb3828934c9651dd7903d15c619489",
-      "effort-low/gemini": "eb886d32029dd021be7edcb649768cdc0d48eed7a94e5087a0a237eeff5f21b4",
-      "effort-medium/gemini": "c9afa0295bc7b9350438ce92dc256613566dadfb7af2e706c12d89d0df6201e8",
-      "plain": "c9afa0295bc7b9350438ce92dc256613566dadfb7af2e706c12d89d0df6201e8",
-      "plain-ja": "b93c9e5e8728197ce3fdb689ce65b54c358269057b39234ad11591a3b97098b4",
-      "two-tier-write": "70de326657ec2b89fbccbec43a07b1c8822b1e07f688ce6472e09abeba7154a0"
+      "digest-like": "62a618302411542de3a0126d767f9729eabf790d1632c0b8fa99f84ac4392aa9",
+      "effort-low-thinking/gemini": "cb7fb38b4b0fbb44fa7b1fee09ab1c3e81cbf512a82293bc52539dae01ba90e8",
+      "effort-low/gemini": "642a5a302b4cac0fc54cbc9de57d77e8fd27f4b38fa236df541beb77e1832e33",
+      "effort-medium/gemini": "86fe078ec78ccc367c5472fc77e3aebf5789b929e5ce27f9d0fe80eee7ba2b12",
+      "plain": "86fe078ec78ccc367c5472fc77e3aebf5789b929e5ce27f9d0fe80eee7ba2b12",
+      "plain-ja": "527599c0c50b4cf1121579dd1112299aa165fe07bdc3496cb1473d88c5485340",
+      "two-tier-write": "e53740cd4a3fecf1d54c10de8e8242854dfa69da7d6de84df5ad6bc32cc1133d"
     },
     "test_inapp_timeline_tool": {
-      "declarations": "7451f21777f946955874b03b1e345272f6b0dae7754faa7f6c5384d0fa071887",
+      "declarations": "74f611db901641b6beb532ea1207d5a15601ae386095fcb4851f28dbfb14cb54",
       "prompt/legacy": "5c584581f941d6eaf4464bb4e5dede88bb9a0fecc149641af789ba7d7b4d2ab2",
       "prompt/registry": "06561aa5442dd7d0c7ea7461edb8daf7172760b9a800cb10584182629bf1ecb6"
     },
@@ -115,11 +115,11 @@
       "prompts:list": "8eecbd4e13b52e23480cfc8dc82175c7399d643b8572d874dd712db1e037a5ff"
     },
     "test_mcp_search_rewrite": {
-      "app": "1542c07858aa7a8bc1a309be57a5517883ca2011aab1df7cc1e501923e4b8464",
-      "mcp": "2e8697301b89f5284b6693419c0b9cac549b23fea11f6caf75f8e864279b20ef"
+      "app": "907b5b94cd3d91b9eae6b0f51a7e1f634510874b2a391c707d398812c755aba8",
+      "mcp": "5caa1029c471cba4d715346c1fa12603aa74278b96d5f5d4a097dbc5c4355ada"
     },
     "test_mcp_search_window": {
-      "search_knowledge_base/declaration": "a2cfb0b2c22515072f7b557911d9104203101e6d41898d763c455d45e865260c"
+      "search_knowledge_base/declaration": "596adb460a0cc07f001879fc15d5eda0133d3ca10506e24cea1e8dc794e65969"
     },
     "test_mcp_skills_pins": {
       "declaration:get_skill": "8ba7e6d3cfe9ef2f2e1c236cf0606a4ba2a36c916dc200cc94f5b251d300fbd6",

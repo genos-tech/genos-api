@@ -96,6 +96,9 @@ class Chunk:
     # v2 note overlays (note_chunker + note_summary_chunker).
     note_owner_id: Optional[str] = None
     note_parent_id: Optional[str] = None
+    # Names of the note's tags, case-folded (MIP-3277), so a tag filter matches "Decision" and
+    # "decision" alike. None for a note with no tag and for every other entity.
+    note_tags: Optional[list] = None
 
     # spotlight_answer lane only (spotlight_answer_chunker). Stored-only
     # provenance the frontend "Previous answer" card renders — never analyzed
@@ -117,6 +120,8 @@ class Chunk:
         self.acl_user_ids = sorted(set(self.acl_user_ids))
         if self.context_acl is not None:
             self.context_acl = sorted(set(self.context_acl))
+        # Same reason as the ACL: a stable order, and no empty list stored.
+        self.note_tags = sorted(set(self.note_tags)) if self.note_tags else None
 
     def to_dict(self) -> dict:
         d = asdict(self)

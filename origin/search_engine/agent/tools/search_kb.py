@@ -174,6 +174,14 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # applies on top of the person clause.
     person_id = (args.get("person_id") or "").strip() or None
 
+    # MIP-3277: only notes carrying one of these tags. Names, any case; a name the team does not
+    # have matches nothing. The ACL filter applies as for any note search.
+    note_tags = args.get("note_tags")
+    if note_tags is not None:
+        if not isinstance(note_tags, list) or not all(isinstance(t, str) for t in note_tags):
+            raise ToolError('`note_tags` must be a list of tag names, e.g. ["Decision"].')
+    note_tags = note_tags or None
+
     # Scope to one project / milestone (MIP-797). Both only NARROW: the ACL
     # filter is applied regardless, so naming something the caller cannot see
     # returns nothing rather than an error that would confirm it exists.
@@ -195,6 +203,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         person_id=person_id,
         project_ids=project_ids,
         milestone_ids=milestone_ids,
+        note_tags=note_tags,
         boost_person_ids=boost["boost_person_ids"],
         boost_entity_ids=boost["boost_entity_ids"],
         boost_project_ids=boost["boost_project_ids"],
@@ -321,10 +330,10 @@ SEARCH_KNOWLEDGE_BASE = Tool(
                 "description": (
                     "Optional. Search only this milestone (id from "
                     "`list_milestones`): its tasks, their comments and the "
-                    "milestone itself. A task under a milestone's row with no "
-                    "milestone set is not matched."
+                    "milestone itself."
                 ),
             },
+            "note_tags": {"type": "ARRAY", "items": {"type": "STRING"}},
             "person_id": {
                 "type": "STRING",
                 "description": (

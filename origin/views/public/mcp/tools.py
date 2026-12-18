@@ -815,7 +815,9 @@ CATALOG: tuple[McpTool, ...] = (
             "task or chat name also finds the notes inside it. Pass "
             "`project_id` (from `list_projects`) or `milestone_id` (from "
             "`list_milestones`) to search only that project or milestone; "
-            "the limit is filled from it, not from other projects. Each "
+            "the limit is filled from it, not from other projects. "
+            '`note_tags` (such as `["Decision"]`) keeps only notes with one of '
+            "those tags. Each "
             "returned chunk's `text` is cut at 1,000 characters, and a cut "
             "chunk carries `truncated: true`: call `get_task` / `get_note` "
             "for the full text. By default it searches chats, tasks, notes, "
