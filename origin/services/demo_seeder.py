@@ -129,6 +129,9 @@ BOT_ROLES = {
 # assert on English titles.
 DEMO_LANGUAGES = ("en", "ja")
 
+# What a v1 (eval corpus) demo team is named; v2 teams take a human name (`demo_v2.TEAM_NAMES`).
+V1_TEAM_NAME_PREFIX = "Demo Team "
+
 
 def _demo_lang(value: object) -> str:
     """Collapse a caller-supplied language to one we have content for.
@@ -1082,7 +1085,7 @@ def _seed_people(
         team = _create_v2_team(demo_user, short, lang)
     else:
         team = TeamMaster.objects.create(
-            team_name=f"Demo Team {short}",
+            team_name=f"{V1_TEAM_NAME_PREFIX}{short}",
             team_email=f"demo-team-{short}@genos.app",
             owner=demo_user,
             is_demo=True,
@@ -2845,6 +2848,24 @@ def tag_demo_note(note_type: int, note_id: int, tag) -> None:
     )
 
 
+def demo_note_key(model, title: str, note_titles) -> str | None:
+    """The default tag key a seeded note takes, or None: its title's own prefix, else the
+    `_DEMO_NOTE_TAGS` entry whose seeded title it carries. `note_titles` is a list of
+    `NOTE_TITLES` tables to match against (one for a new workspace; the backfill passes every
+    language and quarter a workspace may have been seeded in)."""
+    key = note_tags.default_key_for_title(title)
+    if key is None:
+        key = next(
+            (
+                k
+                for m, title_key, k in _DEMO_NOTE_TAGS
+                if m is model and any(t.get(title_key) == title for t in note_titles)
+            ),
+            None,
+        )
+    return key
+
+
 def _tag_demo_notes(team, content) -> None:
     """Give the v2 demo's notes their default tags (MIP-3304), as `backfill_note_tags` would for
     a real workspace: a title that starts "Decision:", "Findings:" or "Plan:" takes that tag.
@@ -2859,16 +2880,7 @@ def _tag_demo_notes(team, content) -> None:
     )
     for note_type, model in families:
         for note_id, title in model.objects.filter(team=team).values_list("note_id", "title"):
-            key = note_tags.default_key_for_title(title)
-            if key is None:
-                key = next(
-                    (
-                        k
-                        for m, title_key, k in _DEMO_NOTE_TAGS
-                        if m is model and titles.get(title_key) == title
-                    ),
-                    None,
-                )
+            key = demo_note_key(model, title, (titles,))
             if key in by_key:
                 tag_demo_note(note_type, note_id, by_key[key])
 
