@@ -10,6 +10,7 @@ Request body (JSON):
       "team_id":       "<team uuid>",                     # required
       "entity_types":  ["chat","task","note"],            # optional, default all
       "project_ids":   ["12","31"],                       # optional, default no scoping
+      "note_tags":     ["Decision"],                      # optional, only notes with one of these tags
       "date_from":     "2026-01-01T00:00:00Z",            # optional
       "date_to":       "2026-05-15T00:00:00Z",            # optional
       "limit":         20,                                # optional, default 20
@@ -111,6 +112,15 @@ class SearchView(AuthenticatedAPIView):
         if project_ids is not None:
             project_ids = [str(p) for p in project_ids]
 
+        # Note tags (MIP-3277): only notes carrying one of these tag names. Names, any case.
+        note_tags = data.get("note_tags") or None
+        if note_tags is not None:
+            if not isinstance(note_tags, list) or not all(isinstance(t, str) for t in note_tags):
+                return Response(
+                    {"error": "note_tags must be a list of tag names."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         try:
             limit = int(data.get("limit", 20))
         except (TypeError, ValueError):
@@ -168,6 +178,7 @@ class SearchView(AuthenticatedAPIView):
                         user_id=user_id,
                         entity_types=entity_types,
                         project_ids=project_ids,
+                        note_tags=note_tags,
                         date_from=data.get("date_from"),
                         date_to=data.get("date_to"),
                         limit=limit,
@@ -178,7 +189,8 @@ class SearchView(AuthenticatedAPIView):
                         # tier until the flip.
                         exclude_lanes=memory_exclude_lanes(user_id),
                         # A soft-deleted project's tasks, comments and notes are not found (MIP-1621).
-                        exclude_project_ids=[str(p) for p in sorted(gone_project_ids(team_id))] or None,
+                        exclude_project_ids=[str(p) for p in sorted(gone_project_ids(team_id))]
+                        or None,
                         **extra_kwargs,
                     )
             except SearchUnavailable:

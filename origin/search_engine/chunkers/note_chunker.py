@@ -51,6 +51,7 @@ from origin.search_engine.note_context import (
     task_note_contexts,
 )
 from origin.search_engine.text_extraction import extract_sections
+from origin.services.note_tags import tag_names_by_note
 from origin.views.utils.note_folder_role import effective_folder_ids
 
 # ----------------------------- ChatNote -----------------------------
@@ -60,10 +61,13 @@ def iter_chat_note_chunks(
     since: Optional[datetime] = None,
     dirty: Optional[DirtyScopes] = None,
     team_id: Optional[str] = None,
+    note_ids: Optional[list[int]] = None,
 ) -> Iterator[EntityChunks]:
     qs = ChatNoteMaster.objects.select_related("team", "owner")
     if team_id is not None:
         qs = qs.filter(team_id=team_id)
+    if note_ids is not None:
+        qs = qs.filter(note_id__in=note_ids)
     if since is not None:
         # Plus every note in a channel whose membership changed, and in a
         # PM channel whose project's did (PM members are project members).
@@ -80,6 +84,7 @@ def iter_chat_note_chunks(
 
     # Pre-load NotePermissionMaster grants for these note ids.
     grants_by_note = _load_grants(NOTE_TYPE_CHAT, [n.note_id for n in notes])
+    tags_of = tag_names_by_note(NOTE_TYPE_CHAT, [n.note_id for n in notes])
 
     # Pre-resolve chat ACLs in batches keyed by channel UUID.
     acl_by_chat = _resolve_chat_acls(notes)
@@ -133,6 +138,7 @@ def iter_chat_note_chunks(
             note_owner_id=str(note.owner_id) if note.owner_id else None,
             note_parent_id=(str(note.parent_note_id) if note.parent_note_id else None),
             context=contexts.get(note.note_id),
+            note_tags=tags_of.get(note.note_id),
         )
         if chunks:
             yield EntityChunks(
@@ -174,10 +180,13 @@ def iter_task_note_chunks(
     since: Optional[datetime] = None,
     dirty: Optional[DirtyScopes] = None,
     team_id: Optional[str] = None,
+    note_ids: Optional[list[int]] = None,
 ) -> Iterator[EntityChunks]:
     qs = TaskNoteMaster.objects.select_related("team", "project", "task", "owner")
     if team_id is not None:
         qs = qs.filter(team_id=team_id)
+    if note_ids is not None:
+        qs = qs.filter(note_id__in=note_ids)
     if since is not None:
         window = Q(ts_updated_at__gte=since)
         if dirty and dirty.project_ids:
@@ -190,6 +199,7 @@ def iter_task_note_chunks(
         return
 
     grants_by_note = _load_grants(NOTE_TYPE_TASK, [n.note_id for n in notes])
+    tags_of = tag_names_by_note(NOTE_TYPE_TASK, [n.note_id for n in notes])
     contexts = task_note_contexts(notes)
 
     # Project ACLs.
@@ -233,6 +243,7 @@ def iter_task_note_chunks(
             note_owner_id=str(note.owner_id) if note.owner_id else None,
             note_parent_id=(str(note.parent_note_id) if note.parent_note_id else None),
             context=contexts.get(note.note_id),
+            note_tags=tags_of.get(note.note_id),
         )
         if chunks:
             yield EntityChunks(
@@ -288,6 +299,7 @@ def iter_personal_note_chunks(
         return
 
     grants_by_note = _load_grants(NOTE_TYPE_PERSONAL, [n.note_id for n in notes])
+    tags_of = tag_names_by_note(NOTE_TYPE_PERSONAL, [n.note_id for n in notes])
     contexts = personal_note_contexts(notes)
     # A sub-note's folder is its root's (MIP-2872).
     folder_of = effective_folder_ids([n.note_id for n in notes])
@@ -326,6 +338,7 @@ def iter_personal_note_chunks(
             note_owner_id=str(note.owner_id) if note.owner_id else None,
             note_parent_id=(str(note.parent_note_id) if note.parent_note_id else None),
             context=contexts.get(note.note_id),
+            note_tags=tags_of.get(note.note_id),
         )
         if chunks:
             yield EntityChunks(
@@ -446,6 +459,32 @@ def refresh_personal_notes(note_ids) -> None:
         logging.getLogger(__name__).exception("Failed to refresh note context after a move")
 
 
+def refresh_notes(note_type: int, note_ids) -> None:
+    """Re-index these notes of one family now (a tag change, MIP-3277). The text is unchanged,
+    so this is the metadata-only lane: no embedding, and `ts_updated_at` stays put so the
+    sidebar order does not move. Best-effort like `refresh_personal_notes`: the change is
+    already committed and a full reindex reconciles."""
+    ids = sorted({int(n) for n in note_ids})
+    if not ids:
+        return
+    try:
+        from origin.search_engine.ingestion import IngestionStats, _ingest_stream  # noqa: PLC0415
+
+        if note_type == NOTE_TYPE_PERSONAL:
+            stream = iter_personal_note_chunks(note_ids=ids)
+        elif note_type == NOTE_TYPE_TASK:
+            stream = iter_task_note_chunks(note_ids=ids)
+        elif note_type == NOTE_TYPE_CHAT:
+            stream = iter_chat_note_chunks(note_ids=ids)
+        else:
+            return
+        _ingest_stream(stream, IngestionStats(), dry_run=False)
+    except Exception:  # noqa: BLE001
+        import logging  # noqa: PLC0415
+
+        logging.getLogger(__name__).exception("Failed to refresh note tags in the index")
+
+
 def _load_grants(note_type_code: int, note_ids: list[int]) -> dict[int, list[str]]:
     """note_id → list of user_id strings with any role on that note."""
     grants: dict[int, list[str]] = defaultdict(list)
@@ -487,6 +526,8 @@ def _note_to_section_chunks(
     note_parent_id: Optional[str] = None,
     # MIP-839 — what contains the note (folders / project > task / chat).
     context: Optional[NoteContext] = None,
+    # MIP-3277 — case-folded names of the note's tags.
+    note_tags: Optional[list[str]] = None,
 ) -> list[Chunk]:
     """Split the body into heading-bounded sections; one Chunk per section.
 
@@ -551,6 +592,7 @@ def _note_to_section_chunks(
                 related_entity_ids=related,
                 note_owner_id=note_owner_id,
                 note_parent_id=note_parent_id,
+                note_tags=note_tags,
                 context_text=context.text if context else None,
                 context_path=list(context.path) if context else None,
                 context_acl=list(context.acl) if context else None,

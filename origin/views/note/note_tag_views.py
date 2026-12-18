@@ -122,6 +122,7 @@ class NoteTagView(AuthenticatedAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        old_name = tag.name
         name = request.data.get("name")
         if name is not None:
             try:
@@ -141,15 +142,18 @@ class NoteTagView(AuthenticatedAPIView):
                     status=status.HTTP_409_CONFLICT,
                 )
             tag.name = name
-
         # Key presence, so a rename does not silently clear the colour.
         if "color" in request.data:
             tag.color = request.data.get("color")
         if "text_color" in request.data:
             tag.text_color = request.data.get("text_color")
+        renamed = name is not None and name.casefold() != old_name.casefold()
         tag.save()
         # Every client's note lists carry the chip, so tell all three families' feeds.
         note_tags.bump_all_families(tag.team_id)
+        if renamed:
+            # The search index holds the name (MIP-3277).
+            note_tags.reindex_notes(note_tags.linked_notes([tag.tag_id]))
         return Response(note_tags.tag_dict(tag), status=status.HTTP_200_OK)
 
     def delete(self, request):
@@ -177,8 +181,10 @@ class NoteTagView(AuthenticatedAPIView):
 
         team_id = tag.team_id
         with transaction.atomic():
+            affected = note_tags.linked_notes([tag.tag_id])
             NoteTagLink.objects.filter(tag=tag).delete()
             tag.delete()
+            note_tags.reindex_notes(affected)
         note_tags.bump_all_families(team_id)
         return Response({"message": "Tag deleted."}, status=status.HTTP_200_OK)
 
