@@ -500,7 +500,9 @@ class TestPrune(LogBase):
 
     def test_the_prune_has_an_index_to_walk(self):
         names = {c.name for c in AgentCall._meta.indexes}
-        self.assertEqual(names, {"agentcall_user_ts", "agentcall_run", "agentcall_ts"})
+        self.assertEqual(
+            names, {"agentcall_user_ts", "agentcall_run", "agentcall_ts", "agentcall_team_ts"}
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 "select indexname from pg_indexes where tablename = %s",

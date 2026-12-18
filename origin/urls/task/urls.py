@@ -36,6 +36,7 @@ from origin.views.task.task_import_views import (
     TaskImportUndoView,
     TaskImportView,
 )
+from origin.views.task.task_presence_views import TaskAgentPresenceView
 from origin.views.task.task_progress_views import TaskProgressListView
 from origin.views.task.task_query_search_views import SearchTasksView
 from origin.views.task.task_recent_views import RecentTasksView, RecordTaskOpenView
@@ -104,6 +105,11 @@ urlpatterns = [
     path("api/v2/task/comment/", TaskCommentsView.as_view(), name="add_task_comment"),
     path("api/v2/task/activity/", TaskActivityListView.as_view(), name="task_activity_list"),
     path("api/v2/task/progress/", TaskProgressListView.as_view(), name="task_progress_list"),
+    path(
+        "api/v2/task/agentPresence/",
+        TaskAgentPresenceView.as_view(http_method_names=["get", "options"]),
+        name="task_agent_presence",
+    ),
     path(
         "api/v2/task/activity/reads/",
         TaskChangeReadsView.as_view(http_method_names=["get", "options"]),

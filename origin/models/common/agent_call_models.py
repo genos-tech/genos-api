@@ -114,6 +114,8 @@ class AgentCall(models.Model):
             models.Index(fields=["run_id"], name="agentcall_run"),
             # The daily prune reads "older than 90 days" across all people.
             models.Index(fields=["ts"], name="agentcall_ts"),
+            # "This team's calls in the last 30 minutes" (the task presence hint, MIP-3283).
+            models.Index(fields=["team", "-ts"], name="agentcall_team_ts"),
         ]
 
     def __str__(self) -> str:
