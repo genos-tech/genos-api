@@ -911,6 +911,9 @@ REGISTRY = {
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
         "only the caller's own open questions (decider = request.user)"
     ),
+    "origin.views.task.task_questions_views.TaskQuestionsOfTaskView": checked(
+        "is_team_member", "task_acl_user_ids"
+    ),
     "origin.views.task.task_question_answer_views.AnswerTaskQuestionView": checked(
         "is_team_member", "task_acl_user_ids"
     ),

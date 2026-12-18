@@ -412,6 +412,30 @@ def with_task_questions(
     return {**payload, **task_question_fields(task_id, ctx)}
 
 
+TASK_READ_CAP = 200
+
+
+def questions_on_task(
+    task: TaskMaster, limit: int = TASK_READ_CAP
+) -> tuple[list[TaskQuestion], bool]:
+    """Every question on one task whose comment is still there, oldest first, with whether the task
+    reads as closed (MIP-3352). For the task's comment list, so no time window: an answer given a
+    month ago still shows as answered. The newest `limit` when there are more. The closed check
+    (two queries) runs only when a question is still unanswered."""
+    rows = list(
+        _live(TaskQuestion.objects.filter(task_id=task.task_id))
+        .select_related("decider", "asked_by", "answered_by")
+        .order_by("-comment_id")[:limit]
+    )
+    rows.reverse()
+    closed = (
+        task.task_id in closed_task_ids([task.task_id], task.team_id)
+        if any(not q.answered_at for q in rows)
+        else False
+    )
+    return rows, closed
+
+
 def _decider_qs(ctx: ToolContext):
     return _live(TaskQuestion.objects.filter(team_id=ctx.team_id, decider_id=ctx.user_id)).filter(
         readable_task_q(ctx, "task__")
