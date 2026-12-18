@@ -368,7 +368,7 @@ HINTS: dict[str, str] = {
     "list_project_members": "Pass `cursor` (the `next_cursor` of the answer) for the next page.",
     "list_project_tags": "Pass `cursor` (the `next_cursor` of the answer) for the next page.",
     "list_task_dependencies": "Narrow with project_id or milestone_id.",
-    "list_note_folders": "Nothing narrower exists; open a folder's notes with search_workspace.",
+    "list_note_folders": "Pass `name` or `path` to find folders, or `folder_id` (with `cursor`, `note_title`) for one folder's notes.",
     "list_mention_groups": "Pass `query` to narrow by name, or `group_id` for one group.",
     "list_note_access": "Pass `cursor` (the `next_cursor` of the answer) for the next page.",
     "list_uncompleted_todos": "Pass a smaller date_range_days.",
