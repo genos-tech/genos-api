@@ -234,6 +234,17 @@ def _tool(name: Any):
     return tools.BY_NAME.get(name) if isinstance(name, str) else None
 
 
+def _logged_name(name: Any, tool) -> str:
+    """The name a row carries: the catalog tool's, a hook tool's own (MIP-3294: a read, no target,
+    no content), else `unknown`. A hook tool is no catalog tool, so it would otherwise read as
+    `unknown`, and the Agent Activity view and the presence hint would not see it."""
+    if tool is not None:
+        return tool.name
+    from origin.views.public.mcp import hook_tools  # noqa: PLC0415 - the view imports this module
+
+    return name if isinstance(name, str) and name in hook_tools.HOOK_TOOL_NAMES else UNKNOWN_TOOL
+
+
 def op_for(tool) -> str:
     """The class of a registered tool. `unknown` (no such tool) counts as a read."""
     if tool is None:
@@ -446,7 +457,7 @@ def record(trace: CallTrace, *, now: datetime | None = None) -> AgentCall | None
         # A repeated read collapses only inside ONE run: two conversations that read the same task
         # are two sessions, each with its own row (MIP-2008).
         "run_id": run_id,
-        "tool": tool.name if tool is not None else UNKNOWN_TOOL,
+        "tool": _logged_name(trace.tool_name, tool),
     }
     chars = _result_chars(trace.result)
     collapsible = op == OP_READ and outcome == OUTCOME_OK and len(targets) == 1
