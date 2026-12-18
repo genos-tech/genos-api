@@ -459,26 +459,37 @@ def refresh_personal_notes(note_ids) -> None:
         logging.getLogger(__name__).exception("Failed to refresh note context after a move")
 
 
+def ingest_notes(note_type: int, note_ids, stats, *, abort_after_errors: Optional[int] = None):
+    """Index these notes of one family now, metadata-only when the text is unchanged. Unlike
+    `refresh_notes` it lets an exception reach the caller and records per-note failures in
+    `stats.errors`, so a batch command can stop on the first one (MIP-3297)."""
+    ids = sorted({int(n) for n in note_ids})
+    if not ids:
+        return
+    from origin.search_engine.ingestion import _ingest_stream  # noqa: PLC0415
+
+    if note_type == NOTE_TYPE_PERSONAL:
+        stream = iter_personal_note_chunks(note_ids=ids)
+    elif note_type == NOTE_TYPE_TASK:
+        stream = iter_task_note_chunks(note_ids=ids)
+    elif note_type == NOTE_TYPE_CHAT:
+        stream = iter_chat_note_chunks(note_ids=ids)
+    else:
+        raise ValueError(f"Unknown note type {note_type}")
+    _ingest_stream(stream, stats, dry_run=False, abort_after_errors=abort_after_errors)
+
+
 def refresh_notes(note_type: int, note_ids) -> None:
     """Re-index these notes of one family now (a tag change, MIP-3277). The text is unchanged,
     so this is the metadata-only lane: no embedding, and `ts_updated_at` stays put so the
     sidebar order does not move. Best-effort like `refresh_personal_notes`: the change is
     already committed and a full reindex reconciles."""
-    ids = sorted({int(n) for n in note_ids})
-    if not ids:
+    if note_type not in (NOTE_TYPE_PERSONAL, NOTE_TYPE_TASK, NOTE_TYPE_CHAT):
         return
     try:
-        from origin.search_engine.ingestion import IngestionStats, _ingest_stream  # noqa: PLC0415
+        from origin.search_engine.ingestion import IngestionStats  # noqa: PLC0415
 
-        if note_type == NOTE_TYPE_PERSONAL:
-            stream = iter_personal_note_chunks(note_ids=ids)
-        elif note_type == NOTE_TYPE_TASK:
-            stream = iter_task_note_chunks(note_ids=ids)
-        elif note_type == NOTE_TYPE_CHAT:
-            stream = iter_chat_note_chunks(note_ids=ids)
-        else:
-            return
-        _ingest_stream(stream, IngestionStats(), dry_run=False)
+        ingest_notes(note_type, note_ids, IngestionStats())
     except Exception:  # noqa: BLE001
         import logging  # noqa: PLC0415
 
