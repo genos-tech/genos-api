@@ -96,7 +96,7 @@ class TheSizeBudget(SimpleTestCase):
     def test_the_whole_text_fits_the_budget_with_room_under_the_old_2048_cap(self):
         n = len(core_rules.INSTRUCTIONS)
         self.assertLessEqual(n, core_rules.MAX_CHARS)
-        # about 2,000 today; if it grows past this on purpose, change MAX_CHARS in the same PR
+        # about 3,800 today; if it grows past this on purpose, change MAX_CHARS in the same PR
         self.assertGreater(n, len(protocol.LEGACY_INSTRUCTIONS))
 
     def test_the_safety_rules_come_first_and_end_inside_the_first_512_characters(self):
@@ -173,7 +173,7 @@ class TheSharedParagraphIsPinned(SimpleTestCase):
         # 254 words with "Every status change gets a comment saying why." (MIP-1997); 311 with the
         # "check what changed" rule (MIP-2801, approved wording); 324 with "name it by its title, never
         # by an internal id" (MIP-3045); 369 with the Pending / Blocked rule (MIP-3089); 302 condensed
-        # (MIP-3104); 321 with what each status means (MIP-3106).
+        # (MIP-3104); 321 with what each status means (MIP-3106); 366 with the three agent habits (MIP-3288).
         self.assertLessEqual(len(core_rules.WORKING_RULES.split()), 370)
 
     def test_it_says_what_each_status_means(self):
@@ -296,6 +296,21 @@ class TheRulesAreScopedAndSafe(SimpleTestCase):
         text = core_rules.INSTRUCTIONS
         end = text.index("Read only what a new entry points to.")
         self.assertLess(end, 2048 - 100)
+
+    def test_the_three_agent_habits_are_there_and_name_no_unpublished_tool(self):
+        """MIP-3288: presence is a hint, read what changed, record an answer heard elsewhere. The tool
+        that records an answer is published only while AGENT_QUESTIONS is on, so it is named in plain
+        words (a backticked name would have to be a published tool) and hedged with "if you have it"."""
+        text = core_rules.INSTRUCTIONS
+        for phrase in (
+            "a hint, not a lock",
+            "if it matters, ask the user",
+            "never wait on it or change a status for it",
+            "record_question_answer if you have it",
+        ):
+            self.assertIn(phrase, text)
+        self.assertNotIn("`record_question_answer`", text)
+        self.assertIn("(`get_task`, the few latest `get_task_history` entries", text)
 
     def test_a_sentence_naming_a_content_field_is_hedged_in_both_texts(self):
         """The rule of `test_what_we_advertise_is_what_a_caller_finds`, against both texts: an older
