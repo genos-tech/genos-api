@@ -271,12 +271,21 @@ class TestListAndCreate(ScheduleViewBase):
         )
         self.assertIn("runDate", once)
 
-    def test_run_now_makes_a_one_time_schedule_and_runs_it_in_the_same_request(self):
-        res = self.client.post(
-            LIST,
-            self.body(name="Right now", frequency="once", timeOfDay="03:00", runNow=True),
-            format="json",
+    def _run_now_at(self, local_clock: str, sent_time: str):
+        """Post a run-now schedule while the member's clock (Tokyo) reads `local_clock`.
+
+        The clock is pinned, so the test does not depend on when it runs (MIP-3393: it failed
+        at 03:00 JST, the time the form happened to send)."""
+        hour, minute = (int(part) for part in local_clock.split(":"))
+        pinned = timezone.now().astimezone(user_zone(self.user)).replace(
+            hour=hour, minute=minute, second=0, microsecond=0
         )
+        with mock.patch.object(schedules, "timezone", mock.Mock(now=lambda: pinned)):
+            res = self.client.post(
+                LIST,
+                self.body(name="Right now", frequency="once", timeOfDay=sent_time, runNow=True),
+                format="json",
+            )
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(
             res.data["run"], {"status": "ok", "error": "", "title": "Your day (today)", "items": 2}
@@ -287,8 +296,16 @@ class TestListAndCreate(ScheduleViewBase):
         self.assertEqual(row["lastStatus"], "ok")
         self.assertIsNotNone(row["lastRun"])
         # The time the form sent is not the time used: it is now, in the member's zone.
-        self.assertNotEqual(row["timeOfDay"], "03:00")
+        self.assertEqual(row["timeOfDay"], local_clock)
+        self.assertNotEqual(row["timeOfDay"], sent_time)
         self.assertEqual(MemberSchedule.objects.count(), 1)
+
+    def test_run_now_makes_a_one_time_schedule_and_runs_it_in_the_same_request(self):
+        self._run_now_at("14:25", sent_time="03:00")
+
+    def test_run_now_uses_the_clock_even_when_it_reads_the_default_time_of_day(self):
+        # The clock reads 03:00 (the default time of day): the form sends another time.
+        self._run_now_at("03:00", sent_time="09:00")
 
     def test_run_now_is_refused_for_a_recurring_schedule_and_makes_nothing(self):
         res = self.client.post(LIST, self.body(frequency="daily", runNow=True), format="json")
