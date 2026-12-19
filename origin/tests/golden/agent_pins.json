@@ -106,12 +106,12 @@
       "declaration:edit_note_block:on": "52892fbabb1b3cd155fea0499ac9d5919811e3afdd541c1648901d4822556b67",
       "declaration:get_note:off": "cacc946cd3905f003a4812187ea8367c81352f58385421dcba239bbfb4499f75",
       "declaration:get_note:on": "01855398aec161cd23435e45b4ec1b2cb6628b82bdaafacfff1bfdff118cc769",
-      "declaration:save_html_note": "9f6a92c3bb6e8cf858ca6f3909ac7c0942f1a251b84dcfab0d6b76d25d972e30",
+      "declaration:save_html_note": "06d8c919d472ca5b74c63ffc5181bedea22a00c79dc86ed7dcacc658de43a302",
       "declaration:update_note:off": "d2591211354df0280a9a96578802c3774badbec15c8984fdcdc4971b8a944cd4",
       "declaration:update_note:on": "d2591211354df0280a9a96578802c3774badbec15c8984fdcdc4971b8a944cd4",
       "guard:html_text_edit": "62391efd547d7c9c3a2f50d65152311b218151bc04181679de23d1fc8e1a98d0",
-      "prompt:make_html_note:can_save": "49bd1de74c1ba04b4c9101c45ccb91c8ae770ff9a5c57bdc289c70800802f0cf",
-      "prompt:make_html_note:read_only": "0777b5cf8f79b10f1e3a6d0ea357e8199f70d5d55391cf4dc71169124c184aaa",
+      "prompt:make_html_note:can_save": "eb3e8aff15fa4f21d95fc2c60fdbdc7d352cc2b51b446d8142e8b2a0d82998e8",
+      "prompt:make_html_note:read_only": "06685ce8944cace01a12f2ca23ccd2a16a030f4ee0e8fd35c9d8825443f3fac4",
       "prompts:list": "8eecbd4e13b52e23480cfc8dc82175c7399d643b8572d874dd712db1e037a5ff"
     },
     "test_mcp_search_rewrite": {

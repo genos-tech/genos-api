@@ -121,6 +121,42 @@ class ScanTests(SimpleTestCase):
                 self.assertTrue(found["message"] and found["fix"])
                 self.assertGreaterEqual(found["count"], 1)
 
+    def test_the_clipboard_api_without_execcommand_is_warned_about(self):
+        """MIP-3409: the viewer blocks navigator.clipboard; execCommand('copy') is the way that works."""
+        only_api = page(
+            "<button id=c>Copy</button><script>c.onclick = () => navigator.clipboard.writeText('x')</script>"
+        )
+        inline = page("<button onclick=\"navigator.clipboard.writeText('x')\">Copy</button>")
+        for name, html in {"script": only_api, "inline handler": inline}.items():
+            with self.subTest(case=name):
+                scan = html_notes.scan_html(html)
+                found = [w for w in scan.warnings if w["code"] == "clipboard_api"]
+                self.assertEqual(len(found), 1, scan.warnings)
+                self.assertIn("execCommand('copy')", found[0]["fix"])
+                self.assertIn(found[0]["fix"], html_notes.suggestions_for(scan.warnings))
+
+    def test_a_page_that_also_uses_execcommand_gets_no_clipboard_warning(self):
+        same_script = page(
+            "<script>function copy(t){ if (navigator.clipboard) navigator.clipboard.writeText(t);"
+            " else { document.execCommand('copy'); } }</script>"
+        )
+        other_script = page(
+            "<script>const a = () => navigator.clipboard.writeText('x')</script>"
+            "<script>const b = () => document.execCommand ('copy')</script>"
+        )
+        for name, html in {"same script": same_script, "two scripts": other_script}.items():
+            with self.subTest(case=name):
+                self.assertNotIn("clipboard_api", codes(html_notes.scan_html(html)))
+
+    def test_a_page_with_no_clipboard_use_gets_no_clipboard_warning(self):
+        plain = page(
+            "<script>const rows=[1,2]; document.title += rows.length</script><p>clipboard</p>"
+        )
+        self.assertNotIn("clipboard_api", codes(html_notes.scan_html(plain)))
+        # visible text that names the API is not a use of it
+        text_only = page("<p>Use navigator.clipboard sparingly</p>")
+        self.assertNotIn("clipboard_api", codes(html_notes.scan_html(text_only)))
+
     def test_more_ways_to_the_network_and_storage_are_found(self):
         cases = {
             "network_call": [
