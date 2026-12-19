@@ -22,7 +22,8 @@ GENERATION_RULES: tuple[str, ...] = (
     "Draw charts and diagrams with inline SVG, or <canvas> and plain JavaScript. Put small "
     "images in as data: URIs. Use the system font stack.",
     "Do not submit forms, call window.open, change location, or use localStorage, "
-    "sessionStorage or cookies.",
+    "sessionStorage or cookies. The clipboard API (navigator.clipboard) is blocked too: a Copy "
+    "button selects the text and calls document.execCommand('copy').",
     "Embed the data in the page (a JSON object in a <script> tag).",
     "Support light and dark themes (prefers-color-scheme). Give every <svg> or <canvas> a <title> "
     "and <desc> (or aria-label) that says its structure in words, e.g. 'frontend -> genos-api "

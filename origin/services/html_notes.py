@@ -152,6 +152,12 @@ _ADVICE: dict[str, tuple[str, str]] = {
         "Keep state in JavaScript variables; it lasts while the page is open. Embed anything that "
         "must persist.",
     ),
+    "clipboard_api": (
+        "The script uses navigator.clipboard and never execCommand. The viewer blocks the "
+        "clipboard API, so a Copy button copies nothing.",
+        "In the click handler select the text (a <textarea> or the element's contents with a "
+        "Range) and call document.execCommand('copy'); drop navigator.clipboard.",
+    ),
     "diagram_no_description": (
         "An <svg> or <canvas> has no text description. An agent that reads the note gets the "
         "diagram's labels but not how its parts connect.",
@@ -168,6 +174,8 @@ _NAVIGATION_RE = re.compile(
     r"\blocation\s*(?:\.\s*href\s*=(?!=)|\.\s*(?:assign|replace)\s*\(|=(?!=))"
 )
 _STORAGE_RE = re.compile(r"\b(localStorage|sessionStorage|indexedDB|document\s*\.\s*cookie)\b")
+_CLIPBOARD_RE = re.compile(r"\bnavigator\s*\.\s*clipboard\b")
+_EXEC_COMMAND_RE = re.compile(r"\bexecCommand\s*\(")
 _CSS_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?['\"]?([^'\")\s;]+)", re.IGNORECASE)
 _FONT_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com", "use.typekit.net", "fonts.bunny.net")
 _NO_TEXT_TAGS = frozenset({"script", "style", "noscript", "template", "head", "iframe", "object"})
@@ -250,6 +258,10 @@ class _Scanner(HTMLParser):
         self._in_svg_title = False
         self._in_script = False
         self._in_style = False
+        # MIP-3409: the clipboard API is judged for the whole page (a copy helper in one script,
+        # its fallback in another), so these two are set while scanning and read in `warnings`.
+        self._uses_clipboard_api = False
+        self._uses_exec_command = False
         # code -> [how many times, the first few distinct examples]: bounded however hostile the page
         self._found: dict[str, list] = {}
         self.text_len = 0
@@ -265,6 +277,8 @@ class _Scanner(HTMLParser):
 
     def warnings(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
+        if self._uses_clipboard_api and not self._uses_exec_command:
+            self._hit("clipboard_api", "navigator.clipboard")
         for code in _ADVICE:  # a fixed, readable order
             found = self._found.get(code)
             if not found:
@@ -300,6 +314,14 @@ class _Scanner(HTMLParser):
             self._hit("navigation")
         if _STORAGE_RE.search(script):
             self._hit("storage", _STORAGE_RE.search(script).group(1))
+        self._scan_clipboard(script)
+
+    def _scan_clipboard(self, code: str) -> None:
+        """Note whether `code` (a script, or an on* handler) uses the clipboard API or execCommand."""
+        if _CLIPBOARD_RE.search(code):
+            self._uses_clipboard_api = True
+        if _EXEC_COMMAND_RE.search(code):
+            self._uses_exec_command = True
 
     # -- the parser's events ----------------------------------------------------------------------
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -362,6 +384,9 @@ class _Scanner(HTMLParser):
                 self._hit("remote_image", href)
         if a.get("style"):
             self._scan_css(a["style"])
+        for key, value in a.items():
+            if key.startswith("on") and value:  # onclick="navigator.clipboard.writeText(...)"
+                self._scan_clipboard(value)
         if tag in _NO_TEXT_TAGS and tag not in _VOID_TAGS:
             self._skip_depth += 1
 
