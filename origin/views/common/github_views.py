@@ -51,6 +51,7 @@ from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliverySt
 from origin.models.task.task_models import TaskMaster, TaskNumberAlias
 from origin.services import github_app as github_app_service
 from origin.services import pr_signals
+from origin.services.github_app_link import connections_block
 from origin.services.github_app_webhook import app_team_ids_for_repo
 from origin.services.github_credential import (
     CredentialResolver,
@@ -432,6 +433,7 @@ class GithubAccessibleReposView(APIView):
             )
             entry["repo_count"] += 1
 
+        installations: list[dict] = []
         client_id = settings.GITHUB_OAUTH_CLIENT_ID
         manage_url = (
             f"https://github.com/settings/connections/applications/{client_id}"
@@ -449,6 +451,13 @@ class GithubAccessibleReposView(APIView):
                 if settings.GITHUB_APP_SLUG
                 else None
             )
+            # One row per account the team's App is installed on, each with ITS OWN settings page
+            # (MIP-3419): the generic link above cannot say which account it means, so a person
+            # with a personal account and several organizations could not reach the right one.
+            # Public facts only, the same the Connections card already shows.
+            installations = connections_block(request.user, request.GET.get("team_id"))[
+                "installations"
+            ]
         return Response(
             {
                 "repos": repos,
@@ -457,6 +466,7 @@ class GithubAccessibleReposView(APIView):
                 "owners": sorted(owners.values(), key=lambda o: o["login"].lower()),
                 "truncated": len(repos) >= self._PER_PAGE,
                 "manage_url": manage_url,
+                "installations": installations,
             }
         )
 

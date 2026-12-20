@@ -198,3 +198,61 @@ class AccessibleReposManageUrlTests(TestCase):
             self.client.get(REPOS).data["manage_url"],
             "https://github.com/apps/genos-test-app/installations/new",
         )
+
+
+class AccessibleReposInstallationsTests(TestCase):
+    """MIP-3419: the Repository access panel gets one settings link per installed account."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="multi-org", email="multi-org@example.com", password="pw123456"
+        )
+        self.team = TeamMaster.objects.create(
+            team_name="Genos", team_email="genos@example.com", owner=self.user
+        )
+        TeamMembers.objects.create(team=self.team, attendee=self.user)
+        self.client.force_authenticate(user=self.user)
+        ConnectedAccount.objects.create(
+            user=self.user,
+            provider="github_app",
+            provider_user_id="123",
+            access_token_encrypted="placeholder",
+        )
+
+    def _install(self, installation_id, login, type_):
+        inst = GithubAppInstallation.objects.create(
+            installation_id=installation_id, account_login=login, account_type=type_
+        )
+        GithubAppInstallationTeam.objects.create(installation=inst, team=self.team)
+
+    @override_settings(**ON)
+    @mock.patch("origin.views.common.github_views.get_valid_access_token", return_value="tok")
+    @mock.patch("origin.views.common.github_views.requests.get")
+    def test_each_installed_account_has_its_own_settings_link(self, mock_get, _tok):
+        self._install(11, "genos-tech", "Organization")
+        self._install(12, "kentarokamiyajp", "User")
+        mock_get.return_value = _ok([])
+        rows = self.client.get(REPOS).data["installations"]
+        self.assertEqual(
+            {r["account_login"]: r["manage_url"] for r in rows},
+            {
+                "genos-tech": "https://github.com/organizations/genos-tech/settings/installations/11",
+                "kentarokamiyajp": "https://github.com/settings/installations/12",
+            },
+        )
+
+    @override_settings(GITHUB_APP_ENABLED=False)
+    @mock.patch("origin.views.common.github_views.get_valid_access_token", return_value="tok")
+    @mock.patch("origin.views.common.github_views.requests.get")
+    def test_a_legacy_connection_has_no_installations(self, mock_get, _tok):
+        ConnectedAccount.objects.all().delete()
+        ConnectedAccount.objects.create(
+            user=self.user,
+            provider="github",
+            provider_user_id="123",
+            access_token_encrypted="placeholder",
+        )
+        self._install(11, "genos-tech", "Organization")
+        mock_get.return_value = _ok([])
+        self.assertEqual(self.client.get(REPOS).data["installations"], [])
