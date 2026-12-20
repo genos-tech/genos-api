@@ -256,3 +256,24 @@ class AccessibleReposInstallationsTests(TestCase):
         self._install(11, "genos-tech", "Organization")
         mock_get.return_value = _ok([])
         self.assertEqual(self.client.get(REPOS).data["installations"], [])
+
+    @override_settings(**ON)
+    @mock.patch("origin.views.common.github_views.get_valid_access_token", return_value="tok")
+    @mock.patch("origin.views.common.github_views.requests.get")
+    def test_each_account_gets_an_install_link_aimed_at_it(self, mock_get, _tok):
+        """MIP-3419: the personal account's "Not installed" link must open the install page for
+        THAT account (its GitHub id), not the generic page that lands on the organization."""
+        repo = {
+            "full_name": "kentarokamiyajp/investing-assistant",
+            "name": "investing-assistant",
+            "private": True,
+            "html_url": "https://github.com/kentarokamiyajp/investing-assistant",
+            "updated_at": "2026-12-20T00:00:00Z",
+            "owner": {"login": "kentarokamiyajp", "type": "User", "id": 4242},
+        }
+        mock_get.return_value = _ok([repo])
+        owner = self.client.get(REPOS).data["owners"][0]
+        self.assertEqual(
+            owner["install_url"],
+            "https://github.com/apps/genos-test-app/installations/new/permissions?target_id=4242",
+        )
