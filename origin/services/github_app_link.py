@@ -51,7 +51,9 @@ from origin.models.common.github_app_models import (
     GithubAppInstallationTeam,
 )
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.user_models import ConnectedAccount
 from origin.services.member_roles import can_manage, resolve_team_role
+from origin.services.oauth.tokens import get_valid_access_token
 from origin.views.utils.scope_guards import is_team_member
 
 log = logging.getLogger(__name__)
@@ -218,11 +220,54 @@ def team_has_active_installation(team: TeamMaster) -> bool:
 # ---- the install URL -----------------------------------------------------------------------
 
 
-def install_url(*, state: str) -> str:
+def install_url(*, state: str, account_id: Optional[int] = None) -> str:
     """GitHub's "install the app" page for this App. The person picks the account or organization
-    and its repositories there (a non-owner can send the owner an install request)."""
+    and its repositories there (a non-owner can send the owner an install request). With an
+    `account_id` (GitHub's numeric id) the page opens on that account (MIP-3419)."""
     slug = quote(settings.GITHUB_APP_SLUG, safe="")
-    return f"https://github.com/apps/{slug}/installations/new?{urlencode({'state': state})}"
+    base = f"https://github.com/apps/{slug}/installations/new"
+    if account_id is None:
+        return f"{base}?{urlencode({'state': state})}"
+    return f"{base}/permissions?{urlencode({'target_id': account_id, 'state': state})}"
+
+
+def parse_account_id(raw) -> Optional[int]:
+    """A GitHub account id from a request body, or None. It only chooses which of GitHub's own
+    pages opens; it never decides what is linked."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if 0 < raw < 10**18 else None
+    return parse_installation_hint(raw)
+
+
+def installed_but_not_linked(*, user, team: TeamMaster, account_id: Optional[int]) -> bool:
+    """Is the App already installed on this account (no id: the person's own) while this team has
+    no link to it (MIP-3419)? GitHub's install page then only shows the installation's settings
+    and never comes back to Genos, so the connect has to go through authorize instead, which
+    links what is already there.
+
+    Asked with the person's own App token, so it says nothing about accounts they cannot see.
+    Any failure reads as "no": the install page is the normal path."""
+    account = ConnectedAccount.objects.filter(user=user, provider="github_app").first()
+    if account is None:
+        return False
+    target = str(account_id) if account_id is not None else str(account.provider_user_id)
+    try:
+        listed = list_user_installations(get_valid_access_token(account))
+    except Exception as exc:  # noqa: BLE001 - a dead grant, a refresh or a listing that failed
+        log.warning("GitHub App installed-but-not-linked check failed: %s", type(exc).__name__)
+        return False
+    linked = set(
+        GithubAppInstallationTeam.objects.filter(team=team).values_list(
+            "installation__installation_id", flat=True
+        )
+    )
+    return any(
+        str(i.account_id) == target and i.installation_id not in linked
+        for i in listed
+        if i.account_id is not None
+    )
 
 
 # ---- the check ------------------------------------------------------------------------------

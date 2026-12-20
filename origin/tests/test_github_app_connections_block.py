@@ -260,20 +260,17 @@ class AccessibleReposInstallationsTests(TestCase):
     @override_settings(**ON)
     @mock.patch("origin.views.common.github_views.get_valid_access_token", return_value="tok")
     @mock.patch("origin.views.common.github_views.requests.get")
-    def test_each_account_gets_an_install_link_aimed_at_it(self, mock_get, _tok):
-        """MIP-3419: the personal account's "Not installed" link must open the install page for
-        THAT account (its GitHub id), not the generic page that lands on the organization."""
+    def test_each_owner_carries_its_github_id_and_no_bare_install_link(self, mock_get, _tok):
+        """MIP-3419: a plain install link has no signed state, so it would install and never link."""
         repo = {
-            "full_name": "kentarokamiyajp/investing-assistant",
-            "name": "investing-assistant",
-            "private": True,
-            "html_url": "https://github.com/kentarokamiyajp/investing-assistant",
+            "full_name": "octo/public",
+            "name": "public",
+            "private": False,
+            "html_url": "https://github.com/octo/public",
             "updated_at": "2026-12-20T00:00:00Z",
-            "owner": {"login": "kentarokamiyajp", "type": "User", "id": 4242},
+            "owner": {"login": "octo", "type": "User", "id": 4242},
         }
         mock_get.return_value = _ok([repo])
         owner = self.client.get(REPOS).data["owners"][0]
-        self.assertEqual(
-            owner["install_url"],
-            "https://github.com/apps/genos-test-app/installations/new/permissions?target_id=4242",
-        )
+        self.assertEqual(owner["account_id"], 4242)
+        self.assertNotIn("install_url", owner)

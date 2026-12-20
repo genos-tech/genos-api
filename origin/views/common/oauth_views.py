@@ -386,6 +386,10 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
     def _github_app_url(request: Request, provider: OAuthProvider, next_path) -> Response:
         """The install page when the team has no installation yet, else the authorize page.
 
+        `install: true` asks for one more account (MIP-3419): the install page even though the team
+        has an installation, opened on `install_account_id` when given. The state is signed as for
+        any connect: without it the callback cannot tell the team and links nothing.
+
         The team is checked here (a member who may manage it) so a person who could not link the
         result is not sent through GitHub for nothing; the callback checks again.
         """
@@ -402,12 +406,20 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
             team_id=str(team.team_id),
             bind=_bind_hash(bind),
         )
-        if github_app_link.team_has_active_installation(team):
+        account_id = None
+        if request.data.get("install") is True:
+            account_id = github_app_link.parse_account_id(request.data.get("install_account_id"))
+            authorize = github_app_link.installed_but_not_linked(
+                user=request.user, team=team, account_id=account_id
+            )
+        else:
+            authorize = github_app_link.team_has_active_installation(team)
+        if authorize:
             url = provider.authorize_url(
                 state=state, intent="connect", redirect_uri=_redirect_uri("github_app")
             )
         else:
-            url = github_app_link.install_url(state=state)
+            url = github_app_link.install_url(state=state, account_id=account_id)
         response = Response({"url": url})
         _set_bind_cookie(response, "github_app", bind)
         return response

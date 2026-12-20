@@ -429,23 +429,17 @@ class GithubAccessibleReposView(APIView):
             )
             entry = owners.setdefault(
                 owner_login,
-                {"login": owner_login, "type": owner_type, "repo_count": 0},
+                {
+                    "login": owner_login,
+                    "type": owner_type,
+                    # GitHub's numeric id: the panel sends it back to open the App's install page
+                    # on this account (MIP-3419). Not a link: an install started from a plain link
+                    # carries no signed state, so the callback could not link it to the team.
+                    "account_id": (item.get("owner") or {}).get("id"),
+                    "repo_count": 0,
+                },
             )
             entry["repo_count"] += 1
-            # Install the App on THIS account (MIP-3419): GitHub's install page opened with the
-            # account's numeric id goes straight to it, where the generic page cannot say which
-            # of a person's accounts is meant. Built from GitHub's own id, never from the request.
-            owner_id = (item.get("owner") or {}).get("id")
-            if (
-                settings.GITHUB_APP_ENABLED
-                and settings.GITHUB_APP_SLUG
-                and isinstance(owner_id, int)
-                and not isinstance(owner_id, bool)
-            ):
-                entry["install_url"] = (
-                    f"https://github.com/apps/{quote(settings.GITHUB_APP_SLUG, safe='')}"
-                    f"/installations/new/permissions?target_id={owner_id}"
-                )
 
         installations: list[dict] = []
         client_id = settings.GITHUB_OAUTH_CLIENT_ID
