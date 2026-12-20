@@ -325,6 +325,103 @@ class InitiateTests(_Base):
         self.assertEqual(self._post("github_app").status_code, 503)
 
 
+@override_settings(**APP)
+class InstallOnAnotherAccountTests(_Base):
+    """MIP-3419: a team that already has an installation adds one on another account."""
+
+    PERSONAL = 9001
+
+    def setUp(self):
+        super().setUp()
+        self._link(7001)
+        ConnectedAccount.objects.create(
+            user=self.owner,
+            provider="github_app",
+            provider_user_id=str(self.PERSONAL),
+            access_token_encrypted=crypto.encrypt(USER_TOKEN),
+        )
+
+    def _start(self, installations=(), **body):
+        with GitHubStub(installations):
+            resp = self.client.post(
+                INITIATE.format("github"),
+                {"intent": "connect", "install": True, **body},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 200)
+        return resp, urlparse(resp.json()["url"])
+
+    def _personal(self, installation_id=7002, **kw):
+        return _installation(installation_id, "octo", "User", account_id=self.PERSONAL, **kw)
+
+    def test_the_install_page_opens_on_the_chosen_account_with_a_signed_state(self):
+        _, url = self._start([_installation(7001)], install_account_id=self.PERSONAL)
+        self.assertEqual(url.path, "/apps/genos-test-app/installations/new/permissions")
+        query = parse_qs(url.query)
+        self.assertEqual(query["target_id"], [str(self.PERSONAL)])
+        self.assertEqual(_verify_state(query["state"][0])["team_id"], str(self.team.team_id))
+
+    def test_without_an_account_the_person_picks_on_github(self):
+        _, url = self._start([_installation(7001)])
+        self.assertEqual(url.path, "/apps/genos-test-app/installations/new")
+        self.assertIn("state", parse_qs(url.query))
+
+    def test_the_whole_round_trip_links_the_second_account(self):
+        resp, url = self._start([_installation(7001)], install_account_id=self.PERSONAL)
+        state = parse_qs(url.query)["state"][0]
+        with GitHubStub([_installation(7001), self._personal()]):
+            back = self._callback(
+                cookie=resp.cookies[GITHUB_APP_BIND_COOKIE].value,
+                code="c",
+                state=state,
+                installation_id="7002",
+                setup_action="install",
+            )
+        self.assertEqual(back["Location"], "https://app.example.test/workspace/integrations")
+        self.assertEqual(
+            set(
+                GithubAppInstallationTeam.objects.filter(team=self.team).values_list(
+                    "installation__account_login", flat=True
+                )
+            ),
+            {"genos-tech", "octo"},
+        )
+
+    def test_already_installed_but_not_linked_goes_through_authorize(self):
+        listed = [_installation(7001), self._personal()]
+        for body in ({"install_account_id": self.PERSONAL}, {}):
+            with self.subTest(body=body):
+                _, url = self._start(listed, **body)
+                self.assertEqual(url.path, "/login/oauth/authorize")
+
+    def test_already_linked_opens_the_install_page_not_authorize_again(self):
+        _, url = self._start([_installation(7001)], install_account_id=5000)
+        self.assertEqual(url.path, "/apps/genos-test-app/installations/new/permissions")
+
+    def test_a_listing_that_fails_still_gives_the_install_page(self):
+        with mock.patch(GET, side_effect=requests.ConnectionError()):
+            resp = self.client.post(
+                INITIATE.format("github"),
+                {"intent": "connect", "install": True, "install_account_id": self.PERSONAL},
+                format="json",
+            )
+        self.assertIn("/installations/new/permissions?target_id=9001", resp.json()["url"])
+
+    def test_a_value_that_is_not_an_id_never_reaches_the_url(self):
+        for value in ("1&state=x", "../evil", -1, True, 1.5, [], {"a": 1}):
+            with self.subTest(value=value):
+                _, url = self._start([], install_account_id=value)
+                self.assertEqual(url.path, "/apps/genos-test-app/installations/new")
+                self.assertNotIn("target_id", parse_qs(url.query))
+
+    def test_a_viewer_still_cannot_start_it(self):
+        self.client.force_authenticate(user=self._viewer())
+        resp = self.client.post(
+            INITIATE.format("github"), {"intent": "connect", "install": True}, format="json"
+        )
+        self.assertEqual(resp.status_code, 403)
+
+
 @override_settings(**OLD)
 class SwitchOffTests(_Base):
     def test_off_the_connect_button_still_gets_the_legacy_repo_flow(self):
