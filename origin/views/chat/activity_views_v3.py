@@ -313,7 +313,7 @@ class ActivityListView(AuthenticatedAPIView):
     and `unread_ids` (those still unread): ids only, both `null` above `_MAX_LISTED_IDS`. A
     cached row missing from `ids` is gone; one missing from `unread_ids` has been read. The same
     flag re-serves a cached row whose message was edited or reacted to since `since`, not only a
-    deleted one.
+    deleted one. A task row kept from a chat the caller cannot read is re-served the same way.
     """
 
     def get(self, request):
@@ -378,14 +378,16 @@ class ActivityListView(AuthenticatedAPIView):
         # A task row (`TASK_ROW_Q`) in a project chat the caller cannot read, of a task they CAN
         # open (the assignee or reporter who is not on the project), is kept: the row is about
         # the task, so the task's rule decides, the one the mention card uses. Nothing else of
-        # such a chat is kept.
+        # such a chat is kept. Over the feed's whole window on every page: a delta's later page
+        # re-serves rows older than `since` (below).
+        feed_start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
         task_kept = task_readable_row_ids(
             request.user.id,
             Activity.objects.filter(
                 ~Q(channel_id__in=readable),
                 channel_id__isnull=False,
                 recipient=request.user,
-                ts_created_at__gte=window,
+                ts_created_at__gte=min(since, feed_start),
                 **narrowing,
             ),
             limit=_MAX_TOMBSTONES,
@@ -396,25 +398,29 @@ class ActivityListView(AuthenticatedAPIView):
         # the copy. Driven from the few messages updated since `since` (`msg_channel_updated_idx`),
         # not from the user's rows; the window is the feed's own, the same on every page, so a
         # later page still finds them. No query on a first load (`since` is already the start).
-        feed_start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
         # With `read_state` any update counts (an edit, a reaction), not only a delete: the
         # client no longer reloads the window to pick those up (MIP-2722).
         changed = {} if read_state else {"deleted_at__isnull": False}
         changed_since: tuple = ()
         if since > feed_start:
-            changed_since = tuple(
-                Activity.objects.filter(
-                    recipient=request.user,
-                    ts_created_at__gte=feed_start,
-                    ts_created_at__lt=since,
-                    message_id__in=Message.objects.filter(
-                        channel_id__in=readable,
-                        ts_updated_at__gte=since,
-                        **changed,
-                    ).values("id"),
-                    **narrowing,
-                ).values_list("id", flat=True)
+            cached = Activity.objects.filter(
+                recipient=request.user,
+                ts_created_at__gte=feed_start,
+                ts_created_at__lt=since,
+                **narrowing,
             )
+            updated = Message.objects.filter(ts_updated_at__gte=since, **changed)
+            ids = cached.filter(
+                message_id__in=updated.filter(channel_id__in=readable).values("id")
+            ).values_list("id", flat=True)
+            if task_kept:
+                # The kept task rows too, and no other row of their chats. One query still.
+                ids = ids.order_by().union(
+                    cached.filter(id__in=task_kept, message_id__in=updated.values("id"))
+                    .values_list("id", flat=True)
+                    .order_by()
+                )
+            changed_since = tuple(ids)
         qs = (
             Activity.objects.filter(
                 Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
