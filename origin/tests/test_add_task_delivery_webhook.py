@@ -92,7 +92,7 @@ class AddTaskDeliveryWebhookTests(DeliveryBase):
         self.assertTrue(TaskDelivery.objects.filter(task=self.task).exists())
         self.assertFalse(result["webhook_registered"])
         self.assertIn("genos-tech/genos-api", result["webhook_warning"])
-        self.assertIn("couldn't install the Genos webhook", result["__summary__"])
+        self.assertIn("don't reach this task's team", result["__summary__"])
         self.assertIsNone(self._registration())
 
     @mock.patch(f"{GH}.requests.post")
@@ -202,7 +202,7 @@ class AddTaskDeliveryWebhookTests(DeliveryBase):
         mock_post.assert_not_called()
         self.assertIsNone(self._registration())
 
-    @mock.patch("origin.search_engine.agent.tools.add_task_delivery.ensure_repo_webhook")
+    @mock.patch(f"{GH}.ensure_repo_webhook")
     def test_the_webhooks_own_writes_never_call_it(self, mock_ensure):
         sync_pull_request(
             owner="genos-tech",
@@ -249,7 +249,7 @@ class AddTaskDeliveryGithubAppTests(DeliveryBase):
     def assertWarned(self, result):
         self.assertFalse(result["webhook_registered"])
         self.assertIn("genos-tech/genos-api", result["webhook_warning"])
-        self.assertIn("couldn't install the Genos webhook", result["__summary__"])
+        self.assertIn("don't reach this task's team", result["__summary__"])
 
     def test_a_pr_on_a_covered_repo_is_not_warned_about(self):
         _install(self.team, "genos-tech", "genos-api")
@@ -321,6 +321,105 @@ class AddTaskDeliveryGithubAppTests(DeliveryBase):
         self.assertWarned(self._add(pr_url=PR))
 
 
+WARNING_FACT = (
+    "GitHub events from genos-tech/genos-api don't reach this task's team, so this "
+    "link's PR state won't update and PRs on branches named after a task won't link "
+    "themselves."
+)
+FIX_APP = (
+    " To fix it, add the repository to your team's GitHub App installation "
+    "(Settings → Integrations in Genos)."
+)
+FIX_CONNECT = (
+    " To fix it, a repository admin in that team can connect GitHub in Genos and "
+    "record any PR or branch of the repository."
+)
+FIX_REGISTRAR = " To fix it, whoever set up the repository's webhook has to join that team."
+
+
+@override_settings(GITHUB_WEBHOOK_SECRET="test-secret", BACKEND_BASE_URL="https://api.example.com")
+class AddTaskDeliveryHookTeamTests(DeliveryBase):
+    """A per-repo hook writes only into the teams of whoever registered it, and
+    the advice in the warning follows what this server can do (MIP-3565)."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        patcher = mock.patch(
+            "origin.views.common.github_views._fetch_pr_by_number", return_value=None
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.outsider = type(self.user).objects.create_user(
+            username="outsider", email="outsider@example.com", password="x"
+        )
+        TeamMaster.objects.create(team_name="Else", team_email="e@x.com", owner=self.outsider)
+
+    def _add(self):
+        return ADD_TASK_DELIVERY.run({"task_id": self.task.task_id, "pr_url": PR}, self.ctx)
+
+    def _register(self, user, **extra):
+        fields = {"secret": "own-secret", "accepts_shared_secret": False, **extra}
+        return GithubWebhookRegistration.objects.create(
+            owner="genos-tech", repo="genos-api", hook_id=1, registered_by=user, **fields
+        )
+
+    def assertWarning(self, result, text):
+        self.assertFalse(result["webhook_registered"])
+        self.assertEqual(result["webhook_warning"], text)
+        self.assertIn(
+            "GitHub events from genos-tech/genos-api don't reach this task's team",
+            result["__summary__"],
+        )
+
+    def assertNoWarning(self, result):
+        self.assertTrue(result["webhook_registered"])
+        self.assertNotIn("webhook_warning", result)
+
+    def test_a_hook_that_writes_into_no_team_of_the_task_is_warned_about(self):
+        self._register(self.outsider)
+        self.assertWarning(self._add(), WARNING_FACT + FIX_REGISTRAR)
+
+    def test_a_hook_of_a_registrar_who_is_gone_is_warned_about(self):
+        self._register(None)
+        self.assertWarning(self._add(), WARNING_FACT)
+
+    def test_a_hook_of_a_team_member_is_not(self):
+        self._register(self.user)
+        self.assertNoWarning(self._add())
+
+    @override_settings(GITHUB_APP_ENABLED=True)
+    def test_the_app_covering_the_tasks_team_makes_up_for_it(self):
+        self._register(self.outsider)
+        _install(self.team, "genos-tech", "genos-api")
+        self.assertNoWarning(self._add())
+
+    @override_settings(GITHUB_APP_ENABLED=True)
+    def test_with_the_app_the_fix_is_the_installation(self):
+        self._register(self.outsider)
+        self.assertWarning(self._add(), WARNING_FACT + FIX_APP)
+
+    @override_settings(GITHUB_APP_ENABLED=True, GITHUB_CONNECT_REPO_SCOPE_REMOVED=True)
+    def test_with_no_hook_at_all_the_fix_is_the_installation_too(self):
+        self.assertWarning(self._add(), WARNING_FACT + FIX_APP)
+
+    def test_without_the_app_the_fix_is_connecting_github(self):
+        self.assertWarning(self._add(), WARNING_FACT + FIX_CONNECT)
+
+    @override_settings(GITHUB_CONNECT_REPO_SCOPE_REMOVED=True)
+    def test_no_fix_is_named_where_neither_can_work(self):
+        self.assertWarning(self._add(), WARNING_FACT)
+
+    def test_a_row_whose_hook_the_migration_deleted_is_not_a_working_hook(self):
+        self._register(self.user, secret=None)
+        with override_settings(GITHUB_APP_ENABLED=True):
+            self.assertWarning(self._add(), WARNING_FACT + FIX_APP)
+
+    def test_with_the_app_off_a_deleted_hook_gets_no_advice(self):
+        self._register(self.user, secret=None)
+        self.assertWarning(self._add(), WARNING_FACT)
+
+
 class McpDeliveryWebhookWarningTests(McpBase):
     @mock.patch(f"{GH}.crypto.require_keyring", side_effect=crypto.KeyringMissing)
     def test_the_warning_leads_the_mcp_answer(self, _keyring):
@@ -330,5 +429,5 @@ class McpDeliveryWebhookWarningTests(McpBase):
         )
         self.assertFalse(is_error, text)
         first_line = text.splitlines()[0]
-        self.assertIn("couldn't install the Genos webhook on genos-tech/genos-api", first_line)
+        self.assertIn("GitHub events from genos-tech/genos-api don't reach", first_line)
         self.assertIn('"webhook_warning"', text)

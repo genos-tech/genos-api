@@ -358,7 +358,7 @@ class TestEnsureWebhooksForLinks(TestCase):
                 "isGitHub": True,
             },
         ]
-        ensure_webhooks_for_links(self.user, links)
+        ensure_webhooks_for_links(self.user, links, team_id=None)
         mock_ensure.assert_not_called()
 
     @patch("origin.services.github_webhooks.ensure_repo_webhook")
@@ -383,7 +383,7 @@ class TestEnsureWebhooksForLinks(TestCase):
                 "isGitHub": True,
             },
         ]
-        ensure_webhooks_for_links(self.user, links)
+        ensure_webhooks_for_links(self.user, links, team_id=None)
         self.assertEqual(mock_ensure.call_count, 2)
         called_with = {call.args[1:] for call in mock_ensure.call_args_list}
         self.assertEqual(called_with, {("acme", "rocket"), ("acme", "other")})
@@ -399,14 +399,14 @@ class TestEnsureWebhooksForLinks(TestCase):
             {"id": "2", "url": "https://github.com/c/d/pull/2", "title": "y", "isGitHub": True},
         ]
         # Should not raise.
-        ensure_webhooks_for_links(self.user, links)
+        ensure_webhooks_for_links(self.user, links, team_id=None)
         self.assertEqual(mock_ensure.call_count, 2)
 
     def test_handles_non_list_input(self):
         # Defensive: task.links can be None or some garbage shape.
-        ensure_webhooks_for_links(self.user, None)
-        ensure_webhooks_for_links(self.user, "not a list")
-        ensure_webhooks_for_links(self.user, {"some": "dict"})
+        ensure_webhooks_for_links(self.user, None, team_id=None)
+        ensure_webhooks_for_links(self.user, "not a list", team_id=None)
+        ensure_webhooks_for_links(self.user, {"some": "dict"}, team_id=None)
         # No assertion — just confirming nothing raises.
 
 

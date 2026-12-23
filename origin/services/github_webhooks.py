@@ -3,7 +3,8 @@
 The task-save handler calls `ensure_webhooks_for_links` after a successful
 save. For every distinct (owner, repo) referenced by a PR URL in the
 task's `links`, we look up whether we've already registered our PR
-webhook on that repo. If not, we use the saving user's stored GitHub
+webhook on that repo. If not, and the GitHub App does not already send the
+repo's events to the task's team, we use the saving user's stored GitHub
 OAuth token (already has `repo` scope via the "Connect GitHub" flow) to
 call GitHub's `POST /repos/{owner}/{repo}/hooks`.
 
@@ -40,6 +41,7 @@ from origin.models.common.user_models import (
     GithubWebhookRegistration,
 )
 from origin.services import crypto
+from origin.services.github_app_webhook import app_team_ids_for_repo
 from origin.services.oauth.tokens import ReauthRequired, get_valid_access_token
 
 logger = logging.getLogger(__name__)
@@ -552,10 +554,32 @@ def _adopt_existing_hook(
     return None
 
 
-def ensure_webhooks_for_links(user, links) -> None:
+def app_serves_team(owner: str, repo: str, team_id) -> bool:
+    """Whether the GitHub App sends `owner/repo`'s events to `team_id`."""
+    return str(team_id) in {str(t) for t in app_team_ids_for_repo(owner, repo)}
+
+
+def ensure_team_webhook(user, owner: str, repo: str, team_id) -> None:
+    """`ensure_repo_webhook` for a link on a task of `team_id` (MIP-3564): where
+    the GitHub App covers the repo for that team, no hook is added. One the repo
+    already has is still looked after, since other teams may get their events
+    from it."""
+    if (
+        app_serves_team(owner, repo, team_id)
+        and not GithubWebhookRegistration.objects.filter(
+            owner__iexact=owner, repo__iexact=repo
+        ).exists()
+    ):
+        logger.info("ensure_repo_webhook: the GitHub App covers %s/%s; no hook added", owner, repo)
+        return
+    ensure_repo_webhook(user, owner, repo)
+
+
+def ensure_webhooks_for_links(user, links, *, team_id) -> None:
     """Walk a task's `links` list, extract PR URLs, dedupe by (owner,
-    repo), and call `ensure_repo_webhook` once per unique repo. Best-
-    effort: any exception from a single repo doesn't stop the loop."""
+    repo), and call `ensure_team_webhook` once per unique repo, for the task's
+    `team_id`. Best-effort: any exception from a single repo doesn't stop the
+    loop."""
     if not isinstance(links, list):
         logger.info(
             "ensure_webhooks_for_links: `links` is not a list (type=%s); skipping",
@@ -571,7 +595,7 @@ def ensure_webhooks_for_links(user, links) -> None:
             continue
         seen.add(ref)
         try:
-            ensure_repo_webhook(user, ref[0], ref[1])
+            ensure_team_webhook(user, ref[0], ref[1], team_id)
         except Exception:
             logger.exception("ensure_repo_webhook crashed on %s/%s (swallowed)", ref[0], ref[1])
     if not seen:
