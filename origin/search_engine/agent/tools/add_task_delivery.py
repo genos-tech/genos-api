@@ -90,9 +90,9 @@ def _github_pr(user_id: str, owner: str, repo: str, number: int) -> dict | None:
 
 
 def _ensure_webhook(user_id: str, team_id, owner: str, repo: str) -> bool:
-    """True when the repo's events reach the task's team: the GitHub App
-    covers it for that team, or our webhook is on the repo (installed or
-    adopted here). Never raises: the link is recorded either way."""
+    """True when the GitHub App covers the repo for the task's team, or our
+    per-repo webhook is on it (installed or adopted here). Never raises: the
+    link is recorded either way."""
     covered = False
     try:
         covered = str(team_id) in {str(t) for t in app_team_ids_for_repo(owner, repo)}
@@ -104,7 +104,7 @@ def _ensure_webhook(user_id: str, team_id, owner: str, repo: str) -> bool:
             return covered
         return ensure_repo_webhook(user, owner, repo) is not None or covered
     except Exception:
-        logger.exception("add_task_delivery: ensure_repo_webhook crashed on %s/%s", owner, repo)
+        logger.exception("add_task_delivery: webhook check crashed on %s/%s", owner, repo)
         return covered
 
 
