@@ -111,7 +111,7 @@ from origin.services.member_roles import (
 )
 from origin.services.realtime_push import push_memberships_removed
 from origin.views.utils.request_validators import as_uuid
-from origin.views.utils.scope_guards import is_team_member, participates_in_team
+from origin.views.utils.scope_guards import is_guest, is_team_member, participates_in_team
 
 # Note-permission role ids (`views/utils/note_role.py`): 1 owner,
 # 2 editor, 3 viewer. Externals are never owners of a host's folder.
@@ -646,6 +646,56 @@ def grant_admitting(object_type, object_id, user_id) -> ExternalGrant | None:
         if is_team_member(grant.guest_team_id, user_id):
             return grant
     return None
+
+
+def belongs_without_a_share(team_id, user_id) -> bool:
+    """A member or the owner of `team_id`, or a guest the team let in itself.
+
+    `is_guest` is also true of a person a cross-team PROJECT share admitted, and one share is not
+    access to the team's group chats: those ask this, and then `grant_admitting` for that chat.
+
+    A `ProjectMembers` row does not record who wrote it. A guest was let in by the team when they
+    hold a row on a project no share of which names a team they are in, or accepted a guest
+    invitation to a project they are still on (which covers a project that is also shared with
+    their team). Where neither is on record, the share is what admitted them. An accepted
+    invitation is on record only until `housekeeping_prune.team_invites` removes it.
+    """
+    if is_team_member(team_id, user_id):
+        return True
+    if not is_guest(team_id, user_id):
+        return False
+    from origin.models.common.invite_models import TeamInvite
+    from origin.models.project.prj_models import ProjectMembers
+
+    rows = ProjectMembers.objects.filter(team=team_id, attendee=user_id).values_list(
+        "project_id", flat=True
+    )
+    before = set(rows)
+    kind = ExternalGrant.ObjectType.PROJECT
+    shares = [
+        (_object_key(kind, object_id), guest_team_id)
+        for object_id, guest_team_id in ExternalGrant.objects.filter(
+            owner_team_id=team_id, object_type=kind, status=ShareStatus.ACTIVE
+        ).values_list("object_id", "guest_team_id")
+        if _well_formed_id(kind, object_id)
+    ]
+    # Rows read on both sides of the shares: a share that starts or ends between two reads
+    # writes or removes its row with it, so such a row is in only one of them.
+    held = before & set(rows.all())
+    theirs = {
+        guest_team_id
+        for guest_team_id in {guest_team_id for _, guest_team_id in shares}
+        if is_team_member(guest_team_id, user_id)
+    }
+    if held - {project_id for project_id, guest_team_id in shares if guest_team_id in theirs}:
+        return True
+    return TeamInvite.objects.filter(
+        team_id=team_id,
+        accepted_by_id=user_id,
+        status="accepted",
+        member_role=GUEST,
+        project_id__in=held,
+    ).exists()
 
 
 def visible_shares_for_object(object_type, object_id, user) -> list[dict]:

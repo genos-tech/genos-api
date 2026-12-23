@@ -12,6 +12,12 @@ from origin.models.project.prj_models import *
 from origin.serializers.common.inbox_serializers import *
 from origin.services import inbox_ai, inbox_via, realtime_push
 from origin.services.deleted_account_channel_owners import join_request_receiver
+from origin.services.external_grants import (
+    active_grants_for_object,
+    belongs_without_a_share,
+    grant_admitting,
+    lock_shares,
+)
 from origin.services.hidden_scope import channel_hidden_from, visible_projects_q
 from origin.services.inbox_rows import update_inbox_rows
 from origin.services.share_roles import view_only_channel_response, view_only_note_response
@@ -627,6 +633,14 @@ def _gm_channel_by_uuid(gm_id):
         return None
 
 
+def _may_join_group(channel, user_id) -> bool:
+    """May this person be in this group chat: by their own place in its team, or by a share of
+    this very chat."""
+    return belongs_without_a_share(channel.team_id, user_id) or (
+        grant_admitting(ExternalGrant.ObjectType.CHANNEL, channel.id, user_id) is not None
+    )
+
+
 def _requester_still_in_team(item, team_id, *, allow_guest: bool) -> bool:
     """Is the request's sender still a member (or, with `allow_guest`, a guest) of `team_id`?
     When not, the request is closed here (rejected, read) and False is returned: a departure
@@ -635,12 +649,17 @@ def _requester_still_in_team(item, team_id, *, allow_guest: bool) -> bool:
     sender = item.sender_id
     if is_team_member(team_id, sender) or (allow_guest and is_guest(team_id, sender)):
         return True
+    _close_unadmitted(item)
+    return False
+
+
+def _close_unadmitted(item) -> None:
+    """Close a pending request whose sender may no longer be let in."""
     update_inbox_rows(
         InboxItems.objects.filter(item_id=item.item_id, request_status=REQUEST_PENDING),
         request_status="rejected",
         is_read=True,
     )
-    return False
 
 
 class JoinGMFromInboxView(AuthenticatedAPIView):
@@ -710,7 +729,13 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         # Idempotent: re-activate a soft-deleted membership rather than
         # duplicating (mirrors ChannelMembersView.post).
         with transaction.atomic():
+            # The chat's shares before the request row (the lock order in
+            # `services/external_grants`), so none can end between this check and the write.
+            lock_shares(active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, gm_channel.id))
             if not is_still_open(locked(item)):
+                return already_answered()
+            if not _may_join_group(gm_channel, sender_id):
+                _close_unadmitted(item)
                 return already_answered()
             ChannelMember.objects.update_or_create(
                 channel=gm_channel,
@@ -772,6 +797,7 @@ class InboxItemForJoinGMRequestView(AuthenticatedAPIView):
             or gm_channel.team_id != as_uuid(body["team_id"])
             # A hidden group does not take join requests from outsiders (MIP-1699).
             or channel_hidden_from(gm_channel, request.user.id)
+            or not _may_join_group(gm_channel, request.user.id)
         ):
             return Response(
                 {"error": "GM not found or has no owner."},
