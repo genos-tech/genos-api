@@ -53,6 +53,8 @@ from origin.views.utils.scope_guards import is_team_member
 
 PROJECT_CODE_RE = re.compile(r"^[A-Z][A-Z0-9]{1,5}$")
 NAME_MAX = 120
+# The longest local part an email address may have (RFC 5321).
+EMAIL_LOCAL_MAX = 64
 
 
 class ProjectRefused(Exception):
@@ -68,11 +70,16 @@ def _clean_name(raw) -> str:
     name = (raw or "").strip() if isinstance(raw, str) else ""
     if not name:
         raise ProjectRefused("project_name cannot be empty.", 400)
-    if len(name) > NAME_MAX:
-        raise ProjectRefused(
-            f"project_name is too long ({len(name)} characters; the limit is {NAME_MAX}).", 400
-        )
+    if too_long := name_too_long(name):
+        raise ProjectRefused(too_long, 400)
     return name
+
+
+def name_too_long(name: str) -> str | None:
+    """The refusal for a project name over `NAME_MAX`, or None when it fits."""
+    if len(name) <= NAME_MAX:
+        return None
+    return f"project_name is too long ({len(name)} characters; the limit is {NAME_MAX})."
 
 
 def record_member_added(project: ProjectMaster, attendee_id, *, via: str, request=None, actor=None):
@@ -97,15 +104,19 @@ def new_system_user(team, name: str) -> CustomUser:
     """The account a project's own messages come from. It has no password and
     never signs in, and it holds no billed seat. The page names it
     `<team id>-<name with underscores>@genos.tech`; a taken address (a project of
-    that name existed before) gets a short suffix instead of failing."""
-    slug = re.sub(r"\s+", "_", name)
+    that name existed before) gets a short suffix instead of failing. A long name is
+    cut: to the column's length for the username, and to what fits in the address."""
     # Always suffixed (MIP-1957): the address of a project's own system user is readable by the
     # project's members, and a suffix added only when the plain one was taken would tell the
     # creator that a project of that name existed before, one they may not be allowed to see
     # (hidden) or that was deleted.
-    email = f"{team.team_id}-{slug}-{uuid.uuid4().hex[:6]}@genos.tech"
+    suffix = uuid.uuid4().hex[:6]
+    room = EMAIL_LOCAL_MAX - len(f"{team.team_id}--{suffix}")
+    slug = re.sub(r"\s+", "_", name)[:room]
+    email = f"{team.team_id}-{slug}-{suffix}@genos.tech"
+    username = name[: CustomUser._meta.get_field("username").max_length]
     return CustomUser.objects.create_user(
-        email=email, username=name, password=None, is_system_user=True
+        email=email, username=username, password=None, is_system_user=True
     )
 
 
