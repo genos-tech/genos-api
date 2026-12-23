@@ -47,6 +47,7 @@ from origin.search_engine.agent.tools.body_limits import check_body_size
 from origin.search_engine.agent.tools.note_targets import parse_chat_ref
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.services import app_links, chat_messages, message_via, plain_text
+from origin.services.archive import ARCHIVED_MESSAGE
 from origin.services.channel_scope import can_read_chat, channel_titles, chat_member_rows
 from origin.services.external_grants import externally_shared
 from origin.services.member_removal import active_team_member_ids
@@ -74,9 +75,61 @@ A_TASKS = (
     "This message is a task's card or a comment on a task. "
     "Use the task tools (`add_comment`, `update_comment`, `delete_comment`)."
 )
+MESSAGE_DELETED = "That message is already deleted."
+NO_THREAD = "Thread not found, or its first message was deleted."
+NOT_ONLY_TEXT = (
+    "This message holds more than text (a file, a picture, a table, code), which an "
+    "edit here would remove. The person can edit it in Genos."
+)
 NOT_APPROVED = "This needs the person's approval on its card first. Nothing was done."
 CARD_IS_OLD = " Nothing was {done}. Propose it again if the person still wants it."
 _DONE = {SEND: "sent", EDIT: "changed", DELETE: "deleted"}
+
+# Why a card that was shown no longer holds (`_what_changed`).
+UNCHECKABLE = "This card cannot be checked any more."
+CHAT_CHANGED = "The chat was changed after the card was shown."
+THREAD_CHANGED = "The thread was changed after the card was shown."
+THREAD_START_CHANGED = "The thread's first message was changed after the card was shown."
+MESSAGE_CHANGED = "The message was changed after the card was shown."
+SOMEBODY_JOINED = "Somebody joined the chat after the card was shown."
+MORE_TOLD = "More people would be told than the card showed."
+TEXT_CHANGED = "The text was changed after the card was shown."
+
+# A card opened again that no longer holds says why twice: the sentence (`out_of_date`, English, some
+# written for the model) and this code (`out_of_date_code`), which the app writes in the person's
+# language. A code an app does not know shows the sentence.
+_REASON_CODES = {
+    UNCHECKABLE: "cannot_check",
+    CHAT_CHANGED: "chat_changed",
+    THREAD_CHANGED: "thread_changed",
+    THREAD_START_CHANGED: "thread_start_changed",
+    MESSAGE_CHANGED: "message_changed",
+    SOMEBODY_JOINED: "somebody_joined",
+    MORE_TOLD: "more_people_told",
+    TEXT_CHANGED: "text_changed",
+    NO_CHAT: "chat_unavailable",
+    OUTSIDE: "outside_team",
+    ARCHIVED_MESSAGE: "chat_archived",
+    NO_THREAD: "thread_gone",
+    NO_MESSAGE: "message_unavailable",
+    NOT_OWN: "not_your_message",
+    MESSAGE_DELETED: "message_deleted",
+    A_TASKS: "task_message",
+    NOT_ONLY_TEXT: "not_only_text",
+}
+# The code of every other sentence.
+NOT_POSSIBLE = "not_possible"
+
+
+def _reason_code(sentence: str) -> str:
+    from origin.views.public.mcp.draft_write.message_markdown import (  # noqa: PLC0415
+        NO_GROUP,
+        NO_PERSON,
+    )
+
+    if sentence in (NO_GROUP, NO_PERSON):
+        return "mention_gone"
+    return _REASON_CODES.get(sentence, NOT_POSSIBLE)
 
 
 # --------------------------------------------------------------------------- #
@@ -199,7 +252,7 @@ def _send_facts(args: dict[str, Any], user: CustomUser, ctx: ToolContext) -> _Fa
         if root is not None and root.is_thread_reply and root.thread_root_id:
             root = root.thread_root
         if root is None or root.deleted_at is not None:
-            raise ToolError("Thread not found, or its first message was deleted.")
+            raise ToolError(NO_THREAD)
         if _is_a_tasks(root):
             raise ToolError(A_TASKS)
 
@@ -248,17 +301,14 @@ def _own_message_facts(
     if message.sender_id != user.id:
         raise ToolForbidden(NOT_OWN)
     if message.deleted_at is not None:
-        raise ToolError("That message is already deleted.")
+        raise ToolError(MESSAGE_DELETED)
     if _is_a_tasks(message):
         raise ToolError(A_TASKS)
     files = message.attachments.count()
     blocks, not_in_chat = None, set()
     if action == EDIT:
         if files or not _holds_only_text(message.body):
-            raise ToolError(
-                "This message holds more than text (a file, a picture, a table, code), which an "
-                "edit here would remove. The person can edit it in Genos."
-            )
+            raise ToolError(NOT_ONLY_TEXT)
         blocks = message_body(args.get("body_text"), ctx)
         # An edit tells nobody again, a person it newly mentions included.
         not_in_chat = _mentions(channel, blocks)[1]
@@ -327,23 +377,23 @@ def _snapshot(facts: _Facts) -> dict[str, Any]:
 def _what_changed(shown: Any, now: dict[str, Any]) -> str | None:
     """Why the card no longer holds, in a sentence, or None."""
     if not isinstance(shown, dict) or shown.get("v") != now["v"]:
-        return "This card cannot be checked any more."
+        return UNCHECKABLE
     for key, sentence in (
-        ("action", "This card cannot be checked any more."),
-        ("chat", "The chat was changed after the card was shown."),
-        ("thread", "The thread was changed after the card was shown."),
-        ("thread_text", "The thread's first message was changed after the card was shown."),
-        ("message", "The message was changed after the card was shown."),
-        ("message_text", "The message was changed after the card was shown."),
+        ("action", UNCHECKABLE),
+        ("chat", CHAT_CHANGED),
+        ("thread", THREAD_CHANGED),
+        ("thread_text", THREAD_START_CHANGED),
+        ("message", MESSAGE_CHANGED),
+        ("message_text", MESSAGE_CHANGED),
     ):
         if shown.get(key) != now.get(key):
             return sentence
     if set(now.get("people") or ()) - set(shown.get("people") or ()):
-        return "Somebody joined the chat after the card was shown."
+        return SOMEBODY_JOINED
     if set(now.get("notified") or ()) - set(shown.get("notified") or ()):
-        return "More people would be told than the card showed."
+        return MORE_TOLD
     if shown.get("text") != now["text"]:
-        return "The text was changed after the card was shown."
+        return TEXT_CHANGED
     return None
 
 
@@ -394,7 +444,9 @@ def _card(facts: _Facts, out_of_date: str | None = None) -> dict[str, Any]:
             "names": _names(facts.notified, NAMES_SHOWN),
         },
         "mentioned_not_in_chat": _names(facts.not_in_chat, NAMES_SHOWN),
+        "mentioned_not_in_chat_count": len(facts.not_in_chat),
         "out_of_date": out_of_date,
+        "out_of_date_code": _reason_code(out_of_date) if out_of_date else None,
     }
 
 
@@ -412,7 +464,9 @@ def propose(
     except ToolError as exc:
         if not again:
             raise
-        return Proposed(snapshot={}, card={"chat": {"action": action, "out_of_date": str(exc)}})
+        why = str(exc)
+        chat = {"action": action, "out_of_date": why, "out_of_date_code": _reason_code(why)}
+        return Proposed(snapshot={}, card={"chat": chat})
     snapshot = _snapshot(facts)
     old = _what_changed(shown, snapshot) if again else None
     return Proposed(snapshot=snapshot, card={"chat": _card(facts, old)})

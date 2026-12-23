@@ -24,7 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.conf import settings
-from django.db import connections
+from django.db import connections, transaction
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -438,6 +438,8 @@ class WhatTheCardShowsTests(ChatWriteBase):
         self.assertIsNone(chat["thread"])
         self.assertIsNone(chat["message"])
         self.assertIsNone(chat["out_of_date"])
+        self.assertIsNone(chat["out_of_date_code"])
+        self.assertEqual(chat["mentioned_not_in_chat_count"], 0)
         self.assertEqual(card["editable"], ["body_text"])
         self.assertFalse(card["undoable"])
         self.assertEqual(card["undo_reason"], undo.NOTIFIED_PEOPLE)
@@ -490,6 +492,7 @@ class WhatTheCardShowsTests(ChatWriteBase):
         chat = card["chat"]
         self.assertEqual(chat["notifies"], {"count": 2, "names": ["ana", "sam"]})
         self.assertEqual(chat["mentioned_not_in_chat"], ["out"])
+        self.assertEqual(chat["mentioned_not_in_chat_count"], 1)
         self.approve(run)
         self.assertEqual(
             set(MessageMention.objects.values_list("mentioned_user_id", flat=True)),
@@ -544,8 +547,120 @@ class WhatTheCardShowsTests(ChatWriteBase):
             Message.objects.filter(pk=mine.pk).update(deleted_at=timezone.now())
             gone = agent_views._pending_card_of(session, run)
         self.assertIn("changed", changed["chat"]["out_of_date"])
+        self.assertEqual(changed["chat"]["out_of_date_code"], "message_changed")
         self.assertEqual(changed["chat"]["message"]["text"], "Other")
         self.assertTrue(gone["chat"]["out_of_date"])
+        self.assertEqual(gone["chat"]["out_of_date_code"], "message_deleted")
+
+    def test_more_mentioned_people_than_the_card_names_are_counted(self):
+        out = [self.person(f"out{n}") for n in range(7)]
+        for user in out:
+            TeamMembers.objects.create(team=self.team, attendee=user)
+        text = " ".join(f"[@{user.username}](user:{user.id})" for user in out)
+        _, card = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": text})
+        chat = card["chat"]
+        self.assertEqual(chat["mentioned_not_in_chat"], ["out0", "out1", "out2", "out3", "out4"])
+        self.assertEqual(chat["mentioned_not_in_chat_count"], 7)
+
+
+class OpenedAgainTests(ChatWriteBase):
+    """A card opened again that no longer holds says why twice: a sentence, and a code the app
+    writes in the person's language (MIP-3566)."""
+
+    def reopened(self, tool, args, shown=None):
+        proposed = get_app_tool(tool).propose(args, self.ctx(), shown=shown, again=True)
+        return proposed.card["chat"]
+
+    def shown(self, tool, args):
+        return get_app_tool(tool).propose(args, self.ctx()).snapshot
+
+    def assert_code(self, code, tool, args, shown=None):
+        chat = self.reopened(tool, args, shown)
+        self.assertEqual(chat["out_of_date_code"], code, chat["out_of_date"])
+        self.assertTrue(chat["out_of_date"], "the sentence stays, for an app without the code")
+
+    def test_a_card_that_cannot_be_made_again(self):
+        gm = {"chat_id": str(self.gm.id), "body_text": "hello"}
+        mine = self.message(self.gm, self.me, "Old")
+        edit = {"message_id": str(mine.id), "body_text": "New"}
+        theirs = self.message(self.gm, self.sam, "Not mine")
+        root = self.message(self.gm, self.sam, "Root")
+        reply = {**gm, "thread_id": str(root.id)}
+
+        def leave():
+            ChannelMember.objects.filter(channel=self.gm, user=self.me).update(is_deleted=True)
+
+        def let_in_an_outsider():
+            ChannelMember.objects.create(channel=self.gm, user=self.person("x"), role="member")
+
+        def archive():
+            Channel.objects.filter(pk=self.gm.pk).update(archived_at=timezone.now())
+
+        def change(message, **fields):
+            return lambda: Message.objects.filter(pk=message.pk).update(**fields)
+
+        code_block = [{"type": "codeBlock", "content": [{"type": "text", "text": "x"}]}]
+        for code, tool, args, change_it in (
+            ("chat_unavailable", SEND, gm, leave),
+            ("outside_team", SEND, gm, let_in_an_outsider),
+            ("chat_archived", SEND, gm, archive),
+            ("thread_gone", SEND, reply, change(root, deleted_at=timezone.now())),
+            ("task_message", SEND, reply, change(root, metadata={"taskId": 1})),
+            ("message_unavailable", EDIT, {**edit, "message_id": str(uuid.uuid4())}, None),
+            ("not_your_message", EDIT, {**edit, "message_id": str(theirs.id)}, None),
+            ("task_message", EDIT, edit, change(mine, metadata={"taskCommentId": 1})),
+            ("message_deleted", EDIT, edit, change(mine, deleted_at=timezone.now())),
+            ("not_only_text", EDIT, edit, change(mine, body=code_block)),
+        ):
+            with self.subTest(code=code, tool=tool):
+                with transaction.atomic():
+                    if change_it is not None:
+                        change_it()
+                    self.assert_code(code, tool, args)
+                    transaction.set_rollback(True)
+
+    def test_a_mentioned_person_or_group_who_is_gone(self):
+        group = MentionGroupMaster.objects.create(team=self.team, group_name="g")
+        for mention, remove in (
+            (f"[@g](group:{group.group_id})", lambda: group.delete()),
+            (
+                # Not in the direct message, so the chat itself stays within reach.
+                f"[@ana](user:{self.ana.id})",
+                lambda: TeamMembers.objects.filter(team=self.team, attendee=self.ana).delete(),
+            ),
+        ):
+            with self.subTest(mention=mention):
+                args = {"chat_id": str(self.dm.id), "body_text": f"{mention} look"}
+                shown = self.shown(SEND, args)
+                with transaction.atomic():
+                    remove()
+                    self.assert_code("mention_gone", SEND, args, shown)
+                    transaction.set_rollback(True)
+
+    def test_a_refusal_with_no_code_of_its_own_still_has_one(self):
+        args = {"chat_id": str(self.gm.id), "body_text": "# A heading"}
+        self.assert_code("not_possible", SEND, args)
+
+    def test_a_card_that_no_longer_holds(self):
+        root = self.message(self.gm, self.sam, "Root")
+        args = {"chat_id": str(self.gm.id), "thread_id": str(root.id), "body_text": "hello"}
+        shown = self.shown(SEND, args)
+        everyone = {"chat_id": str(self.gm.id), "body_text": "hello"}
+        for code, call, snapshot in (
+            ("cannot_check", args, {}),
+            ("cannot_check", args, {**shown, "action": EDIT}),
+            ("chat_changed", args, {**shown, "chat": "other"}),
+            ("thread_changed", args, {**shown, "thread": None}),
+            ("thread_start_changed", args, {**shown, "thread_text": "other"}),
+            ("message_changed", args, {**shown, "message_text": "other"}),
+            ("somebody_joined", args, {**shown, "people": []}),
+            ("more_people_told", args, {**shown, "notified": []}),
+            ("text_changed", args, {**shown, "text": "other"}),
+        ):
+            with self.subTest(code=code):
+                self.assert_code(code, SEND, call, snapshot)
+        still = self.reopened(SEND, everyone, self.shown(SEND, everyone))
+        self.assertEqual((still["out_of_date"], still["out_of_date_code"]), (None, None))
 
 
 class ChangedSinceTheCardTests(ChatWriteBase):
