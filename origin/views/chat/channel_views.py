@@ -21,7 +21,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, Exists, IntegerField, Max, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce, Lower
 from django.http import Http404
 from rest_framework import status
@@ -34,6 +34,7 @@ from origin.models.chat.unified_models import (
     ChannelKind,
     ChannelMember,
     Message,
+    MessageMention,
     MessageReaction,
     ReadCursor,
     main_timeline_q,
@@ -51,6 +52,7 @@ from origin.services import group_links, huddles
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
 from origin.services.channel_scope import (
+    chat_member_counts,
     chat_member_rows,
     is_chat_member,
     team_scope_q,
@@ -266,6 +268,8 @@ def _get_channel_for_roster_admin(channel_id, user):
 
 # A list badge reads "99+" from here on, so nothing past it is counted.
 UNREAD_COUNT_CAP = 100
+# How far back `unreadMentionSeq` looks: the reader's newest mentions, however long the history.
+RECENT_MENTIONS_READ = 1000
 
 
 class _RowCount(Subquery):
@@ -273,6 +277,15 @@ class _RowCount(Subquery):
 
     template = "(SELECT COUNT(*) FROM (%(subquery)s) _capped)"
     output_field = IntegerField()
+
+
+def _main_cursor_seq(user, channel_ref):
+    """The `seq` of the message `user`'s main-timeline read cursor is on, in the chat `channel_ref`."""
+    return ReadCursor.objects.filter(
+        user=user,
+        channel=channel_ref,
+        thread_root__isnull=True,
+    ).values("last_read_message__seq")[:1]
 
 
 def _annotate_unread(qs, user):
@@ -290,11 +303,7 @@ def _annotate_unread(qs, user):
     # (two levels out), so the cursor is read once per channel. It used to be correlated to the unread
     # subquery's Message row (`OuterRef("channel")`), which made Postgres look the cursor up again for
     # every message it counted: 200 chats of 5,000 messages took 3.1 s here and 0.29 s now (MIP-2729).
-    read_cursor_seq = ReadCursor.objects.filter(
-        user=user,
-        channel=OuterRef(OuterRef("pk")),
-        thread_root__isnull=True,
-    ).values("last_read_message__seq")[:1]
+    read_cursor_seq = _main_cursor_seq(user, OuterRef(OuterRef("pk")))
 
     unread = (
         Message.objects.filter(
@@ -307,6 +316,58 @@ def _annotate_unread(qs, user):
         .values("id")[:UNREAD_COUNT_CAP]
     )
     return qs.annotate(_unread_count=_RowCount(unread))
+
+
+def _reader_fields(channels, user) -> dict:
+    """`{channel_id: {...}}`, what only a chat list row says about its reader and the room
+    (MIP-3585), in two queries however many chats there are. The channels carry `_unread_count`
+    and `_last_read_seq`.
+
+    * `lastReadSeq`: the `seq` of the last message read in the main timeline, or null.
+    * `unreadMentionSeq`: the `seq` of the newest unread message that names the reader, or null.
+      "Unread" is what `unreadCount` counts, without the reader's own messages. Looked for
+      among the reader's newest `RECENT_MENTIONS_READ` mentions.
+    * `memberCount`: how many people the roster lists. Null for a direct message.
+    """
+    # The newest mention per chat, compared with the cursor here: a cursor lookup inside this
+    # query would run once per mention (see `_annotate_unread`).
+    unread_ids = [c.id for c in channels if c._unread_count]
+    newest_mention = {}
+    if unread_ids:
+        # The mentions come first and their number is bounded, so this costs the same however
+        # long the chats' history is.
+        recent_mentions = (
+            MessageMention.objects.filter(mentioned_user=user)
+            .order_by("-ts_created_at")
+            .values("message_id")[:RECENT_MENTIONS_READ]
+        )
+        newest_mention = dict(
+            Message.objects.filter(
+                main_timeline_q(),
+                id__in=recent_mentions,
+                channel_id__in=unread_ids,
+                deleted_at__isnull=True,
+            )
+            .exclude(sender=user)
+            .values("channel_id")
+            .annotate(newest=Max("seq"))
+            .order_by()
+            .values_list("channel_id", "newest")
+        )
+    counted = [c.id for c in channels if c.kind != ChannelKind.DM]
+    member_counts = chat_member_counts(counted) if counted else {}
+
+    fields = {}
+    for c in channels:
+        mention = newest_mention.get(c.id)
+        if mention is not None and mention <= (c._last_read_seq or 0):
+            mention = None
+        fields[c.id] = {
+            "lastReadSeq": c._last_read_seq,
+            "unreadMentionSeq": mention,
+            "memberCount": None if c.kind == ChannelKind.DM else member_counts.get(c.id, 0),
+        }
+    return fields
 
 
 def _annotate_latest_and_unread(qs, user):
@@ -417,7 +478,8 @@ class ChannelListView(AuthenticatedAPIView):
     the API returns them in deterministic id order for cache stability.
 
     Each row carries a denormalized `latestMessage` and `unreadCount` so
-    the chat-list sidebar renders in a single round-trip.
+    the chat-list sidebar renders in a single round-trip, and `lastReadSeq`,
+    `unreadMentionSeq` and `memberCount` (see `_reader_fields`).
 
     `?team_id=` narrows to one team, and the chat sidebar now sends it.
 
@@ -441,7 +503,9 @@ class ChannelListView(AuthenticatedAPIView):
         # every row, so both are dropped here; `team` stays because
         # `hostTeamName` reads it.
         channels_qs = _user_channels_qs(user).select_related(None).select_related("team")
-        qs = _annotate_unread(channels_qs, user)
+        qs = _annotate_unread(channels_qs, user).annotate(
+            _last_read_seq=Subquery(_main_cursor_seq(user, OuterRef("pk")))
+        )
         qs, team_id = _listed_channels(request, qs)
         if qs is None:
             return Response({"channels": []})
@@ -546,6 +610,11 @@ class ChannelListView(AuthenticatedAPIView):
                 "mention_cache": {},
             },
         ).data
+        # Added here and not in the serializer: they are one reader's, and its other rows go to
+        # a whole room.
+        reader_fields = _reader_fields(channels, user)
+        for row, channel in zip(data, channels):
+            row.update(reader_fields[channel.id])
         body = {"channels": data}
         if paged:
             # Additive keys; absent on an unpaged request, which is unchanged.

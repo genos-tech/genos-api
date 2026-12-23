@@ -150,7 +150,10 @@
   "tsCreated": "<time>",
   "tsUpdated": "<time>",
   "archived": false,
-  "archivedAt": null
+  "archivedAt": null,
+  "lastReadSeq": null,
+  "unreadMentionSeq": 2,
+  "memberCount": null
  },
  {
   "id": "<uuid:13>",
@@ -269,7 +272,10 @@
   "tsCreated": "<time>",
   "tsUpdated": "<time>",
   "archived": false,
-  "archivedAt": null
+  "archivedAt": null,
+  "lastReadSeq": null,
+  "unreadMentionSeq": 100,
+  "memberCount": 2
  },
  {
   "id": "<uuid:22>",
@@ -388,7 +394,10 @@
   "tsCreated": "<time>",
   "tsUpdated": "<time>",
   "archived": false,
-  "archivedAt": null
+  "archivedAt": null,
+  "lastReadSeq": null,
+  "unreadMentionSeq": 2,
+  "memberCount": 2
  },
  {
   "id": "<uuid:29>",
@@ -507,6 +516,9 @@
   "tsCreated": "<time>",
   "tsUpdated": "<time>",
   "archived": false,
-  "archivedAt": null
+  "archivedAt": null,
+  "lastReadSeq": null,
+  "unreadMentionSeq": 100,
+  "memberCount": 1
  }
 ]
