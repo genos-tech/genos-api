@@ -50,6 +50,33 @@ Deleting the rows ends REST access only: an open socket stays in the rooms
 it joined and keeps receiving. So every public function here that removes
 participants also calls `cut_off_sockets` (MIP-2684).
 
+## Lock order
+
+Every writer of a share, a connection or a guest's participation row takes its row locks in this
+order, inside one transaction, and may skip a step:
+
+1. `TeamConnection` (`team_connection.lock_connection_status`);
+2. `ExternalGrant` (`lock_shares` / `_lock_share`), several of them in primary key order, all
+   before the first participation row;
+3. the guest team's `TeamMembers` rows (`_lock_memberships`), in primary key order;
+4. the participation rows. An add for several guest teams repeats 3 and 4 team by team, in team
+   id order.
+
+A writer that also closes pending join requests locks those request rows after step 2 and before
+step 3, so that an approval in flight (it holds its request's lock) finishes first.
+
+A departure (`team_membership.remove_team_member`, account deletion) starts at step 2 with every
+share its teams give or hold (`lock_team_shares`), closes the person's requests, then updates the
+membership row and removes participation rows. So it either runs first and a writer sees the person
+gone, or waits for the writer and removes what it wrote.
+
+`TeamMaster` is not a step: closing a team locks it `FOR NO KEY UPDATE`
+(`team_purge.close_team_if_empty`) and then its shares, which is safe because no writer above
+takes more than the key share a foreign key needs.
+
+A share's status, ceiling and connection are decided on as read under these locks. A team owner
+with no membership row is checked without a lock: an owner cannot be removed.
+
 ## Two cascades
 
 - **Consent withdrawn** — `revoke_grant`, and `revoke_connection` above
@@ -68,6 +95,7 @@ import uuid
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 
 from origin.models.common.team_models import ExternalGrant, ShareStatus, TeamMaster, TeamMembers
 from origin.services import change_feed
@@ -278,6 +306,61 @@ def _is_manager(team_id, actor) -> bool:
     return can_manage(resolve_team_role(team, getattr(actor, "id", None)))
 
 
+# ── locks (order: see the module docstring) ────────────────────────────
+
+
+def lock_shares(grants) -> list[ExternalGrant]:
+    """Lock every share in this queryset, in primary key order, until the transaction ends."""
+    return list(grants.order_by("pk").select_for_update())
+
+
+def lock_team_shares(team_ids) -> list[ExternalGrant]:
+    """Lock every share these teams give or hold."""
+    ids = list(team_ids)
+    return lock_shares(
+        ExternalGrant.objects.filter(Q(owner_team_id__in=ids) | Q(guest_team_id__in=ids))
+    )
+
+
+def _owner_team_live_or_raise(grant: ExternalGrant) -> None:
+    """A closed team lends nothing: its shares are ended, or about to be."""
+    if not TeamMaster.objects.filter(team_id=grant.owner_team_id, is_deleted=False).exists():
+        raise ExternalGrantError("not_found")
+
+
+def _lock_share(grant: ExternalGrant) -> bool:
+    """Lock this share and reload what can change under a writer. False when it is gone."""
+    row = (
+        ExternalGrant.objects.select_for_update()
+        .filter(pk=grant.pk)
+        .values_list("status", "role_ceiling")
+        .first()
+    )
+    if row is None:
+        grant.status = None
+        return False
+    grant.status, grant.role_ceiling = row
+    return True
+
+
+def _lock_memberships(team_id, user_ids) -> None:
+    """Keep these people's live membership of `team_id` as it is until the transaction ends.
+
+    Ask `is_team_member` AFTER this: a removal that was in flight has committed by then."""
+    ids = []
+    for user_id in user_ids:
+        try:
+            ids.append(uuid.UUID(str(user_id)))
+        except ValueError:
+            continue  # names nobody: `is_team_member` answers False for it
+    list(
+        TeamMembers.objects.select_for_update(no_key=True)
+        .filter(team_id=team_id, attendee_id__in=ids, is_deleted=False)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+
+
 # ── grant lifecycle ────────────────────────────────────────────────────
 
 
@@ -290,7 +373,11 @@ def offer_grant(
     constraint is on (guest team, object), so the grant is a standing
     fact about that pair rather than a log of attempts.
     """
-    from origin.services.team_connection import are_connected, get_connection
+    from origin.services.team_connection import (
+        are_connected,
+        get_connection,
+        lock_connection_status,
+    )
 
     if role_ceiling not in (VIEWER, EDITOR):
         raise ExternalGrantError("bad_role")
@@ -319,42 +406,47 @@ def offer_grant(
 
     from origin.services.cross_team_notices import notify_share_offer
 
-    existing = ExternalGrant.objects.filter(
-        guest_team_id=guest_team_id, object_type=object_type, object_id=object_id
-    ).first()
-    if existing is not None:
-        if existing.status == ShareStatus.ACTIVE:
-            return existing
-        existing.connection = connection
-        existing.owner_team_id = owner_team_id
-        existing.role_ceiling = role_ceiling
-        existing.status = ShareStatus.PENDING
-        existing.invited_by = actor
-        existing.approved_by = None
-        existing.save(
-            update_fields=[
-                "connection",
-                "owner_team",
-                "role_ceiling",
-                "status",
-                "invited_by",
-                "approved_by",
-                "ts_updated_at",
-            ]
+    with transaction.atomic():
+        # Offers of one pair of teams take turns, and none can slip past a revoke.
+        if lock_connection_status(connection.pk) != ShareStatus.ACTIVE:
+            raise ExternalGrantError("not_connected")
+        _manager_or_raise(owner_team_id, actor)
+        grant = (
+            ExternalGrant.objects.select_for_update()
+            .filter(guest_team_id=guest_team_id, object_type=object_type, object_id=object_id)
+            .first()
         )
-        notify_share_offer(existing, actor)
-        return existing
-
-    grant = ExternalGrant.objects.create(
-        connection=connection,
-        owner_team_id=owner_team_id,
-        guest_team_id=guest_team_id,
-        object_type=object_type,
-        object_id=object_id,
-        role_ceiling=role_ceiling,
-        status=ShareStatus.PENDING,
-        invited_by=actor,
-    )
+        if grant is None:
+            grant = ExternalGrant.objects.create(
+                connection=connection,
+                owner_team_id=owner_team_id,
+                guest_team_id=guest_team_id,
+                object_type=object_type,
+                object_id=object_id,
+                role_ceiling=role_ceiling,
+                status=ShareStatus.PENDING,
+                invited_by=actor,
+            )
+        elif grant.status == ShareStatus.ACTIVE:
+            return grant
+        else:
+            grant.connection = connection
+            grant.owner_team_id = owner_team_id
+            grant.role_ceiling = role_ceiling
+            grant.status = ShareStatus.PENDING
+            grant.invited_by = actor
+            grant.approved_by = None
+            grant.save(
+                update_fields=[
+                    "connection",
+                    "owner_team",
+                    "role_ceiling",
+                    "status",
+                    "invited_by",
+                    "approved_by",
+                    "ts_updated_at",
+                ]
+            )
     # Notified HERE, not by the caller. There are two callers — the share
     # endpoint and external-chat creation — and the second one shipped
     # without a notice, so the guest team was named in a chat nobody had
@@ -388,26 +480,27 @@ def respond_to_grant(grant: ExternalGrant, actor, accept: bool) -> ExternalGrant
 
     _manager_or_raise(grant.guest_team_id, actor)
 
+    from origin.services.team_connection import lock_connection_status
+
     # One transaction: a participant row that is refused (a legacy grant on a chat that can no
     # longer be shared) leaves the offer pending, not accepted with nobody in it.
     with transaction.atomic():
-        # Read again under a lock: the status decided on is the one being replaced.
-        grant.status = (
-            ExternalGrant.objects.select_for_update()
-            .filter(pk=grant.pk)
-            .values_list("status", flat=True)
-            .first()
-        )
+        connection_status = lock_connection_status(grant.connection_id)
+        _lock_share(grant)
         if grant.status != ShareStatus.PENDING:
             raise ExternalGrantError("not_pending")
+        if accept and connection_status != ShareStatus.ACTIVE:
+            raise ExternalGrantError("not_connected")
+        if accept:
+            _owner_team_live_or_raise(grant)
+        _lock_memberships(grant.guest_team_id, [getattr(actor, "id", None)])
+        _manager_or_raise(grant.guest_team_id, actor)
         grant.status = ShareStatus.ACTIVE if accept else ShareStatus.DECLINED
         grant.approved_by = actor
         grant.save(update_fields=["status", "approved_by", "ts_updated_at"])
         if accept:
-            # Straight to the writer: `add_external_participants` would re-ask
-            # the questions this function has already answered (manages the
-            # guest team, grant is live), and the answers cannot have changed
-            # inside the same call.
+            # Straight to the writer: `add_external_participants` would take the same locks and
+            # ask the questions answered just above.
             _write_participant(grant, actor.id, grant.role_ceiling)
     # The host asked; tell them the answer. A decline is otherwise silent,
     # because declined grants are withheld from the lists on purpose.
@@ -435,17 +528,20 @@ def set_role_ceiling(grant: ExternalGrant, role_ceiling: str, actor) -> External
     if role_ceiling not in (VIEWER, EDITOR):
         raise ExternalGrantError("bad_role")
     _manager_or_raise(grant.owner_team_id, actor)
-    raising = grant.role_ceiling == VIEWER and role_ceiling == EDITOR
-    grant.role_ceiling = role_ceiling
-    grant.save(update_fields=["role_ceiling", "ts_updated_at"])
-    if raising:
-        # `participant_ids`, not every row on the object: the host's own
-        # people hold rows there too, and rewriting one of those through
-        # `_write_participant` would restamp a colleague as an external
-        # guest of their own project.
-        with transaction.atomic():
+    with transaction.atomic():
+        if not _lock_share(grant):
+            raise ExternalGrantError("not_found")
+        raising = grant.role_ceiling == VIEWER and role_ceiling == EDITOR
+        grant.role_ceiling = role_ceiling
+        grant.save(update_fields=["role_ceiling", "ts_updated_at"])
+        if raising and grant.status == ShareStatus.ACTIVE:
+            _lock_memberships(grant.guest_team_id, rows_for_grant(grant))
+            # `participant_ids`, not every row on the object: the host's own
+            # people hold rows there too, and rewriting one of those through
+            # `_write_participant` would restamp a colleague as an external
+            # guest of their own project.
             for user_id in participant_ids(grant):
-                _write_participant(grant, user_id, role_ceiling)
+                _raise_participant(grant, user_id, role_ceiling)
     return grant
 
 
@@ -480,13 +576,7 @@ def revoke_grant(grant: ExternalGrant, actor=None, *, removed: list | None = Non
 
     with transaction.atomic():
         # Lock first, so an acceptance in flight has written its participant before they are read.
-        grant.status = (
-            ExternalGrant.objects.select_for_update()
-            .filter(pk=grant.pk)
-            .values_list("status", flat=True)
-            .first()
-        )
-        if grant.status is None:
+        if not _lock_share(grant):
             return 0
         gone = [uid for uid in participant_ids(grant) if _remove_participant(grant, uid)]
         unanswered = grant.status == ShareStatus.PENDING
@@ -1037,7 +1127,7 @@ def rosters_of_held_objects(grants, user_id) -> dict:
     has always swallowed that per grant. Grants of a type this does not know
     are ignored.
     """
-    from django.db.models import Exists, OuterRef, Q
+    from django.db.models import Exists, OuterRef
 
     from origin.models.chat.unified_models import ChannelKind, ChannelMember
     from origin.models.note.common_note_models import NoteFolderPermission
@@ -1135,22 +1225,27 @@ def add_external_participants(grant: ExternalGrant, user_ids, actor, role: str |
     """
     if grant is None:
         raise ExternalGrantError("not_found")
-    if grant.status != ShareStatus.ACTIVE:
-        raise ExternalGrantError("not_active")
-
-    _manager_or_raise(grant.guest_team_id, actor)
-
-    role = role or grant.role_ceiling
-    if role not in (VIEWER, EDITOR):
-        raise ExternalGrantError("bad_role")
-    # Clamp rather than reject: the ceiling is the host's decision and
-    # the guest team asking for more is a mistake, not an attack.
-    if grant.role_ceiling == VIEWER:
-        role = VIEWER
+    user_ids = list(user_ids or [])
 
     admitted = []
     with transaction.atomic():
-        for user_id in user_ids or []:
+        _lock_share(grant)
+        if grant.status != ShareStatus.ACTIVE:
+            raise ExternalGrantError("not_active")
+        _owner_team_live_or_raise(grant)
+
+        _lock_memberships(grant.guest_team_id, [getattr(actor, "id", None), *user_ids])
+        _manager_or_raise(grant.guest_team_id, actor)
+
+        role = role or grant.role_ceiling
+        if role not in (VIEWER, EDITOR):
+            raise ExternalGrantError("bad_role")
+        # Clamp rather than reject: the ceiling is the host's decision and
+        # the guest team asking for more is a mistake, not an attack.
+        if grant.role_ceiling == VIEWER:
+            role = VIEWER
+
+        for user_id in user_ids:
             if not is_team_member(grant.guest_team_id, user_id):
                 raise ExternalGrantError("not_guest_member")
             if _write_participant(grant, user_id, role):
@@ -1172,6 +1267,8 @@ def remove_external_participants(grant: ExternalGrant, user_ids, actor) -> int:
         raise ExternalGrantError("not_a_manager")
 
     with transaction.atomic():
+        # So that a ceiling being raised cannot write back a row removed here.
+        _lock_share(grant)
         gone = [uid for uid in user_ids or [] if _remove_participant(grant, uid)]
         cut_off_sockets([(grant, uid) for uid in gone])
     return len(gone)
@@ -1191,7 +1288,9 @@ def drop_team_member_participation(team_id, user_id) -> int:
     """
     if team_id is None or user_id is None:
         return 0
-    grants = ExternalGrant.objects.filter(guest_team_id=team_id, status=ShareStatus.ACTIVE)
+    grants = ExternalGrant.objects.filter(
+        guest_team_id=team_id, status=ShareStatus.ACTIVE
+    ).order_by("pk")
     with transaction.atomic():
         lost = [grant for grant in grants if _remove_participant(grant, user_id)]
         cut_off_sockets([(grant, user_id) for grant in lost])
@@ -1255,8 +1354,7 @@ def _write_participant(grant: ExternalGrant, user_id, role: str) -> bool:
     if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
         from origin.models.chat.unified_models import ChannelMember
 
-        # The choke point every way in goes through (accepting, adding a person, raising the
-        # ceiling), so a grant made before `offer_grant` refused a DM or a project chat
+        # The choke point every way in goes through (accepting, adding a person), so a grant made before `offer_grant` refused a DM or a project chat
         # (MIP-1496), or a multi-person DM (MIP-2566), cannot admit anyone either.
         _channel_shareable_or_raise(grant.object_id)
 
@@ -1313,6 +1411,48 @@ def _write_participant(grant: ExternalGrant, user_id, role: str) -> bool:
         return True
 
     return False
+
+
+def _raise_participant(grant: ExternalGrant, user_id, role: str) -> None:
+    """Give a participant the raised role. Changes a row that is there, never makes one: leaving
+    a project or a chat takes no share lock, so the person may be gone by now."""
+    if grant.object_type == ExternalGrant.ObjectType.CHANNEL:
+        from origin.models.chat.unified_models import ChannelMember
+
+        _channel_shareable_or_raise(grant.object_id)
+        rows = ChannelMember.objects.filter(
+            channel_id=grant.object_id, user_id=user_id, is_deleted=False
+        )
+        changes = {"role": member_role_to_channel_role(role)}
+    elif grant.object_type == ExternalGrant.ObjectType.PROJECT:
+        from origin.models.project.prj_models import ProjectMembers
+
+        # Always the GUEST role on a project (see `_write_participant`).
+        rows = ProjectMembers.objects.filter(project_id=grant.object_id, attendee_id=user_id)
+        changes = {"team_id": grant.owner_team_id, "member_role": GUEST}
+    elif grant.object_type == ExternalGrant.ObjectType.NOTE_FOLDER:
+        from origin.models.note.common_note_models import NoteFolderPermission
+
+        rows = NoteFolderPermission.objects.filter(folder_id=grant.object_id, user_id=user_id)
+        changes = {
+            "team_id": grant.owner_team_id,
+            "role_id": _NOTE_ROLE_IDS[role],
+            "via_group_type": "external_grant",
+            "via_group_id": str(grant.id),
+            "granted_by": grant.invited_by,
+        }
+    else:
+        return
+
+    # Locked, so it cannot be removed between this read and the save.
+    row = rows.select_for_update().first()
+    # As in `_write_participant`, asked once the row is held: a share changes nothing for a
+    # member of the host team (MIP-2707), one who joined it after being admitted included.
+    if row is None or is_team_member(grant.owner_team_id, user_id):
+        return
+    for name, value in changes.items():
+        setattr(row, name, value)
+    row.save()  # not `update()`: the receivers on these tables must hear it
 
 
 def _remove_participant(grant: ExternalGrant, user_id) -> int:

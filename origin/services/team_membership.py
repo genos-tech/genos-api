@@ -277,9 +277,11 @@ def remove_team_member(team_id, attendee_id) -> int:
     `TeamMembers`: a security cascade should be readable at the point the
     departure is written, not discovered later by grepping for receivers.
     """
-    from origin.services.external_grants import drop_team_member_participation
+    from origin.services.external_grants import drop_team_member_participation, lock_team_shares
 
     with transaction.atomic():
+        # Before any row is touched: the lock order in `services/external_grants`.
+        lock_team_shares([team_id])
         # Their pending requests close too, for a leave as for a removal (MIP-2831): approving one
         # later would put them back into a group chat or give them a note grant. FIRST: an approval
         # holds its request's lock while it grants, so this waits for one in flight, and the rows

@@ -505,11 +505,6 @@ def delete_account(user) -> dict:
     avatar_path = user.profile_image_url.name if user.profile_image_url else ""
 
     with transaction.atomic():
-        # Requests they sent that nobody answered close FIRST, as in `remove_team_member`: an
-        # approval holds its request's lock while it grants, so this waits for one in flight, and
-        # the memberships it wrote are ended below.
-        close_requests_of(user.pk, name=user.username)
-
         # Teams where this user was the last member go with them: closed here, in this
         # transaction, and their data is purged by the `closed-team-purge` cron right after
         # (MIP-1958, `origin/services/team_purge.py`), never inside the request.
@@ -518,6 +513,23 @@ def delete_account(user) -> dict:
                 "team_id", flat=True
             )
         )
+        # Every share of every team the person is in, before any row is touched (the lock order
+        # in `services/external_grants`).
+        from origin.services.external_grants import lock_team_shares
+
+        lock_team_shares(
+            [
+                *solo_team_ids,
+                *TeamMembers.objects.filter(attendee=user, is_deleted=False).values_list(
+                    "team_id", flat=True
+                ),
+            ]
+        )
+        # Requests they sent that nobody answered close next, as in `remove_team_member`: an
+        # approval holds its request's lock while it grants, so this waits for one in flight, and
+        # the memberships it wrote are ended below.
+        close_requests_of(user.pk, name=user.username)
+
         if solo_team_ids:
             TeamMaster.objects.filter(team_id__in=solo_team_ids).update(
                 is_deleted=True, ts_updated_at=timezone.now()
@@ -550,7 +562,8 @@ def delete_account(user) -> dict:
         # "enqueue"; the cron `closed-team-purge` deletes its data, outside this request.
         from origin.services.team_purge import close_team_if_empty
 
-        for team_id in left_team_ids:
+        # Sorted: each call keeps its team's lock until commit.
+        for team_id in sorted(left_team_ids):
             if close_team_if_empty(team_id):
                 solo_team_ids.append(team_id)
         # A closed team whose subscription was just cancelled goes to `free` here: the webhook

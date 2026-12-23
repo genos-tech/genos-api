@@ -40,7 +40,11 @@ from origin.models.common.team_models import ExternalGrant
 from origin.services import thread_summary_cleanup
 from origin.services.channel_scope import chat_member_rows
 from origin.services.chat_note_access import revoke_membership_roles
-from origin.services.external_grants import active_grants_for_object, revoke_grant
+from origin.services.external_grants import (
+    active_grants_for_object,
+    lock_shares,
+    revoke_grant,
+)
 from origin.services.realtime_push import push_channel_deleted
 from origin.services.security_events import record_security_event
 
@@ -102,6 +106,13 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
     files: list[str] = []
 
     with transaction.atomic():
+        if hard and channel.is_external:
+            # Before the first row goes: the lock order in `services/external_grants`.
+            lock_shares(
+                ExternalGrant.objects.filter(
+                    object_type=ExternalGrant.ObjectType.CHANNEL, object_id=str(channel_id)
+                )
+            )
         for user_id, joined_at in members:
             revoke_membership_roles(user_id=user_id, channel_id=channel_id, joined_at=joined_at)
 
@@ -159,7 +170,10 @@ def _hard_delete(channel: Channel, report: ChannelDeleteReport) -> list[str]:
     # A shared chat: end what admitted other teams' people, or the grants would name a chat that
     # no longer exists. `actor=None` skips the permission check; the caller proved the owner.
     if channel.is_external:
-        for grant in list(active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, channel.id)):
+        # Locked by the caller.
+        for grant in list(
+            active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, channel.id).order_by("pk")
+        ):
             revoke_grant(grant)
 
     files = [
