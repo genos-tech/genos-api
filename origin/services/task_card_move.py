@@ -35,6 +35,7 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import (
     Activity,
+    ActivityType,
     Channel,
     ChannelKind,
     Flag,
@@ -44,7 +45,6 @@ from origin.models.chat.unified_models import (
     MessageReminder,
     ReadCursor,
 )
-from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.project.prj_models import ProjectMembers
@@ -56,7 +56,7 @@ from origin.services import (
     task_card_post,
     thread_summary_cleanup,
 )
-from origin.services.activity_minimal_card import minimal_url, task_reader_pairs
+from origin.services.activity_minimal_card import task_reader_pairs, task_row_ids
 from origin.services.chat_note_access import rederive_on_move
 from origin.views.utils.note_role import NOTE_TYPE_CHAT, ROLE_OWNER
 
@@ -266,8 +266,6 @@ def _write(plan, members) -> None:
 
     if plan.merged:
         surplus = [card.pk for card, _target in plan.merged]
-        # A surplus card's activity rows go with it, so their waiting emails are judged first.
-        _skip_waiting_emails(Activity.objects.filter(message_id__in=surplus))
         # Not `card.delete()`: that clears the instance's id, which the removal push needs.
         Message.objects.filter(pk__in=surplus).delete()
 
@@ -360,13 +358,14 @@ def _step_back_read_cursors(source, leaving) -> None:
 
 
 def _carry_satellites(message_ids, destination, members) -> None:
-    """What people hold on the moved rows stays only with people of the new chat; their activity
-    rows now name the new chat (and its team), or the deep link would open the old one."""
+    """What people hold on the moved rows stays only with people of the new chat, the activity
+    rows that follow the task excepted (`_task_rows_staying`). The activity rows that stay name
+    the new chat (and its team), or the deep link would open the old one."""
     activities = Activity.objects.filter(message_id__in=message_ids)
-    leaving = activities.exclude(recipient_id__in=members)
-    _skip_waiting_emails(leaving)
-    leaving.delete()
+    # The new chat first: whether a row follows the task is asked of the row where it now is.
     activities.update(channel=destination, team_id=destination.team_id)
+    outside = activities.exclude(recipient_id__in=members)
+    outside.exclude(id__in=_task_rows_staying(outside)).delete()
     Flag.objects.filter(message_id__in=message_ids).exclude(user_id__in=members).delete()
     MessageReminder.objects.filter(message_id__in=message_ids).exclude(user_id__in=members).delete()
     MessageMention.objects.filter(message_id__in=message_ids).exclude(
@@ -374,31 +373,25 @@ def _carry_satellites(message_ids, destination, members) -> None:
     ).delete()
 
 
-def _skip_waiting_emails(activities) -> None:
-    """The queued emails of rows about to be deleted, asked about here: without its row the send
-    tick cannot tell which task an email is about. One for a person who can open the moved task
-    stays, and so does a minimal card (`email_send_access`). One query when none is waiting."""
-    waiting = list(
-        EmailNotificationEvent.objects.filter(
-            status=EmailNotificationEvent.STATUS_PENDING, activity__in=activities
+def _task_rows_staying(outside) -> set:
+    """The ids, among `outside` (activity rows of people not in the new chat), of those that move
+    with their message all the same: a task row (`task_row_ids`) of a task the person can open,
+    and an @mention in a task comment, which the minimal card's rule judges. The feed and the
+    send tick apply their read rules to them as to any row."""
+    rows = list(outside.select_related("channel", "message"))
+    tasks = task_row_ids(rows)
+    if not tasks:
+        return set()
+    readable = task_reader_pairs({r.recipient_id for r in rows}, set(tasks.values()))
+    return {
+        r.id
+        for r in rows
+        if r.id in tasks
+        and (
+            r.activity_type == ActivityType.MENTION
+            or (str(r.recipient_id), tasks[r.id]) in readable
         )
-        .exclude(url=minimal_url(None))
-        .values_list(
-            "id",
-            "user_id",
-            "activity__message__task_id",
-            "activity__message__thread_root__task_id",
-        )
-    )
-    if not waiting:
-        return
-    rows = [(row_id, str(user), task or root) for row_id, user, task, root in waiting]
-    readable = task_reader_pairs(
-        {user for _, user, _ in rows}, {task for _, _, task in rows if task is not None}
-    )
-    EmailNotificationEvent.objects.filter(
-        id__in=[row_id for row_id, user, task in rows if (user, task) not in readable]
-    ).update(status=EmailNotificationEvent.STATUS_SKIPPED)
+    }
 
 
 def _purge_thread_chunks(channel_id, root_ids) -> None:

@@ -32,7 +32,7 @@ from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
-from origin.services import task_card_move, v3_activity
+from origin.services import note_delete, task_card_move, v3_activity
 from origin.services.channel_delete import HARD, delete_group_chat
 from origin.services.email_enqueue import enqueue_email_for_inbox_item, enqueue_email_to_user
 from origin.services.webpush_dispatch import schedule_push_for_activities
@@ -47,6 +47,8 @@ from origin.views.utils.note_role import NOTE_TYPE_PERSONAL, ROLE_OWNER
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 REACTION = "/api/v2/task/comment/reaction/"
+SURFACE = "/api/v3/activities/surface/"
+ACTIVITIES = "/api/v3/activities/"
 SURFACE_COMMENT = "/api/v3/activities/surface-comment/"
 
 PENDING = EmailNotificationEvent.STATUS_PENDING
@@ -465,6 +467,32 @@ class TaskBodyRowTests(SendBase):
 
         self.assert_skipped(self.assignee)
 
+    def unmention(self, task, person):
+        """The mention of `person` is taken out of the task's body."""
+        self.authenticate(self.user)
+        res = self.client.post(
+            SURFACE,
+            {
+                "surface_type": 5,
+                "team_id": self.team_id,
+                "entity_key": f"task:{task.task_id}",
+                "removed_user_ids": [str(person.id)],
+                "meta": self.meta(task),
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+
+    def test_a_mention_taken_back_is_not_sent(self):
+        self.body_mention(self.task, [self.colleague, self.member])
+
+        self.unmention(self.task, self.colleague)
+        self.unmention(self.task, self.member)
+        self.tick()
+
+        self.assert_skipped(self.colleague)
+        self.assert_skipped(self.member)
+
 
 class NoteRowTests(SendBase):
     def note(self, *readers):
@@ -512,6 +540,17 @@ class NoteRowTests(SendBase):
         self.tick()
 
         self.assert_sent(self.member)
+
+    def test_nothing_of_a_deleted_note_is_sent(self):
+        note = self.note(self.member)
+        self.mention(note, self.member)
+        self.mention(note, self.user2)
+
+        note_delete.delete_note(team_id=self.team.team_id, family="personal", note_id=note.note_id)
+        self.tick()
+
+        self.assert_skipped(self.member)
+        self.assert_skipped(self.user2)
 
 
 class MovedTaskTests(SendBase):
@@ -585,6 +624,76 @@ class MovedTaskTests(SendBase):
 
         self.assert_skipped(self.colleague)
 
+    def test_a_holder_who_loses_the_moved_task_before_the_tick_is_not_sent_it(self):
+        self.comment_mention(self.held, [])
+
+        self.move(self.held)
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(assignee=self.user)
+        self.tick()
+
+        self.assert_skipped(self.assignee)
+
+    def test_the_same_for_a_reply_under_the_moved_card(self):
+        self.post(self.user, self.channel, parent=self.card(self.held))
+        self.assertEqual(self.statuses(self.assignee), [PENDING])
+
+        self.move(self.held)
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(assignee=self.user)
+        self.tick()
+
+        self.assert_skipped(self.assignee)
+
+    def test_a_holder_of_the_moved_task_still_has_the_row_in_the_feed(self):
+        self.comment_mention(self.held, [])
+        destination = self.new_project()
+
+        self.move(self.held, destination)
+
+        self.authenticate(self.assignee)
+        res = self.client.get(ACTIVITIES, {"team_id": self.team_id})
+        self.assertEqual(res.status_code, 200, res.content)
+        (row,) = res.json()["activities"]
+        self.assertEqual(
+            row["meta"]["taskUrl"],
+            f"/workspace/tasks/project/{destination.project_id}/task/{self.held.task_id}",
+        )
+
+    def test_a_minimal_card_of_a_moved_task_follows_the_team(self):
+        self.comment_mention(self.task, [self.member])
+
+        self.move(self.task)
+        self.leave_team(self.member)
+        self.tick()
+
+        self.assert_skipped(self.member)
+
+    def test_a_dropped_second_card_takes_a_holders_email_with_it_too(self):
+        old_card = self.card(self.held)
+        with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
+            with self.captureOnCommitCallbacks(execute=True):
+                schedule_push_for_activities(
+                    v3_activity.create_mention_activities(
+                        message=old_card,
+                        mentioned_user_ids=[str(self.assignee.id)],
+                        actor=self.user,
+                    )
+                )
+        self.assertEqual(self.statuses(self.assignee), [PENDING])
+        destination = self.new_project()
+        Message.objects.create(
+            channel=Channel.objects.get(kind=ChannelKind.PM, legacy_chat_id=destination.project_id),
+            sender=self.user,
+            seq=900,
+            body=[],
+            body_text="card",
+            task_id=self.held.task_id,
+        )
+
+        self.move(self.held, destination)
+        self.tick()
+
+        self.assert_skipped(self.assignee)
+
 
 class OtherRowTests(SendBase):
     """Rows with no activity behind them, other than a plain message's, are sent as before."""
@@ -605,6 +714,20 @@ class OtherRowTests(SendBase):
         self.tick()
 
         self.assert_sent(self.member, rows=2)
+
+    def test_a_notice_of_the_members_own_question_is_sent(self):
+        self.wants(self.member, "agent_run_done")
+        with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
+            enqueue_email_to_user(
+                recipient_id=self.member.id,
+                category="agent_run_done",
+                title="Your AI answer is ready",
+                url="/workspace",
+            )
+
+        self.tick()
+
+        self.assert_sent(self.member)
 
 
 class CheckCostTests(SendBase):

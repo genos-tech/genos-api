@@ -100,7 +100,7 @@ class CoalescerSuppressionTests(BaseAPITestCase):
 
     def _old_event(self, user):
         row = EmailNotificationEvent.objects.create(
-            user=user, category="mention_chat", title="hi", body="", url="/workspace/inbox"
+            user=user, category="inbox", title="hi", body="", url="/workspace/inbox"
         )
         EmailNotificationEvent.objects.filter(id=row.id).update(
             ts_created_at=timezone.now() - timedelta(minutes=20)
