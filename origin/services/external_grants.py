@@ -24,7 +24,8 @@ Four bounds are what make that one-time consent sound:
 2. **`role_ceiling` clamps.** The guest team chooses within what the host
    allowed and cannot exceed it. A viewer ceiling also stops their writes
    (`services/share_roles`).
-3. **Either side can revoke, and revoking deletes rows** (see below).
+3. **Either side can revoke, and revoking deletes rows** (see below). Whoever loses a place this
+   way also has their matching pending join requests closed (`_withdraw_requests_for`).
 4. **A share gives and takes nothing from the host's own people** (MIP-2707). A person may be in
    both teams. The rows do not record who wrote them, so a share never writes one for a member of
    the host team, and never deletes one such a person holds from their own team
@@ -63,7 +64,8 @@ order, inside one transaction, and may skip a step:
    id order.
 
 A writer that also closes pending join requests locks those request rows after step 2 and before
-step 3, so that an approval in flight (it holds its request's lock) finishes first.
+step 3, so that an approval in flight (it holds its request's lock) finishes first. One that ends
+several shares closes the requests for all of them before it removes the first row.
 
 A departure (`team_membership.remove_team_member`, account deletion) starts at step 2 with every
 share its teams give or hold (`lock_team_shares`), closes the person's requests, then updates the
@@ -108,6 +110,7 @@ from origin.services.member_roles import (
     resolve_team_role,
 )
 from origin.services.realtime_push import push_memberships_removed
+from origin.views.utils.request_validators import as_uuid
 from origin.views.utils.scope_guards import is_team_member, participates_in_team
 
 # Note-permission role ids (`views/utils/note_role.py`): 1 owner,
@@ -578,6 +581,7 @@ def revoke_grant(grant: ExternalGrant, actor=None, *, removed: list | None = Non
         # Lock first, so an acceptance in flight has written its participant before they are read.
         if not _lock_share(grant):
             return 0
+        withdraw_requests_for_shares([grant])
         gone = [uid for uid in participant_ids(grant) if _remove_participant(grant, uid)]
         unanswered = grant.status == ShareStatus.PENDING
         grant.status = ShareStatus.REVOKED
@@ -1269,7 +1273,9 @@ def remove_external_participants(grant: ExternalGrant, user_ids, actor) -> int:
     with transaction.atomic():
         # So that a ceiling being raised cannot write back a row removed here.
         _lock_share(grant)
-        gone = [uid for uid in user_ids or [] if _remove_participant(grant, uid)]
+        user_ids = list(user_ids or [])
+        _withdraw_requests_for([(grant, uid) for uid in user_ids if _holds_shares_row(grant, uid)])
+        gone = [uid for uid in user_ids if _remove_participant(grant, uid)]
         cut_off_sockets([(grant, uid) for uid in gone])
     return len(gone)
 
@@ -1285,6 +1291,9 @@ def drop_team_member_participation(team_id, user_id) -> int:
     Only participation derived from a grant is touched. Access the person
     holds in their own team, or as an individually invited guest, is not
     this function's business.
+
+    The caller closes the person's pending requests first
+    (`withdraw_requests_of_leaver`, or all of them for a deleted account).
     """
     if team_id is None or user_id is None:
         return 0
@@ -1295,6 +1304,78 @@ def drop_team_member_participation(team_id, user_id) -> int:
         lost = [grant for grant in grants if _remove_participant(grant, user_id)]
         cut_off_sockets([(grant, user_id) for grant in lost])
     return len(lost)
+
+
+# ── pending join requests of the people a share lets go ──────────────────
+#
+# Call these BEFORE the participation rows are removed (the lock order above).
+
+
+def withdraw_requests_for_shares(grants) -> None:
+    """Close what everyone admitted by these shares, which are all ending, has pending there.
+
+    Only an accepted share has admitted anyone."""
+    _withdraw_requests_for(
+        [(g, uid) for g in grants if g.status == ShareStatus.ACTIVE for uid in participant_ids(g)]
+    )
+
+
+def withdraw_requests_of_leaver(team_id, user_id) -> None:
+    """The same for one person leaving `team_id`, across every share that team holds."""
+    from origin.services.member_removal import with_pending_requests
+
+    grants = list(
+        ExternalGrant.objects.filter(guest_team_id=team_id, status=ShareStatus.ACTIVE).order_by(
+            "pk"
+        )
+    )
+    # Asked before any roster is read: most leavers have nothing pending.
+    if not grants or not with_pending_requests({g.owner_team_id for g in grants}, [user_id]):
+        return
+    _withdraw_requests_for([(g, user_id) for g in grants if _holds_shares_row(g, user_id)])
+
+
+def _holds_shares_row(grant: ExternalGrant, user_id) -> bool:
+    """Does this person, of the guest team, hold a row here that this accepted share gave them
+    and `_remove_participant` would take?"""
+    uid = as_uuid(user_id)
+    return (
+        uid is not None
+        and grant.status == ShareStatus.ACTIVE
+        and is_team_member(grant.guest_team_id, uid)
+        and uid in {as_uuid(held) for held in rows_for_grant(grant)}
+        and not _is_hosts_own_row(grant, uid)
+    )
+
+
+def _withdraw_requests_for(removals) -> None:
+    """Close the pending join requests for what `removals`, `[(grant, user id), ...]`, takes away.
+
+    A project follows the rule for leaving one, and a group chat closes its own request. A note
+    folder has none: only the host team's members ask for note access, and a share takes nothing
+    from them.
+    """
+    from origin.services.member_removal import (
+        with_pending_requests,
+        withdraw_group_join_requests,
+        withdraw_requests_on_project_exit,
+    )
+
+    if not removals:
+        return
+    asked = with_pending_requests(
+        {g.owner_team_id for g, _ in removals}, {uid for _, uid in removals}
+    )
+    removals = [(g, uid) for g, uid in removals if str(as_uuid(uid)) in asked]
+    projects: dict = {}  # (user id, host team id) -> project ids lost together
+    for grant, user_id in removals:
+        if grant.object_type == ExternalGrant.ObjectType.PROJECT:
+            key = (str(user_id), str(grant.owner_team_id))
+            projects.setdefault(key, set()).add(int(grant.object_id))
+        elif grant.object_type == ExternalGrant.ObjectType.CHANNEL:
+            withdraw_group_join_requests(grant.owner_team_id, user_id, grant.object_id)
+    for (user_id, team_id), project_ids in projects.items():
+        withdraw_requests_on_project_exit(team_id, user_id, *sorted(project_ids))
 
 
 def cut_off_sockets(removed) -> None:

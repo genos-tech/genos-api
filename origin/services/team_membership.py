@@ -277,7 +277,11 @@ def remove_team_member(team_id, attendee_id) -> int:
     `TeamMembers`: a security cascade should be readable at the point the
     departure is written, not discovered later by grepping for receivers.
     """
-    from origin.services.external_grants import drop_team_member_participation, lock_team_shares
+    from origin.services.external_grants import (
+        drop_team_member_participation,
+        lock_team_shares,
+        withdraw_requests_of_leaver,
+    )
 
     with transaction.atomic():
         # Before any row is touched: the lock order in `services/external_grants`.
@@ -289,6 +293,8 @@ def remove_team_member(team_id, attendee_id) -> int:
         from origin.services.member_removal import withdraw_join_requests
 
         withdraw_join_requests(team_id, attendee_id)
+        # And those in host teams, for what this team's shares are about to take back.
+        withdraw_requests_of_leaver(team_id, attendee_id)
         member = TeamMembers.objects.filter(
             team_id=team_id, attendee_id=attendee_id, is_deleted=False
         ).first()
