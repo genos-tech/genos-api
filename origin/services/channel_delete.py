@@ -35,6 +35,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageAttachment
+from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import ExternalGrant, ShareStatus
 from origin.services import huddles, thread_summary_cleanup
@@ -194,6 +195,10 @@ def _hard_delete(
     ]
     if channel.profile_image_file:
         files.append(channel.profile_image_file.name)
+
+    # The queued emails quoting the chat's messages (MIP-3559), while their activity rows still
+    # say which chat they are of.
+    EmailNotificationEvent.objects.filter(activity__channel_id=channel.id).delete()
 
     messages = Message._base_manager.filter(channel_id=channel.id)
     while True:
