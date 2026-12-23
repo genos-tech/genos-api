@@ -1005,7 +1005,8 @@ class JoinProjectFromInboxView(AuthenticatedAPIView):
         if ProjectMembers.objects.filter(
             team_id=item.team_id, project_id=project.project_id, attendee_id=attendee_id
         ).exists():
-            mark_approved_if_open(item)
+            if not mark_approved_if_open(item):
+                data["answeredNow"] = False  # answered before this call
             data["projectName"] = project_name
             return Response(data, status=status.HTTP_201_CREATED)
 
