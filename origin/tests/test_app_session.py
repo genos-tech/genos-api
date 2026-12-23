@@ -835,9 +835,11 @@ class NotingNeverBreaksARequestTests(_Base):
 
 
 class LifetimeTests(_Base):
-    def test_unused_for_a_week(self):
+    def test_a_month_unused_is_the_end(self):
         token = self.signed_in()["renewal_token"]
-        self.later(days=7, seconds=1)
+        self.later(days=29)
+        token = self.renewed(token)["renewal_token"]
+        self.later(days=30, seconds=1)
         self.assertOver(self.renew(token))
         self.assertEqual(AppSession.objects.count(), 0)
         self.assertEqual(self.events("session.refresh_reused").count(), 0)
@@ -845,11 +847,11 @@ class LifetimeTests(_Base):
     def test_a_used_one_goes_on_but_not_for_ever(self):
         token, start, days = self.signed_in()["renewal_token"], timezone.now(), 0
         with patch.object(app_sessions.timezone, "now") as now:
-            while days < 84:
-                days += 6
+            while days < 174:
+                days += 29
                 now.return_value = start + timedelta(days=days)
                 token = self.renewed(token)["renewal_token"]
-            now.return_value = start + timedelta(days=90, seconds=5)
+            now.return_value = start + timedelta(days=180, seconds=5)
             self.assertOver(self.renew(token))
 
     def test_old_rows_are_cleaned_up(self):
@@ -857,7 +859,8 @@ class LifetimeTests(_Base):
         sets = {s.name: s for s in housekeeping_prune.SETS}
         find = sets["app_sessions"].queryset
         self.assertEqual(find(timezone.now()).count(), 0)
-        self.assertEqual(find(timezone.now() + timedelta(days=8)).count(), 1)
+        self.assertEqual(find(timezone.now() + timedelta(days=29)).count(), 0)
+        self.assertEqual(find(timezone.now() + timedelta(days=31)).count(), 1)
 
 
 class EndTests(_Base):
