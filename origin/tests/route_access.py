@@ -582,6 +582,25 @@ REGISTRY = {
     "origin.views.common.oauth_views.OAuthInitiateView": public(
         "starts a provider sign-in; issues the signed state the callback checks"
     ),
+    # views.common.app_signin_views (MIP-3495; 404 until APP_BROWSER_SIGNIN_ENABLED)
+    "origin.views.common.app_signin_views.AppSignInStartView": public(
+        "starts a sign-in for an app on a fixed list; needs its PKCE challenge or a signed ticket; "
+        "throttled per IP"
+    ),
+    "origin.views.common.app_signin_views.AppSignInPendingView": public(
+        "what this browser is asked: named by its own httpOnly cookie; same-site only; throttled"
+    ),
+    "origin.views.common.app_signin_views.AppSignInDecisionView": public(
+        "the answer to that question: the same cookie plus the id that was shown; throttled per IP"
+    ),
+    "origin.views.common.app_signin_views.AppSignInExchangeView": public(
+        "sign-in: a one-time code plus the PKCE verifier is the credential; throttled per IP"
+    ),
+    "origin.views.common.app_signin_views.AppConnectStartView": checked("resolve_link_team"),
+    "origin.views.common.app_signin_views.AppConnectFinishView": self_only(
+        "attaches a provider account to the caller, who must be the one who started; the team of a "
+        "GitHub App connect is checked again when it is linked"
+    ),
     # views.common.ownership_claim_views
     "origin.views.common.ownership_claim_views.TeamOwnershipClaimFinalizeView": self_only(
         "the claim's own requester or approver, checked against request.user in ownership_claim"
