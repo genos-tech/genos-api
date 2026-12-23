@@ -172,7 +172,7 @@ class TestMintingPathsStampTheClaim(RevocationTestMixin, BaseAPITestCase):
             {"email": self.user.email, "password": "testpass123"},
             format="json",
         )
-        refresh = RefreshToken(response.json()["refresh"])
+        refresh = RefreshToken(response.cookies["refresh"].value)
 
         self.assertEqual(
             refresh.get(jwt_api_settings.REVOKE_TOKEN_CLAIM),
