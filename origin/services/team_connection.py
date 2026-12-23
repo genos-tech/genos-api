@@ -47,6 +47,7 @@ from origin.services.cross_team_notices import (
     notify_connection_answer,
 )
 from origin.services.member_roles import can_manage, resolve_team_role
+from origin.views.utils.request_validators import as_uuid
 
 
 class TeamConnectionError(Exception):
@@ -62,13 +63,16 @@ class TeamConnectionError(Exception):
         super().__init__(code)
 
 
-def normalize_team_pair(team_a_id, team_b_id) -> tuple[str, str]:
-    """Order two team ids so the pair identifies the relationship.
+def _team_key(team_id) -> str:
+    """One spelling for a team id, whichever way the caller wrote it (case, hyphens, `UUID`).
+    Text that is no UUID stays as it is."""
+    parsed = as_uuid(team_id)
+    return str(team_id) if parsed is None else str(parsed)
 
-    Compared as strings, which is stable for UUIDs and does not care
-    whether the caller passed `UUID` or `str`.
-    """
-    a, b = str(team_a_id), str(team_b_id)
+
+def normalize_team_pair(team_a_id, team_b_id) -> tuple[str, str]:
+    """Order two team ids so the pair identifies the relationship."""
+    a, b = _team_key(team_a_id), _team_key(team_b_id)
     return (a, b) if a < b else (b, a)
 
 
@@ -115,7 +119,7 @@ def are_connected(team_a_id, team_b_id) -> bool:
     """
     if team_a_id is None or team_b_id is None:
         return False
-    if str(team_a_id) == str(team_b_id):
+    if _team_key(team_a_id) == _team_key(team_b_id):
         return False
     conn = get_connection(team_a_id, team_b_id)
     return conn is not None and conn.status == ShareStatus.ACTIVE
@@ -146,7 +150,8 @@ def request_connection(requesting_team_id, target_team_id, actor) -> TeamConnect
     """
     if requesting_team_id is None or target_team_id is None:
         raise TeamConnectionError("not_found")
-    if str(requesting_team_id) == str(target_team_id):
+    requesting_team_id, target_team_id = _team_key(requesting_team_id), _team_key(target_team_id)
+    if requesting_team_id == target_team_id:
         raise TeamConnectionError("same_team")
 
     _manager_or_raise(requesting_team_id, actor)

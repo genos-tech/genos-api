@@ -36,15 +36,11 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageAttachment
 from origin.models.common.security_event_models import SecurityAction
-from origin.models.common.team_models import ExternalGrant
+from origin.models.common.team_models import ExternalGrant, ShareStatus
 from origin.services import thread_summary_cleanup
 from origin.services.channel_scope import chat_member_rows
 from origin.services.chat_note_access import revoke_membership_roles
-from origin.services.external_grants import (
-    active_grants_for_object,
-    lock_shares,
-    revoke_grant,
-)
+from origin.services.external_grants import lock_shares, revoke_grant
 from origin.services.realtime_push import push_channel_deleted
 from origin.services.security_events import record_security_event
 
@@ -106,11 +102,13 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
     files: list[str] = []
 
     with transaction.atomic():
-        if hard and channel.is_external:
+        shares: list[ExternalGrant] = []
+        if hard:
             # Before the first row goes: the lock order in `services/external_grants`.
-            lock_shares(
+            # `iexact`: the id is on file as the client spelled it.
+            shares = lock_shares(
                 ExternalGrant.objects.filter(
-                    object_type=ExternalGrant.ObjectType.CHANNEL, object_id=str(channel_id)
+                    object_type=ExternalGrant.ObjectType.CHANNEL, object_id__iexact=str(channel_id)
                 )
             )
         for user_id, joined_at in members:
@@ -122,7 +120,7 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
         thread_summary_cleanup.forget_channels([channel_id])
 
         if hard:
-            files = _hard_delete(channel, report)
+            files = _hard_delete(channel, report, shares)
         else:
             # `update`, not `save`: nothing else on the row may change, and `ts_updated_at` is
             # stamped by hand because `update` skips `auto_now`.
@@ -165,15 +163,15 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
     return report
 
 
-def _hard_delete(channel: Channel, report: ChannelDeleteReport) -> list[str]:
+def _hard_delete(
+    channel: Channel, report: ChannelDeleteReport, shares: list[ExternalGrant]
+) -> list[str]:
     """Remove the chat's rows for good. Returns the storage paths to delete after the commit."""
-    # A shared chat: end what admitted other teams' people, or the grants would name a chat that
-    # no longer exists. `actor=None` skips the permission check; the caller proved the owner.
-    if channel.is_external:
-        # Locked by the caller.
-        for grant in list(
-            active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, channel.id).order_by("pk")
-        ):
+    # A shared chat: end what admitted other teams' people and what still offers to, or the
+    # grants would name a chat that no longer exists. `actor=None` skips the permission check;
+    # the caller proved the owner. `shares` are locked by the caller.
+    for grant in shares:
+        if grant.status in (ShareStatus.PENDING, ShareStatus.ACTIVE):
             revoke_grant(grant)
 
     files = [
