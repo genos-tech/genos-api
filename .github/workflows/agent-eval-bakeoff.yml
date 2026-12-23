@@ -10,7 +10,7 @@
 #
 # Examples (Actions → agent-eval-bakeoff → Run workflow):
 #   b_overrides: {"CLAUDE_MODEL": "claude-opus-4-8", "LLM_PROVIDER": "claude"}
-#   b_overrides: {"GEMINI_MODEL": "gemini-3.1-pro-preview"}
+#   b_overrides: {"GEMINI_MODEL": "gemini-4-neon"}
 #   b_overrides: {"RAG_USE_QUERY_REWRITE": true}          suite: behavior
 #   b_overrides: {"RAG_RERANK_OUTPUT_K": 5}               suite: retrieval
 #
@@ -34,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       b_overrides:
-        description: 'JSON object of SEARCH_ENGINE overrides for run B, e.g. {"GEMINI_MODEL": "gemini-3.1-pro-preview"}'
+        description: 'JSON object of SEARCH_ENGINE overrides for run B, e.g. {"GEMINI_MODEL": "gemini-4-neon"}'
         type: string
         required: true
       suite:

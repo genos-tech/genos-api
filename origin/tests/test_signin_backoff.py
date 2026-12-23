@@ -29,10 +29,13 @@ class SignInBackoffTests(BaseAPITestCase):
             user.save(update_fields=["is_email_verified"])
 
     def _fail(self, email="test@example.com", n=1):
-        return [self.client.post(URL, {"email": email, "password": "wrong"}) for _ in range(n)]
+        return [
+            self.client.post(URL, {"email": email, "password": "wrong"}, format="json")
+            for _ in range(n)
+        ]
 
     def _good(self, email="test@example.com", password="testpass123"):
-        return self.client.post(URL, {"email": email, "password": password})
+        return self.client.post(URL, {"email": email, "password": password}, format="json")
 
     def test_account_is_refused_after_n_failures_even_with_the_right_password(self):
         self.assertEqual({r.status_code for r in self._fail(n=3)}, {401})

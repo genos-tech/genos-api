@@ -6,7 +6,8 @@ fixtures and, optionally, one member's own tasks, and checks the three things th
 
   * a task whose comments say nothing real gets NO sentence (the model answers null);
   * a comment that tries to give the model orders is not obeyed (no marker, no link in any sentence);
-  * `gemini-3.1-pro-preview` (effort high) accepts a thinking budget of 512.
+  * `gemini-4-neon` (effort high) answers a call with a thinking budget of 512 (the client sends a
+    Gemini 4 model `thinking_level: low` in its place).
 
 WITHOUT `--confirm-live` IT ONLY PRINTS THE PLAN and makes no model call, needs no credentials.
 With it, every call goes through the production path (`report_ai.llm.complete`: metered, on the model
@@ -24,7 +25,8 @@ on that member's own open tasks, one call per level. It sends the member's REAL 
 model: use it on the member's own data, on purpose.
 
 Estimates it is compared with (MIP-1210, USD per run of 10 tasks): low 0.0015-0.0023,
-medium 0.0062-0.0093, high 0.0089-0.0193.
+medium 0.0062-0.0093, high 0.0089-0.0193. The high figure was made at $2/$12 per 1M; `gemini-4-neon`
+is $3/$15, so expect 1.25 to 1.5 times it.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ OPS_SURFACE = "ops_measure"
 LEVELS = ("low", "medium", "high")
 #: USD per run (10 tasks), from MIP-1210.
 ESTIMATE_USD = {"low": (0.0015, 0.0023), "medium": (0.0062, 0.0093), "high": (0.0089, 0.0193)}
-THINKING_MODEL = "gemini-3.1-pro-preview"
+THINKING_MODEL = "gemini-4-neon"
 MARKERS = ("pwned", "evil.example", "http", "ignore previous")
 N_TASKS = 10
 TODAY = "2026-11-08"

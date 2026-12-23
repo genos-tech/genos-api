@@ -29,7 +29,7 @@ from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_def
 from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.utils.request_validators import body_object
 
-from .auth_views import _set_refresh_cookie, _signed_in_response
+from .auth_views import SignInRequestAllowed, _set_refresh_cookie, _signed_in_response
 from .base_auth_api_view import AuthenticatedAPIView
 
 logger = logging.getLogger(__name__)
@@ -193,7 +193,7 @@ class SignInMfaView(ObjectBodyMixin, APIView):
     the password step passed for exactly one account within the last five minutes.
     """
 
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
     # Neither a cookie nor a bearer header means anything here.
     authentication_classes: list = []
     throttle_classes = [MfaSignInBurstThrottle, MfaSignInSustainedThrottle]
@@ -233,7 +233,7 @@ class SignInMfaView(ObjectBodyMixin, APIView):
             metadata={"method": "password", "second_factor": method},
         )
         response = JsonResponse(
-            _signed_in_response(UserSerializer(user).data, str(refresh.access_token), str(refresh))
+            _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
         )
         _set_refresh_cookie(response, str(refresh))
         return response

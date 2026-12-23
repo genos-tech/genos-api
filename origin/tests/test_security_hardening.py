@@ -97,9 +97,9 @@ class TestAuthThrottling(BaseAPITestCase):
     def test_signin_burst_throttle(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with mock.patch.object(SignInBurstThrottle, "rate", "2/min"):
-            r1 = self.client.post("/api/v2/user/signin/", body)
-            r2 = self.client.post("/api/v2/user/signin/", body)
-            r3 = self.client.post("/api/v2/user/signin/", body)
+            r1 = self.client.post("/api/v2/user/signin/", body, format="json")
+            r2 = self.client.post("/api/v2/user/signin/", body, format="json")
+            r3 = self.client.post("/api/v2/user/signin/", body, format="json")
         self.assertEqual(r1.status_code, 401)
         self.assertEqual(r2.status_code, 401)
         self.assertEqual(r3.status_code, 429)

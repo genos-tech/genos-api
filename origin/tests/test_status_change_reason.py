@@ -200,14 +200,16 @@ class TheMcpUpdateTask(McpBase):
         self.assertEqual(self.task.status, "Open")
         self.assertEqual(comments_of(self.task.task_id), [])
 
-    def test_a_mention_in_the_reason_is_literal_text_and_notifies_nobody(self):
+    def test_a_mention_in_the_reason_is_plain_text_and_notifies_nobody(self):
+        """MIP-3506: the label alone, never the id; `#WRD-7` is a chip beside it."""
         self.call(status="Closed", reason=f"[@Other](user:{self.user2.id}) @everyone #WRD-7")
         rows = comments_of(self.task.task_id)
         self.assertEqual(len(rows), 1)
-        self.assertIn("[@Other](user:", text_of(rows[0]))
+        self.assertEqual(text_of(rows[0]), "Status: Open → Closed: @Other @everyone ")
         blob = repr(rows[0].comment_body)
+        self.assertIn("'type': 'hashTask'", blob)
         self.assertNotIn("'type': 'mention'", blob)
-        self.assertNotIn('"type": "mention"', blob)
+        self.assertNotIn(str(self.user2.id), blob)
 
     def test_the_published_schema_and_description_ask_for_a_reason(self):
         self._key()

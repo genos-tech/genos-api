@@ -44,7 +44,7 @@ from origin.views.common.mfa_views import _locked
 from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.utils.request_validators import body_object
 
-from .auth_views import _set_refresh_cookie, _signed_in_response
+from .auth_views import SignInRequestAllowed, _set_refresh_cookie, _signed_in_response
 from .passkey_views import refusal, unavailable
 
 logger = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ def _mint_session(request, user, *, metadata: dict) -> JsonResponse:
         SecurityAction.SIGNIN_SUCCEEDED, request=request, actor=user, metadata=metadata
     )
     response = JsonResponse(
-        _signed_in_response(UserSerializer(user).data, str(refresh.access_token), str(refresh))
+        _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
     )
     _set_refresh_cookie(response, str(refresh))
     return response
@@ -140,6 +140,8 @@ class PasskeySignInOptionsView(_PublicPasskeyView):
 
 
 class PasskeySignInVerifyView(_PublicPasskeyView):
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
+
     def post(self, request):
         body = body_object(request)
         try:
@@ -192,6 +194,8 @@ class PasskeySecondStepOptionsView(_PublicPasskeyView):
 class PasskeySecondStepView(_PublicPasskeyView):
     """The second step of a password sign-in, with a passkey instead of a code. The pending token
     names the account; a passkey of anyone else is refused and counted like a wrong code."""
+
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
 
     def post(self, request):
         body = body_object(request)

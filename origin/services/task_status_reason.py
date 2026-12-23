@@ -13,10 +13,13 @@ flip, the GitHub PR-merge close, and an undo.
 One helper, called from the tool or view layer after its own permission check and never from a signal,
 so a status written by anything else (the web app, the flip, `sync_backing_task`) posts nothing.
 
-Why it is not a call to `add_comment`. That tool parses the text as markdown and resolves chips, so an
-`@name` in a reason would mention and notify a person. The reason is stored as ONE literal paragraph
-(the same BlockNote shape `add_comment` stores, with the editor's trailing empty paragraph): no mention
-node can be built from it. The comment is marked "made through the connected app" by the existing
+Why it is not a call to `add_comment`. That tool parses the whole text as markdown and resolves every
+chip, so an `@name` in a reason would mention and notify a person. The reason is stored as ONE
+paragraph (the same BlockNote shape `add_comment` stores, with the editor's trailing empty paragraph)
+in which only two things are read (MIP-3506, `ReasonReferences`): references to tasks, milestones,
+projects, notes and chats, with the writer's reading rights, and web links. A person or a group is
+never resolved, so no mention node can be built; their link shows its label as plain text. Every
+other character stays as typed. The comment is marked "made through the connected app" by the existing
 `comment_record` signal (`metadata.via` from the current request's credential, or the in-app agent), so
 no marker is added here.
 """
@@ -25,6 +28,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from functools import cache, partial
 from typing import Any
 
 from django.db import transaction
@@ -102,12 +106,45 @@ def status_comment_text(old: str, new: str, reason: str) -> str:
     return f"Status: {old} → {new}: {reason}"
 
 
-def _paragraph(text: str) -> dict[str, Any]:
+# What a reference in a reason may point at. `user:` and `group:` are not here: a mention node would
+# notify them. Nor `todo:`, a person's own to-do whose title others must not read.
+_REFERABLE = ("task:", "display:", "milestone:", "project:", "note:", "chat:")
+
+
+class ReasonReferences:
+    """The chips and links of the reasons of ONE call, each reference read once: a bulk change posts
+    up to thirty comments that often name the same things."""
+
+    def __init__(self, *, team_id: Any, user_id: Any):
+        # Here, not at module level: the agent's tools package imports the tools that import this.
+        from origin.search_engine.agent.tools.blocknote_md import reference_inline
+        from origin.search_engine.agent.tools.entity_chips import chip_resolver
+        from origin.search_engine.agent.tools.entity_links import resolve_note_entity_link
+
+        self._inline = reference_inline
+        self._team = team_id  # a task row can have none: then nothing is looked up
+        self._chip = chip_resolver(team_id=str(team_id), user_id=str(user_id))
+        self._link = cache(
+            partial(resolve_note_entity_link, team_id=str(team_id), user_id=str(user_id))
+        )
+
+    def inline(self, line: str) -> list[dict[str, Any]]:
+        def referable(token: str) -> bool:
+            return bool(self._team) and token.startswith(_REFERABLE)
+
+        return self._inline(
+            line,
+            chips=lambda token: self._chip(token) if referable(token) else None,
+            resolver=lambda token: self._link(token) if referable(token) else None,
+        )
+
+
+def _paragraph(content: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "id": str(uuid.uuid4()),
         "type": "paragraph",
         "props": dict(_PARA_PROPS),
-        "content": ([{"text": text, "type": "text", "styles": {}}] if text else []),
+        "content": content,
         "children": [],
     }
 
@@ -132,7 +169,13 @@ def locked_status_change(task_id: int, new: str) -> tuple[str, str] | None:
 
 
 def post_status_change_comment(
-    *, task_id: int, actor_id: str, old: str, new: str, reason: Any
+    *,
+    task_id: int,
+    actor_id: str,
+    old: str,
+    new: str,
+    reason: Any,
+    references: ReasonReferences | None = None,
 ) -> TaskComments | None:
     """Post "Status: <old> → <new>: <reason>" on the task as `actor_id`. None when nothing changed
     or no reason was given.
@@ -142,20 +185,23 @@ def post_status_change_comment(
     live push run after commit. Participants (assignee, collaborators, earlier commenters) are NOT
     notified: the status change is already on the task, and a bulk change of twenty tasks should not
     ping twenty people; the comment still appears in the task's thread and its comment list.
+
+    A caller that posts several reasons passes one `references` for all of them.
     """
     reason = clean_status_reason(reason)
     if old == new or not reason:
         # No reason given: the change stands and the reply suggests one; a comment with nothing
         # after the colon would only repeat the history.
         return None
-    text = status_comment_text(old, new, reason)
     with transaction.atomic():
-        task = TaskMaster.objects.only("task_id").get(task_id=task_id)
+        task = TaskMaster.objects.only("task_id", "team_id").get(task_id=task_id)
+        references = references or ReasonReferences(team_id=task.team_id, user_id=actor_id)
+        prefix = {"type": "text", "text": status_comment_text(old, new, ""), "styles": {}}
         comment = TaskComments.objects.create(
             task=task,
             sender_id=actor_id,
             comment_id=next_task_comment_id(task_id),
-            comment_body=[_paragraph(text), _paragraph("")],
+            comment_body=[_paragraph([prefix, *references.inline(reason)]), _paragraph([])],
         )
     transaction.on_commit(lambda: fan_out_task_comment(comment, notify_participants=False))
     return comment

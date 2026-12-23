@@ -224,7 +224,7 @@ python manage.py report_ai_measure --confirm-live --run-now-only --run-now-membe
 
 It prints tokens and cost per call (from the ledger rows the production path wrote) against the
 MIP-1210 table (low 0.0015-0.0023, medium 0.0062-0.0093, high 0.0089-0.0193 USD per run) and checks:
-null on useless comments, the injection not followed, `gemini-3.1-pro-preview` accepting thinking
+null on useless comments, the injection not followed, `gemini-4-neon` answering a call with thinking
 budget 512. Exit status 1 if a check fails. `--run-now-member` sends that member's real comments to
 the model.
 

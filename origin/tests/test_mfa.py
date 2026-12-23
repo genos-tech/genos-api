@@ -312,7 +312,7 @@ class SignInEnforcementTests(MfaBase):
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertIn("access", body)
-        self.assertIn("refresh", body)
+        self.assertNotIn("refresh", body)
         self.assertNotIn("mfa_required", body)
         self.assertIn("refresh", res.cookies)
 
@@ -364,7 +364,7 @@ class SignInEnforcementTests(MfaBase):
         self.assertEqual(res.status_code, 200, res.content)
         body = res.json()
         self.assertTrue(body["access"])
-        self.assertTrue(body["refresh"])
+        self.assertNotIn("refresh", body)
         self.assertEqual(body["email"], "test@example.com")
         self.assertIn("refresh", res.cookies)
         self.assertTrue(res.cookies["refresh"]["httponly"])
