@@ -13,8 +13,8 @@ Activities) and every unread message of every chat of every team, so a
 pile of unread digests held the icon at 121 while the open app said 0.
 This module counts the two terms of the app's number that have simple rules, for ONE team:
 
-  * unread INBOX items, requests and activities alike (`useInboxManagement`, MIP-1627: the
-    Activities half of the inbox used to be left out, and nothing marked it read);
+  * INBOX items still waiting: an activity until it is read (MIP-1627), a request until it is
+    answered, however often it was looked at (MIP-3439; `isUnreadItem` in genos-frontend);
   * CHATS (DM, GM, PM; not MDM) with something new, one per chat, not per
     message (`countUnreadChats`, over the channel list the app builds from
     `ChannelListView`).
@@ -22,9 +22,10 @@ This module counts the two terms of the app's number that have simple rules, for
 NOT counted: the app also adds its Activity feed (`unReadActivityMessageCounts`),
 whose rows it groups by topic with rules that live in the frontend. The
 server does not copy those rules (MIP-929): a second copy would drift from
-the app and is logic for one client. So while the app is closed the icon can
-read lower than the app does by the number of unread Activity topics, and the
-app writes its own number when it comes back to the foreground (`useAppBadge`).
+the app and is logic for one client. It does not add the agents' open questions
+either, which the app counts with the Inbox. So while the app is closed the icon
+can read lower than the app does, and the app writes its own number when it
+comes back to the foreground (`useAppBadge`).
 
 The team is the one the push is about; the app shows the team the person
 selected, which the server cannot know, so that is the closest it gets.
@@ -45,7 +46,7 @@ from django.db.models import Exists, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
 from origin.models.chat.unified_models import ChannelKind, Message, ReadCursor, main_timeline_q
-from origin.models.common.inbox_models import InboxItems
+from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
 from origin.services.channel_scope import team_scope_q, user_channels_qs
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,9 @@ logger = logging.getLogger(__name__)
 # The chat kinds the app adds up: `unReadChatCounts[1] + [2] + [3]`. A
 # multi-person DM (MDM, 4) is in the chat list but not in the count.
 _COUNTED_CHAT_KINDS = (ChannelKind.DM, ChannelKind.GM, ChannelKind.PM)
+
+# The `request_status` values that mean a request was answered.
+_ANSWERED_REQUESTS = ("approved", "rejected")
 
 
 def unread_badge_total(user_id, team_id=None) -> int | None:
@@ -84,12 +88,17 @@ def _team_uuid(team_id) -> str | None:
 
 
 def _unread_inbox(user_id, team_id) -> int:
-    """Unread, live inbox items addressed to the user (`useInboxManagement`): the requests
-    somebody is waiting on AND what merely happened (a notice, the digest, a reminder, a
-    report). Since MIP-1627 the app marks an activity read when it has been looked at, so the
-    number can come back down; before that nothing did, which is why it was left out.
+    """Live inbox items addressed to the user that still wait for them (`useInboxManagement`):
+    what merely happened (a notice, the digest, a reminder, a report) until it is read, and a
+    request until it is answered. Which of the two a row is follows from its type:
+    `request_status` is "pending" by default, also on rows that ask nothing.
     """
-    items = InboxItems.objects.filter(receiver_id=user_id, is_read=False, is_deleted=False)
+    activity = Q(item_type__in=ACTIVITY_INBOX_ITEM_TYPES)
+    items = InboxItems.objects.filter(
+        (activity & Q(is_read=False)) | (~activity & ~Q(request_status__in=_ANSWERED_REQUESTS)),
+        receiver_id=user_id,
+        is_deleted=False,
+    )
     if team_id:
         items = items.filter(team_id=team_id)
     return items.count()

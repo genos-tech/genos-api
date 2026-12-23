@@ -298,7 +298,8 @@ class TeamOwnershipClaimRespondView(AuthenticatedAPIView):
 
             if decision == "reject":
                 item.request_status = "rejected"
-                item.save(update_fields=["request_status", "ts_updated_at"])
+                item.is_read = True  # answered: nothing left to see (MIP-3439)
+                item.save(update_fields=["request_status", "is_read", "ts_updated_at"])
                 logger.info(
                     "[ownership-claim] rejected team=%s claimant=%s by owner=%s",
                     team.team_id,
@@ -312,7 +313,8 @@ class TeamOwnershipClaimRespondView(AuthenticatedAPIView):
                     team, claimant_id, previous_owner_id=request.user.id, via="claim_approved"
                 )
                 item.request_status = "approved"
-                item.save(update_fields=["request_status", "ts_updated_at"])
+                item.is_read = True  # answered: nothing left to see (MIP-3439)
+                item.save(update_fields=["request_status", "is_read", "ts_updated_at"])
                 logger.info(
                     "[ownership-claim] approved team=%s new_owner=%s by owner=%s",
                     team.team_id,
@@ -387,7 +389,8 @@ class TeamOwnershipClaimFinalizeView(AuthenticatedAPIView):
             # current owner is not a claim on this owner.
             if item.receiver_id is None or str(team.owner_id) != str(item.receiver_id):
                 item.request_status = "rejected"
-                item.save(update_fields=["request_status", "ts_updated_at"])
+                item.is_read = True  # answered: nothing left to see (MIP-3439)
+                item.save(update_fields=["request_status", "is_read", "ts_updated_at"])
                 return Response(
                     {
                         "error": (
@@ -410,7 +413,8 @@ class TeamOwnershipClaimFinalizeView(AuthenticatedAPIView):
                 team, request.user.id, previous_owner_id=previous_owner_id, via="claim_unanswered"
             )
             item.request_status = "approved"
-            item.save(update_fields=["request_status", "ts_updated_at"])
+            item.is_read = True  # answered: nothing left to see (MIP-3439)
+            item.save(update_fields=["request_status", "is_read", "ts_updated_at"])
             member_ids = list(
                 TeamMembers.objects.filter(team_id=team.team_id, is_deleted=False)
                 .exclude(attendee_id=request.user.id)

@@ -54,6 +54,7 @@ from origin.services.external_grants import (
     set_role_ceiling,
     visible_shares_for_object,
 )
+from origin.services.inbox_rows import update_inbox_rows
 from origin.services.team_connection import (
     TeamConnectionError,
     request_connection,
@@ -218,11 +219,15 @@ class TeamConnectionRespondView(AuthenticatedAPIView):
         except TeamConnectionError as exc:
             return _error_response(exc)
 
-        InboxItems.objects.filter(
-            item_type=INBOX_TEAM_CONNECTION,
-            item_optionals__connection_id=str(connection_id),
-            request_status="pending",
-        ).update(request_status="approved" if accept else "rejected", is_read=True)
+        update_inbox_rows(
+            InboxItems.objects.filter(
+                item_type=INBOX_TEAM_CONNECTION,
+                item_optionals__connection_id=str(connection_id),
+                request_status="pending",
+            ),
+            request_status="approved" if accept else "rejected",
+            is_read=True,
+        )
 
         return Response(
             _connection_payload(conn, conn.requested_by_team_id),
@@ -338,11 +343,15 @@ class ExternalShareRespondView(AuthenticatedAPIView):
         except ExternalGrantError as exc:
             return _error_response(exc)
 
-        InboxItems.objects.filter(
-            item_type=INBOX_EXTERNAL_SHARE,
-            item_optionals__grant_id=str(grant_id),
-            request_status="pending",
-        ).update(request_status="approved" if accept else "rejected", is_read=True)
+        update_inbox_rows(
+            InboxItems.objects.filter(
+                item_type=INBOX_EXTERNAL_SHARE,
+                item_optionals__grant_id=str(grant_id),
+                request_status="pending",
+            ),
+            request_status="approved" if accept else "rejected",
+            is_read=True,
+        )
 
         return Response(_grant_payload(grant, grant.guest_team_id), status=status.HTTP_200_OK)
 

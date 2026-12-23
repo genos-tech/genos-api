@@ -36,7 +36,11 @@ from origin.models.common.team_models import (
     TeamConnection,
     TeamMaster,
 )
-from origin.services.cross_team_notices import notify_connection_answer
+from origin.services.cross_team_notices import (
+    ITEM_TYPE_TEAM_CONNECTION,
+    close_pending_notices,
+    notify_connection_answer,
+)
 from origin.services.member_roles import can_manage, resolve_team_role
 
 
@@ -239,6 +243,11 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
             withdrawn += revoke_grant(grant, removed=removed)
         # One push per person for the whole connection, not one per share (MIP-2684).
         cut_off_sockets(removed)
+        unanswered = connection.status == ShareStatus.PENDING
         connection.status = ShareStatus.REVOKED
         connection.save(update_fields=["status", "ts_updated_at"])
+        if unanswered:
+            close_pending_notices(
+                item_type=ITEM_TYPE_TEAM_CONNECTION, key="connection_id", value=connection.id
+            )
     return withdrawn
