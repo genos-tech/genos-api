@@ -75,6 +75,8 @@ class ThreadParticipantFanoutTests(BaseAPITestCase):
         self.channel = Channel.objects.create(
             team=self.team, kind=ChannelKind.GM, title="C", owner=self.user
         )
+        for person in (self.user, self.user2, self.user3):
+            ChannelMember.objects.create(channel=self.channel, user=person)
 
     def _msg(self, sender, seq, *, parent=None, root=None):
         return Message.objects.create(

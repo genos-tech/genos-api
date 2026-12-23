@@ -17,7 +17,16 @@ from django.utils import timezone
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.chat.unified_models import Channel, ChannelMember
 from origin.services import huddle_repair, livekit
-from origin.tests.huddle_support import KEY, NOW, ON, SECRET, HuddleMixin, moment, webhook
+from origin.tests.huddle_support import (
+    KEY,
+    NOW,
+    ON,
+    SECRET,
+    FreshLiveKitMixin,
+    HuddleMixin,
+    moment,
+    webhook,
+)
 from origin.tests.railway_ts import env_values
 from origin.tests.test_base import BaseAPITestCase
 from origin.tests.test_railway_schedule_tick_env import RAILWAY_TS
@@ -249,21 +258,44 @@ class PassTests(RepairBase):
             self.repair()
         self.assertFalse(self.ended(row.huddle))
 
-    def test_it_stops_at_the_first_failure_and_at_its_time_limit(self):
+    def three_calls(self) -> list:
+        rows = []
         for name in ("a", "b", "c"):
-            chat = self.make_chat(self.user, self.make_user(name))
-            row = self.enter(self.user, chat)
-            self.runs(row.huddle, (row, f"PA_{row.pk}", NOW))
-        self.list_participants.side_effect = livekit.LiveKitUnavailable
-        with self.assertLogs("origin.services.huddle_repair", level="WARNING"):
-            self.repair()
-        self.assertEqual(self.list_participants.call_count, 1)
+            person = self.make_user(name)
+            row = self.enter(person, self.make_chat(self.user, person), at=LATELY)
+            self.runs(row.huddle, (row, f"PA_{row.pk}", LATELY))
+            rows.append(row)
+        return rows
+
+    def test_a_room_that_fails_does_not_keep_the_others_waiting(self):
+        gone, *others = self.three_calls()
+        Huddle.objects.filter(pk=gone.huddle_id).delete()
+        working = self.delete_room.side_effect
+        self.delete_room.side_effect = livekit.LiveKitUnavailable
+        ChannelMember.objects.filter(user__in=[row.user_id for row in others]).update(
+            is_deleted=True
+        )
+        with self.assertLogs("origin.services.huddle_repair", level="WARNING") as logs:
+            self.assertEqual(self.repair().failed, 1)
+        self.assertIn("1 rooms", logs.output[0])
+        self.assertCountEqual(
+            self.asked, [("remove", row.huddle.room_name, str(row.pk)) for row in others]
+        )
+        self.delete_room.side_effect = working
+        self.repair()
+        self.assertIn(("delete", gone.huddle.room_name), self.asked)
+
+    def test_it_stops_at_its_time_limit_rooms_to_close_included(self):
+        gone = self.three_calls()[0]
+        Huddle.objects.filter(pk=gone.huddle_id).delete()
         with (
             mock.patch.object(huddle_repair, "BUDGET_SECONDS", 0),
-            self.assertLogs("origin.services.huddle_repair", level="WARNING"),
+            self.assertLogs("origin.services.huddle_repair", level="WARNING") as logs,
         ):
             self.repair()
-        self.assertEqual(self.list_participants.call_count, 1)
+        self.assertIn("3 left for the next pass", logs.output[0])
+        self.list_participants.assert_not_called()
+        self.assertEqual(self.asked, [])
 
     def test_what_a_quiet_pass_costs_does_not_grow(self):
         def cost():
@@ -272,9 +304,9 @@ class PassTests(RepairBase):
             return len(ctx)
 
         def one_more(name):
-            other = self.make_user(name)
-            chat = self.make_chat(self.user, other)
-            rows = [self.enter(p, chat) for p in (self.user, other)]
+            people = self.make_user(name), self.make_user(f"{name}-2")
+            chat = self.make_chat(*people)
+            rows = [self.enter(p, chat) for p in people]
             self.runs(rows[0].huddle, *((r, f"PA_{r.pk}", NOW) for r in rows))
 
         one_more("p0")
@@ -331,12 +363,20 @@ class TickTests(RepairBase):
 class RailwayTests(SimpleTestCase):
     def test_the_service_that_runs_it_has_the_settings_of_the_web_service(self):
         values = env_values(RAILWAY_TS.read_text(), "reminder-tick")
-        for name in ("HUDDLES_ENABLED", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"):
+        for name in (
+            "HUDDLES_ENABLED",
+            "HUDDLES_END_CALLS_AT_PERCENT",
+            "HUDDLES_MAX_CALL_HOURS",
+            "HUDDLES_TEAM_MONTHLY_MINUTES",
+            "LIVEKIT_URL",
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+        ):
             self.assertEqual(values.get(name), f'"${{{{backend-django.{name}}}}}"')
 
 
 @override_settings(**ON)
-class LiveKitCallTests(SimpleTestCase):
+class LiveKitCallTests(FreshLiveKitMixin, SimpleTestCase):
     """The shapes a real livekit-server 1.14 answers."""
 
     def answer(self, status, body):

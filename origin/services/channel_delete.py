@@ -159,7 +159,7 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
         # or anyone's open browser.
         transaction.on_commit(lambda: _forget(channel_id, kind, files), robust=True)
         push_channel_deleted(user_ids=member_ids, team_id=team_id, channel_id=channel_id, kind=kind)
-        # For a soft delete. A hard one took the huddles' rows (`signals/huddle_signals.py`).
+        # For a soft delete. A hard one ended the call before its rows went (`_hard_delete`).
         huddles.end_after_commit(channel_id=channel_id)
 
     logger.info(
@@ -206,6 +206,8 @@ def _hard_delete(
         _, removed = Message._base_manager.filter(id__in=ids).delete()
         report.messages_deleted += removed.get(Message._meta.label, 0)
 
+    # While its row is there: the time spent in a call that runs counts for the team.
+    huddles.end_before_delete(channel_id=channel.pk)
     # Members, direct pairs, read cursors, pins, activity and tag assignments cascade; the chat's
     # notes are SET_NULL and stay.
     Channel.objects.filter(pk=channel.pk).delete()

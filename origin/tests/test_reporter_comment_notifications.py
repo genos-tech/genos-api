@@ -26,6 +26,7 @@ from origin.models.chat.unified_models import (
     ActivityType,
     Channel,
     ChannelKind,
+    ChannelMember,
     Message,
 )
 from origin.models.common.team_models import TeamMembers
@@ -324,6 +325,8 @@ class PmThreadReplyTests(Base):
 
     def test_a_group_chat_thread_is_untouched(self):
         gm = Channel.objects.create(team=self.team, kind=ChannelKind.GM, title="G", owner=self.user)
+        for person in (self.user, self.member):
+            ChannelMember.objects.create(channel=gm, user=person)
         root = Message.objects.create(
             channel=gm, sender=self.user, seq=1, body={"text": "x"}, body_text="x"
         )

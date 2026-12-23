@@ -97,6 +97,16 @@ def moment(second) -> datetime:
     return datetime.fromtimestamp(second, tz=timezone.utc)
 
 
+class FreshLiveKitMixin:
+    """No memory of an earlier test's LiveKit that did not answer, and none left behind."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(livekit, "_quiet_until", 0.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
 class HuddleMixin:
     """Mix in before a test case that makes `self.user`, `self.user2` and `self.team`."""
 
