@@ -32,6 +32,7 @@ from origin.services.security_events import record_security_event
 from origin.services.throttles import ExportThrottle, with_defaults
 from origin.services.user_time import is_valid_timezone, user_today
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.common.object_body import TEXT_PARSERS
 from origin.views.utils.upload_validation import check_image_upload
 
 logger = logging.getLogger(__name__)
@@ -902,6 +903,8 @@ class AccountDeletionView(AuthenticatedAPIView):
     Scoped to `request.user` and takes no user id, so a leaked token can
     never delete somebody else.
     """
+
+    parser_classes = TEXT_PARSERS
 
     def get(self, request):
         from origin.services.account_deletion import blocking_owned_teams, ends_paid_plan

@@ -27,12 +27,51 @@ from __future__ import annotations
 
 from django.http import QueryDict
 from rest_framework.exceptions import ParseError
-from rest_framework.parsers import JSONParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 
 NOT_AN_OBJECT = "Request body must be a JSON object."
 NOT_JSON = "Request body is not valid JSON."
+NOT_TEXT = "Request body has text that is not valid Unicode."
 
 BODY_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _is_text(data) -> bool:
+    """No string in `data`, key or value, holds half of a surrogate pair. A loop, not
+    recursion, so a deeply nested body cannot exhaust the stack here."""
+    pending = [data]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return True
+
+
+class TextJSONParser(JSONParser):
+    """`JSONParser` that answers 400 to a body whose strings are not all text (MIP-3540).
+
+    JSON can spell half of a surrogate pair (`"\\ud800"`), which cannot be encoded, so code
+    that hashes, signs or looks up a field would fail on it. For the sign-in and account
+    routes, which pass what was typed straight to such code.
+    """
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        data = super().parse(stream, media_type, parser_context)
+        if not _is_text(data):
+            raise ParseError({"error": NOT_TEXT})
+        return data
+
+
+# DRF's default three, with the JSON one checking its strings.
+TEXT_PARSERS = [TextJSONParser, FormParser, MultiPartParser]
 
 
 def _is_json_body(request) -> bool:

@@ -43,7 +43,9 @@ from origin.services.task_assignment_notice import notify_milestone_assigned
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_card_post import post_milestone_created_card
 from origin.services.task_collaborators import (
+    collaborators_prefetch,
     may_name_person,
+    ordered_collaborators,
     refuse_new_milestone_people,
     sync_task_collaborators,
 )
@@ -254,7 +256,7 @@ def _serialize_milestone(
         # task) already covers them. `_serialize_user` shape matches the
         # reporter / assignees embeds on this payload.
         "collaborators": (
-            [_serialize_user(c) for c in m.task.collaborators.all()]
+            [_serialize_user(c) for c in ordered_collaborators(m.task)]
             if m.task_id is not None and m.task
             else []
         ),
@@ -318,7 +320,9 @@ def _milestone_list_rows(queryset, *, with_description=True):
         )
         .prefetch_related(
             Prefetch("milestone_assignees", queryset=assignees),
-            Prefetch("task__collaborators", queryset=CustomUser.objects.only(*_SENT_USER_FIELDS)),
+            collaborators_prefetch(
+                "task__collaborators", CustomUser.objects.only(*_SENT_USER_FIELDS)
+            ),
         )
     )
 
@@ -403,7 +407,9 @@ class MilestoneView(AuthenticatedAPIView):
                 MilestoneMaster.objects.select_related(
                     "project", "team", "sprint", "task", "reporter"
                 )
-                .prefetch_related("milestone_assignees__user", "task__collaborators")
+                .prefetch_related(
+                    "milestone_assignees__user", collaborators_prefetch("task__collaborators")
+                )
                 .get(milestone_id=milestone_id, is_deleted=False, project__is_deleted=False)
             )
         except MilestoneMaster.DoesNotExist:
@@ -764,7 +770,7 @@ class MilestoneView(AuthenticatedAPIView):
         # Re-read with prefetch to render the latest assignee list.
         milestone = (
             MilestoneMaster.objects.prefetch_related(
-                "milestone_assignees__user", "task__collaborators"
+                "milestone_assignees__user", collaborators_prefetch("task__collaborators")
             )
             .select_related("task", "reporter")
             .get(milestone_id=milestone.milestone_id)
@@ -823,7 +829,7 @@ class MilestoneView(AuthenticatedAPIView):
                 )
             after = (
                 MilestoneMaster.objects.prefetch_related(
-                    "milestone_assignees__user", "task__collaborators"
+                    "milestone_assignees__user", collaborators_prefetch("task__collaborators")
                 )
                 .select_related("task", "reporter")
                 .filter(milestone_id=milestone.milestone_id, is_deleted=False)
@@ -934,7 +940,7 @@ class MilestoneAssigneesView(AuthenticatedAPIView):
             )
         milestone = (
             MilestoneMaster.objects.prefetch_related(
-                "milestone_assignees__user", "task__collaborators"
+                "milestone_assignees__user", collaborators_prefetch("task__collaborators")
             )
             .select_related("task", "reporter")
             .get(milestone_id=milestone_id)
@@ -969,7 +975,7 @@ class MilestoneAssigneesView(AuthenticatedAPIView):
         invalidate_project_tasks_cache(milestone.team_id, milestone.project_id)
         milestone = (
             MilestoneMaster.objects.prefetch_related(
-                "milestone_assignees__user", "task__collaborators"
+                "milestone_assignees__user", collaborators_prefetch("task__collaborators")
             )
             .select_related("task", "reporter")
             .get(milestone_id=milestone_id)

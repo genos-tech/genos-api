@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from datetime import timedelta
 from unittest import mock
 
@@ -12,13 +15,21 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
-from apis.settings import _validate_livekit
+from apis.settings import _huddle_number, _validate_livekit
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import livekit, realtime_push, retention, team_purge
 from origin.services.account_deletion import delete_account
 from origin.services.account_export import build_export
-from origin.tests.huddle_support import KEY, NOW, ON, SECRET, HuddleMixin, moment
+from origin.tests.huddle_support import (
+    KEY,
+    NOW,
+    ON,
+    SECRET,
+    FreshLiveKitMixin,
+    HuddleMixin,
+    moment,
+)
 from origin.tests.test_base import BaseAPITestCase
 
 
@@ -99,13 +110,14 @@ class RetentionTests(HuddleMixin, BaseAPITestCase):
         Huddle.objects.update(created_at=timezone.now() - timedelta(days=900))
         self.assertEqual(self._run(90).changed, 0)
 
-    def test_this_months_huddles_stay_because_the_minute_limit_counts_them(self):
+    def test_this_months_huddles_go_too(self):
+        """The month's minutes are counted in `HuddleUsage` (`test_huddle_minutes`)."""
         self._ended(3, created_at=timezone.now())
-        self.assertEqual(self._run(1).changed, 0)
+        self.assertEqual(self._run(1).changed, 1)
 
 
 @override_settings(**ON)
-class CreateRoomTests(SimpleTestCase):
+class CreateRoomTests(FreshLiveKitMixin, SimpleTestCase):
     """The one HTTP call to LiveKit."""
 
     def _answer(self, status=200, body='{"sid": "RM_x", "name": "huddle-1"}'):
@@ -165,11 +177,82 @@ class CreateRoomTests(SimpleTestCase):
                 self.subTest(failure=str(failure)),
                 mock.patch.object(livekit.requests, "post", **failure),
                 self.assertLogs("origin.services.livekit", level="WARNING") as logs,
+                mock.patch.object(livekit, "_quiet_until", 0.0),
                 self.assertRaises(livekit.LiveKitUnavailable),
             ):
                 livekit.create_room("huddle-1")
             self.assertNotIn(SECRET, "\n".join(logs.output))
             self.assertNotIn("eyJ", "\n".join(logs.output))
+
+
+@override_settings(**ON)
+class QuietTests(FreshLiveKitMixin, SimpleTestCase):
+    """After LiveKit gave no answer, people who join are told at once for a few seconds."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = 1000.0
+        for target, name, new in (
+            (livekit.time, "monotonic", lambda: self.clock),
+            (livekit.requests, "post", mock.DEFAULT),
+        ):
+            patcher = mock.patch.object(target, name, new)
+            started = patcher.start()
+            self.addCleanup(patcher.stop)
+        self.post = started
+        self.post.side_effect = requests.exceptions.ReadTimeout
+
+    def works(self):
+        answer = requests.Response()
+        answer.status_code, answer._content = 200, b'{"sid": "RM_x"}'
+        self.post.side_effect, self.post.return_value = None, answer
+
+    def refused(self):
+        with self.assertRaises(livekit.LiveKitUnavailable):
+            livekit.create_room("huddle-1")
+
+    def test_only_the_first_one_waits(self):
+        for _ in range(5):
+            self.refused()
+        self.assertEqual(self.post.call_count, 1)
+
+    def test_after_the_pause_one_asks_and_the_others_are_told_at_once(self):
+        self.refused()
+        self.clock += livekit.QUIET_SECONDS
+
+        def others_meanwhile(*args, **kwargs):
+            self.post.side_effect = requests.exceptions.ReadTimeout
+            self.refused()
+            raise requests.exceptions.ReadTimeout
+
+        self.post.side_effect = others_meanwhile
+        self.refused()
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_an_answer_ends_the_pause(self):
+        self.refused()
+        self.clock += livekit.QUIET_SECONDS
+        self.works()
+        for _ in range(3):
+            self.assertEqual(livekit.create_room("huddle-1"), "RM_x")
+
+    def test_a_quick_refusal_starts_no_pause(self):
+        self.works()
+        self.post.return_value.status_code = 500
+        for _ in range(2):
+            self.refused()
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_removing_people_and_the_check_do_not_pause(self):
+        self.refused()
+        for call in (
+            lambda: livekit.remove_participant("huddle-1", "who"),
+            lambda: livekit.delete_room("huddle-1"),
+            livekit.list_rooms,
+        ):
+            with self.assertRaises(livekit.LiveKitUnavailable):
+                call()
+        self.assertEqual(self.post.call_count, 4)
 
 
 @override_settings(SOCKETS_INTERNAL_URL="http://sockets.test", SOCKETS_INTERNAL_SECRET="s" * 40)
@@ -266,3 +349,62 @@ class SettingsTests(SimpleTestCase):
 
         self.assertFalse(settings.HUDDLES_ENABLED)
         self.assertGreater(settings.HUDDLES_TEAM_MONTHLY_MINUTES, 0)
+
+    def number(self, value, *, enabled=True):
+        return _huddle_number(value, 12, name="HUDDLES_X", enabled=enabled, least=1, most=720)
+
+    def test_the_numbers(self):
+        for value, number in (("", 12), ("  ", 12), ("1", 1), (" 720 ", 720)):
+            self.assertEqual(self.number(value), number)
+
+    def test_a_number_that_is_none_stops_the_start_with_the_name_of_the_variable(self):
+        for value in ("abc", "1.5", "0", "-1", "721"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesMessage(
+                    ImproperlyConfigured, "HUDDLES_X must be a whole number from 1 to 720."
+                ),
+            ):
+                self.number(value)
+            self.assertEqual(self.number(value, enabled=False), 12)
+
+    def test_the_start_itself(self):
+        """Django really starts, or does not, with these in the environment."""
+        on = {
+            "HUDDLES_ENABLED": "true",
+            "LIVEKIT_URL": "wss://x.livekit.cloud",
+            "LIVEKIT_API_KEY": "k",
+            "LIVEKIT_API_SECRET": "s" * 32,
+        }
+        names = (
+            "HUDDLES_TEAM_MONTHLY_MINUTES",
+            "HUDDLES_END_CALLS_AT_PERCENT",
+            "HUDDLES_MAX_CALL_HOURS",
+        )
+        empty, bad = dict.fromkeys(names, ""), dict.fromkeys(names, "abc")
+        show = "from django.conf import settings as s; print(" + ", ".join(
+            f"s.{name}" for name in names
+        )
+        cases = (
+            (empty, "3000 110 12"),
+            (bad, "3000 110 12"),
+            ({**on, **empty}, "3000 110 12"),
+            ({**on, **empty, names[2]: "8"}, "3000 110 8"),
+            ({**on, **empty, names[0]: "abc"}, names[0]),
+            ({**on, **empty, names[1]: "99"}, names[1]),
+        )
+        started = [
+            subprocess.Popen(
+                [sys.executable, "-c", show + ")"],
+                env={**os.environ, **env},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            for env, _ in cases
+        ]
+        for process, (env, expected) in zip(started, cases, strict=True):
+            said = process.communicate(timeout=120)[0].strip().splitlines()[-1]
+            with self.subTest(env=sorted(env)):
+                self.assertIn(expected, said)
+                self.assertEqual(process.returncode == 0, expected[0].isdigit())

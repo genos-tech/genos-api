@@ -47,7 +47,8 @@ class TestGithubLinkQueries(TestCase):
             for n in range(10)
         ]
         url = f"/api/v2/github/pulls/for-tasks/?task_ids={','.join(map(str, ids))}"
-        self.assertEqual(self.queries(url), 3)
+        # As above, and one for all the tasks' recorded PRs (MIP-3544).
+        self.assertEqual(self.queries(url), 4)
 
     def test_the_calls_of_one_request_share_one_wait(self):
         credentials = github_views._CredentialSet(self.user)

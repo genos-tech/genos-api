@@ -17,7 +17,8 @@ Never a name, a connection id, a key prefix. The kind and family come from the w
 
 Who writes it: only server code. The mirror of a task comment (`unified_writer`), the card of a task
 or milestone (`task_card_post`), a send or edit through `chat_messages`, and a scheduled report that
-used AI (`schedule_delivery`). Who cannot: a client. Every path that takes client `metadata` goes
+used AI (`schedule_delivery`), and a send of a chat draft an app wrote whose text the person
+did not change (`chat_drafts.mark_for_sent`). Who cannot: a client. Every path that takes client `metadata` goes
 through `without_via` (`_allocate_seq_and_create_message`, the card rewrite, the message edit), and
 an edit by a person drops the mark, since the text is theirs now. `for_wire` is the serializer's
 second defence: whatever is stored, only the forms above leave the API.

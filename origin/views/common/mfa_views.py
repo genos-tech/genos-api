@@ -26,7 +26,7 @@ from origin.services import mfa
 from origin.services.security_events import record_security_event
 from origin.services.session_tokens import end_other_sessions, family_of
 from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_defaults
-from origin.views.common.object_body import ObjectBodyMixin
+from origin.views.common.object_body import TEXT_PARSERS, ObjectBodyMixin
 from origin.views.utils.request_validators import body_object
 
 from .auth_views import SignInRequestAllowed, _set_refresh_cookie, _signed_in_response
@@ -100,6 +100,7 @@ class MfaStatusView(AuthenticatedAPIView):
 class MfaSetupView(AuthenticatedAPIView):
     """Start setup: needs the password, returns the secret and the QR link once."""
 
+    parser_classes = TEXT_PARSERS
     throttle_classes = with_defaults(MfaManageThrottle)
 
     def post(self, request):
@@ -151,6 +152,7 @@ class MfaEnableView(AuthenticatedAPIView):
 class MfaDisableView(AuthenticatedAPIView):
     """Turn it off. Needs the password, so a hijacked session alone cannot."""
 
+    parser_classes = TEXT_PARSERS
     throttle_classes = with_defaults(MfaManageThrottle)
 
     def post(self, request):
@@ -170,6 +172,7 @@ class MfaDisableView(AuthenticatedAPIView):
 class MfaRecoveryCodesView(AuthenticatedAPIView):
     """Replace the recovery codes with a new set (the old ones stop working). Needs the password."""
 
+    parser_classes = TEXT_PARSERS
     throttle_classes = with_defaults(MfaManageThrottle)
 
     def post(self, request):
@@ -193,6 +196,7 @@ class SignInMfaView(ObjectBodyMixin, APIView):
     the password step passed for exactly one account within the last five minutes.
     """
 
+    parser_classes = TEXT_PARSERS
     permission_classes = [permissions.AllowAny, SignInRequestAllowed]
     # Neither a cookie nor a bearer header means anything here.
     authentication_classes: list = []

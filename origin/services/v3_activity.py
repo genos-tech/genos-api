@@ -109,6 +109,13 @@ def task_surface(task_id) -> str:
     return f"task:{task_id}"
 
 
+def _is_task_comment(message: Message) -> bool:
+    """Whether `message` is a task comment, mirrored into the project chat: `metadata
+    .taskCommentId` marks the mirror (a task's own card carries `task_id` too, and so may a
+    reply typed under it; those are the chat's)."""
+    return message.task_id is not None and (message.metadata or {}).get("taskCommentId") is not None
+
+
 def message_surface(message: Message) -> str:
     """The one surface that shows `message` to a reader.
 
@@ -116,9 +123,8 @@ def message_surface(message: Message) -> str:
     not always the channel it is stored in:
 
       - A task comment is mirrored into the project channel, but people
-        read it in the task preview's comment stream (`metadata
-        .taskCommentId` is what marks the mirror — a task's own card
-        message carries `task_id` too and is read in the channel).
+        read it in the task preview's comment stream (`_is_task_comment`;
+        a task's own card is read in the channel).
       - A thread reply lives behind a pane, so the channel timeline does
         NOT show it — hence thread before channel, and why someone
         reading the main timeline still hears about replies.
@@ -129,8 +135,7 @@ def message_surface(message: Message) -> str:
     suppressing the mention would just re-file the recipient under the
     other type — a moved row, not a silenced one.
     """
-    metadata = message.metadata or {}
-    if message.task_id is not None and metadata.get("taskCommentId") is not None:
+    if _is_task_comment(message):
         return task_surface(message.task_id)
     if message.thread_root_id:
         return thread_surface(message.thread_root_id)
@@ -826,9 +831,11 @@ def thread_participant_ids(*, reply: Message, parent: Message, actor: CustomUser
             chat_member_rows(channel).exclude(user_id=actor_id).values_list("user_id", flat=True)
         )
         return {str(uid) for uid in member_ids}
+    # Whoever has written in the thread and is on the chat's roster. The holders added below are
+    # judged by the task's rule instead: they may open the task without being on the project.
     participant_ids = (
         Message.objects.filter(Q(id=root_id) | Q(thread_root_id=root_id))
-        .exclude(sender_id=None)
+        .filter(sender_id__in=chat_member_rows(channel).values("user_id"))
         .values_list("sender_id", flat=True)
         .distinct()
     )
@@ -859,9 +866,10 @@ def create_thread_reply_activity(
     parent's author was notified, so earlier repliers were silently
     dropped from their own threads.
 
-    Recipients = distinct senders of the thread root + all its replies,
-    minus the actor (no self-ping), any hard-deleted (null) sender, and
-    `exclude_recipient_ids`. The exclude set is how the caller enforces
+    Recipients = distinct senders of the thread root + all its replies who
+    are on the chat's roster (`thread_participant_ids`, which also adds the
+    holders of the task under a task card), minus the actor (no self-ping)
+    and `exclude_recipient_ids`. The exclude set is how the caller enforces
     "mention beats reply": a thread reply that also @-mentions a
     participant produces a MENTION activity for them, so they're excluded
     here to avoid a duplicate THREAD_REPLY row in the same feed (the
@@ -1036,9 +1044,23 @@ def create_comment_participant_activities(
     return rows
 
 
+def _sender_hears_of_reactions(message: Message) -> bool:
+    """Whether a reaction on `message` is told to its sender: they are on the chat's roster, or
+    the message is a task comment and they can open the task (its assignee or reporter need not
+    be on the project, MIP-1609)."""
+    if chat_member_rows(message.channel).filter(user_id=message.sender_id).exists():
+        return True
+    if not _is_task_comment(message):
+        return False
+    from origin.services.task_collaborators import task_readers_among
+
+    return bool(task_readers_among(message.task_id, [message.sender_id]))
+
+
 def create_reaction_activity(*, message: Message, emoji: str, actor: CustomUser) -> List[Activity]:
     """Single `Activity(type=REACTION)` for the message sender when
-    someone else reacts. Self-reactions produce no row.
+    someone else reacts. Self-reactions produce no row, nor does a sender
+    `_sender_hears_of_reactions` leaves out.
 
     Nothing is written when the sender is reading the surface their
     message is on — the emoji appears under it live, and a feed row saying
@@ -1051,6 +1073,8 @@ def create_reaction_activity(*, message: Message, emoji: str, actor: CustomUser)
     actor_id = str(actor.id)
     sender_id = str(message.sender_id)
     if sender_id == actor_id:
+        return []
+    if not _sender_hears_of_reactions(message):
         return []
     if not _drop_deleted_accounts([sender_id]):
         return []

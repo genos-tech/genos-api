@@ -1889,3 +1889,8 @@ origin.HuddleParticipant:
   left_at: none
   connection_sid: none
   connected_at: none
+origin.HuddleUsage:
+  id: none
+  team: none
+  month: none
+  seconds: none
