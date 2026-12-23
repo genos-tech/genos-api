@@ -32,6 +32,7 @@ from origin.services.ownership_claim import (
     pending_claim_for_team,
 )
 from origin.services.security_events import record_security_event, user_label
+from origin.services.team_membership import keep_outgoing_owner
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
 logger = logging.getLogger(__name__)
@@ -443,6 +444,9 @@ class TeamOwnershipClaimFinalizeView(AuthenticatedAPIView):
 def _transfer(team, new_owner_id, *, previous_owner_id, via):
     """Move ownership, and leave the displaced owner able to act.
 
+    The displaced owner stays a member (`keep_outgoing_owner`), written first so the promotion
+    below reaches a row that was only just written.
+
     A plain transfer would leave them on whatever `member_role` their row
     holds — usually `viewer`, since the owner's role lives in the FK and
     the column keeps its default. That is tolerable when they chose to
@@ -453,6 +457,7 @@ def _transfer(team, new_owner_id, *, previous_owner_id, via):
     team.owner_id = new_owner_id
     team.save(update_fields=["owner", "ts_updated_at"])
     if previous_owner_id is not None:
+        keep_outgoing_owner(team.team_id, previous_owner_id)
         TeamMembers.objects.filter(
             team_id=team.team_id, attendee_id=previous_owner_id, is_deleted=False
         ).update(member_role=EDITOR)

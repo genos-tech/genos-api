@@ -98,6 +98,23 @@ def add_team_member(team_id, attendee_id, *, announce: bool = True) -> bool:
     return join_team(team_id, attendee_id, announce=announce).joined
 
 
+def keep_outgoing_owner(team_id, user_id) -> None:
+    """Keep the person ownership is moving away from as a member of the team (MIP-3479).
+
+    An owner needs no `TeamMembers` row while the team's `owner` column names them, so one
+    without a row gets it here (a soft-deleted one is brought back). A live row is left as it
+    is. A deleted, deactivated or system account gets nothing. It is a join like any other
+    (`join_team`): the default chats and the seat count follow. The `owner.transferred` event
+    is its record. Call it inside the transaction that moves ownership.
+    """
+    from origin.models.common.user_models import CustomUser
+
+    if CustomUser.objects.filter(
+        pk=user_id, is_deleted=False, is_active=True, is_system_user=False
+    ).exists():
+        join_team(team_id, user_id)
+
+
 def drop_in_team_access(team_id, attendee_id) -> None:
     """Give up the access the departing membership underwrote INSIDE the team.
 

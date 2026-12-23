@@ -58,6 +58,7 @@ from origin.services.team_membership import (
     TeamMembershipInvalid,
     accept_invite,
     join_team,
+    keep_outgoing_owner,
     remove_team_member,
 )
 from origin.services.team_setup import DepartmentsRefused, finish_new_team, parse_departments
@@ -277,7 +278,10 @@ class TeamMasterView(AuthenticatedAPIView):
             )
 
         update_fields.append("ts_updated_at")
-        team.save(update_fields=update_fields)
+        with transaction.atomic():
+            team.save(update_fields=update_fields)
+            if "owner" in update_fields:
+                keep_outgoing_owner(team.team_id, previous_owner_id)
         if "owner" in update_fields:
             record_security_event(
                 SecurityAction.OWNER_TRANSFERRED,

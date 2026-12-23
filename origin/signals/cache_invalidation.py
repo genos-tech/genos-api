@@ -69,8 +69,8 @@ def _invalidate_team_master(sender, instance, **kwargs):
     # The owner's own row can be missing from TeamMembers in old data.
     if getattr(instance, "owner_id", None):
         keys.append(f"team:my_teams:{instance.owner_id}")
-    if keys:
-        cache.delete_many(keys)
+    # A transfer saves the team inside a transaction, often with no membership write after it.
+    _clear_now_and_after_commit(keys)
 
 
 @receiver(post_save, sender=TeamMembers)
