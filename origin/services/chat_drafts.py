@@ -18,6 +18,8 @@ One paused key or connection is different: its drafts are hidden while it is pau
 
 from __future__ import annotations
 
+import logging
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -30,6 +32,13 @@ from origin.models.chat.draft_models import ChatDraft
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMembers
+from origin.services.draft_text_match import same_words
+from origin.services.mcp_client_family import APP_FAMILIES
+
+log = logging.getLogger(__name__)
+
+# Where a send names the draft it came from, inside the message's `metadata`. Never stored.
+SENT_KEY = "draftId"
 
 LIFETIME = timedelta(days=7)
 MAX_PER_PERSON = 20
@@ -146,6 +155,50 @@ def save_draft(
             expires_at=now + LIFETIME,
         )
     return Saved(draft=draft, replaced=replaced)
+
+
+def draft_being_sent(user_id, channel_id, parent_id, draft_id) -> ChatDraft | None:
+    """The person's own waiting draft of this chat, or of this thread, that a send names. None
+    for anything else, and on any failure: a send never stops for its draft."""
+    try:
+        pk = uuid.UUID(str(draft_id))
+        thread = uuid.UUID(str(parent_id)) if parent_id else None
+    except ValueError:
+        return None
+    try:
+        with transaction.atomic():
+            return (
+                waiting_drafts(user_id)
+                .filter(pk=pk, channel_id=channel_id, thread_root_id=thread)
+                .first()
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("chat_drafts: could not read a sent draft")
+        return None
+
+
+def mark_for_sent(draft: ChatDraft, sent_body) -> dict | None:
+    """The AI mark for a message sent from `draft`: the app that wrote it when the text is
+    unchanged, else None. The same forms as `message_via`."""
+    try:
+        if not same_words(draft.body, sent_body):
+            return None
+        mark = {"kind": "api_key" if draft.api_key_id else "oauth"}
+        if draft.app in APP_FAMILIES:
+            mark["app"] = draft.app
+        return mark
+    except Exception:  # noqa: BLE001
+        log.exception("chat_drafts: could not compare a sent draft")
+        return None
+
+
+def discard_sent(user_id, draft: ChatDraft) -> None:
+    """Erase the draft a message was just sent from. A failure leaves it for its expiry."""
+    try:
+        with transaction.atomic():
+            discard(user_id, draft.pk)
+    except Exception:  # noqa: BLE001
+        log.exception("chat_drafts: could not discard a sent draft")
 
 
 def discard(user_id, draft_id) -> bool:
