@@ -13,7 +13,6 @@ from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.entity_chips import resolve_chip
 
 _BLOCKS = frozenset({"paragraph", "bulletListItem", "numberedListItem", "checkListItem"})
-_WEB = ("http://", "https://", "mailto:")
 _ITEMS = ("task:", "milestone:", "project:", "note:", "chat:", "todo:")
 
 ONLY_THIS = (
