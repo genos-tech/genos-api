@@ -76,10 +76,10 @@ class LabelAccess:
         self.team_id = str(ctx.team_id or "")
         self.user_id = str(ctx.user_id or "")
         self._member_project_ids: set[int] | None = None
-        # `project_id -> the caller owns it and is still on its team`, and `the caller is on the
-        # run's team`: asked once per project / per run, never per row.
+        # `project_id -> the caller owns it and is still on its team`, and `team_id -> the caller
+        # is on it`: asked once per project / per team, never per row.
         self._owns: dict[int, bool] = {}
-        self._on_team: bool | None = None
+        self._on_team: dict[str, bool] = {}
 
     @property
     def usable(self) -> bool:
@@ -111,20 +111,28 @@ class LabelAccess:
             )
         return self._owns[project.project_id]
 
-    def _on_run_team(self) -> bool:
-        """The caller is still on the run's team (a live member row, or its owner)."""
-        if self._on_team is None:
-            from origin.services.member_removal import active_team_member_ids  # noqa: PLC0415
+    def _on_team_of(self, team_id: Any) -> bool:
+        """The caller is on the team (a live member row, or its owner)."""
+        key = str(team_id or "")
+        if key not in self._on_team:
+            self._on_team[key] = is_team_member(team_id, self.user_id)
+        return self._on_team[key]
 
-            self._on_team = self.user_id in active_team_member_ids(self.team_id, {self.user_id})
-        return self._on_team
+    def _holds(self, task: TaskMaster) -> bool:
+        """The caller is the task's assignee or reporter and on its team (the project's, else
+        the task's own): the holder rule of `scope_guards.can_access_task`, asked for someone
+        who is not on the project."""
+        if self.user_id not in (str(task.assignee_id or ""), str(task.reporter_id or "")):
+            return False
+        project = task.project if task.project_id else None
+        return self._on_team_of((project and project.team_id) or task.team_id)
 
     # ---- tasks ---------------------------------------------------------
 
     def task_readable(self, task: TaskMaster) -> bool:
-        """`fetch_task`'s rule: tenant guard, then `task_acl_user_ids` (project member, the
-        project's owner while on the team, assignee or reporter). `item_lines.readable_task_q` is
-        this rule in SQL; a test pins the two equal."""
+        """Tenant guard, then `scope_guards.can_access_task`'s readers: the project's member, or
+        the project's owner, the assignee or the reporter while on the team.
+        `item_lines.readable_task_q` is this rule in SQL; a test pins the two equal."""
         if not self.usable or task.is_deleted:
             return False
         if str(getattr(task, "team_id", "") or "") != self.team_id:
@@ -135,8 +143,7 @@ class LabelAccess:
             return False
         return (
             task.project_id in self._projects()
-            or str(task.assignee_id or "") == self.user_id
-            or str(task.reporter_id or "") == self.user_id
+            or self._holds(task)
             or self._owns_project(task.project)
         )
 
@@ -173,7 +180,7 @@ class LabelAccess:
             return False
         if milestone.project_id in self._projects() or self._owns_project(milestone.project):
             return True
-        if str(milestone.reporter_id or "") == self.user_id and self._on_run_team():
+        if str(milestone.reporter_id or "") == self.user_id and self._on_team_of(self.team_id):
             return True
         return MilestoneAssignees.objects.filter(
             milestone_id=milestone.milestone_id, user_id=self.user_id
