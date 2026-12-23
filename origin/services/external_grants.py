@@ -1312,23 +1312,37 @@ def drop_team_member_participation(team_id, user_id) -> int:
 
 
 def withdraw_requests_for_shares(grants) -> None:
-    """Close what everyone admitted by these shares, which are all ending, has pending there."""
-    _withdraw_requests_for([(g, uid) for g in grants for uid in participant_ids(g)])
+    """Close what everyone admitted by these shares, which are all ending, has pending there.
+
+    Only an accepted share has admitted anyone."""
+    _withdraw_requests_for(
+        [(g, uid) for g in grants if g.status == ShareStatus.ACTIVE for uid in participant_ids(g)]
+    )
 
 
 def withdraw_requests_of_leaver(team_id, user_id) -> None:
     """The same for one person leaving `team_id`, across every share that team holds."""
-    grants = ExternalGrant.objects.filter(
-        guest_team_id=team_id, status=ShareStatus.ACTIVE
-    ).order_by("pk")
+    from origin.services.member_removal import with_pending_requests
+
+    grants = list(
+        ExternalGrant.objects.filter(guest_team_id=team_id, status=ShareStatus.ACTIVE).order_by(
+            "pk"
+        )
+    )
+    # Asked before any roster is read: most leavers have nothing pending.
+    if not grants or not with_pending_requests({g.owner_team_id for g in grants}, [user_id]):
+        return
     _withdraw_requests_for([(g, user_id) for g in grants if _holds_shares_row(g, user_id)])
 
 
 def _holds_shares_row(grant: ExternalGrant, user_id) -> bool:
-    """Is there a row here that `_remove_participant` would take from this person?"""
+    """Does this person, of the guest team, hold a row here that this accepted share gave them
+    and `_remove_participant` would take?"""
     uid = as_uuid(user_id)
     return (
         uid is not None
+        and grant.status == ShareStatus.ACTIVE
+        and is_team_member(grant.guest_team_id, uid)
         and uid in {as_uuid(held) for held in rows_for_grant(grant)}
         and not _is_hosts_own_row(grant, uid)
     )
