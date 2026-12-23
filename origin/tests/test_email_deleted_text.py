@@ -317,6 +317,17 @@ class ForceDeletedMessageRows(DeletedBase):
 
         self.assertEqual(self.waiting(), [])
 
+    def test_a_row_already_sent_stays_and_is_not_counted(self):
+        self.post(self.user, self.room, text=TEXT)
+        row = self.only_row(self.member)
+        EmailNotificationEvent.objects.filter(pk=row.pk).update(
+            status=EmailNotificationEvent.STATUS_SENT
+        )
+
+        self.assertEqual(self.force_delete(self.one(self.said(self.room))), 0)
+
+        self.assertTrue(EmailNotificationEvent.objects.filter(pk=row.pk).exists())
+
     def test_all_my_messages_takes_out_mine_only(self):
         self.post(self.user, self.room, text=TEXT)
         self.post(self.user2, self.room, text=TEXT)
