@@ -33,6 +33,13 @@ class SecurityAction(models.TextChoices):
     # A rotated refresh token came back after its grace window: the whole login family is revoked
     # (MIP-2242). Count of tokens only.
     REFRESH_REUSED = "session.refresh_reused", "Session ended: sign-in token reused"
+    # The phone app (MIP-3539): it was given two tokens for one, and only one of them can go on.
+    # The first ends the session, the second is only noted (once per renewal).
+    RENEWALS_CROSSED = "session.renewals_crossed", "Phone signed out: session renewed twice at once"
+    DROPPED_TOKEN_USED = "session.dropped_token_used", "Phone: outdated session token used"
+    # From the list of signed-in phones in Settings (MIP-3538). One row for one press; the count
+    # says how many phones.
+    PHONE_SIGNED_OUT = "session.phone_signed_out", "Phone signed out from Settings"
     PASSWORD_RESET_REQUESTED = "password.reset_requested", "Password reset requested"
     PASSWORD_RESET = "password.reset", "Password reset"
     MCP_CONNECTED = "mcp.connected", "AI app connected"

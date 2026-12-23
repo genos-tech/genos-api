@@ -69,6 +69,16 @@ def member_message(message_id, user_id, queryset=None) -> Message:
     return message
 
 
+def writable_chat(actor, channel_id) -> Channel:
+    """The chat, when `actor` may post in it now; else `Http404` or `ChatWriteRefused`. What a
+    send asks first, and what any writer preparing a message for them asks (MIP-3520)."""
+    from origin.views.chat.message_views import _verify_member_or_404  # noqa: PLC0415
+
+    channel = _verify_member_or_404(channel_id, actor)
+    _ensure_writable(channel, actor)
+    return channel
+
+
 class SentMessage(NamedTuple):
     channel: Channel
     message: Message
@@ -94,11 +104,9 @@ def send_message(
     """
     from origin.views.chat.message_views import (  # noqa: PLC0415
         _allocate_seq_and_create_message_with_activities,
-        _verify_member_or_404,
     )
 
-    channel = _verify_member_or_404(channel_id, actor)
-    _ensure_writable(channel, actor)
+    channel = writable_chat(actor, channel_id)
     if body is None or not isinstance(body, list):
         _refuse(BODY_REFUSAL)
     parent_id = parent_id or None

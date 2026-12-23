@@ -622,6 +622,13 @@ REGISTRY = {
     "origin.views.common.app_session_views.AppSessionEndView": public(
         "sign-out: ends only the session its renewal token belongs to"
     ),
+    # views.common.signed_in_phones_views (MIP-3538; 404 until APP_SESSION_ENABLED)
+    "origin.views.common.signed_in_phones_views.SignedInPhonesView": self_only(
+        "lists the caller's own signed-in phones, or signs all of them out"
+    ),
+    "origin.views.common.signed_in_phones_views.SignedInPhoneView": self_only(
+        "signs out one of the caller's own phones; another person's id is a 404"
+    ),
     # views.common.app_signin_views (MIP-3495; 404 until APP_BROWSER_SIGNIN_ENABLED)
     "origin.views.common.app_signin_views.AppSignInStartView": public(
         "starts a sign-in for an app on a fixed list; needs its PKCE challenge or a signed ticket; "

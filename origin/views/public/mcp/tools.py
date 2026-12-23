@@ -25,8 +25,9 @@ comment (MIP-687) — plus the two sprint reads, `list_sprints` and
 `get_sprint_summary`, which turn a sprint name into the id `list_tasks`
 filters by (MIP-877) — plus reading chats and threads (MIP-885:
 `list_my_chats`, `get_chat_thread`, `list_my_mentions`,
-`list_channel_members`). Chat is read-only here on purpose: no chat write is
-published. MIP-930 then added the twelve numbers about the caller and the team
+`list_channel_members`). Nothing here sends, edits or deletes a chat message, on
+purpose; the one chat write, `create_chat_draft`, saves a draft the member sends
+themselves (MIP-3520). MIP-930 then added the twelve numbers about the caller and the team
 ("what is blocking me?", "who is overloaded?", "what is stuck?"). The earlier cut was 14, read-heavy and aimed narrowly
 at the code loop: find the task, read it, do the work, report back. It
 was sized by a fear that turns out to be misplaced — the measured cost
@@ -155,6 +156,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     change_reads,
     changed_since,
     comment_read,
+    draft_write,
     genos_help,
     history_compact,
     hook_tools,
@@ -930,7 +932,7 @@ CATALOG: tuple[McpTool, ...] = (
             "`html`. Change a page with `save_html_note`, not `update_note`."
         ),
     ),
-    # ---- chats: read only (MIP-885). No chat write is published. ----
+    # ---- chat reads (MIP-885). The one chat write is `create_chat_draft`. ----
     McpTool(
         name="list_my_chats",
         registry_name="list_my_chats",
@@ -2943,6 +2945,20 @@ CATALOG: tuple[McpTool, ...] = (
         ),
         setting="GENOS_SKILLS",
     ),
+    McpTool(
+        name="create_chat_draft",
+        registry_name="create_chat_draft",
+        description=(
+            "Save a draft message for one of your chats, or for one thread of it. NOTHING IS "
+            "SENT and nobody is notified: only the member sees the draft, and they read it and "
+            "send it themselves in Genos. There is no tool to send, edit or delete a chat "
+            "message, and you are not told whether the draft was sent. Tell the member it waits "
+            "and give them `chat_url`. One draft waits per chat and per thread (a new one "
+            "replaces it) for up to 7 days. Requires a write-scoped API key."
+        ),
+        write=True,
+        setting="CHAT_DRAFTS_ENABLED",
+    ),
 )
 
 BY_NAME = {t.name: t for t in CATALOG}
@@ -3285,6 +3301,7 @@ OVERWRITE_TOOLS = frozenset(
         "resolve_task_body_comment",  # settles a thread on a task body; the editor can reopen it
         "set_item_importance",  # replaces the member's mark on one task
         "tune_my_importance",  # replaces how a signal counts
+        "create_chat_draft",  # replaces the draft waiting for that chat or thread
     }
 )
 

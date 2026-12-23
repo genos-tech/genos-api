@@ -12,14 +12,19 @@ stores a hash. Which function holds which rule:
 * a phone loses answers, so a token is replaced only when there is proof that the app got the next
   one: it renewed with it, or used the access token that came with it (`_now_holds`). Until then
   the old token works, and so does each new one made from it. The first new one proven is the one
-  that counts, the others are dead;
+  that counts. The others are dropped (`_drop`): one of them ends the session too, under a name of
+  its own in the security log, because an app that renewed twice at once can cause it;
+* the security log also says when the access token of a dropped renewal is used (`note_delivered`);
 * the session ends with the account's other sessions: a new password, a raised token version, an
   account that is closed (`_still_open`);
+* a person can see their signed-in phones and sign them out (`signed_in`, `sign_out`);
 * it ends when unused for `IDLE`, and `LONGEST` after the sign-in in any case;
 * "this session is over" (`SessionOver`) is an answer of its own. The app signs the person out on
   that one only, so nothing else may be reported as it.
 
-The views are in `views/common/app_session_views.py`. Behind `APP_SESSION_ENABLED`, off by default.
+The app's views are in `views/common/app_session_views.py`, those of the Settings page in
+`views/common/signed_in_phones_views.py`. Behind `APP_SESSION_ENABLED`, off by default.
+Only signing out works without it.
 """
 
 from __future__ import annotations
@@ -36,12 +41,15 @@ from typing import Optional
 
 from django.conf import settings
 from django.core import signing
+from django.db import Error as DatabaseError
 from django.db import transaction
 from django.utils import timezone
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import AccessToken
 
 from origin.models.common.app_session_models import AppSession
+from origin.services import security_events, throttles
+from origin.services.realtime_push import push_user_disconnect
 from origin.services.recent_auth import AUTH_TIME_CLAIM
 from origin.services.session_auth import (
     APP_GENERATION_CLAIM,
@@ -60,6 +68,8 @@ LATE_COPY = timedelta(seconds=60)
 # New tokens kept for one that is not replaced yet. An app whose answers get lost holds one of the
 # last ones, if any.
 MAX_SUCCESSORS = 5
+# Dropped tokens a session remembers, the newest ones.
+MAX_DROPPED = 20
 
 _SALT = "genos.app-session.v1"
 # session id . 256 random bits : signature
@@ -78,13 +88,16 @@ class Tokens:
 
 
 class SessionOver(Exception):
-    """The session has ended or never was. `reason` is for the log. `reused` is the person whose
-    replaced token came back, when that is why."""
+    """The session has ended or never was. `reason` is for the log. `person` is whose session this
+    token ended, when it was one that no longer counts: `REUSED` or `CROSSED`."""
 
-    def __init__(self, reason: str, *, reused=None):
+    REUSED = "reused"  # it was replaced
+    CROSSED = "crossed"  # it was dropped: another one made from the same token arrived first
+
+    def __init__(self, reason: str, *, person=None):
         super().__init__(reason)
         self.reason = reason
-        self.reused = reused
+        self.person = person
 
 
 class TryAgain(Exception):
@@ -208,11 +221,16 @@ def _generation_of(session: AppSession, token: str) -> Optional[int]:
     return next((made for made, stored in session.successors if _is(token, stored)), None)
 
 
+def _drop(session: AppSession, successors: list) -> None:
+    session.dropped = [*session.dropped, *successors][-MAX_DROPPED:]
+
+
 def _now_holds(session: AppSession, generation: int, now: datetime) -> None:
     """The app has shown that it got the token of this renewal: the one before is replaced."""
     session.replaced_hash = session.held_hash
     session.ts_replaced_at = now
     session.held_hash = dict(session.successors)[generation]
+    _drop(session, [entry for entry in session.successors if entry[0] != generation])
     session.successors = []
 
 
@@ -233,13 +251,18 @@ def _renew_locked(session: Optional[AppSession], token: str) -> Tokens | Excepti
     elif not is_held:
         if _is(token, session.replaced_hash) and now - session.ts_replaced_at <= LATE_COPY:
             return TryAgain()
-        # Somebody else holds a copy, and there is no telling who is who.
+        # Two hold a token of this session, and there is no telling who is who.
+        crossed = any(_is(token, stored) for _, stored in session.dropped)
         user = session.user
         session.delete()
-        return SessionOver("reused", reused=user)
+        return SessionOver(
+            SessionOver.CROSSED if crossed else SessionOver.REUSED,
+            person=user,
+        )
 
     new = _new_token(session.id)
     session.generation += 1
+    _drop(session, session.successors[: 1 - MAX_SUCCESSORS])
     session.successors = [
         *session.successors[1 - MAX_SUCCESSORS :],
         [session.generation, _hash(new)],
@@ -270,6 +293,61 @@ def end(token):
     return session.user
 
 
+# ---- for the person, in Settings ---------------------------------------------------------------
+
+
+def signed_in(user) -> list[AppSession]:
+    """The phones this person is signed in on, the last used first."""
+    now = timezone.now()
+    return [s for s in _of(user).order_by("-ts_renewed_at") if _still_open(s, now)]
+
+
+def sign_out(user, session_id: Optional[uuid.UUID] = None) -> int:
+    """End one session of this person, or all of them. Answers how many were still open."""
+    with transaction.atomic():
+        rows = _of(user).select_for_update(of=("self",))
+        if session_id is not None:
+            rows = rows.filter(pk=session_id)
+        sessions, now = list(rows), timezone.now()
+        AppSession.objects.filter(pk__in=[s.pk for s in sessions]).delete()
+    for session in sessions:
+        _remember_signed_out(session.id.hex)
+    if sessions:
+        # Closes every open socket of this person. Sockets looks at the token only when it opens: the
+        # web and the other phones come back by themselves, a phone signed out here does not.
+        push_user_disconnect(user.pk)
+    return sum(_still_open(session, now) for session in sessions)
+
+
+def _of(user):
+    return AppSession.objects.filter(user=user).select_related("user")
+
+
+def _signed_out_key(family: str) -> str:
+    return f"app_session_out:{family}"
+
+
+def _remember_signed_out(family: str) -> None:
+    """The renewal token is worth nothing without the row, but an access token lives on. For as long
+    as one can, every request that carries one is asked about (`was_signed_out`)."""
+    lifetime = int(api_settings.ACCESS_TOKEN_LIFETIME.total_seconds())
+    try:
+        throttles.throttle_cache(breaker=False).set(_signed_out_key(family), 1, lifetime)
+    except throttles.CACHE_ERRORS:
+        logger.warning("app session: signed out, and the access token runs until it expires")
+
+
+def was_signed_out(access_token) -> bool:
+    """Whether this app was signed out in Settings. Without the cache it is no, and the app finds
+    out when it renews. Only asked for the tokens of an app."""
+    try:
+        return bool(throttles.throttle_cache().get(_signed_out_key(access_token.get(FAMILY_CLAIM))))
+    except throttles.CACHE_ERRORS as exc:
+        if not isinstance(exc, throttles.CacheDown):
+            throttles._trip_breaker()
+        return False
+
+
 # ---- proof that the app has the new token ------------------------------------------------------
 
 # What this process has written down already, so a request costs a look in a set and not a query.
@@ -277,21 +355,49 @@ _noted: set[tuple[str, int]] = set()
 _NOTED_MAX = 10_000
 
 
-def note_delivered(access_token) -> None:
+def note_delivered(access_token, user) -> None:
     """An access token of an app was used, so the renewal token of the same answer arrived too.
-    Called for every request that carries one (`session_auth`); looks once for each renewal."""
+    Called for every request that carries one (`session_auth`); looks once for each renewal.
+
+    The request does not depend on it: it never raises for the database and never waits for a row.
+    What could not be done now is left for the next request."""
     family = access_token.get(FAMILY_CLAIM)
     generation = access_token.get(APP_GENERATION_CLAIM)
     key = (family, generation)
     if key in _noted:
         return
-    with transaction.atomic():
-        session = AppSession.objects.select_for_update().filter(pk=family).first()
+    try:
+        session = AppSession.objects.filter(pk=family).first()
         if session is not None and generation in dict(session.successors):
-            _now_holds(session, generation, timezone.now())
-            session.save(
-                update_fields=["held_hash", "successors", "replaced_hash", "ts_replaced_at"]
-            )
+            session = _write_down_arrival(family, generation)
+            if session is None:
+                return
+    except DatabaseError:
+        logger.exception("app session: could not note that a token arrived")
+        return
+    if session is not None and generation in dict(session.dropped):
+        security_events.note_dropped_app_token(user, family, generation)
     if len(_noted) >= _NOTED_MAX:
         _noted.clear()
     _noted.add(key)
+
+
+def _write_down_arrival(session_id: str, generation: int) -> Optional[AppSession]:
+    """The session with this renewal noted, or None when somebody else has the row locked."""
+    with transaction.atomic():
+        session = (
+            AppSession.objects.select_for_update(skip_locked=True).filter(pk=session_id).first()
+        )
+        # It may have been noted between the look and the lock.
+        if session is not None and generation in dict(session.successors):
+            _now_holds(session, generation, timezone.now())
+            session.save(
+                update_fields=[
+                    "held_hash",
+                    "successors",
+                    "dropped",
+                    "replaced_hash",
+                    "ts_replaced_at",
+                ]
+            )
+    return session

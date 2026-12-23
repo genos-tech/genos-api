@@ -9,6 +9,8 @@ All three answer 404 while `HUDDLES_ENABLED` is off, before anything else is loo
 Everybody in the chat may start and join, guests and people with a View only share too: a call
 changes nothing in the chat. Somebody who is not in the chat gets the answer of a chat that does not
 exist. The rules are in `origin/services/huddles.py`.
+
+The demo has no huddles (`huddle_demo`): not in a demo workspace, and not for a demo visitor anywhere.
 """
 
 from __future__ import annotations
@@ -54,6 +56,11 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
             raise Http404("Channel not found.")
         if refused := archived_chat_response(channel):
             return refused
+        if request.user.is_demo or channel.team.is_demo:
+            return Response(
+                {"error": "Huddles are not available in the demo.", "code": "huddle_demo"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         if huddles.is_self_chat(channel):
             return Response(
                 {"error": "A huddle needs somebody else in the chat.", "code": "self_chat"},

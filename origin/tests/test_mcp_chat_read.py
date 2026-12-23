@@ -81,9 +81,13 @@ class TestChatReadsAreOnTheCatalog(McpChatBase):
             self.assertTrue(tools.annotations(tool)["readOnlyHint"], name)
 
     def test_no_chat_write_is_published_or_built(self):
-        """Chat is read-only for now: nothing that posts, edits or deletes a message."""
+        """Nothing posts, edits or deletes a message. The one chat write saves a draft the
+        member sends themselves (MIP-3520, `test_mcp_chat_drafts`)."""
         word = re.compile(r"chat|message|channel|thread|mention|dm\b", re.I)
-        self.assertEqual([t.name for t in tools.CATALOG if t.write and word.search(t.name)], [])
+        self.assertEqual(
+            [t.name for t in tools.CATALOG if t.write and word.search(t.name)],
+            ["create_chat_draft"],
+        )
         self.assertEqual(
             [n for n, t in REGISTRY.items() if t.requires_approval and word.search(n)], []
         )

@@ -406,6 +406,20 @@ def _first_in_window(key: str, seconds: int) -> bool:
         return True
 
 
+# ── The phone app's session ─────────────────────────────────────────────
+
+# Longer than an access token lives, so one renewal gives one row.
+_DROPPED_WINDOW = 24 * 3600
+
+
+def note_dropped_app_token(user, session_id: str, generation: int) -> None:
+    """The access token of a phone renewal that was dropped was used (`app_sessions`)."""
+    if _first_in_window(f"secevt:appdropped:{session_id}:{generation}", _DROPPED_WINDOW):
+        record_security_event(
+            SecurityAction.DROPPED_TOKEN_USED, actor=user, metadata={"app": "phone"}
+        )
+
+
 # ── API-key use ─────────────────────────────────────────────────────────
 
 _KEY_USE_WINDOW = 3600

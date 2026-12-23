@@ -77,7 +77,8 @@ class TestTheSurfaceLists(McpBase):
         # 48 + list_note_folders and manage_note_folder, so a client on `core` can find a folder and
         # make one (MIP-3354).
         # 50 + delete_note and delete_note_folder, shown only to a destructive opt-in (MIP-3357).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 52)
+        # 52 + create_chat_draft, listed only while CHAT_DRAFTS_ENABLED is on (MIP-3520).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 53)
 
     def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):
         # MIP-3354: `create_note` with `note_type: team` needs a `folder_id` that only
@@ -150,6 +151,7 @@ GATED_ON_CORE = (
     "get_skill",
     "run_skill",
     "record_question_answer",
+    "create_chat_draft",
 )
 
 
