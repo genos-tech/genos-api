@@ -130,7 +130,12 @@ class OwnRowsAreDeletedTests(LeftoversFixture):
             request_status="approved",
         )
         delete_account(self.leaver)
-        self.assertFalse(InboxItems.objects.filter(pk=pending.pk).exists())
+        # What is left says only that a card went (MIP-3460): nothing of the sender or the request.
+        pending.refresh_from_db()
+        self.assertTrue(pending.is_deleted)
+        self.assertIsNone(pending.sender_id)
+        self.assertIsNone(pending.item_body)
+        self.assertIsNone(pending.item_optionals)
         # An answered request is the receiver's history; the sender reads "Deleted user".
         self.assertTrue(InboxItems.objects.filter(pk=answered.pk).exists())
 

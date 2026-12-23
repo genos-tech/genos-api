@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.test import override_settings
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
+from origin.models.common.inbox_models import InboxItems
 from origin.models.common.mention_group_models import (
     MentionGroupLink,
     MentionGroupLinkHold,
@@ -127,6 +128,31 @@ class ByHandMarkTests(LinkBase):
         )
         self.assertIn(res.status_code, (200, 201), res.data)
         self.assertTrue(MentionGroupLinkHold.objects.get(user=self.a).kept_by_hand)
+
+
+@override_settings(MENTION_GROUP_LINKS_ENABLED=True)
+class LinkRemovalWithdrawsRequestTests(LinkBase):
+    """MIP-3460: a removal by the link closes the pending request for that chat."""
+
+    def test_a_group_chat_removal_by_the_link_withdraws_the_request(self):
+        chat = Channel.objects.create(
+            team=self.team, kind=ChannelKind.GM, owner=self.owner, title="Crew"
+        )
+        ChannelMember.objects.create(channel=chat, user=self.owner, role="owner")
+        self.join(self.a, self.b)
+        self.link(target_type="channel", target_id=chat.id)
+        asked = InboxItems.objects.create(
+            team=self.team,
+            sender=self.a,
+            receiver=self.owner,
+            item_type=3,
+            item_body={"title": "t", "text": "x"},
+            item_optionals={"gm_id": str(chat.id)},
+        )
+        self.remove_member(self.owner, self.a)
+        self.assertTrue(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
+        asked.refresh_from_db()
+        self.assertEqual(asked.request_status, "rejected")
 
 
 @override_settings(MENTION_GROUP_LINKS_ENABLED=True)

@@ -23,7 +23,7 @@ from origin.services.hidden_scope import (
     taken_project_codes,
     visible_projects_q,
 )
-from origin.services.member_removal import count_open_work
+from origin.services.member_removal import count_open_work, withdraw_requests_on_project_exit
 from origin.services.member_roles import (
     OWNER,
     VIEWER,
@@ -935,9 +935,15 @@ class LeaveProjectView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        deleted, _ = ProjectMembers.objects.filter(
-            team=team_id, project=project_id, attendee=attendee_id
-        ).delete()
+        with transaction.atomic():
+            # Their pending request closes with the membership, and first: an approval holds its
+            # request's lock while it grants, so this waits for one in flight.
+            withdraw_requests_on_project_exit(project.team_id, attendee_id, project.project_id)
+            deleted, _ = ProjectMembers.objects.filter(
+                team=team_id, project=project_id, attendee=attendee_id
+            ).delete()
+            if deleted == 0:
+                transaction.set_rollback(True)
         if deleted == 0:
             # A hidden project reads as a missing one to a non-member (MIP-1947).
             message = (

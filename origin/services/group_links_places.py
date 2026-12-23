@@ -331,6 +331,7 @@ class ChannelPlace(Place):
 
     def remove(self, place, user_ids):
         from origin.services.chat_note_access import revoke_membership_roles
+        from origin.services.member_removal import withdraw_group_join_requests
         from origin.services.realtime_push import push_membership_removed
 
         protected = self.protected_ids(place)
@@ -343,8 +344,11 @@ class ChannelPlace(Place):
             ).first()
             if member is None:
                 continue
-            member.is_deleted = True
-            member.save(update_fields=["is_deleted", "ts_updated_at"])
+            with transaction.atomic():
+                # Their pending request for this chat closes too, first (the request's lock).
+                withdraw_group_join_requests(place.team_id, uid, place.id)
+                member.is_deleted = True
+                member.save(update_fields=["is_deleted", "ts_updated_at"])
             revoke_membership_roles(user_id=uid, channel_id=place.id, joined_at=member.ts_joined_at)
             push_membership_removed(
                 user_id=uid,

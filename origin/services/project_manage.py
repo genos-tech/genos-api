@@ -33,7 +33,10 @@ from origin.services.hidden_scope import (
     project_name_taken_for,
     taken_project_codes,
 )
-from origin.services.member_removal import clean_up_after_removal
+from origin.services.member_removal import (
+    clean_up_after_removal,
+    withdraw_requests_on_project_exit,
+)
 from origin.services.member_roles import (
     ASSIGNABLE_ROLES,
     OWNER,
@@ -342,6 +345,8 @@ def remove_member(
     from origin.services import group_links
 
     with transaction.atomic():
+        # Before the row goes: it waits for an approval in flight (the request's lock).
+        withdraw_requests_on_project_exit(project.team_id, user_id, project.project_id)
         row.delete()
         # Removed by hand while a group link holds them: the link does not put them back.
         group_links.mark_excluded("project", project.project_id, user_id)
