@@ -17,6 +17,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 from django.utils import timezone
 
+from origin.management.commands.recheck_github_app_org_links import DEFAULT_BEFORE
 from origin.models.common.github_app_models import GithubAppInstallation, GithubAppInstallationTeam
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster
@@ -36,7 +37,9 @@ def _resp(body, status=200):
 
 class RecheckCommandTests(TestCase):
     def setUp(self):
-        self.old = timezone.now() - timedelta(days=30)
+        # Dated from the command's cutoff, not from the clock: the command only looks at
+        # links made before it, so "now minus 30 days" stopped qualifying on 2026-12-23.
+        self.old = DEFAULT_BEFORE - timedelta(days=30)
 
     def _team(self, name):
         owner = User.objects.create_user(

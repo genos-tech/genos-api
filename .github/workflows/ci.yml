@@ -240,8 +240,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pipenv==2026.7.1 pip-audit==2.10.1
+      # CVE-2026-137940 (pillow): no fixed release on 2026-12-23, and this code
+      # never calls the module it is in (ImageMath). Remove the line when a fixed
+      # pillow is out.
       - name: Audit the locked production deps
         run: |
           pipenv requirements --hash > "$RUNNER_TEMP/requirements.txt"
           pip-audit -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip \
-            --progress-spinner off --desc on
+            --progress-spinner off --desc on --ignore-vuln CVE-2026-137940
