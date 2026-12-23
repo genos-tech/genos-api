@@ -141,9 +141,11 @@ def apply_row_count_cap(
         the result as a full-reload payload (the client will evict the
         channel's store before applying the slice).
 
-    The slice is the most recent `max_n` rows by `order_field` DESC,
+    The slice is the most recent `max_n` rows by `(order_field, id)` DESC,
     re-queried via `id__in` then re-ordered ASC so the wire shape matches
-    the no-cap case. Re-querying lets the caller re-apply prefetches
+    the no-cap case. `id` settles which of several rows of one time stay,
+    in the order the older pages continue from (`OlderMessagesView`,
+    MIP-3590). Re-querying lets the caller re-apply prefetches
     (`select_related` / `prefetch_related`) without losing them.
 
     Two queries (`count()` then `values_list().slice()` + `filter(id__in)`)
@@ -158,8 +160,9 @@ def apply_row_count_cap(
     """
     if qs.count() <= max_n:
         return qs, False
-    recent_ids = list(qs.order_by(f"-{order_field}").values_list("id", flat=True)[:max_n])
-    capped = qs.model.objects.filter(id__in=recent_ids).order_by(order_field)
+    newest_first = qs.order_by(f"-{order_field}", "-id")
+    recent_ids = list(newest_first.values_list("id", flat=True)[:max_n])
+    capped = qs.model.objects.filter(id__in=recent_ids).order_by(order_field, "id")
     return capped, True
 
 

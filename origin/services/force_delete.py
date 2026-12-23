@@ -39,6 +39,7 @@ from typing import Any
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F, Q
+from django.utils import timezone
 
 from origin.models.chat.unified_models import (
     Activity,
@@ -240,8 +241,10 @@ def _erase_message(message: Message, report: ForceDeleteReport, files: list[str]
     report.removed["email rows and reminder cards"] += erase_queued_message_emails(message)
     newly = message_tombstone.tombstone_message(message)
     if newly and message.parent_id is not None:
+        # With the change time, by which the `?since=` delta finds the parent's new count.
         Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
-            reply_count=F("reply_count") - 1
+            reply_count=F("reply_count") - 1,
+            ts_updated_at=timezone.now(),
         )
     attachments = list(MessageAttachment.objects.filter(message=message))
     for attachment in attachments:
