@@ -83,8 +83,8 @@ class EmailSignupConsentTests(TestCase):
         self.assertLessEqual(user.terms_accepted_at, timezone.now())
         self.assertEqual(user.terms_version, signup_consent.TERMS_VERSION)
 
-    def test_form_encoded_true_counts(self):
-        res = self.client.post(SIGNUP, _body(accepted_terms="true"))
+    def test_the_string_true_counts(self):
+        res = self.client.post(SIGNUP, _body(accepted_terms="true"), format="json")
         self.assertEqual(res.status_code, 201)
         self.assertIsNotNone(User.objects.with_email("new@example.com").get().terms_accepted_at)
 

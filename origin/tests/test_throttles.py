@@ -272,7 +272,7 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
     def test_sign_in_refuses_when_the_cache_is_down(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with self.dead_cache(), self.assertLogs("origin.services.throttles", "ERROR") as logs:
-            r = self.client.post(_SIGNIN, body)
+            r = self.client.post(_SIGNIN, body, format="json")
         self.assertEqual(r.status_code, 429)
         self.assertEqual(r["Retry-After"], "60")
         self.assertTrue(any("action=refuse" in line for line in logs.output))
@@ -287,12 +287,12 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
         # must go back to the cache, not stay refused for 5 s.
         throttles._trip_breaker()
         body = {"email": "nobody@example.com", "password": "wrong-password"}
-        self.assertEqual(self.client.post(_SIGNIN, body).status_code, 401)
+        self.assertEqual(self.client.post(_SIGNIN, body, format="json").status_code, 401)
 
     def test_sign_in_still_counts_when_the_cache_is_up(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with mock.patch.object(SignInBurstThrottle, "rate", "1/min"):
-            codes = [self.client.post(_SIGNIN, body).status_code for _ in range(2)]
+            codes = [self.client.post(_SIGNIN, body, format="json").status_code for _ in range(2)]
         self.assertEqual(codes, [401, 429])
 
 
@@ -326,7 +326,7 @@ class TestARealUnreachableRedis(_ThrottleCase):
     def test_sign_in_is_refused(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with self.unreachable_redis(), self.assertLogs("origin.services.throttles", "ERROR"):
-            r = self.client.post(_SIGNIN, body)
+            r = self.client.post(_SIGNIN, body, format="json")
         self.assertEqual(r.status_code, 429)
 
 
@@ -353,8 +353,8 @@ class TestDenialsAreLoggedAndCounted(_ThrottleCase):
             mock.patch.object(SignInBurstThrottle, "rate", "1/min"),
             self.assertLogs("origin.services.throttles", "WARNING") as logs,
         ):
-            self.client.post(_SIGNIN, body)
-            self.client.post(_SIGNIN, body)
+            self.client.post(_SIGNIN, body, format="json")
+            self.client.post(_SIGNIN, body, format="json")
         denied = [line for line in logs.output if "scope=signin_burst" in line]
         self.assertTrue(denied)
         # Never the address itself (MIP-1788): a keyed marker that still tells
@@ -373,8 +373,8 @@ class TestDenialsAreLoggedAndCounted(_ThrottleCase):
                 mock.patch.object(SignInBurstThrottle, "rate", "1/min"),
                 self.assertLogs("origin.services.throttles", "WARNING") as logs,
             ):
-                self.client.post(_SIGNIN, body, REMOTE_ADDR=address)
-                self.client.post(_SIGNIN, body, REMOTE_ADDR=address)
+                self.client.post(_SIGNIN, body, format="json", REMOTE_ADDR=address)
+                self.client.post(_SIGNIN, body, format="json", REMOTE_ADDR=address)
             line = next(x for x in logs.output if "throttle.denied" in x)
             seen.setdefault(address, set()).add(line.split(" client=")[1].split(" ")[0])
         self.assertEqual(len(seen["203.0.113.7"]), 1)
