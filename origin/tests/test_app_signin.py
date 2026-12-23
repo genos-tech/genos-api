@@ -54,6 +54,7 @@ class _FakeProvider(OAuthProvider):
     def __init__(self):
         self.exchanged = []
         self.person = ("p-1", "person@example.com", True)
+        self.display_name = "Person"
 
     def authorize_url(self, *, state, intent, redirect_uri):
         return f"https://provider.test/auth?intent={intent}&state={state}"
@@ -70,7 +71,10 @@ class _FakeProvider(OAuthProvider):
     def fetch_profile(self, *, access_token):
         sub, email, verified = self.person
         return ProviderProfile(
-            provider_user_id=sub, email=email, display_name="Person", email_verified=verified
+            provider_user_id=sub,
+            email=email,
+            display_name=self.display_name,
+            email_verified=verified,
         )
 
 
@@ -530,6 +534,13 @@ class NewAccountTests(_Base):
         self.assertNoAccount()
         shown = self.pending().data
         self.assertEqual(shown["account"], {"name": "Person", "email": self.EMAIL})
+
+    def test_a_long_provider_name_is_cut_on_the_page_and_in_the_account(self):
+        self.provider.display_name = "n" * 60
+        self.arrive()
+        self.assertEqual(self.pending().data["account"]["name"], "n" * 50)
+        self.assertEqual(self.decide().status_code, 200)
+        self.assertEqual(User.objects.with_email(self.EMAIL).get().username, "n" * 50)
 
     def test_cancel_leaves_nothing(self):
         self.arrive_counted()
