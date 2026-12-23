@@ -462,7 +462,8 @@ class NoNewRowsForADeletedAccountTests(ActivityBase):
     def test_live_members_still_get_every_kind(self):
         """The guard drops only deleted accounts: a live member is still told."""
         user3 = User.objects.create_user(username="third", email="third@example.com", password="x")
-        ChannelMember.objects.create(channel=self.dm, user=user3)
+        for channel in (self.dm, self.channel):
+            ChannelMember.objects.create(channel=channel, user=user3)
         va.create_mention_activities(
             message=self.fresh(self.channel, 700),
             mentioned_user_ids=[str(user3.id), str(self.user2.id)],

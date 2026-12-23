@@ -28,7 +28,7 @@ from origin.models.chat.unified_models import (
     ChannelMember,
     Message,
 )
-from origin.models.project.prj_models import ProjectMaster
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.services import presence
 from origin.services.v3_activity import (
@@ -301,6 +301,8 @@ class ThreadReplySuppressionTests(BaseAPITestCase):
         self.channel = Channel.objects.create(
             team=self.team, kind=ChannelKind.GM, title="C", owner=self.user
         )
+        for person in (self.user, self.user2):
+            ChannelMember.objects.create(channel=self.channel, user=person)
         self.root = Message.objects.create(
             channel=self.channel, sender=self.user2, seq=1, body={"text": "root"}, body_text="root"
         )
@@ -333,6 +335,7 @@ class TaskCommentSuppressionTests(BaseAPITestCase):
         super().setUp()
         cache.clear()
         project = ProjectMaster.objects.create(team=self.team, project_name="P", owner=self.user)
+        ProjectMembers.objects.create(team=self.team, project=project, attendee=self.user2)
         self.task = TaskMaster.objects.create(
             team=self.team, project=project, title="T", status="Open", reporter=self.user
         )
