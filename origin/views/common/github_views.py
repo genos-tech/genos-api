@@ -31,7 +31,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, prefetch_related_objects
+from django.db.models import Exists, F, OuterRef, Q, prefetch_related_objects
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import permissions, status
@@ -2536,6 +2536,51 @@ def _pulls_for_task(
     return pulls
 
 
+def _recorded_pulls(task_ids: list[int]) -> dict[int, list[dict]]:
+    """Each task's recorded PRs (`TaskDelivery`, what its page lists under Delivery) in the
+    shape of a PR column item, read in one query for all the tasks. The rows are stored, so
+    they need no GitHub call. Rows of another team than the task's are left out, as the task
+    page leaves them out. A branch with no PR yet is not a PR."""
+    rows = TaskDelivery.objects.filter(
+        Q(team_id=F("task__team_id")) | Q(team__isnull=True),
+        task_id__in=task_ids,
+        pr_url__isnull=False,
+        pr_number__isnull=False,
+    ).order_by("delivery_id")
+    pulls: dict[int, list[dict]] = {}
+    for row in rows:
+        merged = row.state == TaskDeliveryState.MERGED
+        if merged or row.state == TaskDeliveryState.CLOSED:
+            state = "closed"
+        elif row.state == TaskDeliveryState.UNKNOWN:
+            state = "unknown"
+        else:
+            state = "open"
+        pulls.setdefault(row.task_id, []).append(
+            {
+                "owner": row.repo_owner,
+                "repo": row.repo_name,
+                "branch": row.branch,
+                "number": row.pr_number,
+                "html_url": row.pr_url,
+                "title": row.pr_title,
+                "state": state,
+                # Not stored: a draft is recorded as open, and the PR detail tells them apart.
+                "draft": False,
+                # A merged row always says so, also one whose merge time was never read.
+                "merged_at": (row.merged_at or row.ts_updated_at).isoformat() if merged else None,
+            }
+        )
+    return pulls
+
+
+def _with_recorded(pulls: list[dict], recorded: list[dict]) -> list[dict]:
+    """`pulls` plus the recorded PRs it lacks. GitHub's answer wins for a PR in both, and URLs
+    are compared without case, as GitHub names are."""
+    seen = {(pr.get("html_url") or "").lower() for pr in pulls}
+    return pulls + [pr for pr in recorded if pr["html_url"].lower() not in seen]
+
+
 def _readable_tasks(user_id):
     """The live tasks `user_id` may open (`can_access_task` as one filter, so the check and the
     read are one query), with whether the task had another number before."""
@@ -2697,6 +2742,11 @@ class GithubPullsForTasksView(APIView):
     """Batched variant of `GithubPullsForTaskView`:
     `GET /api/v2/github/pulls/for-tasks/?task_ids=1,2,3`.
 
+    This one feeds the task table's PR column, so it also lists each task's recorded PRs
+    (`_recorded_pulls`, the task page's Delivery section), for example one that names the
+    task only in its title. Those are listed with or without a GitHub connection, and for a
+    task with no display id too.
+
     One request resolves the PR column for a whole table paint instead
     of one request per row. The repo/pulls walk is hoisted out of the
     per-task loop — each registered repo's pulls list is fetched once
@@ -2706,8 +2756,7 @@ class GithubPullsForTasksView(APIView):
     `_pulls_for_task`.
 
     Response: `{"pulls_by_task": {"<taskId>": [slim pull dicts]}, "incomplete": ["<taskId>", ...]}`.
-    Every requested id gets a key; unknown ids, tasks without a
-    project-scoped display ID, and tasks with no PRs all map to `[]`
+    Every requested id gets a key; unknown ids and tasks with no PRs map to `[]`
     (unlike the single view's 404) so one bad id can't fail the batch
     and the client can cache negatives uniformly.
 
@@ -2747,16 +2796,20 @@ class GithubPullsForTasksView(APIView):
         if not task_ids:
             return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
 
-        credentials = _CredentialSet(request.user)
-        if not credentials.connected:
-            return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
-
         # Same walkable-id batch as the task-dependency endpoint closed
         # in #255: narrow rather than refuse, so one stray id does not
         # blank the whole PR column.
-        with_display = _with_display_ids(
-            list(_readable_tasks(request.user.id).filter(task_id__in=task_ids))
-        )
+        tasks = list(_readable_tasks(request.user.id).filter(task_id__in=task_ids))
+        if not tasks:
+            return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
+        recorded = _recorded_pulls([task.task_id for task in tasks])
+        for task_id, pulls in recorded.items():
+            pulls_by_task[str(task_id)] = pulls
+
+        credentials = _CredentialSet(request.user)
+        if not credentials.connected:
+            return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
+        with_display = _with_display_ids(tasks)
         if not with_display:
             return Response({"pulls_by_task": pulls_by_task, "incomplete": []})
 
@@ -2767,8 +2820,9 @@ class GithubPullsForTasksView(APIView):
         incomplete: list[str] = []
         for task, ids in with_display:
             failed_before = credentials.failed_lookups
-            pulls_by_task[str(task.task_id)] = _pulls_for_task(
-                credentials, task, ids, repo_pulls, bypass_cache=bypass_cache
+            pulls_by_task[str(task.task_id)] = _with_recorded(
+                _pulls_for_task(credentials, task, ids, repo_pulls, bypass_cache=bypass_cache),
+                recorded.get(task.task_id, []),
             )
             # A repo whose pulls list could not be read may hold this task's
             # PR, so then no task can be called complete.
