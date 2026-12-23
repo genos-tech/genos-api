@@ -125,9 +125,10 @@ def withdraw_group_join_requests(team_id, user_id, channel_id) -> int:
     return _close(qs.filter(item_id__in=ids))
 
 
-def withdraw_requests_on_project_exit(team_id, user_id, project_id) -> int:
-    """What leaving or being removed from a project withdraws: that project's request, or, for a
-    guest who has no other project in the team, every request into the team."""
+def withdraw_requests_on_project_exit(team_id, user_id, *project_ids) -> int:
+    """What leaving or being removed from projects withdraws: those projects' requests, or, for a
+    guest who has no other project in the team, every request into the team. Projects lost
+    together are named together, so that none of them counts as one the person keeps."""
     from origin.models.project.prj_models import ProjectMembers
     from origin.views.utils.scope_guards import is_team_member
 
@@ -136,10 +137,26 @@ def withdraw_requests_on_project_exit(team_id, user_id, project_id) -> int:
         or ProjectMembers.objects.filter(
             project__team_id=team_id, project__is_deleted=False, attendee_id=user_id
         )
-        .exclude(project_id=project_id)
+        .exclude(project_id__in=project_ids)
         .exists()
     )
-    return withdraw_join_requests(team_id, user_id, project_id=project_id if stays else None)
+    if not stays:
+        return withdraw_join_requests(team_id, user_id)
+    return sum(withdraw_join_requests(team_id, user_id, project_id=p) for p in project_ids)
+
+
+def with_pending_requests(team_ids, user_ids) -> set[str]:
+    """Which of `user_ids` have any join request pending in `team_ids`, in one query. For a caller
+    with a whole roster to close requests for, most of whom have none."""
+    return {
+        str(sender_id)
+        for sender_id in InboxItems.objects.filter(
+            team_id__in=team_ids,
+            sender_id__in=user_ids,
+            request_status="pending",
+            item_type__in=_JOIN_REQUEST_TYPES,
+        ).values_list("sender_id", flat=True)
+    }
 
 
 def _pending_requests(team_id, user_id):
