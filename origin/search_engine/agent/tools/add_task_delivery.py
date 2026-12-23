@@ -21,7 +21,7 @@ that could not be checked is still worth having; a guessed state is not.
 
 Webhook (MIP-709): the state only stays right if the repo's webhook
 delivers, and until now only a PR link saved through the task UI
-installed it. Every recorded link now calls `ensure_repo_webhook` with
+installed it. Every recorded link now calls `ensure_team_webhook` with
 the writer's GitHub connection — a no-op past the first time for a repo
 we already know. Failing to install it never fails the link; the result
 says so instead, because a link that silently stays `unknown` forever is
@@ -30,7 +30,12 @@ worse than one that tells you why.
 GitHub App (MIP-3555): a repo the App covers for the task's team already
 sends its events through the App, so no new per-repo hook is added there
 and nothing is warned about. A hook the repo already has is still looked
-after. `webhook_registered` is true for either door.
+after. `webhook_registered` is true when the repo's events reach the
+task's team, through either door.
+
+Team (MIP-3565): a per-repo hook writes only into the teams of the person
+who registered it, so one that writes into none of the task's team is
+warned about like a missing one.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ import logging
 from typing import Any
 
 import requests
+from django.conf import settings
 
 from origin.models.common.user_models import CustomUser, GithubWebhookRegistration
 from origin.models.task.task_delivery_models import TaskDeliverySource, TaskDeliveryState
@@ -53,8 +59,12 @@ from origin.search_engine.agent.tools.base import (
     wrap_workspace_content,
 )
 from origin.search_engine.agent.tools.project_gone import task_is_gone
-from origin.services.github_app_webhook import app_team_ids_for_repo
-from origin.services.github_webhooks import ensure_repo_webhook, parse_pr_url_full
+from origin.services import github_app
+from origin.services.github_webhooks import (
+    app_serves_team,
+    ensure_team_webhook,
+    parse_pr_url_full,
+)
 from origin.services.oauth.tokens import ReauthRequired
 from origin.services.task_delivery import (
     clean_branch,
@@ -89,23 +99,67 @@ def _github_pr(user_id: str, owner: str, repo: str, number: int) -> dict | None:
         return None
 
 
+def _hook(owner: str, repo: str) -> GithubWebhookRegistration | None:
+    return GithubWebhookRegistration.objects.filter(owner__iexact=owner, repo__iexact=repo).first()
+
+
+def _hook_reaches(team_id, owner: str, repo: str) -> bool:
+    """Whether the repo's own hook writes into `team_id`: the receiver writes
+    only into its registrar's teams, and a row whose hook the App migration
+    deleted receives nothing."""
+    from origin.services.github_app_migration import is_migrated  # noqa: PLC0415
+    from origin.views.common.github_views import _repo_team_ids  # noqa: PLC0415
+
+    hook = _hook(owner, repo)
+    if hook is None or is_migrated(hook):
+        return False
+    return str(team_id) in {str(t) for t in _repo_team_ids(owner, repo)}
+
+
 def _ensure_webhook(user_id: str, team_id, owner: str, repo: str) -> bool:
-    """True when the GitHub App covers the repo for the task's team, or our
-    per-repo webhook is on it (installed or adopted here). Never raises: the
-    link is recorded either way."""
-    covered = False
+    """True when the repo's events reach the task's team: through the GitHub
+    App, or through our per-repo webhook (installed or adopted here when the
+    repo has none). Never raises: the link is recorded either way."""
     try:
-        covered = str(team_id) in {str(t) for t in app_team_ids_for_repo(owner, repo)}
-        hooks = GithubWebhookRegistration.objects.filter(owner__iexact=owner, repo__iexact=repo)
-        if covered and not hooks.exists():
-            return True
         user = CustomUser.objects.filter(id=user_id).first()
-        if user is None:
-            return covered
-        return ensure_repo_webhook(user, owner, repo) is not None or covered
+        if user is not None:
+            ensure_team_webhook(user, owner, repo, team_id)
+    except Exception:
+        logger.exception("add_task_delivery: webhook install crashed on %s/%s", owner, repo)
+    try:
+        return app_serves_team(owner, repo, team_id) or _hook_reaches(team_id, owner, repo)
     except Exception:
         logger.exception("add_task_delivery: webhook check crashed on %s/%s", owner, repo)
-        return covered
+        return False
+
+
+def _webhook_warning(owner: str, repo: str) -> str:
+    """What the person is told when the repo's events don't reach the task's
+    team, ending with a fix that works on this server, where there is one."""
+    from origin.services.github_app_migration import is_migrated  # noqa: PLC0415
+
+    text = (
+        f"GitHub events from {owner}/{repo} don't reach this task's team, so this "
+        "link's PR state won't update and PRs on branches named after a task won't "
+        "link themselves."
+    )
+    if github_app.is_enabled():
+        return text + (
+            " To fix it, add the repository to your team's GitHub App installation "
+            "(Settings → Integrations in Genos)."
+        )
+    hook = _hook(owner, repo)
+    if hook is None:
+        # Connecting GitHub installs a hook only while it still asks for `repo`.
+        if settings.GITHUB_CONNECT_REPO_SCOPE_REMOVED:
+            return text
+        return text + (
+            " To fix it, a repository admin in that team can connect GitHub in Genos "
+            "and record any PR or branch of the repository."
+        )
+    if hook.registered_by_id is None or is_migrated(hook):
+        return text
+    return text + " To fix it, whoever set up the repository's webhook has to join that team."
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -225,13 +279,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "delivery": delivery_as_dict(row, wrap_workspace_content),
     }
     if not webhook_registered:
-        out["webhook_warning"] = (
-            f"Couldn't install the Genos webhook on {owner}/{repo}, so this link's "
-            "PR state won't update and PRs on branches named after a task won't "
-            "link themselves until it is. A repo admin can fix it by connecting "
-            "GitHub in Genos and recording any PR or branch of the repo."
-        )
-        summary += f"; couldn't install the Genos webhook on {owner}/{repo}"
+        out["webhook_warning"] = _webhook_warning(owner, repo)
+        summary += f"; GitHub events from {owner}/{repo} don't reach this task's team"
     # A link whose branch and title both fail to name the task is usually
     # the wrong task (MIP-834: a PR number guessed before `gh pr create`
     # returned it). Not an error: a branch can legitimately carry no id,

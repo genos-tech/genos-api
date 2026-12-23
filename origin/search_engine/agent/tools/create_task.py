@@ -397,7 +397,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if links:
         # As the app's save does: a GitHub PR link gets the repo's webhook, best effort (it
         # needs the writer's own GitHub connection, and most writers have none).
-        register_pr_webhooks(ctx.user_id, links)
+        register_pr_webhooks(ctx.user_id, links, team_id=task.team_id)
     # No browser is here to post the "task created" card, so its assignee is told and the
     # task reaches the project chat from the server (MIP-1450).
     post_task_created_card(task, actor_id=ctx.user_id)

@@ -659,7 +659,9 @@ class TaskMasterView(AuthenticatedAPIView):
                 len(links_for_webhook) if isinstance(links_for_webhook, list) else "non-list",
             )
             try:
-                ensure_webhooks_for_links(request.user, links_for_webhook)
+                ensure_webhooks_for_links(
+                    request.user, links_for_webhook, team_id=serializer.instance.team_id
+                )
             except Exception:
                 logger.exception("ensure_webhooks_for_links crashed (swallowed)")
             # A one-request create (quick add, diagram sub-task, to-do to task) is the whole
@@ -1298,7 +1300,7 @@ class TaskMasterView(AuthenticatedAPIView):
                 len(links_for_webhook) if isinstance(links_for_webhook, list) else "non-list",
             )
             try:
-                ensure_webhooks_for_links(request.user, links_for_webhook)
+                ensure_webhooks_for_links(request.user, links_for_webhook, team_id=task.team_id)
             except Exception:
                 logger.exception("ensure_webhooks_for_links crashed (swallowed)")
 

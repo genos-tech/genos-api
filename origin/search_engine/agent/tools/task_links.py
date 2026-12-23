@@ -151,15 +151,16 @@ def plan_links(raw: Any, current: Any, *, where: str = "`links`") -> list[dict[s
     return out
 
 
-def register_pr_webhooks(user_id: str, links: list[dict[str, Any]]) -> None:
+def register_pr_webhooks(user_id: str, links: list[dict[str, Any]], *, team_id) -> None:
     """`ensure_webhooks_for_links` for the writer, as the task save does after every links
-    write: a GitHub PR link gets the repo's webhook, so a merge reaches the task. Best effort
+    write: a GitHub PR link gets the repo's webhook, so a merge reaches the task (none where the
+    GitHub App already covers the repo for the task's `team_id`). Best effort
     and never raises: it needs the writer's own GitHub connection, most writers have none, and
     the links are saved either way."""
     user = CustomUser.objects.filter(id=user_id).first()
     if user is None:
         return
     try:
-        ensure_webhooks_for_links(user, links)
+        ensure_webhooks_for_links(user, links, team_id=team_id)
     except Exception as e:  # noqa: BLE001
         log_failure("task links: PR webhook registration failed", e)

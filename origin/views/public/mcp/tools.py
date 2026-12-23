@@ -1619,11 +1619,11 @@ CATALOG: tuple[McpTool, ...] = (
             "Part of PRJ-42) in its description to keep the task open. Where the "
             "Genos GitHub App doesn't cover the repo, it also installs the "
             "repo's webhook with your GitHub connection; "
-            "`webhook_warning` in the result means it couldn't, so pass that "
-            "on to the user. `display_id_warning` means neither the branch nor "
-            "the PR title names this task, so it may be the wrong one: check, "
-            "and undo it with `remove_task_delivery`. Requires a write-scoped "
-            "API key."
+            "`webhook_warning` in the result means the repo's events don't reach "
+            "the task's team, so pass that on to the user. `display_id_warning` "
+            "means neither the branch nor the PR title names this task, so it may "
+            "be the wrong one: check, and undo it with `remove_task_delivery`. "
+            "Requires a write-scoped API key."
         ),
         write=True,
         task_ref_args=("task_id",),
