@@ -536,6 +536,123 @@ def _collect_links(
     _collect_citation_tokens(text[cursor:], resolver, chips, parts)
 
 
+# The forms that name a Genos object or a person, whether or not they resolve. Whole ids only, so
+# `[see](note:12 is still open)` and `[chat:gpt-4]` are words the writer typed.
+_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+_REFERENCE = (
+    rf"(?:user|group|task|milestone|project):(?:[0-9]+|{_UUID})"
+    r"|note:(?:(?:personal|task):)?[0-9]+"
+    rf"|chat:(?:(?:gm|dm|pm|mdm):)?{_UUID}(?::thread:{_UUID})?"
+    r"|display:[A-Za-z][A-Za-z0-9_]*-[0-9]+"
+    r"|todo:[0-9]{4}-[0-9]{2}-[0-9]{2}:item:[0-9]+"
+)
+# As a link target, with or without a quoted title; as a bare token.
+_REFERENCE_TARGET_RE = re.compile(rf'(?:{_REFERENCE})(?:\s+"[^"]*")?')
+_BARE_REFERENCE_RE = re.compile(rf"\[({_REFERENCE})\](?!\()")
+
+
+def _hide_bare_id(match: re.Match) -> str:
+    """`[task:12]` that resolved to nothing reads as `[task]`: never a raw id."""
+    return f"[{match[1].partition(':')[0]}]"
+
+
+def _web_target_end(text: str, start: int) -> int | None:
+    """Where the `)` closing a web link's target is, when the target starts at `start`: parentheses
+    inside a URL are part of it (`.../Foo_(bar)`). None when it cannot be read whole (a space, such
+    as before a title, or an unclosed parenthesis)."""
+    depth = 0
+    for i in range(start, len(text)):
+        char = text[i]
+        if char.isspace():
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if not depth:
+                return i
+            depth -= 1
+    return None
+
+
+def reference_inline(
+    text: str, *, resolver: EntityLinkResolver, chips: EntityChipResolver
+) -> list[dict[str, Any]]:
+    """Inline content for one line in which only references and web links are read (MIP-3506):
+    chips, app links and http(s) / mailto links as `markdown_to_blocks` makes them, and every other
+    character as typed (emphasis, code, math, headings). A reference that resolves to nothing shows
+    its label, never its id. Nothing inside a code span is read."""
+    code = [(start, end) for start, end, _ in md_linear.iter_code_spans(text)]
+    chars = list(text)
+    for start, end in code:
+        chars[start:end] = _ATOM * (end - start)
+    masked = "".join(chars)  # same offsets; a link cannot start or end inside code
+
+    parts: _Parts = []
+    cursor = next_code = 0
+
+    def unlinked(end: int) -> None:
+        """`text[cursor:end]`, which holds no markdown link: bare tokens and `#PRJ-1`."""
+        nonlocal cursor, next_code
+        while cursor < end:
+            span = code[next_code] if next_code < len(code) else None
+            stop = min(span[0], end) if span else end
+            found: _Parts = []
+            _collect_citation_tokens(text[cursor:stop], resolver, chips, found)
+            parts.extend(
+                _BARE_REFERENCE_RE.sub(_hide_bare_id, p) if isinstance(p, str) else p for p in found
+            )
+            cursor = stop
+            if span and stop == span[0] and stop < end:
+                parts.append(text[span[0] : span[1]])
+                cursor, next_code = span[1], next_code + 1
+
+    for start, end, masked_label, _ in md_linear.iter_links(masked):
+        if start < cursor:
+            continue  # inside the URL before it
+        label_end = start + 1 + len(masked_label)
+        opener = masked_label.rfind("[")
+        if 0 <= opener < len(masked_label) - 1:
+            start += opener + 1  # a `[` left open in the words before the link is theirs
+        label, target = text[start + 1 : label_end], text[label_end + 2 : end - 1].strip()
+        web = target.startswith(("http://", "https://", "mailto:"))
+        if web:
+            close = _web_target_end(text, label_end + 2)
+            if close is None:
+                continue  # read as words, by the `unlinked` that follows
+            target, end = text[label_end + 2 : close], close + 1
+        unlinked(start)
+        chip = chips(target) if label.lstrip().startswith(("@", "#")) else None
+        if chip:
+            if _is_bare_display_id(label, chip):
+                _make_compact(chip)
+            parts.append([chip])
+        elif web:
+            parts.append([_link_node(target, [_text_node(label)])])
+        elif _REFERENCE_TARGET_RE.fullmatch(target):
+            resolved = resolver(target)
+            parts.append([_link_node(resolved[0], [_text_node(label)])] if resolved else label)
+        else:
+            parts.append(text[start:end])
+        cursor = end
+        while next_code < len(code) and code[next_code][0] < end:
+            next_code += 1  # a code span inside the link
+    unlinked(len(text))
+
+    out: list[dict[str, Any]] = []
+    run = ""
+    for part in parts:
+        if isinstance(part, str):
+            run += part
+            continue
+        if run:
+            out.append(_text_node(run))
+            run = ""
+        out.extend(part)
+    if run:
+        out.append(_text_node(run))
+    return out
+
+
 def _is_bare_display_id(label: str, chip: dict[str, Any]) -> bool:
     """`[#MIP-739](task:12)`: a task chip labelled with its id alone."""
     if chip.get("type") != "hashTask":
