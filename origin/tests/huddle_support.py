@@ -43,7 +43,9 @@ ON = {
 }
 LIVE_URL = "/api/v3/huddles/live/"
 WEBHOOK_URL = "/api/v3/huddles/webhook/"
-NOW = int(time.time()) - 600  # when people came in: a whole second, shortly before the test
+# When people came in: a whole second. It is fixed when this module is imported, and a whole suite
+# can reach a test much later, so a test that depends on how recent a time is takes its own.
+NOW = int(time.time()) - 600
 
 
 def join_url(channel_id) -> str:
