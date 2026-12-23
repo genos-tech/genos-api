@@ -7,10 +7,13 @@ code of ours runs. So every pass asks LiveKit itself:
 * a room without an open huddle is closed (it ended, or its chat was deleted for good);
 * a huddle in a chat that is gone or archived ends;
 * people who came or left without us hearing are marked so, and whoever may not be in is put out;
-* one person alone for `ALONE_AFTER` ends the huddle.
+* somebody who is in two calls stays in the one they came into last;
+* one person alone for `ALONE_AFTER` ends the huddle, and so does a call that has run for
+  HUDDLES_MAX_CALL_HOURS or whose team is clearly over its monthly minutes (MIP-3552).
 
 Runs in every pass of `message_reminder_tick`, the `reminder-tick` service, about once a minute. That
-service needs HUDDLES_ENABLED and the three LIVEKIT_* settings of the web service.
+service needs the HUDDLES_* and LIVEKIT_* settings of the web service. What fails for one room does
+not keep the others waiting.
 
 What is read here is read BEFORE LiveKit is asked, and every change is decided again under the
 huddle's lock, so someone who joins in between is not taken for someone who left.
@@ -21,9 +24,11 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections import Counter
 from dataclasses import dataclass
 from datetime import timedelta
 
+from django.conf import settings
 from django.utils import timezone
 
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
@@ -43,6 +48,7 @@ class Repaired:
     ended: int = 0  # huddles closed here
     rooms_closed: int = 0  # rooms that had no open huddle
     corrected: int = 0  # connections that LiveKit and Genos did not agree on
+    failed: int = 0  # rooms LiveKit did not answer for; the next pass sees them again
 
 
 def repair() -> Repaired | None:
@@ -84,6 +90,11 @@ def _repair(now, done: Repaired) -> None:
     for huddle in known.values():
         if huddle.pk not in rooms and huddle.created_at < now - ROOM_EXISTS_AFTER:
             done.ended += huddles.end_huddle(huddle.pk, at=now, room_sid=huddle.room_sid)
+    in_calls = Counter(
+        row.user_id for rows in people.values() for row in rows.values() if row.present
+    )
+    for user_id in (user_id for user_id, calls in in_calls.items() if calls > 1):
+        huddles.keep_newest_call(user_id)
 
     # Asked after the list: a huddle's row is there before its room.
     may_run = set(
@@ -91,18 +102,41 @@ def _repair(now, done: Repaired) -> None:
             pk__in=rooms, ended_at__isnull=True, channel__in=huddles.chats_with_calls()
         ).values_list("pk", flat=True)
     )
-    for huddle_id in set(rooms) - may_run:
-        done.ended += huddles.end_huddle(huddle_id, at=now)
-        livekit.delete_room(f"{huddles.ROOM_PREFIX}{huddle_id}")
-        done.rooms_closed += 1
-
     running = [h for h in known.values() if h.pk in may_run]
-    random.shuffle(running)  # so that a pass that runs out of time does not always skip the same
-    for at, huddle in enumerate(running):
+    # Read once, here: the age of a call and the use of a month only grow.
+    too_long = now - timedelta(hours=settings.HUDDLES_MAX_CALL_HOURS)
+    over = huddles.teams_whose_calls_end({h.team_id for h in running}) if running else set()
+    to_end = {
+        h.pk for h in running if h.team_id in over or (h.started_at and h.started_at <= too_long)
+    }
+
+    # Everything that takes a call to LiveKit, in no order: a pass that runs out of time does not
+    # always skip the same rooms.
+    work = [lambda pk=pk: _close(pk, now, done) for pk in {*(set(rooms) - may_run), *to_end}]
+    work += [
+        lambda h=h: _check(h, rooms[h.pk], people.get(h.pk, {}), now, done)
+        for h in running
+        if h.pk not in to_end
+    ]
+    random.shuffle(work)
+    for at, one in enumerate(work):
         if time.monotonic() >= until:
-            logger.warning("huddles: %s left for the next pass", len(running) - at)
-            return
-        _check(huddle, rooms[huddle.pk], people.get(huddle.pk, {}), now, done)
+            logger.warning("huddles: %s left for the next pass", len(work) - at)
+            break
+        try:
+            one()
+        except livekit.LiveKitUnavailable:
+            done.failed += 1
+    if done.failed:
+        logger.warning("huddles: LiveKit did not answer for %s rooms; again next pass", done.failed)
+
+
+def _close(huddle_id, now, done: Repaired) -> None:
+    """End the huddle, if there is one, and close its room."""
+    had_one = huddles.end_huddle(huddle_id, at=now)
+    done.ended += had_one
+    livekit.delete_room(f"{huddles.ROOM_PREFIX}{huddle_id}")
+    done.rooms_closed += not had_one
 
 
 def _people_of(known) -> dict:

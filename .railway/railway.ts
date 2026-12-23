@@ -353,9 +353,14 @@ export default defineRailway(() => {
       WEBPUSH_VAPID_PRIVATE_KEY: preserve(),
       WEBPUSH_VAPID_PUBLIC_KEY: preserve(),
       // The check of open huddles against LiveKit (MIP-3531). Off, and all empty, until huddles are
-      // switched on; without these a call whose end was not told stays live. All four or none: with
-      // the switch on and one of the others missing, no Django process starts.
+      // switched on; without these a call whose end was not told stays live. HUDDLES_ENABLED and the
+      // three LIVEKIT_* all or none: with the switch on and one of them missing, no Django process
+      // starts.
       HUDDLES_ENABLED: "${{backend-django.HUDDLES_ENABLED}}",
+      // When a running call ends (MIP-3552). Empty is the default, here and on the web service.
+      HUDDLES_END_CALLS_AT_PERCENT: "${{backend-django.HUDDLES_END_CALLS_AT_PERCENT}}",
+      HUDDLES_MAX_CALL_HOURS: "${{backend-django.HUDDLES_MAX_CALL_HOURS}}",
+      HUDDLES_TEAM_MONTHLY_MINUTES: "${{backend-django.HUDDLES_TEAM_MONTHLY_MINUTES}}",
       LIVEKIT_API_KEY: "${{backend-django.LIVEKIT_API_KEY}}",
       LIVEKIT_API_SECRET: "${{backend-django.LIVEKIT_API_SECRET}}",
       LIVEKIT_URL: "${{backend-django.LIVEKIT_URL}}",

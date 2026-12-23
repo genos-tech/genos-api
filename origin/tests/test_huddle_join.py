@@ -16,12 +16,13 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from origin.models.chat.huddle_models import Huddle, HuddleParticipant
+from origin.models.chat.huddle_models import Huddle, HuddleParticipant, HuddleUsage
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.services import huddles, livekit
 from origin.services.huddles import MAX_PARTICIPANTS
+from origin.services.session_tokens import end_other_sessions
 from origin.services.share_roles import is_view_only_project
 from origin.tests.huddle_support import (
     KEY,
@@ -297,7 +298,11 @@ class LimitTests(HuddleBase):
         self.leave(row, at=NOW + 9 * 60)
         self.assertEqual(self.join(self.user2).status_code, 200)
 
-        Huddle.objects.update(participant_seconds=10 * 60)
+        HuddleUsage.objects.update_or_create(
+            team=self.team,
+            month=huddles.month_start().date(),
+            defaults={"seconds": 10 * 60},
+        )
         answer = self.join(self.user2)
         self.assertEqual((answer.status_code, answer.json()["code"]), (403, "huddle_minutes_used"))
 
@@ -310,18 +315,15 @@ class LimitTests(HuddleBase):
         HuddleParticipant.objects.update(connected_at=timezone.now() - timedelta(minutes=11))
         # Only this month's part of it, in the first minutes of a month.
         so_far = int((timezone.now() - huddles.month_start()).total_seconds())
+        team_id = self.team.team_id
         self.assertAlmostEqual(
-            huddles.team_seconds_this_month(self.team.team_id), min(11 * 60, so_far), delta=5
+            huddles.seconds_this_month([team_id])[team_id], min(11 * 60, so_far), delta=5
         )
 
     @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=10)
     def test_last_months_minutes_do_not_count(self):
-        self.join(self.user)
-        Huddle.objects.update(
-            participant_seconds=99_999,
-            created_at=huddles.month_start() - timedelta(days=1),
-            ended_at=huddles.month_start(),
-        )
+        last = (huddles.month_start() - timedelta(days=1)).date().replace(day=1)
+        HuddleUsage.objects.create(team=self.team, month=last, seconds=99_999)
         self.assertEqual(self.join(self.user).status_code, 200)
 
     @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=0)
@@ -362,6 +364,51 @@ class RoomTests(HuddleBase):
             claims_of(body["token"])["video"]["room"], f"huddle-{body['huddle']['huddleId']}"
         )
         self.assertEqual(old.participants.filter(user=self.user2).count(), 0)
+
+
+class AccessAtTheEndOfAJoinTests(HuddleBase):
+    """Asking LiveKit takes a moment. Who may join is looked at again after it."""
+
+    def join_while(self, happens):
+        def make(name):
+            with self.captureOnCommitCallbacks(execute=True):
+                happens()
+            return self.room_sid
+
+        self.create_room.side_effect = make
+        return self.join(self.user2)
+
+    def assert_no_token(self, answer):
+        self.assertEqual((answer.status_code, answer.json()["code"]), (409, "huddle_ended"))
+        self.assertNotIn("token", answer.json())
+
+    def test_the_sessions_were_ended_meanwhile(self):
+        self.assert_no_token(self.join_while(lambda: end_other_sessions(self.user2)))
+
+    def test_the_chat_was_lost_meanwhile(self):
+        mine = ChannelMember.objects.filter(channel=self.chat, user=self.user2)
+        self.assert_no_token(self.join_while(lambda: mine.update(is_deleted=True)))
+
+    def test_the_chat_was_archived_meanwhile(self):
+        chat = Channel.objects.filter(pk=self.chat.pk)
+        self.assert_no_token(self.join_while(lambda: chat.update(archived_at=timezone.now())))
+
+    def test_the_account_was_switched_off_meanwhile(self):
+        me = get_user_model().objects.filter(pk=self.user2.pk)
+        self.assert_no_token(self.join_while(lambda: me.update(is_active=False)))
+
+    def test_put_out_right_after_their_row_was_written(self):
+        real = huddles._may_still_join
+
+        def put_out_first(participant, user):
+            huddles.put_out_everywhere(user.pk)
+            return real(participant, user)
+
+        with mock.patch.object(huddles, "_may_still_join", side_effect=put_out_first):
+            self.assert_no_token(self.join(self.user2))
+
+    def test_somebody_elses_loss_changes_nothing(self):
+        self.assertEqual(self.join_while(lambda: end_other_sessions(self.user)).status_code, 200)
 
 
 class OneHuddlePerChatTests(HuddleBase):

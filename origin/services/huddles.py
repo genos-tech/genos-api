@@ -8,8 +8,16 @@ goes to the chat's members through genos-sockets (`realtime_push.push_huddle`).
 row remembers the newest connection it heard of (LiveKit's id and start time); an event about that
 one again, or about an older one, changes nothing, and so does any event about a huddle that ended.
 
-**Locks.** Every write takes the huddle's row first, so events and joins of one huddle queue up and
-two huddles never wait for each other. LiveKit is never called while a lock is held.
+**Locks.** Every write takes the huddle's row first, so events and joins of one huddle queue up. Who
+needs several huddles takes them in the order of their ids. The team's month (`HuddleUsage`) comes
+last, for the moment it takes to add to it. LiveKit is never called while a lock is held.
+
+**One call at a time (MIP-3552).** Whoever comes into a call is put out of the one they came into
+before, in any chat.
+
+**Minutes (MIP-3552).** The time of a connection is added to its team's month when it ends, in the
+same transaction. At the limit nobody new gets in; `huddle_repair` ends the calls of a team that is
+clearly over it, and a call that has run too long.
 
 **Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
 functions under "Taking people out", next to its genos-sockets push and never inside it: that push
@@ -24,18 +32,35 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Prefetch, Q, Sum
+from django.db.models import (
+    BooleanField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Sum,
+)
 from django.db.models.functions import Greatest, Now
 from django.utils import timezone
 
-from origin.models.chat.huddle_models import ROOM_PREFIX, Huddle, HuddleParticipant
+from origin.models.chat.huddle_models import (
+    ROOM_PREFIX,
+    Huddle,
+    HuddleParticipant,
+    HuddleUsage,
+)
 from origin.models.chat.unified_models import Channel, ChannelDirectPair
+from origin.models.common.team_models import TeamMaster
 from origin.services import livekit
 from origin.services.livekit import MAX_PARTICIPANTS
 from origin.services.realtime_push import push_huddle
@@ -143,32 +168,85 @@ def live_huddles(user_id) -> list[dict]:
 # --- Limits ----------------------------------------------------------------------------------
 
 
+def _first_of(moment: datetime) -> datetime:
+    return moment.astimezone(dt_timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+
+
 def month_start() -> datetime:
-    return timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return _first_of(timezone.now())
 
 
-def team_seconds_this_month(team_id) -> int:
-    """The time people spent in the team's huddles that were made this month (UTC), added up per
-    person, with the calls that are running now."""
+def seconds_this_month(team_ids) -> dict:
+    """`{team id: seconds}`: the time people spent in each team's huddles this month (UTC), added up
+    per person, with the calls that are running now.
+
+    One statement, so somebody who leaves meanwhile is counted once: as running or as finished."""
     since = month_start()
-    finished = Huddle.objects.filter(team_id=team_id, created_at__gte=since).aggregate(
-        total=Sum("participant_seconds")
-    )["total"]
-    running = HuddleParticipant.objects.filter(
-        present=True, huddle__team_id=team_id, huddle__ended_at__isnull=True
-    ).aggregate(total=Sum(Now() - Greatest(F("connected_at"), since)))["total"]
-    return int(finished or 0) + max(0, int(running.total_seconds()) if running else 0)
+    finished = HuddleUsage.objects.filter(team_id=OuterRef("team_id"), month=since.date())
+    running = (
+        HuddleParticipant.objects.filter(
+            present=True, huddle__team_id=OuterRef("team_id"), huddle__ended_at__isnull=True
+        )
+        .values("huddle__team_id")
+        .annotate(total=Sum(Now() - Greatest(F("connected_at"), since)))
+    )
+    teams = TeamMaster.objects.filter(team_id__in=team_ids).values_list(
+        "team_id", Subquery(finished.values("seconds")), Subquery(running.values("total"))
+    )
+    return {
+        team_id: (done or 0) + max(0, int(now_in.total_seconds()) if now_in else 0)
+        for team_id, done, now_in in teams
+    }
 
 
 def _check_minutes(team_id) -> None:
     limit = settings.HUDDLES_TEAM_MONTHLY_MINUTES
-    if team_seconds_this_month(team_id) >= limit * 60:
+    if seconds_this_month([team_id]).get(team_id, 0) >= limit * 60:
         raise HuddleRefused(
             "huddle_minutes_used",
             "This team has used its huddle minutes for this month.",
             403,
             monthlyMinutes=limit,
         )
+
+
+def teams_whose_calls_end(team_ids) -> set:
+    """Those of these teams that are so far over their minutes that their running calls end. A little
+    later than nobody new gets in, so that a call is not cut on the exact minute."""
+    minutes, percent = settings.HUDDLES_TEAM_MONTHLY_MINUTES, settings.HUDDLES_END_CALLS_AT_PERCENT
+    end_at = minutes * 60 * percent / 100
+    return {t for t, seconds in seconds_this_month(team_ids).items() if seconds >= end_at}
+
+
+def _spent(huddle, start, end) -> Counter:
+    """Add one connection's time to the huddle, and return it as `{(team, month): seconds}`, each
+    month with its own part. The caller saves the huddle, then this with `_save_spent`."""
+    out: Counter = Counter()
+    seconds = _seconds(start, end)
+    huddle.participant_seconds += seconds
+    done = 0
+    while done < seconds:
+        month = _first_of(start + timedelta(seconds=done))
+        following = _first_of(month + timedelta(days=32))
+        until_then = min(seconds, max(done + 1, _seconds(start, following)))
+        out[huddle.team_id, month.date()] += until_then - done
+        done = until_then
+    return out
+
+
+def _save_spent(spent: Counter) -> None:
+    """Add to the teams' months. The last thing a transaction locks, after every huddle it needs, and
+    in one order: many huddles share these rows, so two transactions could wait for each other."""
+    for (team_id, month), seconds in sorted(spent.items()):
+        row = HuddleUsage.objects.filter(team_id=team_id, month=month)
+        if not row.update(seconds=F("seconds") + seconds):
+            # Two may write the month's first time at once: one makes the row, both add to it.
+            HuddleUsage.objects.bulk_create(
+                [HuddleUsage(team_id=team_id, month=month)], ignore_conflicts=True
+            )
+            row.update(seconds=F("seconds") + seconds)
 
 
 # --- Joining ---------------------------------------------------------------------------------
@@ -192,6 +270,13 @@ def _open_or_new(channel) -> Huddle | None:
             return Huddle.objects.create(channel=channel, team_id=channel.team_id)
     except IntegrityError:
         return _open_huddle(channel)
+
+
+def _may_still_join(participant, user) -> bool:
+    """LiveKit was asked since `user` was let in here, which can take seconds. Read after their row is
+    committed: whoever loses the chat or their session later finds that row, and puts them out."""
+    rows = HuddleParticipant.objects.filter(pk=participant.pk)
+    return with_allowed(rows).filter(allowed=True, user__token_version=user.token_version).exists()
 
 
 def join(channel, user) -> Joined:
@@ -227,6 +312,8 @@ def join(channel, user) -> Joined:
             participant, _created = HuddleParticipant.objects.get_or_create(
                 huddle=huddle, user=user
             )
+        if not _may_still_join(participant, user):
+            raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
         huddle.channel = channel
         return Joined(
             huddle=huddle,
@@ -342,13 +429,17 @@ def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> boo
         if not chats_with_calls().filter(pk=huddle.channel_id).exists():
             _ask_after_commit([_deletion(huddle_id)])
             return end_huddle(huddle_id, at=timezone.now())
-        _ask_after_commit(
-            _put_out(huddle, [row], timezone.now()) if row else [_removal(huddle, identity)]
-        )
-        return row is not None
+        if not row:
+            _ask_after_commit([_removal(huddle, identity)])
+            return False
+        asks, spent = _put_out(huddle, [row], timezone.now())
+        _save_spent(spent)
+        _ask_after_commit(asks)
+        return True
     if not row:
         return False
 
+    spent: Counter = Counter()
     if sid == row.connection_sid:
         if came or not row.present:
             return False  # told before
@@ -357,7 +448,7 @@ def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> boo
     else:
         # A new connection. It took the call over from the one before, if that was still open.
         if row.present:
-            huddle.participant_seconds += _seconds(row.connected_at, since)
+            spent += _spent(huddle, row.connected_at, since)
         row.connection_sid, row.connected_at = sid, since
         row.joined_at = row.joined_at or since
 
@@ -365,7 +456,7 @@ def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> boo
     if not came:
         # The end is told in whole seconds, the start in milliseconds.
         until = max(until, row.connected_at)
-        huddle.participant_seconds += _seconds(row.connected_at, until)
+        spent += _spent(huddle, row.connected_at, until)
     elif room_sid:
         huddle.room_sid = room_sid  # the room this person is in is the one that is open
     row.present, row.left_at = came, until
@@ -378,6 +469,10 @@ def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> boo
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
         _told(huddle, STARTED if first else UPDATED, _people(huddle), until or since)
+    _save_spent(spent)
+    if came:
+        # After the commit: it takes other huddles' rows, and this one's is held until then.
+        transaction.on_commit(lambda: keep_newest_call(row.user_id), robust=True)
     return True
 
 
@@ -396,7 +491,9 @@ def end_huddle(huddle_id, *, at, room_sid=None, alone_since_before=None) -> bool
     ):
         return False
     still_in = list(huddle.participants.filter(present=True))
-    huddle.participant_seconds += sum(_seconds(row.connected_at, at) for row in still_in)
+    spent: Counter = Counter()
+    for row in still_in:
+        spent += _spent(huddle, row.connected_at, at)
     huddle.participants.filter(present=True).update(present=False, left_at=at)
     # Asked for a token and never came: nothing to remember.
     huddle.participants.filter(joined_at__isnull=True).delete()
@@ -404,6 +501,7 @@ def end_huddle(huddle_id, *, at, room_sid=None, alone_since_before=None) -> bool
     huddle.save(update_fields=["ended_at", "alone_since", "participant_seconds"])
     if huddle.started_at:
         push_huddle(ENDED, huddle, [])
+    _save_spent(spent)
     return True
 
 
@@ -445,30 +543,60 @@ def end_after_commit(**which) -> None:
         transaction.on_commit(lambda: _end_where(**which), robust=True)
 
 
+def end_before_delete(**which) -> None:
+    """As `end_after_commit`, for huddles whose rows are about to be deleted with their chat. Part of
+    the caller's transaction, so the time spent in them is counted; LiveKit is told after it."""
+    if enabled():
+        _end_where(**which)
+
+
 def huddle_row_deleted(huddle) -> None:
-    """The huddle's row is being deleted, with its chat or its team. Its room must not run on."""
+    """The row of a huddle that has not ended is being deleted, with its team. Its room must not run
+    on."""
     if huddle.ended_at is None and enabled():
         _ask_after_commit([_deletion(huddle.pk)])
 
 
-def _put_out_where(**which) -> None:
+def keep_newest_call(user_id) -> None:
+    """A person is in one call at a time: the one they came into last. Out of the others."""
+    calls = (
+        HuddleParticipant.objects.filter(
+            user_id=user_id, present=True, huddle__ended_at__isnull=True, connected_at__isnull=False
+        )
+        .order_by("-connected_at", "-huddle_id")
+        .values_list("huddle_id", "connected_at")
+    )
+    if len(calls) > 1:
+        newest, since = calls[0]
+        _put_out_where(~Q(huddle_id=newest), user_id=user_id, present=True, connected_at__lte=since)
+
+
+def _put_out_where(*conditions, **which) -> None:
     rows = with_allowed(HuddleParticipant.objects.filter(huddle__ended_at__isnull=True))
-    rows = rows.filter(**which)
-    asks = []
-    # In one order, so that two of these never wait for each other.
-    for huddle_id in sorted(set(rows.values_list("huddle_id", flat=True))):
-        with transaction.atomic():
-            if huddle := _locked(huddle_id):
-                asks += _put_out(huddle, list(rows.filter(huddle=huddle)), timezone.now())
-    _ask_after_commit(asks)
+    rows = rows.filter(*conditions, **which)
+    ids = set(rows.values_list("huddle_id", flat=True))
+    if not ids:
+        return
+    asks, spent = [], Counter()
+    with transaction.atomic():
+        # All of them first, in one order, so that two of these never wait for each other.
+        open_ones = Huddle.objects.select_for_update().filter(pk__in=ids, ended_at__isnull=True)
+        for huddle in list(open_ones.order_by("pk")):
+            more, seconds = _put_out(huddle, list(rows.filter(huddle=huddle)), timezone.now())
+            asks += more
+            spent += seconds
+        _save_spent(spent)
+        _ask_after_commit(asks)
 
 
-def _put_out(huddle, rows, at) -> list:
-    """Mark these people as out, under the huddle's lock, and return what to ask of LiveKit.
+def _put_out(huddle, rows, at) -> tuple[list, Counter]:
+    """Mark these people as out, under the huddle's lock. Returns what to ask of LiveKit, and the time
+    to give to `_save_spent`.
 
     Each row gets a new id, which is a person's identity in LiveKit: the tokens they hold name the
     old one, so none opens the call again, and a person who may come back joins as someone new."""
     asks = [_removal(huddle, str(row.pk)) for row in rows]
+    spent: Counter = Counter()
     was_in = [row for row in rows if row.present]
     for row in rows:
         out = {"present": False, "left_at": at} if row.present else {}
@@ -476,10 +604,11 @@ def _put_out(huddle, rows, at) -> list:
             id=uuid.uuid4(), connection_sid="", connected_at=None, **out
         )
     if was_in:
-        huddle.participant_seconds += sum(_seconds(row.connected_at, at) for row in was_in)
+        for row in was_in:
+            spent += _spent(huddle, row.connected_at, at)
         huddle.save(update_fields=["participant_seconds"])
         _told(huddle, UPDATED, _people(huddle), at)
-    return asks
+    return asks, spent
 
 
 def _end_where(**which) -> None:

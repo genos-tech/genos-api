@@ -3173,10 +3173,61 @@ LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "").strip().rstrip("/")
 LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "").strip()
 # Signs join tokens and our calls, and verifies LiveKit's webhooks. Never logged, never defaulted.
 LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+
+
+def _huddle_number(
+    value: str, default: int, *, name: str, enabled: bool, least: int, most: int
+) -> int:
+    """A whole number from the environment. Empty is the default: on Railway a reference to a variable
+    that is not set arrives empty. With huddles on, anything else out of range refuses the start,
+    naming the variable (MIP-3552); with huddles off nothing reads it, and it is the default."""
+    value = value.strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError:
+        number = None
+    if number is not None and least <= number <= most:
+        return number
+    if not enabled:
+        return default
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(f"{name} must be a whole number from {least} to {most}.")
+
+
 # Minutes a team's huddles may use in a calendar month (UTC), added up per person: four people for
-# ten minutes is 40. A PLACEHOLDER until the number is decided. Reached: nobody new gets in, a call
-# that runs is not cut. 0 lets nobody in.
-HUDDLES_TEAM_MONTHLY_MINUTES = int(os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES", "3000"))
+# ten minutes is 40. A PLACEHOLDER until the number is decided. Reached: nobody new gets in. 0 lets
+# nobody in and ends what runs.
+HUDDLES_TEAM_MONTHLY_MINUTES = _huddle_number(
+    os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES", ""),
+    3000,
+    name="HUDDLES_TEAM_MONTHLY_MINUTES",
+    enabled=HUDDLES_ENABLED,
+    least=0,
+    most=1_000_000_000,
+)
+# When the running calls of a team end (`services/huddle_repair`, on the reminder-tick service, which
+# needs the same values): when it has used this much of its monthly minutes, in percent. Above 100, so
+# that a call is not cut on the exact minute. Less would end calls that people may still join.
+HUDDLES_END_CALLS_AT_PERCENT = _huddle_number(
+    os.environ.get("HUDDLES_END_CALLS_AT_PERCENT", ""),
+    110,
+    name="HUDDLES_END_CALLS_AT_PERCENT",
+    enabled=HUDDLES_ENABLED,
+    least=100,
+    most=1000,
+)
+# And when a call has run this many hours since the first person came in, whoever is in it.
+HUDDLES_MAX_CALL_HOURS = _huddle_number(
+    os.environ.get("HUDDLES_MAX_CALL_HOURS", ""),
+    12,
+    name="HUDDLES_MAX_CALL_HOURS",
+    enabled=HUDDLES_ENABLED,
+    least=1,
+    most=720,
+)
 
 
 def _validate_livekit(

@@ -268,13 +268,6 @@ def _huddles() -> QuerySet:
     return Huddle.objects.all()
 
 
-def _huddles_no_limit_counts() -> Q:
-    # This month's count towards the team's monthly minutes (`services/huddles.py`).
-    from origin.services.huddles import month_start
-
-    return Q(created_at__lt=month_start())
-
-
 def _messages() -> QuerySet:
     from origin.models.chat.unified_models import Message
 
@@ -534,7 +527,8 @@ POLICIES: tuple[Policy, ...] = (
         blank=_blank_security_network,
     ),
     Policy(
-        # No approved period yet (MIP-3530): kept until one is decided and set.
+        # No approved period yet (MIP-3530): kept until one is decided and set. The team's minutes
+        # per month are counted elsewhere (`HuddleUsage`, no person and no chat) and stay.
         name="huddles",
         description=(
             "A call in a chat, once it ended: when it ran, who was in it and for how long. "
@@ -543,7 +537,6 @@ POLICIES: tuple[Policy, ...] = (
         action=Action.DELETE,
         queryset=_huddles,
         age_field="ended_at",
-        eligible=_huddles_no_limit_counts,
     ),
     Policy(
         name="deleted_message_bodies",

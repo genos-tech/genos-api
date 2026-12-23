@@ -403,7 +403,7 @@ class LiveListTests(HookBase):
 
 
 class AgeTests(HookBase):
-    def test_a_call_longer_than_a_day_is_not_cut(self):
+    def test_a_connection_longer_than_a_day_is_counted_in_full(self):
         row = self.enter(self.user)
         self.leave(row, at=NOW + 90_000)
         self.assertEqual(Huddle.objects.get().participant_seconds, 90_000)
