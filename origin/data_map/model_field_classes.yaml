@@ -112,6 +112,14 @@ origin.AgentCall:
   duration_ms: none
   result_chars: none
   credits: none
+origin.CreateCorrelation:
+  id: none
+  user: none
+  team: none
+  correlation_id: none
+  kind: none
+  item_id: none
+  ts_created_at: none
 origin.TaskQuestion:
   id: none
   team: none

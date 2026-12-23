@@ -9,6 +9,7 @@ from .common.app_session_models import *
 from .common.app_signin_models import *
 from .common.briefing_models import *
 from .common.change_models import *
+from .common.create_correlation_models import *
 from .common.erasure_models import *
 from .common.feature_models import *
 from .common.github_app_models import *

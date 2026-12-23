@@ -14,6 +14,7 @@ clock that is a little off, or a prune that runs late, can never touch a live th
 * a connection or API key that is not revoked (an API key past its expiry counts as dead);
 * a pending invite that has not expired, or one that expired recently;
 * a push subscription that registered or re-registered recently;
+* the id of a create request made in the last 30 days;
 * an alert that is still open.
 """
 
@@ -193,6 +194,14 @@ def app_signin_used_tickets(now) -> QuerySet:
     return AppSignInUsedTicket.objects.filter(expires_at__lt=now - _days(1))
 
 
+def create_correlations(now) -> QuerySet:
+    """Ids of create requests past the time a client would send one again (MIP-3600)."""
+    from origin.models.common.create_correlation_models import CreateCorrelation  # noqa: PLC0415
+    from origin.services.create_correlation import KEEP  # noqa: PLC0415
+
+    return CreateCorrelation.objects.filter(ts_created_at__lt=now - KEEP)
+
+
 def app_sessions(now) -> QuerySet:
     """Phones that were not used for so long that their session ran out (MIP-3484)."""
     from origin.models.common.app_session_models import AppSession  # noqa: PLC0415
@@ -222,6 +231,7 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("app_signin_grants", app_signin_grants),
     PruneSet("app_signin_used_tickets", app_signin_used_tickets),
     PruneSet("app_sessions", app_sessions),
+    PruneSet("create_correlations", create_correlations),
 )
 BY_NAME = {s.name: s for s in SETS}
 

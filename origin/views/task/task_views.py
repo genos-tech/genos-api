@@ -52,6 +52,7 @@ from origin.services.activity_minimal_card import (
 )
 from origin.services.archive import archived_project_response, archived_task_response
 from origin.services.channel_scope import chat_member_q
+from origin.services.create_correlation import KIND_TASK, create_once
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
 from origin.services.github_webhooks import ensure_webhooks_for_links
 from origin.services.live_projects import not_in_gone_project
@@ -383,8 +384,61 @@ def _refuse_milestone_row_move(milestone, project_changed, milestone_id, new_par
     return None
 
 
+def _created_task_response(request, task, row, *, team_id, newly_mentioned):
+    """The answer of a task create, from the stored task and its serialized `row`."""
+    # A guest is told only of the people mentioned directly (MIP-2798).
+    shown = mention_ids_filter(team_id=team_id, viewer_id=request.user.id, body=task.content)
+    newly_mentioned = shown(newly_mentioned)
+    task_row = dict(row)
+    task_row["mentioned_user_ids"] = shown(task_row["mentioned_user_ids"])
+    return Response(
+        {
+            # Mirror the PUT handler and surface the computed
+            # `display_id` ("<code>-<n>") alongside the serialized
+            # fields. TaskMasterSerializer uses `fields="__all__"`
+            # on a ModelSerializer so it only emits DB columns, not
+            # @property values. Without this, a single-POST create
+            # (createQuickTask / the table's inline quick-add row)
+            # has no displayId to show, so the new row flashes the
+            # raw "#<id>" until the next REST refetch overwrites it.
+            # `task` carries the project_task_number the post-save
+            # signal assigned during `.save()`.
+            "task": {**task_row, "displayId": task.display_id},
+            "newly_mentioned_user_ids": newly_mentioned,
+            # On create there's no prior set; `all` equals `newly`
+            # and `removed` is empty. Returning the keys keeps the
+            # frontend response shape identical to PUT.
+            "all_mentioned_user_ids": newly_mentioned,
+            "removed_user_ids": [],
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+def _replay_task(request, task_id):
+    """The task an earlier create with this id made, if the caller can still open it."""
+    if not can_access_task(task_id, request.user.id):
+        return None
+    task = TaskMaster.objects.select_related("project").get(task_id=task_id)
+    row = TaskMasterSerializer(task).data
+    # The app tells mentioned people from this answer, and it sends a create again only when the
+    # first answer did not arrive: so the answer names them, as the first one did.
+    return _created_task_response(
+        request,
+        task,
+        row,
+        team_id=task.project.team_id if task.project else task.team_id,
+        newly_mentioned=row["mentioned_user_ids"],
+    )
+
+
 class TaskMasterView(AuthenticatedAPIView):
     def post(self, request):
+        """Create a task. With `correlation_id` (a UUID) the same request can be sent again: the
+        answer is the task the first one made (`services/create_correlation`)."""
+        return create_once(request, KIND_TASK, replay=_replay_task, create=self._create)
+
+    def _create(self, request, correlation):
         # Tier quota: monthly task-creation cap. Charged to the
         # authenticated creator (not the `reporter` field). Note the
         # create-form bootstrap row (`is_init_task`) is a real create
@@ -630,19 +684,22 @@ class TaskMasterView(AuthenticatedAPIView):
 
         serializer = TaskMasterSerializer(data=data)
         if serializer.is_valid():
-            serializer.save()
-            # Collaborators ride outside the serializer (M2M) — set them
-            # once the row exists. Absent key => no collaborators. Anyone who could not open the
-            # task is left out (MIP-1567): its assignee and reporter can, a teammate who is not
-            # on the project cannot.
-            sync_task_collaborators(
-                serializer.instance,
-                _people_allowed_on(
-                    project,
-                    request.data.get("collaborators"),
-                    (request.data.get("assignee"), request.data.get("reporter")),
-                ),
-            )
+            with correlation.atomic():
+                correlation.take()
+                serializer.save()
+                # Collaborators ride outside the serializer (M2M) — set them
+                # once the row exists. Absent key => no collaborators. Anyone who could not open
+                # the task is left out (MIP-1567): its assignee and reporter can, a teammate who
+                # is not on the project cannot.
+                sync_task_collaborators(
+                    serializer.instance,
+                    _people_allowed_on(
+                        project,
+                        request.data.get("collaborators"),
+                        (request.data.get("assignee"), request.data.get("reporter")),
+                    ),
+                )
+                correlation.done(serializer.instance.task_id, serializer.instance.team_id)
             increment_usage(str(request.user.id), TASK_CREATE_KEY)
             # Drop the project-tasks cache so the next sidebar fetch
             # sees the new row. `data["team"]` / `data["project"]` are
@@ -669,36 +726,12 @@ class TaskMasterView(AuthenticatedAPIView):
             # scaffold row gets its card when the form's PUT finalizes it.
             if not serializer.instance.is_init_task:
                 post_task_created_card(serializer.instance, actor_id=request.user.id)
-            # A guest is told only of the people mentioned directly (MIP-2798).
-            shown = mention_ids_filter(
+            return _created_task_response(
+                request,
+                serializer.instance,
+                serializer.data,
                 team_id=project.team_id,
-                viewer_id=request.user.id,
-                body=serializer.instance.content,
-            )
-            newly_mentioned_user_ids = shown(newly_mentioned_user_ids)
-            task_row = dict(serializer.data)
-            task_row["mentioned_user_ids"] = shown(task_row["mentioned_user_ids"])
-            return Response(
-                {
-                    # Mirror the PUT handler and surface the computed
-                    # `display_id` ("<code>-<n>") alongside the serialized
-                    # fields. TaskMasterSerializer uses `fields="__all__"`
-                    # on a ModelSerializer so it only emits DB columns, not
-                    # @property values. Without this, a single-POST create
-                    # (createQuickTask / the table's inline quick-add row)
-                    # has no displayId to show, so the new row flashes the
-                    # raw "#<id>" until the next REST refetch overwrites it.
-                    # `serializer.instance` carries the project_task_number
-                    # the post-save signal assigned during `.save()`.
-                    "task": {**task_row, "displayId": serializer.instance.display_id},
-                    "newly_mentioned_user_ids": newly_mentioned_user_ids,
-                    # On create there's no prior set; `all` equals `newly`
-                    # and `removed` is empty. Returning the keys keeps the
-                    # frontend response shape identical to PUT.
-                    "all_mentioned_user_ids": newly_mentioned_user_ids,
-                    "removed_user_ids": [],
-                },
-                status=status.HTTP_201_CREATED,
+                newly_mentioned=newly_mentioned_user_ids,
             )
 
         error = serializer.errors
