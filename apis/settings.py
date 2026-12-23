@@ -2753,6 +2753,12 @@ CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
 # `/api/v2/app/session/` route but `end/` then answers 404 and a phone sign-in through the browser is
 # refused at the start. Turning it off again pauses the sessions; it does not end them.
 APP_SESSION_ENABLED = _env_on("APP_SESSION_ENABLED")
+# The lowest version of each Genos app that still works (MIP-3562), `major.minor.patch`: an older
+# app shows "Update Genos" (`GET /api/v2/app/versions/`). Empty, the default, or anything else is
+# no limit. Raise one only when that newer version can already be downloaded.
+MIN_APP_VERSION_DESKTOP = os.environ.get("MIN_APP_VERSION_DESKTOP", "").strip()
+MIN_APP_VERSION_IPHONE = os.environ.get("MIN_APP_VERSION_IPHONE", "").strip()
+MIN_APP_VERSION_ANDROID = os.environ.get("MIN_APP_VERSION_ANDROID", "").strip()
 MCP_OAUTH_ENABLED = _env_on("MCP_OAUTH_ENABLED")
 # Client metadata documents make the server fetch an address a stranger names. Off until it
 # is wanted (DCR alone satisfies the MCP spec); the probe (MIP-1076) says which clients need it.

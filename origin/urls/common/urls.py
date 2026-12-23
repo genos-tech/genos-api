@@ -28,6 +28,7 @@ from origin.views.common.app_signin_views import (
     AppSignInPendingView,
     AppSignInStartView,
 )
+from origin.views.common.app_version_views import AppVersionsView
 from origin.views.common.auth_views import *
 from origin.views.common.billing_views import (
     BillingCheckoutView,
@@ -348,6 +349,8 @@ urlpatterns = [
         SignedInPhoneView.as_view(),
         name="signed_in_phone",
     ),
+    # The lowest app version that still works (MIP-3562). Public.
+    path("api/v2/app/versions/", AppVersionsView.as_view(), name="app_versions"),
     path("api/v2/app/session/renew/", AppSessionRenewView.as_view(), name="app_session_renew"),
     path("api/v2/app/session/end/", AppSessionEndView.as_view(), name="app_session_end"),
     # OAuth + Integrations
