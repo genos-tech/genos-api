@@ -415,9 +415,13 @@ class AddTaskDeliveryHookTeamTests(DeliveryBase):
         with override_settings(GITHUB_APP_ENABLED=True):
             self.assertWarning(self._add(), WARNING_FACT + FIX_APP)
 
-    def test_with_the_app_off_a_deleted_hook_gets_no_advice(self):
+    def test_with_the_app_off_a_deleted_hook_is_fixed_like_no_hook(self):
         self._register(self.user, secret=None)
-        self.assertWarning(self._add(), WARNING_FACT)
+        self.assertWarning(self._add(), WARNING_FACT + FIX_CONNECT)
+
+    def test_with_the_app_off_a_deleted_hook_of_another_team_needs_its_registrar(self):
+        self._register(self.outsider, secret=None)
+        self.assertWarning(self._add(), WARNING_FACT + FIX_REGISTRAR)
 
 
 class McpDeliveryWebhookWarningTests(McpBase):
