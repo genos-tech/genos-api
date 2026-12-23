@@ -49,6 +49,7 @@ from rest_framework_simplejwt.tokens import AccessToken
 
 from origin.models.common.app_session_models import AppSession
 from origin.services import security_events, throttles
+from origin.services.realtime_push import push_user_disconnect
 from origin.services.recent_auth import AUTH_TIME_CLAIM
 from origin.services.session_auth import (
     APP_GENERATION_CLAIM,
@@ -311,6 +312,10 @@ def sign_out(user, session_id: Optional[uuid.UUID] = None) -> int:
         AppSession.objects.filter(pk__in=[s.pk for s in sessions]).delete()
     for session in sessions:
         _remember_signed_out(session.id.hex)
+    if sessions:
+        # Closes every open socket of this person. Sockets looks at the token only when it opens: the
+        # web and the other phones come back by themselves, a phone signed out here does not.
+        push_user_disconnect(user.pk)
     return sum(_still_open(session, now) for session in sessions)
 
 

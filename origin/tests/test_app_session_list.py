@@ -237,3 +237,19 @@ class SignOutTests(_ListBase):
             PASSWORD_URL, {"email": "test@example.com", "password": "testpass123"}
         ).json()
         self.assertEqual(self.use(again["access"]).status_code, 200)
+
+    def test_open_connections_are_closed_after_it_is_marked(self):
+        self.signed_in()
+        order = []
+        with (
+            patch.object(
+                app_sessions, "_remember_signed_out", side_effect=lambda _f: order.append("marked")
+            ),
+            patch.object(
+                app_sessions, "push_user_disconnect", side_effect=lambda pk: order.append(pk)
+            ),
+        ):
+            self.assertEqual(app_sessions.sign_out(self.user, uuid.uuid4()), 0)
+            self.assertEqual(order, [])
+            app_sessions.sign_out(self.user)
+        self.assertEqual(order, ["marked", self.user.pk])
