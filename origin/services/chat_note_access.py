@@ -33,6 +33,7 @@ from origin.models.chat.unified_models import ChannelKind, ChannelMember
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.project.prj_models import ProjectMembers
+from origin.services import chat_drafts
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +84,8 @@ def revoke_membership_roles(*, user_id, channel_id, joined_at=None) -> int:
     """
     if not user_id or not channel_id:
         return 0
+    # Every way out of a chat comes through here, so their waiting draft ends here too (MIP-3525).
+    chat_drafts.erase_for_member(user_id, channel_id)
     deleted, _ = membership_derived_rows(
         user_id=user_id, channel_id=channel_id, joined_at=joined_at
     ).delete()

@@ -60,6 +60,7 @@ from oauth2_provider.models import (
     get_refresh_token_model,
 )
 
+from origin.models.chat.draft_models import ChatDraft
 from origin.models.chat.personal_tag_models import PersonalChannelTag
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup
 from origin.models.chat.unified_models import ReadCursor
@@ -331,6 +332,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     # Assignments carry no user column by design — they cascade from the
     # tag, whose owner IS the user.
     PersonalChannelTag.objects.filter(user=user).delete()
+    # Drafts not sent yet (MIP-3525): their own words, and no cascade on a soft delete.
+    ChatDraft.objects.filter(user=user).delete()
     user.member_events.all().delete()  # what their AI apps opened (MIP-1143)
     user.agent_calls.all().delete()  # what their AI apps called (MIP-2006)
     purge_item_activity(user.pk)  # the per-day table (MIP-1084)

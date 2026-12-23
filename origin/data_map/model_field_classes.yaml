@@ -959,6 +959,19 @@ origin.AppSignInGrant:
 origin.AppSignInUsedTicket:
   ticket_hash: none
   expires_at: none
+origin.ChatDraft:
+  id: none
+  user: none
+  channel: none
+  thread_root: none
+  body: content
+  body_text: content
+  app: none
+  api_key: none
+  mcp_connection: none
+  expires_at: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.AutomationRule:
   id: none
   team: none

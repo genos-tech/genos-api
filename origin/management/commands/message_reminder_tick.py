@@ -19,6 +19,9 @@ service would be a second way for a whole feature to fail silently — which
 is exactly how message reminders shipped broken the first time. One service
 to exist means one service to notice.
 
+This job also erases expired chat drafts (`services/chat_drafts.erase_dead_drafts`, MIP-3525),
+so their 7 days need no service of their own.
+
 The same reasoning put a third pass here (MIP-1764): the notices 5 days and
 1 day before the first month of Core ends (`services/first_month_trial_notices`).
 It is two indexed queries that are empty almost every minute, needs the database
@@ -50,7 +53,13 @@ import logging
 from django.utils import timezone
 
 from origin.management.cron_command import CronCommand
-from origin.services import crypto, first_month_trial_notices, task_reminders, todo_reminders
+from origin.services import (
+    chat_drafts,
+    crypto,
+    first_month_trial_notices,
+    task_reminders,
+    todo_reminders,
+)
 from origin.services.message_reminders import due_reminders, fire_due
 from origin.services.webpush_sender import vapid_configured
 
@@ -154,6 +163,14 @@ class Command(CronCommand):
                 f"(of {task_counts['due']} due, "
                 f"oldest {task_counts['max_late_seconds']}s late){marker}"
             )
+        # Chat drafts that may no longer be kept (MIP-3525): one delete, walled off like the rest.
+        try:
+            erased = chat_drafts.erase_dead_drafts()
+        except Exception:  # noqa: BLE001 - reminders must not suffer
+            log.exception("chat_drafts: erase failed")
+        else:
+            if erased:
+                self.stdout.write(f"chat_drafts: {erased} erased{marker}")
         # Last, and walled off: whatever this does, the reminders above are already delivered.
         try:
             trial_counts = first_month_trial_notices.fire_due(now=now, limit=limit)

@@ -34,6 +34,7 @@ from origin.models.project.workspace_change_models import (
     ENTITY_PROJECT,
 )
 from origin.models.task.task_models import TaskMaster
+from origin.services import chat_drafts
 from origin.services.security_events import record_security_event
 from origin.services.share_roles import (
     view_only_channel_response,
@@ -222,6 +223,8 @@ def _set_project_archived(
     with transaction.atomic():
         project.archived_at = now
         project.save(update_fields=["archived_at", "ts_updated_at"])
+        if archived:
+            chat_drafts.erase_for_project(project.project_id)
         counts = project_counts(project)
         record_security_event(
             SecurityAction.PROJECT_ARCHIVED if archived else SecurityAction.PROJECT_RESTORED,
@@ -255,6 +258,8 @@ def _set_channel_archived(channel: Channel, *, archived: bool, request=None, act
     with transaction.atomic():
         channel.archived_at = now
         channel.save(update_fields=["archived_at", "ts_updated_at"])
+        if archived:
+            chat_drafts.erase_for_channel(channel.id)
         record_security_event(
             SecurityAction.CHANNEL_ARCHIVED if archived else SecurityAction.CHANNEL_RESTORED,
             request=request,
