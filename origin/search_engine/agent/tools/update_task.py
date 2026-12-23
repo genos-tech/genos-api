@@ -682,7 +682,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # actually stored.
     if new_links:
         # As the app's save does: a GitHub PR link gets the repo's webhook, best effort.
-        register_pr_webhooks(ctx.user_id, new_links)
+        register_pr_webhooks(ctx.user_id, new_links, team_id=task.team_id)
 
     if "content" in update_fields:
         push_task_body(task.task_id, task.content or [])
