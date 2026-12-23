@@ -538,6 +538,16 @@ def better_tier(a: str, b: str) -> str:
     return a if _TIER_RANK.get(a, 0) >= _TIER_RANK.get(b, 0) else b
 
 
+def get_team_tier(team) -> str:
+    """The plan a team is on: the better of the team's own plan and its OWNER's effective tier (their
+    own plan, a paying team of theirs, or the first-month trial: MIP-1969). So a team on trial, or one
+    whose owner pays personally, is not left with Free. No other member's tier counts."""
+    tier = team.plan or "free"
+    if team.owner_id:  # SET_NULL: an ownerless team has only its own plan
+        tier = better_tier(tier, resolve_effective_tier(str(team.owner_id))["tier"])
+    return tier
+
+
 def get_webhooks_max(tier: str) -> int | None:
     """Webhook endpoints a team on `tier` may have (Free 0, Core 3, Pro 10, Max 25, Enterprise
     unlimited); None = unlimited."""

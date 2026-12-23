@@ -15,9 +15,10 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
-from apis.settings import _huddle_number, _validate_livekit
+from apis.settings import _huddle_minutes_by_plan, _huddle_number, _validate_livekit
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.user_models import TIER_CHOICES
 from origin.services import livekit, realtime_push, retention, team_purge
 from origin.services.account_deletion import delete_account
 from origin.services.account_export import build_export
@@ -368,6 +369,32 @@ class SettingsTests(SimpleTestCase):
                 self.number(value)
             self.assertEqual(self.number(value, enabled=False), 12)
 
+    def by_plan(self, value, *, enabled=True):
+        return _huddle_minutes_by_plan(value, name="HUDDLES_X", enabled=enabled)
+
+    def test_the_minutes_of_plans(self):
+        for value, minutes in (
+            ("", {}),
+            ("  ", {}),
+            ("free=0", {"free": 0}),
+            (" free = 60 , core=3000,", {"free": 60, "core": 3000}),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(self.by_plan(value), minutes)
+
+    def test_every_plan_can_be_named(self):
+        value = ",".join(f"{plan}=1" for plan, _label in TIER_CHOICES)
+        self.assertEqual(self.by_plan(value), dict.fromkeys(dict(TIER_CHOICES), 1))
+
+    def test_minutes_of_plans_that_are_wrong_stop_the_start(self):
+        for value in ("60", "free", "free=", "free=x", "free=-1", "gold=5", "free=1,free=2"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesMessage(ImproperlyConfigured, "HUDDLES_X must look like"),
+            ):
+                self.by_plan(value)
+            self.assertEqual(self.by_plan(value, enabled=False), {})
+
     def test_the_start_itself(self):
         """Django really starts, or does not, with these in the environment."""
         on = {
@@ -380,18 +407,26 @@ class SettingsTests(SimpleTestCase):
             "HUDDLES_TEAM_MONTHLY_MINUTES",
             "HUDDLES_END_CALLS_AT_PERCENT",
             "HUDDLES_MAX_CALL_HOURS",
+            "HUDDLES_TOTAL_MONTHLY_MINUTES",
+            "HUDDLES_WARN_AT_PERCENT",
+            "HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN",
         )
         empty, bad = dict.fromkeys(names, ""), dict.fromkeys(names, "abc")
         show = "from django.conf import settings as s; print(" + ", ".join(
             f"s.{name}" for name in names
         )
         cases = (
-            (empty, "3000 110 12"),
-            (bad, "3000 110 12"),
-            ({**on, **empty}, "3000 110 12"),
-            ({**on, **empty, names[2]: "8"}, "3000 110 8"),
+            (empty, "3000 110 12 5000 80 {}"),
+            (bad, "3000 110 12 5000 80 {}"),
+            ({**on, **empty}, "3000 110 12 5000 80 {}"),
+            ({**on, **empty, names[2]: "8"}, "3000 110 8 5000 80 {}"),
+            ({**on, **empty, names[3]: "9", names[4]: "70"}, "3000 110 12 9 70 {}"),
+            ({**on, **empty, names[5]: "free=0"}, "3000 110 12 5000 80 {'free': 0}"),
             ({**on, **empty, names[0]: "abc"}, names[0]),
             ({**on, **empty, names[1]: "99"}, names[1]),
+            ({**on, **empty, names[3]: "-1"}, names[3]),
+            ({**on, **empty, names[4]: "101"}, names[4]),
+            ({**on, **empty, names[5]: "gold=5"}, names[5]),
         )
         started = [
             subprocess.Popen(

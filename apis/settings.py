@@ -3208,6 +3208,26 @@ def _huddle_number(
     raise ImproperlyConfigured(f"{name} must be a whole number from {least} to {most}.")
 
 
+def _huddle_minutes_by_plan(value: str, *, name: str, enabled: bool) -> dict[str, int]:
+    """`free=60,core=3000` as `{"free": 60, "core": 3000}`. Empty is none, and with huddles on
+    anything else refuses the start, both as in `_huddle_number`."""
+    minutes: dict[str, int] = {}
+    for part in filter(None, (part.strip() for part in value.split(","))):
+        plan, _, number = (piece.strip() for piece in part.partition("="))
+        number_ok = number.isascii() and number.isdigit() and len(number) <= 9
+        if plan not in _quota_tiers or plan in minutes or not number_ok:
+            if not enabled:
+                return {}
+            from django.core.exceptions import ImproperlyConfigured
+
+            raise ImproperlyConfigured(
+                f"{name} must look like free=60,core=3000: whole numbers, each plan at most once, "
+                f"from {', '.join(sorted(_quota_tiers))}."
+            )
+        minutes[plan] = int(number)
+    return minutes
+
+
 # Minutes a team's huddles may use in a calendar month (UTC), added up per person: four people for
 # ten minutes is 40. A PLACEHOLDER until the number is decided. Reached: nobody new gets in. 0 lets
 # nobody in and ends what runs.
@@ -3219,9 +3239,36 @@ HUDDLES_TEAM_MONTHLY_MINUTES = _huddle_number(
     least=0,
     most=1_000_000_000,
 )
-# When the running calls of a team end (`services/huddle_repair`, on the reminder-tick service, which
-# needs the same values): when it has used this much of its monthly minutes, in percent. Above 100, so
-# that a call is not cut on the exact minute. Less would end calls that people may still join.
+# The plans whose teams get another number: "free=60,core=3000". 0 is a plan without huddles. Empty,
+# or a plan that is not named: the number above. The plan is `quota.get_team_tier`.
+HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN = _huddle_minutes_by_plan(
+    os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN", ""),
+    name="HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN",
+    enabled=HUDDLES_ENABLED,
+)
+# The minutes of all teams together in a month. Reached: nobody new gets in, whatever their team has
+# left. 0 as above.
+HUDDLES_TOTAL_MONTHLY_MINUTES = _huddle_number(
+    os.environ.get("HUDDLES_TOTAL_MONTHLY_MINUTES", ""),
+    5000,
+    name="HUDDLES_TOTAL_MONTHLY_MINUTES",
+    enabled=HUDDLES_ENABLED,
+    least=0,
+    most=1_000_000_000,
+)
+# The operator is alerted, once a month, when this much of that total is used, in percent.
+HUDDLES_WARN_AT_PERCENT = _huddle_number(
+    os.environ.get("HUDDLES_WARN_AT_PERCENT", ""),
+    80,
+    name="HUDDLES_WARN_AT_PERCENT",
+    enabled=HUDDLES_ENABLED,
+    least=1,
+    most=100,
+)
+# When running calls end (`services/huddle_repair`, on the reminder-tick service, which needs the
+# same values): when a team has used this much of its monthly minutes, or all teams together of the
+# total, in percent. Above 100, so that a call is not cut on the exact minute. Less would end calls
+# that people may still join.
 HUDDLES_END_CALLS_AT_PERCENT = _huddle_number(
     os.environ.get("HUDDLES_END_CALLS_AT_PERCENT", ""),
     110,

@@ -65,10 +65,15 @@ class HuddleUsage(models.Model):
     """The seconds people spent in a team's huddles in one calendar month (UTC), once they left.
 
     It names no person and no chat, so it stays when a huddle, its chat or somebody's account is
-    deleted. It goes with the team."""
+    deleted. It goes with the team. A month's row without a team holds the time of the teams deleted
+    in that month, for the total of all teams (`huddles.usage_row_deleted`)."""
 
     team = models.ForeignKey(
-        TeamMaster, on_delete=models.CASCADE, related_name="huddle_usage", to_field="team_id"
+        TeamMaster,
+        on_delete=models.CASCADE,
+        related_name="huddle_usage",
+        to_field="team_id",
+        null=True,
     )
     month = models.DateField()  # its first day
     seconds = models.PositiveBigIntegerField(default=0)
@@ -77,7 +82,11 @@ class HuddleUsage(models.Model):
         db_table = "huddle_usage"
         constraints = [
             models.UniqueConstraint(fields=["team", "month"], name="uniq_huddle_team_month"),
+            models.UniqueConstraint(
+                fields=["month"], condition=Q(team__isnull=True), name="uniq_huddle_month_no_team"
+            ),
         ]
+        indexes = [models.Index(fields=["month"], name="huddle_usage_month_idx")]
 
     def __str__(self) -> str:
         return f"{self.team_id} {self.month:%Y-%m}"

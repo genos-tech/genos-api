@@ -46,6 +46,7 @@ class OpsAlertKind(models.TextChoices):
     SERVER_ERRORS = "server_errors", "Server errors"
     CERT_EXPIRY = "cert_expiry", "Certificate expiring"
     OPENSEARCH_CAPACITY = "opensearch_capacity", "OpenSearch capacity"
+    HUDDLE_MINUTES = "huddle_minutes", "Huddle minutes"
 
 
 class OpsAlert(models.Model):
