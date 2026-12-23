@@ -26,6 +26,11 @@ the writer's GitHub connection — a no-op past the first time for a repo
 we already know. Failing to install it never fails the link; the result
 says so instead, because a link that silently stays `unknown` forever is
 worse than one that tells you why.
+
+GitHub App (MIP-3555): a repo the App covers for the task's team already
+sends its events through the App, so no new per-repo hook is added there
+and nothing is warned about. A hook the repo already has is still looked
+after. `webhook_registered` is true for either door.
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ from typing import Any
 
 import requests
 
-from origin.models.common.user_models import CustomUser
+from origin.models.common.user_models import CustomUser, GithubWebhookRegistration
 from origin.models.task.task_delivery_models import TaskDeliverySource, TaskDeliveryState
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
@@ -48,6 +53,7 @@ from origin.search_engine.agent.tools.base import (
     wrap_workspace_content,
 )
 from origin.search_engine.agent.tools.project_gone import task_is_gone
+from origin.services.github_app_webhook import app_team_ids_for_repo
 from origin.services.github_webhooks import ensure_repo_webhook, parse_pr_url_full
 from origin.services.oauth.tokens import ReauthRequired
 from origin.services.task_delivery import (
@@ -83,17 +89,23 @@ def _github_pr(user_id: str, owner: str, repo: str, number: int) -> dict | None:
         return None
 
 
-def _ensure_webhook(user_id: str, owner: str, repo: str) -> bool:
-    """Install (or adopt) our webhook on the repo. True when it is in
-    place. Never raises: the link is recorded either way."""
-    user = CustomUser.objects.filter(id=user_id).first()
-    if user is None:
-        return False
+def _ensure_webhook(user_id: str, team_id, owner: str, repo: str) -> bool:
+    """True when the GitHub App covers the repo for the task's team, or our
+    per-repo webhook is on it (installed or adopted here). Never raises: the
+    link is recorded either way."""
+    covered = False
     try:
-        return ensure_repo_webhook(user, owner, repo) is not None
+        covered = str(team_id) in {str(t) for t in app_team_ids_for_repo(owner, repo)}
+        hooks = GithubWebhookRegistration.objects.filter(owner__iexact=owner, repo__iexact=repo)
+        if covered and not hooks.exists():
+            return True
+        user = CustomUser.objects.filter(id=user_id).first()
+        if user is None:
+            return covered
+        return ensure_repo_webhook(user, owner, repo) is not None or covered
     except Exception:
-        logger.exception("add_task_delivery: ensure_repo_webhook crashed on %s/%s", owner, repo)
-        return False
+        logger.exception("add_task_delivery: webhook check crashed on %s/%s", owner, repo)
+        return covered
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -197,7 +209,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         created_by_id=ctx.user_id,
     )
 
-    webhook_registered = _ensure_webhook(ctx.user_id, owner, repo)
+    webhook_registered = _ensure_webhook(ctx.user_id, task.team_id, owner, repo)
 
     what = row.pr_url or f"{row.repo_owner}/{row.repo_name} branch {row.branch}"
     verb = {"created": "Linked", "updated": "Updated the link to", "unchanged": "Already linked:"}

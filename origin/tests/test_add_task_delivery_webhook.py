@@ -15,6 +15,10 @@ fired. Contract under test:
     the model reads first.
   * The webhook's own writes (`sync_pull_request`) never call it — that
     event is proof the hook exists.
+  * A repo the GitHub App covers for the task's team already sends its events:
+    no new hook is added and nothing is warned about (MIP-3555). A hook the
+    repo already has is still looked after. Where the App does not serve that
+    team for the repo, the rules above still hold.
 
 GitHub is mocked at the HTTP layer (`requests.*`) so the real
 `ensure_repo_webhook` runs; `get_valid_access_token` is mocked because
@@ -26,13 +30,16 @@ from unittest import mock
 import requests
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 
+from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
 from origin.models.task.task_delivery_models import TaskDelivery
 from origin.search_engine.agent.tools.add_task_delivery import ADD_TASK_DELIVERY
 from origin.services import crypto
 from origin.services.task_delivery import sync_pull_request
 
+from .test_github_app_watched_repos_MIP2194 import _install
 from .test_mcp_endpoint import McpBase
 from .test_task_delivery import PR, DeliveryBase
 
@@ -206,6 +213,112 @@ class AddTaskDeliveryWebhookTests(DeliveryBase):
         )
         self.assertTrue(TaskDelivery.objects.filter(task=self.task).exists())
         mock_ensure.assert_not_called()
+
+
+@override_settings(
+    GITHUB_APP_ENABLED=True,
+    GITHUB_WEBHOOK_SECRET="test-secret",
+    BACKEND_BASE_URL="https://api.example.com",
+)
+class AddTaskDeliveryGithubAppTests(DeliveryBase):
+    """The writer has no GitHub connection to install a hook with, so anything
+    the App does not cover ends in the warning."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        patches = [
+            mock.patch("origin.views.common.github_views._fetch_pr_by_number", return_value=None),
+            mock.patch(f"{GH}.requests.post", return_value=_resp(403)),
+        ]
+        self.mock_post = [p.start() for p in patches][-1]
+        for p in patches:
+            self.addCleanup(p.stop)
+
+    def _add(self, **args):
+        return ADD_TASK_DELIVERY.run({"task_id": self.task.task_id, **args}, self.ctx)
+
+    def _other_team(self):
+        return TeamMaster.objects.create(team_name="O", team_email="o@x.com", owner=self.user2)
+
+    def assertNoWarning(self, result):
+        self.assertTrue(result["webhook_registered"])
+        self.assertNotIn("webhook_warning", result)
+        self.assertNotIn("webhook", result["__summary__"])
+
+    def assertWarned(self, result):
+        self.assertFalse(result["webhook_registered"])
+        self.assertIn("genos-tech/genos-api", result["webhook_warning"])
+        self.assertIn("couldn't install the Genos webhook", result["__summary__"])
+
+    def test_a_pr_on_a_covered_repo_is_not_warned_about(self):
+        _install(self.team, "genos-tech", "genos-api")
+        self.assertNoWarning(self._add(pr_url=PR))
+        self.assertTrue(TaskDelivery.objects.filter(task=self.task).exists())
+
+    def test_a_branch_only_link_on_a_covered_repo_is_not_warned_about(self):
+        _install(self.team, "genos-tech", "genos-api")
+        self.assertNoWarning(self._add(branch="feat/no-task-id", repo="Genos-Tech/Genos-API"))
+
+    def test_an_installation_on_all_repositories_covers_it(self):
+        _install(self.team, "genos-tech", selection="all")
+        self.assertNoWarning(self._add(pr_url=PR))
+
+    def _connect(self):
+        ConnectedAccount.objects.create(
+            user=self.user,
+            provider="github",
+            provider_user_id=str(self.user.id),
+            scopes=["repo"],
+            access_token_encrypted="placeholder",
+        )
+
+    def test_no_per_repo_hook_is_added_to_a_covered_repo(self):
+        self._connect()
+        _install(self.team, "genos-tech", "genos-api")
+        with mock.patch(f"{GH}.get_valid_access_token", return_value="ghp_xx"):
+            self.assertNoWarning(self._add(pr_url=PR))
+        self.mock_post.assert_not_called()
+        self.assertFalse(GithubWebhookRegistration.objects.exists())
+
+    def test_a_hook_the_covered_repo_already_has_is_still_looked_after(self):
+        """Teams the App does not serve may still get their events from it."""
+        self._connect()
+        _install(self.team, "genos-tech", "genos-api")
+        GithubWebhookRegistration.objects.create(
+            owner="genos-tech",
+            repo="genos-api",
+            hook_id=1,
+            registered_by=self.user,
+            secret="own-secret",
+            accepts_shared_secret=False,
+        )
+        with (
+            mock.patch(f"{GH}.get_valid_access_token", return_value="ghp_xx"),
+            mock.patch(f"{GH}.requests.patch", return_value=_resp(200)) as mock_patch,
+        ):
+            self.assertNoWarning(self._add(pr_url=PR))
+        self.assertTrue(mock_patch.call_args.args[0].endswith("/genos-tech/genos-api/hooks/1"))
+        self.mock_post.assert_not_called()
+
+    def test_a_repo_the_installation_does_not_list_is_still_warned_about(self):
+        _install(self.team, "genos-tech", "genos-frontend")
+        self.assertWarned(self._add(pr_url=PR))
+
+    def test_an_installation_linked_to_another_team_only_is_still_warned_about(self):
+        _install(self._other_team(), "genos-tech", "genos-api")
+        self.assertWarned(self._add(pr_url=PR))
+
+    def test_a_suspended_installation_is_still_warned_about(self):
+        installation = _install(self.team, "genos-tech", "genos-api")
+        installation.suspended_at = timezone.now()
+        installation.save(update_fields=["suspended_at"])
+        self.assertWarned(self._add(pr_url=PR))
+
+    @override_settings(GITHUB_APP_ENABLED=False)
+    def test_with_the_app_switched_off_it_is_still_warned_about(self):
+        _install(self.team, "genos-tech", "genos-api")
+        self.assertWarned(self._add(pr_url=PR))
 
 
 class McpDeliveryWebhookWarningTests(McpBase):
