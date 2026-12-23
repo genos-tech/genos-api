@@ -18,8 +18,8 @@ first three. "This session is over" is always 401 with `{"error": "session_ended
 else is: the app signs the person out on that answer only.
 
 Signing in is the web's own code: the same checks, limits and locks, run by the same views. Only
-the last step differs. No route here reads or sets a cookie. Every route answers 404 while
-`APP_SESSION_ENABLED` is off.
+the last step differs. No route here reads or sets a cookie. Every route but `end/` answers 404
+while `APP_SESSION_ENABLED` is off: a person can always sign out.
 """
 
 from __future__ import annotations
@@ -90,12 +90,13 @@ class AppSessionRoute(ObjectBodyMixin):
     """List it first. 404 while the switch is off, not for web pages, JSON bodies only, no cookie
     and no bearer token read, and answers that no cache may keep."""
 
+    works_while_off = False
     parser_classes = [JSONParser]
     authentication_classes: list = []
     permission_classes = [permissions.AllowAny, NotABrowser]
 
     def initial(self, request, *args, **kwargs):
-        if not app_sessions.is_enabled():
+        if not (self.works_while_off or app_sessions.is_enabled()):
             raise NotFound()
         super().initial(request, *args, **kwargs)
         request.data  # a body that is not JSON is a 415, also where no field of it is read
@@ -219,11 +220,12 @@ class AppSessionRenewView(_RenewalTokenView):
             return Response({"error": "try_again"}, status=status.HTTP_409_CONFLICT)
         except app_sessions.SessionOver as over:
             logger.info("app session not renewed: %s", over.reason)
-            if over.reused is not None:
+            if over.person is not None:
+                crossed = over.reason == over.CROSSED
                 record_security_event(
-                    SecurityAction.REFRESH_REUSED,
+                    SecurityAction.RENEWALS_CROSSED if crossed else SecurityAction.REFRESH_REUSED,
                     request=request,
-                    actor=over.reused,
+                    actor=over.person,
                     metadata={"app": PHONE},
                 )
             return _over()
@@ -232,6 +234,8 @@ class AppSessionRenewView(_RenewalTokenView):
 
 class AppSessionEndView(_RenewalTokenView):
     """Sign out. The answer is the same whether or not there was a session, so it tells nothing."""
+
+    works_while_off = True
 
     def handle_token(self, request: Request, token: str) -> Response:
         user = app_sessions.end(token)

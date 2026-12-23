@@ -13,6 +13,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
+from django.db import OperationalError
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -122,16 +123,31 @@ class SwitchTests(_Base):
             del settings.APP_SESSION_ENABLED
             self.assertFalse(app_sessions.is_enabled())
 
-    def test_every_route_answers_404_while_off(self):
+    def test_every_route_but_the_sign_out_answers_404_while_off(self):
         token = self.signed_in()["renewal_token"]
         with override_settings(APP_SESSION_ENABLED=False):
             for url in ROUTES:
+                if url == END:
+                    continue
                 for body in ({}, {"renewal_token": token}):
                     response = self.post(url, body)
                     self.assertEqual(response.status_code, 404, url)
                     self.assertNotIn(b"session_ended", response.content)
         # Off is a pause: nobody was signed out by it.
         self.renewed(token)
+
+    def test_signing_out_works_while_off(self):
+        token = self.signed_in()["renewal_token"]
+        with override_settings(APP_SESSION_ENABLED=False):
+            for headers in ({"HTTP_ORIGIN": "null"}, {"HTTP_SEC_FETCH_SITE": "none"}):
+                refused = self.post(END, {"renewal_token": token}, **headers)
+                self.assertEqual(refused.status_code, 403)
+            self.assertEqual(AppSession.objects.count(), 1)
+            response = self.post(END, {"renewal_token": token})
+            self.assertEqual((response.status_code, response.json()), (200, {"ended": True}))
+        self.assertEqual(AppSession.objects.count(), 0)
+        self.assertEqual(self.events("signout").count(), 1)
+        self.assertOver(self.renew(token))
 
     @override_settings(PASSKEYS_ENABLED=False)
     def test_the_passkey_routes_need_the_passkey_switch_too(self):
@@ -546,6 +562,7 @@ class RenewTests(_Base):
         next_of_thief = self.renewed(thief)["renewal_token"]
         self.assertOver(self.renew(app))
         self.assertOver(self.renew(next_of_thief))
+        self.assertEqual(self.events("session.renewals_crossed").count(), 1)
 
     def test_a_made_up_token_ends_nothing(self):
         token = self.signed_in()["renewal_token"]
@@ -702,6 +719,119 @@ class LostAnswerTests(_Base):
             app_sessions._noted.update((str(i), 1) for i in range(3))
             self.use(body["access"])
         self.assertEqual(len(app_sessions._noted), 1)
+
+
+class CrossedRenewalTests(_Base):
+    """Two renewals answered for one token: the app can go on with one of them only."""
+
+    def test_the_other_one_ends_the_session_under_its_own_name(self):
+        old = self.signed_in()["renewal_token"]
+        lost = self.renewed(old)
+        got = self.renewed(old)
+        self.use(got["access"])
+        self.later(days=1)
+        self.assertOver(self.renew(lost["renewal_token"]))
+        self.assertOver(self.renew(got["renewal_token"]))
+        event = self.events("session.renewals_crossed").get()
+        self.assertEqual((event.actor_id, event.metadata), (self.user.pk, {"app": "phone"}))
+        self.assertEqual(self.events("session.refresh_reused").count(), 0)
+
+    def test_also_when_it_was_one_too_many_to_keep(self):
+        old = self.signed_in()["renewal_token"]
+        made = [self.renewed(old)["renewal_token"] for _ in range(app_sessions.MAX_SUCCESSORS + 1)]
+        self.assertOver(self.renew(made[0]))
+        self.assertEqual(self.events("session.renewals_crossed").count(), 1)
+
+    def test_a_replaced_token_keeps_its_name(self):
+        """It was held, so it did arrive: that is a used token, also next to a dropped one."""
+        first = self.signed_in()["renewal_token"]
+        self.renewed(first)
+        second = self.renewed(first)["renewal_token"]
+        self.renewed(second)
+        self.later(seconds=61)
+        self.assertOver(self.renew(first))
+        self.assertEqual(self.events("session.refresh_reused").count(), 1)
+        self.assertEqual(self.events("session.renewals_crossed").count(), 0)
+
+    def test_the_list_does_not_grow_for_ever(self):
+        token = self.signed_in()["renewal_token"]
+        with patch.object(app_sessions, "MAX_DROPPED", 3):
+            for _ in range(5):
+                self.renewed(token)
+                last_lost = self.renewed(token)["renewal_token"]
+                token = self.renewed(token)["renewal_token"]
+                self.renewed(token)
+        self.assertEqual(len(AppSession.objects.get().dropped), 3)
+        self.assertOver(self.renew(last_lost))
+        self.assertEqual(self.events("session.renewals_crossed").count(), 1)
+
+
+class DroppedAccessTokenTests(_Base):
+    """The access token of a renewal that was dropped goes on working, and is written down."""
+
+    ACTION = "session.dropped_token_used"
+
+    def crossed(self):
+        old = self.signed_in()["renewal_token"]
+        lost, got = self.renewed(old), self.renewed(old)
+        self.use(got["access"])
+        return lost, got
+
+    def test_it_is_in_the_security_log_and_ends_nothing(self):
+        lost, got = self.crossed()
+        self.assertEqual(self.events(self.ACTION).count(), 0)
+        self.assertEqual(self.use(lost["access"]).status_code, 200)
+        event = self.events(self.ACTION).get()
+        self.assertEqual((event.actor_id, event.metadata), (self.user.pk, {"app": "phone"}))
+        self.renewed(got["renewal_token"])
+
+    def test_once_however_often_and_on_however_many_processes(self):
+        lost, _ = self.crossed()
+        for _ in range(3):
+            self.use(lost["access"])
+            app_sessions._noted.clear()  # another process
+        self.assertEqual(self.events(self.ACTION).count(), 1)
+
+    def test_an_ordinary_older_access_token_is_not_one(self):
+        first = self.signed_in()
+        second = self.renewed(first["renewal_token"])
+        self.use(second["access"])
+        third = self.renewed(second["renewal_token"])
+        self.use(third["access"])
+        for body in (first, second, third):
+            self.assertEqual(self.use(body["access"]).status_code, 200)
+        self.assertEqual(self.events(self.ACTION).count(), 0)
+
+    def test_nor_is_one_whose_session_is_over(self):
+        body = self.signed_in()
+        self.post(END, {"renewal_token": body["renewal_token"]})
+        self.assertEqual(self.use(body["access"]).status_code, 200)
+        self.assertEqual(self.events(self.ACTION).count(), 0)
+
+
+class NotingNeverBreaksARequestTests(_Base):
+    def test_a_database_error(self):
+        for broken in ("filter", "select_for_update"):
+            body = self.renewed(self.signed_in()["renewal_token"])
+            with (
+                patch.object(AppSession.objects, broken, side_effect=OperationalError("gone")),
+                self.assertLogs(app_sessions.logger, "ERROR") as logs,
+            ):
+                self.assertEqual(self.use(body["access"]).status_code, 200, broken)
+            self.assertEqual(len(logs.records), 1)
+            # Not remembered as done: the next request does it.
+            self.assertEqual(self.use(body["access"]).status_code, 200)
+            session = AppSession.objects.get(successors=[], generation=2)
+            self.assertNotEqual(session.replaced_hash, "")
+            session.delete()
+
+    def test_no_lock_when_there_is_nothing_to_write(self):
+        body = self.signed_in()
+        with patch.object(
+            AppSession.objects, "select_for_update", wraps=AppSession.objects.select_for_update
+        ) as locked:
+            self.use(body["access"])
+        locked.assert_not_called()
 
 
 class LifetimeTests(_Base):

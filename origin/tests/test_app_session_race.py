@@ -4,8 +4,9 @@ import threading
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import connection, transaction
 from django.utils import timezone
+from rest_framework_simplejwt.tokens import AccessToken
 
 from origin.models.common.app_session_models import AppSession
 from origin.services import app_sessions
@@ -73,4 +74,34 @@ class AppSessionRaceTests(CheapFlushTransactionTestCase):
         app_sessions.renew(second)
         AppSession.objects.update(ts_replaced_at=timezone.now() - timedelta(minutes=2))
         results = self._together(lambda: app_sessions.renew(self.token))
-        self.assertEqual(sum(r.reused is not None for r in results), 1)
+        self.assertEqual(sum(r.person is not None for r in results), 1)
+
+    def test_noting_does_not_wait_for_a_row_somebody_else_has_locked(self):
+        """Deleting an account, for one, locks the rows of its phones."""
+        access = AccessToken(app_sessions.renew(self.token).access)
+        locked, release = threading.Event(), threading.Event()
+
+        def hold():
+            try:
+                with transaction.atomic():
+                    list(AppSession.objects.select_for_update())
+                    locked.set()
+                    release.wait(timeout=30)
+            finally:
+                connection.close()
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        try:
+            self.assertTrue(locked.wait(timeout=30))
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '2s'")  # a wait would be an error
+                with self.assertNoLogs(app_sessions.logger):
+                    app_sessions.note_delivered(access, self.user)
+            self.assertEqual(len(AppSession.objects.get().successors), 1)
+        finally:
+            release.set()
+            holder.join(timeout=30)
+        # Not remembered as done while it was not: the next request does it.
+        app_sessions.note_delivered(access, self.user)
+        self.assertEqual(AppSession.objects.get().successors, [])

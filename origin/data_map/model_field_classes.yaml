@@ -933,6 +933,7 @@ origin.AppSession:
   ts_authenticated_at: none
   held_hash: none
   successors: none
+  dropped: none
   replaced_hash: none
   ts_replaced_at: none
   generation: none
