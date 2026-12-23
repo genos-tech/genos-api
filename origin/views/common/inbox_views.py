@@ -13,6 +13,7 @@ from origin.serializers.common.inbox_serializers import *
 from origin.services import inbox_ai, inbox_via, realtime_push
 from origin.services.deleted_account_channel_owners import join_request_receiver
 from origin.services.hidden_scope import channel_hidden_from, visible_projects_q
+from origin.services.inbox_rows import update_inbox_rows
 from origin.services.share_roles import view_only_channel_response, view_only_note_response
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.forged_fields import refuse_forged_fields, stored_values
@@ -614,8 +615,10 @@ def _requester_still_in_team(item, team_id, *, allow_guest: bool) -> bool:
     sender = item.sender_id
     if is_team_member(team_id, sender) or (allow_guest and is_guest(team_id, sender)):
         return True
-    InboxItems.objects.filter(item_id=item.item_id, request_status=REQUEST_PENDING).update(
-        request_status="rejected", is_read=True, ts_updated_at=timezone.now()
+    update_inbox_rows(
+        InboxItems.objects.filter(item_id=item.item_id, request_status=REQUEST_PENDING),
+        request_status="rejected",
+        is_read=True,
     )
     return False
 
@@ -697,7 +700,11 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
             group_links.mark_by_hand("channel", gm_channel.id, sender_id)
             # Settle the consumed request so it stops showing as pending in
             # the approver's inbox (previously never flipped).
-            InboxItems.objects.filter(item_id=inbox_item_id).update(request_status="approved")
+            update_inbox_rows(
+                InboxItems.objects.filter(item_id=inbox_item_id),
+                request_status="approved",
+                is_read=True,
+            )
 
         # Notify the requester they were approved (push only — there's no
         # inbox item addressed to them).
@@ -1122,7 +1129,11 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
                     note_id=note_id,
                     role_id=ROLE_VIEWER,
                 )
-            InboxItems.objects.filter(item_id=inbox_item_id).update(request_status="approved")
+            update_inbox_rows(
+                InboxItems.objects.filter(item_id=inbox_item_id),
+                request_status="approved",
+                is_read=True,
+            )
 
         from origin.services.webpush_dispatch import schedule_push_to_user
 

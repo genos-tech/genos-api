@@ -59,6 +59,7 @@ from origin.models.common.user_models import ConnectedAccount
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.services import realtime_push, unified_writer
+from origin.services.inbox_rows import update_inbox_rows
 from origin.services.pr_merge_comment import _chip_resolver, _paragraph, _plain, _pr_label
 from origin.services.task_comment_ids import next_task_comment_id
 
@@ -266,7 +267,7 @@ def resolve_items(
     with (
         transaction.atomic()
     ):  # a savepoint: a DB error here must not abort the caller's transaction
-        return rows.update(is_read=True)
+        return update_inbox_rows(rows, is_read=True)
 
 
 def notify_review_requested(

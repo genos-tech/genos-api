@@ -1,0 +1,134 @@
+"""A change to what an Inbox card shows reaches the open app (MIP-3439).
+
+The app syncs the Inbox by `ts_updated_at` and is told to by `inbox.changed`. `QuerySet.update()`
+runs neither, so a notice retired that way stayed unread in the app, and counted, while the server
+held it as read. Also: answering a team ownership claim reads it, and the service that files
+reminders can send the live signal.
+"""
+
+import ast
+from pathlib import Path
+from unittest import mock
+
+from django.test import SimpleTestCase
+from django.utils import timezone
+
+from origin.models.common.inbox_models import InboxItems
+from origin.services import realtime_push
+from origin.services.inbox_rows import update_inbox_rows
+from origin.services.pr_needs_you import KIND_CI_FAILING, resolve_items
+
+from .test_base import BaseAPITestCase
+from .test_railway_schedule_tick_env import RAILWAY_TS, _env_names
+from .test_team_ownership_claim import RESPOND_URL, ClaimTestCase
+
+ORIGIN = Path(__file__).resolve().parents[1]
+PR_URL = "https://github.com/acme/app/pull/1"
+
+
+class BulkChangeTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.authenticate(self.user)
+        patcher = mock.patch.object(realtime_push, "push_inbox_changed")
+        self.push = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def row(self, receiver=None, **kw):
+        kw.setdefault("item_body", {"title": "t", "text": "x"})
+        item = InboxItems.objects.create(
+            team=self.team,
+            sender=self.user2,
+            receiver=receiver or self.user,
+            item_type=0,
+            **kw,
+        )
+        self.push.reset_mock()
+        return item
+
+    def test_moves_the_clock_and_tells_each_receiver_once(self):
+        mine = [self.row(), self.row()]
+        theirs = self.row(receiver=self.user2)
+        before = timezone.now()
+
+        updated = update_inbox_rows(
+            InboxItems.objects.filter(item_id__in=[r.item_id for r in [*mine, theirs]]),
+            is_read=True,
+        )
+
+        self.assertEqual(updated, 3)
+        for item in [*mine, theirs]:
+            item.refresh_from_db()
+            self.assertTrue(item.is_read)
+            self.assertGreater(item.ts_updated_at, before)
+        self.assertCountEqual(
+            [c.args for c in self.push.call_args_list],
+            [(self.user.id, self.team.team_id), (self.user2.id, self.team.team_id)],
+        )
+
+    def test_says_nothing_when_nothing_matched(self):
+        self.assertEqual(update_inbox_rows(InboxItems.objects.filter(item_id=-1), is_read=True), 0)
+        self.push.assert_not_called()
+
+    def test_a_retired_pr_notice_is_in_the_next_delta_sync(self):
+        item = self.row(item_optionals={"kind": KIND_CI_FAILING, "pr_url": PR_URL})
+        since = timezone.now().isoformat()
+
+        self.assertEqual(resolve_items(PR_URL, [KIND_CI_FAILING]), 1)
+
+        resp = self.client.get("/api/v2/inbox/", {"team_id": str(self.team.team_id), "since": since})
+        self.assertEqual(
+            [(i["itemId"], i["isRead"]) for i in resp.json()["data"]["items"]],
+            [(item.item_id, True)],
+        )
+        self.push.assert_called_once_with(self.user.id, self.team.team_id)
+
+
+class AnsweredClaimIsReadTests(ClaimTestCase):
+    def test_approving_and_rejecting_both_read_the_claim(self):
+        for decision in ("reject", "approve"):
+            with self.subTest(decision=decision):
+                InboxItems.objects.all().delete()
+                item_id = self.file_claim().json()["itemId"]
+
+                resp = self.as_(self.owner).post(
+                    RESPOND_URL, {"item_id": item_id, "decision": decision}, format="json"
+                )
+
+                self.assertEqual(resp.status_code, 200, resp.content)
+                self.assertTrue(InboxItems.objects.get(item_id=item_id).is_read)
+
+
+class NoBulkChangeSkipsTheClockTests(SimpleTestCase):
+    def test_an_update_of_read_state_or_status_moves_ts_updated_at(self):
+        offenders = []
+        for path in sorted(ORIGIN.rglob("*.py")):
+            if {"tests", "migrations", "evals"} & set(path.relative_to(ORIGIN).parts):
+                continue
+            source = path.read_text()
+            if "InboxItems" not in source:
+                continue
+            for node in ast.walk(ast.parse(source)):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                    continue
+                names = {k.arg for k in node.keywords}
+                if (
+                    node.func.attr == "update"
+                    and names & {"is_read", "request_status"}
+                    and "ts_updated_at" not in names
+                ):
+                    offenders.append(f"{path.relative_to(ORIGIN)}:{node.lineno}")
+        self.assertEqual(
+            offenders, [], "use origin.services.inbox_rows.update_inbox_rows for these"
+        )
+
+
+class ReminderServiceCanSendTheLiveSignalTests(SimpleTestCase):
+    def test_the_services_that_file_inbox_rows_declare_the_two_settings(self):
+        source = RAILWAY_TS.read_text()
+        for service in ("reminder-tick", "schedule-tick"):
+            with self.subTest(service=service):
+                self.assertLessEqual(
+                    {"SOCKETS_INTERNAL_URL", "SOCKETS_INTERNAL_SECRET"},
+                    _env_names(source, service),
+                )

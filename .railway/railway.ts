@@ -350,6 +350,10 @@ export default defineRailway(() => {
       WEBPUSH_VAPID_ADMIN_EMAIL: preserve(),
       WEBPUSH_VAPID_PRIVATE_KEY: preserve(),
       WEBPUSH_VAPID_PUBLIC_KEY: preserve(),
+      // The live update of the Inbox when a reminder is filed here (MIP-3439): without these the
+      // open app showed it late. Set both or neither, as references to backend-django's.
+      SOCKETS_INTERNAL_SECRET: preserve(),
+      SOCKETS_INTERNAL_URL: preserve(),
     },
     deploy: {
       cronSchedule: "*/5 * * * *",
