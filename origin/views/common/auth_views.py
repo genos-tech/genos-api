@@ -13,7 +13,7 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
 from rest_framework import mixins, permissions, status, viewsets
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, UnsupportedMediaType
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -101,6 +101,23 @@ def _origin_allowed(request) -> bool:
 
 
 _FOREIGN_ORIGIN = {"error": "Origin not allowed"}
+_NOT_JSON = {"error": "Send the request as JSON"}
+
+
+class SignInRequestAllowed(permissions.BasePermission):
+    """What a request to a route that signs a person in must look like (MIP-3508): JSON, and from
+    one of our frontends when it names an `Origin` (`_origin_allowed`; the phone app sends none).
+
+    A permission, so DRF runs it before the throttles and before anything reads the body.
+    """
+
+    def has_permission(self, request, view) -> bool:
+        if not _origin_allowed(request):
+            raise PermissionDenied(_FOREIGN_ORIGIN)
+        media_type = (request.content_type or "").split(";")[0].strip().lower()
+        if media_type != "application/json":
+            raise UnsupportedMediaType(media_type, detail=_NOT_JSON)
+        return True
 
 
 from origin.serializers.common.user_serializers import (
@@ -208,7 +225,8 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
     list/retrieve/update/delete over the full user table."""
 
     queryset = User.objects.all()
-    permission_classes = [permissions.AllowAny]  # Allow anyone to register
+    # Anyone may register; an invite signup also signs in.
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
     throttle_classes = [SignUpThrottle]
 
     def get_serializer_class(self):
@@ -393,6 +411,7 @@ def _signed_in_response(user_data: dict, access: str, refresh: str) -> dict:
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer  # Use custom serializer
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
     # Burst + sustained pair: the burst cap stops fast credential
     # stuffing, the sustained cap stops the slow variant that stays
     # under it. Successful sign-ins count too, but 300/hour/IP is far
@@ -569,7 +588,7 @@ class DemoSignInView(APIView):
     Japanese workspace. See `_demo_language` for the fallback chain.
     """
 
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
     throttle_classes = [DemoSignInThrottle]
 
     def post(self, request: Request):
