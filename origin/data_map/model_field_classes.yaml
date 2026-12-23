@@ -1868,3 +1868,21 @@ token_blacklist.OutstandingToken:
   token: none
   created_at: none
   expires_at: none
+origin.Huddle:
+  id: none
+  channel: none
+  team: none
+  room_sid: none
+  created_at: none
+  started_at: none
+  ended_at: none
+  participant_seconds: none
+origin.HuddleParticipant:
+  id: none
+  huddle: none
+  user: none
+  present: none
+  joined_at: none
+  left_at: none
+  connection_sid: none
+  connected_at: none

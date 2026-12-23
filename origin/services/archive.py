@@ -161,6 +161,20 @@ def archived_channel_response(channel: Channel, user_id=None) -> Response | None
     return view_only_channel_response(channel, user_id)
 
 
+def archived_chat_response(channel: Channel) -> Response | None:
+    """409 when the chat, or the project it belongs to, is archived, else None. Only the archive: for
+    what a person with a View only share may still do in a chat (join its huddle)."""
+    project_id = channel.project_id
+    if channel.archived_at is None and (
+        project_id is None
+        or not ProjectMaster.objects.filter(
+            project_id=project_id, archived_at__isnull=False
+        ).exists()
+    ):
+        return None
+    return _archived_response()
+
+
 def archived_project_of_task(task_id):
     """The project id a task lives in (None for a missing task)."""
     return TaskMaster.objects.filter(task_id=task_id).values_list("project_id", flat=True).first()
