@@ -301,9 +301,18 @@ class _Read:
         return bool(self.cut)
 
 
+def _on_team_q(team: Any, user_id: str) -> Q:
+    """`user_id` is on the team the outer query's `team` names (a live member row, or its
+    owner): `LabelAccess._on_team_of` in SQL."""
+    member = TeamMembers.objects.filter(team_id=team, attendee_id=user_id, is_deleted=False)
+    owned = TeamMaster.objects.filter(team_id=team, owner_id=user_id)
+    return Q(Exists(member)) | Q(Exists(owned))
+
+
 def readable_task_q(ctx: ToolContext, prefix: str = "") -> Q:
     """`LabelAccess.task_readable` as a filter: this team, not deleted, and the member is on the
-    project, the project's owner (while on the project's team), the assignee or the reporter.
+    project, or is the project's owner (while on the project's team), the assignee or the reporter
+    (while on the task's team: the project's, else the task's own).
     `prefix` reaches the task from another model (`"task__"`). It is a second statement of that
     rule, here so that a pool can be cut AFTER the access filter (MIP-1195); a test pins the two
     equal over every way a task can be readable or not."""
@@ -311,19 +320,15 @@ def readable_task_q(ctx: ToolContext, prefix: str = "") -> Q:
     projects = ProjectMembers.objects.filter(attendee_id=me).values("project_id")
     # The owner has no member row, and counts only while on the project's team (a live member
     # row, or the team's owner): `acl.active_project_owners` (MIP-1591, MIP-1609).
-    project_team = OuterRef(f"{prefix}project__team_id")
-    owner = Q(**{f"{prefix}project__owner_id": me}) & (
-        Exists(TeamMembers.objects.filter(team_id=project_team, attendee_id=me, is_deleted=False))
-        | Exists(TeamMaster.objects.filter(team_id=project_team, owner_id=me))
+    owner = Q(**{f"{prefix}project__owner_id": me}) & _on_team_q(
+        OuterRef(f"{prefix}project__team_id"), me
+    )
+    holder = (Q(**{f"{prefix}assignee_id": me}) | Q(**{f"{prefix}reporter_id": me})) & _on_team_q(
+        Coalesce(OuterRef(f"{prefix}project__team_id"), OuterRef(f"{prefix}team_id")), me
     )
     return (
         Q(**{f"{prefix}team_id": ctx.team_id, f"{prefix}is_deleted": False})
-        & (
-            Q(**{f"{prefix}project_id__in": projects})
-            | Q(**{f"{prefix}assignee_id": me})
-            | Q(**{f"{prefix}reporter_id": me})
-            | owner
-        )
+        & (Q(**{f"{prefix}project_id__in": projects}) | holder | owner)
         # A task of a soft-deleted project is nobody's to read (MIP-1621; `Q()` while the flag
         # `AGENT_PARITY_FOLLOWUPS` is off): the same rule `LabelAccess.task_readable` states.
         & live_tasks_q(prefix)
