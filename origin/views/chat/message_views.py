@@ -681,7 +681,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         # out-of-window message), before the row-count cap.
         qs, retention = _apply_retention(qs, channel, request.user, is_thread_reply=False)
 
-        qs = qs.distinct().order_by("ts_sent_at")
+        qs = qs.distinct().order_by("ts_sent_at", "id")
 
         # Cap the row count so a single delta response is bounded in
         # size. If the cap trips, `force_full` flips so the client
@@ -878,7 +878,7 @@ class ThreadMessagesDeltaView(AuthenticatedAPIView):
         # Tier retention — same placement as the top-level delta view.
         qs, retention = _apply_retention(qs, channel, request.user, is_thread_reply=True)
 
-        qs = qs.distinct().order_by("ts_sent_at")
+        qs = qs.distinct().order_by("ts_sent_at", "id")
 
         # Cap row count so an over-active thread can't blow up the wire
         # response. Flag composes (OR) with the 60-day time cap.
