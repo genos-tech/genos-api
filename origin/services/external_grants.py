@@ -657,7 +657,8 @@ def belongs_without_a_share(team_id, user_id) -> bool:
     A `ProjectMembers` row does not record who wrote it. A guest was let in by the team when they
     hold a row on a project no share of which names a team they are in, or accepted a guest
     invitation to a project they are still on (which covers a project that is also shared with
-    their team). Where neither is on record, the share is what admitted them.
+    their team). Where neither is on record, the share is what admitted them. An accepted
+    invitation is on record only until `housekeeping_prune.team_invites` removes it.
     """
     if is_team_member(team_id, user_id):
         return True
@@ -666,11 +667,10 @@ def belongs_without_a_share(team_id, user_id) -> bool:
     from origin.models.common.invite_models import TeamInvite
     from origin.models.project.prj_models import ProjectMembers
 
-    held = set(
-        ProjectMembers.objects.filter(team=team_id, attendee=user_id).values_list(
-            "project_id", flat=True
-        )
+    rows = ProjectMembers.objects.filter(team=team_id, attendee=user_id).values_list(
+        "project_id", flat=True
     )
+    before = set(rows)
     kind = ExternalGrant.ObjectType.PROJECT
     shares = [
         (_object_key(kind, object_id), guest_team_id)
@@ -679,6 +679,9 @@ def belongs_without_a_share(team_id, user_id) -> bool:
         ).values_list("object_id", "guest_team_id")
         if _well_formed_id(kind, object_id)
     ]
+    # Rows read on both sides of the shares: a share that starts or ends between two reads
+    # writes or removes its row with it, so such a row is in only one of them.
+    held = before & set(rows.all())
     theirs = {
         guest_team_id
         for guest_team_id in {guest_team_id for _, guest_team_id in shares}

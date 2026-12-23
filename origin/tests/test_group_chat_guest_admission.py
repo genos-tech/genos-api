@@ -8,6 +8,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -207,6 +208,23 @@ class SharedProjectOnlyTests(Base):
 
         self.assertEqual(response.status_code, 400, response.content)
         self.assertFalse(self._in(chat, self.partner_person))
+
+    def test_a_project_share_ending_during_the_check_admits_nobody(self):
+        ended = []
+
+        def end_the_share_first(execute, sql, params, many, context):
+            if not ended and 'FROM "origin_externalgrant"' in sql and "SELECT" in sql:
+                ended.append(True)
+                external_grants.revoke_grant(self.project_share, self.host)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(end_the_share_first):
+            admitted = external_grants.belongs_without_a_share(
+                self.team.team_id, self.partner_person.id
+            )
+
+        self.assertTrue(ended)
+        self.assertFalse(admitted)
 
     def test_their_request_to_join_is_not_filed(self):
         chat = self._chat()
