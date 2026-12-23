@@ -76,6 +76,7 @@ from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from origin.models.common.api_key_models import ApiKey
+from origin.models.common.app_session_models import AppSession
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.security_event_models import (
     SecurityAction,
@@ -236,14 +237,17 @@ class Command(BaseCommand):
                 user_id=user_id, expires_at__gt=now, blacklistedtoken__isnull=True
             )
         )
-        if not user.is_active and not keys and not tokens:
+        phones = AppSession.objects.filter(user_id=user_id, expires_at__gt=now)
+        phone_count = phones.count()
+        if not user.is_active and not keys and not tokens and not phone_count:
             self._say(f"user {user_id}: already cut off (inactive, no live keys or sessions).")
             return
         was_active = bool(user.is_active)
         self._say(
             f"user {user_id}: "
             f"{'deactivate' if was_active else 'already inactive'}; "
-            f"revoke {len(keys)} API key(s); blacklist {len(tokens)} refresh token(s)."
+            f"revoke {len(keys)} API key(s); blacklist {len(tokens)} refresh token(s); "
+            f"sign out {phone_count} phone app(s)."
         )
         if self.dry_run:
             return
@@ -255,6 +259,7 @@ class Command(BaseCommand):
             BlacklistedToken.objects.bulk_create(
                 [BlacklistedToken(token=t) for t in tokens], ignore_conflicts=True
             )
+            phones.delete()
             # Ends the access tokens already out, also after a later reactivation, and closes the
             # open sockets after commit (MIP-2241).
             end_other_sessions(user)
@@ -268,6 +273,7 @@ class Command(BaseCommand):
                     api_keys_revoked=len(keys),
                     api_key_ids=[str(k.id) for k in keys[:_KEY_IDS_MAX]],
                     refresh_tokens_blacklisted=len(tokens),
+                    phone_sessions_ended=phone_count,
                 ),
             )
         self.stdout.write(f"  recorded as security event {event.event_id}.")

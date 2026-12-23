@@ -178,6 +178,12 @@ REGISTRY = {
     # views.chat.pm_card_facets_views
     "origin.views.chat.pm_card_facets_views.PmCardFacetsView": checked("_verify_member_or_404"),
     # views.chat.pin_flag_views
+    "origin.views.chat.draft_views.ChatDraftListView": self_only(
+        "the caller's own drafts (user_id=request.user); the request names no chat or person"
+    ),
+    "origin.views.chat.draft_views.ChatDraftView": self_only(
+        "discards the caller's own draft: looked up by id and request.user together"
+    ),
     "origin.views.chat.pin_flag_views.FlagListView": self_only("the caller's own flags"),
     "origin.views.chat.pin_flag_views.FlagView": checked("_verify_message_member"),
     "origin.views.chat.pin_flag_views.MessageReminderListView": self_only(
@@ -581,6 +587,31 @@ REGISTRY = {
     ),
     "origin.views.common.oauth_views.OAuthInitiateView": public(
         "starts a provider sign-in; issues the signed state the callback checks"
+    ),
+    # views.common.app_session_views (MIP-3484; 404 until APP_SESSION_ENABLED; not for browsers)
+    "origin.views.common.app_session_views.AppPasswordView": public(
+        "sign-in: the password is the credential, with the web's checks and limits"
+    ),
+    "origin.views.common.app_session_views.AppMfaView": public(
+        "sign-in, second step: the pending token of the password step plus a code; per-account lock"
+    ),
+    "origin.views.common.app_session_views.AppPasskeyOptionsView": public(
+        "a sign-in challenge; names no account and lists no passkey"
+    ),
+    "origin.views.common.app_session_views.AppPasskeyVerifyView": public(
+        "sign-in: the passkey's signature is the credential"
+    ),
+    "origin.views.common.app_session_views.AppSecondStepOptionsView": public(
+        "second step: needs the pending token of the password step"
+    ),
+    "origin.views.common.app_session_views.AppSecondStepView": public(
+        "second step: the pending token plus that person's own passkey"
+    ),
+    "origin.views.common.app_session_views.AppSessionRenewView": public(
+        "the renewal token is the credential; works once, a used one ends the session"
+    ),
+    "origin.views.common.app_session_views.AppSessionEndView": public(
+        "sign-out: ends only the session its renewal token belongs to"
     ),
     # views.common.app_signin_views (MIP-3495; 404 until APP_BROWSER_SIGNIN_ENABLED)
     "origin.views.common.app_signin_views.AppSignInStartView": public(

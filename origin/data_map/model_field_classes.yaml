@@ -924,6 +924,21 @@ origin.ProjectSavedTaskFilter:
   created_by: none
   ts_created_at: none
   ts_updated_at: none
+origin.AppSession:
+  id: none
+  user: none
+  client_id: none
+  token_version: none
+  password_stamp: none
+  ts_authenticated_at: none
+  held_hash: none
+  successors: none
+  replaced_hash: none
+  ts_replaced_at: none
+  generation: none
+  ts_created_at: none
+  ts_renewed_at: none
+  expires_at: none
 origin.AppSignInGrant:
   id: none
   kind: none
@@ -944,6 +959,19 @@ origin.AppSignInGrant:
 origin.AppSignInUsedTicket:
   ticket_hash: none
   expires_at: none
+origin.ChatDraft:
+  id: none
+  user: none
+  channel: none
+  thread_root: none
+  body: content
+  body_text: content
+  app: none
+  api_key: none
+  mcp_connection: none
+  expires_at: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.AutomationRule:
   id: none
   team: none

@@ -21,7 +21,11 @@ from origin.services.throttles import CACHE_ERRORS, throttle_cache
 
 TTL_SECONDS = 300
 CHALLENGE_BYTES = 32
-PURPOSES = frozenset({"register", "signin", "second_step", "reauth"})
+PURPOSES = frozenset(
+    # The two of the phone app are its own (MIP-3484): a challenge made for a web page cannot be
+    # spent on the app's routes, nor the other way round.
+    {"register", "signin", "second_step", "reauth", "app_signin", "app_second_step"}
+)
 _PREFIX = "webauthn:chal:"
 _ID_BYTES = 24
 

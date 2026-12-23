@@ -60,10 +60,12 @@ from oauth2_provider.models import (
     get_refresh_token_model,
 )
 
+from origin.models.chat.draft_models import ChatDraft
 from origin.models.chat.personal_tag_models import PersonalChannelTag
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup
 from origin.models.chat.unified_models import ReadCursor
 from origin.models.common.api_key_models import ApiKey
+from origin.models.common.app_session_models import AppSession
 from origin.models.common.app_signin_models import AppSignInGrant
 from origin.models.common.briefing_models import MemberBriefingState
 from origin.models.common.erasure_models import ErasureObjectType
@@ -285,6 +287,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     WebAuthnUserHandle.objects.filter(user=user).delete()
     # A browser sign-in still on its way to an app (MIP-3495).
     AppSignInGrant.objects.filter(user=user).delete()
+    # Signed-in phones (MIP-3484).
+    AppSession.objects.filter(user=user).delete()
     # OAuth grants hold live third-party refresh tokens. With OAUTH_REVOKE_ON_DISCONNECT on they are
     # also revoked at the provider, once the erasure commits (MIP-1790); off, this is the plain delete.
     grants = oauth_revoke.capture(ConnectedAccount.objects.filter(user=user))
@@ -328,6 +332,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     # Assignments carry no user column by design — they cascade from the
     # tag, whose owner IS the user.
     PersonalChannelTag.objects.filter(user=user).delete()
+    # Drafts not sent yet (MIP-3525): their own words, and no cascade on a soft delete.
+    ChatDraft.objects.filter(user=user).delete()
     user.member_events.all().delete()  # what their AI apps opened (MIP-1143)
     user.agent_calls.all().delete()  # what their AI apps called (MIP-2006)
     purge_item_activity(user.pk)  # the per-day table (MIP-1084)

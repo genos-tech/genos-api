@@ -16,6 +16,7 @@ from oauth2_provider.models import (
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
+from origin.services import chat_drafts
 from origin.services.security_events import record_security_event
 
 
@@ -44,6 +45,7 @@ def revoke_connection(connection: McpConnection, *, metadata: dict | None = None
     explicit disconnect passes none, so its row is what it always was."""
     with transaction.atomic():
         connection.revoke()
+        chat_drafts.erase_for_connection(connection.id)
         end_tokens(connection.user, connection.application)
         record_security_event(
             SecurityAction.MCP_DISCONNECTED,

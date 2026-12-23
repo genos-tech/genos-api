@@ -67,6 +67,9 @@ BIND_COOKIE_PATH = "/api/v2/oauth/"
 SESSION_WEB_COOKIE = "web_cookie"
 SESSION_APP = "app_session"
 
+# The phone app's `client_id`.
+PHONE = "phone"
+
 
 @dataclass(frozen=True)
 class NativeApp:
@@ -82,9 +85,9 @@ NATIVE_APPS: dict[str, NativeApp] = {
     for app in (
         # Shows genosai.dev, so it uses the normal web session.
         NativeApp("desktop", ("dev.genosai.desktop:/oauth",), SESSION_WEB_COOKIE),
-        # Its session is MIP-3484. Until that registers a maker, a phone sign-in is refused at
-        # the start.
-        NativeApp("phone", ("dev.genosai.app:/oauth",), SESSION_APP),
+        # Keeps a renewal token of its own (`services/app_sessions.py`). While that is switched
+        # off, a phone sign-in is refused at the start.
+        NativeApp(PHONE, ("dev.genosai.app:/oauth",), SESSION_APP),
     )
 }
 

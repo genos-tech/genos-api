@@ -223,14 +223,15 @@ class SignInMfaView(ObjectBodyMixin, APIView):
                 status.HTTP_401_UNAUTHORIZED,
             )
 
+        return self.signed_in(request, user, {"method": "password", "second_factor": method})
+
+    def signed_in(self, request, user, metadata: dict):
+        """The answer once the code is right. The phone app has its own (`app_session_views`)."""
         refresh = CustomTokenObtainPairSerializer.get_token(user)
         if jwt_api_settings.UPDATE_LAST_LOGIN:
             update_last_login(None, user)
         record_security_event(
-            SecurityAction.SIGNIN_SUCCEEDED,
-            request=request,
-            actor=user,
-            metadata={"method": "password", "second_factor": method},
+            SecurityAction.SIGNIN_SUCCEEDED, request=request, actor=user, metadata=metadata
         )
         response = JsonResponse(
             _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
