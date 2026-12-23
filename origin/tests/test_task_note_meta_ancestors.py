@@ -113,12 +113,14 @@ class AncestorsAreRootFirst(Base):
                     "title": "Launch",
                     "displayId": f"RM-{backing.project_task_number}",
                     "isMilestone": True,
+                    "status": backing.status,
                 },
                 {
                     "taskId": a.task_id,
                     "title": "A",
                     "displayId": f"RM-{a.project_task_number}",
                     "isMilestone": False,
+                    "status": a.status,
                 },
             ],
         )
@@ -206,6 +208,51 @@ class AWalkThatCannotRunAway(Base):
         self.assertEqual(row["ancestors"], [])
         self.assertIsNone(row["parentTaskTitle"])
         self.assertNotIn("THEIR SECRET", str(row))
+
+
+class MilestoneStatusIsSent(Base):
+    """MIP-3422: the sidebar hides Closed / Rejected milestone folders, so every ancestor carries its
+    status and a milestone's own note carries `taskStatus`. Read fresh each time (no cache)."""
+
+    def test_ancestors_and_the_own_task_carry_their_status(self):
+        backing, milestone = self.milestone("Launch")
+        a = self.task("A", backing, milestone=milestone, status="WIP")
+        self.note(a)
+        self.note(backing)
+        TaskMaster.objects.filter(task_id=backing.task_id).update(status="Closed")
+        rows = self.meta()
+        chain = rows["Note on A"]["ancestors"]
+        self.assertEqual([(x["title"], x["status"]) for x in chain], [("Launch", "Closed")])
+        self.assertEqual(rows["Note on A"]["taskStatus"], "WIP")
+        self.assertEqual(rows["Note on Launch"]["taskStatus"], "Closed")
+        self.assertTrue(rows["Note on Launch"]["isMilestone"])
+
+    def test_a_status_change_shows_on_the_next_read(self):
+        backing, milestone = self.milestone("Launch")
+        a = self.task("A", backing, milestone=milestone)
+        self.note(a)
+        self.assertEqual(self.meta()["Note on A"]["ancestors"][0]["status"], backing.status)
+        TaskMaster.objects.filter(task_id=backing.task_id).update(status="Rejected")
+        self.assertEqual(self.meta()["Note on A"]["ancestors"][0]["status"], "Rejected")
+
+    def test_the_create_response_carries_them_too(self):
+        backing, milestone = self.milestone("Launch")
+        a = self.task("A", backing, milestone=milestone)
+        res = self.client.post(
+            "/api/v2/note/task/",
+            {
+                "team_id": str(self.team.team_id),
+                "user_id": str(self.user.id),
+                "project_id": self.project.project_id,
+                "task_id": a.task_id,
+                "title": "Fresh",
+                "body": [],
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(res.json()["ancestors"][0]["status"], backing.status)
+        self.assertEqual(res.json()["taskStatus"], a.status)
 
 
 class OneQueryPerLevelNotPerNote(Base):
