@@ -570,6 +570,18 @@ class ShippedRateCardTests(SimpleTestCase):
                 lp = p.long_prompt
                 self.assertEqual((lp.input, lp.output, lp.cached_input, lp.cache_write), long)
 
+    def test_gemini_4_neon_is_priced_from_googles_pricing_page(self):
+        """https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing,
+        global endpoint, read 2026-12-23 (MIP-2465). One card: no long-prompt price is listed."""
+        p = self.cat.price_for("gemini-4-neon")
+        self.assertEqual(
+            (p.input, p.output, p.cached_input, p.cache_write), (3.0, 15.0, 0.15, 3.75)
+        )
+        self.assertIsNone(p.long_prompt)
+        caps = settings.SEARCH_ENGINE["TIER_QUOTAS"]
+        for tier, middle_cap in (("free", 10), ("core", 12), ("pro", 25), ("max", 50)):
+            self.assertEqual(caps[tier]["model_daily"]["gemini-4-neon"], middle_cap, tier)
+
     def test_every_model_declares_all_four_rates(self):
         for entry in self.cat.catalog:
             p = self.cat.price_for(entry["model"])

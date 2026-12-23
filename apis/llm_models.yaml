@@ -61,7 +61,7 @@
 #                  The user-facing "light / middle / highend" choice is
 #                  simply LIST POSITION: three entries per provider,
 #                  cheapest first. The two usually agree. They do not
-#                  agree for Gemini, whose priciest model ($2/$12) is
+#                  agree for Gemini, whose priciest model ($3/$15) is
 #                  still only mid-cost — so Gemini has no `highend`
 #                  entry at all, and that is correct: Gemini is the
 #                  cheap provider and its rungs get generous caps.
@@ -152,8 +152,8 @@
 #                  one request each, and it is the only proof.
 #
 #  Prices verified 2026-11-01; the OpenAI rungs,
-#  text-embedding-3-small and gemini-4-hydrogen on 2026-11-27. Re-check on every swap; they
-#  move.
+#  text-embedding-3-small and gemini-4-hydrogen on 2026-11-27; gemini-4-neon
+#  on 2026-12-23. Re-check on every swap; they move.
 # =====================================================================
 
 version: 1
@@ -184,7 +184,7 @@ version: 1
 #  reports in JPY (normalized).
 #
 rate_card:
-    label: "2026-11-27"
+    label: "2026-12-23"
 
     # USD is the BASE unit of the whole cost system — it is what every
     # provider actually invoices. `fx_jpy_per_usd` is stamped onto each
@@ -367,34 +367,33 @@ providers:
           # umbrella `llm_ask_daily`, i.e. the default model is effectively
           # unmetered — which is exactly what it must be.
 
-        - model: gemini-3.1-pro-preview
+        - model: gemini-4-neon
           class: middle
-          label: Gemini 3.1 Pro Preview
+          label: Gemini 4 Neon
           note: Extended thinking, for the hardest questions.
-          price: { input: 2.00, output: 12.00, cached_input: 0.20, cache_write: 2.00 }
+          # Global endpoint, USD per 1M tokens, one card (no long-prompt
+          # price is listed): https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing
+          # read 2026-12-23. `cache_write` is the price Google lists as
+          # effective 2027-01-12; the page gives none before that date.
+          price: { input: 3.00, output: 15.00, cached_input: 0.15, cache_write: 3.75 }
           # Gemini's TOP rung as the user sees it (third of three), but
-          # cost class `middle` — at $2/$12 it is nowhere near the
-          # ~JPY60-70/ask premium band that opus-5 and sol occupy, and a
-          # cap sized for those would be gratuitously tight here.
-          # Unchanged from the previous catalog, where it was also mid.
+          # cost class `middle`: $3/$15 is far from the ~JPY60-70/ask
+          # premium band, and `highend` is 0 a day on free and core,
+          # which would remove high effort there.
           #
-          # gemini-4-neon ($3/$15) was chosen to take this rung (MIP-2366)
-          # and is NOT listed yet: Google's model page says it "is available
-          # to verified enterprise customers in select regions" (read
-          # 2026-11-27) and our access is not confirmed. Confirm it with one
-          # call on the production project before listing it.
-          #
-          # Two caveats worth knowing:
-          #   * the Flash line above reportedly beats it on coding at
-          #     lower cost, so this is a thinking-depth rung, not a
-          #     quality-dominance one.
-          #   * Price steps to $4.00/$18.00 above 200K context, and the
-          #     57-tool prefix means Genos reaches long contexts on
-          #     ordinary asks — the effective rate is often the higher
-          #     one. That is the main reason not to make it the default.
-          #
-          # Keep the `-preview` suffix: GA reporting is contradictory and
-          # this id is the one known to serve.
+          # The same request rules as Hydrogen above. Model page, read
+          # 2026-12-23 (MIP-2465):
+          # https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-neon
+          # HIGH is Neon's own default, and the rung it took over ran on
+          # that model's default too.
+          replaces: [gemini-3.1-pro-preview]
+          thinking_level: high
+          explicit_cache: false
+          group_parallel_calls: true
+          supports_temperature: false
+          # Google describes Neon as available to verified enterprise
+          # customers in select regions; one call on the production
+          # project, location global, answered on 2026-12-23.
           #
           # Gemini has no `highend` entry: Google's premium-band models
           # (Gemini 4 Argon and Carbon) are kept out of the picker on
@@ -567,9 +566,8 @@ providers:
 #  worst case per class did not move:
 #    light   gemini-4-hydrogen $1.50/$7.50 (the sizing used gpt-5.6-luna
 #            at $1/$6; luna is now $0.20/$1.20)
-#    middle  gpt-5.6-terra and gemini-3.1-pro-preview $2/$12 (the 2026-07
-#            sizing used $3/$15, so the worst case at the middle cap is
-#            lower than these caps were sized for)
+#    middle  gemini-4-neon $3/$15, what the 2026-07 sizing used (gpt-5.6-terra
+#            is $2/$12)
 #    highend gpt-5.6-sol    $5/$30  (unchanged)
 #  and the mid rung count is still 3, while premium DROPPED from 3 to 2
 #  (claude-opus-4-7 + 4-8 collapsed into one Opus rung; now 5.5 at $4/$20). Worst-case
