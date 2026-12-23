@@ -22,10 +22,16 @@ from origin.tests.railway_ts import env_values
 from origin.tests.test_base import BaseAPITestCase
 from origin.tests.test_railway_schedule_tick_env import RAILWAY_TS
 
-LATELY = NOW + 300  # so that nobody has been alone for ten minutes
+# A second so recent that nobody has been alone for ten minutes. `RepairBase` takes it for each test.
+LATELY = 0
 
 
 class RepairBase(HuddleMixin, BaseAPITestCase):
+    def setUp(self):
+        global LATELY
+        super().setUp()
+        LATELY = int(time.time()) - 60
+
     def repair(self):
         self.push.reset_mock()
         self.asked.clear()
