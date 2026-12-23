@@ -27,8 +27,9 @@ builders) — keep it that way or the two go circular.
 import logging
 
 from django.conf import settings
+from django.db.models import Exists, OuterRef
 
-from origin.models.chat.unified_models import ActivityType, ChannelKind
+from origin.models.chat.unified_models import ActivityType, ChannelKind, Message
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
@@ -212,3 +213,32 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
             EmailNotificationEvent.objects.bulk_create(rows)
     except Exception as exc:  # noqa: BLE001 — never break the caller
         logger.warning("[email] message enqueue error for %s: %s", getattr(message, "id", "?"), exc)
+
+
+def erase_queued_message_emails(message) -> int:
+    """Take a deleted message's plain-message rows out of the outbox; rows already sent stay.
+
+    Such a row (`enqueue_email_for_message`) holds the text and a link to the chat, not to the
+    message, so it is found by who wrote it and when: this sender's rows in this chat, written
+    from the message's sending until their next message there. That also covers a row that
+    quotes the text as it was before an edit."""
+    if message.channel_id is None:
+        return 0
+    next_by_then = Message.objects.filter(
+        channel_id=message.channel_id,
+        sender_id=message.sender_id,
+        ts_sent_at__gt=message.ts_sent_at,
+        ts_sent_at__lte=OuterRef("ts_created_at"),
+    )
+    return EmailNotificationEvent.objects.filter(
+        ~Exists(next_by_then),
+        status__in=(
+            EmailNotificationEvent.STATUS_PENDING,
+            EmailNotificationEvent.STATUS_SENDING,
+        ),
+        category="chats",
+        url__startswith="/workspace/chat/",
+        url__endswith=f"/{message.channel_id}",
+        actor_name=getattr(message.sender, "username", None) or "Someone",
+        ts_created_at__gte=message.ts_sent_at,
+    ).delete()[0]
