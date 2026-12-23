@@ -48,6 +48,7 @@ from origin.services.throttles import AuthThrottle, WindowRateThrottle
 from origin.views.utils.request_validators import body_object
 
 from .base_auth_api_view import AuthenticatedAPIView
+from .object_body import TEXT_PARSERS
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +228,7 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
     queryset = User.objects.all()
     # Anyone may register; an invite signup also signs in.
     permission_classes = [permissions.AllowAny, SignInRequestAllowed]
+    parser_classes = TEXT_PARSERS
     throttle_classes = [SignUpThrottle]
 
     def get_serializer_class(self):
@@ -414,6 +416,7 @@ def _signed_in_response(user_data: dict, access: str) -> dict:
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer  # Use custom serializer
     permission_classes = [permissions.AllowAny, SignInRequestAllowed]
+    parser_classes = TEXT_PARSERS
     # Burst + sustained pair: the burst cap stops fast credential
     # stuffing, the sustained cap stops the slow variant that stays
     # under it. Successful sign-ins count too, but 300/hour/IP is far
