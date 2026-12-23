@@ -14,13 +14,14 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 
 from origin.models.common.inbox_models import InboxItems
+from origin.models.common.team_models import TeamMaster
 from origin.services import realtime_push
 from origin.services.inbox_rows import update_inbox_rows
 from origin.services.pr_needs_you import KIND_CI_FAILING, resolve_items
 
 from .test_base import BaseAPITestCase
 from .test_railway_schedule_tick_env import RAILWAY_TS, _env_names
-from .test_team_ownership_claim import RESPOND_URL, ClaimTestCase
+from .test_team_ownership_claim import FINALIZE_URL, RESPOND_URL, ClaimTestCase
 
 ORIGIN = Path(__file__).resolve().parents[1]
 PR_URL = "https://github.com/acme/app/pull/1"
@@ -98,9 +99,29 @@ class AnsweredClaimIsReadTests(ClaimTestCase):
                 self.assertEqual(resp.status_code, 200, resp.content)
                 self.assertTrue(InboxItems.objects.get(item_id=item_id).is_read)
 
+    def test_finalizing_an_unanswered_claim_reads_it(self):
+        item_id = self.file_claim().json()["itemId"]
+        self.expire(item_id)
+
+        resp = self.as_(self.editor).post(FINALIZE_URL, {"item_id": item_id}, format="json")
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertTrue(InboxItems.objects.get(item_id=item_id).is_read)
+
+    def test_a_claim_overtaken_by_a_transfer_is_read_too(self):
+        item_id = self.file_claim().json()["itemId"]
+        self.expire(item_id)
+        TeamMaster.objects.filter(team_id=self.team.team_id).update(owner_id=self.viewer.id)
+
+        resp = self.as_(self.editor).post(FINALIZE_URL, {"item_id": item_id}, format="json")
+
+        self.assertEqual(resp.status_code, 409, resp.content)
+        item = InboxItems.objects.get(item_id=item_id)
+        self.assertEqual((item.request_status, item.is_read), ("rejected", True))
+
 
 class NoBulkChangeSkipsTheClockTests(SimpleTestCase):
-    def test_an_update_of_read_state_or_status_moves_ts_updated_at(self):
+    def test_a_bulk_change_of_read_state_or_status_moves_the_clock_and_says_so(self):
         offenders = []
         for path in sorted(ORIGIN.rglob("*.py")):
             if {"tests", "migrations", "evals"} & set(path.relative_to(ORIGIN).parts):
@@ -108,16 +129,20 @@ class NoBulkChangeSkipsTheClockTests(SimpleTestCase):
             source = path.read_text()
             if "InboxItems" not in source:
                 continue
-            for node in ast.walk(ast.parse(source)):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            for function in ast.walk(ast.parse(source)):
+                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
-                names = {k.arg for k in node.keywords}
-                if (
-                    node.func.attr == "update"
-                    and names & {"is_read", "request_status"}
-                    and "ts_updated_at" not in names
-                ):
-                    offenders.append(f"{path.relative_to(ORIGIN)}:{node.lineno}")
+                pushes = "push_inbox_changed" in ast.get_source_segment(source, function)
+                for node in ast.walk(function):
+                    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                        continue
+                    names = {k.arg for k in node.keywords}
+                    if (
+                        node.func.attr == "update"
+                        and names & {"is_read", "request_status"}
+                        and not ("ts_updated_at" in names and pushes)
+                    ):
+                        offenders.append(f"{path.relative_to(ORIGIN)}:{node.lineno}")
         self.assertEqual(
             offenders, [], "use origin.services.inbox_rows.update_inbox_rows for these"
         )

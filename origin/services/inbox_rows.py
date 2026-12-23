@@ -15,13 +15,16 @@ from origin.services import realtime_push
 def update_inbox_rows(rows: QuerySet, **changes) -> int:
     """`rows.update(**changes)`, moving `ts_updated_at` and telling each receiver's open app.
     Returns how many rows changed."""
-    # Read before the update: the filter on `rows` may no longer match afterwards.
-    receivers = set(rows.values_list("receiver_id", "team_id"))
-    if not receivers:
+    # Read before the update (the filter may no longer match afterwards), and update only
+    # those rows, so none is changed without its receiver being told.
+    matched = list(rows.values_list("pk", "receiver_id", "team_id"))
+    if not matched:
         return 0
-    updated = rows.update(ts_updated_at=timezone.now(), **changes)
+    updated = rows.filter(pk__in=[pk for pk, _, _ in matched]).update(
+        ts_updated_at=timezone.now(), **changes
+    )
     if updated:
-        for receiver_id, team_id in receivers:
+        for receiver_id, team_id in {(receiver, team) for _, receiver, team in matched}:
             if receiver_id is not None:
                 realtime_push.push_inbox_changed(receiver_id, team_id)
     return updated

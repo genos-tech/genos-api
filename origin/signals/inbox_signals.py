@@ -7,9 +7,10 @@ A `post_save` receiver covers every writer that goes through `.create()` / `.sav
 of them today, and any added later. It says THAT the inbox changed (`realtime_push`), never what is
 in it.
 
-`bulk_create` and `QuerySet.update()` send no `post_save`; a caller using one calls
-`realtime_push.push_inbox_changed` itself (`InboxMarkReadView` and
-`member_removal.withdraw_join_requests` do).
+`bulk_create` and `QuerySet.update()` send no `post_save`, and `update()` moves no
+`ts_updated_at` either. A bulk change of read state or status goes through
+`services.inbox_rows.update_inbox_rows`, which does both (`InboxMarkReadView` and
+`member_removal.withdraw_join_requests` do both themselves).
 """
 
 from django.db.models.signals import post_save
