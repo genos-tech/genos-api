@@ -119,6 +119,7 @@ import difflib
 import json
 import logging
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -137,7 +138,7 @@ from origin.search_engine.agent.tools import (
     search_window,
 )
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
-from origin.services import note_tags
+from origin.services import note_tags, webpush_dispatch
 from origin.services import task_questions as task_questions_service
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
@@ -3779,7 +3780,12 @@ def call(
         # the tool gets the client's bytes. Only the call into `run`; `args` stays as sent for the
         # checks above and `augment`/`record_use` below.
         # MIP-2673: notes which project each task the tool loads is in, for the web addresses.
-        with result_links.collecting() as projects:
+        # A question's row is filed by `augment`, after the comment has raised its activities: the
+        # push waits for it, so its icon number counts the question (MIP-3446).
+        holds = (
+            webpush_dispatch.activity_pushes_held() if mcp_args.get("question") else nullcontext()
+        )
+        with holds, result_links.collecting() as projects:
             payload = (
                 runner(args, ctx)
                 if runner

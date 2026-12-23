@@ -16,6 +16,8 @@ fan-out and full per-object mute parity land in later phases.
 import copy
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from django.conf import settings
 from django.db import transaction
@@ -374,7 +376,8 @@ def _queue_push(
 
     `team_id` is the team the push is about. It only decides the icon
     badge: the number is the requests and chats the app would show for that
-    team (see `services/unread_badge`; the Activity feed is left to the app).
+    team, plus the agents' open questions (see `services/unread_badge`; the Activity feed is
+    left to the app).
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
     It never affects WHO is pushed.
@@ -442,6 +445,26 @@ def _off_request(key: str, fn, *args, **kwargs) -> None:
     """Run a gating-and-send step on the after-save pool (MIP-2731). The email enqueue is not
     queued there: its outbox row is what makes the email durable."""
     after_save.submit(after_save.WEBPUSH, key, lambda: fn(*args, **kwargs))
+
+
+# The activity pushes waiting for `activity_pushes_held` to end; None outside such a block.
+_held: ContextVar[list | None] = ContextVar("webpush_held", default=None)
+
+
+@contextmanager
+def activity_pushes_held():
+    """Send the activity Web Push when the block ends, not as the activities are written: for a
+    writer that files, after them, a row the icon badge counts (an agent's question, MIP-3446).
+    Sent also when the block raises: the activities that committed are still news. Inside a
+    transaction that outlives the block, the push follows the commit as usual."""
+    held: list = []
+    token = _held.set(held)
+    try:
+        yield
+    finally:
+        _held.reset(token)
+        for activities in held:
+            _off_request("activities", dispatch_push_for_activities, activities)
 
 
 def dispatch_push_for_activities(activities) -> None:
@@ -514,7 +537,12 @@ def schedule_push_for_activities(activities) -> None:
 
     def _run():
         # Copies: the caller may go on using its own rows while the pool reads these.
-        _off_request("activities", dispatch_push_for_activities, [copy.copy(a) for a in acts])
+        copies = [copy.copy(a) for a in acts]
+        held = _held.get()
+        if held is None:
+            _off_request("activities", dispatch_push_for_activities, copies)
+        else:
+            held.append(copies)
         from origin.services.email_enqueue import enqueue_email_for_activities
 
         enqueue_email_for_activities(acts)
