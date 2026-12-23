@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.services.archive import archived_project_response
+from origin.services.task_collaborators import collaborators_prefetch
 from origin.services.task_milestone_conversion import (
     ConversionRefused,
     convert_milestone_to_task,
@@ -86,7 +87,9 @@ class ConvertTaskToMilestoneView(AuthenticatedAPIView):
 
         milestone = (
             MilestoneMaster.objects.select_related("task", "reporter", "project")
-            .prefetch_related("milestone_assignees__user", "task__collaborators")
+            .prefetch_related(
+                "milestone_assignees__user", collaborators_prefetch("task__collaborators")
+            )
             .get(milestone_id=milestone.milestone_id)
         )
         return Response(
