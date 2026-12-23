@@ -700,5 +700,11 @@
     "write": false,
     "destructive": false,
     "switch": "GENOS_SKILLS"
+  },
+  {
+    "name": "create_chat_draft",
+    "write": true,
+    "destructive": false,
+    "switch": "CHAT_DRAFTS_ENABLED"
   }
 ]

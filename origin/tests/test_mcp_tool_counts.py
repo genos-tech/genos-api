@@ -49,11 +49,12 @@ MCP_ONLY = 25
 # setting AGENT_CHANGE_READS is on (off by default). MIP-2834 added a sixth, a read:
 # `get_my_agent_track_record`, published only while AGENT_TRACK_RECORD is on (off by default).
 # MIP-3285 added a seventh, a write: `record_question_answer`, published only while AGENT_QUESTIONS is on
-# (off by default).
+# (off by default). MIP-3520 added an eighth, a write: `create_chat_draft`, published only while
+# CHAT_DRAFTS_ENABLED is on (off by default).
 # `SKILLS_GATED` are the three skills reads;
 # `SETTING_GATED` is all of them.
 SKILLS_GATED = 3
-SETTING_GATED = 7
+SETTING_GATED = 8
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
 MCP_ONLY_READS = 10
 MCP_ONLY_WRITES = 15
@@ -122,6 +123,7 @@ class McpToolCountTests(SimpleTestCase):
                 "AGENT_CHANGE_READS",
                 "AGENT_TRACK_RECORD",
                 "AGENT_QUESTIONS",
+                "CHAT_DRAFTS_ENABLED",
             },
         )
         record = [t for t in self.gated if t.setting == "AGENT_TRACK_RECORD"]

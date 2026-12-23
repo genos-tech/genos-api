@@ -229,6 +229,7 @@ NO_SINGLE_ITEM = frozenset(
         "update_my_schedule",
         "delete_my_schedule",
         "run_my_schedule",
+        "create_chat_draft",  # a chat is no single item
     }
 )
 
