@@ -37,6 +37,9 @@ class SecurityAction(models.TextChoices):
     # The first ends the session, the second is only noted (once per renewal).
     RENEWALS_CROSSED = "session.renewals_crossed", "Phone signed out: session renewed twice at once"
     DROPPED_TOKEN_USED = "session.dropped_token_used", "Phone: outdated session token used"
+    # From the list of signed-in phones in Settings (MIP-3538). One row for one press; the count
+    # says how many phones.
+    PHONE_SIGNED_OUT = "session.phone_signed_out", "Phone signed out from Settings"
     PASSWORD_RESET_REQUESTED = "password.reset_requested", "Password reset requested"
     PASSWORD_RESET = "password.reset", "Password reset"
     MCP_CONNECTED = "mcp.connected", "AI app connected"

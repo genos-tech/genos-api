@@ -38,5 +38,7 @@ class SessionJWTAuthentication(JWTAuthentication):
         if APP_GENERATION_CLAIM in validated_token:
             from origin.services import app_sessions  # noqa: PLC0415 - it imports this module
 
+            if app_sessions.was_signed_out(validated_token):
+                raise AuthenticationFailed("This session has ended.", code="session_ended")
             app_sessions.note_delivered(validated_token, user)
         return user

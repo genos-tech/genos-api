@@ -17,11 +17,13 @@ stores a hash. Which function holds which rule:
 * the security log also says when the access token of a dropped renewal is used (`note_delivered`);
 * the session ends with the account's other sessions: a new password, a raised token version, an
   account that is closed (`_still_open`);
+* a person can see their signed-in phones and sign them out (`signed_in`, `sign_out`);
 * it ends when unused for `IDLE`, and `LONGEST` after the sign-in in any case;
 * "this session is over" (`SessionOver`) is an answer of its own. The app signs the person out on
   that one only, so nothing else may be reported as it.
 
-The views are in `views/common/app_session_views.py`. Behind `APP_SESSION_ENABLED`, off by default.
+The app's views are in `views/common/app_session_views.py`, those of the Settings page in
+`views/common/signed_in_phones_views.py`. Behind `APP_SESSION_ENABLED`, off by default.
 Only signing out works without it.
 """
 
@@ -46,7 +48,8 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import AccessToken
 
 from origin.models.common.app_session_models import AppSession
-from origin.services import security_events
+from origin.services import security_events, throttles
+from origin.services.realtime_push import push_user_disconnect
 from origin.services.recent_auth import AUTH_TIME_CLAIM
 from origin.services.session_auth import (
     APP_GENERATION_CLAIM,
@@ -288,6 +291,61 @@ def end(token):
             return None
         session.delete()
     return session.user
+
+
+# ---- for the person, in Settings ---------------------------------------------------------------
+
+
+def signed_in(user) -> list[AppSession]:
+    """The phones this person is signed in on, the last used first."""
+    now = timezone.now()
+    return [s for s in _of(user).order_by("-ts_renewed_at") if _still_open(s, now)]
+
+
+def sign_out(user, session_id: Optional[uuid.UUID] = None) -> int:
+    """End one session of this person, or all of them. Answers how many were still open."""
+    with transaction.atomic():
+        rows = _of(user).select_for_update(of=("self",))
+        if session_id is not None:
+            rows = rows.filter(pk=session_id)
+        sessions, now = list(rows), timezone.now()
+        AppSession.objects.filter(pk__in=[s.pk for s in sessions]).delete()
+    for session in sessions:
+        _remember_signed_out(session.id.hex)
+    if sessions:
+        # Closes every open socket of this person. Sockets looks at the token only when it opens: the
+        # web and the other phones come back by themselves, a phone signed out here does not.
+        push_user_disconnect(user.pk)
+    return sum(_still_open(session, now) for session in sessions)
+
+
+def _of(user):
+    return AppSession.objects.filter(user=user).select_related("user")
+
+
+def _signed_out_key(family: str) -> str:
+    return f"app_session_out:{family}"
+
+
+def _remember_signed_out(family: str) -> None:
+    """The renewal token is worth nothing without the row, but an access token lives on. For as long
+    as one can, every request that carries one is asked about (`was_signed_out`)."""
+    lifetime = int(api_settings.ACCESS_TOKEN_LIFETIME.total_seconds())
+    try:
+        throttles.throttle_cache(breaker=False).set(_signed_out_key(family), 1, lifetime)
+    except throttles.CACHE_ERRORS:
+        logger.warning("app session: signed out, and the access token runs until it expires")
+
+
+def was_signed_out(access_token) -> bool:
+    """Whether this app was signed out in Settings. Without the cache it is no, and the app finds
+    out when it renews. Only asked for the tokens of an app."""
+    try:
+        return bool(throttles.throttle_cache().get(_signed_out_key(access_token.get(FAMILY_CLAIM))))
+    except throttles.CACHE_ERRORS as exc:
+        if not isinstance(exc, throttles.CacheDown):
+            throttles._trip_breaker()
+        return False
 
 
 # ---- proof that the app has the new token ------------------------------------------------------

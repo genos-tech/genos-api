@@ -162,6 +162,7 @@ from origin.views.common.security_event_views import (
     MySecurityEventListView,
     TeamSecurityEventListView,
 )
+from origin.views.common.signed_in_phones_views import SignedInPhonesView, SignedInPhoneView
 from origin.views.common.skill_views import (
     SkillConfirmView,
     SkillCopyView,
@@ -339,6 +340,13 @@ urlpatterns = [
         "api/v2/app/session/mfa/passkey/",
         AppSecondStepView.as_view(),
         name="app_session_mfa_passkey",
+    ),
+    # The person's own signed-in phones, in Settings > Security (MIP-3538).
+    path("api/v2/user/app-sessions/", SignedInPhonesView.as_view(), name="signed_in_phones"),
+    path(
+        "api/v2/user/app-sessions/<uuid:session_id>/",
+        SignedInPhoneView.as_view(),
+        name="signed_in_phone",
     ),
     path("api/v2/app/session/renew/", AppSessionRenewView.as_view(), name="app_session_renew"),
     path("api/v2/app/session/end/", AppSessionEndView.as_view(), name="app_session_end"),
