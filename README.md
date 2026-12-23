@@ -53,8 +53,11 @@ messaging and editor collaboration live in the sibling
 | `HUDDLES_ENABLED`       | —        | Calls in chats (MIP-3530). Off (the default): every huddle route answers 404 and nothing calls LiveKit. `reminder-tick` needs it and the three below too, with the same values: it checks the open calls against LiveKit about once a minute (MIP-3531). |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | with the above | The media server, hosted or our own: its `wss://` address, and the key pair that signs join tokens and its webhooks (`POST /api/v3/huddles/webhook/`). Outside DEBUG the address must be encrypted and the secret at least 32 characters. One LiveKit project (key pair) per environment: a `huddle-…` room this database does not know is closed. |
 | `HUDDLES_TEAM_MONTHLY_MINUTES` | no | Minutes a team's huddles may use a calendar month (UTC), added up per person. Reached: nobody new gets in. Default 3000, a placeholder. |
-| `HUDDLES_END_CALLS_AT_PERCENT` | no | The running calls of a team end when it has used this much of those minutes, in percent (100 to 1000). Default 110. |
-| `HUDDLES_MAX_CALL_HOURS` | no | A call ends after this many hours (1 to 720). Default 12. `reminder-tick` ends the calls, so it needs the same values of these three; empty is the default. |
+| `HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN` | no | Another number for the teams of a plan: `free=60,core=3000`. 0 is a plan without huddles; a plan not named has the number above. Default empty. |
+| `HUDDLES_TOTAL_MONTHLY_MINUTES` | no | Minutes of all teams together in that month. Reached: nobody new gets in, whatever their team has left. Default 5000. |
+| `HUDDLES_WARN_AT_PERCENT` | no | An ops alert goes out, once a month, when this much of that total is used, in percent (1 to 100). Default 80. |
+| `HUDDLES_END_CALLS_AT_PERCENT` | no | The running calls of a team end when it has used this much of its minutes, and all calls when the total is, in percent (100 to 1000). Default 110. |
+| `HUDDLES_MAX_CALL_HOURS` | no | A call ends after this many hours (1 to 720). Default 12. `reminder-tick` ends the calls and raises the alert, so it needs the same values of these six; empty is the default. |
 | `OPENSEARCH_HOST` / `OPENSEARCH_PORT` / `OPENSEARCH_INDEX` | — | Search engine. The index defaults to `knowledge_chunks_v1`. |
 | `OPENSEARCH_ALIAS`      | —        | The alias the app queries (default `knowledge_chunks_current`). Unset, it follows the index: any `knowledge_chunks_v<N>` keeps the shared alias (a version bump re-points it), any other name gets `<index>_current`. Set it only to choose an alias name yourself. See "Isolated search runs" below. |
 | `EMBEDDING_PROVIDER`    | —        | `openai` / `vertex` — selects the embedding backend.               |

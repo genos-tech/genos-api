@@ -9,7 +9,10 @@ code of ours runs. So every pass asks LiveKit itself:
 * people who came or left without us hearing are marked so, and whoever may not be in is put out;
 * somebody who is in two calls stays in the one they came into last;
 * one person alone for `ALONE_AFTER` ends the huddle, and so does a call that has run for
-  HUDDLES_MAX_CALL_HOURS or whose team is clearly over its monthly minutes (MIP-3552).
+  HUDDLES_MAX_CALL_HOURS or whose team is clearly over its monthly minutes (MIP-3552), and every
+  call does when all teams together are over the total (MIP-3553).
+
+It also alerts the operator, once a month, before that total is reached (`_warn_of_the_total`).
 
 Runs in every pass of `message_reminder_tick`, the `reminder-tick` service, about once a minute. That
 service needs the HUDDLES_* and LIVEKIT_* settings of the web service. What fails for one room does
@@ -32,7 +35,8 @@ from django.conf import settings
 from django.utils import timezone
 
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
-from origin.services import huddles, livekit
+from origin.models.common.ops_models import OpsAlert, OpsAlertKind
+from origin.services import huddles, livekit, ops_alerts
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +61,7 @@ def repair() -> Repaired | None:
     if not huddles.enabled():
         _warn_if_forgotten(now)
         return None
+    _warn_of_the_total()
     done = Repaired()
     try:
         _repair(now, done)
@@ -75,6 +80,26 @@ def _warn_if_forgotten(now) -> None:
             "huddles: there are open ones but HUDDLES_ENABLED is off here; set it and LIVEKIT_* "
             "on this service as on the web service"
         )
+
+
+def _warn_of_the_total() -> None:
+    """One alert a month, which the ops-alert-tick service mails; another one if the total is changed
+    and most of the new one is used too."""
+    total, warn_at = settings.HUDDLES_TOTAL_MONTHLY_MINUTES, settings.HUDDLES_WARN_AT_PERCENT
+    seconds = huddles.total_seconds_this_month()
+    if not total or seconds * 100 < total * 60 * warn_at:
+        return
+    key = f"huddle_minutes:{huddles.month_start():%Y-%m}:{total}"
+    if OpsAlert.objects.filter(key=key).exists():
+        return
+    percent = seconds * 100 // (total * 60)
+    ops_alerts.raise_alert(
+        OpsAlertKind.HUDDLE_MINUTES,
+        key,
+        f"Huddles have used {percent}% of this month's minutes of all teams "
+        f"({seconds // 60:,} of {total:,})",
+        {"percent": percent, "threshold": warn_at},
+    )
 
 
 def _repair(now, done: Repaired) -> None:

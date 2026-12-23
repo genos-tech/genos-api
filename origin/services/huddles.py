@@ -17,7 +17,8 @@ before, in any chat.
 
 **Minutes (MIP-3552).** The time of a connection is added to its team's month when it ends, in the
 same transaction. At the limit nobody new gets in; `huddle_repair` ends the calls of a team that is
-clearly over it, and a call that has run too long.
+clearly over it, and a call that has run too long. The limit can differ by plan, and a second one is
+for all teams together (MIP-3553).
 
 **Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
 functions under "Taking people out", next to its genos-sockets push and never inside it: that push
@@ -40,6 +41,7 @@ from datetime import timezone as dt_timezone
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import (
+    BigIntegerField,
     BooleanField,
     Exists,
     ExpressionWrapper,
@@ -50,7 +52,7 @@ from django.db.models import (
     Subquery,
     Sum,
 )
-from django.db.models.functions import Greatest, Now
+from django.db.models.functions import Cast, Extract, Greatest, Now
 from django.utils import timezone
 
 from origin.models.chat.huddle_models import (
@@ -178,6 +180,31 @@ def month_start() -> datetime:
     return _first_of(timezone.now())
 
 
+def _running_seconds(since) -> Sum:
+    """The time of the calls that run now, from `since` on, over rows of `HuddleParticipant`."""
+    return Sum(Now() - Greatest(F("connected_at"), since))
+
+
+def total_seconds_this_month() -> int:
+    """The time of `seconds_this_month`, of all teams together: also closed ones, and the ones deleted
+    during the month. One statement, for the same reason."""
+    since = month_start()
+    finished = (
+        HuddleUsage.objects.filter(month=since.date())
+        .values("month")
+        .annotate(total=Cast(Sum("seconds"), BigIntegerField()))
+    )
+    running = (
+        HuddleParticipant.objects.filter(present=True, huddle__ended_at__isnull=True)
+        .values("present")
+        .annotate(total=Cast(Extract(_running_seconds(since), "epoch"), BigIntegerField()))
+    )
+    both = finished.values_list("total", flat=True).union(
+        running.values_list("total", flat=True), all=True
+    )
+    return sum(max(0, seconds or 0) for seconds in both)
+
+
 def seconds_this_month(team_ids) -> dict:
     """`{team id: seconds}`: the time people spent in each team's huddles this month (UTC), added up
     per person, with the calls that are running now.
@@ -190,7 +217,7 @@ def seconds_this_month(team_ids) -> dict:
             present=True, huddle__team_id=OuterRef("team_id"), huddle__ended_at__isnull=True
         )
         .values("huddle__team_id")
-        .annotate(total=Sum(Now() - Greatest(F("connected_at"), since)))
+        .annotate(total=_running_seconds(since))
     )
     teams = TeamMaster.objects.filter(team_id__in=team_ids).values_list(
         "team_id", Subquery(finished.values("seconds")), Subquery(running.values("total"))
@@ -201,23 +228,48 @@ def seconds_this_month(team_ids) -> dict:
     }
 
 
-def _check_minutes(team_id) -> None:
-    limit = settings.HUDDLES_TEAM_MONTHLY_MINUTES
-    if seconds_this_month([team_id]).get(team_id, 0) >= limit * 60:
+def minutes_of(team) -> int:
+    """The minutes this team may use in a month: its plan's own number, or the one for every team."""
+    by_plan = settings.HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN
+    minutes = settings.HUDDLES_TEAM_MONTHLY_MINUTES
+    if not by_plan:
+        return minutes
+    from origin.search_engine import quota  # noqa: PLC0415 - search_engine is heavy
+
+    return by_plan.get(quota.get_team_tier(team), minutes)
+
+
+def _check_minutes(team) -> None:
+    limit = minutes_of(team)
+    if seconds_this_month([team.pk]).get(team.pk, 0) >= limit * 60:
         raise HuddleRefused(
             "huddle_minutes_used",
-            "This team has used its huddle minutes for this month.",
+            "This team has used its huddle minutes for this month."
+            if limit
+            else "This team's plan has no huddle minutes.",
             403,
             monthlyMinutes=limit,
+        )
+    if total_seconds_this_month() >= settings.HUDDLES_TOTAL_MONTHLY_MINUTES * 60:
+        raise HuddleRefused(
+            "huddle_total_minutes_used",
+            "Genos has used all its huddle minutes for this month. New ones come on the 1st.",
+            403,
         )
 
 
 def teams_whose_calls_end(team_ids) -> set:
-    """Those of these teams that are so far over their minutes that their running calls end. A little
-    later than nobody new gets in, so that a call is not cut on the exact minute."""
-    minutes, percent = settings.HUDDLES_TEAM_MONTHLY_MINUTES, settings.HUDDLES_END_CALLS_AT_PERCENT
-    end_at = minutes * 60 * percent / 100
-    return {t for t, seconds in seconds_this_month(team_ids).items() if seconds >= end_at}
+    """Those of these teams that are so far over their minutes that their running calls end: all of
+    them when it is the total. A little later than nobody new gets in, so that a call is not cut on
+    the exact minute."""
+
+    def over(seconds, minutes):
+        return seconds * 100 >= minutes * 60 * settings.HUDDLES_END_CALLS_AT_PERCENT
+
+    if over(total_seconds_this_month(), settings.HUDDLES_TOTAL_MONTHLY_MINUTES):
+        return set(team_ids)
+    used = seconds_this_month(team_ids)
+    return {t.pk for t in TeamMaster.objects.filter(pk__in=used) if over(used[t.pk], minutes_of(t))}
 
 
 def _spent(huddle, start, end) -> Counter:
@@ -247,6 +299,13 @@ def _save_spent(spent: Counter) -> None:
                 [HuddleUsage(team_id=team_id, month=month)], ignore_conflicts=True
             )
             row.update(seconds=F("seconds") + seconds)
+
+
+def usage_row_deleted(usage) -> None:
+    """A team is deleted for good, and its months with it. This month's time stays in the total, in
+    the row that names no team."""
+    if usage.team_id and usage.month >= month_start().date():
+        _save_spent(Counter({(None, usage.month): usage.seconds}))
 
 
 # --- Joining ---------------------------------------------------------------------------------
@@ -282,7 +341,7 @@ def _may_still_join(participant, user) -> bool:
 def join(channel, user) -> Joined:
     """A token for the chat's huddle. The caller has checked that `user` may use the chat. Raises
     `HuddleRefused`."""
-    _check_minutes(channel.team_id)
+    _check_minutes(channel.team)
     for _ in range(3):  # a huddle can end between reading it and joining it
         huddle = _open_or_new(channel)
         if huddle is None:

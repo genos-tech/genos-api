@@ -10,7 +10,8 @@ one message, at most once every five minutes. The sources:
   `HeartbeatCommand`; `check_crons` finds the silent ones);
 - a burst of server errors (`ServerErrorBurstMiddleware`);
 - the OpenSearch certificates nearing expiry (`check_opensearch_certs`);
-- OpenSearch running short of disk, heap or room in the index (`check_opensearch_capacity`).
+- OpenSearch running short of disk, heap or room in the index (`check_opensearch_capacity`);
+- huddles having used most of the month's minutes of all teams (`huddle_repair`).
 
 Uptime, the public certificates and the domain are checked from outside
 Railway by genos-frontend's `uptime.yml`, which also watches this pipeline
@@ -132,7 +133,7 @@ REOPEN_WINDOW = timedelta(hours=6)
 # Security alerts and error bursts are events, not states: nothing reports
 # them over. They resolve after this long without a recurrence.
 QUIET_PERIOD = timedelta(hours=1)
-_POINT_KINDS = (OpsAlertKind.SECURITY, OpsAlertKind.SERVER_ERRORS)
+_POINT_KINDS = (OpsAlertKind.SECURITY, OpsAlertKind.SERVER_ERRORS, OpsAlertKind.HUDDLE_MINUTES)
 
 # Runbook section for each kind, under OPS_RUNBOOK_URL.
 RUNBOOK_ANCHORS = {
@@ -142,6 +143,7 @@ RUNBOOK_ANCHORS = {
     OpsAlertKind.SERVER_ERRORS: "server-errors",
     OpsAlertKind.CERT_EXPIRY: "certificate-expiring",
     OpsAlertKind.OPENSEARCH_CAPACITY: "opensearch-capacity",
+    OpsAlertKind.HUDDLE_MINUTES: "huddle-minutes",
 }
 
 _SUMMARY_MAX = 255

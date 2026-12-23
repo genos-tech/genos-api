@@ -40,6 +40,7 @@ ON = {
     "LIVEKIT_API_KEY": KEY,
     "LIVEKIT_API_SECRET": SECRET,
     "HUDDLES_TEAM_MONTHLY_MINUTES": 1_000_000,
+    "HUDDLES_TOTAL_MONTHLY_MINUTES": 1_000_000,
 }
 LIVE_URL = "/api/v3/huddles/live/"
 WEBHOOK_URL = "/api/v3/huddles/webhook/"
