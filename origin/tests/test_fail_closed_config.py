@@ -611,6 +611,13 @@ _PUBLIC_DRF = {
     "api/v2/user/password-reset/confirm/",
     "api/v2/user/verify-email/",
     "api/v2/user/verify-email/resend/",
+    # MIP-3495: sign-in for the Genos apps through the browser. Each answers 404 until
+    # APP_BROWSER_SIGNIN_ENABLED; throttled per IP. Start needs an app on the fixed list, the
+    # page's two calls the browser's own cookie, the exchange a one-time code and its secret.
+    "api/v2/oauth/app/<str:provider_name>/start/",
+    "api/v2/oauth/app/pending/",
+    "api/v2/oauth/app/decision/",
+    "api/v2/oauth/app/exchange/",
     "api/v2/oauth/<str:provider_name>/initiate/",
     "api/v2/oauth/<str:provider_name>/callback/",
     "api/v2/github/webhook/",

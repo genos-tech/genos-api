@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 import time
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import timedelta
 from typing import Optional
 from urllib.parse import urlencode
@@ -44,9 +46,11 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from origin.models.common.app_signin_models import AppSignInKind
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import MULTI_ACCOUNT_PROVIDERS, ConnectedAccount
 from origin.services import (
+    app_signin,
     crypto,
     first_month_trial,
     github_app,
@@ -100,6 +104,36 @@ def _frontend_failure_url(*, reason: str, primary: Optional[str] = None) -> str:
     if primary:
         params["primary"] = primary
     return f"{settings.FRONTEND_BASE_URL}/oauth/success?{urlencode(params)}"
+
+
+def app_page_url(*, reason: Optional[str] = None, primary: Optional[str] = None) -> str:
+    """The browser page of a sign-in that was started in a Genos app (MIP-3495): it asks the
+    person, or with a `reason` says why it stopped. It carries no credential and no address."""
+    params = {"error": reason, "primary": primary}
+    query = urlencode({name: value for name, value in params.items() if value})
+    return f"{settings.FRONTEND_BASE_URL}/oauth/app{'?' + query if query else ''}"
+
+
+@dataclass(frozen=True)
+class _NewAccount:
+    """A provider identity with no account yet that may have one: what was agreed to."""
+
+    accepted_at: object
+    terms_version: str
+
+
+def _new_identity(provider_name: str, profile: ProviderProfile) -> tuple[str, str]:
+    """The address and the name a new account gets."""
+    email = profile.email or f"{provider_name}_{profile.provider_user_id}@noemail.local"
+    return email, profile.display_name or email.split("@")[0]
+
+
+@dataclass(frozen=True)
+class SignInRefusal:
+    """Why a provider identity may not sign in; `primary` names the method that would work."""
+
+    reason: str
+    primary: Optional[str] = None
 
 
 def _sign_state(
@@ -256,6 +290,24 @@ def _safe_next(next_path, default: str) -> str:
     return default
 
 
+def github_app_destination(*, user, team, state: str, install: bool, install_account_id) -> str:
+    """The GitHub page a connect of the App opens: install, or authorize when there is already an
+    installation to link."""
+    account_id = None
+    if install:
+        account_id = github_app_link.parse_account_id(install_account_id)
+        authorize = github_app_link.installed_but_not_linked(
+            user=user, team=team, account_id=account_id
+        )
+    else:
+        authorize = github_app_link.team_has_active_installation(team)
+    if authorize:
+        return get_provider("github_app").authorize_url(
+            state=state, intent="connect", redirect_uri=_redirect_uri("github_app")
+        )
+    return github_app_link.install_url(state=state, account_id=account_id)
+
+
 class OAuthInitiateView(ObjectBodyMixin, APIView):
     """Build the consent URL and dispatch the browser to the provider.
 
@@ -365,9 +417,9 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
             )
         next_path = request.data.get("next", "/workspace/integrations")
 
-        provider: OAuthProvider = get_provider(provider_name)
         if provider_name == "github_app":
-            return self._github_app_url(request, provider, next_path)
+            return self._github_app_url(request, next_path)
+        provider: OAuthProvider = get_provider(provider_name)
         bind = _new_bind()
         state = _sign_state(
             intent="connect",
@@ -383,7 +435,7 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
         return response
 
     @staticmethod
-    def _github_app_url(request: Request, provider: OAuthProvider, next_path) -> Response:
+    def _github_app_url(request: Request, next_path) -> Response:
         """The install page when the team has no installation yet, else the authorize page.
 
         `install: true` asks for one more account (MIP-3419): the install page even though the team
@@ -406,20 +458,13 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
             team_id=str(team.team_id),
             bind=_bind_hash(bind),
         )
-        account_id = None
-        if request.data.get("install") is True:
-            account_id = github_app_link.parse_account_id(request.data.get("install_account_id"))
-            authorize = github_app_link.installed_but_not_linked(
-                user=request.user, team=team, account_id=account_id
-            )
-        else:
-            authorize = github_app_link.team_has_active_installation(team)
-        if authorize:
-            url = provider.authorize_url(
-                state=state, intent="connect", redirect_uri=_redirect_uri("github_app")
-            )
-        else:
-            url = github_app_link.install_url(state=state, account_id=account_id)
+        url = github_app_destination(
+            user=request.user,
+            team=team,
+            state=state,
+            install=request.data.get("install") is True,
+            install_account_id=request.data.get("install_account_id"),
+        )
         response = Response({"url": url})
         _set_bind_cookie(response, "github_app", bind)
         return response
@@ -434,6 +479,13 @@ class OAuthCallbackView(APIView):
     def get(self, request: Request, provider_name: str):
         if provider_name not in supported_provider_names() or not _flow_open(provider_name):
             return HttpResponseRedirect(_frontend_failure_url(reason="unknown_provider"))
+
+        if app_signin.is_enabled():
+            # Started in a Genos app (MIP-3495). Such a state is signed with its own salt, so a web
+            # state never comes in here and one of these never passes the web checks below.
+            app_state = app_signin.read_state(request.GET.get("state"))
+            if app_state is not None:
+                return self._app_callback(request, provider_name, app_state)
 
         error = request.GET.get("error")
         if error:
@@ -483,19 +535,10 @@ class OAuthCallbackView(APIView):
             # gone): the state may have been handed over by someone else. Nothing is exchanged or
             # stored; the person presses Connect again.
             return HttpResponseRedirect(_frontend_failure_url(reason="invalid_state"))
-        provider: OAuthProvider = get_provider(provider_name)
-        try:
-            token_response: TokenResponse = provider.exchange_code(
-                code=code, redirect_uri=_redirect_uri(provider_name)
-            )
-            profile: ProviderProfile = provider.fetch_profile(
-                access_token=token_response.access_token
-            )
-        except Exception as exc:  # noqa: BLE001 — network / provider failures vary
-            logger.exception(
-                "OAuth %s callback failed during exchange/profile: %s", provider_name, exc
-            )
+        exchanged = self._exchange(provider_name, code)
+        if exchanged is None:
             return HttpResponseRedirect(_frontend_failure_url(reason="provider_error"))
+        token_response, profile = exchanged
         return self._handle_connect(
             provider_name=provider_name,
             profile=profile,
@@ -512,19 +555,10 @@ class OAuthCallbackView(APIView):
             # older one without a binding): no code is exchanged and no session is minted.
             return HttpResponseRedirect(_frontend_failure_url(reason="invalid_state"))
         next_path = _safe_next(state_payload.get("next"), "/jointeam")
-        provider: OAuthProvider = get_provider(provider_name)
-        try:
-            token_response: TokenResponse = provider.exchange_code(
-                code=code, redirect_uri=_redirect_uri(provider_name)
-            )
-            profile: ProviderProfile = provider.fetch_profile(
-                access_token=token_response.access_token
-            )
-        except Exception as exc:  # noqa: BLE001 — network / provider failures vary
-            logger.exception(
-                "OAuth %s callback failed during exchange/profile: %s", provider_name, exc
-            )
+        exchanged = self._exchange(provider_name, code)
+        if exchanged is None:
             return HttpResponseRedirect(_frontend_failure_url(reason="provider_error"))
+        token_response, profile = exchanged
 
         return self._handle_login(
             provider_name=provider_name,
@@ -535,7 +569,178 @@ class OAuthCallbackView(APIView):
             terms_version=state_payload.get("terms_version"),
         )
 
+    # ---- started in a Genos app (MIP-3495) ---------------------------
+
+    def _app_callback(
+        self, request: Request, provider_name: str, state_payload: dict
+    ) -> HttpResponseRedirect:
+        """The provider sent the browser back in a flow that an app started.
+
+        This response never sets or clears the web session: the browser may be signed in as
+        someone else. It leaves one row waiting for the person's answer on the page it opens; the
+        app's code is made there, not here.
+        """
+        failure = self._app_callback_failure(request, provider_name, state_payload)
+        # The browser's cookie stays on a failure too: it can belong to a newer sign-in (this is
+        # an old tab), and it is worth nothing without a state signed for it.
+        if failure:
+            return HttpResponseRedirect(
+                app_page_url(reason=failure.reason, primary=failure.primary)
+            )
+        return HttpResponseRedirect(app_page_url())
+
+    def _app_callback_failure(
+        self, request: Request, provider_name: str, state_payload: dict
+    ) -> Optional[SignInRefusal]:
+        # The same two checks as the web flow: this provider's state, and the starting browser.
+        if (
+            state_payload.get("expired")
+            or state_payload.get("provider") != provider_name
+            or not app_signin.bind_matches(request, state_payload)
+        ):
+            return SignInRefusal("invalid_state")
+
+        def already_asking() -> bool:
+            # This callback was opened before (a reload): the question is on the page, and the
+            # provider's code is spent.
+            return app_signin.pending_grant(app_signin.bind_cookie(request)) is not None
+
+        if already_asking():
+            return None
+        if request.GET.get("error"):
+            return SignInRefusal("consent_denied")
+        code = request.GET.get("code")
+        if not code:
+            return SignInRefusal("bad_callback")
+
+        if state_payload.get("intent") == "connect":
+            user = User.objects.filter(id=state_payload.get("user_id"), is_active=True).first()
+            if user is None:
+                return SignInRefusal("not_authenticated")
+            params = {"team_id": state_payload.get("team_id")}
+            installation_id = request.GET.get("installation_id")
+            if installation_id is not None:
+                # Only a number is kept; anything else stays "not one", which is refused later.
+                hint = github_app_link.parse_installation_hint(installation_id)
+                params["installation_id"] = "invalid" if hint is None else str(hint)
+            # The provider's code is kept, not exchanged: whose account this is about to be
+            # attached to is only proven when the app that started comes back as that person
+            # (`finish_app_connect`). Until then nothing of the person in this browser is read.
+            app_signin.create_grant(
+                kind=AppSignInKind.CONNECT,
+                user=user,
+                state_payload=state_payload,
+                provider_code=code,
+                params=params,
+            )
+            return None
+
+        exchanged = self._exchange(provider_name, code)
+        if exchanged is None:
+            # Unless the first of two requests at the same moment got through meanwhile.
+            return None if already_asking() else SignInRefusal("provider_error")
+        token_response, profile = exchanged
+        terms = {
+            "terms_accepted_at": state_payload.get("terms_accepted_at"),
+            "terms_version": state_payload.get("terms_version"),
+        }
+        with transaction.atomic():
+            found = self._find_login(provider_name=provider_name, profile=profile, **terms)
+            if isinstance(found, SignInRefusal):
+                return found
+            new_account = None
+            if isinstance(found, _NewAccount):
+                # No account before the person says Continue (`create_app_account`).
+                email, name = _new_identity(provider_name, profile)
+                new_account = {
+                    **asdict(profile),
+                    **asdict(token_response),
+                    **terms,
+                    "address": email,
+                    "name": name,
+                }
+            app_signin.create_grant(
+                kind=AppSignInKind.LOGIN,
+                user=None if new_account else found,
+                state_payload=state_payload,
+                new_account=new_account,
+            )
+        return None
+
+    def create_app_account(self, grant):
+        """Continue was pressed by a person with no account yet: make it, or None when it may no
+        longer be made. The rules are asked again, because time has passed. Call it inside a
+        transaction."""
+        new = json.loads(grant.new_account)
+
+        def pick(cls):
+            return cls(**{field.name: new[field.name] for field in fields(cls)})
+
+        profile, token_response = pick(ProviderProfile), pick(TokenResponse)
+        found = self._find_login(
+            provider_name=grant.provider,
+            profile=profile,
+            terms_accepted_at=new["terms_accepted_at"],
+            terms_version=new["terms_version"],
+        )
+        if isinstance(found, SignInRefusal):
+            return None
+        if not isinstance(found, _NewAccount):
+            # Made meanwhile. It is the answer the page asked about only if it is that address.
+            return found if found.email.lower() == new["address"].lower() else None
+        if token_response.expires_in_seconds is not None:
+            # The provider's clock for its token started when it confirmed the person.
+            waited = int((timezone.now() - grant.ts_authenticated_at).total_seconds())
+            token_response = replace(
+                token_response,
+                expires_in_seconds=max(token_response.expires_in_seconds - waited, 0),
+            )
+        return self._create_account(
+            provider_name=grant.provider,
+            profile=profile,
+            token_response=token_response,
+            new=found,
+        )
+
+    def finish_app_connect(self, *, user, provider_name: str, code: str, params: dict):
+        """Attach the provider account, now that `user` proved to be the one who started it in the
+        app and finished it in the browser. Returns None, else the failure reason."""
+        if provider_name == "github_app":
+            return self._link_github_app(
+                user=user,
+                code=code,
+                team_id=params.get("team_id"),
+                installation_hint=params.get("installation_id"),
+            )
+        exchanged = self._exchange(provider_name, code)
+        if exchanged is None:
+            return "provider_error"
+        token_response, profile = exchanged
+        with transaction.atomic():
+            return self._connect_account(
+                user=user,
+                provider_name=provider_name,
+                profile=profile,
+                token_response=token_response,
+            )
+
     # ---- helpers ----------------------------------------------------
+
+    @staticmethod
+    def _exchange(provider_name: str, code: str) -> Optional[tuple[TokenResponse, ProviderProfile]]:
+        """The provider's tokens and profile for `code`; None when the provider failed."""
+        provider: OAuthProvider = get_provider(provider_name)
+        try:
+            token_response = provider.exchange_code(
+                code=code, redirect_uri=_redirect_uri(provider_name)
+            )
+            profile = provider.fetch_profile(access_token=token_response.access_token)
+        except Exception as exc:  # noqa: BLE001 — network / provider failures vary
+            logger.exception(
+                "OAuth %s callback failed during exchange/profile: %s", provider_name, exc
+            )
+            return None
+        return token_response, profile
 
     @transaction.atomic
     def _handle_login(
@@ -548,6 +753,62 @@ class OAuthCallbackView(APIView):
         terms_accepted_at: Optional[str] = None,
         terms_version: Optional[str] = None,
     ) -> HttpResponseRedirect:
+        user = self._login_user(
+            provider_name=provider_name,
+            profile=profile,
+            token_response=token_response,
+            terms_accepted_at=terms_accepted_at,
+            terms_version=terms_version,
+        )
+        if isinstance(user, SignInRefusal):
+            return HttpResponseRedirect(
+                _frontend_failure_url(reason=user.reason, primary=user.primary)
+            )
+        _access_jwt, refresh_jwt = self._issue_jwt(user)
+        record_security_event(
+            SecurityAction.SIGNIN_SUCCEEDED,
+            actor=user,
+            metadata={"method": provider_name},
+        )
+        return self._redirect_with_session(refresh_jwt=refresh_jwt, next_path=next_path)
+
+    def _login_user(
+        self,
+        *,
+        provider_name: str,
+        profile: ProviderProfile,
+        token_response: TokenResponse,
+        terms_accepted_at: Optional[str] = None,
+        terms_version: Optional[str] = None,
+    ):
+        """Who this provider identity signs in: an existing account, a new one, or a
+        `SignInRefusal`. Mints no session. Call it inside a transaction."""
+        found = self._find_login(
+            provider_name=provider_name,
+            profile=profile,
+            terms_accepted_at=terms_accepted_at,
+            terms_version=terms_version,
+        )
+        if isinstance(found, _NewAccount):
+            return self._create_account(
+                provider_name=provider_name,
+                profile=profile,
+                token_response=token_response,
+                new=found,
+            )
+        return found
+
+    def _find_login(
+        self,
+        *,
+        provider_name: str,
+        profile: ProviderProfile,
+        terms_accepted_at: Optional[str],
+        terms_version: Optional[str],
+    ):
+        """The rules of a sign-in, for the web and for the apps: the account this provider
+        identity signs in, a `SignInRefusal`, or `_NewAccount` when one may be made. Writes
+        nothing but the record of a refusal. Call it inside a transaction."""
         existing = (
             ConnectedAccount.objects.select_for_update()
             .filter(provider=provider_name, provider_user_id=profile.provider_user_id)
@@ -566,12 +827,7 @@ class OAuthCallbackView(APIView):
                 _record_oauth_signin_failed(
                     provider_name, profile, "not_a_login_account", existing.user
                 )
-                return HttpResponseRedirect(
-                    _frontend_failure_url(
-                        reason="not_a_login_account",
-                        primary=existing.user.primary_auth_provider,
-                    )
-                )
+                return SignInRefusal("not_a_login_account", existing.user.primary_auth_provider)
             user = existing.user
             # Deactivated accounts must not sign in. The password path
             # gets this free (`authenticate()` → `user_can_authenticate`),
@@ -582,7 +838,7 @@ class OAuthCallbackView(APIView):
             # session that 401s on everything. Refuse at the door instead.
             if not user.is_active:
                 _record_oauth_signin_failed(provider_name, profile, "account_inactive", user)
-                return HttpResponseRedirect(_frontend_failure_url(reason="account_inactive"))
+                return SignInRefusal("account_inactive")
             # A person who turned on two-factor for their password sign-in must not be
             # able to walk round it by connecting a provider that carries their own address
             # (MIP-2239): the provider's check is not the one they chose. Refused at the
@@ -590,7 +846,7 @@ class OAuthCallbackView(APIView):
             # provider cannot have two-factor on, so none of those is affected.
             if mfa.is_enabled(user):
                 _record_oauth_signin_failed(provider_name, profile, "mfa_password_only", user)
-                return HttpResponseRedirect(_frontend_failure_url(reason="mfa_password_only"))
+                return SignInRefusal("mfa_password_only")
             # Deliberately NOT storing this round trip's token. A login
             # grant carries openid/email/profile and nothing else, and we
             # never read it again — we mint our own JWT. Writing it over
@@ -598,82 +854,78 @@ class OAuthCallbackView(APIView):
             # token to a useless one and reset its expiry, breaking the
             # user's calendar until the next refresh, as the price of
             # signing in.
-        else:
-            # First time this provider identity has signed in. An address the
-            # provider did not verify may belong to someone else: refuse before
-            # anything else, so the answer does not depend on whether an account
-            # holds that address.
-            if profile.email and not profile.email_verified:
-                _record_oauth_signin_failed(provider_name, profile, "email_not_verified", None)
-                return HttpResponseRedirect(_frontend_failure_url(reason="email_not_verified"))
+            return existing.user
 
-            # If our CustomUser table already has a row with the same email,
-            # block — the user has another account they should sign
-            # into instead.
-            if profile.email and User.objects.with_email(profile.email).exists():
-                other = User.objects.with_email(profile.email).first()
-                _record_oauth_signin_failed(provider_name, profile, "email_in_use", other)
-                return HttpResponseRedirect(
-                    _frontend_failure_url(
-                        reason="email_in_use", primary=other.primary_auth_provider
-                    )
-                )
+        # First time this provider identity has signed in. An address the
+        # provider did not verify may belong to someone else: refuse before
+        # anything else, so the answer does not depend on whether an account
+        # holds that address.
+        if profile.email and not profile.email_verified:
+            _record_oauth_signin_failed(provider_name, profile, "email_not_verified", None)
+            return SignInRefusal("email_not_verified")
 
-            # Creating an account is signing up: it needs the consent the
-            # person gave on the signup screen before the redirect. Sign-in of
-            # an existing account (the branch above) never asks. Refused
-            # before any row is written; the login page's own button carries
-            # no consent, so a brand-new person is sent to the signup screen.
-            accepted_at = parse_datetime(terms_accepted_at) if terms_accepted_at else None
-            if accepted_at is None or not terms_version:
-                _record_oauth_signin_failed(provider_name, profile, "terms_not_accepted", None)
-                return HttpResponseRedirect(
-                    _frontend_failure_url(reason=signup_consent.TERMS_REQUIRED_OAUTH_REASON)
-                )
+        # If our CustomUser table already has a row with the same email,
+        # block — the user has another account they should sign
+        # into instead.
+        if profile.email and User.objects.with_email(profile.email).exists():
+            other = User.objects.with_email(profile.email).first()
+            _record_oauth_signin_failed(provider_name, profile, "email_in_use", other)
+            return SignInRefusal("email_in_use", other.primary_auth_provider)
 
-            email = profile.email or f"{provider_name}_{profile.provider_user_id}@noemail.local"
-            display_name = profile.display_name or email.split("@")[0]
-            user = User(
-                email=email,
-                username=display_name,
-                primary_auth_provider=provider_name,
-                # The provider vouched for the email (`email_verified`, checked
-                # above, or none was given), so the user does not re-prove ownership.
-                is_email_verified=True,
-                **signup_consent.acceptance_fields(accepted_at, terms_version),
-            )
-            user.set_unusable_password()
-            user.save()
-            existing = ConnectedAccount(
-                user=user,
-                provider=provider_name,
-                provider_user_id=profile.provider_user_id,
-                provider_email=profile.email,
-                scopes=token_response.granted_scopes,
-                # This row is what the user signs in with, so it can
-                # never be disconnected. Recorded as a flag rather than
-                # inferred from `provider == primary_auth_provider`,
-                # which stops being a valid test once the user connects
-                # a second account for the same provider.
-                is_login_identity=True,
-            )
-            self._save_tokens(existing, token_response, save=False)
-            existing.save()
-            # The one "Start here" note every new account gets (MIP-1555): only
-            # this first-time branch, never a sign-in. Never raises, and runs in
-            # its own savepoint so it cannot poison this transaction.
-            start_here_note.create_for(user, request=getattr(self, "request", None))
-            # The first month of Core (MIP-1737): the provider proved the address. A no-op
-            # while the offer is off; never raises, inside its own savepoint.
-            first_month_trial.start_for_new_account(user)
+        # Creating an account is signing up: it needs the consent the
+        # person gave on the signup screen before the redirect. Sign-in of
+        # an existing account (the branch above) never asks. Refused
+        # before any row is written; the login page's own button carries
+        # no consent, so a brand-new person is sent to the signup screen.
+        accepted_at = parse_datetime(terms_accepted_at) if terms_accepted_at else None
+        if accepted_at is None or not terms_version:
+            _record_oauth_signin_failed(provider_name, profile, "terms_not_accepted", None)
+            return SignInRefusal(signup_consent.TERMS_REQUIRED_OAUTH_REASON)
+        return _NewAccount(accepted_at=accepted_at, terms_version=terms_version)
 
-        _access_jwt, refresh_jwt = self._issue_jwt(user)
-        record_security_event(
-            SecurityAction.SIGNIN_SUCCEEDED,
-            actor=user,
-            metadata={"method": provider_name},
+    def _create_account(
+        self,
+        *,
+        provider_name: str,
+        profile: ProviderProfile,
+        token_response: TokenResponse,
+        new: _NewAccount,
+    ):
+        email, display_name = _new_identity(provider_name, profile)
+        user = User(
+            email=email,
+            username=display_name,
+            primary_auth_provider=provider_name,
+            # The provider vouched for the email (`email_verified`, checked
+            # above, or none was given), so the user does not re-prove ownership.
+            is_email_verified=True,
+            **signup_consent.acceptance_fields(new.accepted_at, new.terms_version),
         )
-        return self._redirect_with_session(refresh_jwt=refresh_jwt, next_path=next_path)
+        user.set_unusable_password()
+        user.save()
+        account = ConnectedAccount(
+            user=user,
+            provider=provider_name,
+            provider_user_id=profile.provider_user_id,
+            provider_email=profile.email,
+            scopes=token_response.granted_scopes,
+            # This row is what the user signs in with, so it can
+            # never be disconnected. Recorded as a flag rather than
+            # inferred from `provider == primary_auth_provider`,
+            # which stops being a valid test once the user connects
+            # a second account for the same provider.
+            is_login_identity=True,
+        )
+        self._save_tokens(account, token_response, save=False)
+        account.save()
+        # The one "Start here" note every new account gets (MIP-1555): only
+        # this first-time branch, never a sign-in. Never raises, and runs in
+        # its own savepoint so it cannot poison this transaction.
+        start_here_note.create_for(user, request=getattr(self, "request", None))
+        # The first month of Core (MIP-1737): the provider proved the address. A no-op
+        # while the offer is off; never raises, inside its own savepoint.
+        first_month_trial.start_for_new_account(user)
+        return user
 
     @transaction.atomic
     def _handle_connect(
@@ -796,8 +1048,22 @@ class OAuthCallbackView(APIView):
         user = User.objects.filter(id=state_payload["user_id"], is_active=True).first()
         if user is None:
             return HttpResponseRedirect(_frontend_failure_url(reason="not_authenticated"))
+        failure = self._link_github_app(
+            user=user,
+            code=code,
+            team_id=state_payload.get("team_id"),
+            installation_hint=request.GET.get("installation_id"),
+        )
+        if failure:
+            return HttpResponseRedirect(_frontend_failure_url(reason=failure))
         next_path = _safe_next(state_payload.get("next"), "/workspace/integrations")
+        return HttpResponseRedirect(f"{settings.FRONTEND_BASE_URL}{next_path}")
 
+    def _link_github_app(
+        self, *, user, code: str, team_id, installation_hint: Optional[str]
+    ) -> Optional[str]:
+        """Steps 2 to 5 of the callback above, for a person already proven to be the one who
+        started. Returns None, else the failure-page reason."""
         provider: OAuthProvider = get_provider("github_app")
         try:
             token_response = provider.exchange_code(
@@ -807,29 +1073,28 @@ class OAuthCallbackView(APIView):
         except Exception as exc:  # noqa: BLE001 — network / provider failures vary
             # The class only: a library message can quote the request.
             logger.error("OAuth github_app callback failed: %s", type(exc).__name__)
-            return HttpResponseRedirect(_frontend_failure_url(reason="provider_error"))
+            return "provider_error"
 
         # The role is checked again here, after the round trip: it can change in between.
         try:
-            team = github_app_link.resolve_link_team(user, state_payload.get("team_id"))
+            team = github_app_link.resolve_link_team(user, team_id)
         except github_app_link.LinkError:
-            return HttpResponseRedirect(_frontend_failure_url(reason="team_not_allowed"))
+            return "team_not_allowed"
 
         try:
-            hint_raw = request.GET.get("installation_id")
             installations = github_app_link.confirmed_installations(
                 token_response.access_token,
-                hinted_installation_id=github_app_link.parse_installation_hint(hint_raw),
-                hint_present=hint_raw is not None,
+                hinted_installation_id=github_app_link.parse_installation_hint(installation_hint),
+                hint_present=installation_hint is not None,
                 user=user,
                 team=team,
                 github_user_id=profile.provider_user_id,
             )
         except github_app_link.LinkError as exc:
-            return HttpResponseRedirect(_frontend_failure_url(reason=exc.reason))
+            return exc.reason
         except Exception as exc:  # noqa: BLE001
             logger.error("OAuth github_app callback failed: %s", type(exc).__name__)
-            return HttpResponseRedirect(_frontend_failure_url(reason="provider_error"))
+            return "provider_error"
 
         with transaction.atomic():
             failure = self._connect_account(
@@ -839,7 +1104,7 @@ class OAuthCallbackView(APIView):
                 token_response=token_response,
             )
             if failure:
-                return HttpResponseRedirect(_frontend_failure_url(reason=failure))
+                return failure
             rows = github_app_link.link_installations(
                 team=team, user=user, installations=installations
             )
@@ -853,7 +1118,7 @@ class OAuthCallbackView(APIView):
                     target_label=f"github_app installation of {row.account_login}"[:254],
                     metadata={"provider": "github_app", "team_id": str(team.team_id)},
                 )
-        return HttpResponseRedirect(f"{settings.FRONTEND_BASE_URL}{next_path}")
+        return None
 
     def _save_tokens(
         self, account: ConnectedAccount, tokens: TokenResponse, *, save: bool = True

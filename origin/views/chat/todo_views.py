@@ -53,6 +53,21 @@ def _parse_date(value, default=None):
 # them; the names stay here for the views below.
 _recompute_group_completion = todo_items.recompute_group_completion
 
+# Read off the columns, so the check and the database cannot disagree.
+_ITEM_TITLE_MAX = ToDoItem._meta.get_field("title").max_length
+_SCHEDULE_TITLE_MAX = ToDoSchedule._meta.get_field("title").max_length
+
+
+def _refuse_long_title(title, limit):
+    """A 400 naming `title` if it does not fit its column, else None. Call it on the stripped
+    value, before the first write."""
+    if len(title) > limit:
+        return Response(
+            {"error": f"title must be {limit} characters or fewer."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return None
+
 
 def _viewer(request):
     """Serializer context naming the reader, so a to-do's `via` is reduced for anyone but its
@@ -344,6 +359,8 @@ class ToDoItemListView(AuthenticatedAPIView):
             {"team_id": team_id, "local_date": local_date, "title": title}
         ):
             return res
+        if res := _refuse_long_title(title, _ITEM_TITLE_MAX):
+            return res
 
         category_id = request.data.get("category_id")
         parent_item_id = request.data.get("parent_item_id")
@@ -455,9 +472,14 @@ class ToDoItemDetailView(AuthenticatedAPIView):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
+        if "title" in request.data:
+            title = (request.data.get("title") or "").strip()
+            if res := _refuse_long_title(title, _ITEM_TITLE_MAX):
+                return res
+
         with transaction.atomic():
             if "title" in request.data:
-                item.title = (request.data.get("title") or "").strip()
+                item.title = title
             if "notes" in request.data:
                 item.notes = request.data.get("notes")
             if "sort_order" in request.data:
@@ -734,6 +756,8 @@ class ToDoScheduleListView(AuthenticatedAPIView):
             {"team_id": team_id, "title": title, "rrule": rrule, "start_date": start_date}
         ):
             return res
+        if res := _refuse_long_title(title, _SCHEDULE_TITLE_MAX):
+            return res
 
         category = None
         category_id = request.data.get("category_id")
@@ -770,6 +794,8 @@ class ToDoScheduleDetailView(AuthenticatedAPIView):
 
         if "title" in request.data:
             schedule.title = (request.data.get("title") or "").strip()
+            if res := _refuse_long_title(schedule.title, _SCHEDULE_TITLE_MAX):
+                return res
         if "rrule" in request.data:
             schedule.rrule = (request.data.get("rrule") or "").strip()
         if "start_date" in request.data:

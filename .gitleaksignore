@@ -51,3 +51,12 @@ cb2f1a494dded934cf3595ab88ba1d408b2cc91f:origin/tests/test_field_encryption.py:g
 67b0be155872159e1ea80537705dcfaef803ffe7:origin/tests/test_password_policy_MIP2238.py:generic-api-key:54
 # RFC 4226 appendix D test secret ("12345678901234567890" in base32) in the MIP-2239 two-factor test vectors; a public constant, it belongs to no account.
 4e695c2585e080edff37b92d9b9a6fef33b31cf9:origin/tests/test_mfa.py:generic-api-key:55
+
+# MIP-3495: the made-up password of made-up test users ("pw-123456-long", example.com addresses).
+66ac244257f7347d8f3a4498d719406c2e8e78cc:origin/tests/test_app_signin.py:generic-api-key:117
+66ac244257f7347d8f3a4498d719406c2e8e78cc:origin/tests/test_app_signin.py:generic-api-key:352
+66ac244257f7347d8f3a4498d719406c2e8e78cc:origin/tests/test_app_signin.py:generic-api-key:647
+66ac244257f7347d8f3a4498d719406c2e8e78cc:origin/tests/test_app_signin.py:generic-api-key:823
+66ac244257f7347d8f3a4498d719406c2e8e78cc:origin/tests/test_app_signin_race.py:generic-api-key:22
+13a2a274e35f42b19e0fcf0a11da024b6740a067:origin/tests/test_app_signin.py:generic-api-key:591
+13a2a274e35f42b19e0fcf0a11da024b6740a067:origin/tests/test_app_signin.py:generic-api-key:602

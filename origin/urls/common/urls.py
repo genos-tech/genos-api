@@ -10,6 +10,14 @@ from origin.views.common.api_key_views import (
     TeamApiKeyDetailView,
     TeamApiKeyListView,
 )
+from origin.views.common.app_signin_views import (
+    AppConnectFinishView,
+    AppConnectStartView,
+    AppSignInDecisionView,
+    AppSignInExchangeView,
+    AppSignInPendingView,
+    AppSignInStartView,
+)
 from origin.views.common.auth_views import *
 from origin.views.common.billing_views import (
     BillingCheckoutView,
@@ -300,6 +308,38 @@ urlpatterns = [
         name="resend_verification",
     ),
     # OAuth + Integrations
+    # Sign-in for the phone and desktop apps through the normal browser (MIP-3495).
+    # 404 while APP_BROWSER_SIGNIN_ENABLED is off.
+    path(
+        "api/v2/oauth/app/pending/",
+        AppSignInPendingView.as_view(),
+        name="app_signin_pending",
+    ),
+    path(
+        "api/v2/oauth/app/decision/",
+        AppSignInDecisionView.as_view(),
+        name="app_signin_decision",
+    ),
+    path(
+        "api/v2/oauth/app/exchange/",
+        AppSignInExchangeView.as_view(),
+        name="app_signin_exchange",
+    ),
+    path(
+        "api/v2/oauth/app/connect/finish/",
+        AppConnectFinishView.as_view(),
+        name="app_connect_finish",
+    ),
+    path(
+        "api/v2/oauth/app/<str:provider_name>/connect/",
+        AppConnectStartView.as_view(),
+        name="app_connect_start",
+    ),
+    path(
+        "api/v2/oauth/app/<str:provider_name>/start/",
+        AppSignInStartView.as_view(),
+        name="app_signin_start",
+    ),
     path(
         "api/v2/oauth/<str:provider_name>/initiate/",
         OAuthInitiateView.as_view(),

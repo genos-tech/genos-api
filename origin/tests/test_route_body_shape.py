@@ -179,8 +179,9 @@ def _is_guarded(cls) -> bool:
     return issubclass(cls, ObjectBodyMixin) and cls.object_body_required
 
 
-# The passkey routes answer 404 while their switch is off; the walk needs them to reach the body check.
-@override_settings(PASSKEYS_ENABLED=True)
+# The passkey and app sign-in routes answer 404 while their switch is off; the walk needs them to
+# reach the body check.
+@override_settings(PASSKEYS_ENABLED=True, APP_BROWSER_SIGNIN_ENABLED=True)
 class RouteBodyShapeTests(BaseAPITestCase):
     def setUp(self):
         super().setUp()
