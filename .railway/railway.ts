@@ -3,7 +3,7 @@ import "./cli-path.mjs";
 import { defineRailway, github, preserve, project, service } from "railway/iac";
 
 // The cron services (MIP-857). Railway's Config as Code is deprecated: existing
-// config files stop working on 2026-12-01 and a service created after
+// config files stop being read on 2027-01-01 and a service created after
 // 2026-08-28 cannot opt in. Each cron's schedule, start command and restart
 // policy used to live in its own `railway-<name>.toml`; they live here now.
 //
