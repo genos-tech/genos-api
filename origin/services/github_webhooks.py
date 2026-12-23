@@ -13,6 +13,11 @@ exception. Auto-status-sync is a "nice to have" — if a user lacks repo
 admin, we fall back to the manual webhook URL the operator can paste in
 the integrations page.
 
+A registration row outlives its hook when the App migration deletes it
+(`is_migrated`). Such a row counts as no hook where the App does not send
+the repo's events to every team the new hook would write into: registering
+then adds a hook and points the row at it (MIP-3581).
+
 Secrets (MIP-618): each hook is signed with its own random secret, stored
 encrypted on its `GithubWebhookRegistration`, so one leaking forges
 events for one repo. A hook from before that (or adopted from a hand-made
@@ -43,6 +48,7 @@ from origin.models.common.user_models import (
 from origin.services import crypto
 from origin.services.github_app_webhook import app_team_ids_for_repo
 from origin.services.oauth.tokens import ReauthRequired, get_valid_access_token
+from origin.views.utils.scope_guards import team_ids_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +113,43 @@ def _new_secret() -> str:
     return secrets.token_urlsafe(32)
 
 
+# No own secret and no shared one. A healthy hook has one or the other
+# (`rekey_hook` stores the own secret before clearing the flag).
+_NO_SECRET = Q(secret__isnull=True) | Q(secret="")
+
+
+def is_migrated(registration: GithubWebhookRegistration) -> bool:
+    """A row `github_app_migration.migrate_hook` migrated: its hook is gone."""
+    return not registration.accepts_shared_secret and not registration.secret
+
+
+def _point_migrated_row(registration: GithubWebhookRegistration, **fields) -> bool:
+    """Point a migrated row at a new hook, only while it is still migrated
+    (two saves at once)."""
+    return bool(
+        GithubWebhookRegistration.objects.filter(
+            _NO_SECRET, pk=registration.pk, accepts_shared_secret=False
+        ).update(**fields)
+    )
+
+
+def _registrar_for_new_hook(user, registration: GithubWebhookRegistration):
+    """Whose a migrated row's new hook is: the person registering, unless that
+    would leave out a team the row's registrar writes into. Then it stays
+    theirs: a hook writes only into its registrar's teams."""
+    earlier = set(team_ids_for_user(registration.registered_by_id))
+    if earlier <= set(team_ids_for_user(user.id)):
+        return user
+    return registration.registered_by
+
+
+def _app_serves_every_team_of(user, owner: str, repo: str) -> bool:
+    """Whether the GitHub App sends `owner/repo`'s events to every team a hook
+    registered to `user` would write into."""
+    teams = {str(t) for t in team_ids_for_user(user.id)}
+    return bool(teams) and teams <= {str(t) for t in app_team_ids_for_repo(owner, repo)}
+
+
 def hook_admin_headers(user, registration) -> Optional[dict]:
     """API headers to change `registration`'s hook with, or None.
 
@@ -160,9 +203,9 @@ def rekey_hook(registration: GithubWebhookRegistration, headers: dict) -> bool:
     calls send GitHub the same value and can't leave it holding one the
     row doesn't.
     """
-    GithubWebhookRegistration.objects.filter(
-        Q(secret__isnull=True) | Q(secret=""), pk=registration.pk
-    ).update(secret=_new_secret())
+    GithubWebhookRegistration.objects.filter(_NO_SECRET, pk=registration.pk).update(
+        secret=_new_secret()
+    )
     secret = GithubWebhookRegistration.objects.values_list("secret", flat=True).get(
         pk=registration.pk
     )
@@ -246,6 +289,13 @@ def register_repo_webhook(
     existing = GithubWebhookRegistration.objects.filter(
         owner__iexact=owner, repo__iexact=repo
     ).first()
+    migrated, registrar = None, user
+    if existing and is_migrated(existing):
+        registrar = _registrar_for_new_hook(user, existing)
+        if _app_serves_every_team_of(registrar, owner, repo):
+            # The App sends the events, and there is no hook to look after.
+            return existing, "already_registered"
+        migrated, existing = existing, None
     if existing:
         # Sync the events list on the GitHub side in case this hook was
         # registered before we added the new event subscriptions (e.g.
@@ -314,35 +364,39 @@ def register_repo_webhook(
                 "GitHub hook create returned 201 but unparseable id on %s/%s", owner, repo
             )
             return None, "github_error"
-        try:
-            return (
-                GithubWebhookRegistration.objects.create(
-                    owner=owner,
-                    repo=repo,
-                    hook_id=hook_id,
-                    registered_by=user,
-                    secret=secret,
-                    accepts_shared_secret=False,
-                ),
-                "created",
-            )
-        except IntegrityError:
-            # Lost a race — another concurrent task save just created
-            # the row. Return whatever's there now.
-            winner = GithubWebhookRegistration.objects.filter(
-                owner__iexact=owner, repo__iexact=repo
-            ).first()
-            if winner is not None and winner.hook_id != hook_id:
-                # Our hook signs with a secret no row holds, so every
-                # delivery it makes would be refused; don't leave it.
-                _delete_hook(headers, owner, repo, hook_id)
-            return winner, "already_registered"
+        fields = {
+            "hook_id": hook_id,
+            "registered_by": registrar,
+            "secret": secret,
+            "accepts_shared_secret": False,
+        }
+        if migrated is None:
+            try:
+                return (
+                    GithubWebhookRegistration.objects.create(owner=owner, repo=repo, **fields),
+                    "created",
+                )
+            except IntegrityError:
+                pass
+        elif _point_migrated_row(migrated, **fields):
+            migrated.refresh_from_db()
+            return migrated, "created"
+        # Lost a race — another concurrent task save just wrote
+        # the row. Return whatever's there now.
+        winner = GithubWebhookRegistration.objects.filter(
+            owner__iexact=owner, repo__iexact=repo
+        ).first()
+        if winner is not None and winner.hook_id != hook_id:
+            # Our hook signs with a secret no row holds, so every
+            # delivery it makes would be refused; don't leave it.
+            _delete_hook(headers, owner, repo, hook_id)
+        return winner, "already_registered"
 
     if resp.status_code == 422:
         # 422 = unprocessable. Most common cause: a hook with our
         # payload URL already exists on this repo (e.g. left over from
         # a prior install). Look it up so we don't fight the API.
-        adopted = _adopt_existing_hook(user, owner, repo, headers, payload_url)
+        adopted = _adopt_existing_hook(user, owner, repo, headers, payload_url, migrated, registrar)
         return (adopted, "adopted") if adopted is not None else (None, "adopt_failed")
 
     if resp.status_code in (401, 403, 404):
@@ -506,7 +560,13 @@ def _sync_existing_hook_events_if_needed(user, owner: str, repo: str, hook_id: i
 
 
 def _adopt_existing_hook(
-    user, owner: str, repo: str, headers: dict, payload_url: str
+    user,
+    owner: str,
+    repo: str,
+    headers: dict,
+    payload_url: str,
+    migrated: Optional[GithubWebhookRegistration] = None,
+    registrar=None,
 ) -> Optional[GithubWebhookRegistration]:
     """When the create API returned 422, scan the repo's hooks for one
     that already points at our payload URL and store its id locally.
@@ -534,14 +594,21 @@ def _adopt_existing_hook(
                 hook_id = int(hook.get("id"))
             except (ValueError, TypeError):
                 continue
-            try:
-                registration = GithubWebhookRegistration.objects.create(
-                    owner=owner, repo=repo, hook_id=hook_id, registered_by=user
-                )
-            except IntegrityError:
-                return GithubWebhookRegistration.objects.filter(
-                    owner__iexact=owner, repo__iexact=repo
-                ).first()
+            fields = {"hook_id": hook_id, "registered_by": registrar or user}
+            if migrated is None:
+                try:
+                    registration = GithubWebhookRegistration.objects.create(
+                        owner=owner, repo=repo, **fields
+                    )
+                except IntegrityError:
+                    return GithubWebhookRegistration.objects.filter(
+                        owner__iexact=owner, repo__iexact=repo
+                    ).first()
+            else:
+                took = _point_migrated_row(migrated, accepts_shared_secret=True, **fields)
+                registration = GithubWebhookRegistration.objects.filter(pk=migrated.pk).first()
+                if not took:
+                    return registration
             if set(hook.get("events") or []) != set(_HOOK_EVENTS):
                 # A "synced" flag left from an earlier registration of
                 # this repo would make the sync a no-op.
@@ -564,14 +631,15 @@ def ensure_team_webhook(user, owner: str, repo: str, team_id) -> None:
     the GitHub App covers the repo for that team, no hook is added. One the repo
     already has is still looked after, since other teams may get their events
     from it."""
-    if (
-        app_serves_team(owner, repo, team_id)
-        and not GithubWebhookRegistration.objects.filter(
+    if app_serves_team(owner, repo, team_id):
+        hook = GithubWebhookRegistration.objects.filter(
             owner__iexact=owner, repo__iexact=repo
-        ).exists()
-    ):
-        logger.info("ensure_repo_webhook: the GitHub App covers %s/%s; no hook added", owner, repo)
-        return
+        ).first()
+        if hook is None or is_migrated(hook):
+            logger.info(
+                "ensure_repo_webhook: the GitHub App covers %s/%s; no hook added", owner, repo
+            )
+            return
     ensure_repo_webhook(user, owner, repo)
 
 

@@ -54,6 +54,7 @@ from origin.services.github_webhooks import (
     _new_secret,
     _webhook_payload_url,
     hook_admin_headers,
+    is_migrated,
     is_valid_repo_ref,
 )
 from origin.services.oauth.github import GITHUB_LOGIN_SCOPES
@@ -232,12 +233,6 @@ def migrate_hook(plan: HookPlan) -> str:
             accepts_shared_secret=False, secret=None
         )
     return outcome
-
-
-def is_migrated(registration: GithubWebhookRegistration) -> bool:
-    """A row `migrate_hook` migrated: no own secret and not accepting the shared one. A healthy
-    hook has one or the other (`rekey_hook` stores the own secret before clearing the flag)."""
-    return not registration.accepts_shared_secret and not registration.secret
 
 
 def _delete(registration: GithubWebhookRegistration, headers: dict) -> str:
