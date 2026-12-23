@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.db import transaction
+
 from apis.request_id import log_failure
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
@@ -82,10 +84,12 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolError("Nothing to change: send `name`, `code` or both.")
     require_manager(project, ctx, "rename a project or change its code")
     try:
-        if "code" in given:
-            set_project_code(project, args["code"], ctx.user_id)
-        if "name" in given:
-            set_project_name(project, args["name"], ctx.user_id)
+        # Both or neither (MIP-3541): a refused name takes the new code back.
+        with transaction.atomic():
+            if "code" in given:
+                set_project_code(project, args["code"], ctx.user_id)
+            if "name" in given:
+                set_project_name(project, args["name"], ctx.user_id)
     except ProjectRefused as refused:
         raise ToolError(refused.message)
     except Exception as e:  # noqa: BLE001
