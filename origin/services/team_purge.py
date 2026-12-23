@@ -97,13 +97,13 @@ def revoke_owned_grants(team_id) -> int:
     `membership.removed` to their open sockets. Returns the number of rows withdrawn.
     """
     from origin.models.common.team_models import ShareStatus
-    from origin.services.external_grants import cut_off_sockets, revoke_grant
+    from origin.services.external_grants import cut_off_sockets, lock_shares, revoke_grant
 
     removed: list = []
     total = 0
     with transaction.atomic():
-        for grant in ExternalGrant.objects.filter(owner_team_id=team_id).exclude(
-            status=ShareStatus.REVOKED
+        for grant in lock_shares(
+            ExternalGrant.objects.filter(owner_team_id=team_id).exclude(status=ShareStatus.REVOKED)
         ):
             total += revoke_grant(grant, actor=None, removed=removed)
     cut_off_sockets(removed)
@@ -276,21 +276,23 @@ def _collab_documents(team_id) -> list[str]:
 def _clear_cross_team_links(team_id) -> None:
     """Grants and connections between this team and another are PROTECT rows: withdraw each grant
     (which removes the access it lent in the OTHER team), then delete grants, then connections."""
-    from origin.services.external_grants import revoke_grant
+    from origin.services.external_grants import lock_shares, revoke_grant
 
     grants = ExternalGrant.objects.filter(
         models.Q(owner_team_id=team_id) | models.Q(guest_team_id=team_id)
     )
-    for grant in list(grants):
-        revoke_grant(grant, actor=None)
-    ExternalGrant.objects.filter(
-        models.Q(owner_team_id=team_id) | models.Q(guest_team_id=team_id)
-    ).delete()
-    TeamConnection.objects.filter(
+    connections = TeamConnection.objects.filter(
         models.Q(team_lo_id=team_id)
         | models.Q(team_hi_id=team_id)
         | models.Q(requested_by_team_id=team_id)
-    ).delete()
+    )
+    with transaction.atomic():
+        # Connections before shares (the lock order in `services/external_grants`).
+        list(connections.order_by("pk").select_for_update())
+        for grant in lock_shares(grants):
+            revoke_grant(grant, actor=None)
+        grants.delete()
+        connections.delete()
 
 
 def _repoint_mcp_connections(team_id) -> None:

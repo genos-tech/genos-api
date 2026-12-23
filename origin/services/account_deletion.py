@@ -77,7 +77,7 @@ from origin.models.common.notification_models import NotificationPreference, Pus
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.schedule_models import MemberSchedule, MemberScheduleSeed
 from origin.models.common.security_event_models import SecurityAction
-from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMembers
 from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import ConnectedAccount
 from origin.services import blind_index, change_feed, erasure_log
@@ -518,8 +518,11 @@ def delete_account(user) -> dict:
                 is_deleted=True, ts_updated_at=timezone.now()
             )
             # Their shares to other teams end with the team (MIP-2713).
+            from origin.services.external_grants import lock_shares
             from origin.services.team_purge import revoke_owned_grants
 
+            # All of them before the first participation row (lock order, `external_grants`).
+            lock_shares(ExternalGrant.objects.filter(owner_team_id__in=solo_team_ids))
             for team_id in solo_team_ids:
                 revoke_owned_grants(team_id)
 

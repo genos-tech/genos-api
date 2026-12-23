@@ -68,6 +68,7 @@ from origin.services.external_grants import (
     active_grants_for_object,
     add_external_participants,
     grant_admitting,
+    lock_shares,
     offer_grant,
     remove_external_participants,
     visible_shares_for_object,
@@ -97,6 +98,7 @@ from origin.services.realtime_push import (
 )
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import is_view_only_channel, view_only_channel_response
+from origin.services.team_connection import normalize_team_pair
 from origin.services.workspace_changes import record as record_workspace_change
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import (
@@ -861,7 +863,11 @@ class ChannelListView(AuthenticatedAPIView):
                 ChannelMember.objects.create(channel=channel, user=request.user, role="owner")
                 for m in members:
                     ChannelMember.objects.create(channel=channel, user=m, role="member")
-                for guest_team_id in {str(g) for g in guest_team_ids if g}:
+                # Each offer locks a connection; one order for everyone who takes several.
+                for guest_team_id in sorted(
+                    {str(g) for g in guest_team_ids if g},
+                    key=lambda g: normalize_team_pair(team.team_id, g),
+                ):
                     # Each offer also puts an invitation in that team
                     # owner's inbox — inside `offer_grant`, so a chat can
                     # never name a team that was never told about it.
@@ -1428,27 +1434,36 @@ class ChannelMembersView(AuthenticatedAPIView):
                     for u in users
                 ]
 
-        host_side, external = [], []
-        for u in users:
-            grant = grant_admitting(ExternalGrant.ObjectType.CHANNEL, channel.id, u.id)
-            (external if grant else host_side).append((u, grant))
-
-        if host_side and not is_team_member(channel.team_id, actor.id):
-            raise PermissionError("Only a member of the host team can add its people.")
-
         added = []
         with transaction.atomic():
-            for u, _ in host_side:
+            # All the chat's shares before the first row, so none can end under this add.
+            lock_shares(active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, channel.id))
+            host_side, external = [], {}
+            for u in users:
+                grant = grant_admitting(ExternalGrant.ObjectType.CHANNEL, channel.id, u.id)
+                if grant:
+                    external.setdefault((str(grant.guest_team_id), grant), []).append(u)
+                    continue
+                # `_users_in_team` admitted them by a share that has since ended.
+                if not (is_team_member(channel.team_id, u.id) or is_guest(channel.team_id, u.id)):
+                    raise ExternalGrantError("not_active")
+                host_side.append(u)
+
+            if host_side and not is_team_member(channel.team_id, actor.id):
+                raise PermissionError("Only a member of the host team can add its people.")
+
+            for u in host_side:
                 obj, _created = ChannelMember.objects.update_or_create(
                     channel=channel,
                     user=u,
                     defaults={"is_deleted": False, "role": "member"},
                 )
                 added.append(obj)
-            for u, grant in external:
-                # Writes the ChannelMember row itself, at the clamped role.
-                add_external_participants(grant, [u.id], actor)
-                added.append(ChannelMember.objects.get(channel=channel, user=u))
+            # One guest team after another, so that membership rows are locked in one order.
+            for (_team_id, grant), people in sorted(external.items(), key=lambda item: item[0][0]):
+                # Writes the ChannelMember rows itself, at the clamped role.
+                add_external_participants(grant, [u.id for u in people], actor)
+                added.extend(ChannelMember.objects.get(channel=channel, user=u) for u in people)
         return added
 
 

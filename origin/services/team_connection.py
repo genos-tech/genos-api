@@ -6,6 +6,11 @@ lifecycle and is the ONLY place that writes the row, because the pair is
 normalized and a hand-written insert with the teams the other way round
 would create a second, invisible relationship.
 
+## Locks
+
+Writers lock the connection row before any share of it. The full order is in
+`services/external_grants`.
+
 ## Authorization lives here, not in the view
 
 Every function takes the acting user and enforces the rule itself,
@@ -91,6 +96,16 @@ def get_connection(team_a_id, team_b_id) -> TeamConnection | None:
         return None
 
 
+def lock_connection_status(connection_id) -> str | None:
+    """Lock the connection row until the transaction ends and return its status as of now."""
+    return (
+        TeamConnection.objects.select_for_update(no_key=True)
+        .filter(pk=connection_id)
+        .values_list("status", flat=True)
+        .first()
+    )
+
+
 def are_connected(team_a_id, team_b_id) -> bool:
     """Is there an ACTIVE connection between these two teams?
 
@@ -140,17 +155,27 @@ def request_connection(requesting_team_id, target_team_id, actor) -> TeamConnect
         raise TeamConnectionError("team_unavailable")
 
     lo, hi = normalize_team_pair(requesting_team_id, target_team_id)
-    existing = get_connection(requesting_team_id, target_team_id)
-    if existing is not None:
-        if existing.status == ShareStatus.ACTIVE:
+    with transaction.atomic():
+        connection, created = TeamConnection.objects.select_for_update(no_key=True).get_or_create(
+            team_lo_id=lo,
+            team_hi_id=hi,
+            defaults={
+                "status": ShareStatus.PENDING,
+                "requested_by_team_id": requesting_team_id,
+                "requested_by": actor,
+            },
+        )
+        if created:
+            return connection
+        if connection.status == ShareStatus.ACTIVE:
             raise TeamConnectionError("already_connected")
-        existing.status = ShareStatus.PENDING
-        existing.requested_by_team_id = requesting_team_id
-        existing.requested_by = actor
+        connection.status = ShareStatus.PENDING
+        connection.requested_by_team_id = requesting_team_id
+        connection.requested_by = actor
         # Cleared so a re-request cannot display the previous approver
         # as though they had agreed to this one.
-        existing.approved_by = None
-        existing.save(
+        connection.approved_by = None
+        connection.save(
             update_fields=[
                 "status",
                 "requested_by_team",
@@ -159,15 +184,7 @@ def request_connection(requesting_team_id, target_team_id, actor) -> TeamConnect
                 "ts_updated_at",
             ]
         )
-        return existing
-
-    return TeamConnection.objects.create(
-        team_lo_id=lo,
-        team_hi_id=hi,
-        status=ShareStatus.PENDING,
-        requested_by_team_id=requesting_team_id,
-        requested_by=actor,
-    )
+    return connection
 
 
 def _other_side(connection: TeamConnection, team_id) -> str:
@@ -232,7 +249,7 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
     deleting the derived `ChannelMember` / `ProjectMembers` /
     `NoteFolderPermission` rows would revoke precisely nothing.
     """
-    from origin.services.external_grants import cut_off_sockets, revoke_grant
+    from origin.services.external_grants import cut_off_sockets, lock_shares, revoke_grant
 
     if connection is None:
         raise TeamConnectionError("not_found")
@@ -247,8 +264,10 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
     withdrawn = 0
     removed: list = []
     with transaction.atomic():
-        for grant in ExternalGrant.objects.filter(connection=connection).exclude(
-            status=ShareStatus.REVOKED
+        # The connection first: no offer or acceptance can start until this commits.
+        connection.status = lock_connection_status(connection.pk)
+        for grant in lock_shares(
+            ExternalGrant.objects.filter(connection=connection).exclude(status=ShareStatus.REVOKED)
         ):
             withdrawn += revoke_grant(grant, removed=removed)
         # One push per person for the whole connection, not one per share (MIP-2684).
