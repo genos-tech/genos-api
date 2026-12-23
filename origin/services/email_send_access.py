@@ -18,6 +18,11 @@ chat's rule. A row written from an activity row is sent only while that activity
 a mention taken back or a deleted note takes its waiting email with it, whichever path removed
 the row (the outbox's link is set null).
 
+Whoever can open it, a row of a message that has since been deleted is not sent: its title and
+body are a copy of what the message said. A plain message's row names no message, so the delete
+takes it from the outbox (`email_enqueue.erase_queued_message_emails`), and a row no longer
+there when this asks is not sent.
+
 A fixed number of queries for one person, however many rows.
 """
 
@@ -95,8 +100,8 @@ def _cards_still_due(user_id, rows: list[EmailNotificationEvent]) -> set:
 
 def unopenable_row_ids(user_id, rows: list[EmailNotificationEvent]) -> set:
     """The ids, among `user_id`'s outbox `rows`, of those not to send: their chat, task or note
-    is one they can no longer open, or their activity row is gone. Load the rows with
-    `activity__channel`, `activity__message__thread_root` and `inbox_item`."""
+    is one they can no longer open, their activity row is gone, or their message is deleted. Load
+    the rows with `activity__channel`, `activity__message__thread_root` and `inbox_item`."""
     lost_surface = unreadable_surface_activity_ids(
         user_id,
         [
@@ -132,4 +137,22 @@ def unopenable_row_ids(user_id, rows: list[EmailNotificationEvent]) -> set:
     cards = [row for row in rows if row.id in closed and _is_minimal_card(row)]
     if cards:
         closed -= _cards_still_due(user_id, cards)
+    # After the cards: nothing brings a deleted message's row back.
+    closed |= {
+        row.id
+        for row in rows
+        if row.activity is not None
+        and row.activity.message is not None
+        and row.activity.message.deleted_at is not None
+    }
+    # A delete takes a plain message's row out of the outbox, also after the tick loaded it.
+    plain = {
+        row.id
+        for row in rows
+        if row.activity_id is None and row.inbox_item_id is None and row.category == "chats"
+    }
+    if plain:
+        closed |= plain - set(
+            EmailNotificationEvent.objects.filter(id__in=plain).values_list("id", flat=True)
+        )
     return closed
