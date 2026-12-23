@@ -29,7 +29,12 @@ from django.http import Http404
 from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageMention
-from origin.services import message_tombstone, message_via, thread_summary_cleanup
+from origin.services import (
+    chat_drafts,
+    message_tombstone,
+    message_via,
+    thread_summary_cleanup,
+)
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
 from origin.services.deleted_account_channel_owners import acts_as_owner
@@ -101,6 +106,9 @@ def send_message(
 
     The arguments are taken as a request body gives them. `correlation_id` makes a re-send
     return the stored row instead of a second one; `also_in_channel` counts only when True.
+
+    While chat drafts are on, `metadata.draftId` names the sender's draft this message came from:
+    it is marked when the text is unchanged and discarded either way (MIP-3520).
     """
     from origin.views.chat.message_views import (  # noqa: PLC0415
         _allocate_seq_and_create_message_with_activities,
@@ -121,6 +129,18 @@ def send_message(
     if also_in_channel and channel.kind == ChannelKind.PM:
         _refuse("A project chat has no 'also send to chat'.")
 
+    # None for a person in the app; a writer acting for them with AI is marked (MIP-3517).
+    via = message_via.writer_via()
+    draft = None
+    if chat_drafts.enabled() and chat_drafts.SENT_KEY in metadata:
+        metadata = dict(metadata)
+        draft_id = metadata.pop(chat_drafts.SENT_KEY)
+        # Only the person's own send. The server picks the mark: the client only names a draft.
+        if via is None:
+            draft = chat_drafts.draft_being_sent(actor.id, channel.id, parent_id, draft_id)
+        if draft is not None:
+            via = chat_drafts.mark_for_sent(draft, body)
+
     message, activities = _allocate_seq_and_create_message_with_activities(
         channel=channel,
         sender=actor,
@@ -130,9 +150,10 @@ def send_message(
         metadata=metadata,
         correlation_id=correlation_id or None,
         also_in_channel=also_in_channel,
-        # None for a person in the app; a writer acting for them with AI is marked (MIP-3517).
-        via=message_via.writer_via(),
+        via=via,
     )
+    if draft is not None:
+        chat_drafts.discard_sent(actor.id, draft)
     return SentMessage(channel, message, activities)
 
 
