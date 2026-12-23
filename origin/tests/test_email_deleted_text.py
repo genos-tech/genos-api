@@ -252,3 +252,22 @@ class PlainMessageRows(DeletedBase):
             enqueue_email_for_message(message, [str(self.member.id), str(self.member.id)])
 
         self.assertEqual(self.bodies(), [TEXT])
+
+    def test_a_delete_that_lands_before_the_rows_are_written(self):
+        self.post(self.user, self.room, text=TEXT)
+        held_by_the_send = self.said(self.room)
+        self.delete(self.said(self.room))
+
+        with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
+            enqueue_email_for_message(held_by_the_send, [str(self.member.id)])
+
+        self.assertEqual(self.bodies(), [])
+
+    def test_it_is_found_after_the_message_moved_to_another_chat(self):
+        self.post(self.user, self.room, text=TEXT)
+        other = self.chat(self.member)
+        Message.objects.filter(channel=self.room, body_text=TEXT).update(channel=other, seq=90)
+
+        self.delete(self.said(other))
+
+        self.assertEqual(self.bodies(), [])

@@ -8,6 +8,7 @@ SimpleNamespace pattern) because the outbox row carries a genuine FK to
 the activity. The message path has no FK, so it keeps SimpleNamespace.
 """
 
+import uuid
 from types import SimpleNamespace
 
 from django.test import override_settings
@@ -345,7 +346,7 @@ class MessageEnqueueTests(EnqueueTestBase):
     def _message(self):
         channel = SimpleNamespace(id="chan-1", kind=2, title="Design team")
         return SimpleNamespace(
-            id="msg-1",
+            pk=uuid.uuid4(),
             channel=channel,
             sender=self.user,
             body_text="hello there",

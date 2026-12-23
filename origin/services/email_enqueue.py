@@ -26,10 +26,12 @@ builders) — keep it that way or the two go circular.
 
 import logging
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 
-from origin.models.chat.unified_models import ActivityType, ChannelKind
+from origin.models.chat.unified_models import ActivityType, ChannelKind, Message
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
@@ -50,6 +52,9 @@ logger = logging.getLogger(__name__)
 
 # The namespace of `_message_row_id`. Changing it orphans the rows already waiting.
 _MESSAGE_ROWS = uuid.UUID("7c1c6a52-3f0e-4b8d-9d2a-51c0e6a4b7f3")
+
+# A plain message's rows are written right after its send, well within this.
+_ROWS_WRITTEN_WITHIN = timedelta(hours=1)
 
 
 def _message_row_id(message_id, user_id) -> uuid.UUID:
@@ -220,26 +225,33 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
                     actor_name=sender_name,
                 )
             )
-        if rows:
-            # A message queued a second time keeps the row it has.
-            EmailNotificationEvent.objects.bulk_create(rows, ignore_conflicts=True)
+        if not rows:
+            return
+        with transaction.atomic():
+            # Under the message's row lock, which a delete takes too: the delete either finds
+            # these rows or is seen here.
+            deleted = (
+                Message.objects.select_for_update(no_key=True)
+                .filter(pk=message.pk)
+                .values_list("deleted_at", flat=True)
+            )
+            if not any(deleted):
+                # A message queued a second time keeps the row it has.
+                EmailNotificationEvent.objects.bulk_create(rows, ignore_conflicts=True)
     except Exception as exc:  # noqa: BLE001 — never break the caller
         logger.warning("[email] message enqueue error for %s: %s", getattr(message, "id", "?"), exc)
 
 
 def erase_queued_message_emails(message) -> int:
     """Take a deleted message's plain-message rows (`_message_row_id`) out of the outbox, edited
-    or not. Rows already sent stay."""
-    if message.channel_id is None:
-        return 0
+    or not, and whichever chat it is in by now. Rows already sent stay."""
     waiting = EmailNotificationEvent.objects.filter(
         status__in=(
             EmailNotificationEvent.STATUS_PENDING,
             EmailNotificationEvent.STATUS_SENDING,
         ),
         category="chats",
-        url__endswith=f"/{message.channel_id}",
-        ts_created_at__gte=message.ts_sent_at,
+        ts_created_at__range=(message.ts_sent_at, message.ts_sent_at + _ROWS_WRITTEN_WITHIN),
     ).values_list("id", "user_id")
     own = [row for row, user_id in waiting if row == _message_row_id(message.pk, user_id)]
     if not own:
