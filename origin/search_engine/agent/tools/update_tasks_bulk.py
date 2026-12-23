@@ -54,6 +54,7 @@ from origin.services.task_assignment_notice import notify_task_assigned
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_milestone_move import milestone_move_error, move_task_to_milestone
 from origin.services.task_status_reason import (
+    ReasonReferences,
     locked_status_change,
     post_status_change_comment,
     status_reason_error,
@@ -336,6 +337,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # (task, who it was assigned to before) for every row whose assignee really changed:
     # the new assignees are told once the batch has committed (MIP-1461).
     reassigned: list[tuple[TaskMaster, Any]] = []
+    # One for the whole batch: its reasons often name the same things (MIP-3506).
+    references = ReasonReferences(team_id=ctx.team_id, user_id=ctx.user_id)
     try:
         with transaction.atomic():
             for task, changes, rationale in planned:
@@ -410,6 +413,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                         old=status_event[0],
                         new=status_event[1],
                         reason=rationale,
+                        references=references,
                     )
                 if move and move_task_to_milestone(task, target_milestone_id):
                     changed.append(
