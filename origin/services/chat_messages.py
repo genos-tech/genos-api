@@ -72,8 +72,9 @@ def _checked_task_metadata(actor, channel: Channel, metadata: dict) -> dict:
     """`metadata` as `actor` may send it to `channel`.
 
     `metadata.taskId` links the message to a task, and the whole chat then reads that task's
-    display id and status. So it has to be a task of the chat's own team that `actor` can open.
-    Otherwise the message is taken without `TASK_METADATA_KEYS`, hence with no task.
+    display id and status. So it has to be a task of the chat's own team that `actor` can open,
+    and in a project chat a task of that project: there a task message is the task's card or sits
+    under it. Otherwise the message is taken without `TASK_METADATA_KEYS`, hence with no task.
 
     For what a member sends. The server's own writers (`task_card_post`, the task comment
     mirror) build these keys from the task's row and do not come through here.
@@ -85,12 +86,12 @@ def _checked_task_metadata(actor, channel: Channel, metadata: dict) -> dict:
     except (TypeError, ValueError, OverflowError):
         task_id = None
     if task_id is not None:
-        of_the_team = (
-            TaskMaster.objects.annotate(_team=Coalesce("project__team_id", "team_id"))
-            .filter(task_id=task_id, _team=channel.team_id)
-            .exists()
-        )
-        if of_the_team and can_access_task(task_id, actor.id):
+        of_the_chat = TaskMaster.objects.annotate(
+            _team=Coalesce("project__team_id", "team_id")
+        ).filter(task_id=task_id, _team=channel.team_id)
+        if channel.kind == ChannelKind.PM:
+            of_the_chat = of_the_chat.filter(project_id=channel.project_id)
+        if of_the_chat.exists() and can_access_task(task_id, actor.id):
             # Stored as the number that was checked, however it was written.
             return {**metadata, "taskId": task_id}
     return {key: value for key, value in metadata.items() if key not in TASK_METADATA_KEYS}

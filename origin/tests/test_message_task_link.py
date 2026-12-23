@@ -1,6 +1,6 @@
 """Which task a member's message may name (`metadata.taskId`): one its sender can open, of the
-chat's own team. With any other the message is stored all the same, with no task and without
-`taskId`, `displayId` and `taskStatus`."""
+chat's own team, and in a project chat of that project. With any other the message is stored all
+the same, with no task and without `taskId`, `displayId` and `taskStatus`."""
 
 from origin.models.chat.unified_models import ChannelKind, Message
 from origin.models.common.team_models import TeamMaster, TeamMembers
@@ -94,6 +94,24 @@ class MessageTaskLinkTests(ChatWritesCase):
                 self.assertEqual(data["taskId"], self.mine.task_id)
                 self.assertEqual(data["displayId"], self.mine.display_id)
                 self.assertEqual(data["taskStatus"], "WIP")
+
+    def test_a_project_chat_links_a_task_of_its_own_project_only(self):
+        other = ProjectMaster.objects.create(
+            team=self.team, project_name="Borealis", code="BOR", owner=self.user
+        )
+        ProjectMembers.objects.create(team=self.team, project=other, attendee=self.user2)
+        task = self.task(other, "Next door")
+        channel = self.chat(ChannelKind.PM)
+        root = self.sent(channel)
+        self.assert_no_task(*self.naming(channel, task.task_id))
+        self.assert_no_task(*self.naming(channel, task.task_id, parent_id=str(root.id)))
+        for parent in (str(root.id), None):
+            with self.subTest(parent=parent):
+                data, message = self.naming(channel, self.mine.task_id, parent_id=parent)
+                self.assertEqual(message.task_id, self.mine.task_id)
+                self.assertEqual(data["displayId"], self.mine.display_id)
+        _, elsewhere = self.naming(self.chat(ChannelKind.GM), task.task_id)
+        self.assertEqual(elsewhere.task_id, task.task_id)
 
     def test_the_stored_task_id_is_the_number_that_was_checked(self):
         channel = self.chat()
