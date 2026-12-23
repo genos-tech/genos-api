@@ -536,20 +536,42 @@ def _collect_links(
     _collect_citation_tokens(text[cursor:], resolver, chips, parts)
 
 
-# A link target that names a Genos object or a person, whether or not it resolves: the kinds the
-# chips and the citation links read, with a digit in the id (so `[note](note: see below)` is prose).
-_REFERENCE_KINDS = "user|group|chat|task|display|note|project|todo|milestone"
-_REFERENCE_RE = re.compile(rf"(?:{_REFERENCE_KINDS}):\S{{1,200}}")
-_BARE_REFERENCE_RE = re.compile(rf"\[({_REFERENCE_KINDS}):([^\[\]\s]{{1,200}})\](?!\()")
-
-
-def _is_reference(target: str) -> bool:
-    return bool(_REFERENCE_RE.match(target)) and any(c.isdigit() for c in target.split()[0])
+# The forms that name a Genos object or a person, whether or not they resolve. Whole ids only, so
+# `[see](note:12 is still open)` and `[chat:gpt-4]` are words the writer typed.
+_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+_REFERENCE = (
+    rf"(?:user|group|task|milestone|project):(?:[0-9]+|{_UUID})"
+    r"|note:(?:(?:personal|task):)?[0-9]+"
+    rf"|chat:(?:(?:gm|dm|pm|mdm):)?{_UUID}(?::thread:{_UUID})?"
+    r"|display:[A-Za-z][A-Za-z0-9_]*-[0-9]+"
+    r"|todo:[0-9]{4}-[0-9]{2}-[0-9]{2}:item:[0-9]+"
+)
+# As a link target, with or without a quoted title; as a bare token.
+_REFERENCE_TARGET_RE = re.compile(rf'(?:{_REFERENCE})(?:\s+"[^"]*")?')
+_BARE_REFERENCE_RE = re.compile(rf"\[({_REFERENCE})\](?!\()")
 
 
 def _hide_bare_id(match: re.Match) -> str:
     """`[task:12]` that resolved to nothing reads as `[task]`: never a raw id."""
-    return f"[{match[1]}]" if any(c.isdigit() for c in match[2]) else match[0]
+    return f"[{match[1].partition(':')[0]}]"
+
+
+def _web_target_end(text: str, start: int) -> int | None:
+    """Where the `)` closing a web link's target is, when the target starts at `start`: parentheses
+    inside a URL are part of it (`.../Foo_(bar)`). None when it cannot be read whole (a space, such
+    as before a title, or an unclosed parenthesis)."""
+    depth = 0
+    for i in range(start, len(text)):
+        char = text[i]
+        if char.isspace():
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if not depth:
+                return i
+            depth -= 1
+    return None
 
 
 def reference_inline(
@@ -585,17 +607,28 @@ def reference_inline(
                 cursor, next_code = span[1], next_code + 1
 
     for start, end, masked_label, _ in md_linear.iter_links(masked):
-        unlinked(start)
+        if start < cursor:
+            continue  # inside the URL before it
         label_end = start + 1 + len(masked_label)
+        opener = masked_label.rfind("[")
+        if 0 <= opener < len(masked_label) - 1:
+            start += opener + 1  # a `[` left open in the words before the link is theirs
         label, target = text[start + 1 : label_end], text[label_end + 2 : end - 1].strip()
+        web = target.startswith(("http://", "https://", "mailto:"))
+        if web:
+            close = _web_target_end(text, label_end + 2)
+            if close is None:
+                continue  # read as words, by the `unlinked` that follows
+            target, end = text[label_end + 2 : close], close + 1
+        unlinked(start)
         chip = chips(target) if label.lstrip().startswith(("@", "#")) else None
         if chip:
             if _is_bare_display_id(label, chip):
                 _make_compact(chip)
             parts.append([chip])
-        elif target.startswith(("http://", "https://", "mailto:")):
+        elif web:
             parts.append([_link_node(target, [_text_node(label)])])
-        elif _is_reference(target):
+        elif _REFERENCE_TARGET_RE.fullmatch(target):
             resolved = resolver(target)
             parts.append([_link_node(resolved[0], [_text_node(label)])] if resolved else label)
         else:

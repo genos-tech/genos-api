@@ -149,6 +149,37 @@ class ReferencesAndLinks(ReferenceBase):
             "`[` then {link:https://example.com/1|PR}",
         )
 
+    def test_a_url_with_parentheses_is_linked_whole(self):
+        for url in (
+            "https://example.com/wiki/Foo_(bar)",
+            "https://example.com/a_(b)_(c)/d",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.line(f"see [Foo]({url}) now"), "see {link:%s|Foo} now" % url)
+
+    def test_a_web_link_it_cannot_read_whole_stays_as_typed(self):
+        for typed in (
+            '[x](https://example.com "a title")',
+            "[x](https://example.com/a_(b)",
+        ):
+            with self.subTest(typed=typed):
+                self.assertEqual(self.line(typed), typed)
+
+    def test_words_that_only_start_like_a_reference_are_kept(self):
+        for typed in (
+            "[see](note:12 is still open)",
+            "bumped [chat:gpt-4] config, [task:v2] too",
+            "[x](user:2 people)",
+        ):
+            with self.subTest(typed=typed):
+                self.assertEqual(self.line(typed), typed)
+
+    def test_an_open_bracket_before_a_link_is_not_part_of_it(self):
+        self.assertEqual(
+            self.line("range [0, n see [PR](https://example.com/1)"),
+            "range [0, n see {link:https://example.com/1|PR}",
+        )
+
     def test_code_inside_a_label_is_kept_as_typed(self):
         self.assertEqual(
             self.line("[`dt.sh` **fix**](https://example.com/1)"),
