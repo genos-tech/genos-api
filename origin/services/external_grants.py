@@ -1486,6 +1486,7 @@ def cut_off_sockets(removed) -> None:
     re-checks access), so it is only named when it was the last thing they had in that team.
     """
     from origin.models.chat.unified_models import Channel, ChannelKind
+    from origin.services import huddles
 
     rooms: dict = {}  # grant id -> (project ids, channels), read once per grant
     lost: dict = {}  # (user id, host team id) -> (project ids, channels)
@@ -1519,6 +1520,7 @@ def cut_off_sockets(removed) -> None:
             for (user_id, team_id), (projects, channels) in lost.items()
         ]
     )
+    huddles.after_access_lost({user_id for _grant, user_id in removed})
 
 
 # ── participation-row writers ──────────────────────────────────────────

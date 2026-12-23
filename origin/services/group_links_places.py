@@ -22,6 +22,7 @@ from origin.models.note.common_note_models import NoteFolderPermission, NotePerm
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.search_engine.acl_dirty import mark_channels_dirty
+from origin.services import huddles
 from origin.services.member_roles import can_manage, resolve_gm_role, resolve_project_role
 from origin.services.security_events import record_security_event, user_label
 
@@ -231,6 +232,8 @@ class ProjectPlace(Place):
                 },
             )
             removed.append(uid)
+        # Once for all of them: they wait for LiveKit together.
+        huddles.after_access_lost(removed)
         if removed:
             change_feed.bump_team(place.team_id)
         return removed
@@ -357,6 +360,8 @@ class ChannelPlace(Place):
                 channels=[(int(place.kind), str(place.id))],
             )
             removed.append(uid)
+        # Once for all of them: they wait for LiveKit together.
+        huddles.after_access_lost(removed)
         if removed:
             # A queryset write would need this by hand; `save` has its receivers, this is cheap.
             mark_channels_dirty([place.id])

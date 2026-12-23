@@ -12,6 +12,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.common.user_models import CustomUser
+from origin.services import huddles
 from origin.services.realtime_push import push_user_disconnect
 from origin.services.session_auth import FAMILY_CLAIM, VERSION_CLAIM
 
@@ -67,6 +68,7 @@ def end_other_sessions(user, *, keep_family: str = "") -> None:
         user.refresh_from_db(fields=["token_version", "token_version_kept_family"])
         _blacklist_refresh_rows(user.pk, keep_family=keep_family)
         push_user_disconnect(user.pk)
+        huddles.after_sessions_ended(user.pk)
 
 
 def family_of(request) -> str:

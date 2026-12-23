@@ -352,6 +352,13 @@ export default defineRailway(() => {
       WEBPUSH_VAPID_ADMIN_EMAIL: preserve(),
       WEBPUSH_VAPID_PRIVATE_KEY: preserve(),
       WEBPUSH_VAPID_PUBLIC_KEY: preserve(),
+      // The check of open huddles against LiveKit (MIP-3531). Off, and all empty, until huddles are
+      // switched on; without these a call whose end was not told stays live. All four or none: with
+      // the switch on and one of the others missing, no Django process starts.
+      HUDDLES_ENABLED: "${{backend-django.HUDDLES_ENABLED}}",
+      LIVEKIT_API_KEY: "${{backend-django.LIVEKIT_API_KEY}}",
+      LIVEKIT_API_SECRET: "${{backend-django.LIVEKIT_API_SECRET}}",
+      LIVEKIT_URL: "${{backend-django.LIVEKIT_URL}}",
       // The live update of the Inbox when a reminder is filed here (MIP-3439): without these the
       // open app showed it late. Set both or neither, as references to backend-django's.
       SOCKETS_INTERNAL_SECRET: "${{backend-django.SOCKETS_INTERNAL_SECRET}}",

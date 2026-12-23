@@ -113,7 +113,9 @@ NOT_READ_BY_A_JOB = {
     "off on the tick, like the GitHub App": _names("""
         MENTION_GROUP_LINKS_ENABLED MENTION_GROUP_LINKS_TEAMS
     """),
-    "huddles (MIP-3530): people join them in the app and LiveKit calls the web service": _names("""
+    "huddles (MIP-3530): people join them in the app, LiveKit calls the web service, and their "
+    "periodic check runs on reminder-tick, which declares these (MIP-3531); a member's job takes "
+    "nobody's access away": _names("""
         HUDDLES_ENABLED HUDDLES_TEAM_MONTHLY_MINUTES LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL
         THROTTLE_HUDDLE_JOIN
     """),

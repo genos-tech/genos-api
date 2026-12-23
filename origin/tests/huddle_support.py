@@ -29,6 +29,7 @@ from origin.models.chat.unified_models import (
 )
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import livekit
+from origin.services.session_tokens import SessionRefreshToken
 
 KEY = "test-livekit-key"
 SECRET = "a-livekit-secret-for-tests-of-32-chars-or-more"
@@ -109,6 +110,18 @@ class HuddleMixin:
         )
         self.create_room = patcher.start()
         self.addCleanup(patcher.stop)
+        # What Genos asked LiveKit to do, in order, and what LiveKit says is running.
+        self.asked = []
+        self.rooms, self.inside = [], {}
+        for name, answer in (
+            ("remove_participant", lambda room, who: self.asked.append(("remove", room, who))),
+            ("delete_room", lambda room: self.asked.append(("delete", room))),
+            ("list_rooms", lambda: list(self.rooms)),
+            ("list_participants", lambda room: list(self.inside.get(room, []))),
+        ):
+            patcher = mock.patch.object(livekit, name, side_effect=answer, autospec=True)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
         patcher = mock.patch("origin.services.huddles.push_huddle")
         self.push = patcher.start()
         self.addCleanup(patcher.stop)
@@ -141,7 +154,9 @@ class HuddleMixin:
 
     def as_user(self, person) -> APIClient:
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.get_access_token(person)}")
+        person.refresh_from_db(fields=["token_version"])
+        token = SessionRefreshToken.for_user(person).access_token
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         return client
 
     def join(self, person, chat=None):
@@ -188,6 +203,20 @@ class HuddleMixin:
 
     def finish(self, huddle, *, at=NOW + 120, room_sid=None):
         return self.post_hook(webhook("room_finished", huddle, at=at, room_sid=room_sid))
+
+    def runs(self, huddle, *people):
+        """LiveKit has the huddle's room open, with `(row, connection sid, since)` in it."""
+        self.rooms.append({"name": huddle.room_name, "sid": huddle.room_sid})
+        self.inside[huddle.room_name] = [
+            {
+                "identity": str(getattr(row, "pk", row)),
+                "sid": sid,
+                "state": "ACTIVE",
+                "joined_at": str(since),
+                "joined_at_ms": str(since * 1000),
+            }
+            for row, sid, since in people
+        ]
 
     @staticmethod
     def open_huddles(chat):

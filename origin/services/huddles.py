@@ -11,12 +11,18 @@ one again, or about an older one, changes nothing, and so does any event about a
 **Locks.** Every write takes the huddle's row first, so events and joins of one huddle queue up and
 two huddles never wait for each other. LiveKit is never called while a lock is held.
 
-Not here (MIP-3531): taking a person out of a call, closing a room from our side (also one that a
-token still valid opened again after the huddle ended), and repairing rows whose webhook never came.
+**Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
+functions under "Taking people out", next to its genos-sockets push and never inside it: that push
+does nothing when genos-sockets is not configured. LiveKit is told after the commit, with short
+timeouts, and a call that fails costs the person's own action nothing: `huddle_repair` does it again
+within minutes. A token cannot be cancelled on every LiveKit server, so a person who is put out gets
+a new id for next time, and an id nobody has is put out whenever LiveKit reports it.
 """
 
 from __future__ import annotations
 
+import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,16 +30,17 @@ from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import F, Prefetch, Sum
+from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Prefetch, Q, Sum
 from django.db.models.functions import Greatest, Now
 from django.utils import timezone
 
 from origin.models.chat.huddle_models import ROOM_PREFIX, Huddle, HuddleParticipant
 from origin.models.chat.unified_models import Channel, ChannelDirectPair
 from origin.services import livekit
-from origin.services.channel_scope import chat_member_q
 from origin.services.livekit import MAX_PARTICIPANTS
 from origin.services.realtime_push import push_huddle
+
+logger = logging.getLogger(__name__)
 
 STARTED, UPDATED, ENDED = "huddle.started", "huddle.updated", "huddle.ended"
 
@@ -57,6 +64,38 @@ class Joined:
 
 def enabled() -> bool:
     return bool(settings.HUDDLES_ENABLED)
+
+
+# --- Who may be in ---------------------------------------------------------------------------
+
+
+def chats_with_calls():
+    """The chats that can have a huddle: not deleted, not archived (nor their project), and in a
+    team that is open."""
+    return Channel.objects.filter(
+        is_deleted=False,
+        archived_at__isnull=True,
+        project__archived_at__isnull=True,
+        team__is_deleted=False,
+    )
+
+
+def _member_q(user_id) -> Q:
+    # Imported here: `channel_scope` loads most of the app, and that needs the services that import
+    # this module to end a call.
+    from origin.services.channel_scope import chat_member_q  # noqa: PLC0415
+
+    return chat_member_q(user_id)
+
+
+def with_allowed(rows):
+    """`HuddleParticipant` rows, each with `allowed`: may they be in the call now? The rule of joining:
+    a live account, in a chat that can have a call. A View only share is enough."""
+    theirs = chats_with_calls().filter(
+        _member_q(OuterRef(OuterRef("user_id"))), pk=OuterRef("huddle__channel_id")
+    )
+    rule = Q(user__is_active=True, user__is_deleted=False) & Q(Exists(theirs))
+    return rows.annotate(allowed=ExpressionWrapper(rule, output_field=BooleanField()))
 
 
 # --- Reading ---------------------------------------------------------------------------------
@@ -88,12 +127,7 @@ def describe(huddle, people) -> dict:
 def live_huddles(user_id) -> list[dict]:
     """The huddles with someone in them, in the chats `user_id` is a member of. Two queries, however
     many chats, huddles or people."""
-    chats = Channel.objects.filter(
-        chat_member_q(user_id),
-        is_deleted=False,
-        archived_at__isnull=True,
-        project__archived_at__isnull=True,
-    )
+    chats = chats_with_calls().filter(_member_q(user_id))
     present = HuddleParticipant.objects.filter(present=True).order_by("joined_at", "pk")
     rows = (
         Huddle.objects.filter(
@@ -213,7 +247,14 @@ def _uuid(value) -> uuid.UUID | None:
         return None
 
 
-def _sid(value) -> str:
+def huddle_of_room(name) -> uuid.UUID | None:
+    """The huddle a LiveKit room belongs to, or None when it is no room of ours."""
+    if not isinstance(name, str) or not name.startswith(ROOM_PREFIX):
+        return None
+    return _uuid(name[len(ROOM_PREFIX) :])
+
+
+def sid_or_empty(value) -> str:
     """LiveKit's id of a room or a connection, or empty when it is not one we could store."""
     ok = isinstance(value, str) and len(value) <= 64 and value.isascii() and value.isprintable()
     return value if ok else ""
@@ -232,6 +273,11 @@ def _moment(value, per_second=1) -> datetime | None:
         return None
 
 
+def came_at(milliseconds, seconds) -> datetime | None:
+    """When a connection began, as LiveKit tells it."""
+    return _moment(milliseconds, 1000) or _moment(seconds)
+
+
 def _seconds(start, end) -> int:
     return max(0, int((end - start).total_seconds())) if start and end else 0
 
@@ -242,25 +288,21 @@ def apply_event(event: dict) -> bool:
     kind, room = event.get("event"), event.get("room")
     if kind not in ("participant_joined", "participant_left", "room_finished"):
         return False
-    if not isinstance(room, dict) or not isinstance(room.get("name"), str):
-        return False
-    if not room["name"].startswith(ROOM_PREFIX):
-        return False
-    huddle_id = _uuid(room["name"][len(ROOM_PREFIX) :])
+    huddle_id = huddle_of_room(room.get("name")) if isinstance(room, dict) else None
     if huddle_id is None:
         return False
     at = _moment(event.get("createdAt")) or timezone.now()
     if kind == "room_finished":
-        return end_huddle(huddle_id, at=at, room_sid=_sid(room.get("sid")))
+        return end_huddle(huddle_id, at=at, room_sid=sid_or_empty(room.get("sid")))
     person = event.get("participant")
     if not isinstance(person, dict):
         return False
-    return _apply_connection(
+    return apply_connection(
         huddle_id,
-        participant_id=_uuid(person.get("identity")),
-        room_sid=_sid(room.get("sid")),
-        sid=_sid(person.get("sid")),
-        since=_moment(person.get("joinedAtMs"), 1000) or _moment(person.get("joinedAt")) or at,
+        identity=person.get("identity"),
+        room_sid=sid_or_empty(room.get("sid")),
+        sid=sid_or_empty(person.get("sid")),
+        since=came_at(person.get("joinedAtMs"), person.get("joinedAt")) or at,
         until=at if kind == "participant_left" else None,
     )
 
@@ -269,18 +311,46 @@ def _locked(huddle_id) -> Huddle | None:
     return Huddle.objects.select_for_update().filter(pk=huddle_id, ended_at__isnull=True).first()
 
 
+def _told(huddle, event: str, people: list[dict], at) -> None:
+    """Who is in changed: since when one person is alone, and the news for the chat."""
+    if len(people) != 1:
+        huddle.alone_since = None
+    elif huddle.alone_since is None:
+        huddle.alone_since = at
+    huddle.save(update_fields=["alone_since"])
+    push_huddle(event, huddle, people)
+
+
 @transaction.atomic
-def _apply_connection(huddle_id, *, participant_id, room_sid, sid, since, until) -> bool:
-    """One connection of one person: open since `since`, and closed at `until` when that is set."""
-    if participant_id is None or not sid:
+def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> bool:
+    """One connection of one person: open since `since`, and closed at `until` when that is set.
+
+    Someone who came in is looked at again, also when the news is a repeat: the huddle has to be
+    open, the chat still there, and the person still allowed in it."""
+    if not sid or not isinstance(identity, str) or not identity:
         return False
+    came = until is None
     huddle = _locked(huddle_id)
-    row = huddle and huddle.participants.filter(pk=participant_id).first()
+    if huddle is None:
+        # Over, or its chat is gone for good. A token that is still valid opened the room again.
+        if came:
+            _ask_after_commit([_deletion(huddle_id)])
+        return False
+    participant_id = _uuid(identity)
+    row = participant_id and with_allowed(huddle.participants).filter(pk=participant_id).first()
+    if came and not (row and row.allowed):
+        if not chats_with_calls().filter(pk=huddle.channel_id).exists():
+            _ask_after_commit([_deletion(huddle_id)])
+            return end_huddle(huddle_id, at=timezone.now())
+        _ask_after_commit(
+            _put_out(huddle, [row], timezone.now()) if row else [_removal(huddle, identity)]
+        )
+        return row is not None
     if not row:
         return False
 
     if sid == row.connection_sid:
-        if until is None or not row.present:
+        if came or not row.present:
             return False  # told before
     elif row.connected_at and since < row.connected_at:
         return False  # about an older connection than the one we know
@@ -292,13 +362,13 @@ def _apply_connection(huddle_id, *, participant_id, room_sid, sid, since, until)
         row.joined_at = row.joined_at or since
 
     was_in = row.present
-    if until is not None:
+    if not came:
         # The end is told in whole seconds, the start in milliseconds.
         until = max(until, row.connected_at)
         huddle.participant_seconds += _seconds(row.connected_at, until)
     elif room_sid:
         huddle.room_sid = room_sid  # the room this person is in is the one that is open
-    row.present, row.left_at = until is None, until
+    row.present, row.left_at = came, until
     # Named fields: a row that account deletion removed meanwhile must not come back.
     row.save(update_fields=["present", "joined_at", "left_at", "connection_sid", "connected_at"])
 
@@ -307,26 +377,146 @@ def _apply_connection(huddle_id, *, participant_id, room_sid, sid, since, until)
         huddle.started_at = since
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
-        push_huddle(STARTED if first else UPDATED, huddle, _people(huddle))
+        _told(huddle, STARTED if first else UPDATED, _people(huddle), until or since)
     return True
 
 
 @transaction.atomic
-def end_huddle(huddle_id, *, at, room_sid=None) -> bool:
+def end_huddle(huddle_id, *, at, room_sid=None, alone_since_before=None) -> bool:
     """Close the huddle and everybody still marked as in. With `room_sid`, only if that is the room
-    that is open: LiveKit tells the end of an earlier room late."""
+    that is open: LiveKit tells the end of an earlier room late. With `alone_since_before`, only if
+    one person has been alone in it since then."""
     huddle = _locked(huddle_id)
     if huddle is None:
         return False
     if room_sid is not None and huddle.room_sid and room_sid != huddle.room_sid:
+        return False
+    if alone_since_before is not None and not (
+        huddle.alone_since and huddle.alone_since <= alone_since_before
+    ):
         return False
     still_in = list(huddle.participants.filter(present=True))
     huddle.participant_seconds += sum(_seconds(row.connected_at, at) for row in still_in)
     huddle.participants.filter(present=True).update(present=False, left_at=at)
     # Asked for a token and never came: nothing to remember.
     huddle.participants.filter(joined_at__isnull=True).delete()
-    huddle.ended_at = at
-    huddle.save(update_fields=["ended_at", "participant_seconds"])
+    huddle.ended_at, huddle.alone_since = at, None
+    huddle.save(update_fields=["ended_at", "alone_since", "participant_seconds"])
     if huddle.started_at:
         push_huddle(ENDED, huddle, [])
     return True
+
+
+# --- Taking people out -----------------------------------------------------------------------
+#
+# Called in the transaction that takes the access away, or after it. All do nothing, and read
+# nothing, while huddles are off.
+
+# After this long a person's own action starts no further call to LiveKit. The repair does the rest.
+ASK_SECONDS = 5
+
+
+def after_access_lost(user_ids) -> None:
+    """These people may have lost a chat, a project, a team or a share. Once that is committed, each
+    is put out of the calls they may not be in any more."""
+    ids = [user_id for user_id in user_ids if user_id]
+    if enabled() and ids:
+        transaction.on_commit(lambda: _put_out_where(user_id__in=ids, allowed=False), robust=True)
+
+
+def after_sessions_ended(user_id) -> None:
+    """The person was signed out, by themselves elsewhere or by an operator: out of every call. We do
+    not know which session a call belongs to, so one that goes on has to join again."""
+    if enabled():
+        transaction.on_commit(lambda: _put_out_where(user_id=user_id), robust=True)
+
+
+def put_out_everywhere(user_id) -> None:
+    """The account is being deleted. Call it BEFORE its rows go: they are the only link from the
+    person to their ids in LiveKit. Part of the caller's transaction; LiveKit is told after it."""
+    if enabled():
+        _put_out_where(user_id=user_id)
+
+
+def end_after_commit(**which) -> None:
+    """End the open huddles that `which` selects (a filter on `Huddle`), once the caller's change is
+    committed: their chat was archived or deleted, or their team closed."""
+    if enabled():
+        transaction.on_commit(lambda: _end_where(**which), robust=True)
+
+
+def huddle_row_deleted(huddle) -> None:
+    """The huddle's row is being deleted, with its chat or its team. Its room must not run on."""
+    if huddle.ended_at is None and enabled():
+        _ask_after_commit([_deletion(huddle.pk)])
+
+
+def _put_out_where(**which) -> None:
+    rows = with_allowed(HuddleParticipant.objects.filter(huddle__ended_at__isnull=True))
+    rows = rows.filter(**which)
+    asks = []
+    # In one order, so that two of these never wait for each other.
+    for huddle_id in sorted(set(rows.values_list("huddle_id", flat=True))):
+        with transaction.atomic():
+            if huddle := _locked(huddle_id):
+                asks += _put_out(huddle, list(rows.filter(huddle=huddle)), timezone.now())
+    _ask_after_commit(asks)
+
+
+def _put_out(huddle, rows, at) -> list:
+    """Mark these people as out, under the huddle's lock, and return what to ask of LiveKit.
+
+    Each row gets a new id, which is a person's identity in LiveKit: the tokens they hold name the
+    old one, so none opens the call again, and a person who may come back joins as someone new."""
+    asks = [_removal(huddle, str(row.pk)) for row in rows]
+    was_in = [row for row in rows if row.present]
+    for row in rows:
+        out = {"present": False, "left_at": at} if row.present else {}
+        huddle.participants.filter(pk=row.pk).update(
+            id=uuid.uuid4(), connection_sid="", connected_at=None, **out
+        )
+    if was_in:
+        huddle.participant_seconds += sum(_seconds(row.connected_at, at) for row in was_in)
+        huddle.save(update_fields=["participant_seconds"])
+        _told(huddle, UPDATED, _people(huddle), at)
+    return asks
+
+
+def _end_where(**which) -> None:
+    asks = []
+    for huddle_id in Huddle.objects.filter(ended_at__isnull=True, **which).values_list(
+        "pk", flat=True
+    ):
+        end_huddle(huddle_id, at=timezone.now())
+        asks.append(_deletion(huddle_id))
+    _ask_after_commit(asks)
+
+
+def _removal(huddle, identity: str):
+    room = huddle.room_name
+    return lambda: livekit.remove_participant(room, identity)
+
+
+def _deletion(huddle_id):
+    room = f"{ROOM_PREFIX}{huddle_id}"
+    return lambda: livekit.delete_room(room)
+
+
+def _ask_after_commit(asks: list) -> None:
+    if asks:
+        transaction.on_commit(lambda: _ask(asks), robust=True)
+
+
+def _ask(asks: list) -> None:
+    """Tell LiveKit, one call after the other. Stops at the first that fails, and after
+    `ASK_SECONDS`: the repair finds whoever is still in."""
+    until = time.monotonic() + ASK_SECONDS
+    for done, ask in enumerate(asks):
+        try:
+            if time.monotonic() < until:
+                ask()
+                continue
+        except livekit.LiveKitUnavailable:
+            pass
+        logger.warning("huddles: %s removals left to the repair", len(asks) - done)
+        return
