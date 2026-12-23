@@ -212,15 +212,17 @@ def respond_to_connection(connection: TeamConnection, actor, accept: bool) -> Te
     _manager_or_raise(approving_team_id, actor)
 
     with transaction.atomic():
-        # Read again under a lock: the status decided on is the one being replaced.
-        connection.status = (
+        # Read again under a lock: the status decided on is the one being replaced, and who
+        # asked (so who may answer) can have changed with it.
+        connection.status, connection.requested_by_team_id = (
             TeamConnection.objects.select_for_update()
             .filter(pk=connection.pk)
-            .values_list("status", flat=True)
+            .values_list("status", "requested_by_team_id")
             .first()
-        )
+        ) or (None, connection.requested_by_team_id)
         if connection.status != ShareStatus.PENDING:
             raise TeamConnectionError("not_pending")
+        _manager_or_raise(_other_side(connection, connection.requested_by_team_id), actor)
         connection.status = ShareStatus.ACTIVE if accept else ShareStatus.DECLINED
         connection.approved_by = actor
         connection.save(update_fields=["status", "approved_by", "ts_updated_at"])

@@ -121,7 +121,7 @@ def close_team_if_empty(team_id) -> bool:
         # as live and neither would close the team. After the lock, the check reads what the first
         # transaction committed.
         if not list(
-            TeamMaster.objects.select_for_update().filter(
+            TeamMaster.objects.select_for_update(no_key=True).filter(
                 team_id=team_id, is_deleted=False, is_demo=False
             )
         ):
