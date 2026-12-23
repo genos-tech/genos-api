@@ -25,6 +25,7 @@ second one, on the row `locked` returns, in the same transaction as the write.
 
 from __future__ import annotations
 
+from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -38,6 +39,22 @@ JOIN_TEAM_REQUEST = 1
 JOIN_PROJECT_REQUEST = 2
 JOIN_GM_REQUEST = 3
 NOTE_ACCESS_REQUEST = 4
+
+# Approved by an approval call, which gives what was asked and closes the request together.
+_APPROVED_BY_CALL = (JOIN_TEAM_REQUEST, JOIN_PROJECT_REQUEST, JOIN_GM_REQUEST, NOTE_ACCESS_REQUEST)
+
+
+def put_may_answer(item_type: int, answer: str) -> bool:
+    """May `PUT /inbox/` turn a pending row of `item_type` into `answer`? Only to reject a join
+    or note access request. Every other request is answered by its own endpoint."""
+    return item_type in _APPROVED_BY_CALL and answer == "rejected"
+
+
+def answered_elsewhere() -> Response:
+    return Response(
+        {"error": "This request cannot be answered this way."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
 
 
 def not_found() -> Response:
@@ -122,3 +139,10 @@ def mark_approved(item: InboxItems) -> None:
     update_inbox_rows(
         InboxItems.objects.filter(pk=item.pk), request_status="approved", is_read=True
     )
+
+
+def mark_approved_if_open(item: InboxItems) -> None:
+    """For an approval that finds the person already in: close the request, if nobody has."""
+    with transaction.atomic():
+        if is_still_open(locked(item)):
+            mark_approved(item)

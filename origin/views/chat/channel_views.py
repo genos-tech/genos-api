@@ -80,6 +80,7 @@ from origin.services.mdm_members import (
     MDM_MAX_MEMBERS,
     has_room_for,
 )
+from origin.services.member_removal import withdraw_group_join_requests
 from origin.services.member_roles import (
     ASSIGNABLE_ROLES,
     OWNER,
@@ -1792,7 +1793,12 @@ class ChannelMemberDetailView(AuthenticatedAPIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
             try:
-                removed = remove_external_participants(grant, [user_id], request.user)
+                with transaction.atomic():
+                    if channel.kind == ChannelKind.GM:
+                        withdraw_group_join_requests(channel.team_id, user_id, channel.id)
+                    removed = remove_external_participants(grant, [user_id], request.user)
+                    if not removed:
+                        transaction.set_rollback(True)
             except ExternalGrantError as exc:
                 return Response({"error": exc.code}, status=_grant_error_status(exc))
             if (
@@ -1812,6 +1818,9 @@ class ChannelMemberDetailView(AuthenticatedAPIView):
 
         hands_on = channel.kind == ChannelKind.MDM and str(channel.owner_id) == str(user_id)
         with transaction.atomic():
+            # First: an approval holds its request's lock while it grants.
+            if channel.kind == ChannelKind.GM:
+                withdraw_group_join_requests(channel.team_id, user_id, channel.id)
             member.is_deleted = True
             member.save(update_fields=["is_deleted", "ts_updated_at"])
             # Left or taken out by hand: a group link does not put them back (MIP-2939).

@@ -214,7 +214,7 @@ class AnswerOnceTests(Base):
         ):
             with self.subTest(f"{first} then {second}"):
                 item = self._team_request()
-                self.assertEqual(self._put(item, request_status=first).status_code, 200)
+                InboxItems.objects.filter(pk=item.pk).update(request_status=first)
 
                 res = self._put(item, request_status=second, is_read=True)
 

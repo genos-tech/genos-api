@@ -13,14 +13,18 @@ DELETED, because the row exists only for the person and has no purpose without t
 * `EmailNotificationEvent` (outbox): `title` and `body` are message previews.
 * `InboxItems` addressed to them (`receiver`), every kind: notices, digests, reminders, join and
   access requests they were asked to answer. Those hold previews and other people's names.
-* `InboxItems` they SENT that nobody answered (`request_status` "pending"): a request from a
-  person who is gone cannot be approved by anyone. An ANSWERED request stays: it is the
-  receiver's history, and the sender reads "Deleted user".
 * `MessageReminder` (could still fire; the tick now also retires one of a deleted account),
   `Flag`, `Pin`, `MessageReaction`, `MessageMention` and the task-comment versions of both (a row about them, not the text),
   `TaskRecent`, `TaskReminder`, `ToDoSchedule` (a recurring personal to-do title),
   `NoteFolderFavorite`.
 * `ModelUsageCounter` (quota counters) and `UserFeatureAccess` (a grant with a free-text note).
+
+BLANKED, because another member's open app has to be told the card is gone:
+
+* `InboxItems` they SENT that nobody answered (`request_status` "pending"): a request from a
+  person who is gone cannot be approved by anyone. The row stays as a deleted, closed marker with
+  no sender, body or optionals, so the delta sync reports the deletion (MIP-3460). An ANSWERED
+  request stays as it is: it is the receiver's history, and the sender reads "Deleted user".
 
 ANONYMISED, because the row is shared and stays:
 
@@ -88,6 +92,7 @@ from origin.models.task.task_models import TaskCommentMentionFact, TaskCommentRe
 from origin.models.task.task_recent_models import TaskRecent
 from origin.models.task.task_reminder_models import TaskReminder
 from origin.services import realtime_push
+from origin.services.inbox_rows import update_inbox_rows
 
 DELETED_SENDER_NAME = "Deleted user"
 # `item_type` of the reminder card whose `item_optionals` carry `sender_name`
@@ -105,13 +110,9 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
     def of(field_name: str):
         return {f"{field_name}{suffix}": value for suffix, value in user_filter.items()}
 
-    requests_sent = Q(**of("sender"), request_status="pending") & ~Q(
-        item_type__in=ACTIVITY_INBOX_ITEM_TYPES
-    )
     return [
         ("email_outbox", EmailNotificationEvent.objects.filter(**of("user"))),
         ("inbox_received", InboxItems.objects.filter(**of("receiver"))),
-        ("inbox_requests_sent", InboxItems.objects.filter(requests_sent)),
         ("message_reminders", MessageReminder.objects.filter(**of("user"))),
         ("flags", Flag.objects.filter(**of("user"))),
         ("pins", Pin.objects.filter(**of("user"))),
@@ -127,6 +128,47 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),
         ("feature_access", UserFeatureAccess.objects.filter(**of("user"))),
     ]
+
+
+def _requests_sent(user_filter: dict) -> Q:
+    """The unanswered requests the selected account(s) sent (`_scopes` explains `user_filter`)."""
+    sender = {f"sender{suffix}": value for suffix, value in user_filter.items()}
+    return Q(**sender, request_status="pending") & ~Q(item_type__in=ACTIVITY_INBOX_ITEM_TYPES)
+
+
+def _blank_requests(requests: Q) -> int:
+    """Turn the requests into deleted, closed markers that hold nothing about their sender, and tell
+    each receiver's open app. Returns how many.
+
+    The row lock waits for an approval in flight; one answered meanwhile is no longer selected.
+    Scrub the outbox first: it finds its rows through the sender cleared here."""
+    total = 0
+    while True:
+        with transaction.atomic():
+            ids = list(
+                InboxItems.objects.select_for_update(of=("self",))
+                .filter(requests)
+                .order_by("pk")
+                .values_list("pk", flat=True)[:_BATCH]
+            )
+            if not ids:
+                return total
+            total += update_inbox_rows(
+                InboxItems.objects.filter(pk__in=ids),
+                sender=None,
+                item_body=None,
+                item_optionals=None,
+                request_status="rejected",
+                is_read=True,
+                is_deleted=True,
+            )
+
+
+def close_requests_of(user_id, name: str | None = None) -> int:
+    """Close the unanswered requests of ONE account that is being deleted: `delete_account` calls
+    it before it ends any membership. `name` as for `delete_for_user`."""
+    _scrub_outbox({str(user_id): (name,) if name else ()}, apply=True)
+    return _blank_requests(_requests_sent({"": user_id}))
 
 
 def _delete_batched(qs: QuerySet) -> int:
@@ -485,8 +527,9 @@ def delete_for_user(user_id, name: str | None = None) -> dict[str, int]:
     )
     counts["scrubbed_notices"] = _scrub_notices(names, apply=True, receivers=receivers)
     _resync_cards_sent_by(user_id, receivers)
-    _tell_receivers(receivers)
     counts["scrubbed_outbox_rows"] = _scrub_outbox(names, apply=True)
+    counts["inbox_requests_sent"] = _blank_requests(_requests_sent({"": user_id}))
+    _tell_receivers(receivers)
     if name:
         # On commit (MIP-1893): the index is rewritten only once the deletion is real, and
         # not while the deletion still holds its row locks. A rolled-back deletion leaves
@@ -522,6 +565,7 @@ def prune(*, apply: bool = False) -> PruneResult:
 
     # The names are read from the index BEFORE anything is rewritten (the scrub below blanks them).
     names_by_user = {uid: _names_in_index(uid) for uid in ids}
+    by_table["inbox_requests_sent"] = InboxItems.objects.filter(_requests_sent(flt)).count()
     by_table["anonymised_summaries"] = sum(
         m.objects.filter(generated_by_user_id__in=ids).count() for m in (ThreadSummary, NoteSummary)
     )
@@ -547,12 +591,17 @@ def prune(*, apply: bool = False) -> PruneResult:
     changed += sum(_delete_batched(qs) for _name, qs in scopes)
     changed += _anonymise_summaries(ids)
     receivers: set[tuple] = set()
-    changed += _anonymise_reminder_cards({"sender__is_deleted": True}, receivers)
-    changed += _blank_network_fields({"actor_id__in": ids}, apply=True)
-    changed += _forget_summaries_sent_in(ids, apply=True)
-    changed += _scrub_notices(names_by_user, apply=True, receivers=receivers)
-    _tell_receivers(receivers)
-    changed += _scrub_outbox(names_by_user, apply=True)
+    # Cards already rewritten are announced also when a later step fails: a re-run no longer
+    # selects them, so nothing else would.
+    try:
+        changed += _anonymise_reminder_cards({"sender__is_deleted": True}, receivers)
+        changed += _blank_network_fields({"actor_id__in": ids}, apply=True)
+        changed += _forget_summaries_sent_in(ids, apply=True)
+        changed += _scrub_notices(names_by_user, apply=True, receivers=receivers)
+        changed += _scrub_outbox(names_by_user, apply=True)
+        changed += _blank_requests(_requests_sent(flt))
+    finally:
+        _tell_receivers(receivers)
     for uid in ids:
         changed += _scrub_index_author(uid)
     return PruneResult(matched, changed, accounts, by_table, dry_run=False)

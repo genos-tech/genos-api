@@ -82,7 +82,7 @@ from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import ConnectedAccount
 from origin.services import blind_index, change_feed, erasure_log
 from origin.services.deleted_account_activity import delete_for_recipient as delete_activity_for
-from origin.services.deleted_account_leftovers import blank_network_for
+from origin.services.deleted_account_leftovers import blank_network_for, close_requests_of
 from origin.services.deleted_account_leftovers import delete_for_user as delete_leftovers_for
 from origin.services.deleted_account_memberships import end_group_memberships
 from origin.services.oauth import revoke as oauth_revoke
@@ -505,6 +505,11 @@ def delete_account(user) -> dict:
     avatar_path = user.profile_image_url.name if user.profile_image_url else ""
 
     with transaction.atomic():
+        # Requests they sent that nobody answered close FIRST, as in `remove_team_member`: an
+        # approval holds its request's lock while it grants, so this waits for one in flight, and
+        # the memberships it wrote are ended below.
+        close_requests_of(user.pk, name=user.username)
+
         # Teams where this user was the last member go with them: closed here, in this
         # transaction, and their data is purged by the `closed-team-purge` cron right after
         # (MIP-1958, `origin/services/team_purge.py`), never inside the request.

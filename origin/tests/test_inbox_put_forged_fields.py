@@ -75,6 +75,8 @@ class InboxPutForgedFieldTests(BaseAPITestCase):
                 self.assertEqual(self._snapshot(), before)
 
     def test_the_sockets_approve_body_still_works(self):
+        # The approval call has closed the request before genos-sockets sends this.
+        InboxItems.objects.filter(pk=self.item.pk).update(request_status="approved")
         res = self._put(is_read=True, request_status="approved")
         self.assertEqual(res.status_code, 200, res.data)
         row = InboxItems.objects.get(item_id=self.item.item_id)

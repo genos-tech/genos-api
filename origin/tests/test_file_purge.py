@@ -23,6 +23,7 @@ from origin.management.commands import run_file_purge
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.services import file_purge, ops_alerts, orphaned_task_files
+from origin.tests.railway_ts import env_values
 from origin.tests.test_base import BaseAPITestCase
 from scripts import trigger_file_purge
 
@@ -516,12 +517,10 @@ class CronTests(BeatBase):
 
     def test_the_cron_holds_its_address_and_its_own_token_only(self):
         # No master secret, no database, and the switch is on backend-django, never the caller.
-        env = re.search(r"env: \{(.*?)\}", self.block(), re.S).group(1)
         self.assertEqual(
-            sorted(re.findall(r"(\w+): preserve\(\)", env)),
+            sorted(env_values(self.block(), "file-purge")),
             ["DJANGO_BASE_URL", "FILE_PURGE_TRIGGER_TOKEN"],
         )
-        self.assertEqual(len(env.strip().splitlines()), 2)
 
     def test_it_is_watched_from_its_first_report_not_before(self):
         self.assertIn("file-purge", ops_alerts.CRON_SCHEDULES)

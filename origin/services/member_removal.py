@@ -33,6 +33,7 @@ from django.utils import timezone
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMembers
 from origin.services import realtime_push
+from origin.views.utils.request_validators import as_uuid
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ log = logging.getLogger(__name__)
 # grant, which would outlive the departure like a join would.
 _JOIN_REQUEST_TYPES = (1, 2, 3, 4)
 _PROJECT_JOIN = 2
+_GROUP_JOIN = 3
 
 
 def open_assigned_tasks(team_id, user_id, *, project_id=None):
@@ -101,23 +103,61 @@ def withdraw_join_requests(team_id, user_id, *, project_id=None) -> int:
     """Close the join requests the person sent that are still pending, so approving one
     later cannot put them back. For a team removal that is every request into the team
     (the team itself, its projects, its group chats); for a project removal only the
-    requests for that project. Returns how many.
-
-    A withdrawn card has no buttons and no unread dot, so it is marked read too: left unread,
-    the receiver's Inbox badge would keep counting it (MIP-2625). `update()` runs neither
-    `auto_now` nor `post_save`, so `ts_updated_at` is set here (the delta sync is bounded by it)
-    and each receiver is told their Inbox changed."""
-    qs = InboxItems.objects.filter(
-        team_id=team_id,
-        sender_id=user_id,
-        request_status="pending",
-        item_type__in=_JOIN_REQUEST_TYPES,
-    )
+    requests for that project. Returns how many."""
+    qs = _pending_requests(team_id, user_id)
     if project_id is not None:
         # The id was stored as a number by some senders and a string by others.
         qs = qs.filter(item_type=_PROJECT_JOIN).filter(
             Q(item_optionals__project_id=project_id) | Q(item_optionals__project_id=str(project_id))
         )
+    return _close(qs)
+
+
+def withdraw_group_join_requests(team_id, user_id, channel_id) -> int:
+    """The same for one group chat the person leaves or is removed from."""
+    qs = _pending_requests(team_id, user_id).filter(item_type=_GROUP_JOIN)
+    # The id is stored as the sender's client spelled it, so it is compared as a UUID.
+    ids = [
+        item_id
+        for item_id, optionals in qs.values_list("item_id", "item_optionals")
+        if isinstance(optionals, dict) and as_uuid(optionals.get("gm_id")) == as_uuid(channel_id)
+    ]
+    return _close(qs.filter(item_id__in=ids))
+
+
+def withdraw_requests_on_project_exit(team_id, user_id, project_id) -> int:
+    """What leaving or being removed from a project withdraws: that project's request, or, for a
+    guest who has no other project in the team, every request into the team."""
+    from origin.models.project.prj_models import ProjectMembers
+    from origin.views.utils.scope_guards import is_team_member
+
+    stays = (
+        is_team_member(team_id, user_id)
+        or ProjectMembers.objects.filter(
+            project__team_id=team_id, project__is_deleted=False, attendee_id=user_id
+        )
+        .exclude(project_id=project_id)
+        .exists()
+    )
+    return withdraw_join_requests(team_id, user_id, project_id=project_id if stays else None)
+
+
+def _pending_requests(team_id, user_id):
+    return InboxItems.objects.filter(
+        team_id=team_id,
+        sender_id=user_id,
+        request_status="pending",
+        item_type__in=_JOIN_REQUEST_TYPES,
+    )
+
+
+def _close(qs) -> int:
+    """Close the pending requests in `qs`. Returns how many.
+
+    A withdrawn card has no buttons and no unread dot, so it is marked read too: left unread,
+    the receiver's Inbox badge would keep counting it (MIP-2625). `update()` runs neither
+    `auto_now` nor `post_save`, so `ts_updated_at` is set here (the delta sync is bounded by it)
+    and each receiver is told their Inbox changed."""
     rows = list(qs.values_list("item_id", "receiver_id", "team_id"))
     if not rows:
         return 0
@@ -182,7 +222,10 @@ def clean_up_after_removal(team_id, user_id, *, project_id=None, unassign: bool)
     out = {"tasks": 0, "milestones": 0}
     if unassign:
         out = unassign_open_work(team_id, user_id, project_id=project_id)
-    withdraw_join_requests(team_id, user_id, project_id=project_id)
+    if project_id is None:
+        withdraw_join_requests(team_id, user_id)
+    else:
+        withdraw_requests_on_project_exit(team_id, user_id, project_id)
     mark_search_acl_dirty(team_id, user_id)
     if project_id is None:
         # Leaving the TEAM: their connected AI apps stop listing it now, not within the hour.
