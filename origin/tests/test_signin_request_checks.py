@@ -31,6 +31,7 @@ ACCEPTED_HEADERS = {
 }
 REFUSED_HEADERS = {
     "another origin": {"HTTP_ORIGIN": THEIRS},
+    "another origin, same site": {"HTTP_ORIGIN": THEIRS, "HTTP_SEC_FETCH_SITE": "same-site"},
     "null origin": {"HTTP_ORIGIN": "null"},
     "cross-site": {"HTTP_SEC_FETCH_SITE": "cross-site"},
     "cross-site with our origin": {"HTTP_ORIGIN": OURS, "HTTP_SEC_FETCH_SITE": "cross-site"},
