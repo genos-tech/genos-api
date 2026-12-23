@@ -1443,7 +1443,9 @@ def _raise_participant(grant: ExternalGrant, user_id, role: str) -> None:
 
     # Locked, so it cannot be removed between this read and the save.
     row = rows.select_for_update().first()
-    if row is None:
+    # As in `_write_participant`, asked once the row is held: a share changes nothing for a
+    # member of the host team (MIP-2707), one who joined it after being admitted included.
+    if row is None or is_team_member(grant.owner_team_id, user_id):
         return
     for name, value in changes.items():
         setattr(row, name, value)

@@ -557,7 +557,8 @@ def delete_account(user) -> dict:
         # "enqueue"; the cron `closed-team-purge` deletes its data, outside this request.
         from origin.services.team_purge import close_team_if_empty
 
-        for team_id in left_team_ids:
+        # Sorted: each call keeps its team's lock until commit.
+        for team_id in sorted(left_team_ids):
             if close_team_if_empty(team_id):
                 solo_team_ids.append(team_id)
         # A closed team whose subscription was just cancelled goes to `free` here: the webhook

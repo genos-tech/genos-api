@@ -116,8 +116,13 @@ def close_team_if_empty(team_id) -> bool:
     Call it after a membership has ended, inside the same transaction. Demo teams are left to
     their own teardown.
     """
+    from origin.services.external_grants import lock_team_shares
+
     with transaction.atomic():
-        # Row lock first: two last members leaving at once each see the other's uncommitted membership
+        # Shares before anything else (the lock order in `services/external_grants`); a departure
+        # calling this holds them already.
+        lock_team_shares([team_id])
+        # Row lock next: two last members leaving at once each see the other's uncommitted membership
         # as live and neither would close the team. After the lock, the check reads what the first
         # transaction committed.
         if not list(

@@ -504,3 +504,28 @@ class DepartureAndRevokeTogetherTests(Base):
         locked = next(i for i, q in enumerate(sql) if "FOR UPDATE" in q and "externalgrant" in q)
         written = next(i for i, q in enumerate(sql) if "origin_notepermissionmaster" in q)
         self.assertLess(locked, written)
+
+
+class HostMemberKeptTests(Base):
+    def test_raising_the_ceiling_leaves_a_later_host_team_member_alone(self):
+        chat = Channel.objects.create(
+            team=self.team_a,
+            kind=ChannelKind.GM,
+            title="Joint",
+            is_private=True,
+            is_external=True,
+            owner=self.a_owner,
+        )
+        ChannelMember.objects.create(channel=chat, user=self.a_owner, role="owner")
+        self._connect()
+        grant = self._offer(object_type="channel", object_id=chat.id, ceiling=VIEWER)
+        external_grants.respond_to_grant(grant, self.b_owner, accept=True)
+        TeamMembers.objects.create(team=self.team_a, attendee=self.b_owner)
+        row = ChannelMember.objects.get(channel=chat, user=self.b_owner)
+
+        external_grants.set_role_ceiling(grant, EDITOR, self.a_owner)
+
+        self.assertEqual(
+            ChannelMember.objects.get(pk=row.pk).role,
+            row.role,
+        )
