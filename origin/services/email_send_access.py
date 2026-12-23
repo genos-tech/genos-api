@@ -20,7 +20,8 @@ the row (the outbox's link is set null).
 
 Whoever can open it, a row of a message that has since been deleted is not sent: its title and
 body are a copy of what the message said. A plain message's row names no message, so the delete
-takes it from the outbox (`email_enqueue.erase_queued_message_emails`).
+takes it from the outbox (`email_enqueue.erase_queued_message_emails`), and a row no longer
+there when this asks is not sent.
 
 A fixed number of queries for one person, however many rows.
 """
@@ -144,4 +145,14 @@ def unopenable_row_ids(user_id, rows: list[EmailNotificationEvent]) -> set:
         and row.activity.message is not None
         and row.activity.message.deleted_at is not None
     }
+    # A delete takes a plain message's row out of the outbox, also after the tick loaded it.
+    plain = {
+        row.id
+        for row in rows
+        if row.activity_id is None and row.inbox_item_id is None and row.category == "chats"
+    }
+    if plain:
+        closed |= plain - set(
+            EmailNotificationEvent.objects.filter(id__in=plain).values_list("id", flat=True)
+        )
     return closed

@@ -12,9 +12,12 @@ the project, `self.colleague` is on the project.
 from __future__ import annotations
 
 from django.core import mail
+from django.test import override_settings
 
 from origin.models.chat.unified_models import Message
 from origin.models.common.notification_models import EmailNotificationEvent
+from origin.services.email_enqueue import enqueue_email_for_message
+from origin.services.email_send_access import unopenable_row_ids
 from origin.tests.test_email_send_read_rule import PENDING, SendBase
 from origin.tests.test_nonmember_mention_card import COMMENT, COMMENT_TEXT, comment_body
 
@@ -199,3 +202,53 @@ class PlainMessageRows(DeletedBase):
         self.delete(self.said(room))
 
         self.assertEqual(self.bodies(), [KEPT])
+
+    def test_it_is_found_after_the_sender_changes_their_name(self):
+        self.post(self.user, self.room, text=TEXT)
+        self.user.username = "renamed"
+        self.user.save(update_fields=["username"])
+
+        self.delete(self.said(self.room))
+
+        self.assertEqual(self.bodies(), [])
+
+    def test_a_namesakes_message_is_still_sent(self):
+        room = self.chat(self.member, self.user2)
+        self.user2.username = self.user.username
+        self.user2.save(update_fields=["username"])
+        self.post(self.user, room, text=TEXT)
+        self.post(self.user2, room, text=KEPT)
+
+        self.delete(self.said(room))
+
+        self.assertEqual(self.bodies(), [KEPT])
+
+    def test_rows_written_after_the_senders_next_message_are_told_apart(self):
+        """The rows are written after the send, so their time says nothing."""
+        self.post(self.user, self.room, text=TEXT)
+        self.post(self.user, self.room, text=KEPT)
+        late = EmailNotificationEvent.objects.get(body=TEXT)
+        EmailNotificationEvent.objects.filter(pk=late.pk).update(
+            ts_created_at=self.said(self.room, KEPT).ts_sent_at
+        )
+
+        self.delete(self.said(self.room))
+
+        self.assertEqual(self.bodies(), [KEPT])
+
+    def test_a_row_the_tick_already_holds_is_not_sent(self):
+        self.post(self.user, self.room, text=TEXT)
+        held = list(EmailNotificationEvent.objects.filter(user=self.member))
+
+        self.delete(self.said(self.room))
+
+        self.assertEqual(unopenable_row_ids(str(self.member.id), held), {row.id for row in held})
+
+    def test_queueing_a_message_twice_keeps_one_row(self):
+        self.post(self.user, self.room, text=TEXT)
+        message = self.said(self.room)
+
+        with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
+            enqueue_email_for_message(message, [str(self.member.id), str(self.member.id)])
+
+        self.assertEqual(self.bodies(), [TEXT])

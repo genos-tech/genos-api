@@ -25,11 +25,11 @@ builders) — keep it that way or the two go circular.
 """
 
 import logging
+import uuid
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef
 
-from origin.models.chat.unified_models import ActivityType, ChannelKind, Message
+from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
@@ -47,6 +47,16 @@ from origin.services.webpush_dispatch import (
 from origin.services.webpush_gating import is_activity_muted, is_chat_muted
 
 logger = logging.getLogger(__name__)
+
+# The namespace of `_message_row_id`. Changing it orphans the rows already waiting.
+_MESSAGE_ROWS = uuid.UUID("7c1c6a52-3f0e-4b8d-9d2a-51c0e6a4b7f3")
+
+
+def _message_row_id(message_id, user_id) -> uuid.UUID:
+    """The id of the plain-message row `user_id` is queued for `message_id`. Such a row has no
+    link to its message, so its id is made of the two: a delete finds exactly the message's rows,
+    whatever the text, the names and the times say."""
+    return uuid.uuid5(_MESSAGE_ROWS, f"{message_id}:{user_id}".lower())
 
 
 def _enabled() -> bool:
@@ -201,6 +211,7 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
                 continue
             rows.append(
                 EmailNotificationEvent(
+                    id=_message_row_id(message.pk, rid),
                     user_id=rid,
                     category="chats",
                     title=title,
@@ -210,35 +221,27 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
                 )
             )
         if rows:
-            EmailNotificationEvent.objects.bulk_create(rows)
+            # A message queued a second time keeps the row it has.
+            EmailNotificationEvent.objects.bulk_create(rows, ignore_conflicts=True)
     except Exception as exc:  # noqa: BLE001 — never break the caller
         logger.warning("[email] message enqueue error for %s: %s", getattr(message, "id", "?"), exc)
 
 
 def erase_queued_message_emails(message) -> int:
-    """Take a deleted message's plain-message rows out of the outbox; rows already sent stay.
-
-    Such a row (`enqueue_email_for_message`) holds the text and a link to the chat, not to the
-    message, so it is found by who wrote it and when: this sender's rows in this chat, written
-    from the message's sending until their next message there. That also covers a row that
-    quotes the text as it was before an edit."""
+    """Take a deleted message's plain-message rows (`_message_row_id`) out of the outbox, edited
+    or not. Rows already sent stay."""
     if message.channel_id is None:
         return 0
-    next_by_then = Message.objects.filter(
-        channel_id=message.channel_id,
-        sender_id=message.sender_id,
-        ts_sent_at__gt=message.ts_sent_at,
-        ts_sent_at__lte=OuterRef("ts_created_at"),
-    )
-    return EmailNotificationEvent.objects.filter(
-        ~Exists(next_by_then),
+    waiting = EmailNotificationEvent.objects.filter(
         status__in=(
             EmailNotificationEvent.STATUS_PENDING,
             EmailNotificationEvent.STATUS_SENDING,
         ),
         category="chats",
-        url__startswith="/workspace/chat/",
         url__endswith=f"/{message.channel_id}",
-        actor_name=getattr(message.sender, "username", None) or "Someone",
         ts_created_at__gte=message.ts_sent_at,
-    ).delete()[0]
+    ).values_list("id", "user_id")
+    own = [row for row, user_id in waiting if row == _message_row_id(message.pk, user_id)]
+    if not own:
+        return 0
+    return EmailNotificationEvent.objects.filter(id__in=own).delete()[0]

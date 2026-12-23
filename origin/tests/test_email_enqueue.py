@@ -345,6 +345,7 @@ class MessageEnqueueTests(EnqueueTestBase):
     def _message(self):
         channel = SimpleNamespace(id="chan-1", kind=2, title="Design team")
         return SimpleNamespace(
+            id="msg-1",
             channel=channel,
             sender=self.user,
             body_text="hello there",
