@@ -193,6 +193,13 @@ def app_signin_used_tickets(now) -> QuerySet:
     return AppSignInUsedTicket.objects.filter(expires_at__lt=now - _days(1))
 
 
+def app_sessions(now) -> QuerySet:
+    """Phones that were not used for so long that their session ran out (MIP-3484)."""
+    from origin.models.common.app_session_models import AppSession  # noqa: PLC0415
+
+    return AppSession.objects.filter(expires_at__lt=now)
+
+
 @dataclass(frozen=True)
 class PruneSet:
     name: str
@@ -214,6 +221,7 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("automation_runs", automation_runs),
     PruneSet("app_signin_grants", app_signin_grants),
     PruneSet("app_signin_used_tickets", app_signin_used_tickets),
+    PruneSet("app_sessions", app_sessions),
 )
 BY_NAME = {s.name: s for s in SETS}
 
