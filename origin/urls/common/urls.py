@@ -779,6 +779,8 @@ urlpatterns = [
         name="my_security_events",
     ),
     path("api/v2/team/create/", TeamMasterView.as_view(), name="join_team"),
+    # A new person's own first workspace, made without a form (MIP-3427).
+    path("api/v2/team/start/", TeamStartView.as_view(), name="team_start"),
     # The app only PUTs here (rename / transfer). POST is `team/create/`'s,
     # and answered here as well it was a second, unlooked-at create route.
     path(

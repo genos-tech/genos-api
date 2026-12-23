@@ -653,6 +653,9 @@ REGISTRY = {
         "removes the caller's own membership"
     ),
     "origin.views.common.team_views.TeamMasterView": checked("can_manage"),
+    "origin.views.common.team_views.TeamStartView": self_only(
+        "makes the caller's own first workspace, once, and only when they have no team history"
+    ),
     "origin.views.common.team_views.RemoveTeamMemberView": checked("can_remove_member"),
     "origin.views.common.sample_data_views.SampleDataView": checked("_require_team_owner"),
     "origin.views.common.slack_import_views.SlackImportPreviewView": checked("_team_for_import"),

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 
 from django.db import transaction
 
@@ -226,3 +227,36 @@ def set_up_new_team(team, user, departments: list[str]) -> dict:
         except Exception:  # noqa: BLE001 — the team must survive
             log.exception("departments failed for team=%s", team.team_id)
     return {"requested": len(departments), "created": created}
+
+
+def finish_new_team(
+    team, user, *, with_starter: bool, departments: list[str], savepoints=False
+) -> dict:
+    """Everything a new team gets after the row exists: the opt-in starter workspace, the owner's
+    membership, the default chat and the departments. Shared by `team/create/` and the automatic
+    first workspace (MIP-3427). Best-effort by design: a failure here must not lose the team.
+
+    `savepoints=True` runs each step in its own savepoint. The caller needs it when it holds a
+    transaction of its own (the first workspace does): a database error caught here would else
+    leave that transaction unusable. Returns `set_up_new_team`'s summary."""
+
+    def step():
+        return transaction.atomic() if savepoints else nullcontext()
+
+    if with_starter:
+        # Imported here: the seeder pulls in most of the models.
+        from origin.services.starter_seeder import create_starter_workspace
+
+        try:
+            with step():
+                create_starter_workspace(user, team)
+        except Exception:  # noqa: BLE001 — team creation must survive
+            log.exception("starter workspace seeding failed for team=%s", team.team_id)
+
+    summary = {"requested": len(departments), "created": 0}
+    try:
+        with step():
+            summary = set_up_new_team(team, user, departments)
+    except Exception:  # noqa: BLE001 — team creation must survive
+        log.exception("new team setup failed for team=%s", team.team_id)
+    return summary
