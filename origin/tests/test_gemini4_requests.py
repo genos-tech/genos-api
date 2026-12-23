@@ -15,6 +15,7 @@ from origin.search_engine.llm import GenerationParams, gemini_cache
 from origin.search_engine.llm.types import AgentMessage, FunctionCall, ToolDeclaration
 
 NEW = "gemini-4-hydrogen"
+TOP = "gemini-4-neon"
 OLD = "gemini-3.5-flash-lite"
 
 _SYSTEM = "rules " * 3_000
@@ -76,6 +77,18 @@ class CatalogTests(SimpleTestCase):
         self.assertIsNone(cat.effort_for_model("gemini", "never-listed"))
         self.assertIsNone(cat.effort_for_model("claude", "gemini-3.6-flash"))
 
+    def test_the_top_rung_carries_all_three_rules(self):
+        cat = settings.LLM_CATALOG
+        self.assertEqual(cat.model_for_effort("gemini", "high"), TOP)
+        self.assertEqual(cat.thinking_level(TOP), "high")
+        self.assertFalse(cat.supports_explicit_cache(TOP))
+        self.assertTrue(cat.group_parallel_calls(TOP))
+        self.assertFalse(cat.supports_temperature(TOP))
+
+    def test_a_saved_3_1_pro_keeps_the_high_effort(self):
+        cat = settings.LLM_CATALOG
+        self.assertEqual(cat.effort_for_model("gemini", "gemini-3.1-pro-preview"), "high")
+
     def test_an_older_or_unlisted_model_has_none_of_them(self):
         cat = settings.LLM_CATALOG
         for model in (OLD, "an-operator-pinned-preview"):
@@ -95,6 +108,14 @@ class RequestShapeTests(SimpleTestCase):
         self.assertEqual(_level(config), "MEDIUM")
         self.assertIsNone(config.thinking_config.thinking_budget)
         self.assertIsNone(config.max_output_tokens)
+
+    def test_the_top_rung_is_sent_the_gemini_4_request(self):
+        client, kwargs = _request(TOP)
+        config = kwargs["config"]
+        client.caches.create.assert_not_called()
+        self.assertIsNone(config.temperature)
+        self.assertEqual(_level(config), "HIGH")
+        self.assertIsNone(config.thinking_config.thinking_budget)
 
     def test_a_budget_becomes_the_lowest_level_and_the_cap_gets_room(self):
         for budget in (0, 512):

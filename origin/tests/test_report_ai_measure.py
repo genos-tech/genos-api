@@ -102,7 +102,7 @@ class MeasureTests(McpBase):
         text = out.getvalue()
         self.assertIn("TOTAL 18 calls", text)
         self.assertIn("No model call was made", text)
-        self.assertIn("gemini-3.1-pro-preview", text)
+        self.assertIn("gemini-4-neon", text)
         self.assertIn("thinking budget 512", text)
 
     def test_confirm_live_without_the_production_switches_stops_before_any_call(self):
