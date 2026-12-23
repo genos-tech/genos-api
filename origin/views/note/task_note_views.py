@@ -133,7 +133,9 @@ def _ancestor_chain(task_id, parent_task_id, nodes):
     while current is not None and current not in seen and current in nodes:
         seen.add(current)
         node = nodes[current]
-        chain.append({key: node[key] for key in ("taskId", "title", "displayId", "isMilestone", "status")})
+        chain.append(
+            {key: node[key] for key in ("taskId", "title", "displayId", "isMilestone", "status")}
+        )
         if len(chain) >= MAX_ANCESTOR_DEPTH:
             break
         current = node["parentTaskId"]
