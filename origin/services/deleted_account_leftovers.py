@@ -87,6 +87,7 @@ from origin.models.note.favorite_note_models import NoteFolderFavorite
 from origin.models.task.task_models import TaskCommentMentionFact, TaskCommentReactionFact
 from origin.models.task.task_recent_models import TaskRecent
 from origin.models.task.task_reminder_models import TaskReminder
+from origin.services import realtime_push
 
 DELETED_SENDER_NAME = "Deleted user"
 # `item_type` of the reminder card whose `item_optionals` carry `sender_name`
@@ -171,14 +172,30 @@ def _anonymise_summaries(user_ids: list[str]) -> int:
     return n
 
 
-def _anonymise_reminder_cards(sender_filter: dict) -> int:
+def _tell_receivers(receivers: set[tuple]) -> None:
+    """Tell each `(receiver, team)` app once that its Inbox changed, however many cards did."""
+    for receiver_id, team_id in receivers:
+        if receiver_id is not None:
+            realtime_push.push_inbox_changed(receiver_id, team_id)
+
+
+def _resync_cards_sent_by(user_id, receivers: set[tuple]) -> None:
+    """A card carries its sender's name and picture from the account row, so every card the person
+    sent changes with the account, also one whose stored text never held the name (MIP-3445)."""
+    cards = InboxItems.objects.filter(sender_id=user_id)
+    receivers.update(cards.values_list("receiver_id", "team_id"))
+    cards.update(ts_updated_at=timezone.now())
+
+
+def _anonymise_reminder_cards(sender_filter: dict, receivers: set[tuple]) -> int:
     """The sender's name on reminder cards (other members') about a deleted sender's messages:
-    `item_optionals.sender_name`, and the same name inside the English `item_body.title`."""
+    `item_optionals.sender_name`, and the same name inside the English `item_body.title`.
+    Adds each rewritten card's `(receiver, team)` to `receivers` (`_tell_receivers`)."""
     n = 0
     cards = InboxItems.objects.filter(item_type=_REMINDER_CARD, **sender_filter).exclude(
         item_optionals__sender_name=DELETED_SENDER_NAME
     )
-    for item in cards.only("pk", "item_optionals", "item_body"):
+    for item in cards.only("pk", "item_optionals", "item_body", "receiver_id", "team_id"):
         optionals = dict(item.item_optionals or {})
         name = optionals.get("sender_name")
         if not name:
@@ -187,7 +204,11 @@ def _anonymise_reminder_cards(sender_filter: dict) -> int:
         body = dict(item.item_body) if isinstance(item.item_body, dict) else item.item_body
         if isinstance(body, dict) and isinstance(body.get("title"), str):
             body["title"] = body["title"].replace(name, DELETED_SENDER_NAME)
-        InboxItems.objects.filter(pk=item.pk).update(item_optionals=optionals, item_body=body)
+        # `.update()` runs no `auto_now`: the app's delta sync reads `ts_updated_at`.
+        InboxItems.objects.filter(pk=item.pk).update(
+            item_optionals=optionals, item_body=body, ts_updated_at=timezone.now()
+        )
+        receivers.add((item.receiver_id, item.team_id))
         n += 1
     return n
 
@@ -378,15 +399,19 @@ def _forget_summaries_sent_in(user_ids: list[str], *, apply: bool) -> int:
     return forget_summaries(qs)
 
 
-def _scrub_notices(names_by_user: dict[str, tuple[str, ...]], *, apply: bool) -> int:
+def _scrub_notices(
+    names_by_user: dict[str, tuple[str, ...]], *, apply: bool, receivers: set[tuple] | None = None
+) -> int:
     """Notices the person SENT (server-built `item_body` / `item_optionals`): the name becomes the
-    marker. Reminder cards are left to `_anonymise_reminder_cards`, which owns their sender_name."""
+    marker. Reminder cards are left to `_anonymise_reminder_cards`, which owns their sender_name.
+    When it writes, it adds each card's `(receiver, team)` to `receivers` (`_tell_receivers`)."""
     changed = 0
     for uid, names in names_by_user.items():
         if not names:
             continue
         qs = InboxItems.objects.filter(sender_id=uid).exclude(item_type=_REMINDER_CARD)
-        for item in qs.only("pk", "item_body", "item_optionals").iterator(chunk_size=_BATCH):
+        fields = ("pk", "item_body", "item_optionals", "receiver_id", "team_id")
+        for item in qs.only(*fields).iterator(chunk_size=_BATCH):
             body = _replace_names(item.item_body, names)
             optionals = _replace_names(item.item_optionals, names)
             if body is item.item_body and optionals is item.item_optionals:
@@ -394,8 +419,10 @@ def _scrub_notices(names_by_user: dict[str, tuple[str, ...]], *, apply: bool) ->
             changed += 1
             if apply:
                 InboxItems.objects.filter(pk=item.pk).update(
-                    item_body=body, item_optionals=optionals
+                    item_body=body, item_optionals=optionals, ts_updated_at=timezone.now()
                 )
+                if receivers is not None:
+                    receivers.add((item.receiver_id, item.team_id))
     return changed
 
 
@@ -452,8 +479,13 @@ def delete_for_user(user_id, name: str | None = None) -> dict[str, int]:
     counts["forgotten_summaries"] = _forget_summaries_sent_in([uid], apply=True)
     counts.update({name_: _delete_batched(qs) for name_, qs in _scopes({"": user_id})})
     counts["anonymised_summaries"] = _anonymise_summaries([uid])
-    counts["anonymised_reminder_cards"] = _anonymise_reminder_cards({"sender_id": user_id})
-    counts["scrubbed_notices"] = _scrub_notices(names, apply=True)
+    receivers: set[tuple] = set()
+    counts["anonymised_reminder_cards"] = _anonymise_reminder_cards(
+        {"sender_id": user_id}, receivers
+    )
+    counts["scrubbed_notices"] = _scrub_notices(names, apply=True, receivers=receivers)
+    _resync_cards_sent_by(user_id, receivers)
+    _tell_receivers(receivers)
     counts["scrubbed_outbox_rows"] = _scrub_outbox(names, apply=True)
     if name:
         # On commit (MIP-1893): the index is rewritten only once the deletion is real, and
@@ -514,10 +546,12 @@ def prune(*, apply: bool = False) -> PruneResult:
     changed = _blank_mention_previews(ids, apply=True, via_rows=False)
     changed += sum(_delete_batched(qs) for _name, qs in scopes)
     changed += _anonymise_summaries(ids)
-    changed += _anonymise_reminder_cards({"sender__is_deleted": True})
+    receivers: set[tuple] = set()
+    changed += _anonymise_reminder_cards({"sender__is_deleted": True}, receivers)
     changed += _blank_network_fields({"actor_id__in": ids}, apply=True)
     changed += _forget_summaries_sent_in(ids, apply=True)
-    changed += _scrub_notices(names_by_user, apply=True)
+    changed += _scrub_notices(names_by_user, apply=True, receivers=receivers)
+    _tell_receivers(receivers)
     changed += _scrub_outbox(names_by_user, apply=True)
     for uid in ids:
         changed += _scrub_index_author(uid)
