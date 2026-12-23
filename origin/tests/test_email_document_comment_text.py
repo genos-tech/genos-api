@@ -17,10 +17,12 @@ from unittest import mock
 
 from django.core import mail
 
-from origin.models.chat.unified_models import Activity
+from origin.models.chat.unified_models import Activity, ChannelKind
 from origin.models.common.notification_models import EmailNotificationEvent
+from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
+from origin.models.note.task_note_models import TaskNoteMaster
 from origin.services.note_comment_notify import notify_note_comment
 from origin.tests.test_email_send_read_rule import SENT, SURFACE, SURFACE_COMMENT, SendBase
 from origin.views.utils.note_role import NOTE_TYPE_PERSONAL, ROLE_OWNER
@@ -127,6 +129,72 @@ class DocumentCommentEmailTextTests(SendBase):
         self.tick()
 
         self.assert_sent_without_the_words(self.colleague, f"{self.user.username} commented")
+
+    def file_both(self, surface_type, meta, key):
+        """A comment that reaches `self.colleague` and one that mentions them."""
+        self.file(SURFACE_COMMENT, surface_type, meta, entity_key=f"comment-participant:{key}")
+        self.file(
+            SURFACE,
+            surface_type,
+            meta,
+            entity_key=f"comment:{key}-mention",
+            newly_mentioned_user_ids=[str(self.colleague.id)],
+        )
+
+    def assert_both_sent_without_the_words(self):
+        who = self.user.username
+        rows = EmailNotificationEvent.objects.filter(user=self.colleague).order_by("ts_created_at")
+        self.assertEqual(
+            [(r.status, r.title) for r in rows],
+            [(SENT, f"{who} commented"), (SENT, f"{who} mentioned you in a comment")],
+        )
+        (sent,) = [m for m in mail.outbox if m.to == [self.colleague.email]]
+        for part in (sent.subject, sent.body, *(content for content, _ in sent.alternatives)):
+            self.assertNotIn(WORDS, part)
+
+    def test_comments_on_a_task_note(self):
+        note = TaskNoteMaster.objects.create(
+            team=self.team, project=self.project, task=self.task, owner=self.user, title="Spec"
+        )
+        NotePermissionMaster.objects.create(
+            team=self.team, user=self.user, note_type=2, note_id=note.note_id, role_id=ROLE_OWNER
+        )
+        self.wants(self.colleague, "comments")
+
+        self.file_both(
+            7,
+            {
+                **self.note_meta(note),
+                "noteType": 2,
+                "taskId": self.task.task_id,
+                "projectId": self.project.project_id,
+            },
+            "task-note",
+        )
+        self.tick()
+
+        self.assert_both_sent_without_the_words()
+
+    def test_comments_on_a_chat_note(self):
+        channel = self.chat(self.colleague)
+        note = ChatNoteMaster.objects.create(
+            team=self.team,
+            owner=self.user,
+            chat_type=ChannelKind.GM,
+            channel=channel,
+            is_thread=False,
+            title="Minutes",
+            body=[],
+        )
+        NotePermissionMaster.objects.create(
+            team=self.team, user=self.user, note_type=3, note_id=note.note_id, role_id=ROLE_OWNER
+        )
+        self.wants(self.colleague, "comments")
+
+        self.file_both(8, {**self.note_meta(note), "noteType": 3}, "chat-note")
+        self.tick()
+
+        self.assert_both_sent_without_the_words()
 
     def test_a_comment_on_a_task_body(self):
         self.wants(self.assignee, "comments")
