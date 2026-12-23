@@ -176,6 +176,14 @@ def automation_runs(now) -> QuerySet:
     )
 
 
+def app_signin_grants(now) -> QuerySet:
+    """Browser sign-ins no app came back for (MIP-3495). They live minutes; the next sign-in also
+    removes them, so this is for when there is none."""
+    from origin.models.common.app_signin_models import AppSignInGrant  # noqa: PLC0415
+
+    return AppSignInGrant.objects.filter(expires_at__lt=now - _days(1))
+
+
 @dataclass(frozen=True)
 class PruneSet:
     name: str
@@ -195,6 +203,7 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("ops_alerts", ops_alerts),
     PruneSet("erasure_events", erasure_events),
     PruneSet("automation_runs", automation_runs),
+    PruneSet("app_signin_grants", app_signin_grants),
 )
 BY_NAME = {s.name: s for s in SETS}
 
