@@ -91,7 +91,8 @@ def _checked_task_metadata(actor, channel: Channel, metadata: dict) -> dict:
             .exists()
         )
         if of_the_team and can_access_task(task_id, actor.id):
-            return metadata
+            # Stored as the number that was checked, however it was written.
+            return {**metadata, "taskId": task_id}
     return {key: value for key, value in metadata.items() if key not in TASK_METADATA_KEYS}
 
 

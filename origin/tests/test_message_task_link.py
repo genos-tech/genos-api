@@ -95,10 +95,14 @@ class MessageTaskLinkTests(ChatWritesCase):
                 self.assertEqual(data["displayId"], self.mine.display_id)
                 self.assertEqual(data["taskStatus"], "WIP")
 
-    def test_a_task_id_sent_as_text_is_read_the_same_way(self):
+    def test_the_stored_task_id_is_the_number_that_was_checked(self):
         channel = self.chat()
-        _, linked = self.naming(channel, str(self.mine.task_id))
-        self.assertEqual(linked.task_id, self.mine.task_id)
+        for sent in (str(self.mine.task_id), self.mine.task_id + 0.9):
+            with self.subTest(sent=sent):
+                data, linked = self.naming(channel, sent)
+                self.assertEqual(linked.task_id, self.mine.task_id)
+                self.assertEqual(linked.metadata["taskId"], self.mine.task_id)
+                self.assertEqual(data["metadata"]["taskId"], self.mine.task_id)
         self.assert_no_task(*self.naming(channel, str(self.closed_project_task().task_id)))
 
     def test_an_id_that_names_no_live_task_is_dropped(self):
