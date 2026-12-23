@@ -113,6 +113,10 @@ NOT_READ_BY_A_JOB = {
     "off on the tick, like the GitHub App": _names("""
         MENTION_GROUP_LINKS_ENABLED MENTION_GROUP_LINKS_TEAMS
     """),
+    "huddles (MIP-3530): people join them in the app and LiveKit calls the web service": _names("""
+        HUDDLES_ENABLED HUDDLES_TEAM_MONTHLY_MINUTES LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL
+        THROTTLE_HUDDLE_JOIN
+    """),
     "Run now: the web server starts, times and limits its own child process (MIP-2457)": _names("""
         SCHEDULE_RUN_NOW_MAX_PROCS SCHEDULE_RUN_NOW_MODE SCHEDULE_RUN_NOW_TIMEOUT_S
         SCHEDULE_RUN_NOW_PER_HOUR PUBLIC_API_DAILY_RATE

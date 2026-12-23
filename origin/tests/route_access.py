@@ -84,6 +84,15 @@ _INBOX = "acts on an inbox item addressed to the caller (receiver=request.user)"
 
 REGISTRY = {
     # search_engine.agent_views
+    # Huddles (MIP-3530): 404 for a chat the caller is not in, 404 for all while switched off.
+    "origin.views.chat.huddle_views.HuddleJoinView": checked("is_chat_member"),
+    "origin.views.chat.huddle_views.LiveHuddlesView": self_only(
+        "only huddles of chats the caller is a member of (`chat_member_q` on request.user)"
+    ),
+    "origin.views.chat.huddle_views.HuddleWebhookView": public(
+        "LiveKit's signature over the raw body, verified with the API secret; an event writes "
+        "only to the huddle its room is named after"
+    ),
     # Force delete (MIP-1584): the caller must see the object (404 otherwise), then the service
     # applies the who-may rule (sender / creator / owner role) and answers 403.
     "origin.views.force_delete_views.MessageForceDeleteView": checked("is_chat_member"),

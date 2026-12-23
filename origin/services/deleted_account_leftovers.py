@@ -15,6 +15,7 @@ DELETED, because the row exists only for the person and has no purpose without t
   access requests they were asked to answer. Those hold previews and other people's names.
 * `MessageReminder` (could still fire; the tick now also retires one of a deleted account),
   `Flag`, `Pin`, `MessageReaction`, `MessageMention` and the task-comment versions of both (a row about them, not the text),
+  `HuddleParticipant` (that they were in a call, and when; the huddle keeps only the total time),
   `TaskRecent`, `TaskReminder`, `ToDoSchedule` (a recurring personal to-do title),
   `NoteFolderFavorite`.
 * `ModelUsageCounter` (quota counters) and `UserFeatureAccess` (a grant with a free-text note).
@@ -74,6 +75,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet, TextField
 from django.db.models.functions import Cast
 from django.utils import timezone
 
+from origin.models.chat.huddle_models import HuddleParticipant
 from origin.models.chat.todo_models import ToDoSchedule
 from origin.models.chat.unified_models import (
     Flag,
@@ -125,6 +127,7 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("task_reminders", TaskReminder.objects.filter(**of("user"))),
         ("todo_schedules", ToDoSchedule.objects.filter(**of("user"))),
         ("folder_favorites", NoteFolderFavorite.objects.filter(**of("user"))),
+        ("huddles", HuddleParticipant.objects.filter(**of("user"))),
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),
         ("feature_access", UserFeatureAccess.objects.filter(**of("user"))),
     ]

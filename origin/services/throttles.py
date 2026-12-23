@@ -465,6 +465,15 @@ class ChangeFeedThrottle(WindowRateThrottle):
     rate = os.environ.get("THROTTLE_CHANGE_FEED", "120/min")
 
 
+class HuddleJoinThrottle(WindowRateThrottle):
+    """`POST /channels/{id}/huddle/join/`: each one is a call to LiveKit. A person joins once and
+    again after a lost connection. Tunable with `THROTTLE_HUDDLE_JOIN`."""
+
+    scope = "huddle_join"
+    rate = os.environ.get("THROTTLE_HUDDLE_JOIN", "20/min")
+    methods = frozenset({"POST"})
+
+
 class ClientPerfThrottle(WindowRateThrottle):
     """The browser's interaction timings (`POST /api/v2/client-perf/`).
     Each batch is a few log lines, so this caps what a script can write
