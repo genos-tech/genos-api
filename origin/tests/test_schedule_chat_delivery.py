@@ -693,6 +693,20 @@ class TestAiReportInASharedChat(ChatBase):
         for word in ("AI usage", "credit", "cost", "not measured", self.REQUEST):
             self.assertNotIn(word, blob)
 
+    def test_a_report_ai_wrote_is_marked_and_one_it_did_not_write_is_not(self):
+        chat = self.gm(self.user, self.user2)
+        self.deliver(chat)
+        (message,) = self.posted(chat)
+        self.assertEqual(message.metadata["via"], {"kind": "agent"})
+
+        other = self.gm(self.user, self.user2, title="No AI")
+        sched = self.save(other, name="Weekly, no AI", params=self.params)
+        report = self.report(ai_skipped="no_credits")
+        report.pop("ai_request_id")
+        schedule_delivery.deliver(sched, report)
+        (plain,) = self.posted(other)
+        self.assertNotIn("via", plain.metadata)
+
     def test_the_owner_alone_is_told_the_cost_on_the_schedule_and_in_one_inbox_item(self):
         chat = self.gm(self.user, self.user2, title="Squad")
         sched = self.deliver(chat)

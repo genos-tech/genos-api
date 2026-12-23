@@ -115,12 +115,12 @@ class WhatOthersRead(unittest.TestCase):
             {"kind": "api_key", "app": "claude"},
         )
 
-    def test_messages_keep_it_only_with_a_family(self):
+    def test_messages_keep_the_family_or_else_the_kind_alone(self):
         kept = message_via.for_wire({"via": {"kind": "api_key", "app": "claude"}})
         self.assertEqual(kept, {"via": {"kind": "api_key", "app": "claude"}})
-        self.assertEqual(message_via.for_wire({"via": self.KEY}), {})
+        self.assertEqual(message_via.for_wire({"via": self.KEY}), {"via": {"kind": "api_key"}})
 
-    def test_inbox_and_messages_are_stamped_only_with_a_family(self):
+    def test_the_inbox_is_stamped_only_with_a_family(self):
         from origin.middleware.current_user import via_override  # noqa: PLC0415
 
         with via_override({**self.KEY, "app": "claude"}):

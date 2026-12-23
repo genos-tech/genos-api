@@ -122,6 +122,8 @@ def send_message(
         metadata=metadata,
         correlation_id=correlation_id or None,
         also_in_channel=also_in_channel,
+        # None for a person in the app; a writer acting for them with AI is marked (MIP-3517).
+        via=message_via.writer_via(),
     )
     return SentMessage(channel, message, activities)
 
@@ -129,7 +131,8 @@ def send_message(
 def edit_message(actor, message_id, *, body, body_text=None) -> Message:
     """Replace the text of `actor`'s own message. Nobody is notified again.
 
-    It counts as the person's own typing: a connected app's mark on the message is removed.
+    A person's edit removes the AI mark, since the text is theirs now; an edit AI writes for
+    them leaves its own (`message_via`).
     """
     from origin.views.chat.message_views import _valid_mention_user_ids  # noqa: PLC0415
 
@@ -152,10 +155,10 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
         message.body_text = body_text or ""
         message.edited_at = timezone.now()
         update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
-        # A person's edit: the text is theirs now, so a connected app's stamp goes (MIP-1570).
-        cleaned = message_via.without_via(message.metadata)
-        if cleaned is not message.metadata:
-            message.metadata = cleaned
+        # The mark says who wrote the text that is there now (MIP-1570, MIP-3517).
+        metadata = message_via.stamped(message.metadata)
+        if metadata != (message.metadata or {}):
+            message.metadata = metadata
             update_fields.append("metadata")
         message.save(update_fields=update_fields)
         # The old text must not outlive the edit in the thread's cached digest (MIP-1819).

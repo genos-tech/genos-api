@@ -618,8 +618,8 @@ def write_task_comment_as_thread_reply(
                 parent=parent,
                 thread_root=parent,
                 is_thread_reply=True,
-                # The connected app that wrote this comment, if one did (MIP-1570): its kind and
-                # family only, the form the whole channel may read.
+                # Whether AI wrote this comment (MIP-1570, MIP-3517): the kind and family only,
+                # the form the whole channel may read.
                 metadata=message_via.stamped({"taskCommentId": int(comment_id)}),
                 reply_count=0,
             )
