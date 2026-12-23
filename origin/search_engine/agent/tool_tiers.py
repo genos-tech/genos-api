@@ -71,6 +71,10 @@ SINGLE_WRITE_TOOLS = frozenset(
         "restore_note_version",
         "delete_sprint",
         "delete_task_attachment",
+        # MIP-3518 (flags `AGENT_CHAT_WRITE_TOOLS`, `AGENT_CHAT_DELETE_TOOL`): one message, one approval.
+        "send_chat_message",
+        "edit_chat_message",
+        "delete_chat_message",
     }
 )
 

@@ -84,6 +84,9 @@ V1_ALLOW_LIST = {
     },
     "add_comment": {"body_text"},
     "update_comment": {"body_text"},
+    # MIP-3518: the words of a chat message, never the chat or the message.
+    "send_chat_message": {"body_text"},
+    "edit_chat_message": {"body_text"},
     "create_note": {"title", "content_text"},
     "update_note": {"title", "content_text"},
     "create_todo_item": {"title", "notes_text", "target_date", "remind_at"},
@@ -168,9 +171,12 @@ class AllowListCompletenessTests(SimpleTestCase):
                 with self.subTest(tool=name):
                     self.assertEqual(edits.EDITABLE_FIELDS.get(name), {})
 
-    @mock.patch.dict(settings.SEARCH_ENGINE, {"AGENT_PARITY_TOOLS": True})
+    @mock.patch.dict(
+        settings.SEARCH_ENGINE, {"AGENT_PARITY_TOOLS": True, "AGENT_CHAT_WRITE_TOOLS": True}
+    )
     def test_every_path_is_a_declared_argument_of_the_right_type(self):
-        # With AGENT_PARITY_TOOLS on: `create_task.status` is declared only then.
+        # With AGENT_PARITY_TOOLS on: `create_task.status` is declared only then. The chat tools
+        # are declared only with theirs.
         types = {
             edits.TEXT: "STRING",
             edits.BODY: "STRING",

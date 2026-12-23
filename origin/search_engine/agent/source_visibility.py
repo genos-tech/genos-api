@@ -185,6 +185,9 @@ UNSHARED_TOOLS = frozenset(
         "approve_join_request",
         "decline_join_request",
         "delete_project",
+        "send_chat_message",
+        "edit_chat_message",
+        "delete_chat_message",
     }
 )
 # A step with no tool name is a model turn that only wrote text.

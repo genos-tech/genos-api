@@ -60,6 +60,11 @@ class ToolContext:
     # every other caller (MCP, tests, evals): their results carry no pre-image
     # and cost no extra reads. Server-set, NEVER from the LLM.
     capture_undo: bool = False
+    # Set ONLY by the in-app approve path (`resume_agent`), beside `capture_undo`: the `AgentStep`
+    # the person approved and this call runs. A tool that must never run without its card (the chat
+    # writes, `agent/chat_write.py`) reads that row again and refuses when it is not there, whoever
+    # calls it. Server-set, NEVER from the LLM.
+    approved_step_id: int | None = None
     # Set ONLY by the MCP layer for a `search_workspace` call whose caller has no AI credits
     # left (MIP-1965): the tool then runs a plain search, no query rewrite and no rerank, and
     # adds one notice line. Server-set, NEVER from the LLM or the caller; off everywhere else.
@@ -96,6 +101,19 @@ class ToolForbidden(ToolError):
 
 
 @dataclass(frozen=True)
+class Proposed:
+    """What a write tool's `propose` found when the model asked for the write.
+
+    `card` is added to the approval card (`controller.approval_card`), for the person: the model
+    never reads it. `snapshot` is kept on the step (`AgentStep.approval_snapshot_json`), so the
+    tool can tell at the approval whether what the card showed still holds: ids and hashes only.
+    """
+
+    snapshot: dict[str, Any]
+    card: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class Tool:
     """A single capability the agent can invoke.
 
@@ -127,6 +145,10 @@ class Tool:
     # `REGISTRY`. See the note on `MCP_ONLY_REGISTRY` for why that is a second
     # registry and not a filter over this one.
     mcp_only: bool = False
+    # A write tool may look at a call BEFORE its card is made: `(args, ctx) -> Proposed`, reading
+    # only. A `ToolError` from it goes back to the model and no card is shown. The history calls it
+    # again as `(args, ctx, shown=<the kept snapshot>, again=True)` to rebuild a waiting card.
+    propose: Callable[..., Proposed] | None = None
 
 
 # Populated by `tools/__init__.py` at import time.
@@ -166,9 +188,16 @@ MCP_ONLY_REGISTRY: dict[str, Tool] = {}
 FLAGGED_REGISTRY: dict[str, tuple[str, Tool]] = {}
 
 
+# A flag that counts as on only while another one is on too: deleting a chat message needs the
+# switch of the chat writes and its own (MIP-3518).
+FLAG_NEEDS: dict[str, str] = {"AGENT_CHAT_DELETE_TOOL": "AGENT_CHAT_WRITE_TOOLS"}
+
+
 def _flag_on(flag: str) -> bool:
     from django.conf import settings  # noqa: PLC0415 — keep this module importable before Django is set up
 
+    if (needs := FLAG_NEEDS.get(flag)) is not None and not _flag_on(needs):
+        return False
     return bool(settings.SEARCH_ENGINE.get(flag, False))
 
 

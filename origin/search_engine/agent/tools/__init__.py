@@ -61,6 +61,11 @@ from origin.search_engine.agent.tools.base import (
     get_app_tool,
     get_mcp_tool,
 )
+from origin.search_engine.agent.tools.chat_write_tools import (
+    DELETE_CHAT_MESSAGE,
+    EDIT_CHAT_MESSAGE,
+    SEND_CHAT_MESSAGE,
+)
 from origin.search_engine.agent.tools.comment_on_note import COMMENT_ON_NOTE_INAPP
 from origin.search_engine.agent.tools.create_calendar_event import CREATE_CALENDAR_EVENT
 from origin.search_engine.agent.tools.create_note import CREATE_NOTE
@@ -355,6 +360,11 @@ register_flagged_tool(GET_CALENDAR_EVENT, PARITY_FLAG)
 # (`get_mcp_tool` prefers the MCP-only one). The same flag moves the prompt's "how do I" lines off `search_web`.
 register_flagged_tool(GET_GENOS_HELP_INAPP, "AGENT_INAPP_HELP_TOOL")
 register_flagged_tool(LIST_MY_WAITING_COMMENTS_INAPP, "AGENT_INAPP_WAITING_COMMENTS_TOOL")
+# MIP-3518: the person's own chat messages, each behind its card (`agent/chat_write.py`). WRITE tools, dark; the
+# delete needs both flags (`base.FLAG_NEEDS`). No MCP catalog entry: a connected app has none of them.
+register_flagged_tool(SEND_CHAT_MESSAGE, "AGENT_CHAT_WRITE_TOOLS")
+register_flagged_tool(EDIT_CHAT_MESSAGE, "AGENT_CHAT_WRITE_TOOLS")
+register_flagged_tool(DELETE_CHAT_MESSAGE, "AGENT_CHAT_DELETE_TOOL")
 register_tool(LIST_MY_WAITING_COMMENTS)
 # MIP-2941: roles and the members policy of a mention group, for AI apps only.
 register_tool(MANAGE_GROUP_ACCESS)

@@ -1728,6 +1728,7 @@ search_engine.AgentStep:
   latency_ms: none
   thought_signature: none
   edited_arguments_json: content
+  approval_snapshot_json: none
   decision: none
   decided_at: none
   decision_reason: content

@@ -2179,6 +2179,17 @@ SEARCH_ENGINE["AGENT_INAPP_NOTE_COMMENT_TOOL"] = (
     os.environ.get("AGENT_INAPP_NOTE_COMMENT_TOOL", "false").lower() == "true"
 )
 
+# MIP-3518 (model-visible, dark-shipped OFF): the in-app assistant can propose to send, edit and delete the person's
+# own chat messages, in chats of their own team. Each one waits for its approval card (`agent/chat_write.py`). OFF =
+# the three tools are neither declared nor runnable and the declarations are byte-identical to before. Deleting has a
+# second switch and needs both. Not measured by an eval. Rollback: unset or `false`.
+SEARCH_ENGINE["AGENT_CHAT_WRITE_TOOLS"] = (
+    os.environ.get("AGENT_CHAT_WRITE_TOOLS", "false").lower() == "true"
+)
+SEARCH_ENGINE["AGENT_CHAT_DELETE_TOOL"] = (
+    os.environ.get("AGENT_CHAT_DELETE_TOOL", "false").lower() == "true"
+)
+
 # MIP-2456 (model-visible, dark-shipped OFF): `list_uncompleted_todos` takes `days_ahead`, in the app and over MCP, so
 # a to-do dated tomorrow or later can be listed. OFF = the declarations are byte-identical to before, the list stops at
 # today and a `days_ahead` that arrives anyway is ignored. Not measured by an eval. Rollback: unset or `false`.

@@ -12,7 +12,7 @@ from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.entity_chips import resolve_chip
 
-_BLOCKS = frozenset({"paragraph", "bulletListItem", "numberedListItem", "checkListItem"})
+TEXT_BLOCKS = frozenset({"paragraph", "bulletListItem", "numberedListItem", "checkListItem"})
 _ITEMS = ("task:", "milestone:", "project:", "note:", "chat:", "todo:")
 
 ONLY_THIS = (
@@ -26,6 +26,7 @@ NO_GROUPS = (
     "A chat draft cannot mention a group. Mention people one by one, "
     "or write the group's name as plain text."
 )
+NO_GROUP = "A mentioned group was not found. Write the group's name as plain text."
 NO_REFERENCES = (
     "A chat draft cannot hold a reference to a Genos item or a path. "
     "Write the full web address (https://...) instead."
@@ -44,12 +45,22 @@ def _refuse_reference(token: str) -> None:
     raise ToolError(NO_REFERENCES)
 
 
-def message_blocks(markdown: str, ctx: ToolContext) -> list[dict[str, Any]]:
-    """The blocks of the message, or `ToolError` saying what to change."""
+def message_blocks(
+    markdown: str, ctx: ToolContext, *, groups: bool = False
+) -> list[dict[str, Any]]:
+    """The blocks of the message, or `ToolError` saying what to change.
+
+    `groups=True` lets it mention a group: for the assistant's own message, whose card shows the
+    person how many are told (MIP-3518)."""
 
     def chips(token: str) -> dict[str, Any] | None:
         if token.startswith("group:"):
-            raise ToolError(NO_GROUPS)
+            if not groups:
+                raise ToolError(NO_GROUPS)
+            chip = resolve_chip(token, team_id=ctx.team_id, user_id=ctx.user_id)
+            if chip is None:
+                raise ToolError(NO_GROUP)
+            return chip
         if token.startswith("user:"):
             chip = resolve_chip(token, team_id=ctx.team_id, user_id=ctx.user_id)
             if chip is None:
@@ -72,7 +83,7 @@ def message_blocks(markdown: str, ctx: ToolContext) -> list[dict[str, Any]]:
 
 def _check(blocks: list[dict[str, Any]]) -> None:
     for block in blocks:
-        if block["type"] not in _BLOCKS:
+        if block["type"] not in TEXT_BLOCKS:
             raise ToolError(ONLY_THIS)
         block["content"] = _inline(block.get("content") or [])
         _check(block.get("children") or [])
@@ -85,7 +96,7 @@ def _text(text: str) -> dict[str, Any]:
 def _inline(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for node in nodes:
-        if node["type"] in ("text", "mention"):
+        if node["type"] in ("text", "mention", "mentionGroup"):
             out.append(node)
             continue
         if node["type"] != "link":

@@ -62,7 +62,7 @@ import copy
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, Callable
 
 from origin.models.chat.todo_models import ToDoItem
 from origin.models.note.chat_note_models import ChatNoteMaster
@@ -106,6 +106,8 @@ class Field:
     allow_empty: bool = False
     # ENUM: values the tool accepts and the editor must not offer.
     exclude: tuple[str, ...] = ()
+    # A rule of the tool's own on top: `(value, ctx)`, raising `ToolError` in words for a person.
+    check: Callable[[Any, ToolContext], Any] | None = None
 
 
 def _title(max_length: int) -> Field:
@@ -127,6 +129,16 @@ _EFFORT = Field(ENUM, "Effort")
 # own decision, and for a milestone's backing task the tool refuses it anyway,
 # at run time, after the approval is gone.
 _STATUS = Field(ENUM, "Status", exclude=("Deleted",))
+
+
+def _chat_message(value: str, ctx: ToolContext) -> None:
+    """What a chat message may hold: the check the tool makes when it runs."""
+    from origin.search_engine.agent.chat_write import message_body  # noqa: PLC0415 (import cycle)
+
+    message_body(value, ctx)
+
+
+_CHAT_MESSAGE = Field(BODY, "Message", required=True, check=_chat_message)
 
 _NONE: dict[str, Field] = {}
 
@@ -184,6 +196,10 @@ EDITABLE_FIELDS: dict[str, dict[str, Field]] = {
     # spent. A person who wants other words rejects the card, with the reason (`AGENT_REJECT_REASON`).
     "edit_note_block": _NONE,
     "update_comment": {"body_text": Field(BODY, "Comment", required=True)},
+    # --- chat messages (MIP-3518; flag-gated): the words, never the chat or the message ---
+    "send_chat_message": {"body_text": _CHAT_MESSAGE},
+    "edit_chat_message": {"body_text": _CHAT_MESSAGE},
+    "delete_chat_message": _NONE,
     # --- notes ---
     "create_note": {
         "title": _title(_NOTE_TITLE),
@@ -445,6 +461,11 @@ def _check_value(
             return (
                 f"{label}: enter a time in the future, within the next year, like 2026-11-06T09:00."
             )
+    if spec.check is not None:
+        try:
+            spec.check(value, ctx)
+        except ToolError as exc:
+            return str(exc)
     # TAGS: a list of text, checked above. Whether each name exists in the
     # task's project is the tool's to answer, at run time.
     return None
