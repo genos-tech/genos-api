@@ -41,7 +41,7 @@ from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.common.mfa_views import _locked
-from origin.views.common.object_body import ObjectBodyMixin
+from origin.views.common.object_body import TEXT_PARSERS, ObjectBodyMixin
 from origin.views.utils.request_validators import body_object
 
 from .auth_views import SignInRequestAllowed, _set_refresh_cookie, _signed_in_response
@@ -91,6 +91,7 @@ def _options_response(challenge_id, options) -> Response:
 class _PublicPasskeyView(ObjectBodyMixin, APIView):
     """Public, no cookie or bearer token means anything here; 404 while the switch is off."""
 
+    parser_classes = TEXT_PARSERS
     # What the challenges are made for. The phone app's routes have their own two, and their own
     # session (`app_session_views`).
     signin_purpose = "signin"

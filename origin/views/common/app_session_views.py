@@ -29,7 +29,6 @@ import logging
 from django.contrib.auth.models import update_last_login
 from rest_framework import permissions, status
 from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework.parsers import JSONParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -42,7 +41,7 @@ from origin.services import app_sessions
 from origin.services.app_signin import PHONE
 from origin.services.security_events import record_security_event
 from origin.services.throttles import AuthThrottle
-from origin.views.common.object_body import ObjectBodyMixin
+from origin.views.common.object_body import ObjectBodyMixin, TextJSONParser
 from origin.views.utils.request_validators import body_object
 
 from .auth_views import CustomTokenObtainPairView
@@ -91,7 +90,7 @@ class AppSessionRoute(ObjectBodyMixin):
     and no bearer token read, and answers that no cache may keep."""
 
     works_while_off = False
-    parser_classes = [JSONParser]
+    parser_classes = [TextJSONParser]
     authentication_classes: list = []
     permission_classes = [permissions.AllowAny, NotABrowser]
 

@@ -19,6 +19,7 @@ from origin.services import recent_auth
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.common.object_body import TEXT_PARSERS
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ class ConfirmPasswordSustainedThrottle(WindowRateThrottle):
 
 
 class ConfirmPasswordView(AuthenticatedAPIView):
+    parser_classes = TEXT_PARSERS
     authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [ConfirmPasswordBurstThrottle, ConfirmPasswordSustainedThrottle]
 
