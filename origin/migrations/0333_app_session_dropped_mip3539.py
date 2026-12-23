@@ -5,14 +5,14 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0331_app_session_mip3484"),
+        ("origin", "0332_chat_draft_mip3525"),
     ]
 
     operations = [
         migrations.AddField(
             model_name="appsession",
             name="dropped",
-            field=models.JSONField(default=list),
+            field=models.JSONField(db_default=models.Value([], models.JSONField()), default=list),
         ),
         migrations.AlterField(
             model_name="securityevent",
