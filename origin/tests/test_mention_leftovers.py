@@ -754,9 +754,8 @@ class ParticipantRowOfAHolder(Cards):
             self.assertIn(res.status_code, (403, 404))
             self.assertNotIn(COMMENT_TEXT, res.content.decode())
 
-    def test_a_reply_that_is_not_a_task_comment_stays_out(self):
-        """The task rule reaches the comment mirror and nothing else of the project chat: a
-        thread reply under the task's card is the chat's content."""
+    def test_a_reply_under_the_tasks_card_is_kept_and_linked_to_the_task(self):
+        """A reply typed under the task's card is a comment on the task (MIP-3560)."""
         card = Message.objects.get(
             channel=self.channel, task_id=self.held.task_id, thread_root__isnull=True
         )
@@ -781,13 +780,14 @@ class ParticipantRowOfAHolder(Cards):
         )
         from origin.services.activity_minimal_card import task_links
 
-        # nor is it given a link into the task in the push or the email
-        self.assertEqual(task_links([row]), {})
+        self.assertEqual(task_links([row]), {row.id: self.url})
 
         got = self.feed(self.assignee)
 
-        self.assertEqual({a["messageId"] for a in got["activities"]}, {str(self.mirror.id)})
-        self.assertEqual(len(got["tombstones"]), 1)
+        self.assertEqual(
+            {a["messageId"] for a in got["activities"]}, {str(self.mirror.id), str(reply.id)}
+        )
+        self.assertEqual(got["tombstones"], [])
 
     def test_it_is_judged_when_the_feed_is_read(self):
         TaskMaster.objects.filter(task_id=self.held.task_id).update(assignee=self.user)

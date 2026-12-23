@@ -61,7 +61,7 @@ from typing import Any
 
 from django.utils import timezone
 
-from origin.models.chat.unified_models import Activity, ActivityType, Message
+from origin.models.chat.unified_models import Activity, ActivityType, ChannelKind, Message
 from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
 from origin.models.note.recent_note_models import NoteRecentMaster
 from origin.models.task.task_recent_models import TaskRecent
@@ -215,7 +215,9 @@ def _classify(r: dict[str, Any]) -> _Row | None:
     message_meta = r["message__metadata"] if isinstance(r["message__metadata"], dict) else {}
     # A task comment is mirrored into the project chat as a thread reply. The reader thinks of
     # it as a comment ON THE TASK, so that is the item (the chat it is mirrored into is not).
-    is_comment_mirror = bool(task_id) and "taskCommentId" in message_meta
+    is_comment_mirror = (
+        r["channel__kind"] == ChannelKind.PM and bool(task_id) and "taskCommentId" in message_meta
+    )
     # The task-card message @-mentions the assignee: that mention is "you were assigned".
     is_assignment = kind == ActivityType.TASK_ASSIGN or bool(meta.get("taskAssign"))
     is_card_mention = bool(task_id) and not is_reply and kind == ActivityType.MENTION
