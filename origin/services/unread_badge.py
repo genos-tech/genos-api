@@ -11,29 +11,35 @@ They did not. The server added up every unread inbox item of every team
 (including the daily Genos digests and reminders the app files under
 Activities) and every unread message of every chat of every team, so a
 pile of unread digests held the icon at 121 while the open app said 0.
-This module counts the two terms of the app's number that have simple rules, for ONE team:
+This module counts the terms of the app's number that have simple rules, for ONE team:
 
   * INBOX items still waiting: an activity until it is read (MIP-1627), a request until it is
     answered, however often it was looked at (MIP-3439; `isUnreadItem` in genos-frontend);
   * CHATS (DM, GM, PM; not MDM) with something new, one per chat, not per
     message (`countUnreadChats`, over the channel list the app builds from
-    `ChannelListView`).
+    `ChannelListView`);
+  * the agents' open QUESTIONS to the user, which the app counts with the Inbox (MIP-3446):
+    the rows `GET /task/questions/open/` answers with (`task_questions.open_for_decider`: its
+    cap, no question of a closed task), and none while `AGENT_QUESTIONS` is off.
 
 NOT counted: the app also adds its Activity feed (`unReadActivityMessageCounts`),
 whose rows it groups by topic with rules that live in the frontend. The
 server does not copy those rules (MIP-929): a second copy would drift from
-the app and is logic for one client. It does not add the agents' open questions
-either, which the app counts with the Inbox. So while the app is closed the icon
+the app and is logic for one client. So while the app is closed the icon
 can read lower than the app does, and the app writes its own number when it
 comes back to the foreground (`useAppBadge`).
 
 The team is the one the push is about; the app shows the team the person
 selected, which the server cannot know, so that is the closest it gets.
 With no team (a caller that cannot name one) every term runs across all of
-the person's teams: an upper bound that the app corrects when it opens.
+the person's teams: an upper bound that the app corrects when it opens (open
+questions are read team by team, each with the app's cap).
 
 A few queries however large the account (requests 1, chats 1 plus the
-team's two share lookups); no per-chat or per-row work.
+team's two share lookups; with `AGENT_QUESTIONS` on, questions 1, plus 2 when
+there are any, per team with no team 1 more to find them); no per-chat or
+per-row queries. Open questions are loaded as rows (at most `OPEN_SCAN_CAP` a
+team), the price of sharing the app's rule.
 
 Best-effort: any failure returns None and the client falls back to a
 local increment.
@@ -42,11 +48,13 @@ local increment.
 import logging
 import uuid
 
+from django.conf import settings
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
 from origin.models.chat.unified_models import ChannelKind, Message, ReadCursor, main_timeline_q
 from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
+from origin.models.task.task_question_models import TaskQuestion
 from origin.services.channel_scope import team_scope_q, user_channels_qs
 
 logger = logging.getLogger(__name__)
@@ -69,7 +77,11 @@ def unread_badge_total(user_id, team_id=None) -> int | None:
     """
     try:
         team_id = _team_uuid(team_id)
-        return int(_unread_inbox(user_id, team_id) + _unread_chats(user_id, team_id))
+        return int(
+            _unread_inbox(user_id, team_id)
+            + _unread_chats(user_id, team_id)
+            + _open_questions(user_id, team_id)
+        )
     except Exception as exc:  # noqa: BLE001 — badge must never break push
         logger.warning("[webpush] badge count failed for %s: %s", user_id, exc)
         return None
@@ -102,6 +114,30 @@ def _unread_inbox(user_id, team_id) -> int:
     if team_id:
         items = items.filter(team_id=team_id)
     return items.count()
+
+
+def _open_questions(user_id, team_id) -> int:
+    """The agents' open questions the user decides, as the app counts them."""
+    if not getattr(settings, "AGENT_QUESTIONS", False):
+        return 0
+    # Imported here: `task_questions` pulls in the agent's tool package.
+    from origin.search_engine.agent.tools.base import ToolContext
+    from origin.services.task_questions import open_for_decider
+
+    teams = (
+        [team_id]
+        if team_id
+        else (
+            TaskQuestion.objects.filter(decider_id=user_id, answered_at__isnull=True)
+            .values_list("team_id", flat=True)
+            .order_by()
+            .distinct()
+        )
+    )
+    return sum(
+        len(open_for_decider(ToolContext(team_id=str(team), user_id=str(user_id))))
+        for team in teams
+    )
 
 
 def _unread_chats(user_id, team_id) -> int:

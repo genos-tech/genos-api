@@ -4,7 +4,8 @@ With the app closed the service worker writes `badge_count` from a Web
 Push payload to the home-screen icon, so the server has to count what the
 open app counts (`App.tsx`: `useAppBadge(unReadInboxItemCount +
 unReadChatAndActivityCounts)`). Two of its three terms have simple rules and
-are counted here:
+are counted here (the agents' open questions, the app's
+third count, are in `test_unread_badge_questions`):
 
   * unread REQUESTS in the inbox (not the Activities half: item_type 0, 6
     Genos digest, 9 reminders),
@@ -451,6 +452,9 @@ class TotalTests(_Fixture):
         # requests 1 + chats 1 + the team's share lookup (shared chats and
         # shared projects come from one grants query)
         self.assertEqual(big, (3, 2))
+        # With agent questions on: one read for them; with no team, one to find their teams.
+        with override_settings(AGENT_QUESTIONS=True):
+            self.assertEqual((queries("a"), queries(None)), (4, 3))
 
 
 # ----------------------------------------------------------------------
