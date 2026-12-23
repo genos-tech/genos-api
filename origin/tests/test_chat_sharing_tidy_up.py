@@ -2,6 +2,8 @@
 
 import uuid
 
+from django.db import transaction
+
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import ExternalGrant, ShareStatus, TeamConnection
@@ -83,11 +85,15 @@ class PendingShareOfADeletedChatTests(CrossTeamTestCase):
         self._assert_ended()
 
     def test_an_offer_filed_under_another_spelling_ends_too(self):
-        ExternalGrant.objects.filter(pk=self.grant.pk).update(object_id=str(self.chat.id).upper())
-
-        delete_group_chat(self.chat, mode=HARD)
-
-        self._assert_ended()
+        for spelled in (str(self.chat.id).upper(), self.chat.id.hex, f"{{{self.chat.id}}}"):
+            with self.subTest(spelled=spelled):
+                self.assertNotEqual(spelled, str(self.chat.id))
+                ExternalGrant.objects.filter(pk=self.grant.pk).update(object_id=spelled)
+                chat = Channel.objects.get(pk=self.chat.pk)
+                with transaction.atomic():
+                    delete_group_chat(chat, mode=HARD)
+                    self._assert_ended()
+                    transaction.set_rollback(True)
 
     def test_a_chat_that_can_be_restored_keeps_its_offer(self):
         delete_group_chat(self.chat, mode=SOFT)
