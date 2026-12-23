@@ -265,8 +265,11 @@ def _write(plan, members) -> None:
         )
 
     if plan.merged:
+        surplus = [card.pk for card, _target in plan.merged]
+        # A surplus card's activity rows go with it, so their waiting emails are judged first.
+        _skip_waiting_emails(Activity.objects.filter(message_id__in=surplus))
         # Not `card.delete()`: that clears the instance's id, which the removal push needs.
-        Message.objects.filter(pk__in=[card.pk for card, _target in plan.merged]).delete()
+        Message.objects.filter(pk__in=surplus).delete()
 
     for source, messages in plan.leaving.items():
         for start in range(0, len(messages), REMOVAL_BATCH):

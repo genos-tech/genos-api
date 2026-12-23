@@ -518,7 +518,7 @@ class MovedTaskTests(SendBase):
     """A card moved to another project takes some rows with it and drops the rest, so their
     waiting emails are judged by the move."""
 
-    def move(self, task):
+    def new_project(self):
         destination = ProjectMaster.objects.create(
             team=self.team,
             project_name="Mobile App",
@@ -527,6 +527,10 @@ class MovedTaskTests(SendBase):
             project_system_user=self.user,
         )
         ProjectMembers.objects.create(team=self.team, project=destination, attendee=self.user)
+        return destination
+
+    def move(self, task, destination=None):
+        destination = destination or self.new_project()
         TaskMaster.objects.filter(task_id=task.task_id).update(project=destination)
         task_card_move.move_task_cards([task.task_id], project_id=destination.project_id)
 
@@ -553,6 +557,33 @@ class MovedTaskTests(SendBase):
         self.tick()
 
         self.assert_sent(self.member)
+
+    def test_a_dropped_second_card_takes_its_waiting_email_with_it(self):
+        old_card = self.card(self.task)
+        with override_settings(EMAIL_NOTIFICATIONS_ENABLED=True):
+            with self.captureOnCommitCallbacks(execute=True):
+                schedule_push_for_activities(
+                    v3_activity.create_mention_activities(
+                        message=old_card,
+                        mentioned_user_ids=[str(self.colleague.id)],
+                        actor=self.user,
+                    )
+                )
+        self.assertEqual(self.statuses(self.colleague), [PENDING])
+        destination = self.new_project()
+        Message.objects.create(
+            channel=Channel.objects.get(kind=ChannelKind.PM, legacy_chat_id=destination.project_id),
+            sender=self.user,
+            seq=900,
+            body=[],
+            body_text="card",
+            task_id=self.task.task_id,
+        )
+
+        self.move(self.task, destination)
+        self.tick()
+
+        self.assert_skipped(self.colleague)
 
 
 class OtherRowTests(SendBase):
