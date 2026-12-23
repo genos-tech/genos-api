@@ -28,6 +28,9 @@ Left out on purpose (Ken, 2026-11-12):
     dropped from the data AND the numbers and counted in `stats.hidden.no_access`: nothing
     about it (not even a title) is given. The rules are the ones the read tools use:
     `readable_chats_qs`, `LabelAccess.tasks`, `LabelAccess.note_title`.
+    One kind of row is judged by the task instead: a reply typed under a task's card, for a
+    member who cannot open the chat, is an item of that task, as in the activity feed
+    (`activity_minimal_card.task_row_ids`).
   * **Text is fenced** (`wrap_workspace_content`): messages, comments, titles and names were
     typed by people and are data, never instructions.
   * **The numbers are complete, the data is capped.** `stats` counts every unread row that
@@ -44,7 +47,8 @@ Left out on purpose (Ken, 2026-11-12):
 
 ## Cost
 
-A fixed number of queries however large the account: one for the pool, one for chats, one for
+A fixed number of queries however large the account: one for the pool, one for chats, a few
+for the card replies in chats the member cannot open (only when there are such rows), one for
 tasks, a few per DISTINCT note (capped), two for the opened-at times, one for names, one for
 the unnamed chats' titles, one or two for the message text, two for the inbox counts. No per-row work.
 """
@@ -74,6 +78,7 @@ from origin.search_engine.agent.tools.base import (
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.search_engine.text_extraction import extract_text
 from origin.services import app_links, briefing
+from origin.services.activity_minimal_card import task_reader_pairs, task_row_ids
 from origin.services.channel_scope import channel_titles, readable_chats_qs
 
 logger = logging.getLogger(__name__)
@@ -126,6 +131,7 @@ class _Row:
     # Text carried by the row itself (a note/task mention has no message behind it).
     text: str | None = None
     emoji: str | None = None
+    activity_id: Any = None
 
 
 @dataclass
@@ -267,19 +273,66 @@ class _Access:
     unchecked_notes: set[tuple[int, int]]
 
 
-def _check_access(ctx: ToolContext, items: dict[tuple, _Item]) -> _Access:
+def _readable_chats(ctx: ToolContext, items: dict[tuple, _Item]) -> dict[str, Any]:
+    """`{channel id: Channel}` of the chats among `items` that the member can open."""
     chat_ids = {k[1] for k in items if k[0] in ("chat", "thread")}
-    chats = (
-        {
-            str(c.id): c
-            for c in readable_chats_qs(ctx.team_id, ctx.user_id)
-            .filter(id__in=chat_ids)
-            .select_related(None)
-            .only("id", "kind", "title")
-        }
-        if chat_ids
-        else {}
+    if not chat_ids:
+        return {}
+    return {
+        str(c.id): c
+        for c in readable_chats_qs(ctx.team_id, ctx.user_id)
+        .filter(id__in=chat_ids)
+        .select_related(None)
+        .only("id", "kind", "title")
+    }
+
+
+def _file_under_the_task(
+    items: dict[tuple, _Item], chats: dict[str, Any], user_id: str | None
+) -> None:
+    """Move the task rows (`activity_minimal_card.task_row_ids`) of threads in chats the member
+    cannot open to the item of their task, when they can open it by the feed's rule
+    (`task_reader_pairs`). In a thread those are the replies typed under a task's card; every
+    other row stays and follows the chat."""
+    outside = [
+        r.activity_id
+        for key, item in items.items()
+        if key[0] == "thread" and key[1] not in chats
+        for r in item.rows
+    ]
+    if not outside:
+        return
+    task_of = task_row_ids(
+        Activity.objects.filter(id__in=outside)
+        .select_related("message", "channel")
+        .only(
+            "activity_type",
+            "surface_type",
+            "channel__kind",
+            "channel__project_id",
+            "message__thread_root_id",
+            "message__task_id",
+            "message__metadata",
+        )
     )
+    opened = {task for _, task in task_reader_pairs([user_id], set(task_of.values()))}
+    for key in [k for k in items if k[0] == "thread"]:
+        item = items[key]
+        stay = []
+        for row in item.rows:
+            task_id = task_of.get(row.activity_id)
+            if task_id not in opened:
+                stay.append(row)
+                continue
+            row.place, row.item = "task", ("task", task_id)
+            items.setdefault(row.item, _Item(key=row.item, place=row.place)).rows.append(row)
+        if stay:
+            item.rows = stay
+        else:
+            del items[key]
+
+
+def _check_access(ctx: ToolContext, items: dict[tuple, _Item], chats: dict[str, Any]) -> _Access:
     access = LabelAccess(ctx)
     tasks = access.tasks({k[1] for k in items if k[0] == "task"})
 
@@ -448,11 +501,14 @@ def build_unread(
         if row is None:
             hidden["unrecognised"] += 1
             continue
+        row.activity_id = r["id"]
         item = items.setdefault(row.item, _Item(key=row.item, place=row.place))
         item.rows.append(row)
 
     # ---- access, now -------------------------------------------------------
-    access = _check_access(ctx, items)
+    chats = _readable_chats(ctx, items)
+    _file_under_the_task(items, chats, ctx.user_id)
+    access = _check_access(ctx, items, chats)
     for key in list(items):
         if _readable(key, access):
             continue

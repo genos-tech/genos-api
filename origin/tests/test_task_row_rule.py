@@ -11,10 +11,14 @@ From `Cards`: `self.assignee` is not on the project and is the assignee of `self
 
 from __future__ import annotations
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
 from origin.models.chat.unified_models import Activity, ActivityType, Message
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine.agent.fence import unwrap
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import unread_digest
 from origin.services.activity_minimal_card import is_comment_row, task_links
@@ -202,6 +206,122 @@ class ReplyUnderACard(Base):
         got = self.feed(self.assignee)
         self.assertEqual(got["activities"], [])
         self.assertEqual(got["tombstones"], [str(row.id)])
+
+
+class TheUnreadListOfAReplyUnderACard(Base):
+    """`list_my_unread` has the same rows as the feed: for a holder outside the project, the
+    reply is an item of the card's task."""
+
+    def reply(self, task=None, **kwargs):
+        return self.send(self.channel, parent=self.card(task or self.held), **kwargs)
+
+    def unread(self, user, **args):
+        ctx = ToolContext(team_id=self.team_id, user_id=str(user.id))
+        return unread_digest.build_unread(ctx, **args)
+
+    def test_it_is_an_item_of_the_cards_task(self):
+        data, _, _ = self.reply()
+
+        got = self.unread(self.assignee)
+
+        (item,) = got["items"]
+        self.assertEqual((item["type"], item["place"]), ("task", "task"))
+        self.assertEqual(item["task_id"], self.held.task_id)
+        self.assertEqual(item["by_reason"], {"reply": 1})
+        (event,) = item["events"]
+        self.assertEqual(event["message_id"], data["id"])
+        self.assertEqual(unwrap(event["text"]), "the new figures")
+        self.assertEqual(got["stats"]["by_place"], {"task": 1})
+        self.assertEqual(got["stats"]["hidden"], {})
+
+    def test_nothing_of_the_chat_comes_with_it(self):
+        self.reply()
+
+        (item,) = self.unread(self.assignee)["items"]
+
+        for key in ("chat_id", "thread_id", "thread_root"):
+            self.assertNotIn(key, item)
+
+    def test_the_task_filter_keeps_it(self):
+        self.reply()
+
+        got = self.unread(self.assignee, task_id=self.held.task_id)
+
+        self.assertEqual([i["task_id"] for i in got["items"]], [self.held.task_id])
+
+    def test_it_is_left_out_once_they_cannot_open_the_task(self):
+        self.reply()
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(assignee=self.user)
+
+        got = self.unread(self.assignee)
+
+        self.assertEqual(got["items"], [])
+        self.assertEqual(got["stats"]["hidden"], {"no_access": 1})
+
+    def test_it_is_left_out_once_they_are_off_the_team(self):
+        """The feed's rule: a holder off the project is a reader only while on the team."""
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(
+            assignee=self.user, reporter=self.assignee
+        )
+        self.reply()
+        self.leave_team(self.assignee)
+
+        got = self.unread(self.assignee)
+
+        self.assertEqual(got["items"], [])
+        self.assertEqual(got["stats"]["hidden"], {"no_access": 1})
+        self.assertEqual(self.feed(self.assignee)["activities"], [])
+
+    def test_a_project_member_keeps_it_under_the_thread(self):
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(reporter=self.colleague)
+        self.reply()
+
+        (item,) = self.unread(self.colleague)["items"]
+
+        self.assertEqual(item["type"], "thread")
+
+    def test_another_row_of_the_thread_follows_the_chat(self):
+        card = self.card(self.held)
+        self.send(self.channel, parent=card)
+        self.raw_row(
+            self.channel,
+            self.assignee,
+            activity_type=ActivityType.REACTION,
+            thread_root=card,
+            is_thread_reply=True,
+        )
+
+        got = self.unread(self.assignee)
+
+        self.assertEqual([i["by_reason"] for i in got["items"]], [{"reply": 1}])
+        self.assertEqual(got["stats"]["hidden"], {"no_access": 1})
+
+    def test_a_card_of_another_projects_task_follows_the_chat(self):
+        card = self.card(self.task)
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(project=None)
+        card.task_id = self.held.task_id
+        card.save(update_fields=["task"])
+        self.raw_row(self.channel, self.assignee, thread_root=card, is_thread_reply=True)
+
+        got = self.unread(self.assignee)
+
+        self.assertEqual(got["items"], [])
+        self.assertEqual(got["stats"]["hidden"], {"no_access": 1})
+
+    def test_the_queries_do_not_grow_with_the_replies(self):
+        self.reply()
+        with CaptureQueriesContext(connection) as one:
+            self.unread(self.assignee)
+        TaskMaster.objects.filter(task_id=self.task.task_id).update(assignee=self.assignee)
+        self.reply(self.task)
+        self.send(self.channel, parent=Message.objects.get(task_id=self.held.task_id))
+
+        with CaptureQueriesContext(connection) as three:
+            got = self.unread(self.assignee)
+
+        self.assertEqual(got["stats"]["unread"], 3)
+        self.assertEqual(got["stats"]["items"], 2)
+        self.assertEqual(len(three), len(one))
 
 
 class OnlyAProjectChat(Base):

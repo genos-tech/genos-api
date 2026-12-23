@@ -12,7 +12,8 @@ incremental sync all hang on it), so what a delete removes is everything that SA
   * the original file names of the `MessageAttachment` rows. The rows and the stored files stay:
     removing files is a purge with its own decision (MIP-1785);
   * the cached summary of the message's thread (`ThreadSummary`, an LLM digest of the replies),
-    and its search chunk after the commit (MIP-1802).
+    and its search chunk after the commit (MIP-1802);
+  * its plain-message rows still waiting in the email outbox, which quote it (MIP-3586).
 
 What stays: id, channel, `seq`, sender, parent / thread root, reply count, reactions, `edited_at`,
 `deleted_at` and the timestamps. `ts_updated_at` is stamped, so a client that already holds the row
@@ -95,6 +96,10 @@ def tombstone_message(message: Message, *, now: datetime | None = None) -> bool:
     # The cached digest of this message's thread quotes its text (MIP-1802).
     thread_summary_cleanup.forget_message_thread(message)
     if newly_deleted:
+        # Imported here: `email_enqueue` reaches the push dispatcher, which reaches back.
+        from origin.services.email_enqueue import erase_queued_message_emails
+
+        erase_queued_message_emails(message)
         erasure_log.record(
             ErasureObjectType.MESSAGE, message.pk
         )  # MIP-2249: replayed after a restore
