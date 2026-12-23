@@ -94,6 +94,9 @@ class MapCompletenessTests(SimpleTestCase):
                 # MIP-1671: running it files the "commented" activity for the people the note reaches
                 # (`test_inapp_note_comment_tool.test_the_people_the_comment_reaches_are_told`).
                 "comment_on_note",
+                # MIP-3518: a send files the activity and the push of any chat message
+                # (`test_agent_chat_write_tools`).
+                "send_chat_message",
             },
         )
 

@@ -461,6 +461,10 @@ class AgentStep(models.Model):
     # `result_json` or `error`: those are replayed to the model on every later leg. The model
     # reads it only through `agent/approval_reason.py`, behind `AGENT_REJECT_REASON`.
     decision_reason = models.TextField(blank=True, default="")
+    # What the approval card showed, for a write that may run only while it still holds
+    # (`Tool.propose`, `agent/chat_write.py`): ids and hashes, never a text or a name. Never replayed
+    # to the model. Null on every other step.
+    approval_snapshot_json = models.JSONField(blank=True, null=True)
     # "Undo" for an approved write (`agent/undo.py`): what it takes to put back
     # what the write changed (the pre-image, and a stamp of the state the write
     # left behind). It is NEVER in `result_json`: that is replayed to the model

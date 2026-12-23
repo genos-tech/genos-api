@@ -165,6 +165,10 @@ UNDO_SUPPORT: dict[str, str] = {
     "delete_task_attachment": NONE,
     # --- a comment thread on a passage of a note (MIP-1671; flag-gated in the app) ---
     "comment_on_note": NONE,
+    # --- the person's own chat messages (MIP-3518; flag-gated in the app) ---
+    "send_chat_message": NONE,
+    "edit_chat_message": NONE,
+    "delete_chat_message": NONE,
     # --- one block of a note (MIP-1656; flag-gated in the app) ---
     "edit_note_block": PARTIAL,  # replace and insert_after; a delete is not covered (MIP-3275)
 }
@@ -257,6 +261,9 @@ UNDO_REASONS: dict[str, tuple[str, str]] = {
         "the people the note reaches are told (an activity, a push), and removing the thread and its "
         "mark from the note's document is not built",
     ),
+    "send_chat_message": (NOTIFIED_PEOPLE, "the people of the chat or the thread are told"),
+    "edit_chat_message": (NO_SNAPSHOT, "a chat message keeps no history of its old text"),
+    "delete_chat_message": (IRREVERSIBLE_DELETE, "the message's text is cleared for good"),
     "edit_note_block": (
         UNSUPPORTED_FIELDS,
         "a `delete` has no stored place to put the block back to; replace and insert_after are put back "

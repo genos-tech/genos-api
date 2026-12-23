@@ -156,7 +156,7 @@ from origin.search_engine.agent.thread_summary import (
     regenerate_summary,
 )
 from origin.search_engine.agent.tool_tiers import disabled_tools_for_user, tier_system_extra
-from origin.search_engine.agent.tools import ToolContext
+from origin.search_engine.agent.tools import ToolContext, get_app_tool
 from origin.search_engine.chunkers import conversation_chunker
 from origin.search_engine.chunkers.spotlight_answer_chunker import answer_snippet
 from origin.search_engine.llm import spend
@@ -4875,6 +4875,9 @@ def _pending_card_of(session: AgentSession, run: AgentRun) -> dict[str, Any] | N
             resolved_mentions=tuple(run.mentions or ()),
             locale=run.locale or "",
         )
+        # A tool that looked at the call before its card (`Tool.propose`) looks again, against what
+        # the card showed then, so a card that no longer holds says so before it is pressed.
+        propose = getattr(get_app_tool(step.tool_name), "propose", None)
         return approval_card(
             step.tool_name,
             step.arguments_json or {},
@@ -4882,6 +4885,16 @@ def _pending_card_of(session: AgentSession, run: AgentRun) -> dict[str, Any] | N
             approval_token=run.pending_approval_token,
             run_id=run.run_id,
             ctx=ctx,
+            proposed=(
+                propose(
+                    step.arguments_json or {},
+                    ctx,
+                    shown=step.approval_snapshot_json,
+                    again=True,
+                )
+                if propose is not None
+                else None
+            ),
         )
     except Exception:  # noqa: BLE001
         log.exception("Could not rebuild the approval card of run %s", run.run_id)

@@ -105,6 +105,7 @@ from origin.search_engine.agent.tools import (
     flagged_tool,
     flagged_tools,
 )
+from origin.search_engine.agent.tools.base import Proposed
 from origin.search_engine.agent.tools.blocknote_render import blocks_to_markdown
 from origin.search_engine.agent.tools.plan_task_bodies import (
     fill_plan_task_bodies_for_caller,
@@ -1479,6 +1480,22 @@ def _friendly_arguments(
     return out
 
 
+def _propose(
+    tool: Any, tool_name: str, arguments: dict[str, Any], ctx: ToolContext
+) -> tuple[Proposed | None, str | None]:
+    """`(what the tool found, None)` or `(None, why there is no card)`, for a tool with a
+    `propose`; `(None, None)` for every other one. It only reads."""
+    if (propose := getattr(tool, "propose", None)) is None:
+        return None, None
+    try:
+        return propose(arguments, ctx), None
+    except ToolError as exc:
+        return None, str(exc)
+    except Exception:  # noqa: BLE001 - no card can be trusted then, and the loop goes on
+        log.exception("Tool %s could not be proposed", tool_name)
+        return None, f"Internal error in tool '{tool_name}'."
+
+
 def approval_card(
     tool_name: str,
     arguments: dict[str, Any],
@@ -1487,6 +1504,7 @@ def approval_card(
     approval_token: uuid.UUID,
     run_id: uuid.UUID | None,
     ctx: ToolContext,
+    proposed: Proposed | None = None,
 ) -> dict[str, Any]:
     """The Approve / Reject card of a write the run paused on: what the
     `tool_call_pending_approval` event carries, and what the history sends again for a
@@ -1514,6 +1532,10 @@ def approval_card(
     }
     if run_id is not None:
         card["run_id"] = str(run_id)
+    # What the tool itself found out for the person (`Tool.propose`): the chat a message goes to
+    # and who is told, for the chat writes. Under a key of its own; absent for every other tool.
+    if proposed is not None:
+        card.update(proposed.card)
     # Whether this call could be undone once approved, so the card says "can't be
     # undone" BEFORE the person approves. A prediction from the arguments
     # (`undo.proposal`); the result event's `undo` is what says it was.
@@ -3019,7 +3041,13 @@ def resume_agent(
                     raise ToolError(why)
                 # The one place a write is asked for its pre-image (`agent/undo.py`):
                 # nothing else that runs a tool sets this.
-                result = tool.run(run_args, dataclasses.replace(ctx, capture_undo=True))
+                # The step is named beside it, for a tool that reads the approval again.
+                result = tool.run(
+                    run_args,
+                    dataclasses.replace(
+                        ctx, capture_undo=True, approved_step_id=pending_step.step_id
+                    ),
+                )
             except ToolError as e:
                 dur_ms = int((time.monotonic() - _tool_started) * 1000)
                 emit(
@@ -4322,6 +4350,11 @@ def _drive_loop(
             call_name = call.name
 
             tool = _app_tool(call_name)
+            proposed: Proposed | None = None
+            if tool is not None and call_idx not in ref_errors:
+                proposed, no_card = _propose(tool, call_name, call_args, ctx)
+                if no_card is not None:
+                    ref_errors[call_idx] = no_card
             if tool is None or call_idx in ref_errors:
                 emit(
                     {
@@ -4362,6 +4395,7 @@ def _drive_loop(
                     arguments_json=call_args,
                     thought_signature=call.thought_signature,
                     summary=PENDING_APPROVAL_MARKER,
+                    approval_snapshot_json=proposed.snapshot if proposed is not None else None,
                 )
                 emit(
                     {
@@ -4373,6 +4407,7 @@ def _drive_loop(
                             approval_token=approval_token,
                             run_id=run_id,
                             ctx=ctx,
+                            proposed=proposed,
                         ),
                     }
                 )
