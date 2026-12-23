@@ -314,6 +314,47 @@ class CallbackTests(_Base):
         with self.assertRaises(Exception):
             oauth_views._verify_state(app_state)
 
+    def test_an_old_tab_does_not_end_a_newer_sign_in(self):
+        """Google pressed, back, GitHub pressed; then the Google tab is finished."""
+        old = _query(self.start(Attempt())["Location"])["state"]
+        attempt = Attempt()
+        new = _query(self.start(attempt, provider="github")["Location"])["state"]
+        self.assertStopped(self.callback(old), "invalid_state")
+        ConnectedAccount.objects.update(provider="github")
+        back = self.callback(new, provider="github")
+        self.assertEqual(back["Location"], f"{FRONTEND}/oauth/app")
+        self.assertEqual(self.pending().status_code, 200)
+
+    def test_a_reloaded_callback_keeps_the_question(self):
+        state = _query(self.start(Attempt())["Location"])["state"]
+        self.callback(state)
+        asked = self.pending().data["id"]
+        self.assertEqual(self.callback(state)["Location"], f"{FRONTEND}/oauth/app")
+        self.assertEqual(self.provider.exchanged, ["c"])
+        self.assertEqual(self.pending().data["id"], asked)
+
+    def test_a_reload_while_the_first_callback_still_runs(self):
+        """The second request finds the provider's code spent; by then the first has finished."""
+        state = _query(self.start(Attempt())["Location"])["state"]
+        first = []
+
+        def spent(**kwargs):
+            if not first:
+                first.append(True)
+                self.callback(state)
+                raise RuntimeError("code already used")
+            return TokenResponse("at", "rt", 3600, ["s"])
+
+        with patch.object(self.provider, "exchange_code", side_effect=spent):
+            back = self.callback(state)
+        self.assertEqual(back["Location"], f"{FRONTEND}/oauth/app")
+        self.assertEqual(self.pending().status_code, 200)
+
+    def test_the_provider_failed(self):
+        state = _query(self.start(Attempt())["Location"])["state"]
+        with patch.object(self.provider, "exchange_code", side_effect=RuntimeError("down")):
+            self.assertStopped(self.callback(state), "provider_error")
+
     def test_the_person_said_no_at_the_provider(self):
         state = _query(self.start(Attempt())["Location"])["state"]
         self.assertStopped(self.callback(state, error="access_denied"), "consent_denied")
@@ -538,7 +579,7 @@ class ExchangeTests(_Base):
         response = self.app.post(
             f"{BASE}/exchange/", json.dumps([1]), content_type="application/json"
         )
-        self.assertRefused(response, error="invalid_client")
+        self.assertEqual(response.status_code, 400)
 
     def test_another_website_cannot_sign_a_browser_in(self):
         """An attacker has a good code and secret of their OWN account and posts them from their

@@ -218,7 +218,7 @@ def create_grant(*, kind: str, user, state_payload: dict, provider_code="", para
     app = state_payload["app"]
     # Whatever nobody came back for goes with the next sign-in; `prune_housekeeping` has the rest.
     AppSignInGrant.objects.filter(expires_at__lt=now).delete()
-    # The same callback opened twice: the later one counts.
+    # Two callbacks of one sign-in at the same moment: one question is left.
     AppSignInGrant.objects.filter(bind_hash=state_payload["bind"]).delete()
     return AppSignInGrant.objects.create(
         kind=kind,

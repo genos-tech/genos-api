@@ -566,14 +566,13 @@ class OAuthCallbackView(APIView):
         app's code is made there, not here.
         """
         failure = self._app_callback_failure(request, provider_name, state_payload)
-        response = HttpResponseRedirect(
-            app_page_url(reason=failure.reason, primary=failure.primary)
-            if failure
-            else app_page_url()
-        )
+        # The browser's cookie stays on a failure too: it can belong to a newer sign-in (this is
+        # an old tab), and it is worth nothing without a state signed for it.
         if failure:
-            app_signin.clear_bind_cookie(response)
-        return response
+            return HttpResponseRedirect(
+                app_page_url(reason=failure.reason, primary=failure.primary)
+            )
+        return HttpResponseRedirect(app_page_url())
 
     def _app_callback_failure(
         self, request: Request, provider_name: str, state_payload: dict
@@ -585,6 +584,14 @@ class OAuthCallbackView(APIView):
             or not app_signin.bind_matches(request, state_payload)
         ):
             return SignInRefusal("invalid_state")
+
+        def already_asking() -> bool:
+            # This callback was opened before (a reload): the question is on the page, and the
+            # provider's code is spent.
+            return app_signin.pending_grant(app_signin.bind_cookie(request)) is not None
+
+        if already_asking():
+            return None
         if request.GET.get("error"):
             return SignInRefusal("consent_denied")
         code = request.GET.get("code")
@@ -596,8 +603,9 @@ class OAuthCallbackView(APIView):
             if user is None:
                 return SignInRefusal("not_authenticated")
             params = {"team_id": state_payload.get("team_id")}
-            if "installation_id" in request.GET:
-                params["installation_id"] = request.GET["installation_id"][:64]
+            installation_id = request.GET.get("installation_id")
+            if installation_id is not None:
+                params["installation_id"] = installation_id[:64]
             # The provider's code is kept, not exchanged: whose account this is about to be
             # attached to is only proven when the app that started comes back as that person
             # (`finish_app_connect`). Until then nothing of the person in this browser is read.
@@ -612,7 +620,8 @@ class OAuthCallbackView(APIView):
 
         exchanged = self._exchange(provider_name, code)
         if exchanged is None:
-            return SignInRefusal("provider_error")
+            # Unless the first of two requests at the same moment got through meanwhile.
+            return None if already_asking() else SignInRefusal("provider_error")
         token_response, profile = exchanged
         with transaction.atomic():
             user = self._login_user(

@@ -6,17 +6,17 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import TransactionTestCase
 from django.utils import timezone
 
 from origin.models.common.app_signin_models import AppSignInGrant
 from origin.services import app_signin
 from origin.tests.app_signin_client import Attempt
+from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 THREADS = 6
 
 
-class AppSignInRaceTests(TransactionTestCase):
+class AppSignInRaceTests(CheapFlushTransactionTestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(
             username="Person", email="person@example.com", password="pw-123456-long"

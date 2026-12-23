@@ -46,6 +46,7 @@ from origin.services.oauth.registry import get_provider, supported_provider_name
 from origin.services.security_events import record_security_event
 from origin.services.session_tokens import SessionRefreshToken
 from origin.services.throttles import AuthThrottle
+from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.utils.request_validators import as_uuid, body_object
 
 from .auth_views import _origin_allowed, _set_refresh_cookie
@@ -126,7 +127,7 @@ def _session_maker(client_id):
 # ---- shared ------------------------------------------------------------------------------------
 
 
-class AppSignInView(APIView):
+class AppSignInView(ObjectBodyMixin, APIView):
     """404 while the switch is off, JSON bodies only (another site's form cannot send one), and
     answers that no cache may keep."""
 
@@ -196,8 +197,9 @@ class AppSignInStartView(AnonymousAppSignInView):
     def get(self, request: Request, provider_name: str):
         bind = app_signin.new_secret()
         try:
-            if "ticket" in request.GET:
-                url = self._connect_url(request, provider_name, bind)
+            ticket = request.GET.get("ticket")
+            if ticket:
+                url = self._connect_url(ticket, provider_name, bind)
             else:
                 url = self._login_url(request, provider_name, bind)
         except app_signin.AppRequestError as exc:
@@ -233,8 +235,8 @@ class AppSignInStartView(AnonymousAppSignInView):
         )
 
     @staticmethod
-    def _connect_url(request: Request, provider_name: str, bind: str) -> str:
-        ticket = app_signin.read_ticket(request.GET["ticket"])
+    def _connect_url(signed: str, provider_name: str, bind: str) -> str:
+        ticket = app_signin.read_ticket(signed)
         if ticket is None or ticket.get("provider") != provider_name:
             raise app_signin.AppRequestError("ticket_invalid")
         user = CustomUser.objects.filter(id=ticket["user_id"], is_active=True).first()

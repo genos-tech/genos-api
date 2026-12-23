@@ -10,12 +10,13 @@ from django.test import LiveServerTestCase, override_settings
 from origin.models.common.user_models import ConnectedAccount
 from origin.services.oauth import google
 from origin.tests.app_signin_client import AppClient, Attempt, Browser, StandInGoogle
+from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 User = get_user_model()
 FRONTEND = "https://genos.example.test"
 
 
-class AppSignInEndToEndTests(LiveServerTestCase):
+class AppSignInEndToEndTests(CheapFlushTransactionTestCase, LiveServerTestCase):
     def setUp(self):
         cache.clear()
         self.google = StandInGoogle()
