@@ -233,7 +233,7 @@ class SignInMfaView(ObjectBodyMixin, APIView):
             metadata={"method": "password", "second_factor": method},
         )
         response = JsonResponse(
-            _signed_in_response(UserSerializer(user).data, str(refresh.access_token), str(refresh))
+            _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
         )
         _set_refresh_cookie(response, str(refresh))
         return response

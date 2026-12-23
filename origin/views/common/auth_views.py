@@ -331,7 +331,6 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
             response = JsonResponse(
                 {
                     "access": str(refresh.access_token),
-                    "refresh": str(refresh),
                     "user": {
                         "username": user.username,
                         "email": user.email,
@@ -358,15 +357,16 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
         # today, but they have no inbox to verify, so return a JWT for
         # immediate use.
         refresh = SessionRefreshToken.for_user(user)
-        return Response(
+        response = Response(
             {
                 "access": str(refresh.access_token),
-                "refresh": str(refresh),
                 "user": {"username": user.username, "email": user.email, "id": user.id},
                 "message": "User creation completed",
             },
             status=status.HTTP_201_CREATED,
         )
+        _set_refresh_cookie(response, str(refresh))
+        return response
 
 
 def _record_signin_failed(request, email, *, reason: str) -> None:
@@ -386,11 +386,13 @@ def _record_signin_failed(request, email, *, reason: str) -> None:
     )
 
 
-def _signed_in_response(user_data: dict, access: str, refresh: str) -> dict:
-    """The body of a finished sign-in, shared by the password step and the two-factor step."""
+def _signed_in_response(user_data: dict, access: str) -> dict:
+    """The body of a finished sign-in, shared by the password step and the two-factor step.
+
+    The refresh token is not in it: it travels only in the HttpOnly cookie (MIP-3507).
+    """
     return {
         "access": access,
-        "refresh": refresh,
         "username": user_data["username"],
         "user_id": user_data["id"],
         "email": user_data["email"],
@@ -502,7 +504,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         )
 
         # Create JSON response (access token sent in response, refresh token in cookie)
-        response = JsonResponse(_signed_in_response(data["user"], data["access"], data["refresh"]))
+        response = JsonResponse(_signed_in_response(data["user"], data["access"]))
 
         # Set the refresh token in a httpOnly cookie. SameSite/Secure
         # come from settings so the cookie is `SameSite=None; Secure`

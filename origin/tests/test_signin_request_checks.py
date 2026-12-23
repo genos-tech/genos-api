@@ -113,6 +113,14 @@ class SignInRequestChecks(PasskeySigninBase):
             SecurityEvent.objects.filter(action=SecurityAction.SIGNIN_SUCCEEDED).count(),
         )
 
+    def assert_renewal_token_only_in_the_cookie(self, res):
+        """The cookie is HttpOnly; the body, which page scripts read, does not carry it too."""
+        cookie = res.cookies["refresh"]
+        self.assertTrue(cookie.value)
+        self.assertTrue(cookie["httponly"])
+        self.assertNotIn("refresh", res.json())
+        self.assertNotIn(cookie.value, res.content.decode())
+
     def assert_signs_in(self, route):
         for name, headers in ACCEPTED_HEADERS.items():
             with self.subTest(headers=name):
@@ -120,7 +128,7 @@ class SignInRequestChecks(PasskeySigninBase):
                 res = self.send(url, body, headers)
                 self.assertIn(res.status_code, (200, 201), res.content)
                 self.assertIn("access", res.json())
-                self.assertTrue(res.cookies["refresh"].value)
+                self.assert_renewal_token_only_in_the_cookie(res)
         with self.subTest("json with a charset"):
             url, body = route()
             res = self.send(url, body, {}, content_type="application/json; charset=utf-8")
@@ -193,6 +201,14 @@ class SignInRequestChecks(PasskeySigninBase):
 
     def test_two_step_passkey_refuses(self):
         self.assert_refuses(self.two_step_passkey)
+
+    def test_the_cookie_alone_renews_and_signs_out(self):
+        url, body = self.password()
+        self.assertEqual(self.send(url, body, {}).status_code, 200)
+        renewed = self.client.post("/api/v2/user/signin/refresh/")
+        self.assertEqual(renewed.status_code, 200, renewed.content)
+        self.assertNotIn("refresh", renewed.json())
+        self.assertEqual(self.client.post("/api/v2/user/signout/").status_code, 200)
 
     def test_a_refused_request_does_not_count_toward_the_rate_limit(self):
         url, body = self.demo()
