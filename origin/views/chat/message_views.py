@@ -807,8 +807,8 @@ class OlderMessagesView(AuthenticatedAPIView):
     older ones remain. `before` must be a message of this chat.
 
     With `thread_root_id={message_id}` (MIP-3584) the page is of that thread's replies instead,
-    under the same rules. Without `before` it is the newest replies; `before` must be a reply of
-    that thread.
+    under the same rules. It names the thread's first message, a top-level one. Without `before`
+    the page is the newest replies; `before` must be a reply of that thread.
     """
 
     def get(self, request, channel_id):
@@ -821,7 +821,8 @@ class OlderMessagesView(AuthenticatedAPIView):
                     {"error": "thread_root_id must be a message id."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if not Message.objects.filter(id=root_id, channel=channel).exists():
+            roots = Message.objects.filter(id=root_id, channel=channel, is_thread_reply=False)
+            if not roots.exists():
                 raise Http404("Message not found.")
             timeline = Message.objects.filter(
                 channel=channel, thread_root_id=root_id, is_thread_reply=True

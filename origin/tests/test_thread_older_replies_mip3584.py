@@ -119,6 +119,10 @@ class ThreadOlderRepliesTests(ThreadBase):
             thread_root=foreign,
         )
         self.assertEqual(self.older(root=foreign).status_code, 404)
+        # A reply is not a thread, also one that the chat shows.
+        reply = self.reply("reply")
+        Message.objects.filter(pk=reply.pk).update(also_in_channel=True)
+        self.assertEqual(self.older(root=reply).status_code, 404)
         res = self.client.get(
             f"/api/v3/channels/{self.channel.id}/messages/older/", {"thread_root_id": "nope"}
         )
