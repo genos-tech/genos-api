@@ -215,7 +215,7 @@ class TeamSetupTests(BaseAPITestCase):
 
     def test_a_setup_that_fails_outright_still_keeps_the_team(self):
         with mock.patch(
-            "origin.views.common.team_views.set_up_new_team", side_effect=RuntimeError("boom")
+            "origin.services.team_setup.set_up_new_team", side_effect=RuntimeError("boom")
         ):
             response = self._create(departments=["Payments"])
         team = self._team(response)

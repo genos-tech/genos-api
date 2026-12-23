@@ -32,6 +32,7 @@ from origin.serializers.common.team_serializers import TeamMasterSerializer, Tea
 from origin.services import blind_index
 from origin.services.email import send_templated_email
 from origin.services.external_grants import host_team_ids_for_user
+from origin.services.first_workspace import Refused, start_first_workspace
 from origin.services.hidden_scope import project_hidden_from
 from origin.services.member_removal import (
     clean_up_after_removal,
@@ -59,7 +60,7 @@ from origin.services.team_membership import (
     join_team,
     remove_team_member,
 )
-from origin.services.team_setup import DepartmentsRefused, parse_departments, set_up_new_team
+from origin.services.team_setup import DepartmentsRefused, finish_new_team, parse_departments
 from origin.services.throttles import InviteThrottle, RecordedThrottleMixin, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.batch_limits import MAX_INVITE_EMAILS, check_batch_size
@@ -166,27 +167,16 @@ class TeamMasterView(AuthenticatedAPIView):
         if serializer.is_valid():
             team = serializer.save()
 
-            # Opt-in starter workspace (readiness plan §3.3). Explicit
-            # read — the serializer path must never see extra flags (it
-            # is fields="__all__" over a model that carries is_demo).
-            # Best-effort by design: a seeding failure must not lose the
-            # team the user just created.
-            if body.get("with_starter") is True:
-                from origin.services.starter_seeder import create_starter_workspace
-
-                try:
-                    create_starter_workspace(request.user, team)
-                except Exception:  # noqa: BLE001 — team creation must survive
-                    logger.exception("starter workspace seeding failed for team=%s", team.team_id)
-
-            # Every new team gets an open "general" chat, and the departments the owner named
-            # get a tag, a mention group, a team folder and an open chat each (MIP-1691).
-            # Best-effort like the starter: it must not lose the team.
-            summary = {"requested": len(departments), "created": 0}
-            try:
-                summary = set_up_new_team(team, request.user, departments)
-            except Exception:  # noqa: BLE001 — team creation must survive
-                logger.exception("new team setup failed for team=%s", team.team_id)
+            # The opt-in starter workspace (readiness plan §3.3: the box must be the literal
+            # `true`, read here and never by the serializer, which is fields="__all__" over a model
+            # that carries is_demo), the owner's membership, the default chat and the departments
+            # the owner named (MIP-1691). Best-effort: it must not lose the team.
+            summary = finish_new_team(
+                team,
+                request.user,
+                with_starter=body.get("with_starter") is True,
+                departments=departments,
+            )
 
             data = {
                 "teamDetails": {
@@ -306,6 +296,56 @@ class TeamMasterView(AuthenticatedAPIView):
                 "teamOwnerId": str(team.owner.id) if team.owner else None,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+class TeamStartView(AuthenticatedAPIView):
+    """`POST /team/start/`: the caller's first workspace, made for them (MIP-3427).
+
+    A new person with no invite used to meet a form that asked for a team name. The app now asks
+    this instead, once the team list has loaded empty. The server decides whether the person may
+    have one (see `services/first_workspace`): never a demo account, never someone who has or had a
+    team, was invited, asked to join a team or is a guest. The owner is always the caller; the body
+    takes only `team_name` (the app words it in the person's language, tidied here, a taken name
+    gets a short suffix) and `with_starter` (the sample data; only the literal `true` turns it on).
+
+    201 `{created: true, teamDetails}` in the shape of `team/create/`. 409 `{created: false,
+    reason}` when the person must not get one, `reason` being `demo`, `had_team`, `guest`, `invite`
+    or `join_request`; nothing is written. Two calls for one person make one team: the second is
+    a 409 `had_team`.
+    """
+
+    def post(self, request):
+        body = body_object(request)
+        try:
+            outcome = start_first_workspace(
+                request.user,
+                name=body.get("team_name"),
+                with_starter=body.get("with_starter") is True,
+            )
+        except RuntimeError:
+            logger.exception("first workspace: no free name for user=%s", request.user.pk)
+            return Response(
+                {"error": "Could not create the workspace."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        if isinstance(outcome, Refused):
+            return Response(
+                {"created": False, "reason": outcome.reason}, status=status.HTTP_409_CONFLICT
+            )
+        team, serializer = outcome
+        return Response(
+            {
+                "created": True,
+                "teamDetails": {
+                    "teamId": serializer.data["team_id"],
+                    "teamName": serializer.data["team_name"],
+                    "teamEmail": serializer.data["team_email"],
+                    "teamOwnerId": serializer.data["owner"],
+                    "teamImgPath": serializer.data.get("profile_image_file_name"),
+                },
+            },
+            status=status.HTTP_201_CREATED,
         )
 
 
