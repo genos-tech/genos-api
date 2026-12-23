@@ -38,5 +38,5 @@ class SessionJWTAuthentication(JWTAuthentication):
         if APP_GENERATION_CLAIM in validated_token:
             from origin.services import app_sessions  # noqa: PLC0415 - it imports this module
 
-            app_sessions.note_delivered(validated_token)
+            app_sessions.note_delivered(validated_token, user)
         return user

@@ -28,6 +28,9 @@ class AppSession(models.Model):
     held_hash = models.CharField(max_length=64)
     # The tokens made from it that have not arrived yet, as far as we know: [[generation, SHA-256]].
     successors = models.JSONField(default=list)
+    # The ones that can no longer count, because another one made from the same token arrived first
+    # or there were too many. Newest last, `MAX_DROPPED` at most: [[generation, SHA-256]].
+    dropped = models.JSONField(default=list)
     # The one the app held before, and since when it does not.
     replaced_hash = models.CharField(max_length=64, blank=True, default="")
     ts_replaced_at = models.DateTimeField(null=True, blank=True)

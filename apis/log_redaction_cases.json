@@ -54,6 +54,10 @@
             "out": "client_secret=[REDACTED] refresh_token=[REDACTED]"
         },
         {
+            "in": "body {'renewal_token': 'abc.def:ghi', 'x': 1} renewal_token=abc.def:ghi",
+            "out": "body {'renewal_token': '[REDACTED]', 'x': 1} renewal_token=[REDACTED]"
+        },
+        {
             "in": "webhook secret: s3cr3t-value",
             "out": "webhook secret: [REDACTED]"
         },

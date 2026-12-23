@@ -42,7 +42,7 @@ MASK = "[REDACTED]"
 EMAIL_MASK = "[EMAIL]"
 
 _SECRET_NAMES = (
-    r"(?:access|refresh|id|auth|api|csrf|session)?[_-]?token"
+    r"(?:access|refresh|renewal|id|auth|api|csrf|session)?[_-]?token"
     r"|password|passwd|secret|client[_-]?secret|api[_-]?key|apikey"
     r"|authorization|cookie|private[_-]?key|signature"
 )
