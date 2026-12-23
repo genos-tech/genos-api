@@ -1,0 +1,219 @@
+"""Sending, editing and deleting a chat message: one function for each (MIP-3515).
+
+The app's endpoints (`views/chat/message_views`) call these, and so must any other writer
+that acts for a person: pass that person as `actor`, and membership, sender, owner, archive
+and view-only rules are asked about them, with or without a web request.
+
+A chat the actor is not in, and a message in one, raise `Http404`. Every other refusal
+raises `ChatWriteRefused` with the body and status the endpoints answer.
+
+What stays with the caller:
+
+* live delivery to open screens. The app's sends, edits and deletes are relayed by
+  genos-sockets, so nothing here pushes them;
+* shaping an answer for whoever reads it (`message_mention_view`, the mentions of people
+  outside the chat).
+
+The message writer itself and the helpers it needs live in `message_views`, which other
+server writers import; they are imported inside the functions, because that module imports
+this one.
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+from django.db import transaction
+from django.db.models import F
+from django.http import Http404
+from django.utils import timezone
+
+from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageMention
+from origin.services import message_tombstone, message_via, thread_summary_cleanup
+from origin.services.archive import archived_channel_response
+from origin.services.channel_scope import is_chat_member
+from origin.services.deleted_account_channel_owners import acts_as_owner
+
+BODY_REFUSAL = "body must be a non-empty list of blocks."
+
+
+class ChatWriteRefused(Exception):
+    """A write the actor may not make, or one that does not make sense."""
+
+    def __init__(self, payload: dict, status: int):
+        super().__init__(payload.get("error"))
+        self.payload = payload
+        self.status = status
+
+
+def _refuse(error: str, status: int = 400):
+    raise ChatWriteRefused({"error": error}, status)
+
+
+def _ensure_writable(channel: Channel, actor) -> None:
+    """An archived chat takes no writes until restored (MIP-1693), and a view-only share none."""
+    if response := archived_channel_response(channel, actor.id):
+        raise ChatWriteRefused(response.data, response.status_code)
+
+
+def member_message(message_id, user_id, queryset=None) -> Message:
+    """The message, when `user_id` is in its chat; else `Http404` (no existence leak)."""
+    if queryset is None:
+        queryset = Message.objects.select_related("channel", "sender")
+    try:
+        message = queryset.get(id=message_id)
+    except Message.DoesNotExist:
+        raise Http404("Message not found.")
+    if not is_chat_member(message.channel_id, user_id):
+        raise Http404("Message not found.")
+    return message
+
+
+class SentMessage(NamedTuple):
+    channel: Channel
+    message: Message
+    # The sidebar rows this send made, for the caller to deliver live. Empty on a re-send.
+    activities: list
+
+
+def send_message(
+    actor,
+    channel_id,
+    *,
+    body,
+    body_text=None,
+    parent_id=None,
+    metadata=None,
+    correlation_id=None,
+    also_in_channel=False,
+) -> SentMessage:
+    """Post a message, or a thread reply when `parent_id` is given, as `actor`.
+
+    The arguments are taken as a request body gives them. `correlation_id` makes a re-send
+    return the stored row instead of a second one; `also_in_channel` counts only when True.
+    """
+    from origin.views.chat.message_views import (  # noqa: PLC0415
+        _allocate_seq_and_create_message_with_activities,
+        _verify_member_or_404,
+    )
+
+    channel = _verify_member_or_404(channel_id, actor)
+    _ensure_writable(channel, actor)
+    if body is None or not isinstance(body, list):
+        _refuse(BODY_REFUSAL)
+    parent_id = parent_id or None
+    metadata = metadata or {}
+    if not isinstance(metadata, dict):
+        _refuse("metadata must be a JSON object.")
+    # "Also send to <chat>" (MIP-2486). Refused before anything is written, so the
+    # client's composer gets its text back.
+    also_in_channel = also_in_channel is True
+    if also_in_channel and not parent_id:
+        _refuse("also_in_channel requires parent_id.")
+    if also_in_channel and channel.kind == ChannelKind.PM:
+        _refuse("A project chat has no 'also send to chat'.")
+
+    message, activities = _allocate_seq_and_create_message_with_activities(
+        channel=channel,
+        sender=actor,
+        body=body,
+        body_text=body_text or "",
+        parent_id=parent_id,
+        metadata=metadata,
+        correlation_id=correlation_id or None,
+        also_in_channel=also_in_channel,
+    )
+    return SentMessage(channel, message, activities)
+
+
+def edit_message(actor, message_id, *, body, body_text=None) -> Message:
+    """Replace the text of `actor`'s own message. Nobody is notified again.
+
+    It counts as the person's own typing: a connected app's mark on the message is removed.
+    """
+    from origin.views.chat.message_views import _valid_mention_user_ids  # noqa: PLC0415
+
+    message = member_message(message_id, actor.id)
+    _ensure_writable(message.channel, actor)
+    if message.sender_id != actor.id:
+        _refuse("Only the sender can edit a message.", 403)
+    if message.deleted_at is not None:
+        _refuse("Cannot edit a deleted message.")
+    if body is None or not isinstance(body, list):
+        _refuse(BODY_REFUSAL)
+
+    # Body change + mention re-sync must be atomic — otherwise a
+    # crash between the body save and the mention delete leaves the
+    # `mentions[]` array on the serialized message disagreeing with
+    # the rendered chips. The transaction wraps both writes.
+    with transaction.atomic():
+        old_body, old_body_text = message.body, message.body_text
+        message.body = body
+        message.body_text = body_text or ""
+        message.edited_at = timezone.now()
+        update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
+        # A person's edit: the text is theirs now, so a connected app's stamp goes (MIP-1570).
+        cleaned = message_via.without_via(message.metadata)
+        if cleaned is not message.metadata:
+            message.metadata = cleaned
+            update_fields.append("metadata")
+        message.save(update_fields=update_fields)
+        # The old text must not outlive the edit in the thread's cached digest (MIP-1819).
+        thread_summary_cleanup.forget_edited_message(
+            message, old_body=old_body, old_body_text=old_body_text
+        )
+
+        # Re-sync MessageMention rows from the new body. The simple
+        # wipe-and-recreate approach is correct (set semantics) and
+        # cheap — typical messages have <10 mentions. We could diff
+        # old vs new and only touch the changes, but the row count
+        # makes the optimization not worth the complexity.
+        #
+        # Group mentions (mentionGroup nodes) are NOT expanded —
+        # see the same comment block on `_allocate_seq_and_create_message`
+        # for the schema-mismatch reason.
+        new_mentioned_ids = _valid_mention_user_ids(message.channel, body)
+        MessageMention.objects.filter(message=message).delete()
+        if new_mentioned_ids:
+            MessageMention.objects.bulk_create(
+                [
+                    MessageMention(message=message, mentioned_user_id=uid)
+                    for uid in new_mentioned_ids
+                ],
+                ignore_conflicts=True,
+            )
+    return message
+
+
+def delete_message(actor, message_id) -> Message:
+    """Soft-delete a message: its sender always, or whoever acts as the chat's owner.
+
+    `deleted_at` is set and the text cleared in the same save (`message_tombstone`,
+    MIP-1784): the row stays as a tombstone so the thread, `seq` and the client's sync
+    hold, but it says nothing. There is no server-side undo, so nothing needs the text.
+    Deleting a deleted message is not an error.
+    """
+    message = member_message(message_id, actor.id)
+    _ensure_writable(message.channel, actor)
+    is_sender = message.sender_id == actor.id
+    # A group with no live owner is moderated by any host-side member (MIP-1550).
+    if not (is_sender or acts_as_owner(message.channel, actor.id)):
+        _refuse("Only the sender or channel owner can delete.", 403)
+    if message.deleted_at is not None:
+        # Already gone. A row an older delete left with its text is cleaned now.
+        if message_tombstone.has_text(message):
+            with transaction.atomic():
+                message_tombstone.tombstone_message(message)
+        return message
+
+    with transaction.atomic():
+        message_tombstone.tombstone_message(message)
+        if message.parent_id is not None:
+            # Decrement the parent's reply_count via an F-expression so
+            # the read-modify-write happens atomically in SQL. The
+            # `gt=0` filter floors at 0 so a double-delete (e.g. via
+            # two clients) can't underflow.
+            Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
+                reply_count=F("reply_count") - 1
+            )
+    return message

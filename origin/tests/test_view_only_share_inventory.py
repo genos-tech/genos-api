@@ -38,6 +38,8 @@ GUARDED_BELOW = {
     "prj_views.ProjectLabelAssignmentView put": "_require_project_manager",
     "html_note_views.HtmlNoteImportView post": "save_html_note calls create_note's guards",
     "note_role_views.NoteRoleView post delete": "note_sharing refuses View only",
+    "message_views.MessagesDeltaView post": "chat_messages.send_message",
+    "message_views.MessageDetailView patch delete": "chat_messages edit_message and delete_message",
 }
 # No write to a shared project or chat, so View only has nothing to forbid.
 NOT_A_SHARED_WRITE = {
