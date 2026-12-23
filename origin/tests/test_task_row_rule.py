@@ -258,6 +258,20 @@ class TheUnreadListOfAReplyUnderACard(Base):
         self.assertEqual(got["items"], [])
         self.assertEqual(got["stats"]["hidden"], {"no_access": 1})
 
+    def test_it_is_left_out_once_they_are_off_the_team(self):
+        """The feed's rule: a holder off the project is a reader only while on the team."""
+        TaskMaster.objects.filter(task_id=self.held.task_id).update(
+            assignee=self.user, reporter=self.assignee
+        )
+        self.reply()
+        self.leave_team(self.assignee)
+
+        got = self.unread(self.assignee)
+
+        self.assertEqual(got["items"], [])
+        self.assertEqual(got["stats"]["hidden"], {"no_access": 1})
+        self.assertEqual(self.feed(self.assignee)["activities"], [])
+
     def test_a_project_member_keeps_it_under_the_thread(self):
         TaskMaster.objects.filter(task_id=self.held.task_id).update(reporter=self.colleague)
         self.reply()

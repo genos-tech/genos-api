@@ -47,8 +47,8 @@ Left out on purpose (Ken, 2026-11-12):
 
 ## Cost
 
-A fixed number of queries however large the account: one for the pool, one for chats, two for
-the card replies in chats the member cannot open (only when there are such rows), one for
+A fixed number of queries however large the account: one for the pool, one for chats, a few
+for the card replies in chats the member cannot open (only when there are such rows), one for
 tasks, a few per DISTINCT note (capped), two for the opened-at times, one for names, one for
 the unnamed chats' titles, one or two for the message text, two for the inbox counts. No per-row work.
 """
@@ -78,7 +78,7 @@ from origin.search_engine.agent.tools.base import (
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.search_engine.text_extraction import extract_text
 from origin.services import app_links, briefing
-from origin.services.activity_minimal_card import task_row_ids
+from origin.services.activity_minimal_card import task_reader_pairs, task_row_ids
 from origin.services.channel_scope import channel_titles, readable_chats_qs
 
 logger = logging.getLogger(__name__)
@@ -287,10 +287,13 @@ def _readable_chats(ctx: ToolContext, items: dict[tuple, _Item]) -> dict[str, An
     }
 
 
-def _file_under_the_task(items: dict[tuple, _Item], chats: dict[str, Any]) -> None:
+def _file_under_the_task(
+    items: dict[tuple, _Item], chats: dict[str, Any], user_id: str | None
+) -> None:
     """Move the task rows (`activity_minimal_card.task_row_ids`) of threads in chats the member
-    cannot open to the item of their task, where the task's rule decides. In a thread those are
-    the replies typed under a task's card; every other row stays and follows the chat."""
+    cannot open to the item of their task, when they can open it by the feed's rule
+    (`task_reader_pairs`). In a thread those are the replies typed under a task's card; every
+    other row stays and follows the chat."""
     outside = [
         r.activity_id
         for key, item in items.items()
@@ -312,12 +315,13 @@ def _file_under_the_task(items: dict[tuple, _Item], chats: dict[str, Any]) -> No
             "message__metadata",
         )
     )
+    opened = {task for _, task in task_reader_pairs([user_id], set(task_of.values()))}
     for key in [k for k in items if k[0] == "thread"]:
         item = items[key]
         stay = []
         for row in item.rows:
             task_id = task_of.get(row.activity_id)
-            if task_id is None:
+            if task_id not in opened:
                 stay.append(row)
                 continue
             row.place, row.item = "task", ("task", task_id)
@@ -503,7 +507,7 @@ def build_unread(
 
     # ---- access, now -------------------------------------------------------
     chats = _readable_chats(ctx, items)
-    _file_under_the_task(items, chats)
+    _file_under_the_task(items, chats, ctx.user_id)
     access = _check_access(ctx, items, chats)
     for key in list(items):
         if _readable(key, access):
