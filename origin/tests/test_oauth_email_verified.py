@@ -97,7 +97,7 @@ class GitHubProfileTests(TestCase):
 
 @override_settings(FRONTEND_BASE_URL="https://app.test")
 class LoginWithUnverifiedEmailTests(TestCase):
-    def _login(self, sub, email, *, verified, terms=True):
+    def _login(self, sub, email, *, verified, terms=True, name="G"):
         consent = (
             {
                 "terms_accepted_at": timezone.now().isoformat(),
@@ -112,7 +112,7 @@ class LoginWithUnverifiedEmailTests(TestCase):
             profile=ProviderProfile(
                 provider_user_id=sub,
                 email=email,
-                display_name="G",
+                display_name=name,
                 email_verified=verified,
             ),
             token_response=TOKENS,
@@ -127,6 +127,17 @@ class LoginWithUnverifiedEmailTests(TestCase):
         self.assertNotIn("error=", resp.url)
         user = User.objects.with_email("ok@example.com").get()
         self.assertTrue(user.is_email_verified)
+
+    def test_a_long_provider_name_is_cut_to_the_field_length(self):
+        resp = self._login("g-long", "long@example.com", verified=True, name="n" * 60)
+        self.assertNotIn("error=", resp.url)
+        self.assertEqual(User.objects.with_email("long@example.com").get().username, "n" * 50)
+
+    def test_a_long_address_standing_in_for_a_missing_name_is_cut_too(self):
+        email = "a" * 60 + "@example.com"
+        resp = self._login("g-noname", email, verified=True, name="")
+        self.assertNotIn("error=", resp.url)
+        self.assertEqual(User.objects.with_email(email).get().username, "a" * 50)
 
     def test_an_unverified_address_creates_no_account(self):
         resp = self._login("g-bad", "victim@example.com", verified=False)

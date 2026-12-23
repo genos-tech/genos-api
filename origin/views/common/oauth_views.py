@@ -125,7 +125,8 @@ class _NewAccount:
 def _new_identity(provider_name: str, profile: ProviderProfile) -> tuple[str, str]:
     """The address and the name a new account gets."""
     email = profile.email or f"{provider_name}_{profile.provider_user_id}@noemail.local"
-    return email, profile.display_name or email.split("@")[0]
+    name = profile.display_name or email.split("@")[0]
+    return email, name[: User._meta.get_field("username").max_length]
 
 
 @dataclass(frozen=True)
