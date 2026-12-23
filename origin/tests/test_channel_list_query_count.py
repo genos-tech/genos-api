@@ -66,7 +66,9 @@ GOLDEN = Path(__file__).parent / "golden" / "channel_list_response.json"
 #   1 latest message per channel (sender, channel, task, project joined)
 #   1 reactions (user joined)   1 mentions   1 attachments (uploader joined)
 #   1 members of the DM channels
-CHANNEL_LIST_BUDGET = 8
+#   1 the reader's unread mentions (MIP-3585)
+#   1 member counts of the groups and project chats (MIP-3585)
+CHANNEL_LIST_BUDGET = 10
 
 
 def _message(channel, sender, seq, text, **extra):
@@ -295,6 +297,13 @@ class ChannelListPayloadTests(CrossTeamTestCase):
         got = json.dumps(self._normalized(self._list()), indent=1)
 
         self.assertEqual(got, GOLDEN.read_text().strip())
+
+    def test_the_member_count_is_the_rosters_in_a_shared_chat_too(self):
+        counted = [row for row in self._list() if row["kind"] != ChannelKind.DM]
+        self.assertEqual(len(counted), 3)
+        for row in counted:
+            roster = self.client.get(f"{CHANNELS}{row['id']}/").json()["members"]
+            self.assertEqual(row["memberCount"], len(roster), row["title"])
 
     def test_all_four_kinds_of_scope_are_in_it(self):
         """The fixture reaches every clause of the team scope."""
