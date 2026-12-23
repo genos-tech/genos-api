@@ -471,9 +471,13 @@ def revoke_grant(grant: ExternalGrant, actor=None, *, removed: list | None = Non
 
     with transaction.atomic():
         gone = [uid for uid in participant_ids(grant) if _remove_participant(grant, uid)]
+        unanswered = grant.status == ShareStatus.PENDING
         grant.status = ShareStatus.REVOKED
         grant.save(update_fields=["status", "ts_updated_at"])
-        close_pending_notices(item_type=ITEM_TYPE_EXTERNAL_SHARE, key="grant_id", value=grant.id)
+        if unanswered:
+            close_pending_notices(
+                item_type=ITEM_TYPE_EXTERNAL_SHARE, key="grant_id", value=grant.id
+            )
         pairs = [(grant, uid) for uid in gone]
         if removed is None:
             cut_off_sockets(pairs)

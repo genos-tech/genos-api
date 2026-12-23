@@ -243,9 +243,11 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
             withdrawn += revoke_grant(grant, removed=removed)
         # One push per person for the whole connection, not one per share (MIP-2684).
         cut_off_sockets(removed)
+        unanswered = connection.status == ShareStatus.PENDING
         connection.status = ShareStatus.REVOKED
         connection.save(update_fields=["status", "ts_updated_at"])
-        close_pending_notices(
-            item_type=ITEM_TYPE_TEAM_CONNECTION, key="connection_id", value=connection.id
-        )
+        if unanswered:
+            close_pending_notices(
+                item_type=ITEM_TYPE_TEAM_CONNECTION, key="connection_id", value=connection.id
+            )
     return withdrawn
