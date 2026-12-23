@@ -5,6 +5,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.http import Http404
 from django.urls import reverse
 from django.utils import timezone
 
@@ -19,8 +20,10 @@ from origin.models.chat.unified_models import (
 from origin.models.common.team_models import TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
-from origin.services import realtime_push
+from origin.services import chat_messages, realtime_push
+from origin.services.share_roles import VIEW_ONLY_CODE
 from origin.tests.test_base import BaseAPITestCase
+from origin.tests.test_view_only_share import _ViewOnlyCase
 
 ALL_KINDS = (ChannelKind.DM, ChannelKind.GM, ChannelKind.PM, ChannelKind.MDM)
 
@@ -324,3 +327,63 @@ class DeleteTests(ChatWritesCase):
         self.assertEqual(self.delete(message).status_code, 409)
         message.refresh_from_db()
         self.assertIsNone(message.deleted_at)
+
+
+class DirectCallTests(ChatWritesCase):
+    """The function itself, for a caller with no web request: it passes the acting person."""
+
+    def refused(self, code, call):
+        with self.assertRaises(chat_messages.ChatWriteRefused) as raised:
+            call()
+        self.assertEqual(raised.exception.status, code, raised.exception.payload)
+
+    def test_send_edit_delete_as_the_person_passed_in(self):
+        channel = self.chat()
+        sent = chat_messages.send_message(self.user2, channel.id, body=body(), body_text="hi")
+        self.assertEqual(sent.message.sender_id, self.user2.id)
+        chat_messages.edit_message(self.user2, sent.message.id, body=body("new"), body_text="new")
+        chat_messages.delete_message(self.user2, sent.message.id)
+        self.assertIsNotNone(Message.objects.get(pk=sent.message.pk).deleted_at)
+
+    def test_the_same_rules_without_a_request(self):
+        channel = self.chat()
+        message = self.sent(channel)
+        with self.assertRaises(Http404):
+            chat_messages.send_message(self.outsider, channel.id, body=body())
+        for call in (
+            lambda: chat_messages.edit_message(self.outsider, message.id, body=body()),
+            lambda: chat_messages.delete_message(self.outsider, message.id),
+        ):
+            with self.assertRaises(Http404):
+                call()
+        self.refused(403, lambda: chat_messages.edit_message(self.user2, message.id, body=body()))
+        self.refused(403, lambda: chat_messages.delete_message(self.user2, message.id))
+        self.refused(400, lambda: chat_messages.send_message(self.user, channel.id, body="x"))
+        Channel.objects.filter(pk=channel.pk).update(archived_at=timezone.now())
+        for call in (
+            lambda: chat_messages.send_message(self.user, channel.id, body=body()),
+            lambda: chat_messages.edit_message(self.user, message.id, body=body()),
+            lambda: chat_messages.delete_message(self.user, message.id),
+        ):
+            self.refused(409, call)
+
+
+class DirectCallViewOnlyTests(_ViewOnlyCase):
+    """View only is about the person passed in, not about whose request is running."""
+
+    def test_a_person_who_may_only_view_writes_nothing(self):
+        chat = Channel.objects.filter(project=self.project).first() or Channel.objects.create(
+            team=self.team_a, kind=ChannelKind.PM, project=self.project
+        )
+        self.allow_editing()
+        sent = chat_messages.send_message(self.b_editor, chat.id, body=body(), body_text="hi")
+        self.view_only_again()
+        for call in (
+            lambda: chat_messages.send_message(self.b_editor, chat.id, body=body()),
+            lambda: chat_messages.edit_message(self.b_editor, sent.message.id, body=body("x")),
+            lambda: chat_messages.delete_message(self.b_editor, sent.message.id),
+        ):
+            with self.assertRaises(chat_messages.ChatWriteRefused) as raised:
+                call()
+            self.assertEqual(raised.exception.payload["code"], VIEW_ONLY_CODE)
+        self.assertEqual(Message.objects.filter(channel=chat, deleted_at=None).count(), 1)

@@ -5,10 +5,9 @@ Message-level REST endpoints for the unified messaging schema.
 `/api/v3/channels/{channel_id}/threads/?since=ISO` — delta sync, thread replies.
 `/api/v3/messages/{message_id}/` — single message detail.
 
-Send/edit/delete and reaction add/remove will live here in a follow-up
-commit — those are intentionally paired with the unified SocketIO
-handler rewrite so the REST + WS contracts ship together (the WS layer
-proxies to the REST layer; see plan §3 in the plan file).
+Send, edit and delete are endpoints here; their rules and writes are in
+`services/chat_messages`, the one function each that any writer calls
+(MIP-3515). genos-sockets proxies to these endpoints and relays the result.
 
 Delta envelope shape (matches `serializers.DeltaEnvelopeSerializer`):
     {
@@ -30,7 +29,7 @@ task to another chat, MIP-2505).
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import F, Max, Q
+from django.db.models import Max, Q
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import status
@@ -54,8 +53,8 @@ from origin.serializers.chat.unified_serializers import (
     attachments_prefetch,
 )
 from origin.services import (
+    chat_messages,
     message_mention_view,
-    message_tombstone,
     message_via,
     moved_messages,
     realtime_push,
@@ -64,7 +63,6 @@ from origin.services import (
 )
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import chat_member_rows, is_chat_member
-from origin.services.deleted_account_channel_owners import acts_as_owner
 from origin.services.mention_extractor import (
     extract_mention_group_ids,
     extract_mentioned_user_ids,
@@ -721,54 +719,23 @@ class MessagesDeltaView(AuthenticatedAPIView):
         Server allocates `id` (UUID) and `seq` (monotonic per channel).
         Returns the full serialized Message.
         """
-        channel = _verify_member_or_404(channel_id, request.user)
-        # An archived group chat or project chat takes no messages until restored (MIP-1693).
-        if res := archived_channel_response(channel):
-            return res
         body = body_object(request)
+        try:
+            channel, msg, activities = chat_messages.send_message(
+                request.user,
+                channel_id,
+                body=body.get("body"),
+                body_text=body.get("body_text"),
+                parent_id=body.get("parent_id"),
+                metadata=body.get("metadata"),
+                # Optional idempotency key forwarded by the Flask `/v3` proxy from
+                # the client's socket `correlation_id`.
+                correlation_id=body.get("correlation_id"),
+                also_in_channel=body.get("also_in_channel"),
+            )
+        except chat_messages.ChatWriteRefused as refused:
+            return Response(refused.payload, status=refused.status)
         msg_body = body.get("body")
-        if msg_body is None or not isinstance(msg_body, list):
-            return Response(
-                {"error": "body must be a non-empty list of blocks."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        msg_body_text = body.get("body_text") or ""
-        parent_id = body.get("parent_id") or None
-        metadata = body.get("metadata") or {}
-        if not isinstance(metadata, dict):
-            return Response(
-                {"error": "metadata must be a JSON object."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        # Optional idempotency key forwarded by the Flask `/v3` proxy from
-        # the client's socket `correlation_id`. Lets a reconnect re-send
-        # collapse to the existing row instead of duplicating.
-        correlation_id = body.get("correlation_id") or None
-        # "Also send to <chat>" (MIP-2486). Only `true` counts. Refused before anything is
-        # written, so the client's composer gets its text back.
-        also_in_channel = body.get("also_in_channel") is True
-        if also_in_channel and not parent_id:
-            return Response(
-                {"error": "also_in_channel requires parent_id."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if also_in_channel and channel.kind == ChannelKind.PM:
-            return Response(
-                {"error": "A project chat has no 'also send to chat'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        msg, activities = _allocate_seq_and_create_message_with_activities(
-            channel=channel,
-            sender=request.user,
-            body=msg_body,
-            body_text=msg_body_text,
-            parent_id=parent_id,
-            metadata=metadata,
-            correlation_id=correlation_id,
-            also_in_channel=also_in_channel,
-        )
 
         # Refresh with prefetches so the response matches what the
         # delta endpoint and detail endpoint return.
@@ -944,14 +911,7 @@ class MessageDetailView(AuthenticatedAPIView):
         qs = Message.objects.select_related("channel", "sender")
         if with_prefetch:
             qs = qs.prefetch_related("reactions__user", "mentions", attachments_prefetch())
-        try:
-            message = qs.get(id=message_id)
-        except Message.DoesNotExist:
-            raise Http404("Message not found.")
-
-        if not is_chat_member(message.channel_id, user.id):
-            raise Http404("Message not found.")
-        return message
+        return chat_messages.member_message(message_id, user.id, qs)
 
     def get(self, request, message_id):
         message = self._fetch_for_user(message_id, request.user)
@@ -972,69 +932,16 @@ class MessageDetailView(AuthenticatedAPIView):
             {"body": [...], "body_text": "<str>"}
         Other fields are ignored. Sets `edited_at` to now.
         """
-        message = self._fetch_for_user(message_id, request.user, with_prefetch=False)
-        if res := archived_channel_response(message.channel):
-            return res
-        if message.sender_id != request.user.id:
-            return Response(
-                {"error": "Only the sender can edit a message."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        if message.deleted_at is not None:
-            return Response(
-                {"error": "Cannot edit a deleted message."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         data = body_object(request)
-        body_json = data.get("body")
-        if body_json is None or not isinstance(body_json, list):
-            return Response(
-                {"error": "body must be a non-empty list of blocks."},
-                status=status.HTTP_400_BAD_REQUEST,
+        try:
+            message = chat_messages.edit_message(
+                request.user,
+                message_id,
+                body=data.get("body"),
+                body_text=data.get("body_text"),
             )
-        body_text = data.get("body_text") or ""
-
-        # Body change + mention re-sync must be atomic — otherwise a
-        # crash between the body save and the mention delete leaves the
-        # `mentions[]` array on the serialized message disagreeing with
-        # the rendered chips. The transaction wraps both writes.
-        with transaction.atomic():
-            old_body, old_body_text = message.body, message.body_text
-            message.body = body_json
-            message.body_text = body_text
-            message.edited_at = timezone.now()
-            update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
-            # A person's edit: the text is theirs now, so a connected app's stamp goes (MIP-1570).
-            cleaned = message_via.without_via(message.metadata)
-            if cleaned is not message.metadata:
-                message.metadata = cleaned
-                update_fields.append("metadata")
-            message.save(update_fields=update_fields)
-            # The old text must not outlive the edit in the thread's cached digest (MIP-1819).
-            thread_summary_cleanup.forget_edited_message(
-                message, old_body=old_body, old_body_text=old_body_text
-            )
-
-            # Re-sync MessageMention rows from the new body. The simple
-            # wipe-and-recreate approach is correct (set semantics) and
-            # cheap — typical messages have <10 mentions. We could diff
-            # old vs new and only touch the changes, but the row count
-            # makes the optimization not worth the complexity.
-            #
-            # Group mentions (mentionGroup nodes) are NOT expanded —
-            # see the same comment block on `_allocate_seq_and_create_message`
-            # for the schema-mismatch reason.
-            new_mentioned_ids = _valid_mention_user_ids(message.channel, body_json)
-            MessageMention.objects.filter(message=message).delete()
-            if new_mentioned_ids:
-                MessageMention.objects.bulk_create(
-                    [
-                        MessageMention(message=message, mentioned_user_id=uid)
-                        for uid in new_mentioned_ids
-                    ],
-                    ignore_conflicts=True,
-                )
+        except chat_messages.ChatWriteRefused as refused:
+            return Response(refused.payload, status=refused.status)
 
         # Re-fetch with prefetches for the response.
         message = _prefetched_messages(Message.objects.filter(pk=message.pk)).first()
@@ -1043,46 +950,13 @@ class MessageDetailView(AuthenticatedAPIView):
         return Response(response_data)
 
     def delete(self, request, message_id):
-        """Soft-delete a message.
-
-        Authorization: sender always, OR the channel owner. Sets
-        `deleted_at` to now and clears the text in the same save
-        (`message_tombstone`, MIP-1784): the row stays as a tombstone so
-        the thread, `seq` and the client's sync hold, but it says nothing.
-        There is no server-side undo (the app asks first, and its Undo
-        for task comments is client-side), so nothing needs the text.
-
-        Decrements the parent's reply_count if this is a thread reply.
+        """Soft-delete a message: the sender always, OR the channel owner
+        (`chat_messages.delete_message`).
         """
-        message = self._fetch_for_user(message_id, request.user, with_prefetch=False)
-        if res := archived_channel_response(message.channel):
-            return res
-        is_sender = message.sender_id == request.user.id
-        # A group with no live owner is moderated by any host-side member (MIP-1550).
-        is_channel_owner = acts_as_owner(message.channel, request.user.id)
-        if not (is_sender or is_channel_owner):
-            return Response(
-                {"error": "Only the sender or channel owner can delete."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        if message.deleted_at is not None:
-            # Idempotent — already gone. A row an older delete left with its text is cleaned
-            # now (the sender, or the owner, asking again is enough).
-            if message_tombstone.has_text(message):
-                with transaction.atomic():
-                    message_tombstone.tombstone_message(message)
-            return Response(status=status.HTTP_204_NO_CONTENT)
-
-        with transaction.atomic():
-            message_tombstone.tombstone_message(message)
-            if message.parent_id is not None:
-                # Decrement the parent's reply_count via an F-expression so
-                # the read-modify-write happens atomically in SQL. The
-                # `gt=0` filter floors at 0 so a double-delete (e.g. via
-                # two clients) can't underflow.
-                Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
-                    reply_count=F("reply_count") - 1
-                )
+        try:
+            chat_messages.delete_message(request.user, message_id)
+        except chat_messages.ChatWriteRefused as refused:
+            return Response(refused.payload, status=refused.status)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
