@@ -98,6 +98,7 @@ def _ancestor_nodes(team_id, task_ids):
                 "task_id",
                 "title",
                 "is_milestone",
+                "status",
                 "project",
                 "project_task_number",
                 "parent_task_id",
@@ -109,6 +110,7 @@ def _ancestor_nodes(team_id, task_ids):
                 "title": task.title,
                 "displayId": task.display_id,
                 "isMilestone": task.is_milestone,
+                "status": task.status,
                 "parentTaskId": task.parent_task_id,
             }
             if task.parent_task_id is not None:
@@ -119,7 +121,8 @@ def _ancestor_nodes(team_id, task_ids):
 
 def _ancestor_chain(task_id, parent_task_id, nodes):
     """The task's ancestors, ROOT FIRST and ending at its parent: `[{taskId, title, displayId,
-    isMilestone}]`. A milestone's tasks hang off its backing task, so that task is the first entry
+    isMilestone, status}]` (`status` is read in the same query as the rest, so the sidebar can hide
+    the folders of Closed or Rejected milestones, MIP-3422). A milestone's tasks hang off its backing task, so that task is the first entry
     for any task in a milestone.
 
     Stops at a task `nodes` does not hold and at a cycle (the task itself counts), so a damaged tree
@@ -130,7 +133,9 @@ def _ancestor_chain(task_id, parent_task_id, nodes):
     while current is not None and current not in seen and current in nodes:
         seen.add(current)
         node = nodes[current]
-        chain.append({key: node[key] for key in ("taskId", "title", "displayId", "isMilestone")})
+        chain.append(
+            {key: node[key] for key in ("taskId", "title", "displayId", "isMilestone", "status")}
+        )
         if len(chain) >= MAX_ANCESTOR_DEPTH:
             break
         current = node["parentTaskId"]
@@ -150,6 +155,7 @@ def _task_hierarchy_fields(team_id, task_id):
         "projectName": None,
         "parentTaskId": None,
         "isMilestone": False,
+        "taskStatus": None,
         "milestoneId": None,
         "milestoneTitle": None,
         "parentTaskTitle": None,
@@ -171,6 +177,7 @@ def _task_hierarchy_fields(team_id, task_id):
     fields["projectName"] = task.project.project_name if task.project else None
     fields["parentTaskId"] = task.parent_task_id
     fields["isMilestone"] = task.is_milestone
+    fields["taskStatus"] = task.status
     fields["milestoneId"] = task.milestone_id
     fields["milestoneTitle"] = task.milestone.title if task.milestone else None
     if task.parent_task_id is not None:
@@ -335,6 +342,7 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
                 ),
                 parentTaskId=F("task__parent_task_id"),
                 isMilestone=F("task__is_milestone"),
+                taskStatus=F("task__status"),
                 milestoneId=F("task__milestone_id"),
                 milestoneTitle=F("task__milestone__title"),
                 tsUpdated=F("ts_updated_at"),
@@ -352,6 +360,7 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
                 "displayId",
                 "parentTaskId",
                 "isMilestone",
+                "taskStatus",
                 "milestoneId",
                 "milestoneTitle",
                 "title",
