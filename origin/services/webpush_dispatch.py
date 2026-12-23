@@ -15,6 +15,7 @@ fan-out and full per-object mute parity land in later phases.
 
 import copy
 import logging
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -43,6 +44,7 @@ from origin.services.v3_activity import (
 from origin.services.webpush_gating import is_activity_muted, is_chat_muted, should_push
 from origin.services.webpush_sender import send_web_push, vapid_configured
 from origin.views.public.mcp.via_privacy import via_for_viewer
+from origin.views.utils.request_validators import as_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,12 @@ def _chat_url(channel) -> str:
     except (ValueError, AttributeError):
         return "/workspace/chat"
     return f"/workspace/chat/{token}/{channel.id}"
+
+
+def chat_id_of_url(url: str) -> uuid.UUID | None:
+    """The id of the chat a `_chat_url` path opens, else None."""
+    head, _, tail = (url or "").rpartition("/")
+    return as_uuid(tail) if head.startswith("/workspace/chat/") else None
 
 
 def _avatar_url(actor) -> str | None:

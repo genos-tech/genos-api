@@ -10,6 +10,8 @@ One batched email per user per pass, and only when it's actually wanted:
     pending rows skipped — they're back, the feed has everything.
   * READ-SUPPRESSED: rows whose source Activity / InboxItems became
     read in-app are dropped at send time.
+  * READ RULE: rows whose chat, task or note the user can no longer
+    open are dropped at send time (`email_send_access`).
   * COOLDOWN: at most one email per user per --cooldown-minutes,
     derived from the outbox's own `sent` rows (no extra schema).
   * NO-DUPLICATE: rows are claimed by an atomic
@@ -44,6 +46,7 @@ from origin.models.common.user_models import CustomUser
 from origin.services import blind_index, presence
 from origin.services.email_gating import should_email
 from origin.services.email_notify_send import send_notification_batch
+from origin.services.email_send_access import unopenable_row_ids
 
 log = logging.getLogger(__name__)
 
@@ -192,7 +195,7 @@ class Command(CronCommand):
                 EmailNotificationEvent.objects.filter(
                     user_id=uid, status=EmailNotificationEvent.STATUS_SENDING
                 )
-                .select_related("activity", "inbox_item")
+                .select_related("activity__channel", "activity__message__thread_root", "inbox_item")
                 .order_by("ts_created_at")
             )
 
@@ -216,6 +219,15 @@ class Command(CronCommand):
                 continue
 
             try:
+                # Inside the try: a check that fails sends nothing and is retried.
+                closed = unopenable_row_ids(uid, to_send)
+                if closed:
+                    EmailNotificationEvent.objects.filter(id__in=closed).update(
+                        status=EmailNotificationEvent.STATUS_SKIPPED, sent_at=None
+                    )
+                    to_send = [row for row in to_send if row.id not in closed]
+                    if not to_send:
+                        continue
                 send_notification_batch(user, to_send)
             except Exception as exc:  # noqa: BLE001 — one user never kills the pass
                 # WARNING, not ERROR: a transient mail outage retries on
