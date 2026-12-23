@@ -41,6 +41,7 @@ from origin.management.cron_command import CronCommand, HeartbeatCommand
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert, OpsAlertKind
 from origin.models.common.security_event_models import SecurityAction
 from origin.services import ops_alerts, throttles
+from origin.tests.railway_ts import env_values
 from origin.tests.security_clock import MidMinute
 from origin.tests.test_cron_command import _EXEC_OPTS
 from origin.tests.test_security_events import SecurityEventCase
@@ -187,7 +188,7 @@ class TestEveryCronReports(TestCase):
             "JWT_SECRET_KEY",
             "LOG_FORMAT",
         ):
-            self.assertIn(f"{var}: preserve()", block)
+            self.assertIn(var, env_values(block, name))
 
     def test_the_data_retention_crons_are_scheduled_apply_beat_and_are_watched(self):
         # MIP-2251: these commands existed and were never scheduled, so every retention period
@@ -209,15 +210,14 @@ class TestEveryCronReports(TestCase):
                 self.assertIn('restartPolicyType: "NEVER"', block)
                 self.assertFalse((REPO / f"railway-{name}.toml").exists())
                 self.assertEqual(ops_alerts.CRON_SCHEDULES[name], timedelta(hours=26))
-                self.assertIn("DATABASE_URL: preserve()", block)
+                self.assertIn("DATABASE_URL", env_values(block, name))
         block = _ts_blocks()["retention-purge"]
         for var in (
             "RETENTION_AGENT_RUNS_DAYS",
             "RETENTION_EMAIL_NOTIFICATION_EVENTS_DAYS",
             "RETENTION_SECURITY_EVENTS_HIGH_VOLUME_DAYS",
         ):
-            self.assertIn(f"{var}: preserve()", block)
-            self.assertNotRegex(block, rf'{var}: "')
+            self.assertEqual(env_values(block, "retention-purge")[var], "preserve()")
 
     def test_commands_that_delete_uploaded_files_are_not_crons(self):
         # The media volume is mounted on backend-django only: a cron container would delete
@@ -250,8 +250,10 @@ class TestEveryCronReports(TestCase):
         self.assertNotIn('COLLAB_SWEEP_DELETE: "', block)
         # MIP-1891: the variables it beats with are set live; omit means delete in Railway IaC.
         for var in ("EXTERNAL_CRON_HEARTBEAT_TOKEN", "DJANGO_BASE_URL"):
-            self.assertIn(f"{var}: preserve()", block)
-        self.assertNotIn('EXTERNAL_CRON_HEARTBEAT_TOKEN: "', block)
+            self.assertRegex(
+                env_values(block, "collab-orphan-sweep")[var],
+                r'^(preserve\(\)|"\$\{\{[^{}"]+\}\}")$',
+            )
         self.assertNotIn("collab-orphan-sweep", _ts_crons())
         self.assertNotIn("collab-orphan-sweep", _heartbeat_names(s for _l, s in _crons()))
         self.assertEqual(ops_alerts.CRON_SCHEDULES["collab-orphan-sweep"], timedelta(hours=26))

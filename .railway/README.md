@@ -12,22 +12,24 @@ The schedule, start command and restart policy of every cron service live in
   only the resources it declares, so applying it cannot delete the databases or
   the web services. Do not remove that line while the file lists only part of
   the project: an unnamed whole-project file **deletes every resource it omits**.
-- It does **not** manage variables. Every variable is `preserve()`: the existing
-  value is kept and no secret is written to source. Rotate secrets in Railway as
+- A variable that is a reference in Railway is written as the same text,
+  `"${{backend-django.DATABASE_URL}}"` (MIP-3450). Every other one is `preserve()`: the
+  existing value is kept. Never write a value here, this repo is public;
+  `origin/tests/test_railway_env_values.py` fails on one. Rotate secrets in Railway as
   before (`genos-docs` `operations/RAILWAY_DEPLOY.md`, MIP-791). A variable you
   **add** to a cron must also be listed in `railway.ts`, or `plan` refuses.
 
 ## Using it
 
 ```bash
-cd .railway && npm ci --ignore-scripts      # installs the pinned SDK (railway@3.16.0)
+cd .railway && npm ci --ignore-scripts      # installs the pinned SDK (see package.json)
 cd ..                                       # the repo root must be the linked Railway project
 railway config plan                         # read-only: what would change
 railway config apply                        # shows the plan again and asks you to confirm
 ```
 
 **"requires Railway CLI 5.42.1 or newer" with a new CLI** is not about the
-version. The SDK (3.16.0, and still 3.19.1) runs `$_ --version`, and under a
+version. The SDK (still in 3.26.0) runs `$_ --version`, and under a
 wrapper such as `timeout` that is the wrapper. `cli-path.mjs`, imported first by
 `railway.ts`, drops such a `$_` so the SDK uses `railway` from `PATH` (MIP-2480).
 Run it from the repo root: inside `.railway/` the CLI loads the SDK before
