@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0333_app_session_dropped_mip3539"),
+        ("origin", "0334_app_session_dropped_mip3539"),
     ]
 
     operations = [
