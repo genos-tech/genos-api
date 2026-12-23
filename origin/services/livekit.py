@@ -34,6 +34,10 @@ EMPTY_ROOM_SECONDS = TOKEN_SECONDS
 DEPARTURE_SECONDS = 30
 # (connect, read). A person waits for this call, and a server thread with them.
 TIMEOUT_SECONDS = (2, 3)
+# After LiveKit gave no answer at all, joins are refused at once for this long instead of each keeping
+# a server thread waiting. Then one of them asks again.
+QUIET_SECONDS = 5.0
+_quiet_until = 0.0  # of this process
 # Clocks of two servers differ a little.
 CLOCK_SKEW_SECONDS = 60
 
@@ -94,6 +98,7 @@ def _http_url() -> str:
 def _call(method: str, room: str, grant: dict, body: dict) -> dict | None:
     """One call to LiveKit's room API. None when LiveKit says that the room or the person is not
     there. Raises `LiveKitUnavailable` for anything else than a usable answer."""
+    global _quiet_until
     try:
         answer = requests.post(
             f"{_http_url()}/twirp/livekit.RoomService/{method}",
@@ -103,8 +108,10 @@ def _call(method: str, room: str, grant: dict, body: dict) -> dict | None:
             allow_redirects=False,
         )
     except requests.RequestException as exc:
+        _quiet_until = time.monotonic() + QUIET_SECONDS
         logger.warning("LiveKit %s failed room=%s: %s", method, room, type(exc).__name__)
         raise LiveKitUnavailable from None
+    _quiet_until = 0.0
     try:
         said = answer.json()
     except ValueError:
@@ -121,7 +128,14 @@ def _call(method: str, room: str, grant: dict, body: dict) -> dict | None:
 
 def create_room(room: str) -> str:
     """Make `room` with our limits, or find the one that is open: LiveKit answers the same for both.
-    Returns the room's sid. Raises `LiveKitUnavailable`."""
+    Returns the room's sid. Raises `LiveKitUnavailable`, at once when LiveKit did not answer a moment
+    ago: a person waits for this one."""
+    global _quiet_until
+    if _quiet_until:
+        now = time.monotonic()
+        if now < _quiet_until:
+            raise LiveKitUnavailable
+        _quiet_until = now + QUIET_SECONDS  # for the others, until this one has its answer
     said = _call(
         "CreateRoom",
         room,

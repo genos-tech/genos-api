@@ -36,8 +36,9 @@ class Huddle(models.Model):
     ended_at = models.DateTimeField(null=True, blank=True)
     # Since when one person has been the only one in, for ending a call somebody forgot (MIP-3531).
     alone_since = models.DateTimeField(null=True, blank=True)
-    # The finished time of everybody added up (two people for a minute = 120), for the monthly limit.
-    # Kept here, not summed from the people, so it holds nothing about a person and survives them.
+    # The finished time of everybody added up (two people for a minute = 120). Kept here, not summed
+    # from the people, so it holds nothing about a person and survives them. The monthly limit counts
+    # `HuddleUsage`, which gets the same seconds.
     participant_seconds = models.PositiveBigIntegerField(default=0)
 
     class Meta:
@@ -58,6 +59,28 @@ class Huddle(models.Model):
 
     def __str__(self) -> str:
         return self.room_name
+
+
+class HuddleUsage(models.Model):
+    """The seconds people spent in a team's huddles in one calendar month (UTC), once they left.
+
+    It names no person and no chat, so it stays when a huddle, its chat or somebody's account is
+    deleted. It goes with the team."""
+
+    team = models.ForeignKey(
+        TeamMaster, on_delete=models.CASCADE, related_name="huddle_usage", to_field="team_id"
+    )
+    month = models.DateField()  # its first day
+    seconds = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        db_table = "huddle_usage"
+        constraints = [
+            models.UniqueConstraint(fields=["team", "month"], name="uniq_huddle_team_month"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.team_id} {self.month:%Y-%m}"
 
 
 class HuddleParticipant(models.Model):

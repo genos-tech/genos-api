@@ -116,7 +116,8 @@ NOT_READ_BY_A_JOB = {
     "huddles (MIP-3530): people join them in the app, LiveKit calls the web service, and their "
     "periodic check runs on reminder-tick, which declares these (MIP-3531); a member's job takes "
     "nobody's access away": _names("""
-        HUDDLES_ENABLED HUDDLES_TEAM_MONTHLY_MINUTES LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL
+        HUDDLES_ENABLED HUDDLES_END_CALLS_AT_PERCENT HUDDLES_MAX_CALL_HOURS
+        HUDDLES_TEAM_MONTHLY_MINUTES LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL
         THROTTLE_HUDDLE_JOIN
     """),
     "Run now: the web server starts, times and limits its own child process (MIP-2457)": _names("""
