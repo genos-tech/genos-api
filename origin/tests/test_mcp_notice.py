@@ -681,6 +681,8 @@ class EveryWriteToolIsDecidedTests(NoticeBase):
         "update_my_schedule",
         "delete_my_schedule",
         "run_my_schedule",
+        # A draft is private to the member until they send it, and nothing is notified (MIP-3520).
+        "create_chat_draft",
     }
 
     def test_every_write_tool_is_a_rule_or_deliberately_silent(self):
