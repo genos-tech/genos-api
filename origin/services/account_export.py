@@ -59,6 +59,7 @@ ROW_LIMITS = {
     "connected_accounts": 100,
     # The agent call log (MIP-2006): 90 days at a heavy user's few hundred calls a day.
     "agent_calls": 50000,
+    "huddles": 5000,
     # Their Genos Skills (MIP-2040); a plan keeps at most 100 and the top plans are unlimited.
     "skills": 1000,
     # Their skill tag catalog (MIP-2211): a skill takes at most 5, a member may keep a few dozen.
@@ -334,6 +335,24 @@ def _more_data(user) -> dict:
         },
     )
 
+    # The calls they were in (MIP-3530): when and in which chat, never who else was there.
+    from origin.models.chat.huddle_models import HuddleParticipant  # noqa: PLC0415
+
+    huddles = _capped(
+        "huddles",
+        HuddleParticipant.objects.filter(user=user, joined_at__isnull=False)
+        .select_related("huddle")
+        .order_by("-joined_at", "-id"),
+        limits,
+        lambda p: {
+            "huddle_id": str(p.huddle_id),
+            "channel_id": str(p.huddle.channel_id),
+            "team_id": str(p.huddle.team_id),
+            "joined_at": _iso(p.joined_at),
+            "left_at": _iso(p.left_at),
+        },
+    )
+
     data = {
         "ai_questions": ai_questions,
         "ai_feedback": ai_feedback,
@@ -349,6 +368,7 @@ def _more_data(user) -> dict:
         "agent_calls": agent_call_rows,
         "skills": skills,
         "skill_tags": skill_tags,
+        "huddles": huddles,
     }
     data["more_counts"] = {k: len(v) for k, v in data.items()}
     data["export_limits"] = limits

@@ -1,0 +1,113 @@
+"""Huddles: calls inside a chat (MIP-3530).
+
+    POST /api/v3/channels/{id}/huddle/join/   a token for the chat's huddle; starts one if none runs
+    GET  /api/v3/huddles/live/                the huddles running in my chats
+    POST /api/v3/huddles/webhook/             LiveKit tells who came, who left, and what ended
+
+All three answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
+
+Everybody in the chat may start and join, guests and people with a View only share too: a call
+changes nothing in the chat. Somebody who is not in the chat gets the answer of a chat that does not
+exist. The rules are in `origin/services/huddles.py`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+
+from django.conf import settings
+from django.http import Http404
+from rest_framework import permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from origin.models.chat.unified_models import Channel
+from origin.services import huddles, livekit
+from origin.services.archive import archived_chat_response
+from origin.services.channel_scope import is_chat_member
+from origin.services.throttles import HuddleJoinThrottle, with_defaults
+from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+
+logger = logging.getLogger(__name__)
+
+MAX_WEBHOOK_BYTES = 256 * 1024
+
+
+class _HuddleSwitch:
+    """404 while huddles are off, whoever asks and whatever they send."""
+
+    def initial(self, request, *args, **kwargs):
+        if not huddles.enabled():
+            raise Http404
+        super().initial(request, *args, **kwargs)
+
+
+class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
+    throttle_classes = with_defaults(HuddleJoinThrottle)
+
+    def post(self, request, channel_id):
+        channel = Channel.objects.filter(id=channel_id, is_deleted=False).first()
+        if channel is None or not is_chat_member(channel.id, request.user.id):
+            raise Http404("Channel not found.")
+        if refused := archived_chat_response(channel):
+            return refused
+        if huddles.is_self_chat(channel):
+            return Response(
+                {"error": "A huddle needs somebody else in the chat.", "code": "self_chat"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            joined = huddles.join(channel, request.user)
+        except huddles.HuddleRefused as refusal:
+            return Response(refusal.body, status=refusal.status)
+        response = Response(
+            {
+                "huddle": huddles.describe(joined.huddle, joined.people),
+                "participantId": str(joined.participant.pk),
+                "url": settings.LIVEKIT_URL,
+                "token": joined.token,
+                "tokenSeconds": livekit.TOKEN_SECONDS,
+            }
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
+    def get(self, request):
+        return Response({"huddles": huddles.live_huddles(request.user.id)})
+
+
+class HuddleWebhookView(_HuddleSwitch, APIView):
+    """Called by LiveKit. 200 for everything it need not send again, also what we ignore; 500 only
+    when writing failed, and then nothing was written, so sending it again does the whole of it."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes: list = []
+
+    def post(self, request):
+        try:
+            size = int(request.META.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            size = 0
+        if size > MAX_WEBHOOK_BYTES or len(request.body) > MAX_WEBHOOK_BYTES:
+            return Response(
+                {"detail": "too_large"}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+            )
+        # The signature covers the raw bytes, so it is checked before anything is parsed.
+        if not livekit.verify_webhook(request.body, request.META.get("HTTP_AUTHORIZATION", "")):
+            logger.warning("LiveKit webhook: bad or missing signature")
+            return Response({"detail": "invalid_signature"}, status=status.HTTP_401_UNAUTHORIZED)
+        try:
+            event = json.loads(request.body)
+        except (ValueError, RecursionError):
+            event = None
+        if not isinstance(event, dict):
+            return Response({"detail": "bad_json"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            changed = huddles.apply_event(event)
+        except Exception:  # noqa: BLE001 - answered 500 so LiveKit sends it again
+            logger.exception("LiveKit webhook: processing failed")
+            return Response({"detail": "error"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"detail": "ok" if changed else "ignored"})

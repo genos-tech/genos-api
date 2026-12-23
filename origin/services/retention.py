@@ -262,6 +262,19 @@ def _workspace_changes() -> QuerySet:
     return WorkspaceChange.objects.all()
 
 
+def _huddles() -> QuerySet:
+    from origin.models.chat.huddle_models import Huddle
+
+    return Huddle.objects.all()
+
+
+def _huddles_no_limit_counts() -> Q:
+    # This month's count towards the team's monthly minutes (`services/huddles.py`).
+    from origin.services.huddles import month_start
+
+    return Q(created_at__lt=month_start())
+
+
 def _messages() -> QuerySet:
     from origin.models.chat.unified_models import Message
 
@@ -519,6 +532,18 @@ POLICIES: tuple[Policy, ...] = (
         approved_days=90,
         floor_days=90,
         blank=_blank_security_network,
+    ),
+    Policy(
+        # No approved period yet (MIP-3530): kept until one is decided and set.
+        name="huddles",
+        description=(
+            "A call in a chat, once it ended: when it ran, who was in it and for how long. "
+            "Nothing that was said is ever stored."
+        ),
+        action=Action.DELETE,
+        queryset=_huddles,
+        age_field="ended_at",
+        eligible=_huddles_no_limit_counts,
     ),
     Policy(
         name="deleted_message_bodies",

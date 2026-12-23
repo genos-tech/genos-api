@@ -51,6 +51,7 @@ MESSAGES_DELETED_PATH = "/internal/broadcast/messages-deleted"
 INBOX_PATH = "/internal/broadcast/inbox"
 MEMBERSHIP_PATH = "/internal/membership/removed"
 USER_DISCONNECT_PATH = "/internal/user/disconnect"
+HUDDLE_PATH = "/internal/broadcast/huddle"
 # Must match genos-sockets `utils/internal_auth`.
 TIMESTAMP_HEADER = "X-Genos-Timestamp"
 SIGNATURE_HEADER = "X-Genos-Signature"
@@ -82,6 +83,7 @@ _LOG_TOP_LEVEL = (
     ("channelId", "channel"),
     ("taskId", "task"),
     ("commentId", "comment"),
+    ("huddleId", "huddle"),
     ("kind", "kind"),
     ("scope", "scope"),
     ("event", "event"),
@@ -731,3 +733,36 @@ def push_todo_changed(user_id, team_id=None) -> None:
         )
     except Exception:  # noqa: BLE001 — the to-do is saved; an observer must not break it
         logger.warning("sockets todo push could not be scheduled", exc_info=True)
+
+
+def push_huddle(event: str, huddle, participants: list[dict]) -> None:
+    """Tell genos-sockets that a chat's huddle started, changed or ended (MIP-3530), so the people
+    with the chat open see it at once.
+
+    `event` is `huddle.started`, `huddle.updated` or `huddle.ended`. `participants` is everybody who
+    is in now (`{"id", "userId"}`), never a difference, so a missed event is repaired by the next;
+    empty at the end. Ids only: no name, no title, no token. genos-sockets sends it to the chat's own
+    room (`build_huddle_push` there defines the payload). Sends once the current transaction commits.
+    Never raises: the huddle runs whatever sockets says, and `GET /api/v3/huddles/live/` has the truth.
+    """
+    try:
+        if not settings.SOCKETS_INTERNAL_URL:
+            return
+        if not settings.SOCKETS_INTERNAL_SECRET:
+            logger.warning("sockets huddle push skipped: SOCKETS_INTERNAL_SECRET is unset")
+            return
+        payload: dict[str, Any] = {
+            "event": event,
+            "huddleId": str(huddle.pk),
+            "channelId": str(huddle.channel_id),
+            "channelKind": int(huddle.channel.kind),
+            "participants": participants,
+        }
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE, f"chat:{huddle.channel_id}", _post, payload, HUDDLE_PATH, "huddle"
+            ),
+            robust=True,
+        )
+    except Exception:  # noqa: BLE001 - the huddle is saved; an observer must not break it
+        logger.warning("sockets huddle push could not be scheduled", exc_info=True)
