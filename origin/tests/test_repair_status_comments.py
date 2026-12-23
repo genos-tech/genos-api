@@ -274,6 +274,11 @@ class RowsAsTheyAre(RepairBase):
             project_task_number=3,
         )
         comment = self.old(f"after [#the thing](task:{hidden.task_id})")
+        kept = self.old(f"[@o](user:{self.user2.id}) " + self.reference())
+        out = self.run_command()
+        self.assertIn("a reference keeps its label only: 1", out)
+        self.assertIn(f"comment {comment.comment_id} (label only)", out)
+        self.assertNotIn(f"comment {kept.comment_id} (label only)", out)
         self.apply()
         comment.refresh_from_db()
         self.assertEqual(shown(comment), PREFIX + "after #the thing")

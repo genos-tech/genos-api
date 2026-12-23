@@ -18,7 +18,11 @@ for another reason.
 `--apply` saves the old and new value of every row it will change to `--backup` (a new file, readable
 by its owner only; it holds comment text) before it writes, in one transaction. A second `--apply`
 finds nothing to write and leaves the file alone. `--restore` puts a row back only while it still
-holds what the repair wrote, so a later edit or delete stays.
+holds what the repair wrote, so a later edit or delete stays. On Railway a file written in the
+container is gone at the next deploy or restart: copy the backup out right after `--apply`.
+
+A reference the writer can no longer open keeps its label and loses its target, as the report says
+per comment.
 """
 
 from __future__ import annotations
@@ -51,13 +55,29 @@ _LEFT = (
 )
 
 
-def _matched():
+class _References(ReasonReferences):
+    """`ReasonReferences` that remembers whether a reference lost its target."""
+
+    def __init__(self, **writer):
+        super().__init__(**writer)
+        self.dropped = False
+        resolve = self._link  # asked only once no chip was made
+
+        def noting(token):
+            found = resolve(token)
+            self.dropped = self.dropped or found is None
+            return found
+
+        self._link = noting
+
+
+def _matched(**only):
     """The live comments whose one line is a status change with something raw in it."""
     rows = (
         TaskComments.objects.filter(
             is_deleted=False, comment_body__0__content__0__text__regex=_PREFIX
         )
-        .filter(comment_body__0__content__0__text__regex=_RAW)
+        .filter(comment_body__0__content__0__text__regex=_RAW, **only)
         .select_related("task")
         .order_by("task_id", "comment_id")
     )
@@ -77,9 +97,10 @@ def _first_content(body):
 
 
 def _plan(comments):
-    """(comment changes, thread copy changes, counts of what is left). Reads only."""
-    writers: dict[tuple, ReasonReferences] = {}
-    changes, left = [], {key: 0 for key, _ in _LEFT}
+    """(comment changes, thread copy changes, counts of what is left, pks of the comments where a
+    reference loses its target). Reads only."""
+    writers: dict[tuple, _References] = {}
+    changes, left, dropped = [], {key: 0 for key, _ in _LEFT}, set()
     for comment in comments:
         node = comment.comment_body[0]["content"][0]
         if comment.sender_id is None:
@@ -93,16 +114,19 @@ def _plan(comments):
             continue
         key = (comment.task.team_id, comment.sender_id)
         if key not in writers:
-            writers[key] = ReasonReferences(team_id=key[0], user_id=key[1])
+            writers[key] = _References(team_id=key[0], user_id=key[1])
         text = node["text"]
         prefix = re.match(_PREFIX, text)[0]
         rest = text[len(prefix) :]
+        writers[key].dropped = False
         inline = writers[key].inline(rest)
         if inline == [{**node, "text": rest}]:
             left["same"] += 1
             continue
         content = [{**node, "text": prefix}, *inline]
         changes.append((comment, _with_content(comment.comment_body, content)))
+        if writers[key].dropped:
+            dropped.add(comment.pk)
 
     ids = {task_comment_message_uuid(c.task_id, c.comment_id): (c, new) for c, new in changes}
     mirrors = {m.id: m for m in Message.objects.filter(id__in=ids, deleted_at__isnull=True)}
@@ -115,7 +139,7 @@ def _plan(comments):
             left["other_copy"] += 1
         else:
             copies.append((mirror, _with_content(mirror.body, new[0]["content"])))
-    return changes, copies, left
+    return changes, copies, left, dropped
 
 
 def _save_backup(path: str, changes, copies) -> None:
@@ -178,8 +202,9 @@ class Command(BaseCommand):
                         ]
                     )
                 )
-                comments = _matched()  # as they are now that nobody else can change them
-            changes, copies, left = _plan(comments)
+                # As they are now that nobody else can change them, and no row beyond the locked.
+                comments = _matched(pk__in=[c.pk for c in comments])
+            changes, copies, left, dropped = _plan(comments)
 
             write(
                 f"Comments matched: {len(comments)} on {len({c.task_id for c in comments})} task(s)"
@@ -188,13 +213,15 @@ class Command(BaseCommand):
                 f"  comments to rewrite: {len(changes)} on "
                 f"{len({c.task_id for c, _ in changes})} task(s)"
             )
+            write(f"  of those, a reference keeps its label only: {len(dropped)}")
             write(f"  thread copies to rewrite: {len(copies)}")
             write(f"  no thread copy to rewrite: {left['no_copy']}")
             write(f"  thread copy says something else: {left['other_copy']} (left as it is)")
             for key, label in _LEFT:
                 write(f"  left, {label}: {left[key]}")
             for comment, _ in changes:
-                write(f"  task {comment.task_id} comment {comment.comment_id}")
+                note = " (label only)" if comment.pk in dropped else ""
+                write(f"  task {comment.task_id} comment {comment.comment_id}{note}")
 
             if not apply:
                 write("Report only. --apply --backup <new file> writes.")
