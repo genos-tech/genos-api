@@ -237,19 +237,18 @@ class ApprovingARequest(JoinToolBase):
         )
         self.assertIn("already a member", out["__summary__"])
 
-    def test_a_requester_the_page_already_let_in_still_gets_told_and_the_request_closes(self):
-        """The page adds the person and sockets does the rest. If the tool is the one that
-        finds the request still pending afterwards, it finishes the job."""
+    def test_a_request_the_page_approved_is_not_answered_again(self):
+        """The page adds the person and closes the request; sockets sends the notice. The tool
+        asked afterwards reports it and sends no second one."""
         item_id = self.request()
         self.assertEqual(self.approve_project(item_id, as_user=self.user).status_code, 201)
-        self.assertEqual(self.item(item_id).request_status, "pending")
+        self.assertEqual(self.item(item_id).request_status, "approved")
 
         out = self.approve(item_id)
 
         self.assertTrue(out["already_member"])
         self.assertEqual(out["request_status"], "approved")
-        self.assertEqual(self.item(item_id).request_status, "approved")
-        self.assertEqual(self.notices_to(self.attacker).count(), 1)
+        self.assertEqual(self.notices_to(self.attacker).count(), 0)
 
     def test_a_member_added_another_way_does_not_reopen_an_answered_request(self):
         item_id = self.request()

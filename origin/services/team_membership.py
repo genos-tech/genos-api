@@ -280,6 +280,13 @@ def remove_team_member(team_id, attendee_id) -> int:
     from origin.services.external_grants import drop_team_member_participation
 
     with transaction.atomic():
+        # Their pending requests close too, for a leave as for a removal (MIP-2831): approving one
+        # later would put them back into a group chat or give them a note grant. FIRST: an approval
+        # holds its request's lock while it grants, so this waits for one in flight, and the rows
+        # it wrote are dropped below.
+        from origin.services.member_removal import withdraw_join_requests
+
+        withdraw_join_requests(team_id, attendee_id)
         member = TeamMembers.objects.filter(
             team_id=team_id, attendee_id=attendee_id, is_deleted=False
         ).first()
@@ -327,11 +334,6 @@ def remove_team_member(team_id, attendee_id) -> int:
                     team_id,
                 )
         drop_in_team_access(team_id, attendee_id)
-        # Their pending requests close too, for a leave as for a removal (MIP-2831): approving one
-        # later would put them back into a group chat or give them a note grant.
-        from origin.services.member_removal import withdraw_join_requests
-
-        withdraw_join_requests(team_id, attendee_id)
         withdrawn = drop_team_member_participation(team_id, attendee_id)
         # The last live member going closes the team; its data is purged by the cron (MIP-1958).
         from origin.services.team_purge import close_team_if_empty

@@ -391,6 +391,15 @@ def respond_to_grant(grant: ExternalGrant, actor, accept: bool) -> ExternalGrant
     # One transaction: a participant row that is refused (a legacy grant on a chat that can no
     # longer be shared) leaves the offer pending, not accepted with nobody in it.
     with transaction.atomic():
+        # Read again under a lock: the status decided on is the one being replaced.
+        grant.status = (
+            ExternalGrant.objects.select_for_update()
+            .filter(pk=grant.pk)
+            .values_list("status", flat=True)
+            .first()
+        )
+        if grant.status != ShareStatus.PENDING:
+            raise ExternalGrantError("not_pending")
         grant.status = ShareStatus.ACTIVE if accept else ShareStatus.DECLINED
         grant.approved_by = actor
         grant.save(update_fields=["status", "approved_by", "ts_updated_at"])
@@ -470,6 +479,15 @@ def revoke_grant(grant: ExternalGrant, actor=None, *, removed: list | None = Non
     )
 
     with transaction.atomic():
+        # Lock first, so an acceptance in flight has written its participant before they are read.
+        grant.status = (
+            ExternalGrant.objects.select_for_update()
+            .filter(pk=grant.pk)
+            .values_list("status", flat=True)
+            .first()
+        )
+        if grant.status is None:
+            return 0
         gone = [uid for uid in participant_ids(grant) if _remove_participant(grant, uid)]
         unanswered = grant.status == ShareStatus.PENDING
         grant.status = ShareStatus.REVOKED

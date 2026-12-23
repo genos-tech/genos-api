@@ -18,6 +18,9 @@ knows the thing it names:
 * the caller must be allowed to add people to that team or project; and
 * the item must still be pending (`is_still_open`), so an old approval cannot
   put someone back who has since left.
+
+The first `is_still_open` only picks the answer to send. What is written is decided by a
+second one, on the row `locked` returns, in the same transaction as the write.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.common.inbox_models import InboxItems
+from origin.services.inbox_rows import update_inbox_rows
 
 REQUEST_PENDING = "pending"
 
@@ -102,6 +106,19 @@ def load_approvable_item(request, *, item_type: int) -> tuple[InboxItems | None,
     return item, None
 
 
-def is_still_open(item: InboxItems) -> bool:
+def is_still_open(item: InboxItems | None) -> bool:
     """May this item still add someone? Only while nobody has answered it."""
-    return item.request_status == REQUEST_PENDING
+    return item is not None and item.request_status == REQUEST_PENDING
+
+
+def locked(item: InboxItems) -> InboxItems | None:
+    """The item again, locked until the caller's transaction ends, so it is answered once.
+    None if the row is gone."""
+    return InboxItems.objects.select_for_update().filter(pk=item.pk).first()
+
+
+def mark_approved(item: InboxItems) -> None:
+    """Close the request as approved. Inside the transaction that granted what it asked."""
+    update_inbox_rows(
+        InboxItems.objects.filter(pk=item.pk), request_status="approved", is_read=True
+    )
