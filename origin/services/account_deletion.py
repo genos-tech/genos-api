@@ -505,11 +505,6 @@ def delete_account(user) -> dict:
     avatar_path = user.profile_image_url.name if user.profile_image_url else ""
 
     with transaction.atomic():
-        # Requests they sent that nobody answered close FIRST, as in `remove_team_member`: an
-        # approval holds its request's lock while it grants, so this waits for one in flight, and
-        # the memberships it wrote are ended below.
-        close_requests_of(user.pk, name=user.username)
-
         # Teams where this user was the last member go with them: closed here, in this
         # transaction, and their data is purged by the `closed-team-purge` cron right after
         # (MIP-1958, `origin/services/team_purge.py`), never inside the request.
@@ -530,6 +525,11 @@ def delete_account(user) -> dict:
                 ),
             ]
         )
+        # Requests they sent that nobody answered close next, as in `remove_team_member`: an
+        # approval holds its request's lock while it grants, so this waits for one in flight, and
+        # the memberships it wrote are ended below.
+        close_requests_of(user.pk, name=user.username)
+
         if solo_team_ids:
             TeamMaster.objects.filter(team_id__in=solo_team_ids).update(
                 is_deleted=True, ts_updated_at=timezone.now()

@@ -62,10 +62,13 @@ order, inside one transaction, and may skip a step:
 4. the participation rows. An add for several guest teams repeats 3 and 4 team by team, in team
    id order.
 
+A writer that also closes pending join requests locks those request rows after step 2 and before
+step 3, so that an approval in flight (it holds its request's lock) finishes first.
+
 A departure (`team_membership.remove_team_member`, account deletion) starts at step 2 with every
-share its teams give or hold (`lock_team_shares`), then updates the membership row and removes
-participation rows. So it either runs first and a writer sees the person gone, or waits for the
-writer and removes what it wrote.
+share its teams give or hold (`lock_team_shares`), closes the person's requests, then updates the
+membership row and removes participation rows. So it either runs first and a writer sees the person
+gone, or waits for the writer and removes what it wrote.
 
 `TeamMaster` is not a step: closing a team locks it `FOR NO KEY UPDATE`
 (`team_purge.close_team_if_empty`) and then its shares, which is safe because no writer above
