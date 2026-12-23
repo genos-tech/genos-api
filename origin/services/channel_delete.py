@@ -43,6 +43,7 @@ from origin.services.chat_note_access import revoke_membership_roles
 from origin.services.external_grants import lock_shares, revoke_grant
 from origin.services.realtime_push import push_channel_deleted
 from origin.services.security_events import record_security_event
+from origin.services.team_connection import lock_team_connections
 from origin.views.utils.request_validators import as_uuid
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,9 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
         shares: list[ExternalGrant] = []
         if hard:
             # Before the first row goes: the lock order in `services/external_grants`.
+            # Connections first, so an offer in flight has committed before the shares are read,
+            # and a later one finds the chat gone.
+            lock_team_connections(team_id)
             # The id is on file as the client spelled it, so it is compared as a UUID.
             theirs = ExternalGrant.objects.filter(
                 owner_team_id=team_id, object_type=ExternalGrant.ObjectType.CHANNEL

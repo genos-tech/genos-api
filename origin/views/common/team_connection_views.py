@@ -45,6 +45,7 @@ from origin.services.cross_team_notices import (
 from origin.services.external_grants import (
     ExternalGrantError,
     add_external_participants,
+    canonical_object_id,
     may_read_object_shares,
     offer_grant,
     participant_ids,
@@ -62,7 +63,7 @@ from origin.services.team_connection import (
     revoke_connection,
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.request_validators import body_object
+from origin.views.utils.request_validators import as_uuid, body_object
 from origin.views.utils.scope_guards import (
     is_team_member,
     require_team_member_or_response,
@@ -110,23 +111,22 @@ def _connection_payload(conn: TeamConnection, viewing_team_id) -> dict:
     aggregate onto a team row, where "they own something of ours and we
     own something of theirs" has no honest single answer.
     """
+    viewing = str(as_uuid(viewing_team_id))
     lo, hi = str(conn.team_lo_id), str(conn.team_hi_id)
-    other = hi if lo == str(viewing_team_id) else lo
+    other = hi if lo == viewing else lo
     return {
         "connectionId": str(conn.id),
         "teamId": other,
         "teamName": _team_name(other),
         "status": conn.status,
-        "direction": (
-            "outgoing" if str(conn.requested_by_team_id) == str(viewing_team_id) else "incoming"
-        ),
+        "direction": "outgoing" if str(conn.requested_by_team_id) == viewing else "incoming",
         "tsCreated": conn.ts_created_at,
         "tsUpdated": conn.ts_updated_at,
     }
 
 
 def _grant_payload(grant: ExternalGrant, viewing_team_id) -> dict:
-    is_host = str(grant.owner_team_id) == str(viewing_team_id)
+    is_host = str(grant.owner_team_id) == str(as_uuid(viewing_team_id))
     counterparty = grant.guest_team_id if is_host else grant.owner_team_id
     return {
         "grantId": str(grant.id),
@@ -282,7 +282,8 @@ class ExternalShareView(AuthenticatedAPIView):
         if object_type:
             rows = rows.filter(object_type=object_type)
         if object_id:
-            rows = rows.filter(object_id=str(object_id))
+            kinds = [object_type] if object_type else ExternalGrant.ObjectType.values
+            rows = rows.filter(object_id__in={canonical_object_id(k, object_id) for k in kinds})
         return Response(
             {"shares": [_grant_payload(g, team_id) for g in rows]},
             status=status.HTTP_200_OK,
@@ -458,7 +459,10 @@ class CrossTeamNoticeView(AuthenticatedAPIView):
                 if grant_id:
                     grants = grants.filter(id=grant_id)
                 else:
-                    grants = grants.filter(object_type=object_type, object_id=str(object_id))
+                    grants = grants.filter(
+                        object_type=object_type,
+                        object_id=canonical_object_id(object_type, object_id),
+                    )
                 mine = [g for g in grants if is_team_member(g.owner_team_id, request.user.id)]
                 notices = pending_notices(
                     item_type=INBOX_EXTERNAL_SHARE,
