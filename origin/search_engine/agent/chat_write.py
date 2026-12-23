@@ -638,6 +638,8 @@ def _result(facts: _Facts, message: Message) -> dict[str, Any]:
             out["mentioned_but_not_in_this_chat"] = [
                 wrap_workspace_content(name) for name in _names(facts.not_in_chat, NAMES_SHOWN)
             ]
+            # All of them: the list above holds at most `NAMES_SHOWN`.
+            out["mentioned_but_not_in_this_chat_count"] = len(facts.not_in_chat)
     if facts.action == SEND:
         out["people_notified"] = len(facts.notified)
     out["__summary__"] = {

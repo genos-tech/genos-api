@@ -76,6 +76,7 @@ from origin.services.task_delivery import (
     record_delivery,
 )
 from origin.services.task_number_alias import display_ids
+from origin.views.utils.scope_guards import team_ids_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +134,14 @@ def _ensure_webhook(user_id: str, team_id, owner: str, repo: str) -> bool:
         return False
 
 
-def _webhook_warning(owner: str, repo: str) -> str:
+def _can_add_again(team_id, hook: GithubWebhookRegistration) -> bool:
+    """Whether a new hook for a migrated row would write into `team_id`: it
+    stays with the row's registrar while they have a team the writer lacks."""
+    teams = {str(t) for t in team_ids_for_user(hook.registered_by_id)}
+    return not teams or str(team_id) in teams
+
+
+def _webhook_warning(team_id, owner: str, repo: str) -> str:
     """What the person is told when the repo's events don't reach the task's
     team, ending with a fix that works on this server, where there is one."""
     from origin.services.github_app_migration import is_migrated  # noqa: PLC0415
@@ -149,7 +157,7 @@ def _webhook_warning(owner: str, repo: str) -> str:
             "(Settings → Integrations in Genos)."
         )
     hook = _hook(owner, repo)
-    if hook is None:
+    if hook is None or (is_migrated(hook) and _can_add_again(team_id, hook)):
         # Connecting GitHub installs a hook only while it still asks for `repo`.
         if settings.GITHUB_CONNECT_REPO_SCOPE_REMOVED:
             return text
@@ -157,7 +165,7 @@ def _webhook_warning(owner: str, repo: str) -> str:
             " To fix it, a repository admin in that team can connect GitHub in Genos "
             "and record any PR or branch of the repository."
         )
-    if hook.registered_by_id is None or is_migrated(hook):
+    if hook.registered_by_id is None:
         return text
     return text + " To fix it, whoever set up the repository's webhook has to join that team."
 
@@ -279,7 +287,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "delivery": delivery_as_dict(row, wrap_workspace_content),
     }
     if not webhook_registered:
-        out["webhook_warning"] = _webhook_warning(owner, repo)
+        out["webhook_warning"] = _webhook_warning(task.team_id, owner, repo)
         summary += f"; GitHub events from {owner}/{repo} don't reach this task's team"
     # A link whose branch and title both fail to name the task is usually
     # the wrong task (MIP-834: a PR number guessed before `gh pr create`

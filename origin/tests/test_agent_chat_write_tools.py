@@ -557,10 +557,28 @@ class WhatTheCardShowsTests(ChatWriteBase):
         for user in out:
             TeamMembers.objects.create(team=self.team, attendee=user)
         text = " ".join(f"[@{user.username}](user:{user.id})" for user in out)
-        _, card = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": text})
+        run, card = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": text})
         chat = card["chat"]
         self.assertEqual(chat["mentioned_not_in_chat"], ["out0", "out1", "out2", "out3", "out4"])
         self.assertEqual(chat["mentioned_not_in_chat_count"], 7)
+        # What the model reads after the send, and after an edit, counts them all too.
+        self.approve(run)
+        sent = run.steps.get(tool_name=SEND).result_json
+        self.assertEqual(len(sent["mentioned_but_not_in_this_chat"]), 5)
+        self.assertEqual(sent["mentioned_but_not_in_this_chat_count"], 7)
+        mine = Message.objects.get(channel=self.gm)
+        run, _ = self.card(EDIT, {"message_id": str(mine.id), "body_text": f"Again {text}"})
+        self.approve(run)
+        edited = run.steps.get(tool_name=EDIT).result_json
+        self.assertEqual(len(edited["mentioned_but_not_in_this_chat"]), 5)
+        self.assertEqual(edited["mentioned_but_not_in_this_chat_count"], 7)
+
+    def test_a_message_that_mentions_nobody_outside_counts_nobody(self):
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        self.approve(run)
+        result = run.steps.get(tool_name=SEND).result_json
+        self.assertNotIn("mentioned_but_not_in_this_chat", result)
+        self.assertNotIn("mentioned_but_not_in_this_chat_count", result)
 
 
 class OpenedAgainTests(ChatWriteBase):
