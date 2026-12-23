@@ -71,6 +71,7 @@ from origin.views.utils.inbox_approval import (
     load_request_item,
     locked,
     mark_approved,
+    mark_approved_if_open,
     not_found,
 )
 from origin.views.utils.incremental import (
@@ -752,6 +753,7 @@ class JoinTeamFromInboxView(AuthenticatedAPIView):
         if TeamMembers.objects.filter(
             team_id=team_id, attendee_id=attendee_id, is_deleted=False
         ).exists():
+            mark_approved_if_open(item)
             data["teamName"] = team.team_name
             return Response(data, status=status.HTTP_201_CREATED)
 

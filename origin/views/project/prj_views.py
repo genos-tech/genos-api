@@ -83,6 +83,7 @@ from origin.views.utils.inbox_approval import (
     load_request_item,
     locked,
     mark_approved,
+    mark_approved_if_open,
     not_found,
 )
 from origin.views.utils.request_validators import (
@@ -998,6 +999,7 @@ class JoinProjectFromInboxView(AuthenticatedAPIView):
         if ProjectMembers.objects.filter(
             team_id=item.team_id, project_id=project.project_id, attendee_id=attendee_id
         ).exists():
+            mark_approved_if_open(item)
             data["projectName"] = project_name
             return Response(data, status=status.HTTP_201_CREATED)
 

@@ -92,7 +92,7 @@ class LiveInboxSenderTests(BaseAPITestCase):
                 "team_id": str(self.team.team_id),
                 "item_id": item.item_id,
                 "is_read": True,
-                "request_status": "approved",
+                "request_status": "rejected",
             },
             format="json",
         )
@@ -101,7 +101,7 @@ class LiveInboxSenderTests(BaseAPITestCase):
         self.assertEqual(res.json()["senderId"], str(self.user2.id))
         self.assertEqual(res.json()["senderProfile"]["userName"], "otheruser")
         self.assertEqual(res.json()["sender"], str(self.user2.id))
-        self.assertEqual(res.json()["request_status"], "approved")
+        self.assertEqual(res.json()["request_status"], "rejected")
 
     def test_notice_for_names_the_sender(self):
         item = InboxItems.objects.create(

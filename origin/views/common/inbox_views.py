@@ -24,10 +24,12 @@ from origin.views.utils.inbox_approval import (
     NOTE_ACCESS_REQUEST,
     REQUEST_PENDING,
     already_answered,
+    answered_elsewhere,
     is_still_open,
     load_approvable_item,
     locked,
     mark_approved,
+    put_may_answer,
 )
 from origin.views.utils.incremental import (
     build_delta_response,
@@ -286,12 +288,11 @@ class InboxItemView(AuthenticatedAPIView):
         # A request is answered once. The same answer again is accepted: genos-sockets sends
         # it after the approval call, which has already written it.
         answer = update_data.get("request_status")
-        if (
-            answer is not None
-            and answer != inbox_item.request_status
-            and not is_still_open(inbox_item)
-        ):
-            return already_answered()
+        if answer is not None and answer != inbox_item.request_status:
+            if not is_still_open(inbox_item):
+                return already_answered()
+            if not put_may_answer(inbox_item.item_type, answer):
+                return answered_elsewhere()
 
         serializer = InboxItemsSerializer(inbox_item, data=update_data, partial=True)
         if serializer.is_valid():
