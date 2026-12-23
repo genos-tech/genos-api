@@ -14,7 +14,9 @@ the person can still open what the row is about. The rules are the activity feed
     a comment, whose text the card carries, while the task is there.
 
 A plain message's row has no activity behind it, only the chat in its link, and follows that
-chat's rule. The check covers activity rows and plain message rows.
+chat's rule. A row written from an activity row is sent only while that activity row is there:
+a mention taken back or a deleted note takes its waiting email with it, whichever path removed
+the row (the outbox's link is set null).
 
 A fixed number of queries for one person, however many rows.
 """
@@ -38,6 +40,11 @@ from origin.services.channel_scope import chat_member_q
 from origin.services.live_projects import not_in_gone_project
 from origin.services.webpush_dispatch import chat_id_of_url
 from origin.views.utils.mention_handler import people_of_team
+
+#: The categories written with no activity row behind them: a plain message, an inbox item and
+#: the one-off notices (`email_enqueue`). A new one-off category is listed here, or it is not
+#: sent. A row of any other category is written from an activity row.
+_WRITTEN_WITHOUT_AN_ACTIVITY = frozenset({"chats", "inbox", "agent_run_done"})
 
 
 def _chat_of(row: EmailNotificationEvent) -> Any:
@@ -87,9 +94,9 @@ def _cards_still_due(user_id, rows: list[EmailNotificationEvent]) -> set:
 
 
 def unopenable_row_ids(user_id, rows: list[EmailNotificationEvent]) -> set:
-    """The ids, among `user_id`'s outbox `rows`, of those whose chat, task or note they can no
-    longer open. Load the rows with `activity__channel`, `activity__message__thread_root` and
-    `inbox_item`."""
+    """The ids, among `user_id`'s outbox `rows`, of those not to send: their chat, task or note
+    is one they can no longer open, or their activity row is gone. Load the rows with
+    `activity__channel`, `activity__message__thread_root` and `inbox_item`."""
     lost_surface = unreadable_surface_activity_ids(
         user_id,
         [
@@ -99,6 +106,11 @@ def unopenable_row_ids(user_id, rows: list[EmailNotificationEvent]) -> set:
         ],
     )
     closed = {row.id for row in rows if row.activity_id in lost_surface}
+    closed |= {
+        row.id
+        for row in rows
+        if row.activity_id is None and row.category not in _WRITTEN_WITHOUT_AN_ACTIVITY
+    }
 
     chats = {row.id: chat for row in rows if (chat := _chat_of(row)) is not None}
     if chats:

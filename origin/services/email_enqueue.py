@@ -154,7 +154,8 @@ def enqueue_email_for_inbox_item(item, *, title: str | None = None) -> None:
 def enqueue_email_to_user(*, recipient_id, category, title, url) -> None:
     """Outbox row for a one-off notice with no Activity/InboxItems source
     (the `schedule_push_to_user` path). Both source FKs stay NULL, so the
-    cron sends it without a read-state check. Never raises."""
+    cron sends it without a read-state check. Its `category` is one the send check knows as
+    written without an activity row (`email_send_access`). Never raises."""
     if not _enabled() or not recipient_id:
         return
     try:

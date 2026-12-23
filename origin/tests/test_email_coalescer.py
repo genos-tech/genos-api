@@ -47,7 +47,8 @@ class CoalescerTestBase(BaseAPITestCase):
         self,
         user=None,
         *,
-        category="mention_chat",
+        # written with no activity row behind it, so a row without one is sent
+        category="inbox",
         title="Alice mentioned you",
         body="hello",
         url="/workspace/chat/dm/c1",
@@ -131,9 +132,7 @@ class FlagAndGatingTests(CoalescerTestBase):
 class BatchingTests(CoalescerTestBase):
     def test_one_email_batches_all_pending(self):
         self._event(title="Alice mentioned you")
-        self._event(
-            title="Bob replied in a thread", category="thread_replies", url="/workspace/chat/gm/c2"
-        )
+        self._event(title="Bob replied in a thread", url="/workspace/chat/gm/c2")
         self._tick()
         self.assertEqual(len(mail.outbox), 1)
         msg = mail.outbox[0]
