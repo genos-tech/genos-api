@@ -204,41 +204,55 @@ class ProjectMasterView(AuthenticatedAPIView):
             if (next_private, next_hidden) != (project.is_private, project.is_hidden):
                 privacy_change = (next_private, next_hidden)
 
+        # One transaction: a field refused after another was written takes that write back
+        # (MIP-3541). A refusal in here has to be raised, not returned, or the block commits.
         try:
-            if new_code is not None:
-                set_project_code(project, new_code, request.user.id)
-            if new_name is not None:
-                set_project_name(project, new_name, request.user.id)
-            if new_working_days is not None:
-                set_project_working_days(project, new_working_days)
+            with transaction.atomic():
+                self._apply_update(
+                    request,
+                    project,
+                    code=new_code,
+                    name=new_name,
+                    working_days=new_working_days,
+                    owner_id=new_owner_id,
+                    privacy=privacy_change,
+                )
         except ProjectRefused as refused:
             return Response({"error": refused.message}, status=refused.status)
 
+        return Response(ProjectMasterSerializer(project).data, status=status.HTTP_200_OK)
+
+    @staticmethod
+    def _apply_update(request, project, *, code, name, working_days, owner_id, privacy):
+        """Write what `put` has let through. Raises `ProjectRefused`."""
+        if code is not None:
+            set_project_code(project, code, request.user.id)
+        if name is not None:
+            set_project_name(project, name, request.user.id)
+        if working_days is not None:
+            set_project_working_days(project, working_days)
+
         # Authorization for the owner transfer happened above (owner only).
         # What is left here is validation.
-        if new_owner_id is not None and str(new_owner_id) != str(project.owner.id):
+        if owner_id is not None and str(owner_id) != str(project.owner.id):
             is_member = ProjectMembers.objects.filter(
                 team=project.team_id,
                 project=project.project_id,
-                attendee_id=new_owner_id,
+                attendee_id=owner_id,
             ).exists()
             if not is_member:
-                return Response(
-                    {"error": "The new owner must already be a member of the project."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                raise ProjectRefused("The new owner must already be a member of the project.", 400)
             previous_owner_id = project.owner_id
-            with transaction.atomic():
-                project.owner_id = new_owner_id
-                project.save(update_fields=["owner", "ts_updated_at"])
-                record_workspace_change(
-                    team_id=project.team_id,
-                    project_id=project.project_id,
-                    entity_kind="project",
-                    entity_id=project.project_id,
-                    action="update",
-                    fields=["owner"],
-                )
+            project.owner_id = owner_id
+            project.save(update_fields=["owner", "ts_updated_at"])
+            record_workspace_change(
+                team_id=project.team_id,
+                project_id=project.project_id,
+                entity_kind="project",
+                entity_id=project.project_id,
+                action="update",
+                fields=["owner"],
+            )
             # The owner is on the search ACL of the project's tasks with no member row of their
             # own (MIP-1591): the hand-over changes who that is, and no member row moved.
             mark_projects_dirty([project.project_id])
@@ -256,11 +270,9 @@ class ProjectMasterView(AuthenticatedAPIView):
                 },
             )
 
-        if privacy_change is not None:
-            project.is_private, project.is_hidden = privacy_change
+        if privacy is not None:
+            project.is_private, project.is_hidden = privacy
             project.save(update_fields=["is_private", "is_hidden", "ts_updated_at"])
-
-        return Response(ProjectMasterSerializer(project).data, status=status.HTTP_200_OK)
 
     def post(self, request):
         # `team` arrives in the request body and was never checked, so a
