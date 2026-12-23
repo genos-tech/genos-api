@@ -767,6 +767,15 @@ class EndedElsewhereTests(_Base):
         self.assertEqual(self.use(body["access"]).status_code, 401)
         self.assertOver(self.renew(body["renewal_token"]))
 
+    def test_a_new_server_key_signs_nobody_out_while_the_old_one_is_still_known(self):
+        used, unused = self.signed_in()["renewal_token"], self.signed_in()["renewal_token"]
+        old_key = settings.SECRET_KEY
+        with override_settings(SECRET_KEY="k" * 60, SECRET_KEY_FALLBACKS=[old_key]):
+            used = self.renewed(used)["renewal_token"]
+        with override_settings(SECRET_KEY="k" * 60, SECRET_KEY_FALLBACKS=[]):
+            self.renewed(used)
+            self.assertOver(self.renew(unused))
+
     def test_the_password_reset_path(self):
         body = self.signed_in()
         self.user.refresh_from_db()

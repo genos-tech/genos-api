@@ -127,8 +127,11 @@ def _is(token: str, stored_hash: str) -> bool:
 # ---- the session -------------------------------------------------------------------------------
 
 
-def _password_stamp(user) -> str:
-    return hashlib.sha256((user.password or "").encode()).hexdigest()
+def _same_password(session: AppSession) -> bool:
+    """Whether the password is the one of the sign-in, also after a change of the server's key."""
+    user = session.user
+    known = (user.get_session_auth_hash(), *user.get_session_auth_fallback_hash())
+    return any(hmac.compare_digest(session.password_stamp, stamp) for stamp in known)
 
 
 def _expiry(now: datetime, created: datetime) -> datetime:
@@ -142,7 +145,7 @@ def _still_open(session: AppSession, now: datetime) -> bool:
         session.expires_at > now
         and user.is_active
         and not user.is_deleted
-        and hmac.compare_digest(session.password_stamp, _password_stamp(user))
+        and _same_password(session)
         and session_is_current(user, claims)
     )
 
@@ -169,7 +172,7 @@ def start(user, *, client_id: str, authenticated_at: Optional[datetime] = None) 
         user=user,
         client_id=client_id,
         token_version=user.token_version,
-        password_stamp=_password_stamp(user),
+        password_stamp=user.get_session_auth_hash(),
         ts_authenticated_at=authenticated_at,
         held_hash=_hash(token),
         ts_created_at=now,
@@ -241,6 +244,7 @@ def _renew_locked(session: Optional[AppSession], token: str) -> Tokens | Excepti
         *session.successors[1 - MAX_SUCCESSORS :],
         [session.generation, _hash(new)],
     ]
+    session.password_stamp = session.user.get_session_auth_hash()  # with the server's key of today
     session.ts_renewed_at = now
     session.expires_at = _expiry(now, session.ts_created_at)
     session.save()
