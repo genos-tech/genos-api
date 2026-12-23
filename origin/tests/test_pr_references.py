@@ -49,6 +49,81 @@ class ParsePrReferencesTests(SimpleTestCase):
         self.assertEqual(parse_pr_references("Closes HK-1", "Part of HK-1"), {"HK-1": PART_OF})
         self.assertEqual(parse_pr_references("Part of HK-1", "Closes HK-1"), {"HK-1": PART_OF})
 
+    def test_last_or_final_part_of_is_not_part_of(self):
+        for text in (
+            "last part of HK-1",
+            "Second and last part of HK-1.",
+            "The FINAL   part of: HK-1",
+            "the last\npart of [HK-1](u)",
+            "Last part of HK-1, HK-2 and HK-3",
+        ):
+            self.assertEqual(parse_pr_references("", text), {}, text)
+        self.assertEqual(parse_pr_references("Search, final part of HK-1", ""), {})
+        for body in (
+            "Speed up search (HK-9)\n\nSecond and last part of HK-1; the first was the API.",
+            "Done. This is the last part of HK-1.",
+            "This PR is the second and final part of HK-1!\r\nTests added.",
+            "The UI (last part of HK-1)",
+        ):
+            self.assertEqual(parse_pr_references("A title", body), {}, body)
+
+    def test_other_sentences_stay_part_of(self):
+        for text in (
+            "Part of HK-1",
+            "First part of HK-1",
+            "Second part of HK-1",
+            "This is part of HK-1",
+            "Last, part of HK-1",
+            "At last: part of HK-1",
+            "The blast part of HK-1",
+            "A semifinal part of HK-1",
+            "Not the last part of HK-1",
+            "This isn't the final part of HK-1",
+            "Not yet the last part of HK-1",
+            "Second-to-last part of HK-1",
+            "Second last part of HK-1",
+            "Next to last part of HK-1",
+            "Not really the last part of HK-1",
+            "Not the very last part of HK-1",
+            "Never the last part of HK-1",
+            "Neither the first nor last part of HK-1",
+            "Prepares for the final part of HK-1",
+            "One before the last part of HK-1",
+            "The last part of HK-1 follows in another PR",
+            "Last part of HK-1 is still to do.",
+            "Is this the last part of HK-1?",
+            "Still open, the last part of HK-1.",
+            "**Last** part of HK-1",
+        ):
+            self.assertEqual(parse_pr_references("", text), {"HK-1": PART_OF}, text)
+
+    def test_last_part_of_beside_another_phrase(self):
+        self.assertEqual(
+            parse_pr_references("", "Closes HK-1. Last part of HK-1."), {"HK-1": CLOSES}
+        )
+        self.assertEqual(
+            parse_pr_references("", "Last part of HK-1. Fixes HK-1."), {"HK-1": CLOSES}
+        )
+        self.assertEqual(
+            parse_pr_references("", "Last part of HK-1. Part of HK-1."), {"HK-1": PART_OF}
+        )
+        self.assertEqual(
+            parse_pr_references("", "Closes HK-2, last part of HK-1"), {"HK-2": CLOSES}
+        )
+
+    def test_many_last_and_final_words_are_read_quickly(self):
+        import time
+
+        start = time.process_time()
+        for body in (
+            "last " * 13_000,
+            "final" + " " * 60_000,
+            "last part " * 6_000,
+            "not the last part of HK-9 " * 2_500,
+        ):
+            parse_pr_references("", body)
+        self.assertLess(time.process_time() - start, 1.0)
+
     def test_an_id_written_as_a_markdown_link(self):
         url = "https://genosai.dev/workspace/tasks/project/1/task/7"
         for label in ("HK-1", "#HK-1"):
@@ -189,6 +264,17 @@ class PrReferenceWebhookTests(DeliveryBase):
         text = self._comment_text(self.task)
         self.assertIn('"Part of"', text)
         self.assertIn("does not close it", text)
+
+    def test_last_part_of_lets_a_branch_id_close_the_task(self):
+        self._merge(ref="feature/HK-42-x", body="Second and last part of HK-42")
+
+        self.assertEqual(self._status(self.task), "Closed")
+
+    def test_last_part_of_alone_does_not_link_the_task(self):
+        self._merge(body="Last part of HK-42")
+
+        self.assertEqual(self._status(self.task), "Open")
+        self.assertFalse(TaskDelivery.objects.filter(task=self.task).exists())
 
     def test_part_of_overrides_a_branch_id_and_a_manual_link(self):
         self._link(self.task, number=42, repo="repo")  # same PR via a manual row is not our URL
