@@ -70,7 +70,18 @@ class PageProjectNameLengthTests(_Checks, BaseAPITestCase):
         res = self._create(TOO_LONG)
         self.assertEqual(res.status_code, 400, res.data)
         self.assertIn("120", res.data["project_name"][0])
+        # The create dialog shows `hint` alone.
+        self.assertIn("120", res.data["hint"])
         self.assertEqual(self._counts(), before)
+
+    def test_a_number_as_the_name_has_the_same_limit(self):
+        before = self._counts()
+        res = self._create(int("7" * 121))
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertEqual(self._counts(), before)
+        res = self._create(2027)
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assert_made_whole(res.data["project_id"], "2027")
 
     def test_the_limit_counts_the_trimmed_name(self):
         res = self._create(f"  {LONGEST}  ")
