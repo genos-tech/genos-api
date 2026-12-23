@@ -141,6 +141,23 @@ def notice_for(item) -> dict:
     }
 
 
+def close_pending_notices(*, item_type: int, key: str, value) -> None:
+    """Settle the request about something withdrawn before anyone answered it, so it stops
+    waiting in the other team's Inbox, and stops counting there (MIP-3439)."""
+    from origin.models.common.inbox_models import InboxItems
+    from origin.services.inbox_rows import update_inbox_rows
+
+    update_inbox_rows(
+        InboxItems.objects.filter(
+            item_type=item_type,
+            request_status="pending",
+            **{f"item_optionals__{key}": str(value)},
+        ),
+        request_status="rejected",
+        is_read=True,
+    )
+
+
 def pending_notices(*, item_type: int, key: str, values) -> list[dict]:
     """Unanswered notices whose `item_optionals[key]` is one of `values`.
 

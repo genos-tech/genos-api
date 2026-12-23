@@ -36,7 +36,11 @@ from origin.models.common.team_models import (
     TeamConnection,
     TeamMaster,
 )
-from origin.services.cross_team_notices import notify_connection_answer
+from origin.services.cross_team_notices import (
+    ITEM_TYPE_TEAM_CONNECTION,
+    close_pending_notices,
+    notify_connection_answer,
+)
 from origin.services.member_roles import can_manage, resolve_team_role
 
 
@@ -241,4 +245,7 @@ def revoke_connection(connection: TeamConnection, actor) -> int:
         cut_off_sockets(removed)
         connection.status = ShareStatus.REVOKED
         connection.save(update_fields=["status", "ts_updated_at"])
+        close_pending_notices(
+            item_type=ITEM_TYPE_TEAM_CONNECTION, key="connection_id", value=connection.id
+        )
     return withdrawn

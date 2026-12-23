@@ -14,10 +14,15 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 
 from origin.models.common.inbox_models import InboxItems
-from origin.models.common.team_models import TeamMaster
+from origin.models.common.team_models import ExternalGrant, TeamMaster
 from origin.services import realtime_push
+from origin.services.cross_team_notices import ITEM_TYPE_EXTERNAL_SHARE, ITEM_TYPE_TEAM_CONNECTION
+from origin.services.external_grants import offer_grant, revoke_grant
 from origin.services.inbox_rows import update_inbox_rows
+from origin.services.member_roles import EDITOR
 from origin.services.pr_needs_you import KIND_CI_FAILING, resolve_items
+from origin.services.team_connection import revoke_connection
+from origin.tests.cross_team_fixtures import CrossTeamTestCase
 
 from .test_base import BaseAPITestCase
 from .test_railway_schedule_tick_env import RAILWAY_TS, _env_names
@@ -77,7 +82,9 @@ class BulkChangeTests(BaseAPITestCase):
 
         self.assertEqual(resolve_items(PR_URL, [KIND_CI_FAILING]), 1)
 
-        resp = self.client.get("/api/v2/inbox/", {"team_id": str(self.team.team_id), "since": since})
+        resp = self.client.get(
+            "/api/v2/inbox/", {"team_id": str(self.team.team_id), "since": since}
+        )
         self.assertEqual(
             [(i["itemId"], i["isRead"]) for i in resp.json()["data"]["items"]],
             [(item.item_id, True)],
@@ -157,3 +164,77 @@ class ReminderServiceCanSendTheLiveSignalTests(SimpleTestCase):
                     {"SOCKETS_INTERNAL_URL", "SOCKETS_INTERNAL_SECRET"},
                     _env_names(source, service),
                 )
+
+
+class WithdrawnRequestTests(CrossTeamTestCase):
+    """A request about something withdrawn before anyone answered stops waiting, so it stops
+    counting."""
+
+    def offer(self):
+        self.connect_a_and_b()
+        return offer_grant(
+            owner_team_id=self.team_a.team_id,
+            guest_team_id=self.team_b.team_id,
+            object_type=ExternalGrant.ObjectType.PROJECT,
+            object_id=self.project.project_id,
+            role_ceiling=EDITOR,
+            actor=self.a_owner,
+        )
+
+    def offer_row(self, grant):
+        return InboxItems.objects.get(
+            item_type=ITEM_TYPE_EXTERNAL_SHARE, item_optionals__grant_id=str(grant.id)
+        )
+
+    def assert_closed(self, row):
+        row.refresh_from_db()
+        self.assertEqual((row.request_status, row.is_read), ("rejected", True))
+
+    def test_withdrawing_a_share_offer_closes_the_request(self):
+        grant = self.offer()
+        row = self.offer_row(grant)
+        self.assertEqual(row.request_status, "pending")
+
+        with mock.patch.object(realtime_push, "push_inbox_changed") as push:
+            revoke_grant(grant, self.a_owner)
+
+        self.assert_closed(row)
+        push.assert_called_once_with(row.receiver_id, row.team_id)
+
+    def test_withdrawing_a_share_leaves_an_answered_request_as_it_was(self):
+        grant = self.offer()
+        row = self.offer_row(grant)
+        update_inbox_rows(InboxItems.objects.filter(item_id=row.item_id), request_status="approved")
+
+        revoke_grant(grant, self.a_owner)
+
+        row.refresh_from_db()
+        self.assertEqual(row.request_status, "approved")
+
+    def test_ending_a_connection_closes_the_share_requests_inside_it(self):
+        grant = self.offer()
+        row = self.offer_row(grant)
+
+        revoke_connection(grant.connection, self.a_owner)
+
+        self.assert_closed(row)
+
+    def test_withdrawing_a_connection_request_closes_it(self):
+        self.authenticate(self.a_owner)
+        res = self.client.post(
+            "/api/v2/team/connection/",
+            {"team_id": str(self.team_a.team_id), "target_team_id": str(self.team_b.team_id)},
+            format="json",
+        )
+        self.assertLess(res.status_code, 300, res.data)
+        row = InboxItems.objects.get(item_type=ITEM_TYPE_TEAM_CONNECTION, receiver=self.b_owner)
+        self.assertEqual(row.request_status, "pending")
+
+        res = self.client.post(
+            "/api/v2/team/connection/revoke/",
+            {"connection_id": row.item_optionals["connection_id"]},
+            format="json",
+        )
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assert_closed(row)

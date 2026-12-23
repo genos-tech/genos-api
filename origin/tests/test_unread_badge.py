@@ -224,9 +224,22 @@ class InboxTermTests(_Fixture):
         self.assertEqual(self.badge("a"), 0)
         self.assertEqual(self.badge("b"), 2)
 
+    def test_a_request_counts_until_it_is_answered_however_often_it_was_looked_at(self):
+        self.inbox(JOIN_TEAM, is_read=True)  # looked at, still waiting
+        self.inbox(JOIN_PROJECT, request_status="approved")  # answered, never flagged read
+        self.inbox(NOTE_ACCESS, request_status="rejected")
+        self.assertEqual(self.badge(), 1)
+
+    def test_an_activity_is_done_once_read_whatever_its_status_column_says(self):
+        # The column defaults to "pending", also on rows that ask nothing.
+        self.inbox(DIGEST, is_read=True, request_status="pending")
+        self.inbox(ACTIVITY_NOTICE, request_status="")
+        self.assertEqual(self.badge(), 1)
+
     def test_read_deleted_and_other_peoples_items_do_not_count(self):
+        self.inbox(DIGEST, is_read=True)
+        self.inbox(JOIN_TEAM, is_read=True, request_status="approved")
         for item_type in (JOIN_TEAM, DIGEST):
-            self.inbox(item_type, is_read=True)
             self.inbox(item_type, is_deleted=True)
             self.inbox(item_type, receiver=self.other)
         self.assertEqual(self.badge(), 0)
