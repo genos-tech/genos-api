@@ -3,6 +3,7 @@ Message-level REST endpoints for the unified messaging schema.
 
 `/api/v3/channels/{channel_id}/messages/?since=ISO` — delta sync, top-level messages.
 `/api/v3/channels/{channel_id}/threads/?since=ISO` — delta sync, thread replies.
+`/api/v3/channels/{channel_id}/messages/older/` — pages of older messages, or of one thread's replies.
 `/api/v3/messages/{message_id}/` — single message detail.
 
 Send, edit and delete are endpoints here; their rules and writes are in
@@ -804,24 +805,47 @@ class OlderMessagesView(AuthenticatedAPIView):
     a pinned message older than the first load). At most `MAX_MESSAGES_PER_DELTA` rows, oldest
     first, deleted ones left out, the viewer's history window applied. `hasMore` says whether
     older ones remain. `before` must be a message of this chat.
+
+    With `thread_root_id={message_id}` (MIP-3584) the page is of that thread's replies instead,
+    under the same rules. It names the thread's first message, a top-level one. Without `before`
+    the page is the newest replies; `before` must be a reply of that thread.
     """
 
     def get(self, request, channel_id):
         channel = _verify_member_or_404(channel_id, request.user)
-        before_id = as_uuid(request.GET.get("before"))
-        if before_id is None:
-            return Response(
-                {"error": "before must be a message id."}, status=status.HTTP_400_BAD_REQUEST
+        in_thread = "thread_root_id" in request.GET
+        if in_thread:
+            root_id = as_uuid(request.GET.get("thread_root_id"))
+            if root_id is None:
+                return Response(
+                    {"error": "thread_root_id must be a message id."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            roots = Message.objects.filter(id=root_id, channel=channel, is_thread_reply=False)
+            if not roots.exists():
+                raise Http404("Message not found.")
+            timeline = Message.objects.filter(
+                channel=channel, thread_root_id=root_id, is_thread_reply=True
             )
-        before = Message.objects.filter(id=before_id, channel=channel).first()
-        if before is None:
-            raise Http404("Message not found.")
-        qs = Message.objects.filter(
-            Q(ts_sent_at__lt=before.ts_sent_at) | Q(ts_sent_at=before.ts_sent_at, id__lt=before.id),
-            main_timeline_q(),
-            channel=channel,
-            deleted_at__isnull=True,
-        )
+        else:
+            timeline = Message.objects.filter(main_timeline_q(), channel=channel)
+
+        qs = timeline.filter(deleted_at__isnull=True)
+        # A thread may be read from its newest reply; the chat itself is paged from a message.
+        if "before" in request.GET or not in_thread:
+            before_id = as_uuid(request.GET.get("before"))
+            if before_id is None:
+                return Response(
+                    {"error": "before must be a message id."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            cursors = timeline if in_thread else Message.objects.filter(channel=channel)
+            before = cursors.filter(id=before_id).first()
+            if before is None:
+                raise Http404("Message not found.")
+            qs = qs.filter(
+                Q(ts_sent_at__lt=before.ts_sent_at)
+                | Q(ts_sent_at=before.ts_sent_at, id__lt=before.id)
+            )
         _days, cutoff = _retention_cutoff(request.user)
         if cutoff is not None:
             qs = qs.filter(ts_sent_at__gte=cutoff)

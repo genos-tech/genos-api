@@ -29,6 +29,9 @@ URL shape (see plan §2):
   Messages
     GET    /api/v3/channels/{id}/messages/?since=ISO      delta sync
     POST   /api/v3/channels/{id}/messages/                send a message
+    GET    /api/v3/channels/{id}/messages/older/?before=  the page before a message
+    GET    /api/v3/channels/{id}/messages/older/?thread_root_id=&before=
+                                                          one thread's replies, newest page first
     GET    /api/v3/channels/{id}/threads/?since=ISO       thread-reply delta
     GET    /api/v3/messages/{id}/                         single message detail
     PATCH  /api/v3/messages/{id}/                         edit
