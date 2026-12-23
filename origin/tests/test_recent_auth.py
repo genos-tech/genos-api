@@ -16,7 +16,8 @@ from django.utils import timezone
 
 from origin.models.common.api_key_models import ApiKey
 from origin.models.common.webhook_models import WebhookEndpoint
-from origin.services import credential_alert, recent_auth
+from origin.services import credential_alert, recent_auth, throttles
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 
 CONFIRM = "/api/v2/user/confirm-password/"
@@ -47,7 +48,17 @@ class RecentAuthBase(BaseAPITestCase):
         return res.json()["recent_auth_token"]
 
 
-class TestConfirmPassword(RecentAuthBase):
+class TestConfirmPassword(MidMinute, RecentAuthBase):
+    # The password throttle counts per minute of its module's clock: without the pin, guesses
+    # that cross a minute split over two counts (MIP-3561).
+    clock_modules = (throttles,)
+
+    def setUp(self):
+        super().setUp()
+        # The throttles' cache breaker is per process: one left open by an earlier test makes
+        # this throttle skip the cache and let every request through.
+        throttles._down_until = 0.0
+
     def test_the_right_password_gives_a_token(self):
         res = self.confirm()
         self.assertEqual(res.status_code, 200)
