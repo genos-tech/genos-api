@@ -38,6 +38,7 @@ from origin.models.common.api_key_models import SCOPE_READ, ApiKey
 from origin.services import agent_calls
 from origin.services.account_deletion import delete_account
 from origin.services.account_export import ROW_LIMITS, build_export
+from origin.tests.railway_ts import env_values
 from origin.tests.test_mcp_endpoint import McpBase
 from origin.views.public.mcp import limit_gate, tools
 from origin.views.public.mcp.protocol import JsonRpcError
@@ -574,7 +575,7 @@ class TestTheCronService(McpBase):
         )
         self.assertIn("agentCallPrune", text.split("resources: [")[1])
         for var in ("DATABASE_URL", "DJANGO_SECRET_KEY", "FIELD_ENCRYPTION_KEYS", "JWT_SECRET_KEY"):
-            self.assertIn(f"{var}: preserve()", block)
+            self.assertIn(var, env_values(text, "agent-call-prune"))
         self.assertFalse((REPO / "railway-agent-call-prune.toml").exists())
         from origin.services import ops_alerts
 

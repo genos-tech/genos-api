@@ -8,17 +8,18 @@ variable the app's code reads is either declared on `schedule-tick` or listed he
 job does not need it. A NEW variable fails this test until someone decides which.
 
 Which variables a job reads is not traced call by call (a job reaches most of the app through the
-agent's tools); the whole app is scanned. The file only `preserve()`s names, so this checks names,
-never values.
+agent's tools); the whole app is scanned. The file holds `preserve()` or a reference, never a value,
+so this checks names.
 
 SimpleTestCase (no DB, no network).
 """
 
 import ast
-import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
+
+from origin.tests.railway_ts import env_values
 
 REPO = Path(__file__).resolve().parents[2]
 RAILWAY_TS = REPO / ".railway" / "railway.ts"
@@ -264,14 +265,7 @@ def _scan() -> tuple[set[str], set[str]]:
 
 def _env_names(source: str, service_name: str) -> set[str]:
     """Names in the `env: { ... }` block of `service("<service_name>", {...})`."""
-    # Comments go first: they quote `${{...}}` references, whose braces would end the block early.
-    source = re.sub(r"^\s*//[^\n]*$", "", source, flags=re.M)
-    start = source.index(f'service("{service_name}"')
-    nxt = source.find("service(", start + 1)
-    block = source[start : nxt if nxt != -1 else len(source)]
-    env = re.search(r"env:\s*\{(.*?)\}", block, re.S)
-    assert env, f"{service_name} has no env block"
-    return set(re.findall(r"\b([A-Z][A-Z0-9_]*):\s*preserve\(\)", env.group(1)))
+    return set(env_values(source, service_name))
 
 
 class ScheduleTickDeclaresWhatItsJobsReadTests(SimpleTestCase):
@@ -287,7 +281,7 @@ class ScheduleTickDeclaresWhatItsJobsReadTests(SimpleTestCase):
         self.assertEqual(
             missing,
             [],
-            f"{missing}: if a schedule's job can read it, preserve() it on schedule-tick in "
+            f"{missing}: if a schedule's job can read it, declare it on schedule-tick in "
             ".railway/railway.ts (and set it on Railway); otherwise add it to a list in this test",
         )
 

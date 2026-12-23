@@ -6,15 +6,16 @@ HOW a text is embedded and whether the call is metered. When the cron lacked `AI
 it embedded was missing from the AI spend ledger and nobody noticed (MIP-2369 findings note). A rule
 needs a mechanism: this test fails when the cron's `env` block misses one of those variables.
 
-The file only `preserve()`s names (values live in Railway), so this checks names, not values.
+The file holds `preserve()` or a reference, never a value, so this checks names.
 
 SimpleTestCase (no DB, no network).
 """
 
-import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
+
+from origin.tests.railway_ts import env_values
 
 RAILWAY_TS = Path(__file__).resolve().parents[2] / ".railway" / "railway.ts"
 
@@ -33,12 +34,7 @@ EMBEDDING_SERVICES = ("opensearch-reindexer",)
 
 def _env_names(source: str, service_name: str) -> set[str]:
     """Names in the `env: { ... }` block of `service("<service_name>", {...})`."""
-    start = source.index(f'service("{service_name}"')
-    nxt = source.find("service(", start + 1)
-    block = source[start : nxt if nxt != -1 else len(source)]
-    env = re.search(r"env:\s*\{(.*?)\n\s*\},", block, re.S)
-    assert env, f"{service_name} has no env block"
-    return set(re.findall(r"^\s*([A-Z][A-Z0-9_]*):\s*preserve\(\)", env.group(1), re.M))
+    return set(env_values(source, service_name))
 
 
 class ReindexerEnvDeclaresIndexingVariablesTests(SimpleTestCase):
@@ -51,7 +47,7 @@ class ReindexerEnvDeclaresIndexingVariablesTests(SimpleTestCase):
             self.assertEqual(
                 missing,
                 [],
-                f"{service} must preserve() {missing} in .railway/railway.ts: backend-django "
+                f"{service} must declare {missing} in .railway/railway.ts: backend-django "
                 "declares them, and a cron without them embeds with other settings or unmetered",
             )
 
