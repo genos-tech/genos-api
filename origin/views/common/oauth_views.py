@@ -99,18 +99,26 @@ def _frontend_success_url(*, next_path: str) -> str:
     return f"{settings.FRONTEND_BASE_URL}/oauth/success#{fragment}"
 
 
-def _frontend_failure_url(*, reason: str, primary: Optional[str] = None) -> str:
-    params = {"error": reason}
-    if primary:
-        params["primary"] = primary
+def _refusal_params(reason: str, primary: Optional[str], also: tuple[str, ...]) -> dict:
+    """What a refusal page is told. `primary` keeps its one value, so a web build that does not
+    read `also` still names a way that works. Empty values are left out."""
+    params = {"error": reason, "primary": primary, "also": ",".join(also)}
+    return {name: value for name, value in params.items() if value}
+
+
+def _frontend_failure_url(
+    *, reason: str, primary: Optional[str] = None, also: tuple[str, ...] = ()
+) -> str:
+    params = _refusal_params(reason, primary, also)
     return f"{settings.FRONTEND_BASE_URL}/oauth/success?{urlencode(params)}"
 
 
-def app_page_url(*, reason: Optional[str] = None, primary: Optional[str] = None) -> str:
+def app_page_url(
+    *, reason: Optional[str] = None, primary: Optional[str] = None, also: tuple[str, ...] = ()
+) -> str:
     """The browser page of a sign-in that was started in a Genos app (MIP-3495): it asks the
     person, or with a `reason` says why it stopped. It carries no credential and no address."""
-    params = {"error": reason, "primary": primary}
-    query = urlencode({name: value for name, value in params.items() if value})
+    query = urlencode(_refusal_params(reason, primary, also))
     return f"{settings.FRONTEND_BASE_URL}/oauth/app{'?' + query if query else ''}"
 
 
@@ -131,10 +139,12 @@ def _new_identity(provider_name: str, profile: ProviderProfile) -> tuple[str, st
 
 @dataclass(frozen=True)
 class SignInRefusal:
-    """Why a provider identity may not sign in; `primary` names the method that would work."""
+    """Why a provider identity may not sign in; `primary` names the method that would work, and
+    `also` the other providers that would (`_other_ways_in`)."""
 
     reason: str
     primary: Optional[str] = None
+    also: tuple[str, ...] = ()
 
 
 def _sign_state(
@@ -586,7 +596,7 @@ class OAuthCallbackView(APIView):
         # an old tab), and it is worth nothing without a state signed for it.
         if failure:
             return HttpResponseRedirect(
-                app_page_url(reason=failure.reason, primary=failure.primary)
+                app_page_url(reason=failure.reason, primary=failure.primary, also=failure.also)
             )
         return HttpResponseRedirect(app_page_url())
 
@@ -763,7 +773,7 @@ class OAuthCallbackView(APIView):
         )
         if isinstance(user, SignInRefusal):
             return HttpResponseRedirect(
-                _frontend_failure_url(reason=user.reason, primary=user.primary)
+                _frontend_failure_url(reason=user.reason, primary=user.primary, also=user.also)
             )
         _access_jwt, refresh_jwt = self._issue_jwt(user)
         record_security_event(
@@ -871,7 +881,11 @@ class OAuthCallbackView(APIView):
         if profile.email and User.objects.with_email(profile.email).exists():
             other = User.objects.with_email(profile.email).first()
             _record_oauth_signin_failed(provider_name, profile, "email_in_use", other)
-            return SignInRefusal("email_in_use", other.primary_auth_provider)
+            return SignInRefusal(
+                "email_in_use",
+                other.primary_auth_provider,
+                _other_ways_in(other, refused_provider=provider_name),
+            )
 
         # Creating an account is signing up: it needs the consent the
         # person gave on the signup screen before the redirect. Sign-in of
@@ -1318,6 +1332,32 @@ def _can_sign_in_with(account: ConnectedAccount, *, provider_email: Optional[str
     # identity. Callers passing nothing fail closed.
     own_email = (account.user.email or "").strip().lower()
     return bool(own_email) and (provider_email or "").strip().lower() == own_email
+
+
+# The order `also` is written in.
+_SIGN_IN_PROVIDERS = ("google", "github")
+
+
+def _other_ways_in(user, *, refused_provider: str) -> tuple[str, ...]:
+    """The providers that sign `user` in besides the way the account was made. Only to word a
+    refusal for a person whose provider has verified the account's address: it decides nothing
+    about who may sign in.
+
+    The stored address stands in for the one the provider would return next time, which is good
+    enough to word a hint and never to let someone in (`_can_sign_in_with`). The refused provider
+    is left out: what it just returned is newer than any row. A suspended account and one with
+    two-factor on are not signed in by a provider, so nothing is added for them.
+    """
+    if not user.is_active or mfa.is_enabled(user):
+        return ()
+    skip = {refused_provider, user.primary_auth_provider}
+    ways = {
+        account.provider
+        for account in user.connected_accounts.all()
+        if account.provider not in skip
+        and _can_sign_in_with(account, provider_email=account.provider_email)
+    }
+    return tuple(name for name in _SIGN_IN_PROVIDERS if name in ways)
 
 
 def _is_last_signin_route(account: ConnectedAccount) -> bool:
