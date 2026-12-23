@@ -67,6 +67,7 @@ from origin.services.external_grants import (
     ExternalGrantError,
     active_grants_for_object,
     add_external_participants,
+    belongs_without_a_share,
     grant_admitting,
     lock_shares,
     offer_grant,
@@ -163,10 +164,11 @@ def _channel_admissible(user_id, team_id, channel=None):
     grant-bound to THIS channel, or one share would quietly become
     access to every group chat the host owns.
 
-    So: host-side participants (member, owner, guest) always; anyone else
-    only with an active `ExternalGrant` naming this exact channel.
+    So: members, the owner and guests the team let in itself always; anyone
+    else, a guest through a shared project included, only with an active
+    `ExternalGrant` naming this exact channel.
     """
-    if is_team_member(team_id, user_id) or is_guest(team_id, user_id):
+    if belongs_without_a_share(team_id, user_id):
         return True
     if channel is None:
         return False
@@ -1446,7 +1448,7 @@ class ChannelMembersView(AuthenticatedAPIView):
                     external.setdefault((str(grant.guest_team_id), grant), []).append(u)
                     continue
                 # `_users_in_team` admitted them by a share that has since ended.
-                if not (is_team_member(channel.team_id, u.id) or is_guest(channel.team_id, u.id)):
+                if not belongs_without_a_share(channel.team_id, u.id):
                     raise ExternalGrantError("not_active")
                 host_side.append(u)
 
