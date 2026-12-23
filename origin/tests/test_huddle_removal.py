@@ -8,6 +8,7 @@ Genos told it to do.
 from __future__ import annotations
 
 import ast
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -19,10 +20,11 @@ from django.utils import timezone
 
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
+from origin.models.common.app_session_models import AppSession
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-from origin.services import huddles, livekit, realtime_push
+from origin.services import app_sessions, huddles, livekit, realtime_push
 from origin.services.account_deletion import delete_account
 from origin.services.archive import archive_group_chat, archive_project
 from origin.services.channel_delete import HARD, SOFT, delete_group_chat
@@ -363,6 +365,23 @@ class LosingTheAccountTests(RemovalBase):
                 stdout=mock.MagicMock(),
             )
         self.assertFalse(CustomUser.objects.get(pk=self.user2.pk).is_active)
+        self.assert_out(gone, stays)
+
+    def test_a_phone_signed_out_in_settings(self):
+        stays, gone = self.call_in(self.chat, self.user, self.user2)
+        now = timezone.now()
+        AppSession.objects.create(
+            user=self.user2,
+            client_id="genos-mobile",
+            token_version=self.user2.token_version,
+            password_stamp="x",
+            held_hash="x",
+            ts_created_at=now,
+            ts_renewed_at=now,
+            expires_at=now + timedelta(days=30),
+        )
+        with self.doing():
+            app_sessions.sign_out(self.user2)
         self.assert_out(gone, stays)
 
     def test_sessions_that_are_ended(self):
