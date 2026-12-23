@@ -185,6 +185,24 @@ class ApprovalRechecksTests(Base):
                     )
                 )
 
+    def test_a_request_deleted_before_the_write_grants_nothing(self):
+        for name, url, module, make, has_access in self._paths():
+            with self.subTest(name):
+                item = make()
+                first_check = module.is_still_open
+
+                def deleted_meanwhile(row, first_check=first_check):
+                    was_open = first_check(row)
+                    if row is not None:  # None: the second look, at a row that has gone
+                        InboxItems.objects.filter(pk=row.pk).delete()
+                    return was_open
+
+                with mock.patch.object(module, "is_still_open", side_effect=deleted_meanwhile):
+                    res = self._approve(url, item)
+
+                self.assertEqual(res.status_code, 409, res.data)
+                self.assertFalse(has_access())
+
 
 class AnswerOnceTests(Base):
     def test_an_answered_request_keeps_its_answer(self):

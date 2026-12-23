@@ -160,6 +160,8 @@ def approve_join_request(user, item_id: int, *, team_id) -> Answered:
 
     with transaction.atomic():
         item = locked(item)
+        if item is None:
+            raise RequestRefused(NOT_FOUND, 404)
         if not member:
             if not is_still_open(item):
                 raise RequestRefused(ALREADY_ANSWERED, 409)
@@ -194,6 +196,8 @@ def decline_join_request(user, item_id: int, *, team_id) -> Answered:
         raise RequestRefused(ALREADY_A_MEMBER, 409)
     with transaction.atomic():
         item = locked(item)
+        if item is None:
+            raise RequestRefused(NOT_FOUND, 404)
         if not is_still_open(item):
             raise RequestRefused(ALREADY_ANSWERED, 409)
         _answer(user, item, project, approved=False)

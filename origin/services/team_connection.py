@@ -198,8 +198,9 @@ def respond_to_connection(connection: TeamConnection, actor, accept: bool) -> Te
         # Read again under a lock: the status decided on is the one being replaced.
         connection.status = (
             TeamConnection.objects.select_for_update()
+            .filter(pk=connection.pk)
             .values_list("status", flat=True)
-            .get(pk=connection.pk)
+            .first()
         )
         if connection.status != ShareStatus.PENDING:
             raise TeamConnectionError("not_pending")

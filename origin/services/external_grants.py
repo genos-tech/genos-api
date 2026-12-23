@@ -394,8 +394,9 @@ def respond_to_grant(grant: ExternalGrant, actor, accept: bool) -> ExternalGrant
         # Read again under a lock: the status decided on is the one being replaced.
         grant.status = (
             ExternalGrant.objects.select_for_update()
+            .filter(pk=grant.pk)
             .values_list("status", flat=True)
-            .get(pk=grant.pk)
+            .first()
         )
         if grant.status != ShareStatus.PENDING:
             raise ExternalGrantError("not_pending")
@@ -481,9 +482,12 @@ def revoke_grant(grant: ExternalGrant, actor=None, *, removed: list | None = Non
         # Lock first, so an acceptance in flight has written its participant before they are read.
         grant.status = (
             ExternalGrant.objects.select_for_update()
+            .filter(pk=grant.pk)
             .values_list("status", flat=True)
-            .get(pk=grant.pk)
+            .first()
         )
+        if grant.status is None:
+            return 0
         gone = [uid for uid in participant_ids(grant) if _remove_participant(grant, uid)]
         unanswered = grant.status == ShareStatus.PENDING
         grant.status = ShareStatus.REVOKED

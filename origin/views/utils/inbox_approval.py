@@ -106,14 +106,15 @@ def load_approvable_item(request, *, item_type: int) -> tuple[InboxItems | None,
     return item, None
 
 
-def is_still_open(item: InboxItems) -> bool:
+def is_still_open(item: InboxItems | None) -> bool:
     """May this item still add someone? Only while nobody has answered it."""
-    return item.request_status == REQUEST_PENDING
+    return item is not None and item.request_status == REQUEST_PENDING
 
 
-def locked(item: InboxItems) -> InboxItems:
-    """The item again, locked until the caller's transaction ends, so it is answered once."""
-    return InboxItems.objects.select_for_update().get(pk=item.pk)
+def locked(item: InboxItems) -> InboxItems | None:
+    """The item again, locked until the caller's transaction ends, so it is answered once.
+    None if the row is gone."""
+    return InboxItems.objects.select_for_update().filter(pk=item.pk).first()
 
 
 def mark_approved(item: InboxItems) -> None:
