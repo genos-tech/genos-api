@@ -1,0 +1,194 @@
+"""Shared fixtures for the huddle tests (MIP-3530): a chat, its people, and a pretend LiveKit.
+
+The bodies in `webhook()` have the shape a real livekit-server 1.14 sends (captured from one), and
+`signed()` signs them the way it does.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import time
+import uuid
+from datetime import datetime, timezone
+from unittest import mock
+
+import jwt
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import override_settings
+from rest_framework.test import APIClient
+
+from origin.models.chat.huddle_models import Huddle, HuddleParticipant
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelDirectPair,
+    ChannelKind,
+    ChannelMember,
+)
+from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.services import livekit
+
+KEY = "test-livekit-key"
+SECRET = "a-livekit-secret-for-tests-of-32-chars-or-more"
+
+ON = {
+    "HUDDLES_ENABLED": True,
+    "LIVEKIT_URL": "wss://livekit.example.test",
+    "LIVEKIT_API_KEY": KEY,
+    "LIVEKIT_API_SECRET": SECRET,
+    "HUDDLES_TEAM_MONTHLY_MINUTES": 1_000_000,
+}
+LIVE_URL = "/api/v3/huddles/live/"
+WEBHOOK_URL = "/api/v3/huddles/webhook/"
+NOW = int(time.time()) - 600  # when people came in: a whole second, shortly before the test
+
+
+def join_url(channel_id) -> str:
+    return f"/api/v3/channels/{channel_id}/huddle/join/"
+
+
+def signed(body: bytes, *, key=KEY, secret=SECRET, drop=(), **claims) -> str:
+    """The `Authorization` value LiveKit sends for `body`."""
+    now = int(time.time())
+    payload = {
+        "iss": key,
+        "nbf": now,
+        "iat": now,
+        "exp": now + 300,
+        "sha256": base64.b64encode(hashlib.sha256(body).digest()).decode(),
+        **claims,
+    }
+    for name in drop:
+        payload.pop(name)
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+def webhook(event, huddle, participant=None, *, sid="PA_1", joined=NOW, at=NOW, room_sid=None):
+    """One webhook body. `joined` and `at` are seconds."""
+    body = {
+        "event": event,
+        "room": {
+            "sid": room_sid or huddle.room_sid,
+            "name": huddle.room_name,
+            "maxParticipants": 25,
+            "creationTime": str(NOW),
+            "turnPassword": "not-for-the-logs",
+        },
+        "id": f"EV_{uuid.uuid4().hex[:12]}",
+        "createdAt": str(at),
+    }
+    if participant is not None:
+        body["participant"] = {
+            "sid": sid,
+            "identity": str(participant.pk),
+            "state": "ACTIVE",
+            "joinedAt": str(joined),
+            "joinedAtMs": str(joined * 1000),
+        }
+    return body
+
+
+def moment(second) -> datetime:
+    return datetime.fromtimestamp(second, tz=timezone.utc)
+
+
+class HuddleMixin:
+    """Mix in before a test case that makes `self.user`, `self.user2` and `self.team`."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        settings_on = override_settings(**ON)
+        settings_on.enable()
+        self.addCleanup(settings_on.disable)
+        self.room_sid = "RM_first"
+        patcher = mock.patch.object(
+            livekit, "create_room", side_effect=lambda name: self.room_sid, autospec=True
+        )
+        self.create_room = patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch("origin.services.huddles.push_huddle")
+        self.push = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.chat = self.make_chat(self.user, self.user2)
+
+    def make_user(self, name):
+        return get_user_model().objects.create_user(
+            username=name, email=f"{name}@example.com", password="pw-12345-x"
+        )
+
+    def make_team(self, owner, name="Other Team"):
+        team = TeamMaster.objects.create(
+            team_name=name, team_email=f"{uuid.uuid4().hex}@example.com", owner=owner
+        )
+        TeamMembers.objects.create(team=team, attendee=owner)
+        return team
+
+    def make_chat(self, *people, kind=ChannelKind.GM, team=None, **fields):
+        chat = Channel.objects.create(
+            team=team or self.team, kind=kind, title="secret plans", owner=people[0], **fields
+        )
+        for person in people:
+            ChannelMember.objects.create(channel=chat, user=person, role="member")
+        return chat
+
+    def make_self_chat(self, person):
+        chat = self.make_chat(person, kind=ChannelKind.DM)
+        ChannelDirectPair.objects.create(channel=chat, user_lo=person.id, user_hi=person.id)
+        return chat
+
+    def as_user(self, person) -> APIClient:
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.get_access_token(person)}")
+        return client
+
+    def join(self, person, chat=None):
+        return self.as_user(person).post(join_url((chat or self.chat).id), {}, format="json")
+
+    def post_hook(self, body, **signature):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        return APIClient().post(
+            WEBHOOK_URL,
+            data=raw,
+            content_type="application/webhook+json",
+            HTTP_AUTHORIZATION=signed(raw, **signature),
+        )
+
+    def enter(self, person, chat=None, *, sid=None, at=NOW):
+        """The person joins and LiveKit reports that they are in. Returns their row."""
+        answer = self.join(person, chat)
+        assert answer.status_code == 200, answer.content
+        row = HuddleParticipant.objects.get(pk=answer.json()["participantId"])
+        self.post_hook(
+            webhook(
+                "participant_joined",
+                row.huddle,
+                row,
+                sid=sid or f"PA_{row.pk}",
+                joined=at,
+                at=at,
+            )
+        )
+        row.refresh_from_db()
+        return row
+
+    def leave(self, row, *, sid=None, joined=NOW, at=NOW + 60):
+        return self.post_hook(
+            webhook(
+                "participant_left",
+                row.huddle,
+                row,
+                sid=sid or f"PA_{row.pk}",
+                joined=joined,
+                at=at,
+            )
+        )
+
+    def finish(self, huddle, *, at=NOW + 120, room_sid=None):
+        return self.post_hook(webhook("room_finished", huddle, at=at, room_sid=room_sid))
+
+    @staticmethod
+    def open_huddles(chat):
+        return Huddle.objects.filter(channel=chat, ended_at__isnull=True)

@@ -45,6 +45,7 @@ from origin.services.project_manage import (
     PROJECT_CODE_RE,
     ProjectRefused,
     change_member_role,
+    name_too_long,
     new_system_user,
     project_chats,
     remove_member,
@@ -297,6 +298,9 @@ class ProjectMasterView(AuthenticatedAPIView):
             return res
         data = {key: request.data.get(key) for key in CREATE_PROJECT_FIELDS if key in request.data}
         data["owner"] = request.user.pk
+        # The serializer saves a number as its text, so it is handled as text from here.
+        if type(data.get("project_name")) in (int, float):
+            data["project_name"] = str(data["project_name"])
         if "is_hidden" in data and (
             not isinstance(data["is_hidden"], bool)
             or (data["is_hidden"] and data.get("is_private") is not True)
@@ -328,6 +332,11 @@ class ProjectMasterView(AuthenticatedAPIView):
         if isinstance(data.get("project_name"), str):
             # The serializer trims it on save, so the check must see the trimmed name.
             data["project_name"] = data["project_name"].strip()
+            if too_long := name_too_long(data["project_name"]):
+                return Response(
+                    {"project_name": [too_long], "hint": too_long},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         if isinstance(data.get("project_name"), str) and project_name_taken_for(
             team_id, data["project_name"], request.user.id
         ):

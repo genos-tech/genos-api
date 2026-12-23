@@ -3163,6 +3163,57 @@ _validate_github_app(
     slug=GITHUB_APP_SLUG,
 )
 
+# --- Huddles: calls in a chat (MIP-3530) ---
+# Off until HUDDLES_ENABLED: every huddle route then answers 404 and nothing calls LiveKit. The three
+# LiveKit values name the media server, a hosted one or our own, and are required at boot only when
+# huddles are on (`_validate_livekit`).
+HUDDLES_ENABLED = _env_on("HUDDLES_ENABLED")
+# The address the browser opens: wss://...  The API calls the same host over https.
+LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "").strip().rstrip("/")
+LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "").strip()
+# Signs join tokens and our calls, and verifies LiveKit's webhooks. Never logged, never defaulted.
+LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+# Minutes a team's huddles may use in a calendar month (UTC), added up per person: four people for
+# ten minutes is 40. A PLACEHOLDER until the number is decided. Reached: nobody new gets in, a call
+# that runs is not cut. 0 lets nobody in.
+HUDDLES_TEAM_MONTHLY_MINUTES = int(os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES", "3000"))
+
+
+def _validate_livekit(
+    *, enabled: bool, url: str, api_key: str, api_secret: str, debug: bool
+) -> None:
+    """Refuse to boot with `HUDDLES_ENABLED` on and no usable LiveKit server (MIP-3530). Off, it
+    checks nothing. Names only in the message, never a value."""
+    if not enabled:
+        return
+    from django.core.exceptions import ImproperlyConfigured
+
+    named = {"LIVEKIT_URL": url, "LIVEKIT_API_KEY": api_key, "LIVEKIT_API_SECRET": api_secret}
+    missing = [name for name, value in named.items() if not value]
+    if missing:
+        raise ImproperlyConfigured(
+            "HUDDLES_ENABLED is on but these are unset: " + ", ".join(missing) + "."
+        )
+    parsed = urlsplit(url)
+    encrypted = ("wss", "https")
+    if parsed.scheme not in (*encrypted, "ws", "http") or not parsed.hostname:
+        raise ImproperlyConfigured("LIVEKIT_URL must be a wss:// (or https://) URL.")
+    if debug:
+        return
+    if parsed.scheme not in encrypted:
+        raise ImproperlyConfigured("LIVEKIT_URL must be encrypted (wss://) with DEBUG off.")
+    if len(api_secret) < 32:
+        raise ImproperlyConfigured("LIVEKIT_API_SECRET must be at least 32 characters.")
+
+
+_validate_livekit(
+    enabled=HUDDLES_ENABLED,
+    url=LIVEKIT_URL,
+    api_key=LIVEKIT_API_KEY,
+    api_secret=LIVEKIT_API_SECRET,
+    debug=DEBUG,
+)
+
 # Merge-readiness + stale-PR nudges (MIP-2056, `origin/services/pr_merge_readiness.py`). Off by
 # default: off means no extra GitHub calls, no task comment and no `merge_readiness` field.
 PR_NUDGES_ENABLED = os.environ.get("PR_NUDGES_ENABLED", "false").lower() == "true"

@@ -93,6 +93,7 @@ from origin.services.member_roles import (
     resolve_team_role,
 )
 from origin.services.mention_group_access import links_enabled
+from origin.services.project_manage import name_too_long
 from origin.services.realtime_push import (
     announced_by_sockets,
     push_channel_appeared,
@@ -1223,6 +1224,8 @@ class ChannelDetailView(AuthenticatedAPIView):
                 {"error": "title must be a non-empty string."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if too_long := name_too_long(title):
+            return Response({"error": too_long}, status=status.HTTP_400_BAD_REQUEST)
 
         project = ProjectMaster.objects.filter(project_id=channel.project_id).first()
         if project is None:

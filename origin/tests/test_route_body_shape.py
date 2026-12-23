@@ -73,6 +73,7 @@ EXEMPT = {
     "origin.views.common.billing_views.StripeWebhookView": "Stripe signature",
     "origin.views.common.github_views.GithubWebhookView": "GitHub signature",
     "origin.views.common.github_app_webhook_views.GithubAppWebhookView": "GitHub signature",
+    "origin.views.chat.huddle_views.HuddleWebhookView": "LiveKit signature",
     # MIP-2271: GitHub secret scanning; signature over the raw body, a signed non-array is a 400.
     "origin.views.public.secret_scanning_views.SecretScanningView": "GitHub signature",
     # MIP-2281: the `file-purge` cron's call. Its own token, and the body is never read.
@@ -179,9 +180,16 @@ def _is_guarded(cls) -> bool:
     return issubclass(cls, ObjectBodyMixin) and cls.object_body_required
 
 
-# The passkey, app sign-in and app session routes answer 404 while their switch is off; the walk
-# needs them to reach the body check.
-@override_settings(PASSKEYS_ENABLED=True, APP_BROWSER_SIGNIN_ENABLED=True, APP_SESSION_ENABLED=True)
+# The passkey, app sign-in, app session and huddle routes answer 404 while their switch is off; the
+# walk needs them to reach the body check.
+@override_settings(
+    PASSKEYS_ENABLED=True,
+    APP_BROWSER_SIGNIN_ENABLED=True,
+    APP_SESSION_ENABLED=True,
+    HUDDLES_ENABLED=True,
+    LIVEKIT_API_KEY="walk",
+    LIVEKIT_API_SECRET="a-livekit-secret-for-tests-of-32-chars-or-more",
+)
 class RouteBodyShapeTests(BaseAPITestCase):
     def setUp(self):
         super().setUp()
@@ -190,6 +198,10 @@ class RouteBodyShapeTests(BaseAPITestCase):
         # Demo sign-in (exempt, probed only for "not a 500") starts a background
         # OpenSearch reindex; nothing here may leave a thread behind.
         patcher = mock.patch("origin.services.demo_seeder.kick_off_demo_reindex")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # The walk joins a huddle (MIP-3530): no media server here.
+        patcher = mock.patch("origin.services.livekit.create_room", return_value="RM_walk")
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = APIClient(raise_request_exception=False)
