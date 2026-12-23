@@ -629,6 +629,9 @@ _PUBLIC_DRF = {
     "api/v2/app/session/mfa/passkey/",
     "api/v2/app/session/renew/",
     "api/v2/app/session/end/",
+    # MIP-3562: the lowest app version that still works, asked before sign-in. Reads three
+    # settings, no database; throttled per IP.
+    "api/v2/app/versions/",
     "api/v2/oauth/<str:provider_name>/initiate/",
     "api/v2/oauth/<str:provider_name>/callback/",
     "api/v2/github/webhook/",

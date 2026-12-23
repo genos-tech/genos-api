@@ -622,6 +622,10 @@ REGISTRY = {
     "origin.views.common.app_session_views.AppSessionEndView": public(
         "sign-out: ends only the session its renewal token belongs to"
     ),
+    # views.common.app_version_views (MIP-3562)
+    "origin.views.common.app_version_views.AppVersionsView": public(
+        "the lowest app versions from the settings, no user data; AppVersionsThrottle per IP"
+    ),
     # views.common.signed_in_phones_views (MIP-3538; 404 until APP_SESSION_ENABLED)
     "origin.views.common.signed_in_phones_views.SignedInPhonesView": self_only(
         "lists the caller's own signed-in phones, or signs all of them out"
