@@ -69,10 +69,6 @@ OUTSIDE = (
     "This chat has people from outside the team in it, or is shared with another team. "
     "The assistant writes only in chats of the person's own team."
 )
-GONE_FROM_THREAD = (
-    "Somebody who wrote in this thread is no longer in the chat, so the assistant does not reply "
-    "there. The person can write in the thread themselves, or you can propose a new message."
-)
 NOT_OWN = "The assistant changes only messages the person wrote. This one was written by another."
 A_TASKS = (
     "This message is a task's card or a comment on a task. "
@@ -213,12 +209,7 @@ def _send_facts(args: dict[str, Any], user: CustomUser, ctx: ToolContext) -> _Fa
         notified = people
     else:
         reply = Message(channel=channel, sender=user, thread_root=root, parent=root)
-        in_thread = thread_participant_ids(reply=reply, parent=root, actor=user)
-        gone = in_thread - people - {str(user.id)}
-        # The card counts the people of the chat, and only they may be told.
-        if gone and CustomUser.objects.filter(id__in=gone, is_deleted=False).exists():
-            raise ToolForbidden(GONE_FROM_THREAD)
-        notified = mentioned | in_thread
+        notified = mentioned | thread_participant_ids(reply=reply, parent=root, actor=user)
     return _Facts(
         action=SEND,
         user=user,

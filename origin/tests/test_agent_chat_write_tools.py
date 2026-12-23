@@ -792,18 +792,16 @@ class WhoAndWhereTests(ChatWriteBase):
                 with self.subTest(chat=name, tool=tool):
                     self.refused_before_a_card(tool, args)
 
-    def test_a_thread_somebody_outside_the_chat_wrote_in(self):
+    def test_a_reply_tells_the_writers_who_are_in_the_chat(self):
         root = self.message(self.gm, self.sam, "Root")
         self.message(self.gm, self.ana, "Bye", root=root)
         args = {"chat_id": str(self.gm.id), "thread_id": str(root.id), "body_text": "hello"}
-        run, _ = self.card(SEND, args)
+        run, before = self.card(SEND, args)
+        self.assertEqual(before["chat"]["notifies"]["count"], 2)
         ChannelMember.objects.filter(channel=self.gm, user=self.ana).update(is_deleted=True)
-        self.assertIn("no longer in the chat", self.approval_refused(run))
-        self.assertIn("no longer in the chat", self.refused_before_a_card(SEND, args))
-        self.assertFalse(Activity.objects.exists())
-        # An account that is gone is told of nothing, and is no reason to refuse.
-        CustomUser.objects.filter(pk=self.ana.pk).update(is_deleted=True)
-        run, _ = self.card(SEND, args)
+        # The card proposed now counts the roster, and the approved send tells the same people.
+        _, after = self.card(SEND, args)
+        self.assertEqual(after["chat"]["notifies"], {"count": 1, "names": ["sam"]})
         self.approve(run)
         self.assertEqual(
             set(Activity.objects.values_list("recipient_id", flat=True)), {self.sam.id}
