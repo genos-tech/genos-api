@@ -43,3 +43,12 @@ class TeamListClearedAfterCommitTests(CrossTeamTestCase):
             pass
         cache.set(key, "kept", 60)
         self.assertEqual(cache.get(key), "kept")
+
+    def test_a_team_write_is_cleared_again_by_its_commit(self):
+        key = f"team:my_teams:{self.a_editor.id}"
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            self.team_a.save(update_fields=["ts_updated_at"])
+            cache.set(key, "stale", 60)  # a read that landed before the commit
+        for callback in callbacks:
+            callback()
+        self.assertIsNone(cache.get(key))
