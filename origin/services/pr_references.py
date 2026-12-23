@@ -55,7 +55,8 @@ _STATEMENT_START_RE = re.compile(
     rf"|[(,—]\s*){_AND}\Z",
     re.IGNORECASE,
 )
-_STATEMENT_END_RE = re.compile(r"[ \t]*(?:\Z|[\r\n.!;)])")
+# The first character after the ids that is not a blank decides whether the statement ends there.
+_NOT_BLANK_RE = re.compile(r"[^ \t]")
 _STATEMENT_START_WINDOW = 80
 # A link whose whole label is an id (MIP-3014). The url may hold no space or bracket, so a match
 # attempt stops at the next `(` and the scan stays linear on any text.
@@ -91,10 +92,10 @@ def _strip_ignored(text: str) -> str:
 
 def _says_it_is_the_last(text: str, match: re.Match) -> bool:
     window = max(0, match.start() - _STATEMENT_START_WINDOW)
-    return bool(
-        _STATEMENT_START_RE.search(text, window, match.start())
-        and _STATEMENT_END_RE.match(text, match.end())
-    )
+    if not _STATEMENT_START_RE.search(text, window, match.start()):
+        return False
+    after = _NOT_BLANK_RE.search(text, match.end())
+    return after is None or after.group() in "\r\n.!;)"
 
 
 def parse_pr_references(title: str | None, body: str | None) -> dict[str, str]:
