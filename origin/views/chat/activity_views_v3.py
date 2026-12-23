@@ -356,11 +356,8 @@ class ActivityListView(AuthenticatedAPIView):
         read_state = request.GET.get("read_state") == "1"
         # Over the whole retention window on a first page (the rows the client already holds are
         # older than `since`, and they are the ones to drop), from `since` on a later page.
-        window = (
-            since
-            if position is not None
-            else min(since, timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS))
-        )
+        feed_start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
+        window = since if position is not None else min(since, feed_start)
         # The task / note rows the caller can no longer open (MIP-1560): `{id: ts_created_at}`.
         # (A tuple, not `list(...)`: a test pins the page query by patching `list` here.)
         surface_rows = tuple(
@@ -380,7 +377,6 @@ class ActivityListView(AuthenticatedAPIView):
         # the task, so the task's rule decides, the one the mention card uses. Nothing else of
         # such a chat is kept. Over the feed's whole window on every page: a delta's later page
         # re-serves rows older than `since` (below).
-        feed_start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
         task_kept = task_readable_row_ids(
             request.user.id,
             Activity.objects.filter(
@@ -409,17 +405,22 @@ class ActivityListView(AuthenticatedAPIView):
                 ts_created_at__lt=since,
                 **narrowing,
             )
-            updated = Message.objects.filter(ts_updated_at__gte=since, **changed)
             ids = cached.filter(
-                message_id__in=updated.filter(channel_id__in=readable).values("id")
+                message_id__in=Message.objects.filter(
+                    channel_id__in=readable,
+                    ts_updated_at__gte=since,
+                    **changed,
+                ).values("id"),
             ).values_list("id", flat=True)
             if task_kept:
                 # The kept task rows too, and no other row of their chats. One query still.
-                ids = ids.order_by().union(
-                    cached.filter(id__in=task_kept, message_id__in=updated.values("id"))
-                    .values_list("id", flat=True)
-                    .order_by()
+                # (Driven from the kept ids: a join by primary key.)
+                kept = cached.filter(
+                    id__in=task_kept,
+                    message__ts_updated_at__gte=since,
+                    **{f"message__{lookup}": value for lookup, value in changed.items()},
                 )
+                ids = ids.order_by().union(kept.values_list("id", flat=True).order_by())
             changed_since = tuple(ids)
         qs = (
             Activity.objects.filter(
