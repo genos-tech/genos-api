@@ -29,7 +29,7 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
-from origin.services import collab_push, thread_summary_cleanup
+from origin.services import collab_push, huddles, thread_summary_cleanup
 from origin.services.activity_suppression import suppress_task_activity
 from origin.services.chat_note_access import revoke_membership_roles
 from origin.services.note_delete import forget_deleted_notes, forget_note_attachments
@@ -177,6 +177,7 @@ def delete_project(project: ProjectMaster) -> None:
                 for user_id in sorted(member_ids, key=str)
             ]
         )
+        huddles.end_after_commit(channel_id__in=[channel_id for channel_id, _kind in chats])
         # After the commit, so a delete that rolls back never touches the index.
         transaction.on_commit(
             lambda: _forget_search(task_ids, milestone_ids, note_ids, chats), robust=True

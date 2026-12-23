@@ -26,6 +26,7 @@ from django.utils import timezone
 from origin.models.common.api_key_models import ApiKey
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.webhook_models import WebhookEndpoint
+from origin.services import huddles
 from origin.services.api_keys import revoke_api_key
 from origin.services.mcp_connections import end_all_tokens, revoke_connection
 from origin.services.realtime_push import push_user_disconnect
@@ -61,6 +62,7 @@ def end_all_credentials(user, *, by: str, request=None) -> EndedCredentials:
         # A socket checks the token only when it connects: close the member's open ones too
         # (MIP-2241). Sent after commit and never raises.
         push_user_disconnect(user.pk)
+        huddles.after_sessions_ended(user.pk)
     return EndedCredentials(connections=connections, api_keys=api_keys)
 
 

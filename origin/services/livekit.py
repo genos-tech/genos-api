@@ -1,7 +1,7 @@
 """Everything Genos says to LiveKit, the media server of huddles, and hears from it (MIP-3530).
 
-Three small things, so no LiveKit package: a join token (a JWT signed with the API secret), one HTTP
-call (`CreateRoom`) and the check of a webhook's signature. The official package is asynchronous and
+Three small things, so no LiveKit package: a join token (a JWT signed with the API secret), five
+small HTTP calls and the check of a webhook's signature. The official package is asynchronous and
 brings protobuf and aiohttp; this API serves requests on synchronous threads.
 
 Only what every LiveKit server has is used, so our own server works by changing three settings:
@@ -91,35 +91,92 @@ def _http_url() -> str:
     return url
 
 
-def create_room(room: str) -> str:
-    """Make `room` with our limits, or find the one that is open: LiveKit answers the same for both.
-    Returns the room's sid. Raises `LiveKitUnavailable`."""
+def _call(method: str, room: str, grant: dict, body: dict) -> dict | None:
+    """One call to LiveKit's room API. None when LiveKit says that the room or the person is not
+    there. Raises `LiveKitUnavailable` for anything else than a usable answer."""
     try:
         answer = requests.post(
-            f"{_http_url()}/twirp/livekit.RoomService/CreateRoom",
-            json={
-                "name": room,
-                "empty_timeout": EMPTY_ROOM_SECONDS,
-                "departure_timeout": DEPARTURE_SECONDS,
-                "max_participants": MAX_PARTICIPANTS,
-            },
-            headers={
-                "Authorization": f"Bearer {_sign({'video': {'roomCreate': True}}, seconds=60)}"
-            },
+            f"{_http_url()}/twirp/livekit.RoomService/{method}",
+            json=body,
+            headers={"Authorization": f"Bearer {_sign({'video': grant}, seconds=60)}"},
             timeout=TIMEOUT_SECONDS,
             allow_redirects=False,
         )
     except requests.RequestException as exc:
-        logger.warning("LiveKit CreateRoom failed room=%s: %s", room, type(exc).__name__)
+        logger.warning("LiveKit %s failed room=%s: %s", method, room, type(exc).__name__)
         raise LiveKitUnavailable from None
     try:
-        sid = answer.json()["sid"] if answer.status_code == 200 else None
-    except (ValueError, KeyError, TypeError):
-        sid = None
+        said = answer.json()
+    except ValueError:
+        said = None
+    if isinstance(said, dict):
+        if answer.status_code == 200:
+            return said
+        # Not every 404: a wrong address answers one too.
+        if answer.status_code == 404 and said.get("code") == "not_found":
+            return None
+    logger.warning("LiveKit %s refused room=%s status=%s", method, room, answer.status_code)
+    raise LiveKitUnavailable
+
+
+def create_room(room: str) -> str:
+    """Make `room` with our limits, or find the one that is open: LiveKit answers the same for both.
+    Returns the room's sid. Raises `LiveKitUnavailable`."""
+    said = _call(
+        "CreateRoom",
+        room,
+        {"roomCreate": True},
+        {
+            "name": room,
+            "empty_timeout": EMPTY_ROOM_SECONDS,
+            "departure_timeout": DEPARTURE_SECONDS,
+            "max_participants": MAX_PARTICIPANTS,
+        },
+    )
+    sid = (said or {}).get("sid")
     if not isinstance(sid, str) or not sid:
-        logger.warning("LiveKit CreateRoom refused room=%s status=%s", room, answer.status_code)
+        logger.warning("LiveKit CreateRoom gave no room=%s", room)
         raise LiveKitUnavailable
     return sid
+
+
+def remove_participant(room: str, identity: str) -> None:
+    """Take one person out of a call; their app is told "removed". Fine when they are not in it.
+
+    `revoke_token_ts` ends the tokens they hold, on LiveKit Cloud only. Our own server ignores it,
+    so nothing relies on it: `huddles` never lets the same identity in again."""
+    _call(
+        "RemoveParticipant",
+        room,
+        {"roomAdmin": True, "room": room},
+        {"room": room, "identity": identity, "revoke_token_ts": int(time.time())},
+    )
+
+
+def delete_room(room: str) -> None:
+    """End a call for everybody in it; their apps are told "the room was deleted". Fine when it is
+    not open. A token still valid opens it again: `huddles` then closes it again."""
+    _call("DeleteRoom", room, {"roomCreate": True}, {"room": room})
+
+
+def _list(method: str, room: str, grant: dict, body: dict, name: str) -> list[dict]:
+    said = _call(method, room, grant, body)
+    rows = [] if said is None else said.get(name)
+    if not isinstance(rows, list):  # never taken for "nobody is there"
+        logger.warning("LiveKit %s gave no list room=%s", method, room)
+        raise LiveKitUnavailable
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def list_rooms() -> list[dict]:
+    """The rooms that are open (`name`, `sid`)."""
+    return _list("ListRooms", "*", {"roomList": True}, {}, "rooms")
+
+
+def list_participants(room: str) -> list[dict]:
+    """Who is in `room` (`identity`, `sid`, `state`, `joined_at_ms`). Empty when it is not open."""
+    grant = {"roomAdmin": True, "room": room}
+    return _list("ListParticipants", room, grant, {"room": room}, "participants")
 
 
 def verify_webhook(raw_body: bytes, authorization: str) -> bool:

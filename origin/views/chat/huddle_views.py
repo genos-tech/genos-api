@@ -47,7 +47,9 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
     throttle_classes = with_defaults(HuddleJoinThrottle)
 
     def post(self, request, channel_id):
-        channel = Channel.objects.filter(id=channel_id, is_deleted=False).first()
+        channel = Channel.objects.filter(
+            id=channel_id, is_deleted=False, team__is_deleted=False
+        ).first()
         if channel is None or not is_chat_member(channel.id, request.user.id):
             raise Http404("Channel not found.")
         if refused := archived_chat_response(channel):

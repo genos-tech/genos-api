@@ -37,7 +37,7 @@ from django.utils import timezone
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageAttachment
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import ExternalGrant, ShareStatus
-from origin.services import thread_summary_cleanup
+from origin.services import huddles, thread_summary_cleanup
 from origin.services.channel_scope import chat_member_rows
 from origin.services.chat_note_access import revoke_membership_roles
 from origin.services.external_grants import lock_shares, revoke_grant
@@ -159,6 +159,8 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
         # or anyone's open browser.
         transaction.on_commit(lambda: _forget(channel_id, kind, files), robust=True)
         push_channel_deleted(user_ids=member_ids, team_id=team_id, channel_id=channel_id, kind=kind)
+        # For a soft delete. A hard one took the huddles' rows (`signals/huddle_signals.py`).
+        huddles.end_after_commit(channel_id=channel_id)
 
     logger.info(
         "group chat deleted channel=%s team=%s mode=%s members=%s messages=%s",

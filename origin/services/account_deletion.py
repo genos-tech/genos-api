@@ -83,7 +83,7 @@ from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import ConnectedAccount
-from origin.services import blind_index, change_feed, erasure_log
+from origin.services import blind_index, change_feed, erasure_log, huddles
 from origin.services.deleted_account_activity import delete_for_recipient as delete_activity_for
 from origin.services.deleted_account_leftovers import blank_network_for, close_requests_of
 from origin.services.deleted_account_leftovers import delete_for_user as delete_leftovers_for
@@ -486,10 +486,12 @@ def _cut_off_open_sockets(user_id, left_team_ids) -> None:
 
 def _disconnect_open_sockets(user_id) -> None:
     """Close every open socket of the deleted person (MIP-2241): leaving the rooms is not
-    enough, the socket itself stays connected and in their own user rooms."""
+    enough, the socket itself stays connected and in their own user rooms. And take them out of
+    every call (MIP-3531), before `_delete_personal_data` deletes the rows that name them there."""
     from origin.services.realtime_push import push_user_disconnect
 
     push_user_disconnect(user_id)
+    huddles.put_out_everywhere(user_id)
 
 
 def delete_account(user) -> dict:
@@ -548,6 +550,7 @@ def delete_account(user) -> dict:
 
             for team_id in solo_team_ids:
                 revoke_owned_grants(team_id)
+            huddles.end_after_commit(team_id__in=list(solo_team_ids))
 
         # Memberships end, so the person stops appearing in member
         # lists, mention pickers and capacity maths.

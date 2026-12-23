@@ -50,8 +50,8 @@ messaging and editor collaboration live in the sibling
 | `COLLAB_INTERNAL_SECRET`| with the above | Signs that push. Same value on genos-collab; must differ from `JWT_SECRET_KEY`. |
 | `SOCKETS_INTERNAL_URL`   | —        | genos-sockets' http(s) base URL for the task-comment push (MIP-1348): after a comment written outside the sockets `task_comment` handler commits (agent / MCP comment tools, undo, plain REST), sockets announces it to the project room so other people's open tasks update live. Plain `http://` only to a private host. Empty = no push. |
 | `SOCKETS_INTERNAL_SECRET`| with the above | Signs that push (HMAC-SHA256). Same value on genos-sockets; must differ from `JWT_SECRET_KEY` and `COLLAB_INTERNAL_SECRET`. |
-| `HUDDLES_ENABLED`       | —        | Calls in chats (MIP-3530). Off (the default): every huddle route answers 404 and nothing calls LiveKit. |
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | with the above | The media server, hosted or our own: its `wss://` address, and the key pair that signs join tokens and its webhooks (`POST /api/v3/huddles/webhook/`). Outside DEBUG the address must be encrypted and the secret at least 32 characters. |
+| `HUDDLES_ENABLED`       | —        | Calls in chats (MIP-3530). Off (the default): every huddle route answers 404 and nothing calls LiveKit. `reminder-tick` needs it and the three below too, with the same values: it checks the open calls against LiveKit about once a minute (MIP-3531). |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | with the above | The media server, hosted or our own: its `wss://` address, and the key pair that signs join tokens and its webhooks (`POST /api/v3/huddles/webhook/`). Outside DEBUG the address must be encrypted and the secret at least 32 characters. One LiveKit project (key pair) per environment: a `huddle-…` room this database does not know is closed. |
 | `HUDDLES_TEAM_MONTHLY_MINUTES` | no | Minutes a team's huddles may use a month, added up per person. Default 3000, a placeholder. |
 | `OPENSEARCH_HOST` / `OPENSEARCH_PORT` / `OPENSEARCH_INDEX` | — | Search engine. The index defaults to `knowledge_chunks_v1`. |
 | `OPENSEARCH_ALIAS`      | —        | The alias the app queries (default `knowledge_chunks_current`). Unset, it follows the index: any `knowledge_chunks_v<N>` keeps the shared alias (a version bump re-points it), any other name gets `<index>_current`. Set it only to choose an alias name yourself. See "Isolated search runs" below. |
@@ -179,7 +179,7 @@ Additional cron services share the same image, each defined in
 
 | Service (in `.railway/railway.ts`)  | Schedule        | Job                                            |
 | ----------------------------------- | --------------- | ---------------------------------------------- |
-| `reminder-tick`                     | every minute    | Fire due reminders and first-month trial notices  |
+| `reminder-tick`                     | every minute    | Fire due reminders and first-month trial notices; check open huddles against LiveKit |
 | `webhook-deliver`                   | every minute    | Drain the outbound webhook outbox              |
 | `email-notify`                      | every 5 min     | Drain the email notification outbox            |
 | `opensearch-reindexer`              | every 10 min    | Incremental OpenSearch reindex                 |

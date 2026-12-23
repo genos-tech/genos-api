@@ -14,6 +14,7 @@ from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMemb
 from origin.models.project.prj_models import *
 from origin.search_engine.acl_dirty import mark_projects_dirty
 from origin.serializers.project.prj_serializers import *
+from origin.services import huddles
 from origin.services.archive import archived_project_response
 from origin.services.custom_fields import CUSTOM_FIELD_TYPES, validate_field_options
 from origin.services.external_grants import external_objects_for_member
@@ -971,6 +972,7 @@ class LeaveProjectView(AuthenticatedAPIView):
             project_ids=[project.project_id],
             channels=project_chats(project.project_id),
         )
+        huddles.after_access_lost([attendee_id])
         _record_project_member(
             SecurityAction.MEMBER_REMOVED, request, project, attendee_id, via="left"
         )

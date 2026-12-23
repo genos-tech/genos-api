@@ -27,6 +27,7 @@ from origin.models.common.team_models import TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.search_engine.acl_dirty import mark_projects_dirty
+from origin.services import huddles
 from origin.services.archive import ensure_project_writable
 from origin.services.hidden_scope import (
     project_code_visibly_taken,
@@ -374,6 +375,7 @@ def remove_member(
             project_ids=[project.project_id],
             channels=pm_channels,
         )
+        huddles.after_access_lost([user_id])
         record_security_event(
             SecurityAction.MEMBER_REMOVED,
             request=request,

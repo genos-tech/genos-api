@@ -47,7 +47,7 @@ from origin.serializers.chat.unified_serializers import (
     MessageSerializer,
     attachments_prefetch,
 )
-from origin.services import group_links
+from origin.services import group_links, huddles
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
 from origin.services.channel_scope import (
@@ -1856,6 +1856,7 @@ class ChannelMemberDetailView(AuthenticatedAPIView):
             scope="channel",
             channels=[(int(channel.kind), str(channel.id))],
         )
+        huddles.after_access_lost([user_id])
         if manager_may_remove:
             # A removal by someone else leaves a trace (MIP-1371); leaving does not.
             record_security_event(

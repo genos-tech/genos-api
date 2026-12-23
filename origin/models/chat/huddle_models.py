@@ -34,6 +34,8 @@ class Huddle(models.Model):
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
+    # Since when one person has been the only one in, for ending a call somebody forgot (MIP-3531).
+    alone_since = models.DateTimeField(null=True, blank=True)
     # The finished time of everybody added up (two people for a minute = 120), for the monthly limit.
     # Kept here, not summed from the people, so it holds nothing about a person and survives them.
     participant_seconds = models.PositiveBigIntegerField(default=0)
@@ -60,7 +62,8 @@ class Huddle(models.Model):
 
 class HuddleParticipant(models.Model):
     """One person in one huddle. `id` is their identity in LiveKit: random, the same for each of their
-    tabs and devices in this huddle (a second one takes the call over), another in the next huddle."""
+    tabs and devices in this huddle (a second one takes the call over), another in the next huddle.
+    Being put out of the call changes it (`huddles._put_out`), so nothing may point at it."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     huddle = models.ForeignKey(Huddle, on_delete=models.CASCADE, related_name="participants")

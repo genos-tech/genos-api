@@ -46,7 +46,7 @@ from origin.models.common.team_models import (
     TeamMaster,
     TeamMembers,
 )
-from origin.services import erasure_log
+from origin.services import erasure_log, huddles
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +145,7 @@ def close_team_if_empty(team_id) -> bool:
         )
         if updated:
             revoke_owned_grants(team_id)
+            huddles.end_after_commit(team_id=team_id)
         return bool(updated)
 
 

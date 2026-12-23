@@ -1876,6 +1876,7 @@ origin.Huddle:
   created_at: none
   started_at: none
   ended_at: none
+  alone_since: none
   participant_seconds: none
 origin.HuddleParticipant:
   id: none
