@@ -10,6 +10,16 @@ from origin.views.common.api_key_views import (
     TeamApiKeyDetailView,
     TeamApiKeyListView,
 )
+from origin.views.common.app_session_views import (
+    AppMfaView,
+    AppPasskeyOptionsView,
+    AppPasskeyVerifyView,
+    AppPasswordView,
+    AppSecondStepOptionsView,
+    AppSecondStepView,
+    AppSessionEndView,
+    AppSessionRenewView,
+)
 from origin.views.common.app_signin_views import (
     AppConnectFinishView,
     AppConnectStartView,
@@ -307,6 +317,31 @@ urlpatterns = [
         ResendVerificationView.as_view(),
         name="resend_verification",
     ),
+    # The phone app's own session (MIP-3484). 404 while APP_SESSION_ENABLED is off.
+    path("api/v2/app/session/password/", AppPasswordView.as_view(), name="app_session_password"),
+    path("api/v2/app/session/mfa/", AppMfaView.as_view(), name="app_session_mfa"),
+    path(
+        "api/v2/app/session/passkey/options/",
+        AppPasskeyOptionsView.as_view(),
+        name="app_session_passkey_options",
+    ),
+    path(
+        "api/v2/app/session/passkey/verify/",
+        AppPasskeyVerifyView.as_view(),
+        name="app_session_passkey_verify",
+    ),
+    path(
+        "api/v2/app/session/mfa/passkey/options/",
+        AppSecondStepOptionsView.as_view(),
+        name="app_session_mfa_passkey_options",
+    ),
+    path(
+        "api/v2/app/session/mfa/passkey/",
+        AppSecondStepView.as_view(),
+        name="app_session_mfa_passkey",
+    ),
+    path("api/v2/app/session/renew/", AppSessionRenewView.as_view(), name="app_session_renew"),
+    path("api/v2/app/session/end/", AppSessionEndView.as_view(), name="app_session_end"),
     # OAuth + Integrations
     # Sign-in for the phone and desktop apps through the normal browser (MIP-3495).
     # 404 while APP_BROWSER_SIGNIN_ENABLED is off.

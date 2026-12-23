@@ -2735,6 +2735,10 @@ PASSKEYS_ENABLED = _env_on("PASSKEYS_ENABLED")
 # `/api/v2/oauth/app/` route then answers 404 and the web sign-in is what it was. The only setting;
 # the apps and their return addresses are a fixed list in `services/app_signin.py`.
 APP_BROWSER_SIGNIN_ENABLED = _env_on("APP_BROWSER_SIGNIN_ENABLED")
+# The phone app's own session (MIP-3484): sign in, renew, end. Off until APP_SESSION_ENABLED: every
+# `/api/v2/app/session/` route then answers 404 and a phone sign-in through the browser is refused
+# at the start. Turning it off again pauses the sessions; it does not end them.
+APP_SESSION_ENABLED = _env_on("APP_SESSION_ENABLED")
 MCP_OAUTH_ENABLED = _env_on("MCP_OAUTH_ENABLED")
 # Client metadata documents make the server fetch an address a stranger names. Off until it
 # is wanted (DCR alone satisfies the MCP spec); the probe (MIP-1076) says which clients need it.

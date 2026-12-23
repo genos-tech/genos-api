@@ -494,8 +494,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             signin_backoff.note_failure(email, request)
             _record_signin_failed(request, email, reason="bad_credentials")
             raise
-        data = response.data
         signin_backoff.clear(email)
+        return self.signed_in(request, response.data)
+
+    def signed_in(self, request, data) -> JsonResponse:
+        """The answer once the password is right. The phone app has its own (`app_session_views`)."""
         record_security_event(
             SecurityAction.SIGNIN_SUCCEEDED,
             request=request,

@@ -39,6 +39,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
+from origin.models.common.app_session_models import AppSession
 from origin.models.common.schedule_models import MemberSchedule, MemberScheduleSeed
 from origin.models.common.team_models import TeamMembers
 from origin.models.common.trial_models import CoreTrial
@@ -204,13 +205,17 @@ def pending_members(*, now: datetime | None = None, limit: int = SEED_BATCH) -> 
     recent = OutstandingToken.objects.filter(
         user_id=OuterRef("pk"), created_at__gte=now - ACTIVE_WITHIN
     )
+    # The phone app's renewals leave no refresh token (MIP-3484).
+    recent_phone = AppSession.objects.filter(
+        user_id=OuterRef("pk"), ts_renewed_at__gte=now - ACTIVE_WITHIN
+    )
     in_a_team = TeamMembers.objects.filter(
         attendee_id=OuterRef("pk"), is_deleted=False, team__isnull=False, team__is_deleted=False
     )
     seeded = MemberScheduleSeed.objects.filter(user_id=OuterRef("pk"))
     members = (
         CustomUser.objects.filter(is_active=True, is_deleted=False, is_demo=False)
-        .filter(Exists(recent), Exists(in_a_team))
+        .filter(Exists(recent) | Exists(recent_phone), Exists(in_a_team))
         .exclude(Exists(seeded))
     )
     # MIP-1226: leave out the members who certainly cannot have schedules, in SQL, so they never

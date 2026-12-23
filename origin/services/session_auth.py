@@ -17,6 +17,8 @@ from rest_framework_simplejwt.exceptions import AuthenticationFailed
 
 VERSION_CLAIM = "tv"
 FAMILY_CLAIM = "fam"
+# Only on the access tokens of an app session: which renewal made it (`services/app_sessions.py`).
+APP_GENERATION_CLAIM = "app_gen"
 
 
 def session_is_current(user, token) -> bool:
@@ -33,4 +35,8 @@ class SessionJWTAuthentication(JWTAuthentication):
         # The user row is already loaded: this costs no query.
         if not session_is_current(user, validated_token):
             raise AuthenticationFailed("This session has ended.", code="session_ended")
+        if APP_GENERATION_CLAIM in validated_token:
+            from origin.services import app_sessions  # noqa: PLC0415 - it imports this module
+
+            app_sessions.note_delivered(validated_token)
         return user

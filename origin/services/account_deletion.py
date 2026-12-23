@@ -64,6 +64,7 @@ from origin.models.chat.personal_tag_models import PersonalChannelTag
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup
 from origin.models.chat.unified_models import ReadCursor
 from origin.models.common.api_key_models import ApiKey
+from origin.models.common.app_session_models import AppSession
 from origin.models.common.app_signin_models import AppSignInGrant
 from origin.models.common.briefing_models import MemberBriefingState
 from origin.models.common.erasure_models import ErasureObjectType
@@ -285,6 +286,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     WebAuthnUserHandle.objects.filter(user=user).delete()
     # A browser sign-in still on its way to an app (MIP-3495).
     AppSignInGrant.objects.filter(user=user).delete()
+    # Signed-in phones (MIP-3484).
+    AppSession.objects.filter(user=user).delete()
     # OAuth grants hold live third-party refresh tokens. With OAUTH_REVOKE_ON_DISCONNECT on they are
     # also revoked at the provider, once the erasure commits (MIP-1790); off, this is the plain delete.
     grants = oauth_revoke.capture(ConnectedAccount.objects.filter(user=user))

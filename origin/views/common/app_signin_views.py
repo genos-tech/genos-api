@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Optional
 
 from django.conf import settings
@@ -36,6 +37,7 @@ from origin.models.common.app_signin_models import AppSignInKind
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import CustomUser
 from origin.services import (
+    app_sessions,
     app_signin,
     github_app,
     github_app_link,
@@ -50,6 +52,7 @@ from origin.services.throttles import AuthThrottle
 from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.utils.request_validators import as_uuid, body_object
 
+from .app_session_views import app_session_response, sent_by_browser
 from .auth_views import _origin_allowed, _set_refresh_cookie
 from .oauth_views import (
     OAuthCallbackView,
@@ -113,16 +116,35 @@ class WebCookieSession:
         return response
 
 
-# One entry for each kind of session an app may name in `app_signin.NATIVE_APPS`. The phone's
-# (`app_signin.SESSION_APP`, MIP-3484) is an object with these two methods, added here; nothing
-# else in this flow changes. Until then a phone sign-in is refused before the browser opens the
-# provider.
-SESSION_MAKERS = {app_signin.SESSION_WEB_COOKIE: WebCookieSession()}
+class PhoneAppSession:
+    """The phone app keeps a renewal token of its own (MIP-3484, `services/app_sessions.py`)."""
+
+    def caller_allowed(self, request: Request) -> bool:
+        """This answer holds the renewal token, so it is never given to a web page, ours included."""
+        return not sent_by_browser(request)
+
+    def respond(self, *, user, auth_time: int) -> Response:
+        return app_session_response(
+            user,
+            client_id=app_signin.PHONE,
+            authenticated_at=datetime.fromtimestamp(auth_time, tz=UTC),
+        )
+
+
+# One entry for each kind of session an app may name in `app_signin.NATIVE_APPS`: an object with
+# these two methods.
+SESSION_MAKERS = {
+    app_signin.SESSION_WEB_COOKIE: WebCookieSession(),
+    app_signin.SESSION_APP: PhoneAppSession(),
+}
 
 
 def _session_maker(client_id):
     app = app_signin.NATIVE_APPS.get(client_id) if isinstance(client_id, str) else None
-    return SESSION_MAKERS.get(app.session) if app else None
+    maker = SESSION_MAKERS.get(app.session) if app else None
+    if isinstance(maker, PhoneAppSession) and not app_sessions.is_enabled():
+        return None  # so a phone sign-in is refused before the browser opens the provider
+    return maker
 
 
 # ---- shared ------------------------------------------------------------------------------------

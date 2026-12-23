@@ -74,11 +74,17 @@ def _options(challenge, allow) -> dict:
     return json.loads(options_to_json(options))
 
 
-def begin_signin() -> tuple[str, dict]:
+# The sign-ins that name no account: the web's and the phone app's.
+_ANONYMOUS = frozenset({"signin", "app_signin"})
+
+
+def begin_signin(purpose: str = "signin") -> tuple[str, dict]:
     """(challenge_id, request options) for a sign-in. No account is named and no credential is
     listed (discoverable credentials), so this answers the same for everyone."""
+    if purpose not in _ANONYMOUS:
+        raise ValueError(purpose)
     passkeys.rp_id()  # a bad setting must not leave a challenge behind
-    challenge = passkey_challenges.issue("signin")
+    challenge = passkey_challenges.issue(purpose)
     return challenge.challenge_id, _options(challenge, [])
 
 
@@ -86,7 +92,7 @@ def begin_for_user(user, purpose: str) -> tuple[str, dict]:
     """(challenge_id, request options) bound to `user`, listing only their usable passkeys.
     Raises `NoPasskeys`. Only for the second step (the password was just proved) and for a
     signed-in person: listing credential ids to anyone else would be an account probe."""
-    if purpose not in ("second_step", "reauth"):
+    if purpose not in ("second_step", "app_second_step", "reauth"):
         raise ValueError(purpose)
     rows = list(_usable(user).values_list("credential_id", "transports"))
     if not rows:
@@ -156,9 +162,9 @@ def verify(credential, challenge_id, purpose: str, *, user=None, request=None) -
     """The passkey that signed the challenge, or `AuthRefused`. `user` is required for
     `second_step` and `reauth` (the challenge is bound to them) and absent for `signin`.
     Raises `passkey_challenges.ChallengeStoreUnavailable` when the cache is down."""
-    if purpose == "signin" and user is not None:
+    if purpose in _ANONYMOUS and user is not None:
         raise ValueError("a sign-in names no account")
-    if purpose != "signin" and user is None:
+    if purpose not in _ANONYMOUS and user is None:
         raise ValueError("this ceremony needs the account")
     expected = passkey_challenges.consume(challenge_id, purpose, user.pk if user else None)
     if expected is None:
