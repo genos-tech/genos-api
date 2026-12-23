@@ -30,13 +30,20 @@ note: a task note, an explicit grant or a project member row; a personal note, i
 explicit grant or a reader of the team folder it is filed in; a chat note, an explicit grant or
 a member of its chat by the chat rule (`chat_note_member_q`).
 
-A comment row (an @mention of someone in a comment, the "X commented" row of a participant,
-MIP-1599, or a reaction on a comment, told to its author, MIP-1609) is a row of the task's project chat, which the recipient may not be able to open
-although they can open the TASK (the assignee or reporter who is not on the project). The row is
-about the task, so what that person is shown follows the task's rule too: the feed keeps the row
-(`task_readable_comment_row_ids`) and the push and the email link to the task, not to a chat that
-answers 404 (`task_links`), and only while they can still open the task. Nothing else of the chat
-is opened by that: not the chat, not its messages, not a reply under the task's card.
+Two kinds of row of a PROJECT chat are about a task, and follow the task's rule as well as the
+chat's (`task_row_ids`):
+
+  * a comment row: an @mention of someone in a task comment, the "X commented" row of a
+    participant (MIP-1599) or a reaction on a comment, told to its author (MIP-1609);
+  * the "X replied" row of a reply typed under the task's card, which the task's holders are told
+    of as they are of a comment (`v3_activity.thread_participant_ids`, MIP-3560).
+
+The recipient may not be able to open the project chat although they can open the TASK (the
+assignee or reporter who is not on the project). For them the feed keeps the row
+(`task_readable_row_ids`) and the feed, the push and the email link to the task (`task_links`),
+only while they can still open it. Nothing else of the chat is opened by that: not the chat, not
+its messages. A row of any other kind of chat follows that chat's rule, whatever its message
+names.
 """
 
 from __future__ import annotations
@@ -44,9 +51,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable
 
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 
-from origin.models.chat.unified_models import ActivityType
+from origin.models.chat.unified_models import Activity, ActivityType, Channel, ChannelKind, Message
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
     SURFACE_PERSONAL_NOTE,
@@ -102,11 +109,32 @@ _NOTE_TYPE = {SURFACE_PERSONAL_NOTE: 1, SURFACE_TASK_NOTE: 2, SURFACE_CHAT_NOTE:
 NOTE_SURFACES = frozenset(_NOTE_TYPE)
 
 
+def _channels_of(activities: list) -> dict:
+    """`{channel id: (kind, project id)}` of the chats of `activities`. No query for a row whose
+    channel is already loaded (every producer builds its rows with it), one for all the rest."""
+    out: dict = {}
+    for act in activities:
+        if act.channel_id and Activity.channel.is_cached(act) and act.channel is not None:
+            out[act.channel_id] = (act.channel.kind, act.channel.project_id)
+    missing = {a.channel_id for a in activities if a.channel_id} - out.keys()
+    if missing:
+        for channel_id, kind, project_id in Channel.objects.filter(id__in=missing).values_list(
+            "id", "kind", "project_id"
+        ):
+            out[channel_id] = (kind, project_id)
+    return out
+
+
+def _is_project_chat(channels: dict, act) -> bool:
+    return channels.get(act.channel_id, (None, None))[0] == ChannelKind.PM
+
+
 def _target_of(act) -> Any:
     """What an @mention row is about, as `(kind, id)` (`kind` is "task", or a note type: 1
     personal, 2 task note, 3 chat note), the id None
     when its host names none that parses (the row is then judged unreadable, as the feed does),
-    or `_NO_TARGET` for a row this does not cover."""
+    or `_NO_TARGET` for a row this does not cover. A message row is covered only in a project
+    chat, which the caller checks."""
     if getattr(act, "activity_type", None) != ActivityType.MENTION:
         return _NO_TARGET
     if act.surface_type is not None:
@@ -125,14 +153,14 @@ def _target_of(act) -> Any:
 def _candidates(activities: Iterable[Any]) -> dict[Any, tuple[str, Any, int | None]]:
     """`{activity id: (recipient id, kind, task or note id)}` for the rows this covers. No query
     for a row whose message is already loaded (every producer builds its rows with it)."""
-    out: dict[Any, tuple[str, Any, int | None]] = {}
-    for act in activities:
-        if act is None:
-            continue
-        target = _target_of(act)
-        if target is not _NO_TARGET:
-            out[act.id] = (str(act.recipient_id), target[0], target[1])
-    return out
+    found = [(a, _target_of(a)) for a in activities if a is not None]
+    found = [(a, target) for a, target in found if target is not _NO_TARGET]
+    channels = _channels_of([a for a, _ in found if a.surface_type is None])
+    return {
+        act.id: (str(act.recipient_id), target[0], target[1])
+        for act, target in found
+        if act.surface_type is not None or _is_project_chat(channels, act)
+    }
 
 
 def task_reader_pairs(
@@ -231,42 +259,101 @@ def minimal_card_activity_ids(activities: Iterable[Any]) -> set:
 
 
 # A comment row: the comment is mirrored into the project chat as a reply carrying its number
-# (`metadata.taskCommentId`), the same test `unread_digest` uses for "a comment on the task". The
-# rows written for it are the @mention of someone in it, the participant's "X commented"
-# (THREAD_REPLY) and a REACTION on it, which is told to the comment's author (MIP-1609). A row on
-# any other message of that chat (a reply under the task card, a plain chat message) is the chat's
-# content and is never judged by the task's rule.
+# (`metadata.taskCommentId`, which only the server writes), the same test `unread_digest` uses for
+# "a comment on the task". The rows written for it are the @mention of someone in it, the
+# participant's "X commented" (THREAD_REPLY) and a REACTION on it, which is told to the comment's
+# author (MIP-1609).
 COMMENT_ROW_TYPES = (ActivityType.MENTION, ActivityType.THREAD_REPLY, ActivityType.REACTION)
 COMMENT_ROW_Q = Q(
     activity_type__in=COMMENT_ROW_TYPES,
     surface_type__isnull=True,
+    channel__kind=ChannelKind.PM,
     message__task_id__isnull=False,
     message__metadata__has_key="taskCommentId",
 )
+# The "X replied" row of a reply typed under a task's card: the card is the thread's root, and its
+# task is one of the chat's own project.
+CARD_REPLY_Q = Q(
+    activity_type=ActivityType.THREAD_REPLY,
+    surface_type__isnull=True,
+    channel__kind=ChannelKind.PM,
+    message__thread_root__task_id__isnull=False,
+    message__thread_root__task__project_id=F("channel__project_id"),
+)
+TASK_ROW_Q = COMMENT_ROW_Q | CARD_REPLY_Q
 
 
-def is_comment_row(act) -> bool:
-    if getattr(act, "activity_type", None) not in COMMENT_ROW_TYPES:
-        return False
-    if act.surface_type is not None or not act.message_id:
-        return False
-    message = act.message
+def _has_comment_number(message) -> bool:
     metadata = getattr(message, "metadata", None)
     return getattr(message, "task_id", None) is not None and (
         isinstance(metadata, dict) and "taskCommentId" in metadata
     )
 
 
-def task_readable_comment_row_ids(user_id: Any, rows, *, limit: int) -> set:
-    """Among the comment rows in `rows` (a queryset of the caller's own `Activity` rows in chats
-    they cannot read), the ids whose task `user_id` can open: the activity feed keeps them
-    (MIP-1598, and the participant row since MIP-1599). The row is about the task, so the task's
-    rule decides, and it is the card's (`task_reader_pairs`). One query for the newest `limit`
+def is_comment_row(act) -> bool:
+    """One row, as `COMMENT_ROW_Q`."""
+    if getattr(act, "activity_type", None) not in COMMENT_ROW_TYPES:
+        return False
+    if act.surface_type is not None or not act.message_id:
+        return False
+    return _has_comment_number(act.message) and _is_project_chat(_channels_of([act]), act)
+
+
+def _may_be_task_row(act) -> bool:
+    """Whether a row could follow a task's rule, from what it already holds (no query)."""
+    if act is None or getattr(act, "activity_type", None) not in COMMENT_ROW_TYPES:
+        return False
+    if act.surface_type is not None or not act.message_id:
+        return False
+    return _has_comment_number(act.message) or (
+        act.activity_type == ActivityType.THREAD_REPLY and act.message.thread_root_id is not None
+    )
+
+
+def _tasks_of(rows: list, channels: dict) -> dict:
+    """`{activity id: task id}` for rows of project chats that passed `_may_be_task_row`: a
+    comment's task, else the task of the card the reply is under (`CARD_REPLY_Q`). One query
+    however many replies, none for comments."""
+    out = {a.id: _as_int(a.message.task_id) for a in rows if _has_comment_number(a.message)}
+    replies = [a for a in rows if a.id not in out]
+    if replies:
+        cards = {
+            card_id: (task_id, project_id)
+            for card_id, task_id, project_id in Message.objects.filter(
+                id__in={a.message.thread_root_id for a in replies}, task_id__isnull=False
+            ).values_list("id", "task_id", "task__project_id")
+        }
+        for act in replies:
+            task_id, project_id = cards.get(act.message.thread_root_id, (None, None))
+            if project_id is not None and project_id == channels[act.channel_id][1]:
+                out[act.id] = task_id
+    return out
+
+
+def task_row_ids(activities: Iterable[Any]) -> dict:
+    """`{activity id: task id}` for the rows, among `activities`, of a chat message that follow
+    the task's rule as well as the chat's (`TASK_ROW_Q`, in Python). At most two queries."""
+    rows = [a for a in activities if _may_be_task_row(a)]
+    channels = _channels_of(rows)
+    return _tasks_of([a for a in rows if _is_project_chat(channels, a)], channels)
+
+
+def task_readable_row_ids(user_id: Any, rows, *, limit: int) -> set:
+    """Among the task rows (`TASK_ROW_Q`) in `rows` (a queryset of the caller's own `Activity`
+    rows in chats they cannot read), the ids whose task `user_id` can open: the activity feed
+    keeps them (MIP-1598, MIP-1599, MIP-3560). The row is about the task, so the task's rule
+    decides, and it is the card's (`task_reader_pairs`). One query for the newest `limit`
     candidates and three for the rule."""
     candidates = tuple(
-        rows.filter(COMMENT_ROW_Q)
+        rows.filter(TASK_ROW_Q)
+        .annotate(
+            row_task_id=Case(
+                When(COMMENT_ROW_Q, then=F("message__task_id")),
+                default=F("message__thread_root__task_id"),
+            )
+        )
         .order_by("-ts_created_at", "-id")
-        .values_list("id", "message__task_id")[:limit]
+        .values_list("id", "row_task_id")[:limit]
     )
     if not candidates:
         return set()
@@ -275,48 +362,51 @@ def task_readable_comment_row_ids(user_id: Any, rows, *, limit: int) -> set:
 
 
 def task_links(activities: Iterable[Any], *, skip: Iterable[Any] = ()) -> dict:
-    """`{activity id: link to the task}` for the comment rows (an @mention in a comment, a
-    participant's "X commented", or a reaction on a comment) whose recipient can open the task and not the project chat it is
-    mirrored into (a project chat is read by a project member row: the assignee or reporter who is
-    not on the project, or the project's owner with no row, cannot open it). The push and the
-    email would link to that chat, which answers 404 for them.
+    """`{activity id: link to the task}` for the task rows (`task_row_ids`) whose recipient can
+    open the task and not the project chat the row is in (a project chat is read by a project
+    member row: the assignee or reporter who is not on the project, or the project's owner with
+    no row, cannot open it). The push, the email and the feed link there, not to the chat, which
+    answers 404 for them.
 
-    Only for someone who can open the task NOW (`task_reader_pairs`): a participant row is stored
-    for good, and a person who has since lost the task is given no link into it. `skip`: the ids
-    already shown the minimal card (they link to nothing). A fixed number of queries however many
-    rows: two for the tasks and the project members, three to five for the rule, none when no row
-    is a comment row."""
+    Only for someone who can open the task NOW (`task_reader_pairs`): a row is stored for good,
+    and a person who has since lost the task is given no link into it. `skip`: the ids already
+    shown the minimal card (they link to nothing). A fixed number of queries however many rows:
+    none when no row could be a task row, one when every recipient is on the chat's project."""
     from origin.models.project.prj_models import ProjectMembers
     from origin.models.task.task_models import TaskMaster
 
     skip = set(skip)
-    rows = {
-        a.id: (str(a.recipient_id), _as_int(a.message.task_id))
-        for a in activities
-        if a is not None and a.id not in skip and is_comment_row(a)
-    }
+    rows = [a for a in activities if _may_be_task_row(a) and a.id not in skip]
     if not rows:
         return {}
-    tasks = {t for _, t in rows.values() if t is not None}
+    channels = _channels_of(rows)
+    rows = [a for a in rows if _is_project_chat(channels, a)]
+    if not rows:
+        return {}
+    on_chat = {
+        (str(attendee), project)
+        for attendee, project in ProjectMembers.objects.filter(
+            attendee_id__in={a.recipient_id for a in rows},
+            project_id__in={channels[a.channel_id][1] for a in rows},
+        ).values_list("attendee_id", "project_id")
+    }
+    rows = [a for a in rows if (str(a.recipient_id), channels[a.channel_id][1]) not in on_chat]
+    if not rows:
+        return {}
+    tasks_of = _tasks_of(rows, channels)
+    if not tasks_of:
+        return {}
     projects = dict(
-        TaskMaster.objects.filter(task_id__in=tasks, is_deleted=False).values_list(
+        TaskMaster.objects.filter(task_id__in=set(tasks_of.values()), is_deleted=False).values_list(
             "task_id", "project_id"
         )
     )
-    readable = task_reader_pairs({r for r, _ in rows.values()}, tasks)
-    on_project = {
-        (str(attendee), project)
-        for attendee, project in ProjectMembers.objects.filter(
-            attendee_id__in={r for r, _ in rows.values()},
-            project_id__in={p for p in projects.values() if p is not None},
-        ).values_list("attendee_id", "project_id")
-    }
+    who = {a.id: str(a.recipient_id) for a in rows}
+    readable = task_reader_pairs({who[i] for i in tasks_of}, set(tasks_of.values()))
     return {
         act_id: f"/workspace/tasks/project/{projects[task]}/task/{task}"
-        for act_id, (recipient, task) in rows.items()
-        if projects.get(task) is not None
-        and (recipient, task) in readable
-        and (recipient, projects[task]) not in on_project
+        for act_id, task in tasks_of.items()
+        if projects.get(task) is not None and (who[act_id], task) in readable
     }
 
 

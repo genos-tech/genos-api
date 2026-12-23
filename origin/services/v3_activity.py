@@ -844,10 +844,19 @@ def thread_participant_ids(*, reply: Message, parent: Message, actor: CustomUser
     # who hold the task are told as they are of a task comment, not only whoever happens to
     # have written in the thread (MIP-3054). The card's sender is whoever CREATED the task, so
     # a reporter who is someone else, or an assignee who never replied, was told of nothing.
+    # Holders outside the chat are told under the card of a live task of the chat's own project:
+    # their rows are the ones the feed, the push and the email link to the task
+    # (`activity_minimal_card.CARD_REPLY_Q`). Under another card (one that stayed behind when its
+    # task moved) only the holders who read the chat are told.
     if channel.kind == ChannelKind.PM:
-        participants |= _task_stakeholders(
-            Message.objects.filter(id=root_id).values_list("task_id", flat=True).first()
-        )
+        task_id, project_id = Message.objects.filter(
+            id=root_id, task__is_deleted=False
+        ).values_list("task_id", "task__project_id").first() or (None, None)
+        holders = _task_stakeholders(task_id)
+        if holders and project_id != channel.project_id:
+            readers = chat_member_rows(channel).filter(user_id__in=holders)
+            holders = {str(u) for u in readers.values_list("user_id", flat=True)}
+        participants |= holders
     participants.discard(actor_id)
     return participants
 
