@@ -179,6 +179,17 @@ def _resolve_object_team(object_type, object_id):
     return str(row["team_id"]) if row and row["team_id"] else None
 
 
+def canonical_object_id(object_type, object_id) -> str:
+    """The one spelling a share's `object_id` is stored and compared in (MIP-3475).
+
+    Text that is no id of this type stays as it is.
+    """
+    try:
+        return str(_object_key(object_type, object_id))
+    except (TypeError, ValueError):
+        return str(object_id)
+
+
 def object_display_name(object_type, object_id) -> str:
     """What to call this object in a notice. Empty when it has no name.
 
@@ -288,7 +299,10 @@ def externally_shared(object_type, object_id) -> bool:
     if object_id is None:
         return False
     return (
-        ExternalGrant.objects.filter(object_type=object_type, object_id=str(object_id))
+        ExternalGrant.objects.filter(
+            object_type=object_type,
+            object_id=canonical_object_id(object_type, object_id),
+        )
         .filter(status__in=(ShareStatus.PENDING, ShareStatus.ACTIVE))
         .exists()
     )
@@ -328,6 +342,12 @@ def lock_team_shares(team_ids) -> list[ExternalGrant]:
 def _owner_team_live_or_raise(grant: ExternalGrant) -> None:
     """A closed team lends nothing: its shares are ended, or about to be."""
     if not TeamMaster.objects.filter(team_id=grant.owner_team_id, is_deleted=False).exists():
+        raise ExternalGrantError("not_found")
+
+
+def _object_live_or_raise(grant: ExternalGrant) -> None:
+    """A deleted chat or project is not taken on. The offer stays, for when a chat is restored."""
+    if _resolve_object_team(grant.object_type, grant.object_id) != str(grant.owner_team_id):
         raise ExternalGrantError("not_found")
 
 
@@ -386,6 +406,7 @@ def offer_grant(
         raise ExternalGrantError("bad_role")
     if object_type not in ExternalGrant.ObjectType.values:
         raise ExternalGrantError("bad_object")
+    owner_team_id = as_uuid(owner_team_id) or owner_team_id
 
     _manager_or_raise(owner_team_id, actor)
 
@@ -405,7 +426,7 @@ def offer_grant(
         _note_folder_shareable_or_raise(object_id)
 
     connection = get_connection(owner_team_id, guest_team_id)
-    object_id = str(object_id)
+    object_id = canonical_object_id(object_type, object_id)
 
     from origin.services.cross_team_notices import notify_share_offer
 
@@ -414,11 +435,10 @@ def offer_grant(
         if lock_connection_status(connection.pk) != ShareStatus.ACTIVE:
             raise ExternalGrantError("not_connected")
         _manager_or_raise(owner_team_id, actor)
-        grant = (
-            ExternalGrant.objects.select_for_update()
-            .filter(guest_team_id=guest_team_id, object_type=object_type, object_id=object_id)
-            .first()
-        )
+        # Asked again under the lock: a permanent delete of a chat takes the same one.
+        if _resolve_object_team(object_type, object_id) != str(owner_team_id):
+            raise ExternalGrantError("bad_object")
+        grant = _lock_offered_share(guest_team_id, object_type, object_id)
         if grant is None:
             grant = ExternalGrant.objects.create(
                 connection=connection,
@@ -431,10 +451,14 @@ def offer_grant(
                 invited_by=actor,
             )
         elif grant.status == ShareStatus.ACTIVE:
+            if grant.object_id != object_id:
+                grant.object_id = object_id
+                grant.save(update_fields=["object_id", "ts_updated_at"])
             return grant
         else:
             grant.connection = connection
             grant.owner_team_id = owner_team_id
+            grant.object_id = object_id
             grant.role_ceiling = role_ceiling
             grant.status = ShareStatus.PENDING
             grant.invited_by = actor
@@ -443,6 +467,7 @@ def offer_grant(
                 update_fields=[
                     "connection",
                     "owner_team",
+                    "object_id",
                     "role_ceiling",
                     "status",
                     "invited_by",
@@ -457,6 +482,27 @@ def offer_grant(
     # only place a grant is created makes that impossible to repeat.
     notify_share_offer(grant, actor)
     return grant
+
+
+def _lock_offered_share(guest_team_id, object_type, object_id) -> ExternalGrant | None:
+    """Lock the guest team's share of this object, if it has one.
+
+    A row stored in another spelling of the id counts: the offer reuses it and rewrites it.
+    """
+    theirs = ExternalGrant.objects.filter(guest_team_id=guest_team_id, object_type=object_type)
+    pk = theirs.filter(object_id=object_id).values_list("pk", flat=True).first()
+    if pk is None:
+        pk = next(
+            (
+                key
+                for key, spelled in theirs.order_by("pk").values_list("pk", "object_id")
+                if canonical_object_id(object_type, spelled) == object_id
+            ),
+            None,
+        )
+    if pk is None:
+        return None
+    return ExternalGrant.objects.select_for_update().filter(pk=pk).first()
 
 
 def respond_to_grant(grant: ExternalGrant, actor, accept: bool) -> ExternalGrant:
@@ -496,6 +542,7 @@ def respond_to_grant(grant: ExternalGrant, actor, accept: bool) -> ExternalGrant
             raise ExternalGrantError("not_connected")
         if accept:
             _owner_team_live_or_raise(grant)
+            _object_live_or_raise(grant)
         _lock_memberships(grant.guest_team_id, [getattr(actor, "id", None)])
         _manager_or_raise(grant.guest_team_id, actor)
         grant.status = ShareStatus.ACTIVE if accept else ShareStatus.DECLINED
@@ -607,7 +654,7 @@ def active_grant(object_type, object_id, guest_team_id) -> ExternalGrant | None:
         return None
     return ExternalGrant.objects.filter(
         object_type=object_type,
-        object_id=str(object_id),
+        object_id=canonical_object_id(object_type, object_id),
         guest_team_id=guest_team_id,
         status=ShareStatus.ACTIVE,
     ).first()
@@ -624,7 +671,7 @@ def active_grants_for_object(object_type, object_id):
         return ExternalGrant.objects.none()
     return ExternalGrant.objects.filter(
         object_type=object_type,
-        object_id=str(object_id),
+        object_id=canonical_object_id(object_type, object_id),
         status=ShareStatus.ACTIVE,
     )
 
@@ -729,7 +776,7 @@ def visible_shares_for_object(object_type, object_id, user) -> list[dict]:
     host_manager = owner_team is not None and can_manage(resolve_team_role(owner_team, user_id))
     for grant in ExternalGrant.objects.filter(
         object_type=object_type,
-        object_id=str(object_id),
+        object_id=canonical_object_id(object_type, object_id),
     ).exclude(status=ShareStatus.DECLINED):
         team = TeamMaster.objects.filter(team_id=grant.guest_team_id, is_deleted=False).first()
         if team is None:
@@ -829,7 +876,7 @@ def may_read_object_shares(object_type, object_id, user) -> bool:
     return any(
         is_team_member(g.guest_team_id, user_id)
         for g in ExternalGrant.objects.filter(
-            object_type=object_type, object_id=str(object_id)
+            object_type=object_type, object_id=canonical_object_id(object_type, object_id)
         ).exclude(status=ShareStatus.DECLINED)
     )
 
@@ -965,7 +1012,8 @@ def external_objects_by_type(
     )
     offered: dict[str, dict[str, ExternalGrant]] = {kind: {} for kind in object_types}
     for grant in grants:
-        offered[grant.object_type][str(grant.object_id)] = grant
+        key = canonical_object_id(grant.object_type, grant.object_id)
+        offered[grant.object_type][key] = grant
     for kind, by_object in offered.items():
         if not by_object:
             continue

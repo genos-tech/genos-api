@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 
 from origin.models.common.team_models import (
     ExternalGrant,
@@ -107,6 +108,18 @@ def lock_connection_status(connection_id) -> str | None:
         .filter(pk=connection_id)
         .values_list("status", flat=True)
         .first()
+    )
+
+
+def lock_team_connections(team_id) -> None:
+    """Lock every connection this team is on, until the transaction ends.
+
+    In pair order, the order a writer that takes several of them uses."""
+    list(
+        TeamConnection.objects.select_for_update(no_key=True)
+        .filter(Q(team_lo_id=team_id) | Q(team_hi_id=team_id))
+        .order_by("team_lo_id", "team_hi_id")
+        .values_list("pk", flat=True)
     )
 
 
