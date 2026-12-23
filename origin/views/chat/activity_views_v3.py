@@ -173,8 +173,7 @@ def _refused_entity_key(user, team_id, surface_type, entity_key, meta) -> Respon
     a task or note the caller cannot open, or that `meta` does not name, answers as missing.
     Whether the person MENTIONED may open it is not asked here (MIP-1593).
     """
-    from origin.models.task.task_models import TaskMaster
-    from origin.views.utils.scope_guards import can_access_task
+    from origin.views.utils.scope_guards import can_name_task
 
     meta = meta if isinstance(meta, dict) else {}
     parts = str(entity_key).split(":")
@@ -202,11 +201,9 @@ def _refused_entity_key(user, team_id, surface_type, entity_key, meta) -> Respon
     if surface_type == 5:
         meta_task = as_int(meta.get("taskId"))
         task_id = key_ref if kind == "task" else meta_task
-        if task_id is None or (meta_task is not None and meta_task != task_id):
+        if task_id is None or (meta.get("taskId") is not None and meta_task != task_id):
             return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
-        if not TaskMaster.objects.filter(
-            task_id=task_id, team_id=team_id
-        ).exists() or not can_access_task(task_id, user.id):
+        if not can_name_task(task_id, user.id, team_id):
             return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
         return None
 
@@ -214,6 +211,38 @@ def _refused_entity_key(user, team_id, surface_type, entity_key, meta) -> Respon
     if kind == "note" and as_int(meta.get("noteId")) != key_ref:
         return Response({"error": "Note not found."}, status=status.HTTP_404_NOT_FOUND)
     return None
+
+
+def _checked_task_meta(user, team_id, surface_type, meta) -> dict:
+    """The caller's `meta` as a surface row may carry it.
+
+    `taskId` stays when `user` may name the task (`can_name_task`), or when it is the task of the
+    task note the row is about: a note can be shared with someone who is not on its task's
+    project, and its rows still lead to the task. A refused `taskId` takes `projectId` with it;
+    with no `taskId`, `projectId` stays (the route to a project note that has no task). The
+    caller's `displayId` is never kept: the producer reads it, and `projectId`, from the task.
+
+    Call it only after `_unreadable_note`: the note exception trusts that `user` reads the note.
+    """
+    from origin.views.utils.scope_guards import can_name_task, is_task_of_team
+
+    meta = dict(meta) if isinstance(meta, dict) else {}
+    meta.pop("displayId", None)
+    if meta.get("taskId") is None:
+        return meta
+    task_id = as_int(meta.pop("taskId"))
+    meta.pop("projectId", None)
+    if task_id is None:
+        return meta
+    allowed = can_name_task(task_id, user.id, team_id)
+    note_id = as_int(meta.get("noteId"))
+    if not allowed and surface_type == SURFACE_TASK_NOTE and note_id is not None:
+        own = TaskNoteMaster.objects.filter(note_id=note_id, team_id=team_id, task_id=task_id)
+        allowed = own.exists() and is_task_of_team(task_id, team_id)
+    if allowed:
+        # Stored as the number that was checked, however it was written.
+        meta["taskId"] = task_id
+    return meta
 
 
 def _parse_since(raw):
@@ -720,7 +749,7 @@ class ActivitySurfaceView(AuthenticatedAPIView):
             entity_key=str(entity_key),
             newly_mentioned_user_ids=data.get("newly_mentioned_user_ids") or [],
             removed_user_ids=data.get("removed_user_ids") or [],
-            meta=data.get("meta") or {},
+            meta=_checked_task_meta(request.user, team_id, surface_type, data.get("meta")),
         )
         # Web Push for the away recipients of these surface (task-body /
         # note) mentions. `rows` is only the genuinely-new mentions, so a
@@ -795,7 +824,7 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
             actor=request.user,
             surface_type=surface_type,
             entity_key=str(entity_key),
-            meta=data.get("meta") or {},
+            meta=_checked_task_meta(request.user, team_id, surface_type, data.get("meta")),
             mentioned_user_ids=data.get("mentioned_user_ids") or [],
         )
         from origin.services.webpush_dispatch import schedule_push_for_activities

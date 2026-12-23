@@ -25,12 +25,10 @@ from typing import NamedTuple
 
 from django.db import transaction
 from django.db.models import F
-from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageMention
-from origin.models.task.task_models import TaskMaster
 from origin.services import (
     chat_drafts,
     message_tombstone,
@@ -40,7 +38,7 @@ from origin.services import (
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
 from origin.services.deleted_account_channel_owners import acts_as_owner
-from origin.views.utils.scope_guards import can_access_task
+from origin.views.utils.scope_guards import can_name_task
 
 BODY_REFUSAL = "body must be a non-empty list of blocks."
 
@@ -86,12 +84,8 @@ def _checked_task_metadata(actor, channel: Channel, metadata: dict) -> dict:
     except (TypeError, ValueError, OverflowError):
         task_id = None
     if task_id is not None:
-        of_the_chat = TaskMaster.objects.annotate(
-            _team=Coalesce("project__team_id", "team_id")
-        ).filter(task_id=task_id, _team=channel.team_id)
-        if channel.kind == ChannelKind.PM:
-            of_the_chat = of_the_chat.filter(project_id=channel.project_id)
-        if of_the_chat.exists() and can_access_task(task_id, actor.id):
+        in_project = {"project_id": channel.project_id} if channel.kind == ChannelKind.PM else {}
+        if can_name_task(task_id, actor.id, channel.team_id, **in_project):
             # Stored as the number that was checked, however it was written.
             return {**metadata, "taskId": task_id}
     return {key: value for key, value in metadata.items() if key not in TASK_METADATA_KEYS}

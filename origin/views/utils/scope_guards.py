@@ -760,6 +760,26 @@ def can_access_task(
     return is_project_member(row["project_id"], user_id)
 
 
+def is_task_of_team(task_id, team_id, **filters) -> bool:
+    """Is `task_id` a live task of `team_id`: its project's team, else (a task in no project) its
+    own. `filters` narrow it further (`project_id=...`). A soft-deleted task, or one of a
+    soft-deleted project, counts for no team (as `can_access_task` refuses it)."""
+    from origin.models.task.task_models import TaskMaster
+
+    team = Coalesce("project__team_id", "team_id")
+    live = TaskMaster.objects.filter(
+        not_in_gone_project(), task_id=task_id, is_deleted=False, **filters
+    )
+    return live.annotate(_team=team).filter(_team=team_id).exists()
+
+
+def can_name_task(task_id, user_id, team_id, **filters) -> bool:
+    """May `user_id` link something of team `team_id` to `task_id`, so that others read its
+    display id there: a task of that team (`is_task_of_team`) which they can open
+    (`can_access_task`)."""
+    return is_task_of_team(task_id, team_id, **filters) and can_access_task(task_id, user_id)
+
+
 def readable_tasks_q(user_id, prefix: str = "") -> Q:
     """`can_access_task` as a `Q` for a query over many tasks (`prefix` names the path to the
     task, e.g. `"source_task__"`), so a page is filtered in the database and not after its slice.
