@@ -45,6 +45,7 @@ from origin.services.project_manage import (
     PROJECT_CODE_RE,
     ProjectRefused,
     change_member_role,
+    name_too_long,
     new_system_user,
     project_chats,
     remove_member,
@@ -328,6 +329,11 @@ class ProjectMasterView(AuthenticatedAPIView):
         if isinstance(data.get("project_name"), str):
             # The serializer trims it on save, so the check must see the trimmed name.
             data["project_name"] = data["project_name"].strip()
+            if too_long := name_too_long(data["project_name"]):
+                return Response(
+                    {"project_name": [too_long], "hint": "Try with different project_name"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         if isinstance(data.get("project_name"), str) and project_name_taken_for(
             team_id, data["project_name"], request.user.id
         ):
