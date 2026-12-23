@@ -262,7 +262,7 @@ class MilestoneListQueryCountTests(MilestoneListBase):
     #   1 the caller              2 the project              3 the membership check
     #   4 the milestones, with their backing task, its project and the reporter joined
     #   5 the assignees, with their user joined (a Prefetch, ordered by id)
-    #   6 the backing tasks' collaborators
+    #   6 the backing tasks' collaborators (a Prefetch, ordered by the join row's id)
     #   7 the progress of all of them (`milestone_work_counts`)
     # Before: 7 + 4 per milestone.
     BUDGET = 7

@@ -3,12 +3,20 @@ from rest_framework import serializers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.sprint_models import Sprint, SprintConfig
 from origin.models.task.task_models import *
+from origin.services.task_collaborators import ordered_collaborators
 
 
 class TaskMasterSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaskMaster
         fields = "__all__"
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # The relation has no order of its own; with one person or none there is nothing to order.
+        if len(data.get("collaborators") or []) > 1:
+            data["collaborators"] = [user.pk for user in ordered_collaborators(instance)]
+        return data
 
 
 class SprintConfigSerializer(serializers.ModelSerializer):

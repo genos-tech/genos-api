@@ -10,18 +10,42 @@ from __future__ import annotations
 
 import uuid
 
+from django.db.models import Prefetch
+
 from origin.models.common.member_event_models import (
     KIND_COLLABORATOR_ADD,
     KIND_COLLABORATOR_REMOVE,
     OBJECT_TASK,
 )
 from origin.models.common.user_models import CustomUser
+from origin.models.task.task_models import TaskMaster
 from origin.services import member_events
 from origin.views.utils.scope_guards import (
     is_project_member,
     is_team_member,
     task_reader_ids,
 )
+
+
+def _in_order_added(users):
+    """`users`, a queryset joined through a task's collaborators, in the order they were added:
+    by the join row's id. The relation has no order of its own."""
+    return users.extra(order_by=[f"{TaskMaster.collaborators.through._meta.db_table}.id"])
+
+
+def collaborators_prefetch(lookup: str, users=None) -> Prefetch:
+    """Prefetch a `collaborators` relation in order. `users` narrows the columns read."""
+    return Prefetch(
+        lookup, queryset=_in_order_added(CustomUser.objects.all() if users is None else users)
+    )
+
+
+def ordered_collaborators(task):
+    """`task`'s collaborators in order. A prefetched relation is read as it is, so prefetch it
+    with `collaborators_prefetch`."""
+    if "collaborators" in getattr(task, "_prefetched_objects_cache", {}):
+        return task.collaborators.all()
+    return _in_order_added(task.collaborators.all())
 
 
 def may_name_person(project, user_id) -> bool:

@@ -86,9 +86,13 @@ from origin.services.task_cache import (
     set_cached_project_tasks,
 )
 from origin.services.task_card_post import post_task_created_card
+from origin.services.task_collaborators import (
+    collaborators_prefetch,
+    refuse_new_people,
+    sync_task_collaborators,
+)
 from origin.services.task_collaborators import may_name_person as _may_name_person
 from origin.services.task_collaborators import people_allowed_on as _people_allowed_on
-from origin.services.task_collaborators import refuse_new_people, sync_task_collaborators
 from origin.services.task_comment_fanout import fan_out_task_comment, task_team_id
 from origin.services.task_comment_ids import next_task_comment_id
 from origin.services.task_comment_manage import soft_delete_comment
@@ -2173,7 +2177,7 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                 "assignee",
                 "reporter",
             )
-            .prefetch_related("task_attachments", "collaborators")
+            .prefetch_related("task_attachments", collaborators_prefetch("collaborators"))
             .filter(
                 team=team_id,
                 project_id=target_task[0][0],
@@ -2363,7 +2367,7 @@ class GetTaskView(AuthenticatedAPIView):
                 "assignee",
                 "reporter",
             )
-            .prefetch_related("task_attachments", "collaborators")
+            .prefetch_related("task_attachments", collaborators_prefetch("collaborators"))
             .filter(team=team_id, project_id=project_id, task_id=task_id, is_init_task=False)
         )
 
