@@ -937,8 +937,12 @@ origin.AppSignInGrant:
   code_hash: none
   provider_code: none
   params: none
+  new_account: pii
   user_stamp: none
   ts_authenticated_at: none
+  expires_at: none
+origin.AppSignInUsedTicket:
+  ticket_hash: none
   expires_at: none
 origin.AutomationRule:
   id: none

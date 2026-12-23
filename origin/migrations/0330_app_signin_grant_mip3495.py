@@ -41,12 +41,18 @@ class Migration(migrations.Migration):
                     origin.services.crypto.EncryptedTextField(blank=True, default=""),
                 ),
                 ("params", models.JSONField(blank=True, default=dict)),
-                ("user_stamp", models.CharField(max_length=64)),
+                (
+                    "new_account",
+                    origin.services.crypto.EncryptedTextField(blank=True, default=""),
+                ),
+                ("user_stamp", models.CharField(blank=True, default="", max_length=64)),
                 ("ts_authenticated_at", models.DateTimeField()),
                 ("expires_at", models.DateTimeField(db_index=True)),
                 (
                     "user",
                     models.ForeignKey(
+                        blank=True,
+                        null=True,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="+",
                         to=settings.AUTH_USER_MODEL,
@@ -55,6 +61,19 @@ class Migration(migrations.Migration):
             ],
             options={
                 "db_table": "app_signin_grant",
+            },
+        ),
+        migrations.CreateModel(
+            name="AppSignInUsedTicket",
+            fields=[
+                (
+                    "ticket_hash",
+                    models.CharField(max_length=64, primary_key=True, serialize=False),
+                ),
+                ("expires_at", models.DateTimeField(db_index=True)),
+            ],
+            options={
+                "db_table": "app_signin_used_ticket",
             },
         ),
     ]

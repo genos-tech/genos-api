@@ -10,19 +10,20 @@ from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import connection
+from django.db import IntegrityError, OperationalError, connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
-from origin.models.common.app_signin_models import AppSignInGrant
+from origin.models.common.app_signin_models import AppSignInGrant, AppSignInUsedTicket
 from origin.models.common.mfa_models import UserMFA
 from origin.models.common.security_event_models import SecurityEvent
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import ConnectedAccount
-from origin.services import app_signin, housekeeping_prune, signup_consent
+from origin.models.note.personal_note_models import PersonalNoteMaster
+from origin.services import app_signin, crypto, housekeeping_prune, signup_consent
 from origin.services.oauth.base import OAuthProvider, ProviderProfile, TokenResponse
 from origin.services.session_tokens import SessionRefreshToken, end_other_sessions
 from origin.tests.app_signin_client import DESKTOP, PHONE, Attempt
@@ -385,6 +386,7 @@ class CallbackTests(_Base):
     def test_a_new_person_who_agreed_to_the_terms_in_the_app_gets_an_account(self):
         self.provider.person = ("p-9", "new@example.com", True)
         self.reach_page(Attempt(), accepted_terms="true")
+        self.assertEqual(self.decide().status_code, 200)
         new = User.objects.with_email("new@example.com").get()
         self.assertEqual(new.terms_version, signup_consent.TERMS_VERSION)
 
@@ -498,6 +500,181 @@ class PageTests(_Base):
         self.reach_page(Attempt())
         AppSignInGrant.objects.update(expires_at=timezone.now())
         self.assertEqual(self.pending().status_code, 404)
+
+
+class NewAccountTests(_Base):
+    """A person with no account yet: nothing lasting exists until Continue."""
+
+    EMAIL = "new@example.com"
+
+    def setUp(self):
+        super().setUp()
+        self.provider.person = ("p-9", self.EMAIL, True)
+        self.attempt = Attempt()
+
+    def arrive(self):
+        self.reach_page(self.attempt, accepted_terms="true")
+
+    def assertNoAccount(self):
+        self.assertFalse(User.objects.with_email(self.EMAIL).exists())
+        self.assertFalse(ConnectedAccount.objects.filter(provider_user_id="p-9").exists())
+        self.assertEqual(User.objects.count(), self.users)
+        self.assertEqual(PersonalNoteMaster.objects.count(), self.notes)
+
+    def arrive_counted(self):
+        self.users, self.notes = User.objects.count(), PersonalNoteMaster.objects.count()
+        self.arrive()
+
+    def test_nothing_exists_while_the_page_asks(self):
+        self.arrive_counted()
+        self.assertNoAccount()
+        shown = self.pending().data
+        self.assertEqual(shown["account"], {"name": "Person", "email": self.EMAIL})
+
+    def test_cancel_leaves_nothing(self):
+        self.arrive_counted()
+        url = self.decide(allow=False).data["url"]
+        self.assertEqual(self.attempt.read_return(url), {"error": "access_denied"})
+        self.assertNoAccount()
+        self.assertEqual(AppSignInGrant.objects.count(), 0)
+        self.assertFalse(SecurityEvent.objects.filter(actor_label=self.EMAIL).exists())
+
+    def test_a_page_left_open_creates_nothing(self):
+        self.arrive_counted()
+        request_id = self.pending().data["id"]
+        AppSignInGrant.objects.update(expires_at=timezone.now())
+        self.assertEqual(self.decide(id=request_id).status_code, 404)
+        self.assertNoAccount()
+
+    def test_continue_makes_the_account_once_and_the_app_can_sign_in(self):
+        self.arrive_counted()
+        request_id = self.pending().data["id"]
+        first = self.decide(id=request_id)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.decide(id=request_id).status_code, 404)
+        user = User.objects.with_email(self.EMAIL).get()
+        self.assertEqual(User.objects.count(), self.users + 1)
+        self.assertEqual(PersonalNoteMaster.objects.count(), self.notes + 1)
+        account = ConnectedAccount.objects.get(user=user)
+        self.assertTrue(account.is_login_identity)
+        self.assertEqual(crypto.decrypt(account.access_token_encrypted), "at")
+        self.assertEqual(crypto.decrypt(account.refresh_token_encrypted), "rt")
+        self.assertLessEqual(
+            account.access_token_expires_at, timezone.now() + timedelta(seconds=3600)
+        )
+        self.assertEqual(AppSignInGrant.objects.get().new_account, "")
+        code = self.attempt.read_return(first.data["url"])["code"]
+        access = AccessToken(self.exchange(self.attempt, code).data["access"])
+        self.assertEqual(access["user_id"], str(user.id))
+
+    def test_a_collision_at_continue_keeps_the_request_for_another_try(self):
+        self.arrive_counted()
+        request_id = self.pending().data["id"]
+        with patch.object(
+            oauth_views.OAuthCallbackView, "_create_account", side_effect=IntegrityError
+        ):
+            self.assertEqual(self.decide(id=request_id).status_code, 409)
+        self.assertNoAccount()
+        self.assertEqual(self.decide(id=request_id).status_code, 200)
+
+    def test_what_waits_is_encrypted_at_rest(self):
+        self.arrive()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT new_account FROM app_signin_grant")
+            stored = cursor.fetchone()[0]
+        self.assertTrue(stored.startswith("gAAAA"))
+        self.assertNotIn(self.EMAIL, stored)
+
+    def test_an_address_taken_meanwhile_stops_at_continue(self):
+        self.arrive()
+        request_id = self.pending().data["id"]
+        User.objects.create_user(username="Fast", email=self.EMAIL, password="pw-123456-long")
+        self.assertEqual(self.decide(id=request_id).status_code, 404)
+        self.assertEqual(User.objects.with_email(self.EMAIL).count(), 1)
+        self.assertFalse(ConnectedAccount.objects.filter(provider_user_id="p-9").exists())
+        self.assertEqual(AppSignInGrant.objects.count(), 0)
+        self.assertEqual(self.last_failure().metadata["reason"], "email_in_use")
+
+    def test_an_account_made_and_suspended_meanwhile_stops_at_continue(self):
+        self.arrive()
+        request_id = self.pending().data["id"]
+        other = User.objects.create_user(
+            username="Fast", email=self.EMAIL, password="pw-123456-long", is_active=False
+        )
+        ConnectedAccount.objects.create(
+            user=other, provider="google", provider_user_id="p-9", is_login_identity=True
+        )
+        self.assertEqual(self.decide(id=request_id).status_code, 404)
+        self.assertEqual(AppSignInGrant.objects.count(), 0)
+        self.assertEqual(self.last_failure().metadata["reason"], "account_inactive")
+
+    def test_an_identity_that_now_opens_another_account_is_not_that_answer(self):
+        """The page named a new address; a code for some other account is not what was agreed."""
+        self.arrive()
+        request_id = self.pending().data["id"]
+        ConnectedAccount.objects.create(user=self.user, provider="google", provider_user_id="p-9")
+        ConnectedAccount.objects.filter(provider_user_id="p-1").delete()
+        ConnectedAccount.objects.filter(provider_user_id="p-9").update(is_login_identity=True)
+        self.assertEqual(self.decide(id=request_id).status_code, 404)
+        self.assertEqual(AppSignInGrant.objects.count(), 0)
+
+
+class GarbageInputTests(_Base):
+    """A JSON string may hold half a surrogate pair, which cannot be encoded. No route answers
+    it with a 500."""
+
+    BAD = "\ud800"
+
+    def post(self, client, path, body, **headers):
+        return client.post(
+            f"{BASE}{path}", json.dumps(body), content_type="application/json", **headers
+        )
+
+    def test_exchange(self):
+        attempt = Attempt()
+        for field in ("code", "code_verifier", "client_id", "redirect_uri"):
+            for value in (self.BAD, self.BAD * 43, "\x00" * 43):
+                with self.subTest(field=field, value=value[:2]):
+                    body = {**attempt.exchange_body("x" * 43), field: value}
+                    response = self.post(self.app, "/exchange/", body, HTTP_ORIGIN=FRONTEND)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertNoSession(response)
+
+    def test_connect_and_finish(self):
+        self.app.force_authenticate(self.user)
+        attempt = Attempt()
+        for field in ("code", "code_verifier", "client_id", "redirect_uri"):
+            with self.subTest(finish=field):
+                body = {**attempt.exchange_body("x" * 43), field: self.BAD}
+                self.assertEqual(self.post(self.app, "/connect/finish/", body).status_code, 400)
+        for field in ("state", "code_challenge", "client_id", "redirect_uri"):
+            with self.subTest(connect=field):
+                body = {**attempt.start_params(), field: self.BAD * 43}
+                self.assertEqual(self.post(self.app, "/google/connect/", body).status_code, 400)
+
+    def test_decision(self):
+        self.reach_page(Attempt())
+        for body in ({"id": self.BAD, "allow": True}, {"id": "x", "allow": self.BAD}):
+            with self.subTest(body=list(body)):
+                response = self.post(self.browser, "/decision/", body, HTTP_ORIGIN=FRONTEND)
+                self.assertIn(response.status_code, (400, 404))
+
+    def test_the_cookie_the_ticket_and_the_state(self):
+        for value in ("\u00e9" * 43, "x" * 5000, "a:b:c"):
+            with self.subTest(value=value[:3]):
+                self.browser.cookies[app_signin.BIND_COOKIE] = value
+                self.assertEqual(self.pending().status_code, 404)
+                response = self.browser.get(f"{BASE}/google/start/", {"ticket": value})
+                self.assertIn("error=app_request_invalid", response["Location"])
+                self.assertEqual(self.callback(value).status_code, 302)
+
+    def test_a_nul_in_the_installation_id_of_a_connect(self):
+        self.app.force_authenticate(self.user)
+        started = self.app.post(f"{BASE}/google/connect/", Attempt().start_params(), format="json")
+        parts = urlparse(started.data["url"])
+        opened = self.browser.get(parts.path, _query(started.data["url"]))
+        back = self.callback(_query(opened["Location"])["state"], installation_id="1\x00")
+        self.assertEqual(back["Location"], f"{FRONTEND}/oauth/app")
 
 
 class ExchangeTests(_Base):
@@ -779,6 +956,29 @@ class ConnectTests(_Base):
         back = self.callback(_query(started["Location"])["state"], browser=APIClient())
         self.assertEqual(_query(back["Location"])["error"], "invalid_state")
         self.assertEqual(AppSignInGrant.objects.count(), 0)
+
+    def test_a_start_link_opens_one_browser_flow_once(self):
+        url = self.connect(Attempt()).data["url"]
+        self.assertTrue(self.open(url)["Location"].startswith("https://provider.test/"))
+        for browser in (self.browser, APIClient()):
+            again = self.open(url, browser)
+            self.assertEqual(again["Location"], f"{FRONTEND}/oauth/app?error=app_request_invalid")
+            self.assertNotIn(app_signin.BIND_COOKIE, again.cookies)
+
+    def test_two_presses_of_the_button_make_two_links(self):
+        attempt = Attempt()
+        first, second = (self.connect(attempt).data["url"] for _ in range(2))
+        for url in (first, second):
+            self.assertTrue(self.open(url)["Location"].startswith("https://provider.test/"))
+
+    def test_a_start_link_is_refused_when_its_use_cannot_be_recorded(self):
+        url = self.connect(Attempt()).data["url"]
+        with patch.object(
+            AppSignInUsedTicket.objects, "create", side_effect=OperationalError("down")
+        ):
+            response = self.open(url)
+        self.assertEqual(response["Location"], f"{FRONTEND}/oauth/app?error=app_request_invalid")
+        self.assertNotIn(app_signin.BIND_COOKIE, response.cookies)
 
     def test_a_ticket_is_signed_and_for_one_provider(self):
         url = self.connect(Attempt()).data["url"]

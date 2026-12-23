@@ -22,6 +22,7 @@ import uuid
 from typing import Optional
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.http import HttpResponseRedirect
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -242,6 +243,11 @@ class AppSignInStartView(AnonymousAppSignInView):
         user = CustomUser.objects.filter(id=ticket["user_id"], is_active=True).first()
         if user is None or not _provider_ready(provider_name):
             raise app_signin.AppRequestError("ticket_invalid")
+        team = None
+        if provider_name == "github_app":
+            team = github_app_link.resolve_link_team(user, ticket.get("team_id"))
+        if not app_signin.spend_ticket(ticket):
+            raise app_signin.AppRequestError("ticket_used")
         state = app_signin.sign_state(
             app_signin.AppRequest(**ticket["app"]),
             intent="connect",
@@ -253,7 +259,7 @@ class AppSignInStartView(AnonymousAppSignInView):
         if provider_name == "github_app":
             return github_app_destination(
                 user=user,
-                team=github_app_link.resolve_link_team(user, ticket.get("team_id")),
+                team=team,
                 state=state,
                 install=ticket.get("install") is True,
                 install_account_id=ticket.get("install_account_id"),
@@ -283,7 +289,7 @@ class AppSignInPendingView(AnonymousAppSignInView):
                 "provider": _shown_provider(grant.provider),
                 # Login: the account the app will get. Connect: the Genos account that will get
                 # the provider's account.
-                "account": {"name": grant.user.username, "email": grant.user.email},
+                "account": app_signin.shown_account(grant),
             }
         )
 
@@ -306,10 +312,23 @@ class AppSignInDecisionView(AnonymousAppSignInView):
         shown: Optional[uuid.UUID] = as_uuid(body.get("id"))
         if grant is None or shown != grant.id:
             return _error("nothing_pending", status.HTTP_404_NOT_FOUND)
-        url = app_signin.issue_code(grant, bind) if allow else app_signin.decline(grant, bind)
+        if allow:
+            callback = OAuthCallbackView()
+            callback.request = request
+            try:
+                url = app_signin.issue_code(grant, bind, make_account=callback.create_app_account)
+            except IntegrityError as exc:
+                # The same account was being made by another request at this moment. Nothing
+                # was written here and the request still waits, so the page offers another try.
+                # The class only: the text of the error can quote the address.
+                logger.warning("app sign-in account not made: %s", type(exc).__name__)
+                return _error("try_again", status.HTTP_409_CONFLICT)
+        else:
+            url = app_signin.decline(grant, bind)
         if url is None:
             return _error("nothing_pending", status.HTTP_404_NOT_FOUND)
-        if not allow and grant.kind == AppSignInKind.LOGIN:
+        # A person with no account has no security log, and Cancel keeps nothing of them.
+        if not allow and grant.kind == AppSignInKind.LOGIN and grant.user_id:
             _record_login_failed(request, grant, "declined_in_browser")
         response = Response({"url": url})
         app_signin.clear_bind_cookie(response)

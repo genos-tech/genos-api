@@ -2,7 +2,11 @@
 
 A row is written when the provider has confirmed a person in the browser, and is deleted when the
 app presents the one-time code: right or wrong, a code is looked at once. It lives a few minutes
-(`services/app_signin.py`), so nothing here is a record; the security log is.
+(`services/app_signin.py`), so nothing here is a record; the security log is. A person who has no
+account yet gets one only when they press Continue; until then this row is all there is of them.
+
+`AppSignInUsedTicket` remembers, for as long as it could still be presented, that a connect's start
+link has been used.
 """
 
 from __future__ import annotations
@@ -24,7 +28,10 @@ class AppSignInGrant(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     kind = models.CharField(max_length=16, choices=AppSignInKind.choices)
     # Login: who signed in. Connect: who started it in the app, and the only one who may finish.
-    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name="+")
+    # Null for a person with no account yet, until Continue makes it (`new_account`).
+    user = models.ForeignKey(
+        CustomUser, on_delete=models.CASCADE, related_name="+", null=True, blank=True
+    )
     provider = models.CharField(max_length=32)
     # What the app sent when it started; the code is only good together with all of it.
     client_id = models.CharField(max_length=32)
@@ -39,8 +46,11 @@ class AppSignInGrant(models.Model):
     provider_code = EncryptedTextField(blank=True, default="")
     # Connect GitHub (the App): the team, and the installation id GitHub put in the callback URL.
     params = models.JSONField(default=dict, blank=True)
-    # The account's session state when the row was written (`app_signin.user_stamp`).
-    user_stamp = models.CharField(max_length=64)
+    # What Continue needs to make the account of a new person, as JSON (the address, the name, the
+    # provider's tokens, the moment they agreed to the terms). Emptied once the account exists.
+    new_account = EncryptedTextField(blank=True, default="")
+    # The account's session state when `user` was set (`app_signin.user_stamp`).
+    user_stamp = models.CharField(max_length=64, blank=True, default="")
     # When the provider confirmed the person: the session's `auth_time`.
     ts_authenticated_at = models.DateTimeField()
     expires_at = models.DateTimeField(db_index=True)
@@ -51,3 +61,14 @@ class AppSignInGrant(models.Model):
     def __str__(self) -> str:
         # The id only: never a hash, a state or an address.
         return f"AppSignInGrant({self.id})"
+
+
+class AppSignInUsedTicket(models.Model):
+    """One connect start link that has opened its browser flow. The primary key is what makes a
+    second use lose, also between server processes."""
+
+    ticket_hash = models.CharField(primary_key=True, max_length=64)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "app_signin_used_ticket"

@@ -181,7 +181,16 @@ def app_signin_grants(now) -> QuerySet:
     removes them, so this is for when there is none."""
     from origin.models.common.app_signin_models import AppSignInGrant  # noqa: PLC0415
 
-    return AppSignInGrant.objects.filter(expires_at__lt=now - _days(1))
+    # No margin: an expired row opens nothing, and it may hold what a new account would have had.
+    return AppSignInGrant.objects.filter(expires_at__lt=now)
+
+
+def app_signin_used_tickets(now) -> QuerySet:
+    """Used connect start links (MIP-3495). One is refused by its age after minutes; the next use
+    of a link also removes old rows."""
+    from origin.models.common.app_signin_models import AppSignInUsedTicket  # noqa: PLC0415
+
+    return AppSignInUsedTicket.objects.filter(expires_at__lt=now - _days(1))
 
 
 @dataclass(frozen=True)
@@ -204,6 +213,7 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("erasure_events", erasure_events),
     PruneSet("automation_runs", automation_runs),
     PruneSet("app_signin_grants", app_signin_grants),
+    PruneSet("app_signin_used_tickets", app_signin_used_tickets),
 )
 BY_NAME = {s.name: s for s in SETS}
 

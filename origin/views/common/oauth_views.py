@@ -25,10 +25,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import timedelta
 from typing import Optional
 from urllib.parse import urlencode
@@ -111,6 +112,20 @@ def app_page_url(*, reason: Optional[str] = None, primary: Optional[str] = None)
     params = {"error": reason, "primary": primary}
     query = urlencode({name: value for name, value in params.items() if value})
     return f"{settings.FRONTEND_BASE_URL}/oauth/app{'?' + query if query else ''}"
+
+
+@dataclass(frozen=True)
+class _NewAccount:
+    """A provider identity with no account yet that may have one: what was agreed to."""
+
+    accepted_at: object
+    terms_version: str
+
+
+def _new_identity(provider_name: str, profile: ProviderProfile) -> tuple[str, str]:
+    """The address and the name a new account gets."""
+    email = profile.email or f"{provider_name}_{profile.provider_user_id}@noemail.local"
+    return email, profile.display_name or email.split("@")[0]
 
 
 @dataclass(frozen=True)
@@ -605,7 +620,9 @@ class OAuthCallbackView(APIView):
             params = {"team_id": state_payload.get("team_id")}
             installation_id = request.GET.get("installation_id")
             if installation_id is not None:
-                params["installation_id"] = installation_id[:64]
+                # Only a number is kept; anything else stays "not one", which is refused later.
+                hint = github_app_link.parse_installation_hint(installation_id)
+                params["installation_id"] = "invalid" if hint is None else str(hint)
             # The provider's code is kept, not exchanged: whose account this is about to be
             # attached to is only proven when the app that started comes back as that person
             # (`finish_app_connect`). Until then nothing of the person in this browser is read.
@@ -623,20 +640,67 @@ class OAuthCallbackView(APIView):
             # Unless the first of two requests at the same moment got through meanwhile.
             return None if already_asking() else SignInRefusal("provider_error")
         token_response, profile = exchanged
+        terms = {
+            "terms_accepted_at": state_payload.get("terms_accepted_at"),
+            "terms_version": state_payload.get("terms_version"),
+        }
         with transaction.atomic():
-            user = self._login_user(
-                provider_name=provider_name,
-                profile=profile,
-                token_response=token_response,
-                terms_accepted_at=state_payload.get("terms_accepted_at"),
-                terms_version=state_payload.get("terms_version"),
-            )
-            if isinstance(user, SignInRefusal):
-                return user
+            found = self._find_login(provider_name=provider_name, profile=profile, **terms)
+            if isinstance(found, SignInRefusal):
+                return found
+            new_account = None
+            if isinstance(found, _NewAccount):
+                # No account before the person says Continue (`create_app_account`).
+                email, name = _new_identity(provider_name, profile)
+                new_account = {
+                    **asdict(profile),
+                    **asdict(token_response),
+                    **terms,
+                    "address": email,
+                    "name": name,
+                }
             app_signin.create_grant(
-                kind=AppSignInKind.LOGIN, user=user, state_payload=state_payload
+                kind=AppSignInKind.LOGIN,
+                user=None if new_account else found,
+                state_payload=state_payload,
+                new_account=new_account,
             )
         return None
+
+    def create_app_account(self, grant):
+        """Continue was pressed by a person with no account yet: make it, or None when it may no
+        longer be made. The rules are asked again, because time has passed. Call it inside a
+        transaction."""
+        new = json.loads(grant.new_account)
+
+        def pick(cls):
+            return cls(**{field.name: new[field.name] for field in fields(cls)})
+
+        profile, token_response = pick(ProviderProfile), pick(TokenResponse)
+        found = self._find_login(
+            provider_name=grant.provider,
+            profile=profile,
+            terms_accepted_at=new["terms_accepted_at"],
+            terms_version=new["terms_version"],
+        )
+        if isinstance(found, SignInRefusal):
+            return None
+        if not isinstance(found, _NewAccount):
+            # Made meanwhile. It is the answer the page asked about only if it is that address.
+            return found if found.email.lower() == new["address"].lower() else None
+        if token_response.expires_in_seconds is not None:
+            # The provider's clock for its token started when it confirmed the person.
+            waited = int((timezone.now() - grant.ts_authenticated_at).total_seconds())
+            token_response = replace(
+                token_response,
+                expires_in_seconds=max(token_response.expires_in_seconds - waited, 0),
+            )
+        return self._create_account(
+            provider_name=grant.provider,
+            profile=profile,
+            token_response=token_response,
+            new=found,
+        )
 
     def finish_app_connect(self, *, user, provider_name: str, code: str, params: dict):
         """Attach the provider account, now that `user` proved to be the one who started it in the
@@ -718,8 +782,33 @@ class OAuthCallbackView(APIView):
         terms_version: Optional[str] = None,
     ):
         """Who this provider identity signs in: an existing account, a new one, or a
-        `SignInRefusal`. The one place for these rules, for the web and for the apps. Mints no
-        session. Call it inside a transaction."""
+        `SignInRefusal`. Mints no session. Call it inside a transaction."""
+        found = self._find_login(
+            provider_name=provider_name,
+            profile=profile,
+            terms_accepted_at=terms_accepted_at,
+            terms_version=terms_version,
+        )
+        if isinstance(found, _NewAccount):
+            return self._create_account(
+                provider_name=provider_name,
+                profile=profile,
+                token_response=token_response,
+                new=found,
+            )
+        return found
+
+    def _find_login(
+        self,
+        *,
+        provider_name: str,
+        profile: ProviderProfile,
+        terms_accepted_at: Optional[str],
+        terms_version: Optional[str],
+    ):
+        """The rules of a sign-in, for the web and for the apps: the account this provider
+        identity signs in, a `SignInRefusal`, or `_NewAccount` when one may be made. Writes
+        nothing but the record of a refusal. Call it inside a transaction."""
         existing = (
             ConnectedAccount.objects.select_for_update()
             .filter(provider=provider_name, provider_user_id=profile.provider_user_id)
@@ -765,68 +854,77 @@ class OAuthCallbackView(APIView):
             # token to a useless one and reset its expiry, breaking the
             # user's calendar until the next refresh, as the price of
             # signing in.
-        else:
-            # First time this provider identity has signed in. An address the
-            # provider did not verify may belong to someone else: refuse before
-            # anything else, so the answer does not depend on whether an account
-            # holds that address.
-            if profile.email and not profile.email_verified:
-                _record_oauth_signin_failed(provider_name, profile, "email_not_verified", None)
-                return SignInRefusal("email_not_verified")
+            return existing.user
 
-            # If our CustomUser table already has a row with the same email,
-            # block — the user has another account they should sign
-            # into instead.
-            if profile.email and User.objects.with_email(profile.email).exists():
-                other = User.objects.with_email(profile.email).first()
-                _record_oauth_signin_failed(provider_name, profile, "email_in_use", other)
-                return SignInRefusal("email_in_use", other.primary_auth_provider)
+        # First time this provider identity has signed in. An address the
+        # provider did not verify may belong to someone else: refuse before
+        # anything else, so the answer does not depend on whether an account
+        # holds that address.
+        if profile.email and not profile.email_verified:
+            _record_oauth_signin_failed(provider_name, profile, "email_not_verified", None)
+            return SignInRefusal("email_not_verified")
 
-            # Creating an account is signing up: it needs the consent the
-            # person gave on the signup screen before the redirect. Sign-in of
-            # an existing account (the branch above) never asks. Refused
-            # before any row is written; the login page's own button carries
-            # no consent, so a brand-new person is sent to the signup screen.
-            accepted_at = parse_datetime(terms_accepted_at) if terms_accepted_at else None
-            if accepted_at is None or not terms_version:
-                _record_oauth_signin_failed(provider_name, profile, "terms_not_accepted", None)
-                return SignInRefusal(signup_consent.TERMS_REQUIRED_OAUTH_REASON)
+        # If our CustomUser table already has a row with the same email,
+        # block — the user has another account they should sign
+        # into instead.
+        if profile.email and User.objects.with_email(profile.email).exists():
+            other = User.objects.with_email(profile.email).first()
+            _record_oauth_signin_failed(provider_name, profile, "email_in_use", other)
+            return SignInRefusal("email_in_use", other.primary_auth_provider)
 
-            email = profile.email or f"{provider_name}_{profile.provider_user_id}@noemail.local"
-            display_name = profile.display_name or email.split("@")[0]
-            user = User(
-                email=email,
-                username=display_name,
-                primary_auth_provider=provider_name,
-                # The provider vouched for the email (`email_verified`, checked
-                # above, or none was given), so the user does not re-prove ownership.
-                is_email_verified=True,
-                **signup_consent.acceptance_fields(accepted_at, terms_version),
-            )
-            user.set_unusable_password()
-            user.save()
-            existing = ConnectedAccount(
-                user=user,
-                provider=provider_name,
-                provider_user_id=profile.provider_user_id,
-                provider_email=profile.email,
-                scopes=token_response.granted_scopes,
-                # This row is what the user signs in with, so it can
-                # never be disconnected. Recorded as a flag rather than
-                # inferred from `provider == primary_auth_provider`,
-                # which stops being a valid test once the user connects
-                # a second account for the same provider.
-                is_login_identity=True,
-            )
-            self._save_tokens(existing, token_response, save=False)
-            existing.save()
-            # The one "Start here" note every new account gets (MIP-1555): only
-            # this first-time branch, never a sign-in. Never raises, and runs in
-            # its own savepoint so it cannot poison this transaction.
-            start_here_note.create_for(user, request=getattr(self, "request", None))
-            # The first month of Core (MIP-1737): the provider proved the address. A no-op
-            # while the offer is off; never raises, inside its own savepoint.
-            first_month_trial.start_for_new_account(user)
+        # Creating an account is signing up: it needs the consent the
+        # person gave on the signup screen before the redirect. Sign-in of
+        # an existing account (the branch above) never asks. Refused
+        # before any row is written; the login page's own button carries
+        # no consent, so a brand-new person is sent to the signup screen.
+        accepted_at = parse_datetime(terms_accepted_at) if terms_accepted_at else None
+        if accepted_at is None or not terms_version:
+            _record_oauth_signin_failed(provider_name, profile, "terms_not_accepted", None)
+            return SignInRefusal(signup_consent.TERMS_REQUIRED_OAUTH_REASON)
+        return _NewAccount(accepted_at=accepted_at, terms_version=terms_version)
+
+    def _create_account(
+        self,
+        *,
+        provider_name: str,
+        profile: ProviderProfile,
+        token_response: TokenResponse,
+        new: _NewAccount,
+    ):
+        email, display_name = _new_identity(provider_name, profile)
+        user = User(
+            email=email,
+            username=display_name,
+            primary_auth_provider=provider_name,
+            # The provider vouched for the email (`email_verified`, checked
+            # above, or none was given), so the user does not re-prove ownership.
+            is_email_verified=True,
+            **signup_consent.acceptance_fields(new.accepted_at, new.terms_version),
+        )
+        user.set_unusable_password()
+        user.save()
+        account = ConnectedAccount(
+            user=user,
+            provider=provider_name,
+            provider_user_id=profile.provider_user_id,
+            provider_email=profile.email,
+            scopes=token_response.granted_scopes,
+            # This row is what the user signs in with, so it can
+            # never be disconnected. Recorded as a flag rather than
+            # inferred from `provider == primary_auth_provider`,
+            # which stops being a valid test once the user connects
+            # a second account for the same provider.
+            is_login_identity=True,
+        )
+        self._save_tokens(account, token_response, save=False)
+        account.save()
+        # The one "Start here" note every new account gets (MIP-1555): only
+        # this first-time branch, never a sign-in. Never raises, and runs in
+        # its own savepoint so it cannot poison this transaction.
+        start_here_note.create_for(user, request=getattr(self, "request", None))
+        # The first month of Core (MIP-1737): the provider proved the address. A no-op
+        # while the offer is off; never raises, inside its own savepoint.
+        first_month_trial.start_for_new_account(user)
         return user
 
     @transaction.atomic

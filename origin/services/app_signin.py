@@ -12,6 +12,8 @@ What keeps it safe, and which function holds it:
 * it is random, stored as a hash, lives `CODE_SECONDS` and is deleted by the first request that
   presents it, right or wrong (`claim`);
 * it is worth nothing without the secret of the app that started (`claim`, PKCE S256 only);
+* a person with no account yet gets one only when they press Continue (`issue_code`);
+* a connect's start link opens one browser flow, once (`spend_ticket`);
 * it is made only when the person pressed Continue, in the browser that went through the provider,
   for the request that was on the screen (`issue_code`);
 * it is delivered only by that browser, to an app on that same device. There is no polling and no
@@ -26,19 +28,23 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
+import logging
 import re
 import secrets
 from dataclasses import asdict, dataclass
 from datetime import timedelta
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core import signing
-from django.db import transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.utils import timezone
 
-from origin.models.common.app_signin_models import AppSignInGrant
+from origin.models.common.app_signin_models import AppSignInGrant, AppSignInUsedTicket
+
+logger = logging.getLogger(__name__)
 
 # From the app opening the browser to the provider sending it back.
 STATE_SECONDS = 600
@@ -86,6 +92,9 @@ NATIVE_APPS: dict[str, NativeApp] = {
 _CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 _VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 _APP_STATE = re.compile(r"[A-Za-z0-9._~-]{16,256}")
+# What `new_secret` makes: the code and the browser's cookie. Anything else is refused before it
+# is hashed, because not every string a caller can send can be encoded.
+_SECRET = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 def is_enabled() -> bool:
@@ -152,7 +161,8 @@ def read_state(state) -> Optional[dict]:
 def sign_ticket(app: AppRequest, **values) -> str:
     """A connect starts with the app's access token, which a browser cannot carry. The ticket takes
     who started, and what, to the browser's first request."""
-    return signing.dumps({"app": asdict(app), **values}, salt=_TICKET_SALT)
+    payload = {"app": asdict(app), "nonce": secrets.token_urlsafe(16), **values}
+    return signing.dumps(payload, salt=_TICKET_SALT)
 
 
 def read_ticket(ticket) -> Optional[dict]:
@@ -160,6 +170,31 @@ def read_ticket(ticket) -> Optional[dict]:
         return signing.loads(ticket, salt=_TICKET_SALT, max_age=STATE_SECONDS)
     except signing.BadSignature:  # includes SignatureExpired
         return None
+
+
+def spend_ticket(ticket: dict) -> bool:
+    """Record that a start link has been used. False when it already was, or when that cannot be
+    recorded: then nothing is started.
+
+    A link stands for one press of the button in the app, so it opens one browser flow. The
+    database's primary key decides, which holds with any number of server processes; a cache may
+    be flushed while a link is still young enough to be read.
+    """
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            AppSignInUsedTicket.objects.filter(expires_at__lt=now).delete()
+            AppSignInUsedTicket.objects.create(
+                ticket_hash=sha256_hex(ticket["nonce"]),
+                expires_at=now + timedelta(seconds=STATE_SECONDS),
+            )
+    except IntegrityError:
+        return False  # used already
+    except DatabaseError as exc:
+        # The class only: the text of a database error can quote the row.
+        logger.error("app sign-in start link could not be recorded: %s", type(exc).__name__)
+        return False
+    return True
 
 
 # ---- the browser's cookie --------------------------------------------------------------------
@@ -174,7 +209,8 @@ def sha256_hex(value: str) -> str:
 
 
 def bind_cookie(request) -> str:
-    return request.COOKIES.get(BIND_COOKIE) or ""
+    value = request.COOKIES.get(BIND_COOKIE) or ""
+    return value if _SECRET.fullmatch(value) else ""
 
 
 def bind_matches(request, state_payload: dict) -> bool:
@@ -212,8 +248,11 @@ def user_stamp(user) -> str:
     return sha256_hex(f"{user.token_version}:{user.get_session_auth_hash()}")
 
 
-def create_grant(*, kind: str, user, state_payload: dict, provider_code="", params=None):
-    """The provider confirmed the person; the page may now ask them."""
+def create_grant(
+    *, kind: str, user, state_payload: dict, provider_code="", params=None, new_account=None
+):
+    """The provider confirmed the person; the page may now ask them. `user` is None for a person
+    with no account yet: then `new_account` holds what Continue needs to make it."""
     now = timezone.now()
     app = state_payload["app"]
     # Whatever nobody came back for goes with the next sign-in; `prune_housekeeping` has the rest.
@@ -231,7 +270,8 @@ def create_grant(*, kind: str, user, state_payload: dict, provider_code="", para
         bind_hash=state_payload["bind"],
         provider_code=provider_code,
         params=params or {},
-        user_stamp=user_stamp(user),
+        new_account=json.dumps(new_account) if new_account else "",
+        user_stamp=user_stamp(user) if user else "",
         ts_authenticated_at=now,
         expires_at=now + timedelta(seconds=PENDING_SECONDS),
     )
@@ -250,19 +290,43 @@ def pending_grant(bind: str) -> Optional[AppSignInGrant]:
     return _undecided(bind).select_related("user").first()
 
 
-def issue_code(grant: AppSignInGrant, bind: str) -> Optional[str]:
+def shown_account(grant: AppSignInGrant) -> dict:
+    """The name and address the page shows for a request."""
+    if grant.user_id:
+        return {"name": grant.user.username, "email": grant.user.email}
+    new = json.loads(grant.new_account)
+    return {"name": new["name"], "email": new["address"]}
+
+
+def issue_code(
+    grant: AppSignInGrant, bind: str, *, make_account: Optional[Callable] = None
+) -> Optional[str]:
     """Continue was pressed: the address that takes the code to the app. None when somebody was
-    faster (a second click, another tab). One UPDATE decides, so there is never a second code."""
+    faster (a second click, another tab). The row is locked while it is decided, so there is never
+    a second code.
+
+    A request with no account yet gets it here, from `make_account(grant)`, in the same
+    transaction as the code. It answers None when the rules no longer allow one; the request is
+    then over.
+    """
     code = new_secret()
-    changed = (
-        _undecided(bind)
-        .filter(pk=grant.pk)
-        .update(
+    with transaction.atomic():
+        row = _undecided(bind).select_for_update().filter(pk=grant.pk).first()
+        if row is None:
+            return None
+        made = {}
+        if row.user_id is None:
+            user = make_account(row)
+            if user is None:
+                row.delete()
+                return None
+            made = {"user": user, "user_stamp": user_stamp(user), "new_account": ""}
+        AppSignInGrant.objects.filter(pk=row.pk).update(
             code_hash=sha256_hex(code),
             expires_at=timezone.now() + timedelta(seconds=CODE_SECONDS),
+            **made,
         )
-    )
-    return _app_url(grant, code=code) if changed else None
+    return _app_url(row, code=code)
 
 
 def decline(grant: AppSignInGrant, bind: str) -> Optional[str]:
@@ -302,8 +366,10 @@ def claim(data, *, kind: str) -> AppSignInGrant:
         return value if isinstance(value, str) else ""
 
     code = text("code")
-    if not code or len(code) > 128:
+    if not code:
         raise CodeRefused("code_missing")
+    if not _SECRET.fullmatch(code):
+        raise CodeRefused("code_malformed")
     with transaction.atomic():
         grant = (
             AppSignInGrant.objects.select_for_update(of=("self",))
