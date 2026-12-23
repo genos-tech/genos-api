@@ -64,6 +64,7 @@ NOT_A_SHARED_WRITE = {
     "personal_tag_views.PersonalTagListView post": "own tags",
     "personal_tag_views.PersonalTagDetailView patch delete": "own tags",
     "personal_tag_views.ChannelPersonalTagsView put": "own tags",
+    "draft_views.ChatDraftView delete": "own drafts",
     "pin_flag_views.PinView post delete": "own chat list",
     "pin_flag_views.ChannelHideView post delete": "own chat list",
     "pin_flag_views.FlagView post patch delete": "own flags",

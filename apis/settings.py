@@ -2735,6 +2735,9 @@ PASSKEYS_ENABLED = _env_on("PASSKEYS_ENABLED")
 # `/api/v2/oauth/app/` route then answers 404 and the web sign-in is what it was. The only setting;
 # the apps and their return addresses are a fixed list in `services/app_signin.py`.
 APP_BROWSER_SIGNIN_ENABLED = _env_on("APP_BROWSER_SIGNIN_ENABLED")
+# Chat drafts from connected apps (MIP-3525). Off until CHAT_DRAFTS_ENABLED: the draft routes
+# answer 404 and the runtime config does not name the feature. Erasing runs either way.
+CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
 MCP_OAUTH_ENABLED = _env_on("MCP_OAUTH_ENABLED")
 # Client metadata documents make the server fetch an address a stranger names. Off until it
 # is wanted (DCR alone satisfies the MCP spec); the probe (MIP-1076) says which clients need it.

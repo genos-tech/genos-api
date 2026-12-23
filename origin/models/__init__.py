@@ -1,4 +1,5 @@
 from .chat.auto_join_models import *
+from .chat.draft_models import *
 from .chat.personal_tag_models import *
 from .chat.todo_models import *
 from .chat.unified_models import *

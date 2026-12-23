@@ -52,6 +52,10 @@ URL shape (see plan §2):
     PATCH  /api/v3/personal-tags/{tag_id}/                rename / recolor / pin
     DELETE /api/v3/personal-tags/{tag_id}/                delete (assignments cascade)
     PUT    /api/v3/channels/{id}/personal-tags/           replace the channel's tag set
+
+  Drafts (yours only; 404 while CHAT_DRAFTS_ENABLED is off)
+    GET    /api/v3/chat/drafts/                           the drafts waiting for you
+    DELETE /api/v3/chat/drafts/{id}/                      discard one
 """
 
 from django.urls import path
@@ -79,6 +83,7 @@ from origin.views.chat.channel_views import (
     ChannelSharesView,
 )
 from origin.views.chat.channels_changed_views import ChannelsChangedView
+from origin.views.chat.draft_views import ChatDraftListView, ChatDraftView
 from origin.views.chat.message_pin_views import ChannelMessagePinListView, MessagePinView
 from origin.views.chat.message_views import (
     MessageAttachmentsView,
@@ -384,4 +389,7 @@ urlpatterns = [
         NoteForceDeleteView.as_view(),
         name="v3_note_force_delete",
     ),
+    # Your own chat drafts (MIP-3525); 404 while CHAT_DRAFTS_ENABLED is off.
+    path("api/v3/chat/drafts/", ChatDraftListView.as_view(), name="v3_chat_drafts"),
+    path("api/v3/chat/drafts/<uuid:draft_id>/", ChatDraftView.as_view(), name="v3_chat_draft"),
 ]

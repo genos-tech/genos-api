@@ -178,6 +178,12 @@ REGISTRY = {
     # views.chat.pm_card_facets_views
     "origin.views.chat.pm_card_facets_views.PmCardFacetsView": checked("_verify_member_or_404"),
     # views.chat.pin_flag_views
+    "origin.views.chat.draft_views.ChatDraftListView": self_only(
+        "the caller's own drafts (user_id=request.user); the request names no chat or person"
+    ),
+    "origin.views.chat.draft_views.ChatDraftView": self_only(
+        "discards the caller's own draft: looked up by id and request.user together"
+    ),
     "origin.views.chat.pin_flag_views.FlagListView": self_only("the caller's own flags"),
     "origin.views.chat.pin_flag_views.FlagView": checked("_verify_message_member"),
     "origin.views.chat.pin_flag_views.MessageReminderListView": self_only(

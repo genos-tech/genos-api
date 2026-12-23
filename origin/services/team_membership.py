@@ -15,6 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.services import chat_drafts
 from origin.services.team_default_chats import join_default_chats
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,8 @@ def drop_in_team_access(team_id, attendee_id) -> None:
     from origin.services.chat_note_access import revoke_team_roles
 
     revoke_team_roles(user_id=attendee_id, team_id=team_id)
+    # And the drafts waiting in the team's chats (MIP-3525).
+    chat_drafts.erase_for_team_member(attendee_id, team_id)
     # Likewise the roles on its task notes and on the notes of its Team Notes folders (MIP-1493).
     from origin.services.note_role_revoke import revoke_team_roles as revoke_team_note_roles
 
