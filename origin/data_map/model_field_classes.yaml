@@ -924,6 +924,21 @@ origin.ProjectSavedTaskFilter:
   created_by: none
   ts_created_at: none
   ts_updated_at: none
+origin.AppSession:
+  id: none
+  user: none
+  client_id: none
+  token_version: none
+  password_stamp: none
+  ts_authenticated_at: none
+  held_hash: none
+  successors: none
+  replaced_hash: none
+  ts_replaced_at: none
+  generation: none
+  ts_created_at: none
+  ts_renewed_at: none
+  expires_at: none
 origin.AppSignInGrant:
   id: none
   kind: none

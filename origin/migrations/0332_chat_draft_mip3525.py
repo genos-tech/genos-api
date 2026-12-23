@@ -9,7 +9,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0330_app_signin_grant_mip3495"),
+        ("origin", "0331_app_session_mip3484"),
     ]
 
     operations = [

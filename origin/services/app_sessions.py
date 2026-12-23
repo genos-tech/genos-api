@@ -1,0 +1,297 @@
+"""The session of the Genos phone app (MIP-3484).
+
+An app has no use for the web's refresh cookie, so it gets a renewal token of its own kind and
+keeps it in the device's key store. The access token next to it is the same as the web's.
+
+The renewal token is a random string that names its session and is signed. It is not a JWT, so no
+code that reads the web's tokens can read it, and a web token does not have its shape. The server
+stores a hash. Which function holds which rule:
+
+* every renewal makes a new token, and one that was replaced ends the session when it comes back
+  (`renew`);
+* a phone loses answers, so a token is replaced only when there is proof that the app got the next
+  one: it renewed with it, or used the access token that came with it (`_now_holds`). Until then
+  the old token works, and so does each new one made from it. The first new one proven is the one
+  that counts, the others are dead;
+* the session ends with the account's other sessions: a new password, a raised token version, an
+  account that is closed (`_still_open`);
+* it ends when unused for `IDLE`, and `LONGEST` after the sign-in in any case;
+* "this session is over" (`SessionOver`) is an answer of its own. The app signs the person out on
+  that one only, so nothing else may be reported as it.
+
+The views are in `views/common/app_session_views.py`. Behind `APP_SESSION_ENABLED`, off by default.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import re
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Optional
+
+from django.conf import settings
+from django.core import signing
+from django.db import transaction
+from django.utils import timezone
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.tokens import AccessToken
+
+from origin.models.common.app_session_models import AppSession
+from origin.services.recent_auth import AUTH_TIME_CLAIM
+from origin.services.session_auth import (
+    APP_GENERATION_CLAIM,
+    FAMILY_CLAIM,
+    VERSION_CLAIM,
+    session_is_current,
+)
+
+logger = logging.getLogger(__name__)
+
+IDLE = timedelta(days=7)
+LONGEST = timedelta(days=90)
+# A copy of a request can arrive after the token in it was replaced. Within this time it is turned
+# away without ending the session.
+LATE_COPY = timedelta(seconds=60)
+# New tokens kept for one that is not replaced yet. An app whose answers get lost holds one of the
+# last ones, if any.
+MAX_SUCCESSORS = 5
+
+_SALT = "genos.app-session.v1"
+# session id . 256 random bits : signature
+_SHAPE = re.compile(r"([0-9a-f]{32})\.[A-Za-z0-9_-]{43}:[A-Za-z0-9_-]{43}")
+
+
+def is_enabled() -> bool:
+    return bool(getattr(settings, "APP_SESSION_ENABLED", False))
+
+
+@dataclass(frozen=True)
+class Tokens:
+    access: str
+    expires_in: int
+    renewal_token: str
+
+
+class SessionOver(Exception):
+    """The session has ended or never was. `reason` is for the log. `reused` is the person whose
+    replaced token came back, when that is why."""
+
+    def __init__(self, reason: str, *, reused=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.reused = reused
+
+
+class TryAgain(Exception):
+    """This request changes nothing, and the session goes on."""
+
+
+# ---- the renewal token -------------------------------------------------------------------------
+
+
+def _signer() -> signing.Signer:
+    return signing.Signer(salt=_SALT)
+
+
+def _new_token(session_id: uuid.UUID) -> str:
+    return _signer().sign(f"{session_id.hex}.{secrets.token_urlsafe(32)}")
+
+
+def _session_id(token) -> Optional[uuid.UUID]:
+    """The session a token names, or None when it does not look like one of ours."""
+    match = _SHAPE.fullmatch(token) if isinstance(token, str) else None
+    return uuid.UUID(match.group(1)) if match else None
+
+
+def _made_here(token: str) -> bool:
+    try:
+        _signer().unsign(token)
+    except signing.BadSignature:
+        return False
+    return True
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _is(token: str, stored_hash: str) -> bool:
+    return hmac.compare_digest(_hash(token), stored_hash)
+
+
+# ---- the session -------------------------------------------------------------------------------
+
+
+def _same_password(session: AppSession) -> bool:
+    """Whether the password is the one of the sign-in, also after a change of the server's key."""
+    user = session.user
+    known = (user.get_session_auth_hash(), *user.get_session_auth_fallback_hash())
+    return any(hmac.compare_digest(session.password_stamp, stamp) for stamp in known)
+
+
+def _expiry(now: datetime, created: datetime) -> datetime:
+    return min(now + IDLE, created + LONGEST)
+
+
+def _still_open(session: AppSession, now: datetime) -> bool:
+    user = session.user
+    claims = {VERSION_CLAIM: session.token_version, FAMILY_CLAIM: session.id.hex}
+    return (
+        session.expires_at > now
+        and user.is_active
+        and not user.is_deleted
+        and _same_password(session)
+        and session_is_current(user, claims)
+    )
+
+
+def _tokens(session: AppSession, renewal_token: str) -> Tokens:
+    access = AccessToken.for_user(session.user)
+    access[FAMILY_CLAIM] = session.id.hex
+    access[VERSION_CLAIM] = session.token_version
+    access[APP_GENERATION_CLAIM] = session.generation
+    if session.ts_authenticated_at:
+        # The moment of the sign-in, however often the session was renewed since.
+        access[AUTH_TIME_CLAIM] = int(session.ts_authenticated_at.timestamp())
+    lifetime = int(api_settings.ACCESS_TOKEN_LIFETIME.total_seconds())
+    return Tokens(str(access), lifetime, renewal_token)
+
+
+def start(user, *, client_id: str, authenticated_at: Optional[datetime] = None) -> Tokens:
+    """Open a session for a person who has just finished signing in."""
+    now = timezone.now()
+    session_id = uuid.uuid4()
+    token = _new_token(session_id)
+    session = AppSession.objects.create(
+        id=session_id,
+        user=user,
+        client_id=client_id,
+        token_version=user.token_version,
+        password_stamp=user.get_session_auth_hash(),
+        ts_authenticated_at=authenticated_at,
+        held_hash=_hash(token),
+        ts_created_at=now,
+        ts_renewed_at=now,
+        expires_at=_expiry(now, now),
+    )
+    return _tokens(session, token)
+
+
+def renew(token) -> Tokens:
+    """Swap a renewal token for a new one and a new access token. Raises `SessionOver` or
+    `TryAgain`."""
+    session_id = _session_id(token)
+    if session_id is None:
+        raise SessionOver("malformed")
+    # An exception inside the block would undo the delete, so the block only decides.
+    with transaction.atomic():
+        # The lock puts two renewals of one session one after the other.
+        session = (
+            AppSession.objects.select_for_update(of=("self",))
+            .select_related("user")
+            .filter(pk=session_id)
+            .first()
+        )
+        outcome = _renew_locked(session, token)
+    if isinstance(outcome, Exception):
+        raise outcome
+    return outcome
+
+
+def _generation_of(session: AppSession, token: str) -> Optional[int]:
+    """The renewal that made `token`, when it is one that has not been proven to have arrived."""
+    return next((made for made, stored in session.successors if _is(token, stored)), None)
+
+
+def _now_holds(session: AppSession, generation: int, now: datetime) -> None:
+    """The app has shown that it got the token of this renewal: the one before is replaced."""
+    session.replaced_hash = session.held_hash
+    session.ts_replaced_at = now
+    session.held_hash = dict(session.successors)[generation]
+    session.successors = []
+
+
+def _renew_locked(session: Optional[AppSession], token: str) -> Tokens | Exception:
+    if session is None:
+        return SessionOver("unknown")
+    now = timezone.now()
+    is_held = _is(token, session.held_hash)
+    arrived = None if is_held else _generation_of(session, token)
+    if not is_held and arrived is None and not _made_here(token):
+        # The id of a session is no secret. It alone must not be enough to end one.
+        return SessionOver("forged")
+    if not _still_open(session, now):
+        session.delete()
+        return SessionOver("ended")
+    if arrived is not None:
+        _now_holds(session, arrived, now)
+    elif not is_held:
+        if _is(token, session.replaced_hash) and now - session.ts_replaced_at <= LATE_COPY:
+            return TryAgain()
+        # Somebody else holds a copy, and there is no telling who is who.
+        user = session.user
+        session.delete()
+        return SessionOver("reused", reused=user)
+
+    new = _new_token(session.id)
+    session.generation += 1
+    session.successors = [
+        *session.successors[1 - MAX_SUCCESSORS :],
+        [session.generation, _hash(new)],
+    ]
+    session.password_stamp = session.user.get_session_auth_hash()  # with the server's key of today
+    session.ts_renewed_at = now
+    session.expires_at = _expiry(now, session.ts_created_at)
+    session.save()
+    return _tokens(session, new)
+
+
+def end(token):
+    """Sign out. Any token the session ever had will do: the app may hold one whose replacement was
+    lost. Answers the person, or None when there was nothing to end."""
+    session_id = _session_id(token)
+    if session_id is None:
+        return None
+    with transaction.atomic():
+        session = (
+            AppSession.objects.select_for_update(of=("self",))
+            .select_related("user")
+            .filter(pk=session_id)
+            .first()
+        )
+        if session is None or not (_is(token, session.held_hash) or _made_here(token)):
+            return None
+        session.delete()
+    return session.user
+
+
+# ---- proof that the app has the new token ------------------------------------------------------
+
+# What this process has written down already, so a request costs a look in a set and not a query.
+_noted: set[tuple[str, int]] = set()
+_NOTED_MAX = 10_000
+
+
+def note_delivered(access_token) -> None:
+    """An access token of an app was used, so the renewal token of the same answer arrived too.
+    Called for every request that carries one (`session_auth`); looks once for each renewal."""
+    family = access_token.get(FAMILY_CLAIM)
+    generation = access_token.get(APP_GENERATION_CLAIM)
+    key = (family, generation)
+    if key in _noted:
+        return
+    with transaction.atomic():
+        session = AppSession.objects.select_for_update().filter(pk=family).first()
+        if session is not None and generation in dict(session.successors):
+            _now_holds(session, generation, timezone.now())
+            session.save(
+                update_fields=["held_hash", "successors", "replaced_hash", "ts_replaced_at"]
+            )
+    if len(_noted) >= _NOTED_MAX:
+        _noted.clear()
+    _noted.add(key)

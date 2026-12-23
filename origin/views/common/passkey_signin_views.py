@@ -91,6 +91,11 @@ def _options_response(challenge_id, options) -> Response:
 class _PublicPasskeyView(ObjectBodyMixin, APIView):
     """Public, no cookie or bearer token means anything here; 404 while the switch is off."""
 
+    # What the challenges are made for. The phone app's routes have their own two, and their own
+    # session (`app_session_views`).
+    signin_purpose = "signin"
+    second_step_purpose = "second_step"
+
     permission_classes = [permissions.AllowAny]
     authentication_classes: list = []
     throttle_classes = [PasskeySignInBurstThrottle, PasskeySignInSustainedThrottle]
@@ -99,6 +104,9 @@ class _PublicPasskeyView(ObjectBodyMixin, APIView):
         if not passkeys.enabled():
             raise Http404
         super().initial(request, *args, **kwargs)
+
+    def signed_in(self, request, user, metadata: dict):
+        return _mint_session(request, user, metadata=metadata)
 
 
 def _mint_session(request, user, *, metadata: dict) -> JsonResponse:
@@ -133,7 +141,7 @@ def _record_refusal(request, exc: passkey_auth.AuthRefused, *, stage: str) -> No
 class PasskeySignInOptionsView(_PublicPasskeyView):
     def post(self, request):
         try:
-            challenge_id, options = passkey_auth.begin_signin()
+            challenge_id, options = passkey_auth.begin_signin(self.signin_purpose)
         except passkey_challenges.ChallengeStoreUnavailable:
             return unavailable()
         return _options_response(challenge_id, options)
@@ -146,17 +154,18 @@ class PasskeySignInVerifyView(_PublicPasskeyView):
         body = body_object(request)
         try:
             passkey = passkey_auth.verify(
-                body.get("credential"), body.get("challenge_id"), "signin", request=request
+                body.get("credential"),
+                body.get("challenge_id"),
+                self.signin_purpose,
+                request=request,
             )
         except passkey_auth.AuthRefused as exc:
             _record_refusal(request, exc, stage="signin")
             return _not_accepted()
         except passkey_challenges.ChallengeStoreUnavailable:
             return unavailable()
-        return _mint_session(
-            request,
-            passkey.user,
-            metadata={"method": "passkey", "passkey_id": str(passkey.id)},
+        return self.signed_in(
+            request, passkey.user, {"method": "passkey", "passkey_id": str(passkey.id)}
         )
 
 
@@ -171,7 +180,7 @@ class PasskeySecondStepOptionsView(_PublicPasskeyView):
             )
         try:
             mfa.assert_unlocked(user)
-            challenge_id, options = passkey_auth.begin_for_user(user, "second_step")
+            challenge_id, options = passkey_auth.begin_for_user(user, self.second_step_purpose)
         except mfa.Locked as exc:
             return _locked(exc)
         except mfa.NotEnabled:
@@ -211,7 +220,7 @@ class PasskeySecondStepView(_PublicPasskeyView):
             passkey = passkey_auth.verify(
                 body.get("credential"),
                 body.get("challenge_id"),
-                "second_step",
+                self.second_step_purpose,
                 user=user,
                 request=request,
             )
@@ -230,10 +239,10 @@ class PasskeySecondStepView(_PublicPasskeyView):
         except passkey_challenges.ChallengeStoreUnavailable:
             return unavailable()
         mfa.note_passkey_success(user)
-        return _mint_session(
+        return self.signed_in(
             request,
             user,
-            metadata={
+            {
                 "method": "password",
                 "second_factor": "passkey",
                 "passkey_id": str(passkey.id),

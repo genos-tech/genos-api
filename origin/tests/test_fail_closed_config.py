@@ -618,6 +618,17 @@ _PUBLIC_DRF = {
     "api/v2/oauth/app/pending/",
     "api/v2/oauth/app/decision/",
     "api/v2/oauth/app/exchange/",
+    # MIP-3484: the phone app's session. Each answers 404 until APP_SESSION_ENABLED, refuses a
+    # browser, and is throttled per IP. The sign-ins are the web's checks with another last step;
+    # for renew and end the renewal token is the credential.
+    "api/v2/app/session/password/",
+    "api/v2/app/session/mfa/",
+    "api/v2/app/session/passkey/options/",
+    "api/v2/app/session/passkey/verify/",
+    "api/v2/app/session/mfa/passkey/options/",
+    "api/v2/app/session/mfa/passkey/",
+    "api/v2/app/session/renew/",
+    "api/v2/app/session/end/",
     "api/v2/oauth/<str:provider_name>/initiate/",
     "api/v2/oauth/<str:provider_name>/callback/",
     "api/v2/github/webhook/",
