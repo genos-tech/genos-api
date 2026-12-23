@@ -69,6 +69,8 @@ from origin.views.utils.inbox_approval import (
     already_answered,
     is_still_open,
     load_request_item,
+    locked,
+    mark_approved,
     not_found,
 )
 from origin.views.utils.incremental import (
@@ -761,7 +763,11 @@ class JoinTeamFromInboxView(AuthenticatedAPIView):
         # after the approve click), a new one is created; the default chats are joined, in one
         # transaction (`join_team`).
         try:
-            result = join_team(team_id, attendee_id, announce=not announced_by_sockets(request))
+            with transaction.atomic():
+                if not is_still_open(locked(item)):
+                    return already_answered()
+                result = join_team(team_id, attendee_id, announce=not announced_by_sockets(request))
+                mark_approved(item)
         except TeamMembershipInvalid as exc:
             return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)
         if result.joined:

@@ -32,6 +32,7 @@ from origin.views.utils.inbox_approval import (
     JOIN_PROJECT_REQUEST,
     find_request_item,
     is_still_open,
+    locked,
 )
 from origin.views.utils.scope_guards import is_guest, is_team_member
 
@@ -118,11 +119,6 @@ def _is_member(item: InboxItems, project: ProjectMaster) -> bool:
     ).exists()
 
 
-def _locked(item: InboxItems) -> InboxItems:
-    """The item again, locked, so two answers at once can't both go through."""
-    return InboxItems.objects.select_for_update().get(pk=item.pk)
-
-
 def _answer(user, item: InboxItems, project: ProjectMaster, *, approved: bool) -> None:
     """Tell the requester and close the request. Inside the caller's transaction."""
     from origin.services.webpush_dispatch import schedule_push_for_inbox_item
@@ -163,7 +159,7 @@ def approve_join_request(user, item_id: int, *, team_id) -> Answered:
             raise RequestRefused(REQUESTER_GONE, 409)
 
     with transaction.atomic():
-        item = _locked(item)
+        item = locked(item)
         if not member:
             if not is_still_open(item):
                 raise RequestRefused(ALREADY_ANSWERED, 409)
@@ -197,7 +193,7 @@ def decline_join_request(user, item_id: int, *, team_id) -> Answered:
         # Telling someone who is already in that they were turned down helps nobody.
         raise RequestRefused(ALREADY_A_MEMBER, 409)
     with transaction.atomic():
-        item = _locked(item)
+        item = locked(item)
         if not is_still_open(item):
             raise RequestRefused(ALREADY_ANSWERED, 409)
         _answer(user, item, project, approved=False)

@@ -26,6 +26,8 @@ from origin.views.utils.inbox_approval import (
     already_answered,
     is_still_open,
     load_approvable_item,
+    locked,
+    mark_approved,
 )
 from origin.views.utils.incremental import (
     build_delta_response,
@@ -236,6 +238,7 @@ class InboxItemView(AuthenticatedAPIView):
         error = serializer.errors
         return Response(error, status=status.HTTP_400_BAD_REQUEST)
 
+    @transaction.atomic
     def put(self, request):
         team_id = request.data.get("team_id")
         item_id = request.data.get("item_id")
@@ -250,9 +253,12 @@ class InboxItemView(AuthenticatedAPIView):
         # anyone could mark another person's items read — or flip a
         # pending request to rejected, which silently answers it on their
         # behalf. Scoping the fetch is both the check and the lookup.
-        inbox_item = InboxItems.objects.filter(
-            team=team_id, item_id=item_id, receiver=request.user
-        ).first()
+        # Locked from the read to the save: the save writes every column, the answer included.
+        inbox_item = (
+            InboxItems.objects.select_for_update()
+            .filter(team=team_id, item_id=item_id, receiver=request.user)
+            .first()
+        )
         if inbox_item is None:
             return Response({"error": "Inbox item not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -276,6 +282,16 @@ class InboxItemView(AuthenticatedAPIView):
         if "is_read" in update_data:
             if update_data["is_read"] is not None:
                 update_data["is_read"] = bool(update_data.pop("is_read"))
+
+        # A request is answered once. The same answer again is accepted: genos-sockets sends
+        # it after the approval call, which has already written it.
+        answer = update_data.get("request_status")
+        if (
+            answer is not None
+            and answer != inbox_item.request_status
+            and not is_still_open(inbox_item)
+        ):
+            return already_answered()
 
         serializer = InboxItemsSerializer(inbox_item, data=update_data, partial=True)
         if serializer.is_valid():
@@ -643,7 +659,7 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         item, error = load_approvable_item(request, item_type=JOIN_GM_REQUEST)
         if error is not None:
             return error
-        inbox_item_id, sender_id = item.item_id, item.sender_id
+        sender_id = item.sender_id
 
         optionals = item.item_optionals if isinstance(item.item_optionals, dict) else {}
         gm_id = optionals.get("gm_id")
@@ -690,6 +706,8 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         # Idempotent: re-activate a soft-deleted membership rather than
         # duplicating (mirrors ChannelMembersView.post).
         with transaction.atomic():
+            if not is_still_open(locked(item)):
+                return already_answered()
             ChannelMember.objects.update_or_create(
                 channel=gm_channel,
                 user_id=sender_id,
@@ -700,11 +718,7 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
             group_links.mark_by_hand("channel", gm_channel.id, sender_id)
             # Settle the consumed request so it stops showing as pending in
             # the approver's inbox (previously never flipped).
-            update_inbox_rows(
-                InboxItems.objects.filter(item_id=inbox_item_id),
-                request_status="approved",
-                is_read=True,
-            )
+            mark_approved(item)
 
         # Notify the requester they were approved (push only — there's no
         # inbox item addressed to them).
@@ -1060,7 +1074,7 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         item, error = load_approvable_item(request, item_type=NOTE_ACCESS_REQUEST)
         if error is not None:
             return error
-        inbox_item_id, sender_id = item.item_id, item.sender_id
+        sender_id = item.sender_id
 
         optionals = item.item_optionals if isinstance(item.item_optionals, dict) else {}
         try:
@@ -1106,6 +1120,8 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         folder_id = effective_folder_id(note.note_id) if note_type == 1 else None
         team_folder_id = folder_id if is_team_folder(folder_id) else None
         with transaction.atomic():
+            if not is_still_open(locked(item)):
+                return already_answered()
             if team_folder_id is not None:
                 # get_or_create, not update_or_create: never downgrade a
                 # role the folder already grants (e.g. promoted to
@@ -1129,11 +1145,7 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
                     note_id=note_id,
                     role_id=ROLE_VIEWER,
                 )
-            update_inbox_rows(
-                InboxItems.objects.filter(item_id=inbox_item_id),
-                request_status="approved",
-                is_read=True,
-            )
+            mark_approved(item)
 
         from origin.services.webpush_dispatch import schedule_push_to_user
 

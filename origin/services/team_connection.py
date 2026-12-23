@@ -194,9 +194,18 @@ def respond_to_connection(connection: TeamConnection, actor, accept: bool) -> Te
     approving_team_id = _other_side(connection, connection.requested_by_team_id)
     _manager_or_raise(approving_team_id, actor)
 
-    connection.status = ShareStatus.ACTIVE if accept else ShareStatus.DECLINED
-    connection.approved_by = actor
-    connection.save(update_fields=["status", "approved_by", "ts_updated_at"])
+    with transaction.atomic():
+        # Read again under a lock: the status decided on is the one being replaced.
+        connection.status = (
+            TeamConnection.objects.select_for_update()
+            .values_list("status", flat=True)
+            .get(pk=connection.pk)
+        )
+        if connection.status != ShareStatus.PENDING:
+            raise TeamConnectionError("not_pending")
+        connection.status = ShareStatus.ACTIVE if accept else ShareStatus.DECLINED
+        connection.approved_by = actor
+        connection.save(update_fields=["status", "approved_by", "ts_updated_at"])
     # Here rather than in the view, for the same reason the request notice
     # is: this is the only place a connection is answered, so the asking
     # team cannot be left waiting on a decision that was already made.

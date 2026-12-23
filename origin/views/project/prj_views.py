@@ -81,6 +81,8 @@ from origin.views.utils.inbox_approval import (
     already_answered,
     is_still_open,
     load_request_item,
+    locked,
+    mark_approved,
     not_found,
 )
 from origin.views.utils.request_validators import (
@@ -1008,9 +1010,14 @@ class JoinProjectFromInboxView(AuthenticatedAPIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        serializer = ProjectMembersSerializer(data=data)
-        if serializer.is_valid():
-            serializer.save()
+        with transaction.atomic():
+            if not is_still_open(locked(item)):
+                return already_answered()
+            serializer = ProjectMembersSerializer(data=data)
+            if serializer.is_valid():
+                serializer.save()
+                mark_approved(item)
+        if not serializer.errors:
             _record_project_member(
                 SecurityAction.MEMBER_ADDED,
                 request,
