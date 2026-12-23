@@ -141,8 +141,11 @@ def mark_approved(item: InboxItems) -> None:
     )
 
 
-def mark_approved_if_open(item: InboxItems) -> None:
-    """For an approval that finds the person already in: close the request, if nobody has."""
+def mark_approved_if_open(item: InboxItems) -> bool:
+    """For an approval that finds the person already in: close the request, if nobody has.
+    True if this call closed it."""
     with transaction.atomic():
-        if is_still_open(locked(item)):
-            mark_approved(item)
+        if not is_still_open(locked(item)):
+            return False
+        mark_approved(item)
+        return True

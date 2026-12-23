@@ -753,7 +753,8 @@ class JoinTeamFromInboxView(AuthenticatedAPIView):
         if TeamMembers.objects.filter(
             team_id=team_id, attendee_id=attendee_id, is_deleted=False
         ).exists():
-            mark_approved_if_open(item)
+            if not mark_approved_if_open(item):
+                data["answeredNow"] = False  # answered before this call
             data["teamName"] = team.team_name
             return Response(data, status=status.HTTP_201_CREATED)
 

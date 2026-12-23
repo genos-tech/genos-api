@@ -287,8 +287,10 @@ class InboxItemView(AuthenticatedAPIView):
 
         # A request is answered once. The same answer again is accepted: genos-sockets sends
         # it after the approval call, which has already written it.
+        # The reply then says `answeredNow: false`, so the requester is told once.
         answer = update_data.get("request_status")
-        if answer is not None and answer != inbox_item.request_status:
+        repeated = answer is not None and answer == inbox_item.request_status
+        if answer is not None and not repeated:
             if not is_still_open(inbox_item):
                 return already_answered()
             if not put_may_answer(inbox_item.item_type, answer):
@@ -308,6 +310,7 @@ class InboxItemView(AuthenticatedAPIView):
                     **serializer.data,
                     "senderId": keys["senderId"],
                     "senderProfile": keys["sender"],
+                    **({"answeredNow": False} if repeated else {}),
                 },
                 status=status.HTTP_200_OK,
             )
