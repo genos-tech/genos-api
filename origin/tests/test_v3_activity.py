@@ -19,6 +19,7 @@ from origin.models.chat.unified_models import (
     ActivityType,
     Channel,
     ChannelKind,
+    ChannelMember,
     Message,
 )
 from origin.models.project.prj_models import ProjectMaster
@@ -215,6 +216,8 @@ class CreateThreadReplyActivityTests(BaseAPITestCase):
         self.channel = Channel.objects.create(
             team=self.team, kind=ChannelKind.GM, title="C", owner=self.user
         )
+        for person in (self.user, self.user2):
+            ChannelMember.objects.create(channel=self.channel, user=person)
 
     def _msg(self, sender, seq):
         return Message.objects.create(
@@ -254,6 +257,8 @@ class CreateReactionActivityTests(BaseAPITestCase):
         self.channel = Channel.objects.create(
             team=self.team, kind=ChannelKind.GM, title="C", owner=self.user
         )
+        for person in (self.user, self.user2):
+            ChannelMember.objects.create(channel=self.channel, user=person)
 
     def _msg(self, sender, seq=1):
         return Message.objects.create(
