@@ -60,8 +60,9 @@ from origin.services.session_auth import (
 
 logger = logging.getLogger(__name__)
 
-IDLE = timedelta(days=7)
-LONGEST = timedelta(days=90)
+# Longer than the web's 7 days: a phone can be signed out in Settings (`sign_out`), MIP-3538.
+IDLE = timedelta(days=30)
+LONGEST = timedelta(days=180)
 # A copy of a request can arrive after the token in it was replaced. Within this time it is turned
 # away without ending the session.
 LATE_COPY = timedelta(seconds=60)
