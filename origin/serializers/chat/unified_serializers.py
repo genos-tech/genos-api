@@ -676,6 +676,25 @@ def activity_batch(rows) -> dict:
     }
 
 
+# `meta.taskUrl`: where the task of a row is, for a recipient who cannot open the row's chat
+# (`activity_minimal_card.task_links`, the link the push and the email carry). The server's to
+# set: a value stored in `meta` is never served.
+_TASK_URL = "taskUrl"
+
+
+class _ActivityListSerializer(serializers.ListSerializer):
+    """Asks for the task links of all the rows at once, unless the caller already has
+    (`context["task_links"]`)."""
+
+    def to_representation(self, data):
+        rows = list(data)
+        if "task_links" not in self.context:
+            from origin.services.activity_minimal_card import task_links_failing_open
+
+            self.context["task_links"] = task_links_failing_open(rows)
+        return super().to_representation(rows)
+
+
 class ActivitySerializer(serializers.ModelSerializer):
     """One activity-feed entry. Surfaces the recipient's view of an
     event triggered by `actor` (someone reacted / replied / @mentioned).
@@ -712,6 +731,7 @@ class ActivitySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Activity
+        list_serializer_class = _ActivityListSerializer
         fields = [
             "id",
             "activityType",
@@ -753,6 +773,16 @@ class ActivitySerializer(serializers.ModelSerializer):
             data["meta"] = inbox_via.optionals_for_viewer(
                 data["meta"], sender_id=instance.actor_id, viewer_id=instance.recipient_id
             )
+        links = self.context.get("task_links")
+        if links is None:  # one row on its own
+            from origin.services.activity_minimal_card import task_links_failing_open
+
+            links = task_links_failing_open([instance])
+        meta = data.get("meta")
+        if isinstance(meta, dict) and _TASK_URL in meta:
+            meta = data["meta"] = {k: v for k, v in meta.items() if k != _TASK_URL}
+        if instance.id in links:
+            data["meta"] = {**(meta or {}), _TASK_URL: links[instance.id]}
         return data
 
 

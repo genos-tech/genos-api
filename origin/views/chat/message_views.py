@@ -423,8 +423,13 @@ def _allocate_seq_and_create_message(
     `via` in `metadata` is dropped here, whoever called, so a client's `message.send` can never
     draw an official app's icon on what it typed. `via` is the one way in, for the server-side
     writer that knows the write came through a connected app (`task_card_post`).
+
+    `metadata.taskCommentId` is the server's too: it marks the chat copy of a task comment
+    (`unified_writer.write_task_comment_as_thread_reply`), so it is dropped here as well.
     """
     metadata = message_via.without_via(metadata)
+    if metadata and "taskCommentId" in metadata:
+        metadata = {k: v for k, v in metadata.items() if k != "taskCommentId"}
     if via is not None:
         metadata = {**(metadata or {}), message_via.KEY: via}
     with transaction.atomic():

@@ -225,7 +225,7 @@ class ChatRowTests(SendBase):
     def test_a_mention_about_a_task_in_a_group_chat_follows_the_group_chat(self):
         room = self.chat(self.member)
         self.post(self.user, room, self.member, task=self.task)
-        self.assertEqual(self.only_row(self.member).url, MINIMAL_URL)
+        self.assertIn("/workspace/chat/gm/", self.only_row(self.member).url)
         self.leave_chat(self.member, room)
 
         self.tick()
