@@ -1794,8 +1794,10 @@ class ChannelMemberDetailView(AuthenticatedAPIView):
                 )
             try:
                 with transaction.atomic():
-                    # The share before the request: the lock order in `services/external_grants`.
-                    lock_shares(ExternalGrant.objects.filter(pk=grant.pk))
+                    # Shares before the request: the lock order in `services/external_grants`.
+                    lock_shares(
+                        active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, channel.id)
+                    )
                     if channel.kind == ChannelKind.GM:
                         withdraw_group_join_requests(channel.team_id, user_id, channel.id)
                     removed = remove_external_participants(grant, [user_id], request.user)
