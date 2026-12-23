@@ -1,18 +1,16 @@
-"""MIP-1570: the chat shows the official Claude / ChatGPT icon on what a connected app wrote.
+"""MIP-1570, MIP-3517: the chat marks what AI wrote (the Claude / ChatGPT icon, or a plain "AI").
 
 A chat `Message` is serialised ONCE and relayed unchanged to the whole channel room (genos-sockets:
 `message.send` and `realtime_push.push_message`), so the form stored in `Message.metadata.via` is
 the form everyone in the channel may read: `{"kind": "oauth"}` plus `"app": "claude" | "chatgpt"`
-when the client is an official one. Never a name, a connection id, a key prefix.
+when the client is an official one; `{"kind": "api_key"}` for an API key and `{"kind": "agent"}`
+for Genos's assistant. Never a name, a connection id, a key prefix.
 
-Two writers stamp it, both server-side and both only when the write came through a connected app:
-
-  * the mirror of a task comment (`unified_writer.write_task_comment_as_thread_reply`), and
-  * the card posted for a task or milestone made over MCP (`task_card_post`).
+It is stamped server-side only: on the mirror of a task comment, on a task or milestone card, on a
+message sent or edited through `chat_messages`, and on a scheduled report that used AI.
 
 Nothing a client sends can: every path that takes client `metadata` drops a `via` from it, a person
-who edits an app-written message drops the stamp, and the serializer reduces once more (a stored
-`via` that is not a connected app's is not shown at all).
+who edits a marked message drops the stamp, and the serializer reduces once more.
 """
 
 from __future__ import annotations
@@ -36,6 +34,7 @@ from origin.search_engine.agent.tools.update_task import UPDATE_TASK
 from origin.serializers.chat.unified_serializers import MessageSerializer
 from origin.services import (
     briefing,
+    chat_messages,
     item_lines,
     message_via,
     task_card_post,
@@ -171,12 +170,29 @@ class TheMirroredCommentIsStamped(_Base):
         for secret in SECRETS:
             self.assertNotIn(secret, text)
 
-    def test_anything_but_a_connected_app_stamps_nothing(self):
+    def test_the_assistant_and_an_api_key_are_marked_by_kind_alone(self):
         task = self.make_task()
-        for source in (None, KEY, {"kind": "agent"}, {"kind": "app"}, {"kind": "unknown"}):
+        for source, stored in (
+            ({"kind": "agent"}, {"kind": "agent"}),
+            (KEY, {"kind": "api_key"}),
+            ({**KEY, "app": "claude"}, {"kind": "api_key", "app": "claude"}),
+        ):
             _, mirror = self.comment(task, source)
-            self.assertNotIn("via", mirror.metadata, source)
-            self.assertEqual(set(mirror.metadata), {"taskCommentId"})
+            self.assertEqual(mirror.metadata["via"], stored, source)
+            self.assertEqual(self.wire(mirror)["metadata"]["via"], stored, source)
+
+    def test_a_person_a_rule_and_automation_stamp_nothing(self):
+        task = self.make_task()
+        for source in (
+            None,
+            {"kind": "app"},
+            {"kind": "app", "undo_of": {"run_id": "r", "step": 1}},
+            {"kind": "rule", "rule_id": 3},
+            {"kind": "pr_merge"},
+            {"kind": "unknown"},
+        ):
+            _, mirror = self.comment(task, source)
+            self.assertEqual(set(mirror.metadata), {"taskCommentId"}, source)
 
     def test_the_lazily_made_card_header_is_not_the_apps_card(self):
         """A comment on a task with no card makes its card; the app wrote the comment, not the
@@ -206,8 +222,16 @@ class TheCardIsStamped(_Base):
             },
         )
 
-    def test_a_card_made_any_other_way_is_unstamped(self):
-        for source in (None, KEY, {"kind": "agent"}):
+    def test_a_task_made_by_the_assistant_or_a_key_gets_a_marked_card(self):
+        for source, stored in (
+            ({"kind": "agent"}, {"kind": "agent"}),
+            (KEY, {"kind": "api_key"}),
+        ):
+            card = self.card_of(self.make_task(source))
+            self.assertEqual(card.metadata["via"], stored, source)
+
+    def test_a_card_made_by_a_person_is_unstamped(self):
+        for source in (None, {"kind": "app"}):
             card = self.card_of(self.make_task(source))
             self.assertNotIn("via", card.metadata, source)
 
@@ -272,13 +296,22 @@ class TheSerializerReducesAgain(_Base):
         for secret in SECRETS:
             self.assertNotIn(secret, json.dumps(shown))
 
-    def test_a_via_that_is_not_a_connected_apps_is_not_shown(self):
+    def test_a_via_that_is_not_an_ai_writers_is_not_shown(self):
         _, mirror = self.comment(self.make_task(), None)
-        for planted in (KEY, {"kind": "agent"}, {"kind": "app"}, "claude", ["oauth"], 3, {}):
+        for planted in ({"kind": "rule"}, {"kind": "app"}, "claude", ["oauth"], 3, {}):
             Message.objects.filter(pk=mirror.pk).update(
                 metadata={"taskCommentId": 1, "via": planted}
             )
             self.assertEqual(self.wire(mirror)["metadata"], {"taskCommentId": 1}, planted)
+
+    def test_a_stored_key_or_assistant_via_is_served_as_its_kind(self):
+        _, mirror = self.comment(self.make_task(), None)
+        for stored, shown in (
+            (KEY, {"kind": "api_key"}),
+            ({"kind": "agent", "note": "x"}, {"kind": "agent"}),
+        ):
+            Message.objects.filter(pk=mirror.pk).update(metadata={"via": stored})
+            self.assertEqual(self.wire(mirror)["metadata"], {"via": shown})
 
     def test_the_family_switch_acts_on_what_is_stored(self):
         _, mirror = self.comment(self.make_task(), CLAUDE)
@@ -342,11 +375,20 @@ class AClientCannotPlantOne(_Base):
         res = self._post({"via": CLAUDE}, parent_id=str(self.card.id))
         self.assertEqual(Message.objects.get(pk=res.data["id"]).metadata, {})
 
-    def test_a_post_made_while_the_session_reports_a_connected_app_is_still_not_stamped(self):
-        """The REST send is a person's message: it never stamps, whatever the source says."""
-        with via_override(CLAUDE):
-            res = self._post({"via": CLAUDE})
-        self.assertEqual(Message.objects.get(pk=res.data["id"]).metadata, {})
+    def test_a_post_in_the_app_is_not_stamped(self):
+        res = self._post({"via": {"kind": "agent"}, "ai": True})
+        self.assertEqual(Message.objects.get(pk=res.data["id"]).metadata, {"ai": True})
+
+    def test_the_mark_of_a_send_comes_from_the_source_not_from_the_request(self):
+        for source, stored in (
+            ({"kind": "agent"}, {"kind": "agent"}),
+            (CLAUDE, REDUCED_CLAUDE),
+        ):
+            with via_override(source):
+                sent = chat_messages.send_message(
+                    self.user, self.channel.id, body=BODY, metadata={"via": CHATGPT}
+                )
+            self.assertEqual(sent.message.metadata, {"via": stored}, source)
 
     def test_the_idempotent_resend_stays_clean(self):
         first = self._post({"via": CLAUDE}, correlation_id="c-1")
@@ -380,6 +422,17 @@ class AClientCannotPlantOne(_Base):
 
 
 class AnEditByAPersonDropsTheStamp(_Base):
+    def test_an_edit_by_the_assistant_marks_and_a_hand_edit_unmarks(self):
+        sent = chat_messages.send_message(self.user, self.channel.id, body=BODY)
+        self.assertEqual(sent.message.metadata, {})
+        with via_override({"kind": "agent"}):
+            chat_messages.edit_message(self.user, sent.message.id, body=BODY, body_text="ai")
+        row = Message.objects.get(pk=sent.message.pk)
+        self.assertEqual(row.metadata, {"via": {"kind": "agent"}})
+        with via_override({"kind": "app"}):
+            chat_messages.edit_message(self.user, sent.message.id, body=BODY, body_text="me")
+        self.assertEqual(Message.objects.get(pk=sent.message.pk).metadata, {})
+
     def test_editing_the_message_drops_it(self):
         _, mirror = self.comment(self.make_task(), CLAUDE, sender=self.user)
         self.assertIn("via", Message.objects.get(pk=mirror.pk).metadata)

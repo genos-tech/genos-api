@@ -93,6 +93,7 @@ from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
 from origin.models.common.schedule_models import MemberSchedule
 from origin.services import (
     inbox_ai,
+    message_via,
     realtime_push,
     report_memory,
     schedule_audience,
@@ -744,6 +745,8 @@ def deliver_to_chat(
             parent_id=None,
             metadata={CHAT_MARKER: marker},
             correlation_id=key,
+            # The run paid for an AI request, so AI wrote in this message (MIP-3517).
+            via=message_via.ASSISTANT if ai is not None else None,
         )
         MemberSchedule.objects.filter(pk=schedule.pk).update(last_result=result)
         if ai is not None:
