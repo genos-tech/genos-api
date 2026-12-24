@@ -246,6 +246,41 @@ def main_timeline_q(prefix=""):
     )
 
 
+def seen_q(user_id, prefix=""):
+    """The messages `user_id` may see, as far as delivery goes: every delivered one, and their
+    own. `prefix` is the lookup path to the Message, e.g. `"message__"`."""
+    delivered = models.Q(**{f"{prefix}withheld": False})
+    return delivered | models.Q(**{f"{prefix}sender_id": user_id}) if user_id else delivered
+
+
+class MessageQuerySet(models.QuerySet):
+    """`Message.seen_by(user)` reads through this: a row of the reader's own shows their words."""
+
+    _reader_id = None
+
+    def _clone(self):
+        clone = super()._clone()
+        clone._reader_id = self._reader_id
+        return clone
+
+    def _fetch_all(self):
+        super()._fetch_all()
+        if self._reader_id is not None:
+            for row in self._result_cache:
+                if isinstance(row, Message):
+                    row.read_as(self._reader_id)
+
+
+class DeliveredMessages(models.Manager.from_queryset(MessageQuerySet)):
+    def get_queryset(self):
+        return super().get_queryset().filter(withheld=False)
+
+
+class DeliveredAttachments(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(withheld=False)
+
+
 class Message(models.Model):
     """One message in a channel. Replaces DMMessages/GMMessages/PMMessages/
     MDMMessages AND their thread-message siblings (threading is just a
@@ -349,6 +384,34 @@ class Message(models.Model):
     ts_sent_at = models.DateTimeField(auto_now_add=True)
     ts_updated_at = models.DateTimeField(auto_now=True)
 
+    # Seen by its sender only, for good (`services/undelivered.py`, MIP-3628).
+    withheld = models.BooleanField(default=False, db_default=False)
+    # What only some people see of a delivered message; null for nearly every row:
+    # `text`: the sender's newer version (`undelivered.TEXT_FIELDS` and `mentions`);
+    # `replies`: `{user id: how many withheld replies of theirs it has}`.
+    undelivered = models.JSONField(null=True, blank=True)
+
+    # Pick by who reads:
+    # * `objects`: the delivered messages. The default, so a new reader cannot show the others.
+    # * `seen_by(user)`: for something `user` reads. Adds their own withheld messages, in their
+    #   own words. Read only: do not save such a row with `body` or `reply_count`.
+    # * `all_rows`: for upkeep (numbering, erasing, purging) and for a write to one's own message.
+    objects = DeliveredMessages()
+    all_rows = models.Manager.from_queryset(MessageQuerySet)()
+
+    @classmethod
+    def seen_by(cls, user_id):
+        rows = cls.all_rows.filter(seen_q(user_id))
+        rows._reader_id = str(user_id) if user_id else None
+        return rows
+
+    def read_as(self, user_id) -> None:
+        """Show this loaded row as `user_id` reads it. Costs nothing on an ordinary row."""
+        if "undelivered" in self.__dict__ and self.undelivered:
+            from origin.services.undelivered import show_to  # noqa: PLC0415
+
+            show_to(self, user_id)
+
     class Meta:
         constraints = [
             # Per-channel monotonic id. Catches double-writes under race.
@@ -388,6 +451,14 @@ class Message(models.Model):
             # index above already covers the seq half; add an index on
             # the underlying chat_type+chat_id via the channel FK +
             # the channel.kind index. No separate index needed here.
+            #
+            # The few rows that differ by reader: which chats the search index splits, and what
+            # an account's deletion takes.
+            models.Index(
+                fields=["channel"],
+                condition=models.Q(withheld=True) | models.Q(undelivered__isnull=False),
+                name="msg_undelivered_idx",
+            ),
         ]
 
 
@@ -488,6 +559,12 @@ class MessageAttachment(models.Model):
     mime = models.CharField(max_length=128, blank=True, default="")
     size_bytes = models.BigIntegerField(default=0)
     ts_created_at = models.DateTimeField(auto_now_add=True)
+    # Added to a delivered message, and seen by the uploader only (`services/undelivered.py`).
+    # The files of a withheld message do not need it: the message decides.
+    withheld = models.BooleanField(default=False, db_default=False)
+
+    objects = DeliveredAttachments()
+    all_rows = models.Manager()
 
     class Meta:
         indexes = [
@@ -506,6 +583,8 @@ class MessageMovedAway(models.Model):
 
     A DELETED message has a row here too when its text showed inline files, with the chat it was
     in: `/media/` does not serve those any more (`services/deleted_message_files.py`, MIP-3671).
+    So has a message whose words stay with their sender (MIP-3628), marked in `inline_files` with
+    `deleted_message_files.KEPT`: `/media/` serves its pictures to the sender alone.
 
     `message_id` is a plain UUID, not a foreign key: the row must outlive the message.
     Never pruned: the second reader needs it as long as the file exists.

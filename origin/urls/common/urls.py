@@ -117,7 +117,9 @@ from origin.views.common.mfa_views import (
     SignInMfaView,
 )
 from origin.views.common.notification_views import (
+    AppLinkView,
     NotificationPreferenceView,
+    PresenceAppView,
     PresenceAudienceView,
     PresenceHeartbeatView,
     PushSubscriptionView,
@@ -559,6 +561,16 @@ urlpatterns = [
         "api/v2/user/presence/heartbeat/",
         PresenceHeartbeatView.as_view(),
         name="user_presence_heartbeat",
+    ),
+    path(
+        "api/v2/user/presence/app/",
+        PresenceAppView.as_view(),
+        name="user_presence_app",
+    ),
+    path(
+        "api/v2/user/app-link/",
+        AppLinkView.as_view(),
+        name="user_app_link",
     ),
     path(
         "api/v2/user/presence/teams/",

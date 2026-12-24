@@ -38,8 +38,7 @@ from typing import Any
 
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import F, Q
-from django.utils import timezone
+from django.db.models import Q
 
 from origin.models.chat.unified_models import (
     Activity,
@@ -70,7 +69,7 @@ from origin.models.task.task_models import (
 )
 from origin.models.task.task_recent_models import TaskRecent
 from origin.models.task.task_reminder_models import TaskReminder
-from origin.services import collab_push, member_roles, message_tombstone, realtime_push
+from origin.services import collab_push, member_roles, message_tombstone, realtime_push, undelivered
 from origin.services.activity_suppression import suppress_task_activity
 from origin.services.deleted_task_purge import (
     PurgeReport,
@@ -240,17 +239,13 @@ def _erase_message(message: Message, report: ForceDeleteReport, files: list[str]
     # The plain-message rows that wait, before the tombstone takes them, so they are counted.
     report.removed["email rows and reminder cards"] += erase_queued_message_emails(message)
     newly = message_tombstone.tombstone_message(message)
-    if newly and message.parent_id is not None:
-        # With the change time, by which the `?since=` delta finds the parent's new count.
-        Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
-            reply_count=F("reply_count") - 1,
-            ts_updated_at=timezone.now(),
-        )
-    attachments = list(MessageAttachment.objects.filter(message=message))
+    if newly:
+        undelivered.reply_removed(message)
+    attachments = list(MessageAttachment.all_rows.filter(message=message))
     for attachment in attachments:
         if attachment.file and attachment.file.name:
             files.append(attachment.file.name)
-    report.removed["attachments"] += MessageAttachment.objects.filter(message=message).delete()[0]
+    report.removed["attachments"] += MessageAttachment.all_rows.filter(message=message).delete()[0]
     report.removed["reactions"] += MessageReaction.objects.filter(message=message).delete()[0]
     report.removed["flags"] += Flag.objects.filter(message=message).delete()[0]
     report.removed["reminders"] += MessageReminder.objects.filter(message=message).delete()[0]
@@ -296,7 +291,7 @@ def force_delete_my_messages(
     report = ForceDeleteReport("dm_messages", str(channel.id))
     files: list[str] = []
     todo = (
-        Message.objects.filter(channel=channel, sender=actor, task_id__isnull=True)
+        Message.all_rows.filter(channel=channel, sender=actor, task_id__isnull=True)
         .filter(
             message_tombstone.has_text_q()
             | Q(deleted_at__isnull=True)
@@ -467,11 +462,11 @@ def force_delete_task(task: TaskMaster, *, actor, request=None) -> ForceDeleteRe
         )
         report.removed["email rows and reminder cards"] += erase_notification_traces(
             _inbox_rows(task_id),
-            Message.objects.filter(task_id=task_id).values_list("id", flat=True),
+            Message.all_rows.filter(task_id=task_id).values_list("id", flat=True),
             task_ids=[task_id],
         )
         _inbox_rows(task_id).delete()
-        for message in Message.objects.filter(task_id=task_id):
+        for message in Message.all_rows.filter(task_id=task_id):
             message_tombstone.tombstone_message(message)
         forget_note_attachments(NOTE_TYPE_TASK, note_ids)
         files = _files_to_remove(task_id, sink)

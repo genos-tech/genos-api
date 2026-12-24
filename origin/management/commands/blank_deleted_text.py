@@ -47,7 +47,7 @@ DEFAULT_BATCH = 200
 
 def deleted_messages_with_text():
     """Deleted messages that still say something (their metadata is checked per batch)."""
-    return Message.objects.filter(deleted_at__isnull=False).filter(message_tombstone.has_text_q())
+    return Message.all_rows.filter(deleted_at__isnull=False).filter(message_tombstone.has_text_q())
 
 
 def deleted_message_ids_with_loose_ends() -> set:
@@ -56,7 +56,7 @@ def deleted_message_ids_with_loose_ends() -> set:
         "message_id", flat=True
     )
     named = (
-        MessageAttachment.objects.filter(message__deleted_at__isnull=False)
+        MessageAttachment.all_rows.filter(message__deleted_at__isnull=False)
         .exclude(original_name="")
         .values_list("message_id", flat=True)
     )
@@ -128,12 +128,12 @@ class Command(BaseCommand):
         if apply:
             for batch in _batches(message_pks, size):
                 with transaction.atomic():
-                    for message in Message.objects.filter(pk__in=batch, deleted_at__isnull=False):
+                    for message in Message.all_rows.filter(pk__in=batch, deleted_at__isnull=False):
                         message_tombstone.tombstone_message(message)
             for batch in _batches(loose_pks, size):
                 with transaction.atomic():
                     MessageMention.objects.filter(message_id__in=batch).delete()
-                    MessageAttachment.objects.filter(message_id__in=batch).exclude(
+                    MessageAttachment.all_rows.filter(message_id__in=batch).exclude(
                         original_name=""
                     ).update(original_name="")
             for batch in _batches(comment_pks, size):

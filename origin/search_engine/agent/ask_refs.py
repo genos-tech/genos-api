@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
+from django.db.models import Q
 from django.utils import timezone
 
 from origin.search_engine.agent.fence import WORKSPACE_TAG, has_fence_tag, wrap
@@ -280,14 +281,16 @@ def read_message(message_id: str, team_id: str, user_id: str) -> MessageRead | N
     first (the team's reach, the history window) do not depend on the message, so an id that does
     not exist and one that may not be read take the same path.
     """
-    from origin.models.chat.unified_models import Message  # noqa: PLC0415
+    from origin.models.chat.unified_models import Message, MessageAttachment  # noqa: PLC0415
     from origin.search_engine.quota import get_message_retention_days  # noqa: PLC0415
     from origin.search_engine.text_extraction import extract_text  # noqa: PLC0415
     from origin.services.channel_scope import channel_titles, readable_chats_qs  # noqa: PLC0415
 
     readable = readable_chats_qs(team_id, user_id).values("id")
     days = get_message_retention_days(user_id)
-    rows = Message.objects.filter(id=message_id, deleted_at__isnull=True, channel__in=readable)
+    rows = Message.seen_by(user_id).filter(
+        id=message_id, deleted_at__isnull=True, channel__in=readable
+    )
     if days is not None:
         rows = rows.filter(ts_sent_at__gte=timezone.now() - timedelta(days=days))
     message = rows.select_related("channel", "sender").first()
@@ -306,7 +309,9 @@ def read_message(message_id: str, team_id: str, user_id: str) -> MessageRead | N
         sent_at=message.ts_sent_at.isoformat() if message.ts_sent_at else "",
         text=text,
         truncated=cut,
-        attachments=message.attachments.count(),
+        attachments=MessageAttachment.all_rows.filter(
+            Q(withheld=False) | Q(uploader_id=user_id), message=message
+        ).count(),
         replies=int(message.reply_count or 0),
     )
 

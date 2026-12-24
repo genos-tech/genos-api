@@ -3153,7 +3153,7 @@ def delete_demo_team_data(team_id: uuid.UUID) -> None:
         MessageMovedAway.objects.filter(
             message_id__in=Message.objects.filter(channel__team=team_id).values("id")
         ).delete()
-        Message.objects.filter(channel__team=team_id).delete()
+        Message.all_rows.filter(channel__team=team_id).delete()
         Channel.objects.filter(team=team_id).delete()
 
         # Per-user todo. ToDoGroup CASCADE removes its items; ToDoCategory

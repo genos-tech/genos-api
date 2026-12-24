@@ -12,6 +12,10 @@ One exception: something that still exists may show the same file, because its a
 there. `still_shown_to` looks for that, at the moment of the request, in what THIS person can open.
 It runs only for a file of a deleted message, so no other file pays for it.
 
+A picture in words that stay with their sender (`undelivered`, MIP-3628) is remembered when they
+are written, with the mark `KEPT`: the other person is in the chat too, and that alone must not
+open it. For them such a message never shows anything, deleted or not (`may_read_moved_file`).
+
 What it cannot see, so such a copy stops showing: a comment inside a note or a task's text (kept by
 genos-collab), a draft that is only in somebody's browser (it shows again once it is sent), and
 older versions of a note or a task's text (they show again once restored).
@@ -26,12 +30,12 @@ from operator import or_
 from urllib.parse import quote, unquote
 
 from django.core.files.storage import default_storage
-from django.db.models import Q, QuerySet, TextField
+from django.db.models import Case, F, JSONField, Q, QuerySet, TextField, When
 from django.db.models.functions import Cast
 from django.utils.encoding import filepath_to_uri
 
 from origin.models.chat.todo_models import ToDoItem
-from origin.models.chat.unified_models import Channel, Message, MessageMovedAway
+from origin.models.chat.unified_models import Channel, Message, MessageMovedAway, seen_q
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.note_template_models import NoteTemplate
 from origin.models.note.personal_note_models import PersonalNoteMaster
@@ -51,6 +55,10 @@ from origin.views.utils.scope_guards import member_project_ids, readable_tasks_q
 # The name runs to the end of the address, since an old upload may have a space or a bracket in it.
 _INLINE_PATH = re.compile(r"chats/+([0-9a-fA-F-]{36})/+inline/+([^/?#]+)")
 _SIMPLE_NAME = re.compile(r"[-\w.]+")
+
+#: In a record's `inline_files`, next to the paths (so never one itself): only the sender of the
+#: message reads the words that show them.
+KEPT = "kept by its sender"
 
 
 def _strings(value) -> Iterator[str]:
@@ -82,15 +90,18 @@ def _inline_paths(body) -> set[tuple[str, str]]:
     return found
 
 
-def remember_files(message: Message) -> None:
-    """Remember the inline files `message` shows, before its text is emptied by a delete.
+def remember_files(message: Message, kept_body=None) -> None:
+    """Remember the inline files `message` shows, before its text is emptied by a delete. Asked
+    also when words that stay with their sender are written: for a withheld message, and with
+    `kept_body` for the sender's own version of a delivered one.
 
     As for a move (`moved_messages.record_moved_away`), only a file that was its chat's to show:
     stored under it, or brought along by an earlier move. One the move did not bring (an old name)
     is remembered for the chat it was left in. A link to some other chat's file remembers nothing.
     """
     here = str(message.channel_id)
-    shown = _inline_paths(message.body)
+    shown = _inline_paths(message.body if kept_body is None else kept_body)
+    mark = [KEPT] if message.withheld or kept_body is not None else []
     files: dict[str, set[str]] = {here: {path for chat, path in shown if chat == here}}
     if any(chat != here for chat, _ in shown):
         moves = MessageMovedAway.objects.filter(message_id=message.pk)
@@ -105,7 +116,7 @@ def remember_files(message: Message) -> None:
                 channel_id=chat,
                 message_id=message.pk,
                 is_thread_reply=message.is_thread_reply,
-                inline_files=sorted(paths),
+                inline_files=sorted(paths) + mark,
             )
             for chat, paths in files.items()
             if paths
@@ -113,12 +124,27 @@ def remember_files(message: Message) -> None:
     )
 
 
-def showing(rows: QuerySet, field: str, path: str) -> QuerySet:
-    """The `rows` whose JSON `field` holds the address of `path`, plain or percent-encoded."""
+def showing(rows: QuerySet, field, path: str) -> QuerySet:
+    """The `rows` whose JSON `field` (a name or an expression) holds the address of `path`, plain
+    or percent-encoded."""
     spellings = {path, quote(path), filepath_to_uri(path)}
     return rows.annotate(shown_json=Cast(field, TextField())).filter(
         reduce(or_, (Q(shown_json__contains=one) for one in spellings))
     )
+
+
+def messages_showing(user_id, chat_ids, path: str) -> QuerySet:
+    """The messages in `chat_ids` that show `path` to `user_id`: those they may see, and of their
+    own ones the words they read themselves."""
+    own_version = Case(
+        When(sender_id=user_id, undelivered__has_key="text", then=F("undelivered__text__body")),
+        default=F("body"),
+        output_field=JSONField(),
+    )
+    rows = Message.all_rows.filter(
+        seen_q(user_id), channel_id__in=chat_ids, deleted_at__isnull=True
+    )
+    return showing(rows, own_version, path)
 
 
 def still_shown_to(user_id, path: str) -> bool:
@@ -131,11 +157,7 @@ def still_shown_to(user_id, path: str) -> bool:
     if not default_storage.exists(path):
         return False
     chats = Channel.objects.filter(chat_member_q(user_id), is_deleted=False)
-    if showing(
-        Message.objects.filter(channel_id__in=chats.values("id"), deleted_at__isnull=True),
-        "body",
-        path,
-    ).exists():
+    if messages_showing(user_id, chats.values("id"), path).exists():
         return True
 
     tasks = TaskMaster.objects.filter(readable_tasks_q(user_id), is_deleted=False)

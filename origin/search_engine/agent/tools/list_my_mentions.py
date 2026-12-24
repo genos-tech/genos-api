@@ -53,7 +53,7 @@ from typing import Any
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
-from origin.models.chat.unified_models import MessageMention
+from origin.models.chat.unified_models import MessageMention, seen_q
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
@@ -127,6 +127,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     qs = MessageMention.objects.select_related(
         "message", "message__channel", "message__sender"
     ).filter(
+        seen_q(ctx.user_id, "message__"),
         mentioned_user_id=ctx.user_id,
         message__deleted_at__isnull=True,
         message__channel_id__in=readable_chats_qs(ctx.team_id, ctx.user_id).values("id"),

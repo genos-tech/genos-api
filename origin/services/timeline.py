@@ -66,6 +66,7 @@ from origin.models.chat.unified_models import (
     Message,
     MessageMention,
     MessageReaction,
+    seen_q,
 )
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
@@ -368,12 +369,17 @@ def _open_task(ctx: ToolContext, access: LabelAccess, ref: Any) -> Anchor:
 def _open_thread(ctx: ToolContext, ref: Any) -> Anchor:
     wanted = _uuid_or_none(ref)
     message = (
-        Message.objects.select_related("channel").filter(id=wanted).first() if wanted else None
+        Message.seen_by(ctx.user_id).select_related("channel").filter(id=wanted).first()
+        if wanted
+        else None
     )
     if message is not None and message.is_thread_reply and message.thread_root_id:
         # A reply names its thread: the timeline of a thread is told from its root.
         message = (
-            Message.objects.select_related("channel").filter(id=message.thread_root_id).first()
+            Message.seen_by(ctx.user_id)
+            .select_related("channel")
+            .filter(id=message.thread_root_id)
+            .first()
         )
     channel = message.channel if message is not None else None
     ok = (
@@ -915,11 +921,15 @@ def _task_notes(sc: Scope, kinds: frozenset[str], count: bool, *, task: TaskMast
 def _said(sc: Scope):
     """Messages that are something said: in a chat the member may read, not deleted, not a task
     card, not the mirror of a task comment (told as the comment)."""
-    return Message.objects.filter(
-        channel_id__in=readable_chats_qs(sc.team, sc.me).values("id"),
-        deleted_at__isnull=True,
-        task_id__isnull=True,
-    ).exclude(metadata__has_key="taskCommentId")
+    return (
+        Message.seen_by(sc.me)
+        .filter(
+            channel_id__in=readable_chats_qs(sc.team, sc.me).values("id"),
+            deleted_at__isnull=True,
+            task_id__isnull=True,
+        )
+        .exclude(metadata__has_key="taskCommentId")
+    )
 
 
 _NOTICE_CASE = Case(
@@ -994,6 +1004,7 @@ def _reaction_base(sc: Scope):
     """Reactions on messages that are something said, in a chat the member may read (the same
     rule as `_said`, reached through the message)."""
     return MessageReaction.objects.filter(
+        seen_q(sc.me, "message__"),
         message__channel_id__in=readable_chats_qs(sc.team, sc.me).values("id"),
         message__deleted_at__isnull=True,
         message__task_id__isnull=True,
@@ -1456,7 +1467,8 @@ def _links(sc: Scope) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         thread = _claim_of(sc.ctx, task)
         if thread:
             root = (
-                Message.objects.select_related("channel")
+                Message.seen_by(sc.me)
+                .select_related("channel")
                 .filter(id=thread, deleted_at__isnull=True)
                 .first()
             )
@@ -1494,7 +1506,8 @@ def _links(sc: Scope) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
                 )
         elif anchor.family == "chat" and note.thread_root_id and note.channel_id:
             root = (
-                Message.objects.select_related("channel")
+                Message.seen_by(sc.me)
+                .select_related("channel")
                 .filter(id=note.thread_root_id, deleted_at__isnull=True, is_thread_reply=False)
                 .first()
             )

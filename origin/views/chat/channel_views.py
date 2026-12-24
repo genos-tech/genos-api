@@ -25,6 +25,7 @@ from django.db import transaction
 from django.db.models import Count, Exists, IntegerField, Max, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce, Lower
 from django.http import Http404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
@@ -49,7 +50,7 @@ from origin.serializers.chat.unified_serializers import (
     MessageSerializer,
     attachments_prefetch,
 )
-from origin.services import block_effects, group_links, huddles
+from origin.services import block_effects, group_links, huddles, undelivered
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
 from origin.services.channel_scope import (
@@ -101,6 +102,7 @@ from origin.services.realtime_push import (
     announced_by_sockets,
     push_channel_appeared,
     push_membership_removed,
+    signed_by_sockets,
 )
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import is_view_only_channel, view_only_channel_response
@@ -329,7 +331,7 @@ def _annotate_unread(qs, user, cutoff, blocked=frozenset()):
 
     unread = (
         block_effects.not_from(
-            Message.objects.filter(
+            Message.seen_by(user.id).filter(
                 main_timeline_q(),
                 _inside_window(cutoff),
                 channel=OuterRef("pk"),
@@ -410,7 +412,8 @@ def _annotate_latest_and_unread(qs, user, cutoff, blocked=frozenset()):
     skipping this per-channel correlated `_latest_seq` subquery.
     """
     latest_seq = (
-        Message.objects.filter(
+        Message.seen_by(user.id)
+        .filter(
             main_timeline_q(),
             _inside_window(cutoff),
             channel=OuterRef("pk"),
@@ -578,7 +581,7 @@ class ChannelListView(AuthenticatedAPIView):
         # means one row per channel, and the filters mirror `_latest_seq` exactly (main timeline,
         # non-deleted), so the message is the same one.
         ids = [c.id for c in channels]
-        readable = Message.objects.filter(
+        readable = Message.seen_by(request.user.id).filter(
             main_timeline_q(),
             _inside_window(cutoff),
             channel=OuterRef("pk"),
@@ -595,7 +598,8 @@ class ChannelListView(AuthenticatedAPIView):
             .values("_latest_id")
         )
         latest_messages = MessageSerializer.annotate_task_comment_count(
-            Message.objects.filter(id__in=latest_message_ids)
+            Message.seen_by(request.user.id)
+            .filter(id__in=latest_message_ids)
             .select_related("sender", "channel", "task", "task__project")
             .prefetch_related(
                 # The serializer reads each reaction's user and each
@@ -603,7 +607,7 @@ class ChannelListView(AuthenticatedAPIView):
                 # relation instead of one per attachment.
                 Prefetch("reactions", queryset=MessageReaction.objects.select_related("user")),
                 "mentions",
-                attachments_prefetch(),
+                attachments_prefetch(reader_id=request.user.id),
             )
         )
         latest_by_channel = {m.channel_id: m for m in latest_messages}
@@ -642,6 +646,7 @@ class ChannelListView(AuthenticatedAPIView):
                 "viewer_team_id": team_id,
                 "mention_viewer_id": request.user.id,
                 "mention_cache": {},
+                "blocked_mark": block_effects.BlockedMark(user.id, blocked),
             },
         ).data
         # Added here and not in the serializer: they are one reader's, and its other rows go to
@@ -765,6 +770,16 @@ class ChannelListView(AuthenticatedAPIView):
             )
 
         user_lo, user_hi = _canonical_dm_pair(request.user.id, other.id)
+        # A chat started by somebody they block is not in their list until a message arrives or
+        # they start it themselves.
+        withheld = not block_effects.without_blockers([other.id], request.user.id)
+
+        # For genos-sockets, which announces the chat itself when the call is its own.
+        only_requester = (
+            {undelivered.ONLY_TO: [str(request.user.id)]}
+            if withheld and signed_by_sockets(request)
+            else {}
+        )
 
         # Idempotent lookup — if a DM already exists for this pair AND
         # the requester is a current member, return it.
@@ -785,6 +800,10 @@ class ChannelListView(AuthenticatedAPIView):
                 channel = existing.channel
                 revived = channel.is_deleted
                 if revived:
+                    if withheld:
+                        ChannelMember.objects.filter(channel=channel, user=other).update(
+                            hidden_at=timezone.now(), ts_updated_at=timezone.now()
+                        )
                     channel.is_deleted = False
                     channel.save(update_fields=["is_deleted"])
                 # Re-activate the requester's membership if they had
@@ -807,11 +826,14 @@ class ChannelListView(AuthenticatedAPIView):
                 # announces nothing. A DM that was deleted comes back for everyone still in it;
                 # a requester who had left gets it back on their other devices only.
                 if revived:
-                    ChannelListView._announce_dm(request, team, channel, everyone=True)
+                    ChannelListView._announce_dm(request, team, channel, everyone=not withheld)
                 elif not had_live_row or was_hidden:
                     ChannelListView._announce_dm(request, team, channel, everyone=False)
                 return Response(
-                    {"channel": ChannelSerializer(channel, context={"request": request}).data},
+                    {
+                        "channel": ChannelSerializer(channel, context={"request": request}).data,
+                        **only_requester,
+                    },
                     status=status.HTTP_200_OK,
                 )
 
@@ -822,13 +844,21 @@ class ChannelListView(AuthenticatedAPIView):
             # ChannelMember(channel, request.user) would duplicate the
             # requester's row (and trip the per-channel member uniqueness).
             if not is_self_dm:
-                ChannelMember.objects.create(channel=channel, user=other, role="member")
+                ChannelMember.objects.create(
+                    channel=channel,
+                    user=other,
+                    role="member",
+                    hidden_at=timezone.now() if withheld else None,
+                )
             # MIP-1722: the other side (and the requester's other devices) learn of the new DM
             # now. Inside the transaction, so a rollback announces nothing.
-            ChannelListView._announce_dm(request, team, channel, everyone=True)
+            ChannelListView._announce_dm(request, team, channel, everyone=not withheld)
 
         return Response(
-            {"channel": ChannelSerializer(channel, context={"request": request}).data},
+            {
+                "channel": ChannelSerializer(channel, context={"request": request}).data,
+                **only_requester,
+            },
             status=status.HTTP_201_CREATED,
         )
 
@@ -1052,12 +1082,15 @@ class ChannelDetailView(AuthenticatedAPIView):
         annotated = qs.first()
         if annotated and annotated._latest_seq is not None:
             latest = MessageSerializer.annotate_task_comment_count(
-                Message.objects.filter(
+                Message.seen_by(request.user.id)
+                .filter(
                     channel_id=channel.id,
                     seq=annotated._latest_seq,
                 )
                 .select_related("sender", "channel", "task", "task__project")
-                .prefetch_related("reactions__user", "mentions", attachments_prefetch())
+                .prefetch_related(
+                    "reactions__user", "mentions", attachments_prefetch(reader_id=request.user.id)
+                )
             ).first()
             channel._latest_message = latest
             # `_unread_count` is the exact correlated-COUNT annotation from

@@ -114,7 +114,7 @@ def _replay_message(object_id: str, apply: bool) -> str:
     from origin.models.chat.unified_models import Message
     from origin.services import message_tombstone
 
-    message = Message.objects.filter(pk=object_id).first()
+    message = Message.all_rows.filter(pk=object_id).first()
     if message is None:
         return "gone"
     if message.deleted_at is not None and not message_tombstone.has_text(message):

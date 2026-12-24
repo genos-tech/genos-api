@@ -30,7 +30,9 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from apis.request_id import describe_exception
 from origin.models.chat.unified_models import Channel, Message
@@ -69,6 +71,8 @@ class ThreadMessageRecord:
     text: str
     ts_sent: datetime
     ts_updated: datetime | None
+    # Read by its sender only: `services/undelivered.py`.
+    own_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,12 +135,16 @@ def check_thread_for_ask(*, chat_type: int, chat_id: str, thread_id: str, user_i
     if not chat_readable(chat_type, chat_id, user_id):
         raise ThreadSummaryError("Chat not found or has no members.")
     try:
-        has_replies = Message.objects.filter(
-            channel_id=chat_id,
-            thread_root_id=thread_id,
-            is_thread_reply=True,
-            deleted_at__isnull=True,
-        ).exists()
+        has_replies = (
+            Message.seen_by(user_id)
+            .filter(
+                channel_id=chat_id,
+                thread_root_id=thread_id,
+                is_thread_reply=True,
+                deleted_at__isnull=True,
+            )
+            .exists()
+        )
     except (ValidationError, ValueError, TypeError):
         has_replies = False
     if not has_replies:
@@ -173,20 +181,26 @@ def fetch_thread_messages_for_agent(
     if channel is None:
         return []
     try:
-        root_exists = Message.objects.filter(
-            channel=channel, id=thread_id, is_thread_reply=False
-        ).exists()
+        root_exists = (
+            Message.seen_by(user_id)
+            .filter(channel=channel, id=thread_id, is_thread_reply=False)
+            .exists()
+        )
     except (ValidationError, ValueError, TypeError):
         return []
     if not root_exists:
         return []
 
-    qs = Message.objects.filter(
-        channel=channel,
-        thread_root_id=thread_id,
-        is_thread_reply=True,
-        deleted_at__isnull=True,
-    ).order_by("seq")
+    qs = (
+        Message.seen_by(user_id)
+        .filter(
+            channel=channel,
+            thread_root_id=thread_id,
+            is_thread_reply=True,
+            deleted_at__isnull=True,
+        )
+        .order_by("seq")
+    )
 
     rows = list(qs)
     if not rows:
@@ -214,6 +228,7 @@ def fetch_thread_messages_for_agent(
                 text=text,
                 ts_sent=r.ts_sent_at,
                 ts_updated=r.ts_updated_at,
+                own_only=r.withheld or bool((r.undelivered or {}).get("text")),
             )
         )
     return out
@@ -329,6 +344,19 @@ def summarise_thread(
 # --------------------------------------------------------------------------- #
 
 
+# `ThreadSummary` is one text for everyone in the chat. A thread that reads differently for this
+# person (`services/undelivered.py`) gets a copy of their own, kept for a day.
+_READER_SECONDS = 24 * 60 * 60
+
+
+def _for_reader_only(messages: list[ThreadMessageRecord]) -> bool:
+    return any(m.own_only for m in messages)
+
+
+def _reader_key(user_id: str, thread_id: str) -> str:
+    return f"thread-summary:{user_id}:{thread_id}"
+
+
 def peek_cached_summary(
     *,
     chat_type: int,
@@ -357,6 +385,22 @@ def peek_cached_summary(
         raise ThreadSummaryError(THREAD_EMPTY)
 
     fingerprint = compute_fingerprint(messages)
+    if _for_reader_only(messages):
+        kept = cache.get(_reader_key(user_id, thread_id))
+        if kept and kept["fingerprint"] == fingerprint:
+            return (
+                ThreadSummaryResult(
+                    summary=kept["summary"],
+                    generated=False,
+                    fingerprint=fingerprint,
+                    last_updated=kept["at"],
+                    message_count=len(messages),
+                    model_used=kept["model"],
+                ),
+                messages,
+                fingerprint,
+            )
+        return (None, messages, fingerprint)
     existing = ThreadSummary.objects.filter(
         chat_type=chat_type, chat_id=chat_id, thread_id=thread_id
     ).first()
@@ -398,6 +442,21 @@ def regenerate_summary(
     max_edit = max((m.ts_updated for m in messages if m.ts_updated), default=None)
     fingerprint = compute_fingerprint(messages)
 
+    if _for_reader_only(messages):
+        now = timezone.now()
+        cache.set(
+            _reader_key(user_id, thread_id),
+            {"summary": summary_text, "fingerprint": fingerprint, "at": now, "model": model_label},
+            _READER_SECONDS,
+        )
+        return ThreadSummaryResult(
+            summary=summary_text,
+            generated=True,
+            fingerprint=fingerprint,
+            last_updated=now,
+            message_count=count,
+            model_used=model_label,
+        )
     row, _ = ThreadSummary.objects.update_or_create(
         chat_type=chat_type,
         chat_id=chat_id,

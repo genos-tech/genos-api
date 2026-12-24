@@ -204,14 +204,16 @@ def _own_traces(
             own[(task_id, day)] += max(1, int(marker.count or 1))
 
     messages = list(
-        Message.objects.filter(
+        Message.seen_by(me)
+        .filter(
             sender_id=me,
             channel_id__in=readable_chats_qs(team, me).values("id"),
             deleted_at__isnull=True,
             task_id__isnull=True,
             ts_sent_at__gte=since,
             ts_sent_at__lt=until,
-        ).values_list("id", "thread_root_id", "ts_sent_at")[:ROW_CAP]
+        )
+        .values_list("id", "thread_root_id", "ts_sent_at")[:ROW_CAP]
     )
     capped |= len(messages) >= ROW_CAP
     claims = item_lines._claims(team, sorted({str(root or mid) for mid, root, _at in messages}))

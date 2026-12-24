@@ -59,7 +59,9 @@ def resolve_chat_note_target(
     root = None
     if thread_root_id:
         try:
-            exists = Message.objects.filter(id=thread_root_id, channel_id=channel.id).exists()
+            exists = (
+                Message.seen_by(user_id).filter(id=thread_root_id, channel_id=channel.id).exists()
+            )
         except (ValidationError, ValueError, TypeError):
             exists = False
         if not exists:

@@ -6,6 +6,7 @@ entity at a time so that stale-chunk deletion can be scoped to that
 entity's existing rag_chunks rows.
 """
 
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -180,3 +181,17 @@ def typed_display_id(task) -> Optional[str]:
     if not code or number is None:
         return None
     return f"{code}-{number}"
+
+
+_OWN_CHUNK = re.compile(r"^for:[0-9a-f-]{36}:")
+
+
+def own_chunk_id(reader_id: str, chunk_id: str) -> str:
+    """The id of the copy of a chunk that one person reads (`chat_chunker._emit_per_reader`). In
+    front, since search reads a message's id from the end."""
+    return f"for:{reader_id}:{chunk_id}"
+
+
+def shown_chunk_id(chunk_id):
+    """A chunk's id as answers name it: the same for a copy as for a shared chunk."""
+    return _OWN_CHUNK.sub("", chunk_id) if isinstance(chunk_id, str) else chunk_id

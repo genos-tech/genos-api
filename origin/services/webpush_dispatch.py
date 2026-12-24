@@ -26,7 +26,7 @@ from django.db import transaction
 from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
 from origin.models.common.notification_models import PushSubscription
-from origin.services import after_save, block_effects, presence
+from origin.services import after_save, block_effects, linked_app, presence
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     minimal_title,
@@ -354,6 +354,7 @@ def _queue_push(
     presence_scope="device",
     team_id=None,
     app_family=None,
+    message_id=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send. Returns True when at
@@ -415,6 +416,8 @@ def _queue_push(
         subs = [s for s in subs if s["id"] not in visible]
     if not subs:
         return False
+    # A browser linked to the Mac app on its computer leaves the card to it while it runs (MIP-3655).
+    with_app = linked_app.browsers_with_app(recipient_id, [s["device_id"] for s in subs])
     # The service worker can't compute an unread total with the app
     # closed, which is exactly when the icon badge matters. Omitted when
     # unavailable; the client then increments locally.
@@ -436,6 +439,7 @@ def _queue_push(
     logger.info(
         "[webpush] queue push user=%s category=%s subs=%d", recipient_id, category, len(subs)
     )
+    held = []
     for sub in subs:
         send = dict(
             subscription_id=sub["id"],
@@ -444,12 +448,45 @@ def _queue_push(
             auth=sub["auth"],
             payload=payload,
         )
-        try:
-            _executor.submit(send_web_push, **send)
-        except RuntimeError:
-            # The process is exiting and the executor takes no more work: send from here.
-            send_web_push(**send)
+        if sub["device_id"] in with_app:
+            held.append((sub["device_id"], with_app[sub["device_id"]], send))
+        else:
+            _submit(send_web_push, **send)
+    if held:
+        _submit(
+            _show_in_app,
+            recipient_id=recipient_id,
+            held=held,
+            message_id=message_id,
+        )
     return True
+
+
+def _submit(fn, **kwargs) -> None:
+    try:
+        _executor.submit(fn, **kwargs)
+    except RuntimeError:
+        # The process is exiting and the executor takes no more work: run it here.
+        fn(**kwargs)
+
+
+def _show_in_app(*, recipient_id, held: list[tuple[str, str, dict]], message_id=None) -> None:
+    """The apps show the card; a browser whose app does not have it gets its push after all.
+
+    `held`: `(browser, app, the push)`. `message_id`: the chat message the card is about, for the app
+    to tell it from the card its page raised for that message: the tag names the chat or an activity.
+    """
+    payload = held[0][2]["payload"]
+    card = {key: payload[key] for key in ("tag", "title", "body", "url", "icon")}
+    card["messageId"] = str(message_id) if message_id else None
+    try:
+        has_it = linked_app.hand_to_app(recipient_id, card, {b: app for b, app, _ in held})
+    except Exception:  # noqa: BLE001 - whatever failed, somebody has to show the card
+        logger.warning("[webpush] card could not be handed to the app", exc_info=True)
+        has_it = set()
+    for browser, _, send in held:
+        if browser not in has_it:
+            send_web_push(**send)
 
 
 def _off_request(key: str, fn, *args, **kwargs) -> None:
@@ -518,6 +555,7 @@ def dispatch_push_for_activities(activities) -> None:
                 team_id=getattr(act, "team_id", None),
                 # A minimal card (a task or note the recipient cannot open) shows nothing new.
                 app_family=None if act.id in minimal else _app_family(act),
+                message_id=act.message_id if spec["category"] == "thread_replies" else None,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -796,6 +834,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 tag=tag,
                 actor=message.sender,
                 team_id=getattr(channel, "team_id", None),
+                message_id=getattr(message, "id", None),
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)
