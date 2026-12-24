@@ -20,7 +20,7 @@ from origin.models.chat.huddle_models import Huddle, HuddleParticipant, HuddleUs
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-from origin.services import huddles, livekit
+from origin.services import huddles, livekit, throttles
 from origin.services.huddles import MAX_PARTICIPANTS
 from origin.services.session_tokens import end_other_sessions
 from origin.services.share_roles import is_view_only_project
@@ -35,6 +35,7 @@ from origin.tests.huddle_support import (
     join_url,
     webhook,
 )
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 from origin.tests.test_view_only_share import _ViewOnlyCase
 from origin.tests.transaction_support import CheapFlushTransactionTestCase
@@ -258,7 +259,10 @@ class ViewOnlyGuestTests(_ViewOnlyCase):
         self.assertEqual(answer.status_code, 200, answer.content)
 
 
-class LimitTests(HuddleBase):
+class LimitTests(MidMinute, HuddleBase):
+    # The join throttle counts in fixed minute windows, read through `throttles.time` (MIP-3609).
+    clock_modules = (throttles,)
+
     def fill(self, count):
         """`count` people in the chat's huddle, written directly."""
         self.join(self.user)
