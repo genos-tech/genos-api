@@ -1,4 +1,6 @@
-"""The Mac app and a browser on one computer show one card (MIP-3655).
+"""The Mac app's cards: which browser leaves them to it, and which the app gets by itself.
+
+The Mac app and a browser on one computer show one card (MIP-3655).
 
 The person links a browser to the app once. While the app runs, the browser gets no push: the app
 shows the card. When the app is gone, the browser's pushes come again by themselves.
@@ -11,6 +13,9 @@ shows the card. When the app is gone, the browser's pushes come again by themsel
 * The push dispatcher hands the app each card (`hand_to_app`) and waits a moment for its word that it
   came (`app_has_card`). Without it, the browser gets its push after all: the app may have crashed, or
   the computer fell asleep.
+
+The app has no Web Push, so a running app is also handed, with no link, the cards that its page does
+not raise by itself (MIP-3666): `running_apps` says which apps of the person run now.
 
 A cache that is away reads as "no app": the browser gets its push.
 """
@@ -29,6 +34,7 @@ from origin.services import presence, realtime_push
 
 SETTING = "appNotifyLinks"
 MAX_LINKS = 10
+MAX_APPS = 10
 RUNNING_TTL_SECONDS = presence.PRESENCE_TTL_SECONDS
 # Between the click in the browser and the app's answer.
 WANTED_TTL_SECONDS = 600
@@ -51,6 +57,10 @@ def _running_key(user_id, browser_id) -> str:
 
 def _wanted_key(user_id, code) -> str:
     return f"presence:app-wanted:{user_id}:{code}"
+
+
+def _apps_key(user_id) -> str:
+    return f"presence:apps:{user_id}"
 
 
 def _seen_key(user_id) -> str:
@@ -136,10 +146,48 @@ def unlink(user, device_id: str) -> None:
 # ── the app runs ───────────────────────────────────────────────────────
 
 
+def _running_until(user_id) -> dict[str, float]:
+    """`{app device id: until when its last word counts}`, of the apps that still run."""
+    stored = cache.get(_apps_key(user_id))
+    if not isinstance(stored, dict):
+        return {}
+    now = time.time()
+    return {app: until for app, until in stored.items() if until > now}
+
+
+def _note_app(user_id, app_id: str, *, runs: bool) -> None:
+    """One entry of the person's list. Two apps writing at once can lose one entry, which its next
+    word puts back."""
+    apps = _running_until(user_id)
+    apps.pop(app_id, None)
+    if runs:
+        apps[app_id] = time.time() + RUNNING_TTL_SECONDS
+    if apps:
+        newest = dict(list(apps.items())[-MAX_APPS:])
+        cache.set(_apps_key(user_id), newest, timeout=RUNNING_TTL_SECONDS)
+    else:
+        cache.delete(_apps_key(user_id))
+
+
+def running_apps(user_id) -> list[str]:
+    """The device ids of the person's apps that can show a card now."""
+    return list(_running_until(user_id))
+
+
+def apps_beside_a_used_browser(user_id, app_ids: list[str]) -> set[str]:
+    """Those of these apps whose linked browser is in use: there the event appears inside Genos."""
+    links = links_of(CustomUser.objects.only("ui_settings").get(pk=user_id))
+    return {
+        app
+        for browser, app in links.items()
+        if app in app_ids and presence.is_device_visible(user_id, browser)
+    }
+
+
 def app_runs(user, app_id: str) -> bool:
-    """The app is there and can show cards. True when a browser is linked to it, so it goes on
-    saying so."""
+    """The app is there and can show cards. True when a browser is linked to it."""
     cache.set(_seen_key(user.pk), "1", timeout=SEEN_TTL_SECONDS)
+    _note_app(user.pk, app_id, runs=True)
     browsers = browsers_of(user, app_id)
     if browsers:
         cache.set_many(
@@ -149,6 +197,7 @@ def app_runs(user, app_id: str) -> bool:
 
 
 def app_stopped(user, app_id: str) -> None:
+    _note_app(user.pk, app_id, runs=False)
     browsers = browsers_of(user, app_id)
     if browsers:
         cache.delete_many([_running_key(user.pk, b) for b in browsers])
@@ -204,9 +253,18 @@ def hand_to_app(user_id, card: dict, browsers: dict[str, str]) -> set[str]:
                 break
             time.sleep(_ANSWER_STEP_SECONDS)
     silent = [b for b, app in browsers.items() if app in waiting]
-    # Until the app speaks up again, the next cards do not wait for it.
+    # Until the app speaks up again, the next cards do not wait for it, nor go to it.
     cache.delete_many([_running_key(user_id, b) for b in silent])
+    for app in waiting:
+        _note_app(user_id, app, runs=False)
     return set(browsers) - set(silent)
+
+
+def send_to_apps(user_id, card: dict, apps: list[str]) -> None:
+    """Hand a card to apps that stand in for no browser: there is no push to fall back to, so
+    nobody waits for their word."""
+    cache.set(_handed_key(user_id, card["tag"]), "1", timeout=HANDED_TTL_SECONDS)
+    realtime_push.send_app_card(user_id, {**card, "id": uuid.uuid4().hex, "apps": apps})
 
 
 def app_has_card(user, app_id: str, card_id: str) -> None:

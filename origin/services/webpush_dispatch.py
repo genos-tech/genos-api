@@ -55,6 +55,11 @@ _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="webpush")
 
 _PREVIEW_MAX = 140
 
+# What the Mac app's page does not raise by itself, so a running app is handed it with no linked
+# browser (MIP-3666): reactions, the Inbox items the server files, and an AI answer asked for
+# elsewhere. The page hears the rest live and raises its own card.
+APP_CARD_CATEGORIES = frozenset({"reactions", "inbox", "agent_run_done"})
+
 
 def _truncate(text: str) -> str:
     text = (text or "").strip()
@@ -342,6 +347,32 @@ def _full_push_spec(act) -> dict | None:
     return None
 
 
+def _apps_for_card(recipient_id: str, category: str, presence_scope: str) -> list[str]:
+    """The running apps that get this card by themselves. One that is in use, or whose linked browser
+    is, gets none: the event appears inside Genos. `presence_scope` as in `_queue_push`."""
+    if category not in APP_CARD_CATEGORIES:
+        return []
+    apps = linked_app.running_apps(recipient_id)
+    if presence_scope == "ignore":
+        return apps
+    idle = [app for app in apps if not presence.is_device_visible(recipient_id, app)]
+    if presence_scope == "user" and len(idle) < len(apps):
+        return []
+    if idle:
+        beside = linked_app.apps_beside_a_used_browser(recipient_id, idle)
+        idle = [app for app in idle if app not in beside]
+    return idle
+
+
+def _card_of(payload: dict, message_id) -> dict:
+    """What an app is handed of a push. `message_id`: the chat message the card is about, for the app
+    to tell it from the card its page raised for that message: the tag names the chat or an activity.
+    """
+    card = {key: payload[key] for key in ("tag", "title", "body", "url", "icon")}
+    card["messageId"] = str(message_id) if message_id else None
+    return card
+
+
 def _queue_push(
     *,
     recipient_id,
@@ -357,7 +388,8 @@ def _queue_push(
     message_id=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
-    active-subscription lookup + queue the HTTP send. Returns True when at
+    active-subscription lookup + queue the HTTP send, and the card for the
+    person's running Mac app (`_apps_for_card`). Returns True when at
     least one send was queued. The single place this gating lives so every
     push surface (activities, inbox, …) stays consistent — duplicating it
     per-path is what produced the original notification gaps.
@@ -414,14 +446,15 @@ def _queue_push(
         if visible and presence_scope == "user":
             return False
         subs = [s for s in subs if s["id"] not in visible]
-    if not subs:
+    apps = _apps_for_card(recipient_id, category, presence_scope)
+    if not subs and not apps:
         return False
     # A browser linked to the Mac app on its computer leaves the card to it while it runs (MIP-3655).
     with_app = linked_app.browsers_with_app(recipient_id, [s["device_id"] for s in subs])
     # The service worker can't compute an unread total with the app
     # closed, which is exactly when the icon badge matters. Omitted when
     # unavailable; the client then increments locally.
-    badge_count = unread_badge_total(recipient_id, team_id=team_id)
+    badge_count = unread_badge_total(recipient_id, team_id=team_id) if subs else None
     mark = APP_MARKS.get(app_family) if isinstance(app_family, str) else None
     payload = {
         "title": title,
@@ -436,8 +469,14 @@ def _queue_push(
         **({"badge": mark["badge"]} if mark else {}),
         "actions": [{"action": "open", "title": "Open"}],
     }
+    # An app that shows it for its linked browser is not told twice.
+    apps = [app for app in apps if app not in with_app.values()]
     logger.info(
-        "[webpush] queue push user=%s category=%s subs=%d", recipient_id, category, len(subs)
+        "[webpush] queue push user=%s category=%s subs=%d apps=%d",
+        recipient_id,
+        category,
+        len(subs),
+        len(apps),
     )
     held = []
     for sub in subs:
@@ -459,6 +498,13 @@ def _queue_push(
             held=held,
             message_id=message_id,
         )
+    if apps:
+        _submit(
+            linked_app.send_to_apps,
+            user_id=recipient_id,
+            card=_card_of(payload, message_id),
+            apps=apps,
+        )
     return True
 
 
@@ -473,12 +519,9 @@ def _submit(fn, **kwargs) -> None:
 def _show_in_app(*, recipient_id, held: list[tuple[str, str, dict]], message_id=None) -> None:
     """The apps show the card; a browser whose app does not have it gets its push after all.
 
-    `held`: `(browser, app, the push)`. `message_id`: the chat message the card is about, for the app
-    to tell it from the card its page raised for that message: the tag names the chat or an activity.
+    `held`: `(browser, app, the push)`. `message_id`: see `_card_of`.
     """
-    payload = held[0][2]["payload"]
-    card = {key: payload[key] for key in ("tag", "title", "body", "url", "icon")}
-    card["messageId"] = str(message_id) if message_id else None
+    card = _card_of(held[0][2]["payload"], message_id)
     try:
         has_it = linked_app.hand_to_app(recipient_id, card, {b: app for b, app, _ in held})
     except Exception:  # noqa: BLE001 - whatever failed, somebody has to show the card
