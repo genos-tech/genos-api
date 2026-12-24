@@ -147,6 +147,11 @@ def error_code(tool_name: str, error: Exception | None = None) -> str | None:
     return getattr(error, "reason_code", None) or NOT_POSSIBLE
 
 
+def refusal_code(tool_name: str, sentence: str) -> str:
+    """The code of a refusal made before any card, for its event."""
+    return _reason_code(sentence) if tool_name in TOOL_NAMES else NOT_POSSIBLE
+
+
 # --------------------------------------------------------------------------- #
 # Reading the facts                                                           #
 # --------------------------------------------------------------------------- #
