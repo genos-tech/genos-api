@@ -452,7 +452,13 @@ def _queue_push(
         else:
             _submit(send_web_push, **send)
     if held:
-        _submit(_show_in_app, recipient_id=recipient_id, category=category, held=held)
+        _submit(
+            _show_in_app,
+            recipient_id=recipient_id,
+            category=category,
+            held=held,
+            apps=sorted(set(with_app.values())),
+        )
     return True
 
 
@@ -464,11 +470,11 @@ def _submit(fn, **kwargs) -> None:
         fn(**kwargs)
 
 
-def _show_in_app(*, recipient_id, category: str, held: list[dict]) -> None:
+def _show_in_app(*, recipient_id, category: str, held: list[dict], apps: list[str]) -> None:
     """The app shows the card; if it cannot be told, the browser's push goes out after all."""
     card = {key: held[0]["payload"][key] for key in ("tag", "title", "body", "url", "icon")}
     try:
-        handed = linked_app.hand_to_app(recipient_id, category, card)
+        handed = linked_app.hand_to_app(recipient_id, category, card, apps)
     except Exception:  # noqa: BLE001 - whatever failed, somebody has to show the card
         logger.warning("[webpush] card could not be handed to the app", exc_info=True)
         handed = False

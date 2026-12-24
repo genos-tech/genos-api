@@ -123,8 +123,24 @@ class WhoShowsTheCardTests(LinkedAppBase):
         self._runs()
         self.assertFalse(self._quiet(CHROME, tag="agent_run_done:r1"))
         with patch.object(linked_app.realtime_push, "send_app_card", return_value=True):
-            linked_app.hand_to_app(self.user.id, "agent_run_done", {"tag": "agent_run_done:r1"})
+            linked_app.hand_to_app(
+                self.user.id, "agent_run_done", {"tag": "agent_run_done:r1"}, [MAC_APP]
+            )
         self.assertTrue(self._quiet(CHROME, tag="agent_run_done:r1"))
+        # Handed to the app of another computer only: this browser's own is not running.
+        self.client.delete(APP, {"device_id": MAC_APP}, format="json")
+        self.assertFalse(self._quiet(CHROME, tag="agent_run_done:r1"))
+
+    def test_the_browser_is_told_whether_the_app_it_is_linked_to_runs(self):
+        self._link()
+        state = lambda: self.client.get(LINK, {"device_id": CHROME}).data  # noqa: E731
+        self.assertEqual((state()["linked"], state()["running"]), (True, False))
+        self._runs()
+        self.assertTrue(state()["running"])
+        # Linked again, to an app that has not said yet that it runs.
+        self.client.post(LINK, {"device_id": CHROME, "side": "browser"}, format="json")
+        self.client.post(LINK, {"device_id": "new-id", "side": "app"}, format="json")
+        self.assertEqual((state()["linked"], state()["running"]), (True, False))
 
 
 class PushTests(LinkedAppBase):
@@ -181,6 +197,7 @@ class PushTests(LinkedAppBase):
             cards,
             [
                 {
+                    "apps": [MAC_APP],
                     "tag": "reactions:1",
                     "title": "Bo reacted",
                     "body": "",
@@ -214,7 +231,7 @@ class PushTests(LinkedAppBase):
         self._runs()
         self.authenticate(self.user2)
         self._runs()
-        self.assertEqual(linked_app.browsers_with_app(self.user2.id, [CHROME]), set())
+        self.assertEqual(linked_app.browsers_with_app(self.user2.id, [CHROME]), {})
 
     def test_without_a_link_a_push_costs_no_more_queries(self):
         self._push()

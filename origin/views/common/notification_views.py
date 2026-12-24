@@ -153,6 +153,8 @@ class AppLinkView(AuthenticatedAPIView):
         return Response(
             {
                 "linked": bool(device_id) and (device_id in links or device_id in links.values()),
+                "running": device_id in links
+                and linked_app.is_app_running(request.user.pk, device_id),
                 "appSeen": linked_app.app_seen(request.user),
             },
             status=status.HTTP_200_OK,
