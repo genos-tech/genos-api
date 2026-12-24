@@ -7,6 +7,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
+import requests
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
@@ -357,11 +358,24 @@ class RefreshTests(SimpleTestCase):
         for name, text in texts.items():
             (self.dir / name).write_text(text)
 
-    def test_shared_and_well_known_hosts_are_left_out_but_not_the_pages_on_them(self):
-        with mock.patch("origin.management.commands.refresh_scam_links.FEWEST", 1):
+    def run_small(self, *args, **limits):
+        """The command on the few lines above, with the sizes it asks for lowered to them."""
+        limits = {"FEWEST": 1, "FEWEST_WELL_KNOWN": 1, "FEWEST_SUFFIX_RULES": 1, **limits}
+        with mock.patch.multiple("origin.management.commands.refresh_scam_links", **limits):
             call_command(
-                "refresh_scam_links", "--from", self.dir, "--to", self.dir, stdout=StringIO()
+                "refresh_scam_links",
+                *("--from", self.dir, "--to", self.dir, *args),
+                stdout=StringIO(),
             )
+
+    def current_list(self, entries):
+        (self.dir / "scam_links.json").write_text(f'{{"entries": {entries}}}')
+
+    def entries(self):
+        return len((self.dir / "scam_links.bin").read_bytes()) // link_list.RECORD
+
+    def test_shared_and_well_known_hosts_are_left_out_but_not_the_pages_on_them(self):
+        self.run_small()
         records = (self.dir / "scam_links.bin").read_bytes()
         with mock.patch.object(link_list, "_records", return_value=records):
             for url in (
@@ -377,7 +391,50 @@ class RefreshTests(SimpleTestCase):
 
     def test_a_list_that_looks_wrong_is_not_written(self):
         with self.assertRaisesMessage(CommandError, "entries: not between"):
-            call_command("refresh_scam_links", "--from", self.dir, "--to", self.dir)
+            self.run_small(FEWEST=1_000)
+        self.assertFalse((self.dir / "scam_links.bin").exists())
+
+    def test_a_cut_off_list_of_what_to_leave_out_is_not_used(self):
+        for limit, name in (
+            ("FEWEST_WELL_KNOWN", "majestic_million.csv"),
+            ("FEWEST_SUFFIX_RULES", "public_suffix_list.dat"),
+        ):
+            with self.assertRaisesMessage(CommandError, f"{name} is not whole"):
+                self.run_small(**{limit: 1_000})
+        self.assertFalse((self.dir / "scam_links.bin").exists())
+
+    def test_a_list_far_from_the_one_it_replaces_is_not_written(self):
+        self.run_small()
+        made = self.entries()
+        (self.dir / "scam_links.bin").unlink()
+        for before in (made * 2, made // 2):
+            self.current_list(before)
+            with self.assertRaisesMessage(CommandError, f"the list it replaces has {before}"):
+                self.run_small()
+            self.assertFalse((self.dir / "scam_links.bin").exists())
+
+    def test_a_list_near_the_one_it_replaces_is_written(self):
+        self.run_small()
+        made = self.entries()
+        for before in (made - 1, made + 1):
+            self.current_list(before)
+            self.run_small()
+            self.assertEqual(self.entries(), made)
+
+    def test_a_person_can_accept_a_new_size(self):
+        self.current_list(1_000_000)
+        self.run_small("--accept-size")
+        self.assertGreater(self.entries(), 0)
+
+    def test_a_download_that_fails_is_named(self):
+        with (
+            mock.patch(
+                "origin.management.commands.refresh_scam_links.requests.get",
+                side_effect=requests.ConnectionError("no route"),
+            ),
+            self.assertRaisesMessage(CommandError, "Could not download https://phish.co.za/"),
+        ):
+            call_command("refresh_scam_links", "--to", self.dir)
         self.assertFalse((self.dir / "scam_links.bin").exists())
 
     def test_a_download_with_another_checksum_is_not_written(self):
