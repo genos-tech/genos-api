@@ -66,11 +66,16 @@ def load_own_comment(
         or str(comment.sender_id) != ctx.user_id
         or (comment.is_deleted and not allow_deleted)
     ):
-        raise ToolError(
-            f"Comment {comment_id} not found on {task.display_id}. Only your own comments can "
-            "be changed; get the `comment_id` from `fetch_task`."
-        )
+        raise own_comment_not_found(task, comment_id)
     return comment
+
+
+def own_comment_not_found(task: TaskMaster, comment_id: int) -> ToolError:
+    """The one refusal for a comment the caller cannot change: missing, another's or deleted."""
+    return ToolError(
+        f"Comment {comment_id} not found on {task.display_id}. Only your own comments can "
+        "be changed; get the `comment_id` from `fetch_task`."
+    )
 
 
 def load_comment(task: TaskMaster, raw_comment_id: Any, ctx: ToolContext) -> TaskComments:

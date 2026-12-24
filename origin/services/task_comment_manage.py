@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from django.db import transaction
 from django.utils import timezone
 
 from origin.models.task.task_models import TaskComments
@@ -81,18 +82,33 @@ def soft_delete_comment(comment: TaskComments) -> int:
     return count
 
 
-def edit_comment(comment: TaskComments, body: list[dict[str, Any]]) -> list[str]:
+def lock_live_comment(comment: TaskComments) -> TaskComments | None:
+    """`comment`'s row, read again and locked until the transaction ends; None when it has been
+    deleted. An edit saves what this returns, so that it and a delete take turns (MIP-3637)."""
+    return (
+        TaskComments.objects.select_for_update(no_key=True)
+        .filter(pk=comment.pk, is_deleted=False)
+        .first()
+    )
+
+
+def edit_comment(comment: TaskComments, body: list[dict[str, Any]]) -> list[str] | None:
     """Replace a comment's body, carry the edit to the thread, and notify.
 
     Returns the ids of the people this edit newly @-mentioned (they are
     notified as a new comment would notify them); people who were already
     mentioned are not told twice. Nothing after the save can undo it: the
-    mirror and the notifications are best-effort.
+    mirror and the notifications are best-effort. None, and nothing written,
+    when the comment has been deleted since it was read.
     """
     team_id = task_team_id(comment.task_id)
-    before = mentioned_ids(comment.comment_body, team_id)
-    comment.comment_body = body
-    comment.save(update_fields=["comment_body", "ts_updated_at"])
+    with transaction.atomic():
+        comment = lock_live_comment(comment)
+        if comment is None:
+            return None
+        before = mentioned_ids(comment.comment_body, team_id)
+        comment.comment_body = body
+        comment.save(update_fields=["comment_body", "ts_updated_at"])
     realtime_push.push_task_comment(comment.task_id, comment.comment_id, realtime_push.EDITED)
 
     mirror = unified_writer.update_task_comment_thread_reply(

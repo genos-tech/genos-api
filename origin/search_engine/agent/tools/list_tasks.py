@@ -10,11 +10,14 @@ ACL contract (defence-in-depth):
     owner, the assignee or the reporter while on the team. It is
     `LabelAccess.task_readable` as a Django Q-filter, so the whole result set
     is scoped in one query rather than per-row.
-  * If the caller additionally filters by `project_id`, we verify the user
-    is a member of that specific project before narrowing the queryset.
-    This catches the case where a user is assignee on a task in a project
-    they aren't a member of — they shouldn't be able to enumerate all
-    tasks in that project just because they appear on one.
+  * `project_id`, `milestone_id` and `sprint_id` are open to the project's
+    members and to its owner while on the team (as `can_access_task` reads
+    them). Holding a task of the project does not open them: its assignee or
+    reporter may not enumerate a project by appearing on one of its tasks.
+  * The tag names and the closed-ancestor rule come from the projects of the
+    rows the base filter returns, so a filter reads every task the unfiltered
+    list does. In a project the caller only holds tasks in, the tag names are
+    those on the tasks they can read.
 
 All user ids used for ACL come from `ctx` (server-trusted), never from the
 LLM's function-call arguments.
@@ -28,9 +31,9 @@ import json
 from datetime import date, datetime
 from typing import Any
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from origin.models.project.prj_models import ProjectMembers, ProjectTags
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectTags
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
@@ -42,6 +45,7 @@ from origin.search_engine.agent.tools.task_tags import tag_names
 from origin.services.milestone_rollup import milestone_tasks_q
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
+from origin.views.utils.scope_guards import on_team_q
 
 _MAX_LIMIT = 50
 _VALID_STATUSES = {"Open", "WIP", "Blocked", "Pending", "Closed", "Rejected", "Deleted"}
@@ -98,13 +102,38 @@ def _date_arg(args: dict[str, Any], key: str) -> date | None:
         raise ToolError(f"`{key}` must be an ISO 8601 date such as 2026-06-30 (got {raw!r}).")
 
 
-def _tag_q(raw: Any, project_ids: set[int]) -> Q | None:
+def _member_or_owned_project_ids(ctx: ToolContext) -> set[int]:
+    """The team's live projects the caller is on, or owns while on the team: the ones whose
+    tasks they may read as a whole."""
+    member = ProjectMembers.objects.filter(project_id=OuterRef("pk"), attendee_id=ctx.user_id)
+    owned = Q(owner_id=ctx.user_id) & on_team_q(OuterRef("team_id"), ctx.user_id)
+    return set(
+        ProjectMaster.objects.filter(
+            Q(Exists(member)) | owned, team_id=ctx.team_id, is_deleted=False
+        ).values_list("project_id", flat=True)
+    )
+
+
+def _known_tags(
+    readable: QuerySet, project_ids: set[int], scoped_project_id: int | None
+) -> set[str]:
+    """The tag names a `tag` filter may name: those of the project asked about, else those of
+    every project in `project_ids` and those on the `readable` tasks outside them."""
+    asked = project_ids if scoped_project_id is None else {scoped_project_id}
+    known = set(ProjectTags.objects.filter(project_id__in=asked).values_list("tag_name", flat=True))
+    if scoped_project_id is None:
+        elsewhere = readable.exclude(project_id__in=project_ids)
+        for tags in elsewhere.values_list("tags", flat=True):
+            known.update(tag_names(tags))
+    return known
+
+
+def _tag_q(raw: Any, readable: QuerySet, project_ids: set[int], scoped: int | None) -> Q | None:
     """Tasks carrying ANY of the named tags, as the app's tag filter does.
 
-    A name is matched against the tags of the project asked about (or of every
-    project the caller is in): exactly, else case-insensitively. A name no such
-    project has is refused with the names that exist, because an empty page
-    would read as "no task has it".
+    A name is matched against `_known_tags`: exactly, else case-insensitively.
+    A name not among them is refused with the names that are, because an empty
+    page would read as "no task has it".
     """
     names = [raw] if isinstance(raw, str) else raw
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
@@ -112,9 +141,7 @@ def _tag_q(raw: Any, project_ids: set[int]) -> Q | None:
     wanted = {n.strip() for n in names if n.strip()}
     if not wanted:
         return None
-    known = set(
-        ProjectTags.objects.filter(project_id__in=project_ids).values_list("tag_name", flat=True)
-    )
+    known = _known_tags(readable, project_ids, scoped)
     matched: set[str] = set()
     unknown: list[str] = []
     for name in sorted(wanted):
@@ -145,21 +172,16 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
     from origin.services.item_lines import readable_task_q  # noqa: PLC0415
 
-    # --- Derive the set of project ids the user belongs to. ---
-    # Used for validating explicit project, milestone and sprint requests.
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    # Used for validating explicit project, milestone and sprint requests, and
+    # for the tag names.
+    project_ids = _member_or_owned_project_ids(ctx)
 
     # --- Base queryset: what the caller may read. ---
     # The page and `has_more` below are all computed on this set.
-    qs = TaskMaster.objects.filter(
+    readable = TaskMaster.objects.filter(
         readable_task_q(ctx), held_or_live_q(ctx.user_id), is_init_task=False
     )
+    qs = readable
 
     # --- Optional caller filters ---
 
@@ -170,10 +192,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             project_id = int(raw_project_id)
         except (TypeError, ValueError):
             raise ToolError(f"`project_id` must be an integer (got {raw_project_id!r}).")
-        # Extra membership check: enumerating all tasks in a project the
-        # user isn't a member of is not allowed even if they're the
-        # assignee on some tasks within it.
-        if project_id not in member_project_ids:
+        # Extra check: enumerating all tasks in a project the caller neither
+        # is on nor owns is not allowed even if they're the assignee on some
+        # tasks within it.
+        if project_id not in project_ids:
             raise ToolForbidden(
                 f"Not authorized to list all tasks in project {project_id}. "
                 "You are not a member of that project."
@@ -199,6 +221,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     asked_for_deleted = "Deleted" in (raw_statuses or [])
     if not asked_for_deleted:
         qs = qs.exclude(status="Deleted")
+        readable = readable.exclude(status="Deleted")
 
     raw_assignee_id = args.get("assignee_id")
     if raw_assignee_id:
@@ -232,7 +255,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         if str(getattr(milestone, "team_id", "") or "") != ctx.team_id:
             # The words of a missing one (MIP-1531).
             raise ToolForbidden(f"Milestone {milestone_id} not found.")
-        if milestone.project_id not in member_project_ids:
+        if milestone.project_id not in project_ids:
             raise ToolForbidden(
                 f"Not authorized to list tasks in milestone {milestone_id}. "
                 "You are not a member of that project."
@@ -248,8 +271,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # --- Tag, sprint, parent, due-date range, unassigned (MIP-877) ---
     # All validated before the query runs, like the filters above.
     if args.get("tag") is not None:
-        tag_scope = {scoped_project_id} if scoped_project_id is not None else member_project_ids
-        if (tag_q := _tag_q(args["tag"], tag_scope)) is not None:
+        if (tag_q := _tag_q(args["tag"], readable, project_ids, scoped_project_id)) is not None:
             qs = qs.filter(tag_q)
 
     if (sprint_id := _int_arg(args, "sprint_id")) is not None:
@@ -263,7 +285,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # ToolForbidden, so the MCP refusal counter sees the probe.
         if (
             str(getattr(sprint, "team_id", "") or "") != ctx.team_id
-            or sprint.project_id not in member_project_ids
+            or sprint.project_id not in project_ids
         ):
             raise ToolForbidden(not_found)
         qs = qs.filter(sprint_id=sprint_id)
@@ -302,7 +324,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             due_date__isnull=False, due_date__lt=today
         )
         if ancestor_rule.enabled():  # MIP-1413: under a Closed ancestor it is not overdue
-            rule = ancestor_rule.rule_for_projects(member_project_ids, ctx.team_id)
+            candidates = qs.order_by().values_list("project_id", flat=True).distinct()
+            rule = ancestor_rule.rule_for_projects(candidates, ctx.team_id)
             qs = qs.exclude(task_id__in=sorted(rule.not_open))
 
     try:
