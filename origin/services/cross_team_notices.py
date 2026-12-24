@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 
 from origin.serializers.common.inbox_serializers import sender_keys
-from origin.services import inbox_via
+from origin.services import block_effects, inbox_via
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +251,7 @@ def _answer_notice(*, team_id, sender, blocks, optionals, push_title):
         sender=sender,
         item_type=0,
         item_body=blocks,
-        item_optionals=optionals,
+        item_optionals=block_effects.as_answer(optionals),
         push_title=push_title,
         request_status="",
     )

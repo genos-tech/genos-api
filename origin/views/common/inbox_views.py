@@ -10,7 +10,7 @@ from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxIt
 from origin.models.common.team_models import *
 from origin.models.project.prj_models import *
 from origin.serializers.common.inbox_serializers import *
-from origin.services import inbox_ai, inbox_via, realtime_push
+from origin.services import block_effects, inbox_ai, inbox_via, realtime_push
 from origin.services.deleted_account_channel_owners import join_request_receiver
 from origin.services.external_grants import (
     active_grants_for_object,
@@ -250,6 +250,7 @@ class InboxItemView(AuthenticatedAPIView):
                         "itemOptionals": row.get("item_optionals", None),
                     },
                     "receiver": row.get("receiver", None),
+                    **block_effects.quiet_mark(request, existing or item),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -381,6 +382,10 @@ class InboxItemView(AuthenticatedAPIView):
         # Paging is opt-in: with neither `cursor` nor `limit` this is the whole
         # inbox, as it has always been (MIP-806). Ordered by the primary key so
         # a page boundary is exact.
+        if since is None:
+            qs = block_effects.shown_inbox(qs, request.user.id)
+        else:
+            qs = block_effects.with_hidden(qs, request.user.id)
         paged = "cursor" in request.GET or "limit" in request.GET
         after = _inbox_cursor(request.GET.get("cursor"))
         page_size = _inbox_page_size(request)
@@ -400,13 +405,14 @@ class InboxItemView(AuthenticatedAPIView):
         ai_sources = inbox_ai.sources_public(request.user, rows)
         items = []
         for item in rows:
+            hidden = getattr(item, "hidden_by_block", False)
             entry = {
                 "itemId": item.item_id,
-                "itemBody": item.item_body,
+                "itemBody": [] if hidden else item.item_body,
                 "itemType": item.item_type,
                 "isRead": item.is_read,
                 "requestStatus": item.request_status,
-                "isDeleted": item.is_deleted,
+                "isDeleted": item.is_deleted or hidden,
                 "tsSent": item.ts_created_at,
                 # Who the card is about (MIP-2181): the person who sent it, so every card can show
                 # their face without reading the body. Both null for a row nobody sent (digest,
@@ -417,8 +423,10 @@ class InboxItemView(AuthenticatedAPIView):
                 # note_type/note_id/note_title so the client can open the
                 # referenced note). Null for plain activity items.
                 # The connected app's `via`, if any, as this reader may see it (MIP-1569).
-                "itemOptionals": inbox_via.optionals_for_viewer(
-                    item.item_optionals, sender_id=item.sender_id, viewer_id=request.user.id
+                "itemOptionals": block_effects.without_answer(
+                    inbox_via.optionals_for_viewer(
+                        item.item_optionals, sender_id=item.sender_id, viewer_id=request.user.id
+                    )
                 ),
             }
             if item.item_id in ai_sources:
@@ -463,14 +471,18 @@ class InboxMarkReadView(AuthenticatedAPIView):
         if res := _require_team(request, team_id):
             return res
 
-        updated = InboxItems.objects.filter(
+        unread = InboxItems.objects.filter(
             team_id=team_id,
             receiver=request.user,
             item_type__in=ACTIVITY_INBOX_ITEM_TYPES,
             item_id__lte=up_to,
             is_read=False,
             is_deleted=False,
-        ).update(is_read=True, ts_updated_at=timezone.now())
+        )
+        # A notice a block hides was not on screen either.
+        updated = block_effects.shown_inbox(unread, request.user.id).update(
+            is_read=True, ts_updated_at=timezone.now()
+        )
         if updated:
             realtime_push.push_inbox_changed(request.user.id, team_id)
         return Response({"updated": updated}, status=status.HTTP_200_OK)
@@ -545,6 +557,7 @@ class InboxItemForJoinTeamRequestView(AuthenticatedAPIView):
                         **echo_sender_keys(request.user, serializer.data.get("receiver")),
                     },
                     "receiver": serializer.data.get("receiver", None),
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -625,6 +638,7 @@ class InboxItemForJoinProjectRequestView(AuthenticatedAPIView):
                         **echo_sender_keys(request.user, serializer.data.get("receiver")),
                     },
                     "receiver": serializer.data.get("receiver", None),
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -778,18 +792,6 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
                 {"gm_id": str(gm_id), "gm_name": gm_name},
             )
 
-        # A push that names the chat, besides the notice's own.
-        from origin.services.webpush_dispatch import schedule_push_to_user
-
-        schedule_push_to_user(
-            recipient_id=sender_id,
-            category="inbox",
-            title=f"Your request to join {gm_name or 'a group chat'} was approved",
-            url="/workspace/inbox",
-            actor=request.user,
-            team_id=gm_channel.team_id,
-        )
-
         return Response({**approved, "noticeSent": True}, status=status.HTTP_201_CREATED)
 
 
@@ -884,6 +886,7 @@ class InboxItemForJoinGMRequestView(AuthenticatedAPIView):
                         **echo_sender_keys(request.user, serializer.data.get("receiver")),
                     },
                     "receiver": serializer.data.get("receiver", None),
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -1104,6 +1107,7 @@ class InboxItemForNoteAccessRequestView(AuthenticatedAPIView):
                     },
                     "receiver": serializer.data.get("receiver", None),
                     "noteTitle": note_title,
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -1212,16 +1216,5 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
                 )
             mark_approved(item)
             tell_approved(item, request.user, note_title)
-
-        from origin.services.webpush_dispatch import schedule_push_to_user
-
-        schedule_push_to_user(
-            recipient_id=sender_id,
-            category="inbox",
-            title=f"Your request to access {note_title} was approved",
-            url="/workspace/inbox",
-            actor=request.user,
-            team_id=note.team_id,
-        )
 
         return Response({**approved, "noticeSent": True}, status=status.HTTP_201_CREATED)

@@ -48,6 +48,7 @@ from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     attachments_prefetch,
 )
+from origin.services import block_effects
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_links_failing_open,
@@ -412,6 +413,8 @@ class ActivityListView(AuthenticatedAPIView):
         readable = Channel.objects.filter(chat_member_q(request.user.id), is_deleted=False).values(
             "id"
         )
+        # What a blocked person did is not listed, and is taken off the devices that hold it.
+        blocked = block_effects.blocked_ids(request.user.id)
         position = _decode_cursor(request.GET.get("cursor"))
         read_state = request.GET.get("read_state") == "1"
         # Over the whole retention window on a first page (the rows the client already holds are
@@ -510,6 +513,7 @@ class ActivityListView(AuthenticatedAPIView):
             )
             .order_by("-ts_created_at", "-id")
         )
+        qs = block_effects.not_from(qs, blocked, "actor_id")
         if position is not None:
             when, row_id = position
             # Strictly older in the (ts_created_at, id) order.
@@ -533,17 +537,34 @@ class ActivityListView(AuthenticatedAPIView):
                 .order_by("-ts_created_at", "-id")
                 .values_list("id", "ts_created_at")[:_MAX_TOMBSTONES]
             )
+            if blocked:
+                lost.update(
+                    Activity.objects.filter(
+                        actor_id__in=blocked,
+                        recipient=request.user,
+                        ts_created_at__gte=window,
+                        **narrowing,
+                    )
+                    .order_by("-ts_created_at", "-id")
+                    .values_list("id", "ts_created_at")[:_MAX_TOMBSTONES]
+                )
             newest_first = sorted(lost.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)
             tombstones = [str(row_id) for row_id, _ in newest_first[:_MAX_TOMBSTONES]]
         extra = {}
         if read_state and position is None:
             # Every row the feed would list for the whole window, under the same access rules.
             held = list(
-                Activity.objects.filter(
-                    Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
-                    recipient=request.user,
-                    ts_created_at__gte=feed_start,
-                    **narrowing,
+                block_effects.not_from(
+                    Activity.objects.filter(
+                        Q(channel_id__isnull=True)
+                        | Q(channel_id__in=readable)
+                        | Q(id__in=task_kept),
+                        recipient=request.user,
+                        ts_created_at__gte=feed_start,
+                        **narrowing,
+                    ),
+                    blocked,
+                    "actor_id",
                 )
                 .exclude(id__in=lost_ids)
                 .order_by("-ts_created_at", "-id")
@@ -666,6 +687,8 @@ class ActivityReadAllView(AuthenticatedAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             qs = qs.filter(channel_id=channel_uuid)
+        # A row a block hides was not on screen: it is unread when it is back.
+        qs = block_effects.not_from(qs, block_effects.blocked_ids(request.user.id), "actor_id")
         updated = qs.update(is_read=True)
         return Response({"updated": updated}, status=status.HTTP_200_OK)
 
@@ -791,7 +814,7 @@ class ActivitySurfaceView(AuthenticatedAPIView):
 
         schedule_push_for_activities(rows)
         return Response(
-            {"activities": activities_wire(rows)},
+            {"activities": activities_wire(block_effects.rows_for_response(request, rows))},
             status=status.HTTP_201_CREATED,
         )
 
@@ -866,7 +889,7 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
 
         schedule_push_for_activities(rows)
         return Response(
-            {"activities": activities_wire(rows)},
+            {"activities": activities_wire(block_effects.rows_for_response(request, rows))},
             status=status.HTTP_201_CREATED,
         )
 

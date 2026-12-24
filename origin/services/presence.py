@@ -1,4 +1,4 @@
-"""Lightweight "is this DEVICE actively looking at a visible tab?" presence,
+"""Lightweight "is Genos in use on this DEVICE?" presence,
 plus "and WHICH conversation is on screen" (see `mark_viewing`).
 
 Used to avoid sending a Web Push to a device whose app is open and
@@ -12,16 +12,17 @@ indefinitely, which is the opposite of what a phone is for. The heartbeat
 and the push subscription now both carry a `device_id`, so suppression
 applies only to the device actually being looked at.
 
-Fed by a heartbeat the frontend sends ONLY while
-`document.visibilityState === "visible"` (POST /api/v2/user/presence/
-heartbeat); read by the push dispatcher. Backed by the shared Redis cache
-with a short TTL so it self-heals: when the user hides/closes the tab the
-heartbeat stops and the key expires (~PRESENCE_TTL_SECONDS), after which
-pushes resume.
+Fed by a heartbeat the frontend sends ONLY while Genos is in use: the page
+is visible AND has the focus (POST /api/v2/user/presence/heartbeat; a tab
+that is only visible beside another program is not in use, MIP-3654). The
+word "visible" in the names here is from before that. Read by the push
+dispatcher. Backed by the shared Redis cache with a short TTL so it
+self-heals: the page withdraws it a few seconds after it is left, and if it
+cannot, the key expires (~PRESENCE_TTL_SECONDS), after which pushes resume.
 
 Cache semantics are acceptable: a lost key just means a push that could
-have been suppressed gets sent anyway (the SW still shows exactly one
-notification — no duplication). `DJANGO_REDIS_IGNORE_EXCEPTIONS=True`
+have been suppressed gets sent anyway (a card beside the in-app
+toast). `DJANGO_REDIS_IGNORE_EXCEPTIONS=True`
 makes a Redis outage fail-open (treated as not-visible → push sent),
 which is the safe direction.
 

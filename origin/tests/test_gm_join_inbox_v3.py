@@ -65,12 +65,13 @@ class JoinGMFromInboxViewTests(BaseAPITestCase):
         # The requester's icon badge is counted for that team.
         item = self._make_request_item(self.gm.id)
         self.authenticate(self.user)
-        with patch("origin.services.webpush_dispatch.schedule_push_to_user") as push:
+        with patch("origin.services.webpush_dispatch.schedule_push_for_inbox_item") as push:
             resp = self.client.post(self.url, {"item_id": item.item_id}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         push.assert_called_once()
-        self.assertEqual(push.call_args.kwargs["recipient_id"], self.user2.id)
-        self.assertEqual(push.call_args.kwargs["team_id"], self.gm.team_id)
+        (notice,) = push.call_args.args
+        self.assertEqual(notice.receiver_id, self.user2.id)
+        self.assertEqual(notice.team_id, self.gm.team_id)
 
     def test_member_approver_also_authorized(self):
         # A non-owner active member may also approve (owner-or-member gate).
