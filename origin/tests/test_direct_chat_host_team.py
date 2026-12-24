@@ -17,6 +17,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from origin.models.chat.unified_models import (
+    ChannelDirectPair,
     ChannelKind,
     Message,
     MessageAttachment,
@@ -290,8 +291,7 @@ class ReturnTests(_HostBase):
 
     def test_and_after_the_tombstones_are_pruned(self):
         self._prune_log()
-        marked = list(Message.objects.filter(channel_id=self.dm, metadata__has_key="hostAway"))
-        for message in marked:
+        for message in list(Message.objects.filter(channel_id=self.dm)):
             self._delete(message.sender, str(message.pk))
         self._say(self.reader, self.dm, "later")
         # Neither of these holds a row back once it is gone.
@@ -301,36 +301,8 @@ class ReturnTests(_HostBase):
 
         self.assertNotIn("later", self._exported())
 
-    def test_an_edit_from_a_copy_kept_earlier_keeps_the_mark(self):
-        marked = Message.objects.get(body_text="away, from the leaver")
-        copy = {
-            "body": marked.body,
-            "body_text": marked.body_text,
-            "metadata": {},
-            "edited_at": timezone.now().isoformat(),
-            "mentions": [],
-        }
-        Message.objects.filter(pk=marked.pk).update(undelivered={"text": copy})
-        self._edit(self.writer, str(marked.pk), "rewritten")
-        marked.refresh_from_db()
-
-        self.assertIn("hostAway", marked.metadata)
-
-    def test_the_mark_does_not_rest_on_a_message_nobody_else_has(self):
-        chat = self._start_dm(self.host, self.writer, self.boss)
-        self._say(self.writer, chat, "delivered")
-        held = self._say(self.writer, chat, "held")
-        Message.all_rows.filter(pk=held).update(withheld=True)
-        self._leave(self.writer, self.host)
-        self._join(self.writer, self.host)
-
-        self.assertTrue(
-            Message.objects.filter(channel_id=chat, metadata__has_key="hostAway").exists()
-        )
-
-    def test_a_return_that_left_no_mark_is_read_from_the_security_log(self):
-        for message in Message.objects.filter(channel_id=self.dm):
-            Message.objects.filter(pk=message.pk).update(metadata={})
+    def test_a_time_the_chat_does_not_hold_is_read_from_the_security_log(self):
+        ChannelDirectPair.objects.update(host_left_at=None)
 
         self._check()
 
@@ -341,25 +313,6 @@ class ReturnTests(_HostBase):
         self._join(self.writer, self.host)
 
         self._check()
-
-    def test_the_mark_is_not_part_of_what_the_chat_answers(self):
-        self.authenticate(self.reader)
-        res = self.client.get(f"{CHANNELS}{self.dm}/messages/")
-
-        messages = res.json()["data"]["messages"]
-        keys = {k for m in messages for k in (m["metadata"] or {})}
-
-        self.assertEqual(len(messages), 5)
-        self.assertEqual(keys, set())
-
-    def test_nor_of_what_a_deleted_message_answers(self):
-        away = Message.objects.get(body_text="away, from the leaver")
-        self._delete(self.writer, str(away.pk))
-        self.authenticate(self.reader)
-        res = self.client.get(f"{CHANNELS}{self.dm}/messages/?since=2000-01-01T00:00:00Z")
-
-        self.assertEqual(res.status_code, 200, res.content[:300])
-        self.assertNotIn(b"hostAway", res.content)
 
 
 class OutsiderTests(_HostBase):
@@ -404,24 +357,6 @@ class OutsiderTests(_HostBase):
         self._say(self.outsider, self.chat, "after")
 
         self.assertEqual(set(self._exported(self.chat)), {"from the member", "from outside"})
-
-
-class MarkTests(_HostBase):
-    def test_a_sender_cannot_set_the_mark(self):
-        self.authenticate(self.writer)
-        forged = {"hostAway": {"team": str(self.host.team_id), "since": "2000-01-01T00:00:00Z"}}
-        res = self.client.post(
-            f"{CHANNELS}{self.dm}/messages/",
-            {
-                "body": [{"type": "paragraph", "content": "hi"}],
-                "body_text": "hi",
-                "metadata": forged,
-            },
-            format="json",
-        )
-        self.assertEqual(res.status_code, 201, res.content[:300])
-
-        self.assertEqual(set(self._exported()), {"hi"})
 
 
 class GuestTests(_HostBase):
@@ -486,7 +421,7 @@ class GuestTests(_HostBase):
         with self.captureOnCommitCallbacks(execute=True):
             add_project_guest(self.host.team_id, self.project.project_id, member.id)
         SecurityEvent.objects.prune(timezone.now() + timedelta(days=1))
-        Message.objects.filter(channel_id=chat).update(metadata={})
+        ChannelDirectPair.objects.update(host_left_at=None)
 
         self.assertEqual(set(self._exported(chat)), {"while a member"})
 

@@ -193,6 +193,7 @@ origin.ChannelDirectPair:
   channel: none
   user_lo: none
   user_hi: none
+  host_left_at: none
 origin.ChannelMember:
   id: none
   channel: none
