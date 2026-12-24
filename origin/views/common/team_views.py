@@ -51,6 +51,7 @@ from origin.services.member_roles import (
     resolve_team_role,
 )
 from origin.services.realtime_push import announced_by_sockets, push_membership_removed
+from origin.services.request_notices import tell_approved
 from origin.services.security_events import record_security_event, user_label
 from origin.services.team_membership import (
     InviteAcceptError,
@@ -74,6 +75,7 @@ from origin.views.utils.inbox_approval import (
     mark_approved,
     mark_approved_if_open,
     not_found,
+    refuse_or_repeat,
 )
 from origin.views.utils.incremental import (
     build_delta_response,
@@ -754,13 +756,19 @@ class JoinTeamFromInboxView(AuthenticatedAPIView):
         attendee_id = str(item.sender_id)
 
         data = {"team": team_id, "attendee": attendee_id}
-        # Already a member: answered before the request's own state is asked about.
-        if TeamMembers.objects.filter(
+        membership = TeamMembers.objects.filter(
             team_id=team_id, attendee_id=attendee_id, is_deleted=False
-        ).exists():
-            if not mark_approved_if_open(item):
-                data["answeredNow"] = False  # answered before this call
+        )
+        # Already a member: answered before the request's own state is asked about.
+        if membership.exists():
             data["teamName"] = team.team_name
+            with transaction.atomic():
+                if mark_approved_if_open(item):
+                    tell_approved(item, request.user, team.team_name, {"team_name": team.team_name})
+                else:
+                    data["answeredNow"] = False  # answered before this call
+            if "answeredNow" not in data or item.request_status == "approved":
+                data["noticeSent"] = True
             return Response(data, status=status.HTTP_201_CREATED)
 
         if not is_still_open(item):
@@ -772,10 +780,18 @@ class JoinTeamFromInboxView(AuthenticatedAPIView):
         # transaction (`join_team`).
         try:
             with transaction.atomic():
-                if not is_still_open(locked(item)):
-                    return already_answered()
+                row = locked(item)
+                if not is_still_open(row):
+                    # Approved by another call since the check above.
+                    return refuse_or_repeat(
+                        row,
+                        request.user,
+                        {**data, "teamName": team.team_name},
+                        still_granted=membership.exists,
+                    )
                 result = join_team(team_id, attendee_id, announce=not announced_by_sockets(request))
                 mark_approved(item)
+                tell_approved(item, request.user, team.team_name, {"team_name": team.team_name})
         except TeamMembershipInvalid as exc:
             return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)
         if result.joined:
@@ -783,6 +799,7 @@ class JoinTeamFromInboxView(AuthenticatedAPIView):
         # A new row answers with the row; a returning member with the request's echo.
         res = TeamMembersSerializer(result.member).data if result.created else data
         res["teamName"] = team.team_name
+        res["noticeSent"] = True
         return Response(res, status=status.HTTP_201_CREATED)
 
 

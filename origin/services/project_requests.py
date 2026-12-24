@@ -1,9 +1,9 @@
 """Answering a project join request: approve or decline (MIP-882).
 
 On the page this is spread over two services. `POST /project/join/fromInbox/` adds the
-person. Then genos-sockets tells them ("Request has been approved to join the project: X")
-and marks the request approved. A decline is sockets alone: it marks the request rejected
-and sends the notice. A tool has no browser to drive the sockets, so these do all of it on
+person, tells them ("Request has been approved to join the project: X") and marks the request
+approved. A decline is `PUT /inbox/`, which marks it rejected and tells them. genos-sockets
+delivers both to open pages. A tool has no browser to drive that, so these do all of it on
 the server, in one transaction, and the page keeps its own path.
 
 What is shared with the page is the rule for what counts as a request to answer
@@ -25,9 +25,9 @@ from django.db import transaction
 
 from origin.models.common.inbox_models import InboxItems
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-from origin.services import inbox_via
 from origin.services.member_roles import can_manage, resolve_project_role
 from origin.services.project_manage import record_member_added
+from origin.services.request_notices import tell_approved, tell_rejected
 from origin.views.utils.inbox_approval import (
     JOIN_PROJECT_REQUEST,
     find_request_item,
@@ -61,41 +61,6 @@ class Answered:
     already_member: bool = False
 
 
-def _paragraph(*runs: dict) -> dict:
-    return {
-        "type": "paragraph",
-        "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"},
-        "content": list(runs),
-        "children": [],
-    }
-
-
-def _notice_body(approved: bool, project_name: str) -> list[dict]:
-    """The notice the requester gets, as genos-sockets writes it."""
-    if approved:
-        first = _paragraph(
-            {
-                "text": "Request has been approved to join the project: ",
-                "type": "text",
-                "styles": {},
-            },
-            {
-                "text": project_name,
-                "type": "text",
-                "styles": {"bold": True, "textColor": "pink"},
-            },
-        )
-    else:
-        first = _paragraph(
-            {
-                "text": "Request has been rejected to join the project.",
-                "type": "text",
-                "styles": {"textColor": "red"},
-            }
-        )
-    return [first, _paragraph()]
-
-
 def _open_request(user, item_id: int, *, team_id) -> tuple[InboxItems, ProjectMaster]:
     item = find_request_item(user, item_id, item_type=JOIN_PROJECT_REQUEST)
     # The item must be in the team the call is made from, not merely addressed to the caller.
@@ -121,26 +86,15 @@ def _is_member(item: InboxItems, project: ProjectMaster) -> bool:
 
 def _answer(user, item: InboxItems, project: ProjectMaster, *, approved: bool) -> None:
     """Tell the requester and close the request. Inside the caller's transaction."""
-    from origin.services.webpush_dispatch import schedule_push_for_inbox_item
-
-    notice = InboxItems.objects.create(
-        team_id=item.team_id,
-        sender=user,
-        receiver_id=item.sender_id,
-        item_body=_notice_body(approved, project.project_name),
-        item_type=0,
-        # Only an approval carries the project: the requester is a member now, so the
-        # link resolves. A rejection names a project they can't open.
-        # A connected app's write also says which app (kind + official family only, MIP-1569),
-        # for the requester's card to draw its icon; anyone else's write adds nothing.
-        item_optionals=inbox_via.stamped(
-            {"project_id": project.project_id, "project_name": project.project_name}
-            if approved
-            else None
-        ),
-        is_read=False,
-    )
-    schedule_push_for_inbox_item(notice)
+    if approved:
+        tell_approved(
+            item,
+            user,
+            project.project_name,
+            {"project_id": project.project_id, "project_name": project.project_name},
+        )
+    else:
+        tell_rejected(item, user)
     item.request_status = "approved" if approved else "rejected"
     item.is_read = True
     item.save(update_fields=["request_status", "is_read", "ts_updated_at"])
