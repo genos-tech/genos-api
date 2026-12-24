@@ -6,7 +6,9 @@ goes to the chat's members through genos-sockets (`realtime_push.push_huddle`).
 
 **Events are repeated, late and out of order.** Nothing is counted by "an event arrived". A person's
 row remembers the newest connection it heard of (LiveKit's id and start time); an event about that
-one again, or about an older one, changes nothing, and so does any event about a huddle that ended.
+one again, or about an older one, does not change who is in, and neither does any event about a huddle
+that ended. The time of a connection that no row tells of is still counted, once
+(`huddle_connections`).
 
 **Locks.** Every write takes the huddle's row first, so events and joins of one huddle queue up. Who
 needs several huddles takes them in the order of their ids. The team's month (`HuddleUsage`) comes
@@ -16,9 +18,11 @@ last, for the moment it takes to add to it. LiveKit is never called while a lock
 before, in any chat.
 
 **Minutes (MIP-3552).** The time of a connection is added to its team's month when it ends, in the
-same transaction. At the limit nobody new gets in; `huddle_repair` ends the calls of a team that is
-clearly over it, and a call that has run too long. The limit can differ by plan, and a second one is
-for all teams together (MIP-3553).
+same transaction, as LiveKit bills it: whole seconds rounded up, and at least
+`livekit.LEAST_SECONDS` (MIP-3657). At the limit nobody new gets in; `huddle_repair` ends the calls
+of a team that is clearly over it, and a call that has run too long. The limit can differ by plan,
+and a second one is for all teams together (MIP-3553). Who comes in more often than
+`livekit.MAX_CONNECTIONS_A_MINUTE` is put out, and gets no token until that minute is over.
 
 **Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
 functions under "Taking people out", next to its genos-sockets push and never inside it: that push
@@ -31,6 +35,7 @@ a new id for next time, and an id nobody has is put out whenever LiveKit reports
 from __future__ import annotations
 
 import logging
+import math
 import time
 import uuid
 from collections import Counter
@@ -63,8 +68,8 @@ from origin.models.chat.huddle_models import (
 )
 from origin.models.chat.unified_models import Channel, ChannelDirectPair
 from origin.models.common.team_models import TeamMaster
-from origin.services import livekit
-from origin.services.livekit import MAX_PARTICIPANTS
+from origin.services import huddle_connections, livekit
+from origin.services.livekit import LEAST_SECONDS, MAX_PARTICIPANTS
 from origin.services.realtime_push import push_huddle
 
 logger = logging.getLogger(__name__)
@@ -272,20 +277,49 @@ def teams_whose_calls_end(team_ids) -> set:
     return {t.pk for t in TeamMaster.objects.filter(pk__in=used) if over(used[t.pk], minutes_of(t))}
 
 
-def _spent(huddle, start, end) -> Counter:
-    """Add one connection's time to the huddle, and return it as `{(team, month): seconds}`, each
-    month with its own part. The caller saves the huddle, then this with `_save_spent`."""
+def _by_month(team_id, start, end) -> Counter:
+    """One connection's time as LiveKit bills it: `{(team, month): seconds}`, each month with its own
+    part. For `_save_spent`."""
     out: Counter = Counter()
-    seconds = _seconds(start, end)
-    huddle.participant_seconds += seconds
+    seconds = max(LEAST_SECONDS, _seconds(start, end)) if start else 0
     done = 0
     while done < seconds:
         month = _first_of(start + timedelta(seconds=done))
         following = _first_of(month + timedelta(days=32))
         until_then = min(seconds, max(done + 1, _seconds(start, following)))
-        out[huddle.team_id, month.date()] += until_then - done
+        out[team_id, month.date()] += until_then - done
         done = until_then
     return out
+
+
+def _spent(huddle, row, until) -> Counter:
+    """Add the time of this person's connection to the huddle, and return it. The caller saves the
+    huddle, then this with `_save_spent`."""
+    huddle_connections.first_time(row.connection_sid)
+    out = _by_month(huddle.team_id, row.connected_at, until)
+    huddle.participant_seconds += out.total()
+    return out
+
+
+def _count_unknown(huddle, sid, since, until) -> bool:
+    """The end of a connection that is nobody's newest one: to a huddle that ended or whose row is
+    gone (None), with an id that was replaced, or older than what we know. LiveKit bills it like any
+    other. False when it was counted before."""
+    if huddle and huddle.participants.filter(connection_sid=sid).exists():
+        return False
+    if not huddle_connections.first_time(sid):
+        return False
+    try:
+        # Without a huddle nobody knows the team: the time is in the total of all teams.
+        spent = _by_month(huddle and huddle.team_id, since, until)
+        if huddle:
+            huddle.participant_seconds += spent.total()
+            huddle.save(update_fields=["participant_seconds"])
+        _save_spent(spent)
+    except Exception:
+        huddle_connections.not_counted(sid)  # LiveKit sends the event again
+        raise
+    return True
 
 
 def _save_spent(spent: Counter) -> None:
@@ -341,6 +375,10 @@ def _may_still_join(participant, user) -> bool:
 def join(channel, user) -> Joined:
     """A token for the chat's huddle. The caller has checked that `user` may use the chat. Raises
     `HuddleRefused`."""
+    if huddle_connections.comes_too_often(user.pk):
+        raise HuddleRefused(
+            "huddle_too_many_connections", "You joined too often. Try again in a minute.", 429
+        )
     _check_minutes(channel.team)
     for _ in range(3):  # a huddle can end between reading it and joining it
         huddle = _open_or_new(channel)
@@ -425,14 +463,20 @@ def came_at(milliseconds, seconds) -> datetime | None:
 
 
 def _seconds(start, end) -> int:
-    return max(0, int((end - start).total_seconds())) if start and end else 0
+    """Whole seconds, rounded up."""
+    return max(0, math.ceil((end - start).total_seconds())) if start and end else 0
 
 
 def apply_event(event: dict) -> bool:
     """Write what one verified webhook event says. False when it changes nothing: a kind we do not
     use, a room or a person we do not know, a huddle that ended, a repeat, or old news."""
     kind, room = event.get("event"), event.get("room")
-    if kind not in ("participant_joined", "participant_left", "room_finished"):
+    if kind not in (
+        "participant_joined",
+        "participant_left",
+        "participant_connection_aborted",
+        "room_finished",
+    ):
         return False
     huddle_id = huddle_of_room(room.get("name")) if isinstance(room, dict) else None
     if huddle_id is None:
@@ -449,7 +493,8 @@ def apply_event(event: dict) -> bool:
         room_sid=sid_or_empty(room.get("sid")),
         sid=sid_or_empty(person.get("sid")),
         since=came_at(person.get("joinedAtMs"), person.get("joinedAt")) or at,
-        until=at if kind == "participant_left" else None,
+        until=None if kind == "participant_joined" else at,
+        got_in=kind != "participant_connection_aborted",
     )
 
 
@@ -468,20 +513,26 @@ def _told(huddle, event: str, people: list[dict], at) -> None:
 
 
 @transaction.atomic
-def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> bool:
+def apply_connection(
+    huddle_id, *, identity, room_sid, sid, since, until, got_in: bool = True
+) -> bool:
     """One connection of one person: open since `since`, and closed at `until` when that is set.
+    Without `got_in` it closed before the person was in: it only counts.
 
     Someone who came in is looked at again, also when the news is a repeat: the huddle has to be
     open, the chat still there, and the person still allowed in it."""
     if not sid or not isinstance(identity, str) or not identity:
         return False
     came = until is None
-    huddle = _locked(huddle_id)
-    if huddle is None:
-        # Over, or its chat is gone for good. A token that is still valid opened the room again.
-        if came:
-            _ask_after_commit([_deletion(huddle_id)])
-        return False
+    # The first and only news of it, so whoever may not be here is dealt with now.
+    is_new = came or not got_in
+    huddle = Huddle.objects.select_for_update().filter(pk=huddle_id).first()
+    if huddle is None or huddle.ended_at:
+        # Over, or its chat is gone for good. A token that is still valid opened the room again: the
+        # removal ends that token too, where LiveKit can.
+        if is_new:
+            _ask_after_commit([_deletion(huddle_id), _removal(huddle_id, identity)])
+        return not came and _count_unknown(huddle, sid, since, until)
     participant_id = _uuid(identity)
     row = participant_id and with_allowed(huddle.participants).filter(pk=participant_id).first()
     if came and not (row and row.allowed):
@@ -489,33 +540,46 @@ def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> boo
             _ask_after_commit([_deletion(huddle_id)])
             return end_huddle(huddle_id, at=timezone.now())
         if not row:
-            _ask_after_commit([_removal(huddle, identity)])
+            _ask_after_commit([_removal(huddle_id, identity)])
             return False
         asks, spent = _put_out(huddle, [row], timezone.now())
         _save_spent(spent)
         _ask_after_commit(asks)
         return True
     if not row:
-        return False
+        if is_new:
+            _ask_after_commit([_removal(huddle_id, identity)])
+        return _count_unknown(huddle, sid, since, until)
+    if not got_in:
+        counted = _count_unknown(huddle, sid, since, until)
+        if counted and huddle_connections.came_too_often(row.user_id, since):
+            _stop_after_commit(row.user_id)
+        return counted
 
     spent: Counter = Counter()
+    too_often = False
     if sid == row.connection_sid:
         if came or not row.present:
             return False  # told before
-    elif row.connected_at and since < row.connected_at:
-        return False  # about an older connection than the one we know
+    elif row.connected_at and (
+        since < row.connected_at
+        or (since == row.connected_at and huddle_connections.was_counted(sid))
+    ):
+        # About an older connection than the one we know.
+        return not came and _count_unknown(huddle, sid, since, until)
     else:
         # A new connection. It took the call over from the one before, if that was still open.
         if row.present:
-            spent += _spent(huddle, row.connected_at, since)
+            spent += _spent(huddle, row, since)
         row.connection_sid, row.connected_at = sid, since
         row.joined_at = row.joined_at or since
+        too_often = huddle_connections.came_too_often(row.user_id, since)
 
     was_in = row.present
     if not came:
         # The end is told in whole seconds, the start in milliseconds.
         until = max(until, row.connected_at)
-        spent += _spent(huddle, row.connected_at, until)
+        spent += _spent(huddle, row, until)
     elif room_sid:
         huddle.room_sid = room_sid  # the room this person is in is the one that is open
     row.present, row.left_at = came, until
@@ -529,10 +593,19 @@ def apply_connection(huddle_id, *, identity, room_sid, sid, since, until) -> boo
     if row.present != was_in:
         _told(huddle, STARTED if first else UPDATED, _people(huddle), until or since)
     _save_spent(spent)
-    if came:
+    if too_often:
+        _stop_after_commit(row.user_id)
+    elif came:
         # After the commit: it takes other huddles' rows, and this one's is held until then.
         transaction.on_commit(lambda: keep_newest_call(row.user_id), robust=True)
     return True
+
+
+def _stop_after_commit(user_id) -> None:
+    """More connections in a minute than a person makes: out of every call, and the ids their tokens
+    name are replaced. `join` gives them no other token in that minute."""
+    logger.warning("huddles: too many connections of one person in a minute; they are put out")
+    transaction.on_commit(lambda: _put_out_where(user_id=user_id), robust=True)
 
 
 @transaction.atomic
@@ -552,7 +625,7 @@ def end_huddle(huddle_id, *, at, room_sid=None, alone_since_before=None) -> bool
     still_in = list(huddle.participants.filter(present=True))
     spent: Counter = Counter()
     for row in still_in:
-        spent += _spent(huddle, row.connected_at, at)
+        spent += _spent(huddle, row, at)
     huddle.participants.filter(present=True).update(present=False, left_at=at)
     # Asked for a token and never came: nothing to remember.
     huddle.participants.filter(joined_at__isnull=True).delete()
@@ -654,7 +727,7 @@ def _put_out(huddle, rows, at) -> tuple[list, Counter]:
 
     Each row gets a new id, which is a person's identity in LiveKit: the tokens they hold name the
     old one, so none opens the call again, and a person who may come back joins as someone new."""
-    asks = [_removal(huddle, str(row.pk)) for row in rows]
+    asks = [_removal(huddle.pk, str(row.pk)) for row in rows]
     spent: Counter = Counter()
     was_in = [row for row in rows if row.present]
     for row in rows:
@@ -664,7 +737,7 @@ def _put_out(huddle, rows, at) -> tuple[list, Counter]:
         )
     if was_in:
         for row in was_in:
-            spent += _spent(huddle, row.connected_at, at)
+            spent += _spent(huddle, row, at)
         huddle.save(update_fields=["participant_seconds"])
         _told(huddle, UPDATED, _people(huddle), at)
     return asks, spent
@@ -680,8 +753,8 @@ def _end_where(**which) -> None:
     _ask_after_commit(asks)
 
 
-def _removal(huddle, identity: str):
-    room = huddle.room_name
+def _removal(huddle_id, identity: str):
+    room = f"{ROOM_PREFIX}{huddle_id}"
     return lambda: livekit.remove_participant(room, identity)
 
 
