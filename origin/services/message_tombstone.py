@@ -30,6 +30,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -69,14 +70,39 @@ def has_text_q() -> Q:
     return ~Q(body_text="") | (~Q(body=[]) & ~Q(body={}))
 
 
+#: The fields a delete decides from and writes, read again under the row's lock.
+_LOCKED_FIELDS = ("deleted_at", "body", "body_text", "metadata")
+
+
 def tombstone_message(message: Message, *, now: datetime | None = None) -> bool:
     """Delete `message` the way every writer must: flag it AND clear its text, in one save.
 
     Returns True when this call newly deleted it, so a caller counts the parent's `reply_count`
     down once. Idempotent, and cleans a row an older delete left with its text: calling it on a
     deleted message that still says something blanks it (and stamps it) without reporting a new
-    delete. Call it inside the caller's transaction; it opens none of its own.
+    delete.
+
+    "Newly" is decided from the stored row, locked until the transaction ends, not from the object
+    handed in: of two deletes that overlap, the second waits and reports False. Call it inside the
+    caller's transaction, so the caller's count commits with the delete.
     """
+    with transaction.atomic(savepoint=False):
+        return _tombstone_locked(message, now)
+
+
+def _tombstone_locked(message: Message, now: datetime | None) -> bool:
+    # `no_key`: the lock the UPDATE below takes anyway, so rows that point at the message
+    # (reactions, replies) are not held up.
+    stored = (
+        Message.objects.select_for_update(no_key=True)
+        .filter(pk=message.pk)
+        .values(*_LOCKED_FIELDS)
+        .first()
+    )
+    if stored is None:
+        return False
+    for field, value in stored.items():
+        setattr(message, field, value)
     newly_deleted = message.deleted_at is None
     if not newly_deleted and not has_text(message):
         return False
