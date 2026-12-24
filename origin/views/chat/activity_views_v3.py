@@ -43,6 +43,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.models.task.task_models import TaskMaster
 from origin.serializers.chat.unified_serializers import (
     USER_LITE_FIELDS,
     ActivitySerializer,
@@ -247,7 +248,8 @@ def _checked_row_meta(user, team_id, surface_type, entity_key, meta) -> dict:
     task note the row is about: a note can be shared with someone who is not on its task's
     project, and its rows still lead to the task. A refused `taskId` takes `projectId` with it;
     with no `taskId`, `projectId` stays (the route to a project note that has no task). The
-    producer reads `displayId`, and `projectId`, from the task.
+    producer reads `displayId`, and `projectId`, from the task. A task note row names the note's
+    own task or none. The names and the chat route come from the task or note (`_set_stored_fields`).
 
     Call it only after `_unreadable_note`: the note exception trusts that `user` reads the note.
     """
@@ -259,21 +261,70 @@ def _checked_row_meta(user, team_id, surface_type, entity_key, meta) -> dict:
         kind, _, ref = str(entity_key).partition(":")
         if kind == "task":
             meta["taskId"] = ref
-    if meta.get("taskId") is None:
-        return meta
-    task_id = as_int(meta.pop("taskId"))
-    meta.pop("projectId", None)
-    if task_id is None:
-        return meta
-    allowed = can_name_task(task_id, user.id, team_id)
-    note_id = as_int(meta.get("noteId"))
-    if not allowed and surface_type == SURFACE_TASK_NOTE and note_id is not None:
-        own = TaskNoteMaster.objects.filter(note_id=note_id, team_id=team_id, task_id=task_id)
-        allowed = own.exists() and is_task_of_team(task_id, team_id)
-    if allowed:
-        # Stored as the number that was checked, however it was written.
-        meta["taskId"] = task_id
+    note = _row_note(team_id, surface_type, meta)
+    if meta.get("taskId") is not None:
+        task_id = as_int(meta.pop("taskId"))
+        meta.pop("projectId", None)
+        if task_id is not None and surface_type == SURFACE_TASK_NOTE:
+            task_id = task_id if note and task_id == note.task_id else None
+        if task_id is not None:
+            allowed = can_name_task(task_id, user.id, team_id)
+            if not allowed and surface_type == SURFACE_TASK_NOTE:
+                allowed = is_task_of_team(task_id, team_id)
+            if allowed:
+                # Stored as the number that was checked, however it was written.
+                meta["taskId"] = task_id
+    elif "projectId" in meta and note is not None:
+        meta.pop("projectId")
+        if surface_type == SURFACE_TASK_NOTE and note.project_id is not None:
+            meta["projectId"] = note.project_id
+    _set_stored_fields(team_id, surface_type, note, meta)
     return meta
+
+
+# `meta` keys that describe a note, and the parent chat of a chat note.
+_NOTE_META_KEYS = ("noteId", "noteType", "noteTitle")
+_CHAT_ROUTE_META_KEYS = ("chatType", "chatId", "threadId")
+
+
+def _row_note(team_id, surface_type, meta):
+    """The note a note surface row is about (`_unreadable_note` found it), else None."""
+    if surface_type == SURFACE_TASK_BODY:
+        return None
+    master = {SURFACE_PERSONAL_NOTE: PersonalNoteMaster, SURFACE_TASK_NOTE: TaskNoteMaster}.get(
+        surface_type, ChatNoteMaster
+    )
+    return master.objects.filter(note_id=as_int(meta.get("noteId")), team_id=team_id).first()
+
+
+def _set_stored_fields(team_id, surface_type, note, meta) -> None:
+    """Give the project name, note fields and chat route that `meta` carries the values of the
+    task or note, mutating it. A field with no stored value is left out, and none is added."""
+    had_project_name = meta.pop("projectName", None) is not None
+    had_route = [meta.pop(key) for key in _CHAT_ROUTE_META_KEYS if key in meta]
+    if note is None:
+        for key in _NOTE_META_KEYS:
+            meta.pop(key, None)
+        if surface_type == SURFACE_TASK_BODY and had_project_name and meta.get("taskId"):
+            name = (
+                TaskMaster.objects.filter(task_id=meta["taskId"])
+                .values_list("project__project_name", flat=True)
+                .first()
+            )
+            if name:
+                meta["projectName"] = name
+        return
+    stored = {
+        "noteId": note.note_id,
+        "noteType": _SURFACE_NOTE_TYPE[surface_type],
+        "noteTitle": note.title,
+    }
+    meta.update({key: value for key, value in stored.items() if key in meta})
+    if had_route and surface_type == SURFACE_CHAT_NOTE and note.channel_id is not None:
+        meta["chatType"] = note.chat_type
+        meta["chatId"] = str(note.channel_id)
+        # The app sends 0 for a note outside a thread.
+        meta["threadId"] = str(note.thread_root_id) if note.thread_root_id else 0
 
 
 def _parse_since(raw):
