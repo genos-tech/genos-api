@@ -118,7 +118,11 @@ pipenv run python manage.py runserver 0.0.0.0:8890
 pipenv run coverage run manage.py test origin.tests
 pipenv run coverage report
 ruff check .                      # import sort + pyflakes/pycodestyle (see ruff.toml)
+ruff format .                     # layout; CI runs `ruff format --check .`
 ```
+
+`.git-blame-ignore-revs` lists formatting-only commits. GitHub's blame view reads it; for local
+`git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
 `manage.py test --parallel N` works (it needs `tblib`, in `requirements-dev.txt`). Each worker
 gets its own copy of the test database, so a RAM-backed Postgres needs room for N+1 of them
@@ -210,7 +214,7 @@ arrived. Every row above has a numbered section in the runbook:
 - **backend-django** (required) — the whole suite in 6 shards, each running 4 test processes
   (`--parallel 4`) against its own Postgres 18 service with durability off. One shard also runs the
   system check and the migration checks.
-- **backend-django-lint** (report-only) — `ruff check .` (whole repo).
+- **backend-django-lint** (report-only) — `ruff check .` and `ruff format --check .` (whole repo).
 - **pip-audit** (required) — known-vulnerable dependencies.
 
 `.github/workflows/coverage.yml` (report-only) runs the whole suite with coverage nightly and by hand.

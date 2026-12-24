@@ -51,6 +51,7 @@ htmlcov
 /README.md
 /.coveragerc
 /ruff.toml
+/.git-blame-ignore-revs
 
 # The test suite: nothing imports it at runtime (checked by
 # `origin/tests/test_dockerignore.py`). Running `manage.py test` inside the production

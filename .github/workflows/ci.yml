@@ -217,10 +217,12 @@ jobs:
       # so a new ruff release can't change what this job reports overnight;
       # the pin is read from requirements-dev.txt. Lints the whole repo
       # (manage.py, scripts/, docs/*.py too), with the per-file exceptions in
-      # ruff.toml. A PR that touches only docs/ skips this job (the `changes`
-      # filter above); pushes to main always run it.
+      # ruff.toml, and checks that the same files are formatted
+      # (`ruff format .` fixes it). A PR that touches only docs/ skips this
+      # job (the `changes` filter above); pushes to main always run it.
       - run: pip install "$(grep '^ruff==' requirements-dev.txt)"
       - run: ruff check .
+      - run: ruff format --check .
 
   # Known-vulnerable dependencies (MIP-727; blocking since MIP-750, when the
   # lock was brought to zero advisories). An advisory published later turns
