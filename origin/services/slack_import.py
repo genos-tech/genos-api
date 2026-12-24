@@ -9,7 +9,9 @@ Imported text reaches search through the normal reindexer pass (it picks up new 
 No model, no migration. What marks an import, all in existing columns:
   * `Message.correlation_id` = `message_key(...)`: the idempotency key AND how a re-import finds
     the chat an earlier run made (the partial unique index per channel makes it cheap);
-  * `Message.metadata["slackImport"]` = {run, ch, ts, author?, files?}: undo finds a run's rows;
+  * `Message.metadata["slackImport"]` = {run, ch, ts, author?, files?, edited?}: undo finds a
+    run's rows; `edited` is Slack's edit time, also set as `edited_at`, so that undo can tell it
+    from an edit made in Genos;
   * one banner message per channel and run, `correlation_id = slack-run:<run hex>:<slack channel>`:
     the run record and the "this run created the chat" marker.
 No e-mail address is ever stored in a message: a match is made in memory and only the Genos user is kept.
@@ -121,6 +123,19 @@ def _ts(ts) -> float:
 
 def _dt(ts) -> datetime:
     return datetime.fromtimestamp(_ts(ts), tz=dt_tz.utc)
+
+
+def _edit_ts(raw: dict) -> str | None:
+    """Slack's time of a message's last edit (`edited.ts`), when the export has a usable one."""
+    edited = raw.get("edited")
+    ts = edited.get("ts") if isinstance(edited, dict) else None
+    if _ts(ts) <= 0:
+        return None
+    try:
+        _dt(ts)
+    except (OverflowError, ValueError, OSError):
+        return None
+    return str(ts)
 
 
 # ---- users ------------------------------------------------------------------
@@ -549,6 +564,9 @@ def _commit_channel(team, user, run, c, users, id_to_name, name_by_chan, filenam
             extra["files"] = files
         if truncated:
             extra["truncated"] = True
+        edit_ts = _edit_ts(raw)
+        if edit_ts:
+            extra["edited"] = edit_ts
         parent_id = root_id = None
         if item["is_reply"]:
             rk = message_key(team.team_id, cid, item["thread_ts"])
@@ -564,6 +582,8 @@ def _commit_channel(team, user, run, c, users, id_to_name, name_by_chan, filenam
                 seq=last_seq + n,
                 body=body,
                 body_text=_first_line(body),
+                # The chat marks a message "Edited" from this.
+                edited_at=_dt(edit_ts) if edit_ts else None,
                 parent_id=parent_id,
                 thread_root_id=root_id,
                 is_thread_reply=root_id is not None,
@@ -693,6 +713,15 @@ def runs(team) -> list:
     return sorted(out.values(), key=lambda r: r["at"] or "", reverse=True)[:RUNS_LIMIT]
 
 
+def _edited_here(message: dict) -> bool:
+    """Whether an imported message was edited in Genos: its edit time is not the one the
+    import took from Slack (`metadata.slackImport.edited`)."""
+    if message["edited_at"] is None:
+        return False
+    imported = message["metadata"]["slackImport"].get("edited")
+    return imported is None or message["edited_at"] != _dt(imported)
+
+
 def _plan(team, run_id):
     banners = list(_banners(team, run_id).select_related("channel"))
     if not banners:
@@ -703,9 +732,9 @@ def _plan(team, run_id):
         m["id"]: m
         for m in Message.objects.filter(channel_id__in=channel_ids, metadata__slackImport__run=run)
         .exclude(correlation_id__startswith=BANNER_PREFIX)
-        .values("id", "channel_id", "edited_at", "thread_root_id", "parent_id")
+        .values("id", "channel_id", "edited_at", "thread_root_id", "parent_id", "metadata")
     }
-    removable = {pk for pk, m in mine.items() if m["edited_at"] is None}
+    removable = {pk for pk, m in mine.items() if not _edited_here(m)}
     roots = {m["thread_root_id"] for pk, m in mine.items() if m["thread_root_id"]}
     roots |= {pk for pk in mine if mine[pk]["thread_root_id"] is None}
     children = {}
