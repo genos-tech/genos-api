@@ -63,8 +63,7 @@ def _build_client() -> genai.Client:
     sa_file = cfg.get("GEMINI_SERVICE_ACCOUNT_FILE") or ""
     if not project:
         raise RuntimeError(
-            "GEMINI_USE_VERTEX=true but GEMINI_PROJECT is not set. "
-            "Set it to your GCP project id."
+            "GEMINI_USE_VERTEX=true but GEMINI_PROJECT is not set. Set it to your GCP project id."
         )
     if sa_file:
         # Explicit service-account file → load credentials directly
@@ -201,8 +200,7 @@ def _embed_with_retry(
                 units=len(batch),
                 tokens=_token_count(resp),
                 billable_units=int(
-                    getattr(getattr(resp, "metadata", None), "billable_character_count", 0)
-                    or 0
+                    getattr(getattr(resp, "metadata", None), "billable_character_count", 0) or 0
                 ),
                 provider="vertex",
                 model=model,

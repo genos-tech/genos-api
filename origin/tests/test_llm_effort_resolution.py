@@ -175,12 +175,8 @@ class EffortSeamsTests(SimpleTestCase):
     def test_pin_is_the_providers_cheapest_rung_when_flag_on(self):
         choice = LlmChoice("claude", "claude-opus-5-5", "high")
         with override_settings(SEARCH_ENGINE=_se(AGENT_EFFORT_LEVELS=True)):
-            self.assertEqual(
-                subprocess_model_override("rerank", choice), "claude-haiku-5-5"
-            )
-            self.assertEqual(
-                subprocess_model_override("summaries", choice), "claude-haiku-5-5"
-            )
+            self.assertEqual(subprocess_model_override("rerank", choice), "claude-haiku-5-5")
+            self.assertEqual(subprocess_model_override("summaries", choice), "claude-haiku-5-5")
 
     def test_pin_is_same_provider_for_every_provider(self):
         """The whole cross-provider-safety story: the pin can never
@@ -199,9 +195,7 @@ class EffortSeamsTests(SimpleTestCase):
         exactly as before effort levels existed."""
         choice = LlmChoice("claude", "claude-opus-5-5", "high")
         with override_settings(
-            SEARCH_ENGINE=_se(
-                AGENT_EFFORT_LEVELS=True, RAG_RERANKER_MODEL="claude-sonnet-5-5"
-            )
+            SEARCH_ENGINE=_se(AGENT_EFFORT_LEVELS=True, RAG_RERANKER_MODEL="claude-sonnet-5-5")
         ):
             self.assertIsNone(subprocess_model_override("rerank", choice))
 
@@ -250,9 +244,7 @@ class PreferenceEndpointEffortTests(TestCase):
     def test_patch_effort_round_trips_without_touching_the_model(self):
         self.user.preferred_llm_model = "claude-opus-5-5"
         self.user.save(update_fields=["preferred_llm_model"])
-        resp = self.client.patch(
-            PREF_URL, {"provider": "claude", "effort": "low"}, format="json"
-        )
+        resp = self.client.patch(PREF_URL, {"provider": "claude", "effort": "low"}, format="json")
         self.assertEqual(resp.status_code, 200)
         self.user.refresh_from_db()
         self.assertEqual(self.user.preferred_llm_effort, "low")
@@ -334,9 +326,7 @@ class LoopWiringTests(SimpleTestCase):
         return calls["n"], events
 
     def test_low_effort_caps_the_loop_at_its_profile_steps(self):
-        n, events = self._run(
-            flag=True, choice=LlmChoice("claude", "claude-haiku-5-5", "low")
-        )
+        n, events = self._run(flag=True, choice=LlmChoice("claude", "claude-haiku-5-5", "low"))
         self.assertEqual(n, 6)  # low profile max_steps
         self.assertTrue(any(e.get("type") == "error" for e in events))
 
@@ -472,9 +462,7 @@ class SubprocessPinWiringTests(SimpleTestCase):
         token = set_llm_choice(LlmChoice("claude", "claude-opus-5-5", "high"))
         try:
             with override_settings(
-                SEARCH_ENGINE=_se(
-                    AGENT_EFFORT_LEVELS=True, RAG_REWRITE_MODEL="claude-sonnet-5-5"
-                )
+                SEARCH_ENGINE=_se(AGENT_EFFORT_LEVELS=True, RAG_REWRITE_MODEL="claude-sonnet-5-5")
             ):
                 override = self._capture_override()
         finally:

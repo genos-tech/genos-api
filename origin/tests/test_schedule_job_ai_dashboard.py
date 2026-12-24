@@ -93,9 +93,7 @@ class TestTheJob(JobBase):
         milestone = create_milestone(self.project, reporter_id=self.user.id, title="M")
         for status in ("Open", "Closed", "Deleted", "Rejected"):
             self.make_task(f"{status} one", status=status, milestone=milestone)
-        report = self.run_job(
-            "ai_dashboard", kind="milestone", milestone_id=milestone.milestone_id
-        )
+        report = self.run_job("ai_dashboard", kind="milestone", milestone_id=milestone.milestone_id)
         labels = {c["label"] for c in report["dashboard"]["breakdown"]}
         self.assertEqual(labels, {"Open", "Closed"})
         self.assertLessEqual(labels, set(dashboard_page.STATUSES))

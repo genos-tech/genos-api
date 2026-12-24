@@ -13,9 +13,7 @@ urlpatterns = [
     # To-Do — separate product domain, not part of the chat retirement.
     path("api/v2/todo/groups/", ToDoGroupListView.as_view(), name="todo_groups"),
     path("api/v2/todo/items/", ToDoItemListView.as_view(), name="todo_items"),
-    path(
-        "api/v2/todo/items/<int:item_id>/", ToDoItemDetailView.as_view(), name="todo_item_detail"
-    ),
+    path("api/v2/todo/items/<int:item_id>/", ToDoItemDetailView.as_view(), name="todo_item_detail"),
     # "Remind me about this to-do." Sits under the item it belongs to; the
     # list route is the client's boot read for every pending one.
     path(

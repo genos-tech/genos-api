@@ -489,14 +489,12 @@ def _build_summary_prompt(summary: str, source: str, key_entities: list[str]) ->
         src = f"{head}\n… [{len(source) - _MAX_SOURCE_CHARS} chars elided] …\n{tail}"
 
     entities_block = (
-        "\n".join(f"  - {e}" for e in key_entities) if key_entities else "  (none provided — infer from SOURCE)"
+        "\n".join(f"  - {e}" for e in key_entities)
+        if key_entities
+        else "  (none provided — infer from SOURCE)"
     )
 
-    return (
-        f"SOURCE:\n{src}\n\n"
-        f"KEY_ENTITIES:\n{entities_block}\n\n"
-        f"SUMMARY:\n{summary.strip()}\n"
-    )
+    return f"SOURCE:\n{src}\n\nKEY_ENTITIES:\n{entities_block}\n\nSUMMARY:\n{summary.strip()}\n"
 
 
 def _summary_error_scores(reason: str) -> dict[str, Any]:
@@ -516,17 +514,47 @@ def _summary_error_scores(reason: str) -> dict[str, Any]:
 # intentionally precision-leaning (a few false negatives beat noisy false
 # positives that would make the metric un-actionable).
 _ENTITY_PATTERNS = (
-    re.compile(r"\b[A-Z]{2,5}-\d{1,4}\b"),                    # task ids: WRD-3
-    re.compile(r"@[A-Za-z][\w.\-]+"),                          # @mentions
-    re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),                      # ISO dates
+    re.compile(r"\b[A-Z]{2,5}-\d{1,4}\b"),  # task ids: WRD-3
+    re.compile(r"@[A-Za-z][\w.\-]+"),  # @mentions
+    re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),  # ISO dates
     re.compile(r"\b(?:[A-Z][a-z]+)(?:\s+[A-Z][a-z]+){0,2}\b"),  # Proper Noun(s)
 )
 # Sentence-initial / common words that the Proper-Noun pattern over-captures.
-_ENTITY_STOPWORDS = frozenset({
-    "the", "this", "that", "we", "i", "it", "they", "he", "she", "a", "an",
-    "now", "next", "then", "also", "but", "and", "or", "so", "if", "when",
-    "our", "their", "his", "her", "what", "who", "why", "how", "let", "use",
-})
+_ENTITY_STOPWORDS = frozenset(
+    {
+        "the",
+        "this",
+        "that",
+        "we",
+        "i",
+        "it",
+        "they",
+        "he",
+        "she",
+        "a",
+        "an",
+        "now",
+        "next",
+        "then",
+        "also",
+        "but",
+        "and",
+        "or",
+        "so",
+        "if",
+        "when",
+        "our",
+        "their",
+        "his",
+        "her",
+        "what",
+        "who",
+        "why",
+        "how",
+        "let",
+        "use",
+    }
+)
 
 
 def extract_entities(text: str) -> list[str]:

@@ -52,9 +52,7 @@ class ReachGateTests(BaseAPITestCase):
         with override_settings(
             SEARCH_ENGINE=_search_engine_with_quotas(_quotas_with_integrations([]))
         ):
-            self.assertEqual(
-                tool_tiers.reach_disabled_tools(self.uid), set(_ALL_INTEGRATION_TOOLS)
-            )
+            self.assertEqual(tool_tiers.reach_disabled_tools(self.uid), set(_ALL_INTEGRATION_TOOLS))
 
     def test_the_flag_gated_calendar_read_is_held_by_the_google_calendar_reach(self):
         # MIP-1059: a Free member (no integrations) must not be declared `get_calendar_event` while the
@@ -107,9 +105,7 @@ class ReachGateTests(BaseAPITestCase):
     def test_full_allowlist_and_missing_key_disable_nothing(self):
         for integrations in (["web", "google_calendar", "github"], None):
             with override_settings(
-                SEARCH_ENGINE=_search_engine_with_quotas(
-                    _quotas_with_integrations(integrations)
-                )
+                SEARCH_ENGINE=_search_engine_with_quotas(_quotas_with_integrations(integrations))
             ):
                 self.assertEqual(tool_tiers.reach_disabled_tools(self.uid), set())
 
@@ -157,9 +153,7 @@ class WebSearchDefenceTests(BaseAPITestCase):
         # Falls through to the unconfigured-key error — i.e. past the
         # reach gate.
         with override_settings(
-            SEARCH_ENGINE=self._se(
-                ["web"], AI_CREDITS_AUTHORITATIVE=False, AI_CREDITS_SHADOW=False
-            )
+            SEARCH_ENGINE=self._se(["web"], AI_CREDITS_AUTHORITATIVE=False, AI_CREDITS_SHADOW=False)
         ):
             with self.assertRaisesMessage(ToolError, "not configured"):
                 REGISTRY["search_web"].run({"query": "x"}, self.ctx)
@@ -169,21 +163,15 @@ class WebSearchDefenceTests(BaseAPITestCase):
         # misconfigured state — the raw-setting read used to drop the
         # cap here while the ask gate still enforced daily asks.
         with override_settings(
-            SEARCH_ENGINE=self._se(
-                ["web"], AI_CREDITS_AUTHORITATIVE=True, AI_CREDITS_SHADOW=False
-            )
+            SEARCH_ENGINE=self._se(["web"], AI_CREDITS_AUTHORITATIVE=True, AI_CREDITS_SHADOW=False)
         ):
-            with mock.patch.object(
-                web_search, "check_remaining", return_value=(False, 10, 10)
-            ):
+            with mock.patch.object(web_search, "check_remaining", return_value=(False, 10, 10)):
                 with self.assertRaisesMessage(ToolError, "web searches for today"):
                     REGISTRY["search_web"].run({"query": "x"}, self.ctx)
 
     def test_daily_cap_skipped_when_credits_are_authoritative(self):
         with override_settings(
-            SEARCH_ENGINE=self._se(
-                ["web"], AI_CREDITS_AUTHORITATIVE=True, AI_CREDITS_SHADOW=True
-            )
+            SEARCH_ENGINE=self._se(["web"], AI_CREDITS_AUTHORITATIVE=True, AI_CREDITS_SHADOW=True)
         ):
             with mock.patch.object(web_search, "check_remaining") as gate:
                 with self.assertRaisesMessage(ToolError, "not configured"):

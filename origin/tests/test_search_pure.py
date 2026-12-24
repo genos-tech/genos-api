@@ -214,9 +214,7 @@ class CounterTests(BaseAPITestCase):
         quota.increment_usage(self.uid, quota.LLM_ASK_KEY)
         quota.increment_usage(str(self.user2.id), quota.LLM_ASK_KEY)
         self.assertEqual(quota.get_used_today(self.uid, quota.LLM_ASK_KEY), 2)
-        self.assertEqual(
-            quota.get_used_today(str(self.user2.id), quota.LLM_ASK_KEY), 1
-        )
+        self.assertEqual(quota.get_used_today(str(self.user2.id), quota.LLM_ASK_KEY), 1)
 
     def test_used_today_scoped_to_today_only(self):
         # A row dated yesterday must NOT be counted in today's usage.
@@ -438,10 +436,7 @@ class DefaultModelsInCatalogTests(SimpleTestCase):
         catalog = cfg.get("MODEL_CATALOG") or []
 
         def in_catalog(provider, model):
-            return any(
-                e.get("provider") == provider and e.get("model") == model
-                for e in catalog
-            )
+            return any(e.get("provider") == provider and e.get("model") == model for e in catalog)
 
         gemini_default = cfg.get("GEMINI_MODEL")
         claude_default = cfg.get("CLAUDE_MODEL")
@@ -654,17 +649,13 @@ class GeminiClientLocationTests(SimpleTestCase):
         return mock_genai.Client.call_args.kwargs
 
     def test_llm_location_overrides_gemini_location(self):
-        kwargs = self._build_with(
-            GEMINI_LOCATION="asia-northeast1", GEMINI_LLM_LOCATION="global"
-        )
+        kwargs = self._build_with(GEMINI_LOCATION="asia-northeast1", GEMINI_LLM_LOCATION="global")
         self.assertEqual(kwargs["location"], "global")
         self.assertTrue(kwargs["vertexai"])
         self.assertEqual(kwargs["project"], "proj-x")
 
     def test_falls_back_to_gemini_location_when_unset(self):
-        kwargs = self._build_with(
-            GEMINI_LOCATION="asia-northeast1", GEMINI_LLM_LOCATION=""
-        )
+        kwargs = self._build_with(GEMINI_LOCATION="asia-northeast1", GEMINI_LLM_LOCATION="")
         self.assertEqual(kwargs["location"], "asia-northeast1")
 
     def test_final_fallback_us_central1(self):
@@ -874,18 +865,14 @@ class ParseIndicesTests(SimpleTestCase):
 
     def test_duplicate_indices_deduped(self):
         # Duplicates are skipped (not an error), order preserved.
-        self.assertEqual(
-            reranker._parse_indices("[0, 1, 0, 1]", valid_range=2), [0, 1]
-        )
+        self.assertEqual(reranker._parse_indices("[0, 1, 0, 1]", valid_range=2), [0, 1])
 
     def test_non_int_element_returns_none(self):
         self.assertIsNone(reranker._parse_indices('["a", 1]', valid_range=3))
 
     def test_first_array_wins(self):
         # The regex grabs the FIRST [\s\d,]* array.
-        self.assertEqual(
-            reranker._parse_indices("[0, 1] then [2]", valid_range=3), [0, 1]
-        )
+        self.assertEqual(reranker._parse_indices("[0, 1] then [2]", valid_range=3), [0, 1])
 
 
 # --------------------------------------------------------------------------- #
@@ -933,9 +920,7 @@ class PromptBuildingTests(SimpleTestCase):
         self.assertEqual(reranker._cohere_doc_text({"title": "Hello"}), "Hello")
 
     def test_cohere_doc_text_snippet_only(self):
-        self.assertEqual(
-            reranker._cohere_doc_text({"snippet": "just snippet"}), "just snippet"
-        )
+        self.assertEqual(reranker._cohere_doc_text({"snippet": "just snippet"}), "just snippet")
 
     def test_cohere_doc_text_empty_is_untitled(self):
         self.assertEqual(reranker._cohere_doc_text({}), "(untitled)")
@@ -1054,9 +1039,7 @@ class RerankLlmTests(SimpleTestCase):
                 RAG_RERANK_KEEP_DROPPED=True,
             )
         ):
-            with patch(
-                "origin.search_engine.reranker.get_model_client", return_value=client
-            ):
+            with patch("origin.search_engine.reranker.get_model_client", return_value=client):
                 out = reranker.rerank(query="q", entities=ents, input_k=3, output_k=3)
         # index 2 first, then the omitted 0, 1 appended in original order.
         self.assertEqual([e["entity_id"] for e in out], ["e2", "e0", "e1"])
@@ -1072,9 +1055,7 @@ class RerankLlmTests(SimpleTestCase):
                 RAG_RERANK_FUSION_WEIGHT=0.5,
             )
         ):
-            with patch(
-                "origin.search_engine.reranker.get_model_client", return_value=client
-            ):
+            with patch("origin.search_engine.reranker.get_model_client", return_value=client):
                 out = reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
         # rrf_norm: e0=0.0, e1=1.0. relevance: 0->1.0, 1->0.5
         #   e0: 0.5*0.0 + 0.5*1.0 = 0.5
@@ -1091,9 +1072,7 @@ class RerankLlmTests(SimpleTestCase):
                 RAG_RERANKER_MODEL="gemini-3.5-flash",
             )
         ):
-            with patch(
-                "origin.search_engine.reranker.get_model_client", return_value=client
-            ):
+            with patch("origin.search_engine.reranker.get_model_client", return_value=client):
                 reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
         _, kwargs = client.generate_step.call_args
         self.assertEqual(kwargs.get("model_override"), "gemini-3.5-flash")
@@ -1110,12 +1089,8 @@ class RerankLlmTests(SimpleTestCase):
                 ("[2, 0, 1]", None),
             ]
         )
-        with patch(
-            "origin.search_engine.reranker.get_model_client", return_value=client
-        ):
-            with self.assertLogs(
-                "origin.search_engine.reranker", level="WARNING"
-            ) as cm:
+        with patch("origin.search_engine.reranker.get_model_client", return_value=client):
+            with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
                 out = reranker.rerank(query="q", entities=ents, input_k=3, output_k=3)
         self.assertEqual([e["entity_id"] for e in out], ["e2", "e0", "e1"])
         self.assertTrue(any("function call" in m for m in cm.output))
@@ -1126,12 +1101,8 @@ class RerankDispatchTests(SimpleTestCase):
         ents = _mk_entities(2)
         client = _client_yielding("[1, 0]")
         with override_settings(SEARCH_ENGINE=_se(RAG_RERANKER_PROVIDER="bogus")):
-            with patch(
-                "origin.search_engine.reranker.get_model_client", return_value=client
-            ):
-                with self.assertLogs(
-                    "origin.search_engine.reranker", level="WARNING"
-                ) as cm:
+            with patch("origin.search_engine.reranker.get_model_client", return_value=client):
+                with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
                     out = reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
         self.assertEqual([e["entity_id"] for e in out], ["e1", "e0"])
         self.assertTrue(any("unknown" in m for m in cm.output))
@@ -1140,12 +1111,8 @@ class RerankDispatchTests(SimpleTestCase):
         ents = _mk_entities(2)
         client = _client_yielding("[0, 1]")
         with override_settings(SEARCH_ENGINE=_se(RAG_RERANKER_PROVIDER="jina")):
-            with patch(
-                "origin.search_engine.reranker.get_model_client", return_value=client
-            ):
-                with self.assertLogs(
-                    "origin.search_engine.reranker", level="WARNING"
-                ) as cm:
+            with patch("origin.search_engine.reranker.get_model_client", return_value=client):
+                with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
                     reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
         self.assertTrue(any("not yet implemented" in m for m in cm.output))
 
@@ -1155,12 +1122,8 @@ class RerankDispatchTests(SimpleTestCase):
         with override_settings(
             SEARCH_ENGINE=_se(RAG_RERANKER_PROVIDER="cohere", COHERE_API_KEY="")
         ):
-            with patch(
-                "origin.search_engine.reranker.get_model_client", return_value=client
-            ):
-                with self.assertLogs(
-                    "origin.search_engine.reranker", level="WARNING"
-                ) as cm:
+            with patch("origin.search_engine.reranker.get_model_client", return_value=client):
+                with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
                     out = reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
         # Falls back to the LLM reranker, which reorders per the mock.
         self.assertEqual([e["entity_id"] for e in out], ["e1", "e0"])
@@ -1250,9 +1213,7 @@ class RerankCohereTests(SimpleTestCase):
         }
         factory, _, _ = _mock_httpx_client(json_body=body)
         with override_settings(
-            SEARCH_ENGINE=self._se_cohere(
-                RAG_RERANK_FUSION=True, RAG_RERANK_FUSION_WEIGHT=0.5
-            )
+            SEARCH_ENGINE=self._se_cohere(RAG_RERANK_FUSION=True, RAG_RERANK_FUSION_WEIGHT=0.5)
         ):
             with patch("httpx.Client", factory):
                 out = reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
@@ -1284,12 +1245,8 @@ class RerankCohereTests(SimpleTestCase):
         factory, _, _ = _mock_httpx_client(json_body=body)
         with override_settings(SEARCH_ENGINE=self._se_cohere()):
             with patch("httpx.Client", factory):
-                with self.assertLogs(
-                    "origin.search_engine.reranker", level="WARNING"
-                ) as cm:
-                    out = reranker.rerank(
-                        query="q", entities=ents, input_k=3, output_k=2
-                    )
+                with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
+                    out = reranker.rerank(query="q", entities=ents, input_k=3, output_k=2)
         self.assertEqual([e["entity_id"] for e in out], ["e0", "e1"])
         self.assertTrue(any("no usable indices" in m for m in cm.output))
 
@@ -1298,12 +1255,8 @@ class RerankCohereTests(SimpleTestCase):
         factory, _, _ = _mock_httpx_client(status_code=500)
         with override_settings(SEARCH_ENGINE=self._se_cohere()):
             with patch("httpx.Client", factory):
-                with self.assertLogs(
-                    "origin.search_engine.reranker", level="WARNING"
-                ) as cm:
-                    out = reranker.rerank(
-                        query="q", entities=ents, input_k=3, output_k=2
-                    )
+                with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
+                    out = reranker.rerank(query="q", entities=ents, input_k=3, output_k=2)
         self.assertEqual([e["entity_id"] for e in out], ["e0", "e1"])
         self.assertTrue(any("returned 500" in m for m in cm.output))
 
@@ -1344,12 +1297,8 @@ class RerankCohereTests(SimpleTestCase):
         with override_settings(SEARCH_ENGINE=self._se_cohere()):
             with patch("httpx.Client", factory):
                 with patch("time.sleep") as slept:
-                    with self.assertLogs(
-                        "origin.search_engine.reranker", level="WARNING"
-                    ) as cm:
-                        out = reranker.rerank(
-                            query="q", entities=ents, input_k=2, output_k=2
-                        )
+                    with self.assertLogs("origin.search_engine.reranker", level="WARNING") as cm:
+                        out = reranker.rerank(query="q", entities=ents, input_k=2, output_k=2)
         self.assertEqual([e["entity_id"] for e in out], ["e1", "e0"])
         self.assertEqual(inner.post.call_count, 2)
         self.assertTrue(slept.called)
@@ -1514,51 +1463,39 @@ class RewriteQueryTests(SimpleTestCase):
 
     def test_happy_path_prepends_original(self):
         client = _client_yielding('["alt one", "alt two"]')
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             out = query_rewriter.rewrite_query("orig", num_variants=3)
         self.assertEqual(out, ["orig", "alt one", "alt two"])
 
     def test_variant_equal_to_original_deduped(self):
         # A variant matching the original (case-insensitive) is dropped.
         client = _client_yielding('["ORIG", "new one"]')
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             out = query_rewriter.rewrite_query("orig", num_variants=3)
         self.assertEqual(out, ["orig", "new one"])
 
     def test_duplicate_variants_deduped_case_insensitive(self):
         client = _client_yielding('["Alpha", "alpha", "beta"]')
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             out = query_rewriter.rewrite_query("q", num_variants=5)
         self.assertEqual(out, ["q", "Alpha", "beta"])
 
     def test_num_variants_caps_output(self):
         client = _client_yielding('["v1", "v2", "v3", "v4", "v5"]')
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             out = query_rewriter.rewrite_query("q", num_variants=2)
         # Original + only first 2 variants.
         self.assertEqual(out, ["q", "v1", "v2"])
 
     def test_unparseable_output_returns_original_only(self):
         client = _client_yielding("I cannot help with that")
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             out = query_rewriter.rewrite_query("q", num_variants=3)
         self.assertEqual(out, ["q"])
 
     def test_unusable_output_warns_with_kind_and_length_never_the_text(self):
         client = _client_yielding("I cannot help with that")
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             with self.assertLogs("origin.search_engine.query_rewriter", level="WARNING") as cm:
                 query_rewriter.rewrite_query("q", num_variants=3)
         (line,) = cm.output
@@ -1570,9 +1507,7 @@ class RewriteQueryTests(SimpleTestCase):
 
     def test_the_warning_says_what_the_unusable_items_were(self):
         client = _client_yielding('[{"q": 1}, {"q": 2}]')
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             with self.assertLogs("origin.search_engine.query_rewriter", level="WARNING") as cm:
                 query_rewriter.rewrite_query("q", num_variants=3)
         self.assertIn("kind=non_string_items", cm.output[0])
@@ -1586,9 +1521,7 @@ class RewriteQueryTests(SimpleTestCase):
 
         client = MagicMock()
         client.generate_step.side_effect = step
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             with self.assertLogs("origin.search_engine.query_rewriter", level="WARNING") as cm:
                 out = query_rewriter.rewrite_query("q", num_variants=3)
         self.assertEqual(out, ["q"])
@@ -1612,9 +1545,7 @@ class RewriteQueryTests(SimpleTestCase):
     def test_client_exception_returns_original_only(self):
         client = MagicMock()
         client.generate_step.side_effect = RuntimeError("llm down")
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
             out = query_rewriter.rewrite_query("q", num_variants=3)
         self.assertEqual(out, ["q"])
 
@@ -1639,12 +1570,8 @@ class RewriteQueryTests(SimpleTestCase):
                 ('["alt"]', None),
             ]
         )
-        with patch(
-            "origin.search_engine.query_rewriter.get_model_client", return_value=client
-        ):
-            with self.assertLogs(
-                "origin.search_engine.query_rewriter", level="WARNING"
-            ) as cm:
+        with patch("origin.search_engine.query_rewriter.get_model_client", return_value=client):
+            with self.assertLogs("origin.search_engine.query_rewriter", level="WARNING") as cm:
                 out = query_rewriter.rewrite_query("orig", num_variants=3)
         self.assertEqual(out, ["orig", "alt"])
         self.assertTrue(any("function call" in m for m in cm.output))
@@ -1679,17 +1606,13 @@ class FriendlyChatTitleTests(BaseAPITestCase):
         ChannelMember.objects.create(channel=ch, user=self.user)
         ChannelMember.objects.create(channel=ch, user=self.user2)
         # Viewer is self.user -> partner is user2 ("otheruser").
-        self.assertEqual(
-            friendly_chat_title(self.viewer, "dm", ch.id), "otheruser"
-        )
+        self.assertEqual(friendly_chat_title(self.viewer, "dm", ch.id), "otheruser")
 
     def test_dm_self_dm_falls_back_to_self(self):
         ch = Channel.objects.create(team=self.team, kind=1)
         ChannelMember.objects.create(channel=ch, user=self.user)
         # Only the viewer is a member -> partner_id None -> falls back to self.
-        self.assertEqual(
-            friendly_chat_title(self.viewer, "dm", ch.id), "testuser"
-        )
+        self.assertEqual(friendly_chat_title(self.viewer, "dm", ch.id), "testuser")
 
     def test_dm_deleted_channel_returns_none(self):
         ch = Channel.objects.create(team=self.team, kind=1, is_deleted=True)
@@ -1707,9 +1630,7 @@ class FriendlyChatTitleTests(BaseAPITestCase):
         ChannelMember.objects.create(channel=ch, user=self.user2, is_deleted=True)
         # user2's membership is soft-deleted -> only viewer remains ->
         # partner None -> self.user fallback.
-        self.assertEqual(
-            friendly_chat_title(self.viewer, "dm", ch.id), "testuser"
-        )
+        self.assertEqual(friendly_chat_title(self.viewer, "dm", ch.id), "testuser")
 
     def test_dm_malformed_chat_id_returns_none(self):
         # _channel() catches ValidationError/ValueError on a bad UUID.

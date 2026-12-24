@@ -224,9 +224,7 @@ class LlmMetricsCaptureTests(TestCase):
         # Step 0 = planning tool step; step 1 = fast draft (discarded) then
         # a smart-model synthesis rerun.
         fast_draft = [("draft", None)]
-        client = _UsageClient(
-            [_tool_step("fake_tool"), fast_draft, _FINAL_STEP], _USAGE
-        )
+        client = _UsageClient([_tool_step("fake_tool"), fast_draft, _FINAL_STEP], _USAGE)
         registry = {"fake_tool": _fake_tool("fake_tool", lambda a, c: {"__summary__": "ok"})}
         self._drive(
             client,
@@ -239,9 +237,7 @@ class LlmMetricsCaptureTests(TestCase):
                 "AGENT_MAX_STEPS": 5,
             },
         )
-        purposes = sorted(
-            AgentLlmCall.objects.filter(run=run).values_list("purpose", flat=True)
-        )
+        purposes = sorted(AgentLlmCall.objects.filter(run=run).values_list("purpose", flat=True))
         # step0 planning (tool call), step1 planning (draft) + synthesis rerun.
         self.assertEqual(purposes, ["planning", "planning", "synthesis"])
 

@@ -38,9 +38,7 @@ class TaskCommentDeleteTests(BaseAPITestCase):
         )
         # The PM channel is auto-created by the pm_channel signal on project
         # save — reuse it (a second PM channel would violate the 1:1 unique).
-        self.channel = Channel.objects.get(
-            project_id=self.project.project_id, kind=ChannelKind.PM
-        )
+        self.channel = Channel.objects.get(project_id=self.project.project_id, kind=ChannelKind.PM)
         # The task-header message the comment mirrors thread under. Without
         # it `write_task_comment_as_thread_reply` bails and there'd be no
         # mirror to assert on.
@@ -70,9 +68,7 @@ class TaskCommentDeleteTests(BaseAPITestCase):
         return res.data["comment_id"]
 
     def _delete(self, comment_id):
-        return self.client.delete(
-            f"{self.URL}?task_id={self.task.task_id}&comment_id={comment_id}"
-        )
+        return self.client.delete(f"{self.URL}?task_id={self.task.task_id}&comment_id={comment_id}")
 
     def _get(self):
         res = self.client.get(f"{self.URL}?task_id={self.task.task_id}&user_id={self.user.id}")

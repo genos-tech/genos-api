@@ -63,9 +63,7 @@ _FINAL_STEP = [("The final answer.", None)]
 
 def _run_loop(client) -> list[dict]:
     events: list[dict] = []
-    with patch(
-        "origin.search_engine.agent.controller.get_model_client", return_value=client
-    ):
+    with patch("origin.search_engine.agent.controller.get_model_client", return_value=client):
         _drive_loop(
             messages=[AgentMessage(role="user", text="q")],
             ctx=ToolContext(team_id="t", user_id="u"),
@@ -107,9 +105,7 @@ class PlanningSplitTests(SimpleTestCase):
         # Call 1: planning (tool step) on flash. Call 2: flash returns a
         # text-only draft. Call 3: the discarded step re-run with no
         # override (the user's model).
-        self.assertEqual(
-            client.overrides, ["gemini-3.5-flash", "gemini-3.5-flash", None]
-        )
+        self.assertEqual(client.overrides, ["gemini-3.5-flash", "gemini-3.5-flash", None])
         text = _answer_text(events)
         self.assertIn("The final answer.", text)
         self.assertNotIn("mediocre draft", text)

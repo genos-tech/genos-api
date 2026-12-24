@@ -510,7 +510,9 @@ def _messages_to_sdk(messages: list[AgentMessage], types: Any, *, group: bool) -
         i += 2
         while signature(i) == head:
             follower = replace(messages[i].function_call, thought_signature=None)
-            calls.append(_message_to_sdk(replace(messages[i], function_call=follower), types).parts[0])
+            calls.append(
+                _message_to_sdk(replace(messages[i], function_call=follower), types).parts[0]
+            )
             results.append(_message_to_sdk(messages[i + 1], types).parts[0])
             i += 2
         out.append(types.Content(role="model", parts=calls))

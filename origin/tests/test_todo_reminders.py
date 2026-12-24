@@ -104,7 +104,9 @@ class ToDoItemReminderViewTests(_TodoReminderMixin):
         self._set(item=later, at=timezone.now() + timedelta(hours=1))
         res = self.client.get(reverse("todo_reminders"))
         self.assertEqual(res.status_code, 200)
-        self.assertEqual([r["itemId"] for r in res.data["reminders"]], [later.item_id, self.item.item_id])
+        self.assertEqual(
+            [r["itemId"] for r in res.data["reminders"]], [later.item_id, self.item.item_id]
+        )
 
     def test_cancelling_is_idempotent(self):
         self._set()
@@ -279,9 +281,7 @@ class ToDoReminderCompletionTests(_TodoReminderMixin):
         self.assertFalse(ToDoItemReminder.objects.filter(item_id=self.item.item_id).exists())
 
     def test_deleting_a_parent_takes_a_childs_reminder_too(self):
-        child = ToDoItem.objects.create(
-            group=self.group, parent_item=self.item, title="a step"
-        )
+        child = ToDoItem.objects.create(group=self.group, parent_item=self.item, title="a step")
         self._set(item=child)
         self.client.delete(self.detail_url)
         self.assertFalse(ToDoItemReminder.objects.filter(item_id=child.item_id).exists())
@@ -437,9 +437,11 @@ class ToDoReminderTickCommandTests(_TodoReminderMixin):
         """
         clock = FakeDrainClock()
         out = StringIO()
-        with clock.patch(), patch(
-            "origin.management.cron_command.close_old_connections"
-        ), patch.object(todo_reminders, "schedule_push_for_reminder"):
+        with (
+            clock.patch(),
+            patch("origin.management.cron_command.close_old_connections"),
+            patch.object(todo_reminders, "schedule_push_for_reminder"),
+        ):
             call_command(
                 "message_reminder_tick",
                 "--drain-seconds",
@@ -449,7 +451,9 @@ class ToDoReminderTickCommandTests(_TodoReminderMixin):
                 stdout=out,
             )
         output = out.getvalue()
-        self.assertIn("todo_reminder: 0 fired, 0 skipped (of 0 due, oldest 0s late) [pass 1]", output)
+        self.assertIn(
+            "todo_reminder: 0 fired, 0 skipped (of 0 due, oldest 0s late) [pass 1]", output
+        )
         self.assertIn("[pass 2]", output)
         self.assertNotIn("[pass 3]", output)
 
@@ -488,9 +492,15 @@ class ToDoReminderTickCommandTests(_TodoReminderMixin):
         output = out.getvalue()
         # Passes at +0s and +60s see nothing; the one at +120s fires it 30s
         # late. Hoist `now` out of the loop and all three read +0s instead.
-        self.assertIn("todo_reminder: 0 fired, 0 skipped (of 0 due, oldest 0s late) [pass 1]", output)
-        self.assertIn("todo_reminder: 0 fired, 0 skipped (of 0 due, oldest 0s late) [pass 2]", output)
-        self.assertIn("todo_reminder: 1 fired, 0 skipped (of 1 due, oldest 30s late) [pass 3]", output)
+        self.assertIn(
+            "todo_reminder: 0 fired, 0 skipped (of 0 due, oldest 0s late) [pass 1]", output
+        )
+        self.assertIn(
+            "todo_reminder: 0 fired, 0 skipped (of 0 due, oldest 0s late) [pass 2]", output
+        )
+        self.assertIn(
+            "todo_reminder: 1 fired, 0 skipped (of 1 due, oldest 30s late) [pass 3]", output
+        )
         reminder.refresh_from_db()
         self.assertIsNotNone(reminder.fired_at)
         self.assertTrue(InboxItems.objects.filter(receiver=self.user).exists())

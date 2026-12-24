@@ -142,9 +142,7 @@ class TestCitationWellformedRate(SimpleTestCase):
         self.assertEqual(m["citation_wellformed_rate"], 1.0)
 
     def test_mixed_scores_fraction(self):
-        events = _delta_events(
-            "Good [the spike](task:1905) but bad ([task:1905](task:1905))."
-        )
+        events = _delta_events("Good [the spike](task:1905) but bad ([task:1905](task:1905)).")
         m = _citation_style_metric(events, {"has_citations": True})
         self.assertEqual(m["citation_wellformed_rate"], 0.5)
 
@@ -219,7 +217,5 @@ class TestJudgeProseFaithfulness(SimpleTestCase):
 
     def test_prompt_normalises_unprefixed_chat_entity_ids(self):
         sources = [{"entity_type": "chat", "entity_id": "pm:1:thread:3", "title": "Design sync"}]
-        prompt = _build_user_prompt(
-            "q", sources, "x", [], [("the thread", "chat:pm:1:thread:3")]
-        )
+        prompt = _build_user_prompt("q", sources, "x", [], [("the thread", "chat:pm:1:thread:3")])
         self.assertIn('source title: "Design sync"', prompt)

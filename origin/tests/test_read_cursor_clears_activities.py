@@ -108,9 +108,7 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
         a3 = self._make_activity(channel=self.channel, message=self.m3)
 
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m2.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m2.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
         # Response echoes exactly the cleared ids.
@@ -128,14 +126,10 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
         clears — the clear reads the cursor's final position, not just the
         forward-only branch."""
         a1 = self._make_activity(channel=self.channel, message=self.m1)
-        self.assertFalse(
-            ReadCursor.objects.filter(user=self.user, channel=self.channel).exists()
-        )
+        self.assertFalse(ReadCursor.objects.filter(user=self.user, channel=self.channel).exists())
 
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m1.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m1.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["readActivityIds"], [str(a1.id)])
         a1.refresh_from_db()
@@ -154,9 +148,7 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
         )
 
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m3.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m3.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["readActivityIds"], [str(mention.id)])
 
@@ -174,9 +166,7 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
         )
 
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m3.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m3.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["readActivityIds"], [str(mine.id)])
 
@@ -203,9 +193,7 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
         fresh = self._make_activity(channel=self.channel, message=self.m2)
 
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m3.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m3.id)}, format="json")
         self.assertEqual(resp.data["readActivityIds"], [str(fresh.id)])
         already.refresh_from_db()
         self.assertTrue(already.is_read)
@@ -222,9 +210,7 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
 
         self.authenticate()
         # Main-timeline cursor advanced past seq 4.
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m3.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m3.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         # Only the main-timeline activity is cleared.
         self.assertIn(str(main_act.id), resp.data["readActivityIds"])
@@ -275,9 +261,7 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
         )
 
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m3.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m3.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertNotIn(str(surface.id), resp.data["readActivityIds"])
         surface.refresh_from_db()
@@ -286,8 +270,6 @@ class ReadCursorClearsActivitiesTests(_ChannelMixin, BaseAPITestCase):
     # ----- no-op --------------------------------------------------------
     def test_no_unread_activities_returns_empty_list(self):
         self.authenticate()
-        resp = self.client.put(
-            self.url, {"last_read_message_id": str(self.m1.id)}, format="json"
-        )
+        resp = self.client.put(self.url, {"last_read_message_id": str(self.m1.id)}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["readActivityIds"], [])

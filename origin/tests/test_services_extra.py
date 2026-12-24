@@ -122,7 +122,9 @@ class TestCrypto(TestCase):
         ciphertext = crypto.encrypt(secret)
         # Flip a character in the middle to break the HMAC.
         mid = len(ciphertext) // 2
-        tampered = ciphertext[:mid] + ("A" if ciphertext[mid] != "A" else "B") + ciphertext[mid + 1 :]
+        tampered = (
+            ciphertext[:mid] + ("A" if ciphertext[mid] != "A" else "B") + ciphertext[mid + 1 :]
+        )
         with self.assertRaises(InvalidToken):
             crypto.decrypt(tampered)
 
@@ -181,9 +183,7 @@ class TestGitHubProvider(TestCase):
             self.provider.refresh(refresh_token="anything")
 
     def test_authorize_url_login_uses_login_scopes(self):
-        url = self.provider.authorize_url(
-            state="st", intent="login", redirect_uri="https://app/cb"
-        )
+        url = self.provider.authorize_url(state="st", intent="login", redirect_uri="https://app/cb")
         self.assertTrue(url.startswith("https://github.com/login/oauth/authorize?"))
         self.assertIn("client_id=gh-client-id", url)
         self.assertIn("state=st", url)
@@ -296,9 +296,7 @@ class TestGoogleProvider(TestCase):
         self.assertTrue(self.provider.supports_refresh)
 
     def test_authorize_url_login_omits_offline_consent(self):
-        url = self.provider.authorize_url(
-            state="s", intent="login", redirect_uri="https://app/cb"
-        )
+        url = self.provider.authorize_url(state="s", intent="login", redirect_uri="https://app/cb")
         self.assertIn("response_type=code", url)
         self.assertNotIn("access_type=offline", url)
         self.assertNotIn("prompt=consent", url)
@@ -703,9 +701,7 @@ class TestParsePrUrlFull(TestCase):
 class TestWebhookPayloadUrl(TestCase):
     @override_settings(BACKEND_BASE_URL="https://api.example.com/")
     def test_strips_trailing_slash_and_appends_path(self):
-        self.assertEqual(
-            _webhook_payload_url(), "https://api.example.com/api/v2/github/webhook/"
-        )
+        self.assertEqual(_webhook_payload_url(), "https://api.example.com/api/v2/github/webhook/")
 
     @override_settings(BACKEND_BASE_URL="")
     def test_empty_base_url(self):
@@ -774,9 +770,7 @@ class TestEnsureRepoWebhookExtraSeams(BaseAPITestCase):
             state["winner_pk"] = winner.pk
             raise IntegrityError("duplicate key value violates unique constraint")
 
-        with patch.object(
-            GithubWebhookRegistration.objects, "create", side_effect=racing_create
-        ):
+        with patch.object(GithubWebhookRegistration.objects, "create", side_effect=racing_create):
             result = ensure_repo_webhook(self.user, "acme", "rocket")
 
         # POST was issued (no short-circuit) and the fallback re-query found

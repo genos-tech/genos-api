@@ -221,6 +221,7 @@ class ZeroTokenCellTests(SimpleTestCase):
     def test_a_dead_rung_does_not_deflate_another_rungs_mean(self):
         """The exact live failure: one working provider, one dead one.
         The allowance figure must reflect ONLY the working runs."""
+
         def by_provider(case):
             from origin.search_engine.llm.choice import get_llm_choice  # noqa: PLC0415
 
@@ -245,7 +246,9 @@ class ZeroTokenCellTests(SimpleTestCase):
         calls = iter(
             [
                 _result(tokens=1000, usd_micro=100_000),
-                SimpleNamespace(total_tokens=5, cost_jpy_milli=1, cost_usd_micro=10, infra_error=True),
+                SimpleNamespace(
+                    total_tokens=5, cost_jpy_milli=1, cost_usd_micro=10, infra_error=True
+                ),
                 _result(tokens=1000, usd_micro=100_000),
             ]
         )

@@ -34,8 +34,7 @@ def tell(skill: Skill, event: str, *, report_reason: str = "", hold_reason: str 
     ops_alerts.raise_alert(
         OpsAlertKind.SECURITY,
         key_for(skill),
-        f"{_WHAT[event]}: /{skill.slug} ({skill.pk})"
-        + (f", {hold_reason}" if hold_reason else ""),
+        f"{_WHAT[event]}: /{skill.slug} ({skill.pk})" + (f", {hold_reason}" if hold_reason else ""),
         {
             "skill_id": str(skill.pk),
             "skill_event": event,

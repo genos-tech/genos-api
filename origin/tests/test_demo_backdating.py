@@ -159,17 +159,16 @@ class DemoBackdatingTests(TestCase):
                 self.assertEqual(
                     stamps,
                     sorted(stamps),
-                    f"channel {channel.id} group {key}: ts_sent_at does not "
-                    "ascend with seq",
+                    f"channel {channel.id} group {key}: ts_sent_at does not ascend with seq",
                 )
 
     def test_thread_replies_follow_their_parent(self):
         """A reply dated before the message it answers is the one
         chronological impossibility a reader would actually notice."""
         parents = dict(
-            Message.objects.filter(
-                channel__team=self.team_id, is_thread_reply=False
-            ).values_list("pk", "ts_sent_at")
+            Message.objects.filter(channel__team=self.team_id, is_thread_reply=False).values_list(
+                "pk", "ts_sent_at"
+            )
         )
         replies = Message.objects.filter(
             channel__team=self.team_id, is_thread_reply=True, thread_root__isnull=False
@@ -180,9 +179,7 @@ class DemoBackdatingTests(TestCase):
             if root_sent is None:
                 continue
             checked += 1
-            self.assertGreaterEqual(
-                sent, root_sent, f"reply {pk} predates its parent {root_id}"
-            )
+            self.assertGreaterEqual(sent, root_sent, f"reply {pk} predates its parent {root_id}")
         self.assertGreater(checked, 0, "no thread replies seeded — test proves nothing")
 
     # -- task decision history -------------------------------------------
@@ -421,9 +418,7 @@ class DemoBackdatingTests(TestCase):
         for key, named in names_by_key.items():
             if not named - {"demo"} or key not in titles_by_key:
                 continue
-            task = TaskMaster.objects.filter(
-                team=self.team_id, title=titles_by_key[key]
-            ).first()
+            task = TaskMaster.objects.filter(team=self.team_id, title=titles_by_key[key]).first()
             if task is None:
                 continue
             shown = set(
@@ -543,11 +538,7 @@ class DemoBackdatingTests(TestCase):
         # tight count here too would duplicate that and make both fail for
         # one cause.
         self.assertGreaterEqual(len(sprints), 4, "too few sprints for emptiness to matter")
-        empty = [
-            s.name
-            for s in sprints
-            if not TaskMaster.objects.filter(sprint_id=s.pk).exists()
-        ]
+        empty = [s.name for s in sprints if not TaskMaster.objects.filter(sprint_id=s.pk).exists()]
         self.assertEqual(
             empty,
             [],
@@ -582,8 +573,7 @@ class DemoBackdatingTests(TestCase):
         checked = 0
         for project in ProjectMaster.objects.filter(team=self.team_id):
             sprints = {
-                s.pk: s
-                for s in Sprint.objects.filter(project=project).order_by("sequence_number")
+                s.pk: s for s in Sprint.objects.filter(project=project).order_by("sequence_number")
             }
             if not sprints:
                 continue
@@ -702,9 +692,7 @@ class DemoBackdatingTests(TestCase):
 
         rows = TaskActivity.objects.filter(team=self.team_id)
         moved = list(
-            rows.filter(action_type="sprint_changed").values_list(
-                "task__title", "new_value"
-            )
+            rows.filter(action_type="sprint_changed").values_list("task__title", "new_value")
         )
         self.assertEqual(
             moved,

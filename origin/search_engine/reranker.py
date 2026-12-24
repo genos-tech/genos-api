@@ -139,8 +139,11 @@ def _fusion_weight(query: str | None = None) -> float | None:
     default = float(se.get("RAG_RERANK_FUSION_WEIGHT", 0.5))
     if query is None:
         return default
-    key = "RAG_RERANK_FUSION_WEIGHT_EXACT" if _classify_query_type(query) == "exact" \
+    key = (
+        "RAG_RERANK_FUSION_WEIGHT_EXACT"
+        if _classify_query_type(query) == "exact"
         else "RAG_RERANK_FUSION_WEIGHT_PARAPHRASE"
+    )
     raw = se.get(key, "")
     if raw == "" or raw is None:
         return default
@@ -318,8 +321,7 @@ def _rerank_llm(
             # Function-call output is unexpected (no tools given); ignore.
             if fc is not None:
                 log.warning(
-                    "Reranker unexpectedly got a function call from the model "
-                    "(name=%s) — ignoring",
+                    "Reranker unexpectedly got a function call from the model (name=%s) — ignoring",
                     fc.name,
                 )
         return "".join(chunks).strip()
@@ -419,9 +421,7 @@ def _rerank_cohere(
         "documents": documents,
         "top_n": min(output_k, len(documents)),
     }
-    url = (
-        settings.SEARCH_ENGINE.get("COHERE_RERANK_BASE_URL") or "https://api.cohere.com/v2/rerank"
-    )
+    url = settings.SEARCH_ENGINE.get("COHERE_RERANK_BASE_URL") or "https://api.cohere.com/v2/rerank"
     timeout = float(settings.SEARCH_ENGINE.get("COHERE_RERANK_TIMEOUT_S") or 10)
 
     try:

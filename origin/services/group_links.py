@@ -96,7 +96,9 @@ def _apply_add(link, user_ids, *, skip_left=False) -> dict:
     # A person who left the place before the link existed (a removed row) left on purpose: the
     # link never revives it, it writes the same `excluded` marker as a hand removal. A hand
     # invite still brings them back and clears the marker (`mark_by_hand`).
-    left = adapter.left_ids(place, [u for u in eligible if u not in blocked]) if skip_left else set()
+    left = (
+        adapter.left_ids(place, [u for u in eligible if u not in blocked]) if skip_left else set()
+    )
     if left:
         MentionGroupLinkHold.objects.filter(
             link=link, user_id__in=list(left), excluded=False

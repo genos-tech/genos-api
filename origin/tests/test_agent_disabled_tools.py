@@ -37,9 +37,7 @@ class AgentDisabledToolsTests(SimpleTestCase):
         self.assertEqual(declared, set(REGISTRY))
 
     def test_disabled_tool_is_hidden_from_declarations(self):
-        with override_settings(
-            SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"search_web"}))
-        ):
+        with override_settings(SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"search_web"}))):
             declared = {d.name for d in _build_tool_declarations()}
         self.assertEqual(
             declared,
@@ -50,27 +48,21 @@ class AgentDisabledToolsTests(SimpleTestCase):
     def test_unions_with_caller_disabled_set(self):
         """The env switch stacks with per-request disables (web-search
         toggle, §4.5 subsetting) — it can only shrink the surface."""
-        with override_settings(
-            SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"search_web"}))
-        ):
+        with override_settings(SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"search_web"}))):
             declared = {d.name for d in _build_tool_declarations({"create_task"})}
         self.assertEqual(declared, set(REGISTRY) - {"search_web", "create_task"})
 
     def test_unknown_name_disables_nothing_and_logs_error(self):
         """Typo guard: the operator thinks something is off that isn't —
         that must be loud (ERROR), and must not eat any real tool."""
-        with override_settings(
-            SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"no_such_tool"}))
-        ):
+        with override_settings(SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"no_such_tool"}))):
             with self.assertLogs(CONTROLLER_LOGGER, level="ERROR") as logs:
                 declared = {d.name for d in _build_tool_declarations()}
         self.assertEqual(declared, set(REGISTRY))
         self.assertTrue(any("no_such_tool" in line for line in logs.output))
 
     def test_active_switch_logs_once_per_process(self):
-        with override_settings(
-            SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"search_web"}))
-        ):
+        with override_settings(SEARCH_ENGINE=_se(AGENT_DISABLED_TOOLS=frozenset({"search_web"}))):
             with self.assertLogs(CONTROLLER_LOGGER, level="WARNING") as logs:
                 _build_tool_declarations()
             self.assertTrue(any("search_web" in line for line in logs.output))

@@ -1,0 +1,3 @@
+# Commits `git blame` skips: they change layout only. One full hash per line.
+# `ruff format .` with Ruff 0.17.8 over the whole repo (MIP-3611).
+7638295963287975767976ccb911a40e2baf166f

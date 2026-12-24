@@ -166,9 +166,7 @@ class Command(CronCommand):
     # ---------------------------------------------------------------- #
 
     def _totals_section(self, events, requests, out: list[str]) -> int:
-        agg = events.aggregate(
-            n=Count("id"), jpy=Sum("cost_jpy_milli"), usd=Sum("cost_usd_micro")
-        )
+        agg = events.aggregate(n=Count("id"), jpy=Sum("cost_jpy_milli"), usd=Sum("cost_usd_micro"))
         total_jpy = int(agg["jpy"] or 0)
         req = requests.aggregate(
             n=Count("id"),
@@ -194,9 +192,7 @@ class Command(CronCommand):
         # What we deliberately ate: failures, and anything over a quote.
         absorbed = int(req["absorbed"] or 0)
         if absorbed:
-            out.append(
-                f"  absorbed by us (failed requests + over-quote): {_yen(absorbed)}"
-            )
+            out.append(f"  absorbed by us (failed requests + over-quote): {_yen(absorbed)}")
         return total_jpy
 
     def _provider_section(self, events, out: list[str]) -> None:
@@ -247,8 +243,7 @@ class Command(CronCommand):
         total = sum(m["jpy"] for m in merged.values()) or 1
         for label, m in sorted(merged.items(), key=lambda x: -x[1]["jpy"]):
             out.append(
-                f"  {label:<16} {m['n']:>7} "
-                f"{_yen(m['jpy']):>14}  {100 * m['jpy'] / total:4.1f}%"
+                f"  {label:<16} {m['n']:>7} {_yen(m['jpy']):>14}  {100 * m['jpy'] / total:4.1f}%"
             )
 
     _EFFORT_ORDER = {"low": 0, "medium": 1, "high": 2}
@@ -279,9 +274,7 @@ class Command(CronCommand):
         }
         fallback_req = {
             (r["effort"] or ""): int(r["n"] or 0)
-            for r in events.values("effort").annotate(
-                n=Count("request_id", distinct=True)
-            )
+            for r in events.values("effort").annotate(n=Count("request_id", distinct=True))
         }
 
         rows = events.values("effort", "purpose", "unit_kind", "provider").annotate(
@@ -300,14 +293,25 @@ class Command(CronCommand):
             m = efforts.setdefault(eff, {}).setdefault(
                 self._call_label(r),
                 {
-                    "n": 0, "jpy": 0, "usd": 0, "prompt": 0, "cached": 0,
-                    "outp": 0, "thought": 0, "units": 0,
+                    "n": 0,
+                    "jpy": 0,
+                    "usd": 0,
+                    "prompt": 0,
+                    "cached": 0,
+                    "outp": 0,
+                    "thought": 0,
+                    "units": 0,
                     "unit_row": bool(r["unit_kind"]),
                 },
             )
             for src, dst in (
-                ("n", "n"), ("jpy", "jpy"), ("usd", "usd"), ("prompt", "prompt"),
-                ("cached", "cached"), ("outp", "outp"), ("thought", "thought"),
+                ("n", "n"),
+                ("jpy", "jpy"),
+                ("usd", "usd"),
+                ("prompt", "prompt"),
+                ("cached", "cached"),
+                ("outp", "outp"),
+                ("thought", "thought"),
                 ("units", "units"),
             ):
                 m[dst] += int(r[src] or 0)
@@ -483,9 +487,7 @@ class Command(CronCommand):
         """
         budget_month = float(settings.SEARCH_ENGINE.get("AI_MONTHLY_BUDGET_JPY", 0) or 0)
         if budget_month <= 0:
-            self.stdout.write(
-                "\n  (no AI_MONTHLY_BUDGET_JPY configured — nothing to alert on)"
-            )
+            self.stdout.write("\n  (no AI_MONTHLY_BUDGET_JPY configured — nothing to alert on)")
             return
 
         allowed_milli = int(budget_month * 1000 * (window_days / 30.0))
@@ -521,8 +523,7 @@ class Command(CronCommand):
             level = "80%" if pct >= 80 else "50%"
             self.stdout.write(
                 self.style.WARNING(
-                    f"  ⚠ over the {level} early-warning threshold of the "
-                    f"pro-rated budget"
+                    f"  ⚠ over the {level} early-warning threshold of the pro-rated budget"
                 )
             )
             log.warning(

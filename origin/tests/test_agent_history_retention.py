@@ -42,10 +42,7 @@ def _conversation_retention_clauses(filt):
         for inner in shoulds:
             rng = inner.get("range", {}).get("updated_at")
             if rng and any(
-                s.get("bool", {})
-                .get("must_not", [{}])[0]
-                .get("term", {})
-                .get("entity_type")
+                s.get("bool", {}).get("must_not", [{}])[0].get("term", {}).get("entity_type")
                 == "conversation"
                 for s in shoulds
             ):
@@ -93,9 +90,7 @@ class SessionWindowViewTests(BaseAPITestCase):
         return {s["session_id"] for s in res.data["sessions"]}
 
     def _detail(self, session):
-        return self.client.get(
-            f"{LIST_URL}{session.session_id}/", {"team_id": str(self.team.pk)}
-        )
+        return self.client.get(f"{LIST_URL}{session.session_id}/", {"team_id": str(self.team.pk)})
 
     @override_settings(SEARCH_ENGINE=_search_engine_with_quotas(_WINDOWED_QUOTAS))
     def test_list_hides_out_of_window_sessions(self):

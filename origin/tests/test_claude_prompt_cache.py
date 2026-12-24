@@ -80,9 +80,7 @@ class ClaudePromptCacheTests(SimpleTestCase):
             override_settings(
                 SEARCH_ENGINE=_se(CLAUDE_MODEL="claude-sonnet-5-5", CLAUDE_PROMPT_CACHE=True)
             ),
-            patch(
-                "origin.search_engine.llm.claude_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.claude_client._get_client", return_value=client),
         ):
             list(ClaudeClient().generate_step([], [], "sys"))
         # Toolless calls (rewriter, summaries) send NOT_GIVEN — the flag

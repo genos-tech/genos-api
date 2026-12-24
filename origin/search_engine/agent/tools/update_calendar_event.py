@@ -171,7 +171,7 @@ UPDATE_CALENDAR_EVENT = Tool(
             "calendar_id": {
                 "type": "STRING",
                 "description": (
-                    "Google calendar id the event lives on. Omit for " "the primary calendar."
+                    "Google calendar id the event lives on. Omit for the primary calendar."
                 ),
             },
             "summary": {
@@ -196,7 +196,7 @@ UPDATE_CALENDAR_EVENT = Tool(
             },
             "time_zone": {
                 "type": "STRING",
-                "description": ("IANA timezone. Used only with timed start_iso/" "end_iso."),
+                "description": ("IANA timezone. Used only with timed start_iso/end_iso."),
             },
             "description": {
                 "type": "STRING",
@@ -210,13 +210,13 @@ UPDATE_CALENDAR_EVENT = Tool(
                 "type": "ARRAY",
                 "items": {"type": "STRING"},
                 "description": (
-                    "Full replacement list of attendee emails. Pass [] " "to clear all invitees."
+                    "Full replacement list of attendee emails. Pass [] to clear all invitees."
                 ),
             },
             "add_meet": {
                 "type": "BOOLEAN",
                 "description": (
-                    "true to attach a Google Meet link; false to " "remove an existing one."
+                    "true to attach a Google Meet link; false to remove an existing one."
                 ),
             },
         },

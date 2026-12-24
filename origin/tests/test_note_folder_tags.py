@@ -39,9 +39,7 @@ class NoteFolderTagTests(BaseAPITestCase):
         )
 
     def _tag(self, name="eng", user=None):
-        return NoteFolderTag.objects.create(
-            team=self.team, name=name, created_by=user or self.user
-        )
+        return NoteFolderTag.objects.create(team=self.team, name=name, created_by=user or self.user)
 
     # ------------------------------------------------------------------
     # Vocabulary

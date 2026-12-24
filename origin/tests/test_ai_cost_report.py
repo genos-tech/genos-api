@@ -57,7 +57,9 @@ class ReportTests(TestCase):
 
     def test_totals_and_provider_reconciliation(self):
         _event(cost_jpy_milli=1500, cost_usd_micro=10_000)
-        _event(provider="claude", model="claude-sonnet-5-5", cost_jpy_milli=4500, cost_usd_micro=30_000)
+        _event(
+            provider="claude", model="claude-sonnet-5-5", cost_jpy_milli=4500, cost_usd_micro=30_000
+        )
         text = _report("--days", "7")
         self.assertIn("-- Providers", text)
         self.assertIn("gemini", text)
@@ -94,8 +96,15 @@ class ReportTests(TestCase):
         """A 0 folded into a total is how a whole provider vanishes from
         a figure that still adds up."""
         _event(cost_jpy_milli=1000, cost_usd_micro=6000)
-        _event(provider="tavily", model="advanced", unit_kind="search", units=2,
-               cost_basis="unpriced", cost_jpy_milli=0, cost_usd_micro=0)
+        _event(
+            provider="tavily",
+            model="advanced",
+            unit_kind="search",
+            units=2,
+            cost_basis="unpriced",
+            cost_jpy_milli=0,
+            cost_usd_micro=0,
+        )
         text = _report("--days", "7")
         self.assertIn("unpriced", text)
         self.assertIn("tavily", text)
@@ -116,8 +125,11 @@ class ReportTests(TestCase):
     def test_cost_per_successful_request(self):
         now = timezone.now()
         AiRequestCost.objects.create(
-            request_id=REQ, surface="ask", user_id="u1",
-            result=AiRequestCost.RESULT_SUCCESS, started_at=now,
+            request_id=REQ,
+            surface="ask",
+            user_id="u1",
+            result=AiRequestCost.RESULT_SUCCESS,
+            started_at=now,
         )
         _event(cost_jpy_milli=3000, cost_usd_micro=20_000)
         self.assertIn("cost per SUCCESSFUL request", _report("--days", "7"))
@@ -125,9 +137,13 @@ class ReportTests(TestCase):
     def test_absorbed_cost_is_surfaced(self):
         """What we deliberately ate: failed requests and over-quote."""
         AiRequestCost.objects.create(
-            request_id=REQ, surface="ask", user_id="u1",
+            request_id=REQ,
+            surface="ask",
+            user_id="u1",
             result=AiRequestCost.RESULT_PROVIDER_FAILURE,
-            computed_jpy_milli=2000, charged_jpy_milli=0, absorbed_jpy_milli=2000,
+            computed_jpy_milli=2000,
+            charged_jpy_milli=0,
+            absorbed_jpy_milli=2000,
             started_at=timezone.now(),
         )
         _event(cost_jpy_milli=2000, cost_usd_micro=13_000)
@@ -150,10 +166,22 @@ class ReportTests(TestCase):
         """Tavily, query embeds and Cohere all used to fold into one
         `(untagged)` line — three different call types hiding as one.
         Rows written before purpose tagging landed must still separate."""
-        _event(purpose="", unit_kind="search", provider="tavily", units=2,
-               cost_jpy_milli=300, cost_usd_micro=2000)
-        _event(purpose="", unit_kind="embed", provider="openai", units=4,
-               cost_jpy_milli=10, cost_usd_micro=60)
+        _event(
+            purpose="",
+            unit_kind="search",
+            provider="tavily",
+            units=2,
+            cost_jpy_milli=300,
+            cost_usd_micro=2000,
+        )
+        _event(
+            purpose="",
+            unit_kind="embed",
+            provider="openai",
+            units=4,
+            cost_jpy_milli=10,
+            cost_usd_micro=60,
+        )
         text = _report("--days", "7")
         self.assertIn("(search:tavily)", text)
         self.assertIn("(embed:openai)", text)
@@ -165,8 +193,12 @@ class EffortAnatomyTests(TestCase):
 
     def _request(self, effort: str, request_id: str = REQ):
         return AiRequestCost.objects.create(
-            request_id=request_id, surface="ask", user_id="u1", effort=effort,
-            result=AiRequestCost.RESULT_SUCCESS, started_at=timezone.now(),
+            request_id=request_id,
+            surface="ask",
+            user_id="u1",
+            effort=effort,
+            result=AiRequestCost.RESULT_SUCCESS,
+            started_at=timezone.now(),
         )
 
     def test_by_effort_is_opt_in(self):
@@ -181,10 +213,20 @@ class EffortAnatomyTests(TestCase):
         self._request("low", REQ)
         self._request("low", other)
         for req in (REQ, other):
-            _event(request_id=req, effort="low", purpose="loop",
-                   cost_jpy_milli=1200, cost_usd_micro=8000)
-            _event(request_id=req, effort="low", purpose="rewrite",
-                   cost_jpy_milli=300, cost_usd_micro=2000)
+            _event(
+                request_id=req,
+                effort="low",
+                purpose="loop",
+                cost_jpy_milli=1200,
+                cost_usd_micro=8000,
+            )
+            _event(
+                request_id=req,
+                effort="low",
+                purpose="rewrite",
+                cost_jpy_milli=300,
+                cost_usd_micro=2000,
+            )
         text = _report("--days", "7", "--by-effort")
         self.assertIn("== low — 2 request(s)", text)
         self.assertIn("$0.0100", text, "the USD mean per request is the headline")
@@ -197,8 +239,14 @@ class EffortAnatomyTests(TestCase):
         so the cache share must be cached/(prompt+cached) — computing
         cached/prompt would report 400% and nobody could trust the rest."""
         self._request("medium")
-        _event(effort="medium", cost_jpy_milli=100, cost_usd_micro=700,
-               prompt_tokens=200, cached_tokens=800, output_tokens=50)
+        _event(
+            effort="medium",
+            cost_jpy_milli=100,
+            cost_usd_micro=700,
+            prompt_tokens=200,
+            cached_tokens=800,
+            output_tokens=50,
+        )
         text = _report("--days", "7", "--by-effort")
         self.assertIn("80%", text)
 
@@ -206,8 +254,15 @@ class EffortAnatomyTests(TestCase):
         """A Tavily row has no token anatomy; printing 0-token columns
         would read as 'free input', so it shows its unit count instead."""
         self._request("low")
-        _event(effort="low", purpose="web_search", unit_kind="search",
-               provider="tavily", units=2, cost_jpy_milli=240, cost_usd_micro=1600)
+        _event(
+            effort="low",
+            purpose="web_search",
+            unit_kind="search",
+            provider="tavily",
+            units=2,
+            cost_jpy_milli=240,
+            cost_usd_micro=1600,
+        )
         text = _report("--days", "7", "--by-effort")
         self.assertIn("[2 unit(s)]", text)
 
@@ -293,9 +348,13 @@ class RebuildTests(TestCase):
         """Events are ground truth; the rollup is derived. This is what
         makes a pricing bug fixable after the fact rather than baked in."""
         AiRequestCost.objects.create(
-            request_id=REQ, surface="ask", user_id="u1",
+            request_id=REQ,
+            surface="ask",
+            user_id="u1",
             result=AiRequestCost.RESULT_SUCCESS,
-            computed_jpy_milli=0, call_count=0, started_at=timezone.now(),
+            computed_jpy_milli=0,
+            call_count=0,
+            started_at=timezone.now(),
         )
         _event(cost_jpy_milli=1234, cost_usd_micro=8000)
         _event(cost_jpy_milli=766, cost_usd_micro=5000)

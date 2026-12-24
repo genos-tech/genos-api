@@ -939,9 +939,10 @@ class TestLogLinesCarryNoAddress(SecurityEventCase):
 
     def test_a_security_event_line_has_no_ip_but_the_row_does(self):
         for address in ("203.0.113.7", "2001:db8:85a3::8a2e:370:7334"):
-            with self.subTest(address=address), self.assertLogs(
-                "origin.services.security_events", "INFO"
-            ) as logs:
+            with (
+                self.subTest(address=address),
+                self.assertLogs("origin.services.security_events", "INFO") as logs,
+            ):
                 self.client.post(
                     SIGNIN,
                     {"email": "nobody@example.com", "password": "wrong-password"},

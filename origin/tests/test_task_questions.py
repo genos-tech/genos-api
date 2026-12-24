@@ -427,9 +427,7 @@ class TaskQuestionsTests(BaseAPITestCase):
         # Agents see it in get_task and it is not in the waiting list.
         [q] = self._call("get_task", {"task_id": self.task.task_id})["questions"]
         self.assertEqual(q["status"], "closed_with_task")
-        self.assertNotIn(
-            "questions_for_you", self._call("list_my_waiting_comments", {})
-        )
+        self.assertNotIn("questions_for_you", self._call("list_my_waiting_comments", {}))
         # Nothing was rewritten: reopening brings it back.
         self._set_status(self.task, "WIP")
         body = self._rest(self.user, include_answered="1").json()

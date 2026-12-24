@@ -82,9 +82,7 @@ class Command(BaseCommand):
 
         if options.get("reverse") is not None:
             try:
-                new_id = credit_ledger.reverse_entry(
-                    options["reverse"], reason=reason, actor=actor
-                )
+                new_id = credit_ledger.reverse_entry(options["reverse"], reason=reason, actor=actor)
             except AiCreditEntry.DoesNotExist:
                 raise CommandError(f"entry {options['reverse']} does not exist")
             except ValueError as e:
@@ -120,9 +118,7 @@ class Command(BaseCommand):
         if not user_id:
             raise CommandError("--list requires --user.")
         period = options.get("period") or credit_ledger.period_for()
-        rows = AiCreditEntry.objects.filter(user_id=user_id, period=period).order_by(
-            "created_at"
-        )
+        rows = AiCreditEntry.objects.filter(user_id=user_id, period=period).order_by("created_at")
         if not rows.exists():
             self.stdout.write(f"No entries for user {user_id} in {period}.")
             return

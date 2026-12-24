@@ -118,9 +118,7 @@ class MalformedInputTests(BaseAPITestCase):
             if connected:
                 self._connect_google()
             with self.subTest(connected=connected):
-                self._below_500(
-                    self.client.get("/api/v2/calendar/events/", {"account_id": "abc"})
-                )
+                self._below_500(self.client.get("/api/v2/calendar/events/", {"account_id": "abc"}))
                 self._below_500(
                     self.client.post(
                         "/api/v2/calendar/events/", {"account_id": "abc"}, format="json"
@@ -142,4 +140,3 @@ class MalformedInputTests(BaseAPITestCase):
                         "/api/v2/calendar/events/", {"account_id": ["x"]}, format="json"
                     )
                 )
-

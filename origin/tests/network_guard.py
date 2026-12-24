@@ -41,7 +41,9 @@ from django.test import SimpleTestCase
 # host comes from the settings (which hold the compose-name defaults when the environment does not
 # set them), so a run with no REDIS_URL/OPENSEARCH_HOST exported is covered.
 ALLOWED_HOSTS = {
-    "cache/session tests run against the stack's Redis": lambda: urlsplit(settings.REDIS_URL).hostname,
+    "cache/session tests run against the stack's Redis": lambda: (
+        urlsplit(settings.REDIS_URL).hostname
+    ),
     "search tests run against the stack's OpenSearch": lambda: settings.SEARCH_ENGINE.get(
         "OPENSEARCH_HOST"
     ),

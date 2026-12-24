@@ -174,7 +174,7 @@ class UserDailyAlertTests(TestCase):
                 return cm.output
         return []
 
-    def _spend(self, user_id="u1", usd_micro=1_000_000):   # $1.00
+    def _spend(self, user_id="u1", usd_micro=1_000_000):  # $1.00
         AiSpendEvent.objects.create(
             request_id="55555555-5555-5555-5555-555555555555",
             user_id=user_id,
@@ -260,7 +260,7 @@ class MonthlyCeilingTests(TestCase):
 
         return LlmChoice(provider="gemini", model=model)
 
-    def _spend(self, user_id=_UID, usd_micro=2_000_000, team_id=""):   # $2.00
+    def _spend(self, user_id=_UID, usd_micro=2_000_000, team_id=""):  # $2.00
         AiSpendEvent.objects.create(
             request_id="55555555-5555-5555-5555-555555555555",
             user_id=user_id,
@@ -336,9 +336,7 @@ class MonthlyCeilingTests(TestCase):
 
     def test_pause_beats_routing_when_both_are_on(self):
         self._spend(usd_micro=2_000_000)
-        resp, _note, _chosen = self._enforce(
-            AI_CEILING_PAUSE=True, AI_CEILING_ROUTE_CHEAPEST=True
-        )
+        resp, _note, _chosen = self._enforce(AI_CEILING_PAUSE=True, AI_CEILING_ROUTE_CHEAPEST=True)
         self.assertIsNotNone(resp, "the stronger lever wins")
 
     def test_enterprise_is_unlimited(self):
@@ -357,9 +355,7 @@ class MonthlyCeilingTests(TestCase):
             ):
                 from origin.search_engine.agent_views import _enforce_monthly_ceilings
 
-                resp, note, chosen = _enforce_monthly_ceilings(
-                    _UID, "free", "", self._chosen()
-                )
+                resp, note, chosen = _enforce_monthly_ceilings(_UID, "free", "", self._chosen())
         self.assertIsNone(resp, "a check that cannot run must never block")
         self.assertEqual(chosen.model, "gemini-4-hydrogen")
 
@@ -368,7 +364,7 @@ class MonthlyCeilingTests(TestCase):
         with self.assertLogs("origin.search_engine.agent_views", level="WARNING") as cm:
             resp, _note, _chosen = self._enforce(
                 team_id="team-9",
-                AI_TEAM_MONTHLY_CEILING_USD=3,   # $3, and $5 was spent
+                AI_TEAM_MONTHLY_CEILING_USD=3,  # $3, and $5 was spent
                 # user spend also over free's ceiling — but even with
                 # NO user lever on, the team line must appear.
             )

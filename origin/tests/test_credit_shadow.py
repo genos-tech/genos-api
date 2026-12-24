@@ -35,12 +35,8 @@ def _se(**overrides):
     return cfg
 
 
-SHADOW_ON = override_settings(
-    SEARCH_ENGINE=_se(AI_COST_METER=True, AI_CREDITS_SHADOW=True)
-)
-METER_ONLY = override_settings(
-    SEARCH_ENGINE=_se(AI_COST_METER=True, AI_CREDITS_SHADOW=False)
-)
+SHADOW_ON = override_settings(SEARCH_ENGINE=_se(AI_COST_METER=True, AI_CREDITS_SHADOW=True))
+METER_ONLY = override_settings(SEARCH_ENGINE=_se(AI_COST_METER=True, AI_CREDITS_SHADOW=False))
 
 
 class _ShadowBase(TestCase):
@@ -99,9 +95,7 @@ class ShadowDecisionAtOpenTests(_ShadowBase):
         argues for raising allowances.
         """
         credit_ledger.ensure_monthly_grant("u1", "free")
-        credit_ledger.post_charge(
-            request_id=str(uuid.uuid4()), user_id="u1", credits_milli=2_000
-        )
+        credit_ledger.post_charge(request_id=str(uuid.uuid4()), user_id="u1", credits_milli=2_000)
         ctx = self._ctx(plan="free")
         spend_recorder.open_request(ctx)
         row = AiRequestCost.objects.get(request_id=ctx.request_id)
@@ -111,9 +105,7 @@ class ShadowDecisionAtOpenTests(_ShadowBase):
     @SHADOW_ON
     def test_an_exhausted_balance_flags_would_have_blocked(self):
         credit_ledger.ensure_monthly_grant("u1", "free")
-        credit_ledger.post_charge(
-            request_id=str(uuid.uuid4()), user_id="u1", credits_milli=5_000
-        )
+        credit_ledger.post_charge(request_id=str(uuid.uuid4()), user_id="u1", credits_milli=5_000)
         ctx = self._ctx(plan="free")
         spend_recorder.open_request(ctx)
         row = AiRequestCost.objects.get(request_id=ctx.request_id)
@@ -252,9 +244,7 @@ class MeteredSurfaceSettlementTests(_ShadowBase):
     def test_a_metered_surface_posts_its_charge(self):
         from origin.search_engine import metered  # noqa: PLC0415
 
-        with metered.metered_request(
-            surface="thread_summary", user_id="u1", team_id="t1"
-        ):
+        with metered.metered_request(surface="thread_summary", user_id="u1", team_id="t1"):
             usage = CallUsage(provider="gemini", model="gemini-4-hydrogen")
             usage.prompt_tokens = 1_000_000
             spend.record_llm_call(usage)

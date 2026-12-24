@@ -120,8 +120,7 @@ def _log_usage(usage: Any, model: str) -> None:
     billed_input = input_n + cache_write_n + cache_read_n
     cache_pct = round((cache_read_n / billed_input) * 100) if billed_input else 0
     log.info(
-        "claude usage model=%s input=%d cache_write=%d cache_read=%d "
-        "(%d%% cached) output=%d",
+        "claude usage model=%s input=%d cache_write=%d cache_read=%d (%d%% cached) output=%d",
         model,
         input_n,
         cache_write_n,
@@ -455,6 +454,3 @@ def _messages_to_anthropic(messages: list[AgentMessage]) -> list[dict[str, Any]]
         raise ValueError(f"Unknown AgentMessage role: {m.role!r}")
 
     return out
-
-
-

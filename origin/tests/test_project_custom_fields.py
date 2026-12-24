@@ -110,8 +110,10 @@ class DefinitionCrudTests(CustomFieldsTestBase):
             self.assertEqual(resp.data["fieldType"], ftype)
 
         listed = self.list_fields()
-        self.assertEqual([f["fieldName"] for f in listed.data["fields"]],
-                         ["Customer", "Notes", "Review date", "QA owner"])
+        self.assertEqual(
+            [f["fieldName"] for f in listed.data["fields"]],
+            ["Customer", "Notes", "Review date", "QA owner"],
+        )
         self.assertEqual(listed.data["fields"][0]["options"], TAG_OPTIONS)
 
     def test_viewer_member_reads_but_cannot_mutate(self):
@@ -124,9 +126,7 @@ class DefinitionCrudTests(CustomFieldsTestBase):
         self.assertFalse(listed.data["canManage"])
         self.assertEqual(len(listed.data["fields"]), 1)
 
-        self.assertEqual(
-            self.create_field("Nope", "text").status_code, status.HTTP_403_FORBIDDEN
-        )
+        self.assertEqual(self.create_field("Nope", "text").status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(
             self.update_field(field_id, field_name="Nope").status_code,
             status.HTTP_403_FORBIDDEN,
@@ -214,19 +214,14 @@ class DefinitionCrudTests(CustomFieldsTestBase):
         self.assertEqual(task.custom_field_values, {str(field_id): "Acme"})
 
     def test_reorder(self):
-        ids = [
-            self.create_field(name, "text").data["fieldId"]
-            for name in ["One", "Two", "Three"]
-        ]
+        ids = [self.create_field(name, "text").data["fieldId"] for name in ["One", "Two", "Three"]]
         resp = self.client.put(
             reverse("project_custom_fields"),
             {"project_id": self.project.project_id, "order": [ids[2], ids[0], ids[1]]},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(
-            [f["fieldId"] for f in resp.data["fields"]], [ids[2], ids[0], ids[1]]
-        )
+        self.assertEqual([f["fieldId"] for f in resp.data["fields"]], [ids[2], ids[0], ids[1]])
 
 
 class TaskValueRoundTripTests(CustomFieldsTestBase):
@@ -269,9 +264,7 @@ class TaskValueRoundTripTests(CustomFieldsTestBase):
             f"{reverse('get_project_tasks')}?team_id={self.team.team_id}"
             f"&project_id={self.project.project_id}"
         )
-        row = next(
-            r for r in rows.data["data"]["tasks"] if str(r["id"]) == str(task_id)
-        )
+        row = next(r for r in rows.data["data"]["tasks"] if str(r["id"]) == str(task_id))
         self.assertEqual(row["customFieldValues"], self.values())
 
         # Literal path, kept from when "get_team_tasks" was also the URL
@@ -302,9 +295,7 @@ class TaskValueRoundTripTests(CustomFieldsTestBase):
             format="json",
         )
         self.assertEqual(untouched.status_code, status.HTTP_200_OK)
-        self.assertEqual(
-            TaskMaster.objects.get(task_id=task_id).custom_field_values, self.values()
-        )
+        self.assertEqual(TaskMaster.objects.get(task_id=task_id).custom_field_values, self.values())
 
         # PUT with a new map: replaced wholesale.
         new_values = {str(self.text_field.field_id): "only text now"}
@@ -314,9 +305,7 @@ class TaskValueRoundTripTests(CustomFieldsTestBase):
             format="json",
         )
         self.assertEqual(replaced.status_code, status.HTTP_200_OK)
-        self.assertEqual(
-            TaskMaster.objects.get(task_id=task_id).custom_field_values, new_values
-        )
+        self.assertEqual(TaskMaster.objects.get(task_id=task_id).custom_field_values, new_values)
 
         # PUT with {} clears.
         cleared = self.client.put(
@@ -404,9 +393,7 @@ class MilestoneValueTests(CustomFieldsTestBase):
         )
         self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
         self.assertEqual(created.data["milestone"]["customFieldValues"], values)
-        m = MilestoneMaster.objects.get(
-            milestone_id=created.data["milestone"]["milestoneId"]
-        )
+        m = MilestoneMaster.objects.get(milestone_id=created.data["milestone"]["milestoneId"])
         self.assertEqual(m.task.custom_field_values, values)
 
 

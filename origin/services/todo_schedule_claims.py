@@ -46,9 +46,7 @@ def claim_day(schedule_id: int, user_id, day: date) -> bool:
     return moved == 1
 
 
-def claim_day_and_create_item(
-    schedule_id: int, user_id, day: date
-) -> tuple[bool, ToDoItem | None]:
+def claim_day_and_create_item(schedule_id: int, user_id, day: date) -> tuple[bool, ToDoItem | None]:
     """`claim_day`, and in the same transaction the day's to-do: `(claimed, item)`.
 
     `item` is None when the claim was lost, or when the day already holds a to-do with the

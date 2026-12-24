@@ -110,9 +110,7 @@ class TheGuestSeesTheHostsPeopleTests(CrossTeamTestCase):
         self.grant = self.active_project_grant()
         from origin.models.project.prj_models import ProjectMembers
 
-        ProjectMembers.objects.create(
-            project=self.project, attendee=self.a_owner, team=self.team_a
-        )
+        ProjectMembers.objects.create(project=self.project, attendee=self.a_owner, team=self.team_a)
 
     def _roster(self, user):
         self.authenticate(user)
@@ -196,9 +194,7 @@ class SharedWorkFillsTheTeamWideListsTests(CrossTeamTestCase):
         self.authenticate(self.a_owner)
         from origin.models.project.prj_models import ProjectMembers
 
-        ProjectMembers.objects.create(
-            project=self.project, attendee=self.a_owner, team=self.team_a
-        )
+        ProjectMembers.objects.create(project=self.project, attendee=self.a_owner, team=self.team_a)
         res = self.client.get(TEAM_TASKS, {"team_id": str(self.team_a.team_id)})
         self.assertEqual(res.status_code, 200, res.data)
         self.assertIn(str(self.task.task_id), [str(t["id"]) for t in res.data])
@@ -263,9 +259,7 @@ class PresenceReachesTheOtherTeamTests(CrossTeamTestCase):
         self.grant = self.active_project_grant()
         from origin.models.project.prj_models import ProjectMembers
 
-        ProjectMembers.objects.create(
-            project=self.project, attendee=self.a_owner, team=self.team_a
-        )
+        ProjectMembers.objects.create(project=self.project, attendee=self.a_owner, team=self.team_a)
 
     def _audience(self, user):
         self.authenticate(user)

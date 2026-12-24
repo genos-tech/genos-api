@@ -298,9 +298,7 @@ def note_check_skipped(key: str, summary: str) -> None:
     raises: the caller's request goes on either way."""
     try:
         now = timezone.now()
-        raise_alert(
-            OpsAlertKind.SECURITY, key, summary, now=now, merge=_add_count("skipped", now)
-        )
+        raise_alert(OpsAlertKind.SECURITY, key, summary, now=now, merge=_add_count("skipped", now))
     except Exception as exc:
         logger.warning("ops.alert write failed key=%s: %s", key, describe_exception(exc))
 

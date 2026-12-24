@@ -70,14 +70,10 @@ def compile_regex(expr: Optional[str], label: str) -> Optional[re.Pattern[str]]:
 def schema_predicate(alias: str, include_system_schemas: bool) -> str:
     if include_system_schemas:
         return ""
-    return (
-        f"AND {alias}.nspname <> 'information_schema'\n" f"AND {alias}.nspname NOT LIKE 'pg_%%'\n"
-    )
+    return f"AND {alias}.nspname <> 'information_schema'\nAND {alias}.nspname NOT LIKE 'pg_%%'\n"
 
 
-def fetch_all(
-    conn: Any, sql: str, params: Optional[Dict[str, Any]] = None
-) -> List[Dict[str, Any]]:
+def fetch_all(conn: Any, sql: str, params: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     with conn.cursor() as cur:
         if params is None:
             cur.execute(sql)
@@ -103,7 +99,7 @@ SELECT
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'f')
-{schema_predicate('n', include_system_schemas)}
+{schema_predicate("n", include_system_schemas)}
 ORDER BY n.nspname, c.relname;
 """
 
@@ -124,7 +120,7 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE a.attnum > 0
   AND NOT a.attisdropped
   AND c.relkind IN ('r', 'p', 'f')
-{schema_predicate('n', include_system_schemas)}
+{schema_predicate("n", include_system_schemas)}
 ORDER BY n.nspname, c.relname, a.attnum;
 """
 
@@ -145,7 +141,7 @@ JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
 WHERE con.contype = 'p'
   AND c.relkind IN ('r', 'p', 'f')
-{schema_predicate('n', include_system_schemas)}
+{schema_predicate("n", include_system_schemas)}
 GROUP BY n.nspname, c.relname, con.oid, con.conname
 ORDER BY n.nspname, c.relname, con.conname;
 """
@@ -183,8 +179,8 @@ JOIN pg_attribute dst_att ON dst_att.attrelid = dst.oid AND dst_att.attnum = dst
 WHERE con.contype = 'f'
   AND src.relkind IN ('r', 'p', 'f')
   AND dst.relkind IN ('r', 'p', 'f')
-{schema_predicate('src_ns', include_system_schemas)}
-{schema_predicate('dst_ns', include_system_schemas)}
+{schema_predicate("src_ns", include_system_schemas)}
+{schema_predicate("dst_ns", include_system_schemas)}
 GROUP BY
     con.oid,
     con.conname,
@@ -1870,7 +1866,7 @@ def main() -> int:
         from psycopg.rows import dict_row
     except ImportError as exc:
         raise SystemExit(
-            "Missing dependency: psycopg. Install it with:\n" '    pip install "psycopg[binary]"'
+            'Missing dependency: psycopg. Install it with:\n    pip install "psycopg[binary]"'
         ) from exc
 
     connect_kwargs = {

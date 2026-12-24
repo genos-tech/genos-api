@@ -44,7 +44,9 @@ logger = logging.getLogger(__name__)
 LIVE = "live"
 WEBPUSH = "webpush"
 CALENDAR = "calendar"
-REINDEX = "reindex"  # a long search-index refresh (MIP-3295); a lane of its own, so it holds up no other
+REINDEX = (
+    "reindex"  # a long search-index refresh (MIP-3295); a lane of its own, so it holds up no other
+)
 GITHUB = "github"  # webhook registration for a task's PR links (MIP-3615)
 
 

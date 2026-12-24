@@ -58,9 +58,7 @@ def _mk_run(
     AgentRun.objects.filter(pk=run.pk).update(
         started_at=now - timedelta(minutes=started_delta_min),
         finished_at=(
-            now - timedelta(minutes=finished_delta_min)
-            if finished_delta_min is not None
-            else None
+            now - timedelta(minutes=finished_delta_min) if finished_delta_min is not None else None
         ),
     )
     run.refresh_from_db()
@@ -83,9 +81,7 @@ class TestIncrementalWindowSemantics(TestCase):
 
     def test_legacy_null_finished_at_falls_back_to_started_at(self):
         _mk_run(started_delta_min=2, finished_delta_min=None)  # inside window
-        _mk_run(
-            query="older", started_delta_min=45, finished_delta_min=None
-        )  # outside window
+        _mk_run(query="older", started_delta_min=45, finished_delta_min=None)  # outside window
         since = timezone.now() - timedelta(minutes=11)
         batches = list(iter_conversation_chunks(since=since))
         self.assertEqual(len(batches), 1)
@@ -145,9 +141,7 @@ class TestIngestConversationRun(TestCase):
         client.indices.refresh.assert_called()
         # Tracking row mirrors the write, so the later cron pass is a
         # hash-diff no-op instead of a re-embed.
-        self.assertTrue(
-            RagChunk.objects.filter(chunk_id=f"conversation:{run.run_id}").exists()
-        )
+        self.assertTrue(RagChunk.objects.filter(chunk_id=f"conversation:{run.run_id}").exists())
 
     def test_second_ingest_is_a_noop_on_unchanged_content(self):
         run = _mk_run()

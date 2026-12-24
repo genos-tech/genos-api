@@ -42,9 +42,7 @@ class MyTeamsQueries(BaseAPITestCase):
         owner = self._user(f"{name}own")
         mate = self._user(f"{name}mate")
         self._user(f"{name}hidden")
-        team = TeamMaster.objects.create(
-            team_name=name, team_email=f"{name}@e.com", owner=owner
-        )
+        team = TeamMaster.objects.create(team_name=name, team_email=f"{name}@e.com", owner=owner)
         TeamMembers.objects.create(team=team, attendee=owner)
         TeamMembers.objects.create(team=team, attendee=mate)
         if project:

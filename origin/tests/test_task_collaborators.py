@@ -79,9 +79,7 @@ class CollaboratorRoundTripTests(BaseAPITestCase):
         task_id = resp.data["task"]["task_id"]
 
         task = TaskMaster.objects.get(task_id=task_id)
-        self.assertEqual(
-            {u.id for u in task.collaborators.all()}, {self.user2.id, self.user3.id}
-        )
+        self.assertEqual({u.id for u in task.collaborators.all()}, {self.user2.id, self.user3.id})
 
         got = self.read_task(task_id)
         self.assertEqual(got.status_code, status.HTTP_200_OK)
@@ -227,9 +225,7 @@ class MilestoneCollaboratorTests(BaseAPITestCase):
             {self.user2.id, self.user3.id},
         )
         m = MilestoneMaster.objects.get(milestone_id=milestone_id)
-        self.assertEqual(
-            {u.id for u in m.task.collaborators.all()}, {self.user2.id, self.user3.id}
-        )
+        self.assertEqual({u.id for u in m.task.collaborators.all()}, {self.user2.id, self.user3.id})
 
     def test_a_teammate_who_is_not_on_the_project_is_refused_on_create_and_patch(self):
         # MIP-1567: a milestone's collaborators ride on its backing task, where they are told
@@ -299,9 +295,7 @@ class CollaboratorNotificationFanoutTests(BaseAPITestCase):
         )
         self.task.collaborators.set([self.user3.id])
         # PM channel is auto-created by the pm_channel signal on project save.
-        self.channel = Channel.objects.get(
-            project_id=self.project.project_id, kind=ChannelKind.PM
-        )
+        self.channel = Channel.objects.get(project_id=self.project.project_id, kind=ChannelKind.PM)
         # The PM task header the comment mirror threads under.
         Message.objects.create(
             channel=self.channel,
@@ -423,9 +417,7 @@ class RealCardPathCommentTests(BaseAPITestCase):
             team=self.team, project=self.project, title="RT", status="Open", assignee=self.user
         )
         self.task.collaborators.set([self.user3.id])
-        self.channel = Channel.objects.get(
-            project_id=self.project.project_id, kind=ChannelKind.PM
-        )
+        self.channel = Channel.objects.get(project_id=self.project.project_id, kind=ChannelKind.PM)
         ProjectMembers.objects.get_or_create(
             team=self.team, project=self.project, attendee=self.user
         )

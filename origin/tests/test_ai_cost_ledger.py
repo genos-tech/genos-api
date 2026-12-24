@@ -408,9 +408,7 @@ class AdapterFinallyTests(_RestoresRecorder, TestCase):
 
         fake = mock.Mock()
         fake.models = _Models()
-        with mock.patch(
-            "origin.search_engine.llm.gemini_client._get_client", return_value=fake
-        ):
+        with mock.patch("origin.search_engine.llm.gemini_client._get_client", return_value=fake):
             client = GeminiClient()
             with spend.spend_context(surface="ask", user_id="u1"):
                 return list(client.generate_step([], [], "sys"))
@@ -460,9 +458,7 @@ class AdapterFinallyTests(_RestoresRecorder, TestCase):
 
         fake = mock.Mock()
         fake.models = _Models()
-        with mock.patch(
-            "origin.search_engine.llm.gemini_client._get_client", return_value=fake
-        ):
+        with mock.patch("origin.search_engine.llm.gemini_client._get_client", return_value=fake):
             with spend.spend_context(surface="ask", user_id="u1"):
                 gen = GeminiClient().generate_step([], [], "sys")
                 next(gen)
@@ -511,20 +507,26 @@ class NonLlmSourceTests(_RestoresRecorder, TestCase):
         fake_client = mock.Mock()
         fake_client.search.return_value = {"results": []}
 
-        with mock.patch.object(
-            web_search, "check_remaining", return_value=(True, 0, 10)
-        ), mock.patch.object(
-            # "u1" is not a real user -> effective tier free, whose
-            # integrations exclude web — pin the reach gate open; this
-            # test is about the LEDGER row.
-            web_search, "get_integrations", return_value=["web"]
-        ), mock.patch.object(
-            web_search, "increment_usage", side_effect=lambda uid, key: charged.append(key)
-        ), mock.patch.dict(
-            __import__("django.conf", fromlist=["settings"]).settings.SEARCH_ENGINE,
-            {"TAVILY_API_KEY": "tvly-test"},
-        ), mock.patch.dict(
-            "sys.modules", {"tavily": mock.Mock(TavilyClient=lambda api_key: fake_client)}
+        with (
+            mock.patch.object(web_search, "check_remaining", return_value=(True, 0, 10)),
+            mock.patch.object(
+                # "u1" is not a real user -> effective tier free, whose
+                # integrations exclude web — pin the reach gate open; this
+                # test is about the LEDGER row.
+                web_search,
+                "get_integrations",
+                return_value=["web"],
+            ),
+            mock.patch.object(
+                web_search, "increment_usage", side_effect=lambda uid, key: charged.append(key)
+            ),
+            mock.patch.dict(
+                __import__("django.conf", fromlist=["settings"]).settings.SEARCH_ENGINE,
+                {"TAVILY_API_KEY": "tvly-test"},
+            ),
+            mock.patch.dict(
+                "sys.modules", {"tavily": mock.Mock(TavilyClient=lambda api_key: fake_client)}
+            ),
         ):
             ctx = mock.Mock(user_id="u1", team_id="t1")
             with spend.spend_context(surface="ask", user_id="u1"):
@@ -555,15 +557,17 @@ class NonLlmSourceTests(_RestoresRecorder, TestCase):
         fake_client = mock.Mock()
         fake_client.search.side_effect = RuntimeError("upstream down")
 
-        with mock.patch.object(
-            web_search, "check_remaining", return_value=(True, 0, 10)
-        ), mock.patch.object(
-            web_search, "get_integrations", return_value=["web"]
-        ), mock.patch.object(web_search, "increment_usage"), mock.patch.dict(
-            __import__("django.conf", fromlist=["settings"]).settings.SEARCH_ENGINE,
-            {"TAVILY_API_KEY": "tvly-test"},
-        ), mock.patch.dict(
-            "sys.modules", {"tavily": mock.Mock(TavilyClient=lambda api_key: fake_client)}
+        with (
+            mock.patch.object(web_search, "check_remaining", return_value=(True, 0, 10)),
+            mock.patch.object(web_search, "get_integrations", return_value=["web"]),
+            mock.patch.object(web_search, "increment_usage"),
+            mock.patch.dict(
+                __import__("django.conf", fromlist=["settings"]).settings.SEARCH_ENGINE,
+                {"TAVILY_API_KEY": "tvly-test"},
+            ),
+            mock.patch.dict(
+                "sys.modules", {"tavily": mock.Mock(TavilyClient=lambda api_key: fake_client)}
+            ),
         ):
             ctx = mock.Mock(user_id="u1", team_id="t1")
             with spend.spend_context(surface="ask", user_id="u1"):
@@ -689,6 +693,7 @@ class EmbeddingPricingTests(_RestoresRecorder, TestCase):
         self.assertEqual(row.cost_basis, "unpriced")
         self.assertEqual(row.units, 1)
 
+
 class UnitPricingTests(_RestoresRecorder, TestCase):
     """Web search and rerank are PRICED from `unit_prices`.
 
@@ -746,10 +751,13 @@ class UnitPricingTests(_RestoresRecorder, TestCase):
         fake_client.__enter__.return_value = fake_client
         fake_client.post.return_value = fake_resp
 
-        with mock.patch.dict(
-            __import__("django.conf", fromlist=["settings"]).settings.SEARCH_ENGINE,
-            {"COHERE_API_KEY": "co-test"},
-        ), mock.patch("httpx.Client", return_value=fake_client):
+        with (
+            mock.patch.dict(
+                __import__("django.conf", fromlist=["settings"]).settings.SEARCH_ENGINE,
+                {"COHERE_API_KEY": "co-test"},
+            ),
+            mock.patch("httpx.Client", return_value=fake_client),
+        ):
             with spend.spend_context(surface="ask", user_id="u1"):
                 reranker._rerank_cohere(
                     query="q",

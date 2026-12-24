@@ -248,9 +248,7 @@ class DemoLanguageSeedingTests(TestCase):
         blocked = {}
         for lang in ("en", "ja"):
             _user, team_id = self._seed(lang, slug=f"bildep{lang}")
-            tasks = {
-                t.task_id: t for t in TaskMaster.objects.filter(team=team_id)
-            }
+            tasks = {t.task_id: t for t in TaskMaster.objects.filter(team=team_id)}
             # Compare SHAPE, not titles — the titles are translated, which
             # is the entire reason the bug existed. A task's identity here
             # is its position in creation order, which both tables share.
