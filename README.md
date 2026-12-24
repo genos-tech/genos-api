@@ -215,6 +215,10 @@ arrived. Every row above has a numbered section in the runbook:
 
 `.github/workflows/coverage.yml` (report-only) runs the whole suite with coverage nightly and by hand.
 
+`.github/workflows/scam-links.yml` makes the list of known scam links again every Monday and by hand,
+and opens or updates one pull request (`automation/scam-links`) when it changed. It never merges. The
+checks of that pull request start when somebody presses **Approve workflows to run** on it.
+
 A test must not depend on running alone or in order: shards run it beside other processes, so give
 each test its own files, cache keys and ports.
 
