@@ -15,7 +15,8 @@ WHAT AN ANSWER DOES. `answer` only closes the report ("nothing had to change", o
 after the person was removed from the team). `delete_item` deletes the reported item and closes it.
 
 WHO IS TOLD. The people of the team who may answer get a request in their Inbox, and the reporter is
-told how it ended (`report_notices`).
+told how it ended. Somebody whose content was deleted is told that, never that it was reported
+(`report_notices`).
 
 WHAT IS KEPT. See `models/common/content_report_models.py`. The private words are only in
 `ContentReportText`; the security log gets the report's id.
@@ -307,15 +308,20 @@ def answer(user, report_id, outcome: Any) -> ContentReport:
     return get_report(user, report_id)
 
 
-def delete_item(user, report_id) -> ContentReport:
+def delete_item(user, report_id, *, tell_author: Any = True) -> ContentReport:
     """Delete the reported item and close the report, both or neither.
 
     The right to delete is this report: it must be open and `user` must be allowed to answer it,
     and only the item it names is deleted (`reported_item_delete`), also in a chat, task or note
     that `user` cannot open. An item that is gone already closes the report the same way.
 
+    The author is told what was deleted, why, and where to object, unless `tell_author` is False:
+    the choice of the person who answers, for when it would put somebody at risk.
+
     Other open reports of the same item are answered with it when `user` may answer them; one that
     only Genos support may answer stays open for support."""
+    if not isinstance(tell_author, bool):
+        raise Refused("`tellAuthor` must be true or false.")
     with transaction.atomic():
         found = readable_reports(user).filter(pk=report_id).first()
         if found is None:
@@ -333,18 +339,19 @@ def delete_item(user, report_id) -> ContentReport:
             raise NotFound
         _must_be_open(report)
         # Support works for Genos, not in the team: the team's history does not name them.
-        for_the_team = report.audience == ReportAudience.TEAM
-        deleted = delete_reported_item(
-            report, named=for_the_team and user.pk in team_manager_ids(report.team_id)
+        in_the_team = report.audience == ReportAudience.TEAM and user.pk in team_manager_ids(
+            report.team_id
         )
+        deleted = delete_reported_item(report, named=in_the_team)
+        if not deleted:
+            details = {"item": "already_gone"}
+        elif tell_author and report_notices.tell_author(report, by_support=not in_the_team):
+            details = {"author": "told"}
+        else:
+            details = {"author": "not_told"}
         for each in locked.values():
             if each.status == ReportStatus.OPEN:
-                _close(
-                    user,
-                    each,
-                    ReportOutcome.ITEM_DELETED,
-                    **({} if deleted else {"item": "already_gone"}),
-                )
+                _close(user, each, ReportOutcome.ITEM_DELETED, **details)
     return get_report(user, report_id)
 
 

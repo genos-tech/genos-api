@@ -5,7 +5,8 @@
                                                          ("team" or "support") for one list of them
     GET    /api/v3/reports/{id}/                         one of them, with the copied item
     POST   /api/v3/reports/{id}/answer/                  close it: {"outcome": "kept" | "handled"}
-    POST   /api/v3/reports/{id}/delete-item/             delete the reported item and close it
+    POST   /api/v3/reports/{id}/delete-item/             delete the reported item and close it:
+                                                         {"tellAuthor": false} not to tell its author
     GET    /api/v3/blocks/                               the people you blocked
     POST   /api/v3/blocks/                               block a person: {"userId"}
     DELETE /api/v3/blocks/{user_id}/                     unblock
@@ -215,7 +216,9 @@ class ReportAnswerView(_Base):
 
 class ReportDeleteItemView(_Base):
     def post(self, request, report_id):
-        report = content_reports.delete_item(request.user, report_id)
+        report = content_reports.delete_item(
+            request.user, report_id, tell_author=request.data.get("tellAuthor", True)
+        )
         return Response({"report": _report_detail(report)})
 
 

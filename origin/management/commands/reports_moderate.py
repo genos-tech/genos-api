@@ -7,6 +7,7 @@ person at a shell; the queue of reported skills is `skills_moderate`.
     python manage.py reports_moderate --show <id> --operator <staff username>
     python manage.py reports_moderate --answer <id> --outcome kept|handled --operator <staff username>
     python manage.py reports_moderate --delete-item <id> --operator <staff username>
+                                             [--do-not-tell-author]
 
 The list has ids, kinds, reasons and times. `--show` also prints the copied item and the reporter's
 note, which are private, so it needs `--operator` too: a staff account reads and answers by the rule
@@ -47,6 +48,11 @@ class Command(BaseCommand):
         )
         parser.add_argument("--outcome", choices=[str(o) for o in content_reports.ANSWERS])
         parser.add_argument("--operator", default="", help="Username of a staff account.")
+        parser.add_argument(
+            "--do-not-tell-author",
+            action="store_true",
+            help="With --delete-item: the author is not told, because it would put somebody at risk.",
+        )
         parser.add_argument("--apply", action="store_true", help="Write the answer.")
 
     def handle(self, *args, **options):
@@ -77,7 +83,9 @@ class Command(BaseCommand):
             if options["answer"]:
                 report = content_reports.answer(operator, report_id, options["outcome"])
             else:
-                report = content_reports.delete_item(operator, report_id)
+                report = content_reports.delete_item(
+                    operator, report_id, tell_author=not options["do_not_tell_author"]
+                )
         except Refused as refused:
             raise CommandError(str(refused)) from None
         self.stdout.write(f"{report.pk} is answered: {report.outcome}.")
