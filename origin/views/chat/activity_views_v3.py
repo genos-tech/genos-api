@@ -975,6 +975,7 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
             team_id is None
             or not isinstance(comment_id, str)
             or not comment_id
+            or not comment_id.isprintable()
             or not isinstance(line, str)
         ):
             return Response(
@@ -990,6 +991,7 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
             object_id=object_id,
             comment_id=comment_id,
             author_id=request.user.id,
-            line=line[:_MAX_EDITED_LINE],
+            # Without NUL and lone surrogates, which the database cannot keep.
+            line=line.encode("utf-8", "ignore").decode().replace("\x00", "")[:_MAX_EDITED_LINE],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)

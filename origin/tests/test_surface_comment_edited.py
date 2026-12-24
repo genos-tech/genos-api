@@ -7,6 +7,7 @@ rewritten row to a client that already holds it.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -16,6 +17,7 @@ from origin.models.chat.unified_models import Activity
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.services.v3_activity import _surface_comment_rows
 from origin.tests.test_surface_comment_removed import (
     COMMENT_URL,
     FEED_URL,
@@ -30,17 +32,19 @@ User = get_user_model()
 class EditBase(Base):
     def _edit(self, person, comment_id, line, *, surface=6, meta=None, team=None):
         self.authenticate(person)
-        return self.client.patch(
-            COMMENT_URL,
+        return self._patch(
             {
                 "surface_type": surface,
                 "team_id": str((team or self.team).team_id),
                 "meta": meta if meta is not None else {"noteId": self.note.note_id},
                 "comment_id": comment_id,
                 "first_line": line,
-            },
-            format="json",
+            }
         )
+
+    def _patch(self, payload):
+        """Sent as ASCII JSON, so a lone surrogate travels as its escape, as a client sends it."""
+        return self.client.patch(COMMENT_URL, json.dumps(payload), content_type="application/json")
 
     def _feed(self, person, **params):
         self.authenticate(person)
@@ -158,6 +162,29 @@ class NoteCommentEditedTests(EditBase):
         self.assertEqual(res.status_code, 204, res.content)
         self.assertEqual(self._words(), ["", ""])
 
+    def test_characters_the_database_cannot_keep_are_left_out(self):
+        self._comment(self.user2, "c1", "old line")
+
+        res = self._edit(self.user2, "c1", "a\x00b\ud800c")
+
+        self.assertEqual(res.status_code, 204, res.content)
+        self.assertEqual(self._words(), ["abc", "abc"])
+
+    def test_the_time_of_an_edit_is_the_time_of_its_write(self):
+        self._comment(self.user2, "c1", "old line")
+        read_at = []
+
+        def rows(**kwargs):
+            found = _surface_comment_rows(**kwargs)
+            read_at.append(timezone.now().timestamp())
+            return found
+
+        with patch("origin.services.v3_activity._surface_comment_rows", rows):
+            self._edit(self.user2, "c1", "new line")
+
+        for row in Activity.objects.all():
+            self.assertGreaterEqual(row.meta["lineEditedTs"], read_at[0])
+
     def test_a_person_who_cannot_open_the_note_gets_not_found(self):
         self._comment(self.user2, "c1", "old line")
         NotePermissionMaster.objects.filter(user=self.user2, note_id=self.note.note_id).delete()
@@ -195,12 +222,14 @@ class NoteCommentEditedTests(EditBase):
             ("comment_id", ""),
             ("comment_id", 1),
             ("comment_id", ["c1"]),
+            ("comment_id", "c\x00"),
+            ("comment_id", "c\ud800"),
             ("first_line", None),
             ("first_line", 1),
             ("first_line", ["words"]),
         ):
             with self.subTest(field=field, value=value):
-                res = self.client.patch(COMMENT_URL, {**good, field: value}, format="json")
+                res = self._patch({**good, field: value})
                 self.assertEqual(res.status_code, 400, res.content)
 
 

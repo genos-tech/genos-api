@@ -325,7 +325,6 @@ def rewrite_surface_comment_line(
 ) -> int:
     """Set the first line on the rows that announced a comment `author_id` wrote. Nothing is
     created, pushed or marked unread. Returns how many rows changed."""
-    stamp = timezone.now().timestamp()
     changed = []
     for row in _surface_comment_rows(
         team_id=team_id,
@@ -336,9 +335,13 @@ def rewrite_surface_comment_line(
     ):
         if row.meta.get("firstLineContent") == line:
             continue
-        row.meta = {**row.meta, "firstLineContent": line, LINE_EDITED_TS: stamp}
+        row.meta = {**row.meta, "firstLineContent": line}
         changed.append(row)
     if changed:
+        # Stamped next to the write: a sync that started before it asks again from earlier.
+        stamp = timezone.now().timestamp()
+        for row in changed:
+            row.meta[LINE_EDITED_TS] = stamp
         Activity.objects.bulk_update(changed, ["meta"])
     return len(changed)
 
