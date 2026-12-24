@@ -323,6 +323,34 @@ class TestOriginalInstead(SmallPictureBase):
             self.assert_original(name)
         self.assertFalse(self.copy_of(name).exists())
 
+    def test_a_webp_picture_has_a_lower_pixel_limit(self):
+        flat = Image.new("RGB", (4200, 3100))  # 13 million pixels
+        webp = self.picture("large.webp", _bytes(flat, "WEBP", lossless=True))
+        png = self.picture("large.png", _bytes(flat, "PNG"))
+
+        with mock.patch.object(small_pictures, "_make", return_value=b"x") as make:
+            self.assert_original(webp)
+            make.assert_not_called()
+            self.assertEqual(self.get(png, 800)["X-Media-Variant"], "w800")
+
+    def test_a_webp_picture_of_a_phone_camera_gets_a_copy(self):
+        flat = Image.new("RGB", (4096, 3072))
+        name = self.picture("camera.webp", _bytes(flat, "WEBP", lossless=True))
+
+        with mock.patch.object(small_pictures, "_make", return_value=b"x"):
+            self.assertEqual(self.get(name, 800)["X-Media-Variant"], "w800")
+
+    def test_a_webp_file_too_large_to_read_is_not_opened(self):
+        name = self.picture("photo.webp", _bytes(_noise("RGB", (1600, 800)), "WEBP"))
+        over = len(self.stored(name)) - 1
+
+        with mock.patch.object(small_pictures, "_MAX_WEBP_BYTES", over):
+            with mock.patch.object(small_pictures.Image, "open") as opened:
+                self.assert_original(name)
+
+        opened.assert_not_called()
+        self.assertFalse(self.copy_of(name).exists())
+
     def test_a_copy_that_would_be_no_smaller_is_remembered(self):
         name = self.jpeg()
         no_smaller = b"x" * len(self.stored(name))

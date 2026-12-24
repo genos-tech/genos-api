@@ -10,7 +10,8 @@ worked out again.
 
 The original is served instead for: a moving picture (GIF, animated PNG or WebP), a file that is not
 a JPEG, PNG, WebP or HEIC picture, a picture no wider than the width asked for, one of more than
-`_MAX_DECODED_PIXELS`, one that does not decode, and while other copies are being made.
+`_MAX_DECODED_PIXELS` (a WebP: `_MAX_WEBP_PIXELS`), a WebP file of more than `_MAX_WEBP_BYTES`,
+one that does not decode, and while other copies are being made.
 """
 
 from __future__ import annotations
@@ -32,6 +33,10 @@ logger = logging.getLogger(__name__)
 # The widths that can be asked for. Each one is another file per picture, so the list is short.
 SMALL_WIDTHS = (800,)
 _MAX_DECODED_PIXELS = 50_000_000
+# WebP takes more memory than the other formats: its decoder holds the whole file and several
+# pictures' worth of pixels. These keep one copy at about 250 MB, a 12 MP camera picture included.
+_MAX_WEBP_PIXELS = 12_600_000
+_MAX_WEBP_BYTES = 50 * 1024 * 1024
 _JPEG_QUALITY = 85
 # One picture is decoded at a time in a process: the memory that takes grows with its pixels.
 _decoding = threading.BoundedSemaphore(1)
@@ -108,9 +113,10 @@ def _make_and_keep(root: str, name: str, width: int, original: os.stat_result) -
     source = safe_join(root, name)
     with open(source, "rb") as file:
         fmt = detect_format(file.read(_SNIFF_BYTES))
-    if fmt not in _FORMATS:
+    if fmt not in _FORMATS or (fmt == "WEBP" and original.st_size > _MAX_WEBP_BYTES):
         return b""
-    # Opening reads the header only, so a picture that gets no copy waits for no turn.
+    # Opening decodes no pixels, so a picture that gets no copy waits for no turn. It reads the
+    # header only, except of a WebP, whose whole file is read.
     with Image.open(source, formats=[fmt]) as im:
         orientation = _orientation(im, fmt)
         if not _gets_a_copy(im, fmt, width, orientation):
@@ -172,7 +178,7 @@ def _write(path: str, data: bytes, prefix: str) -> None:
 
 
 def _orientation(im: Image.Image, fmt: str) -> int | None:
-    """The EXIF orientation tag, read from the header."""
+    """The EXIF orientation tag, read without decoding the pixels."""
     # A PNG without the block in its header would be decoded whole to look for one further on.
     if fmt == "PNG" and "exif" not in im.info:
         return None
@@ -186,7 +192,8 @@ def _gets_a_copy(im: Image.Image, fmt: str, width: int, orientation: int | None)
     # A HEIC or a JPEG with several pictures is not a moving one: its primary picture is used.
     if fmt in ("PNG", "WEBP") and getattr(im, "is_animated", False):
         return False
-    if im.mode not in _MODES or im.width * im.height > _MAX_DECODED_PIXELS:
+    most_pixels = _MAX_WEBP_PIXELS if fmt == "WEBP" else _MAX_DECODED_PIXELS
+    if im.mode not in _MODES or im.width * im.height > most_pixels:
         return False
     return (im.height if orientation in _SIDEWAYS else im.width) > width
 
