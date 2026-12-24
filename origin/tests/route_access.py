@@ -94,6 +94,7 @@ REGISTRY = {
     ),
     "origin.views.common.report_block_views.AllowedWordsView": checked("managed_team"),
     "origin.views.common.report_block_views.AllowedWordView": checked("managed_team"),
+    "origin.views.common.report_block_views.TextCheckView": checked("_takes_part_in"),
     # search_engine.agent_views
     # Huddles (MIP-3530): 404 for a chat the caller is not in, 404 for all while switched off.
     "origin.views.chat.huddle_views.HuddleJoinView": checked("is_chat_member"),

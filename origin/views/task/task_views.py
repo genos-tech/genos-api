@@ -5,6 +5,7 @@ import logging
 import os
 from collections import defaultdict
 from datetime import datetime, timedelta
+from functools import partial
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -54,6 +55,7 @@ from origin.services.activity_minimal_card import (
 )
 from origin.services.archive import archived_project_response, archived_task_response
 from origin.services.channel_scope import chat_member_q
+from origin.services.content_filter import REFUSED_STATUS, check_text
 from origin.services.create_correlation import KIND_TASK, create_once
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
 from origin.services.github_webhooks import ensure_webhooks_for_links
@@ -3062,6 +3064,12 @@ def _comment_via_by_comment_id(task_id: int, viewer_id) -> dict[int, dict | None
     return out
 
 
+def _refused_comment(request, task_id) -> Response | None:
+    """The answer to a comment the check before sending refuses, or None (MIP-3630)."""
+    refusal = check_text(request.data.get("comment_body"), team_id=partial(task_team_id, task_id))
+    return Response(refusal.payload, status=REFUSED_STATUS) if refusal else None
+
+
 class TaskCommentsView(AuthenticatedAPIView):
     def post(self, request):
         task_id = request.data.get("task_id")
@@ -3074,6 +3082,8 @@ class TaskCommentsView(AuthenticatedAPIView):
             return _no_task()
         # An archived project is read-only until its owner restores it (MIP-1693).
         if res := archived_task_response(task_id):
+            return res
+        if res := _refused_comment(request, task_id):
             return res
 
         # `comment_id` is MAX + 1 under a lock on the task row (`next_task_comment_id`), counting
@@ -3159,6 +3169,8 @@ class TaskCommentsView(AuthenticatedAPIView):
         message = _own_comment(request, task_id, comment_id)
         if message is None:
             return Response({"error": "Comment not found."}, status=status.HTTP_404_NOT_FOUND)
+        if res := _refused_comment(request, task_id):
+            return res
 
         # The body is the only thing an edit changes. The whole request
         # used to go to a partial serializer, so an edit could also hand

@@ -11,7 +11,7 @@ from typing import Any
 from origin.search_engine.agent.tools import Tool, ToolContext
 from origin.search_engine.agent.tools.base import ToolError
 from origin.search_engine.agent.tools.note_access import load_readable_note
-from origin.services import collab_push
+from origin.services import collab_push, content_filter
 from origin.services.note_comment_notify import notify_note_comment
 from origin.views.public.mcp.note_threads._common import (
     actor_id,
@@ -46,6 +46,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ref = load_readable_note(args, ctx)
     refuse_if_archived(ref)
     refuse_html_comment(ref)
+    content_filter.check_for_tool(text, ctx.team_id)
     try:
         done = collab_push.reply_note_thread(
             ref.family,

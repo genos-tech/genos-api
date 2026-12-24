@@ -284,6 +284,7 @@ def _read_threads(document_name: str, *, timeout: float) -> list[dict[str, Any]]
 CREATE_THREAD_PATH = "/internal/documents/create-thread"
 REPLY_THREAD_PATH = "/internal/documents/reply-thread"
 RESOLVE_THREAD_PATH = "/internal/documents/resolve-thread"
+DELETE_COMMENT_PATH = "/internal/documents/delete-comment"
 
 
 class ThreadWriteError(Exception):
@@ -520,6 +521,28 @@ def resolve_thread_in(
         },
         "resolved",
     )
+
+
+def can_reach_documents() -> bool:
+    """Whether genos-collab is configured here at all."""
+    return bool(settings.COLLAB_INTERNAL_URL and settings.COLLAB_INTERNAL_SECRET)
+
+
+def delete_comment_in(document_name: str, comment_id: str, *, user_id: str | None) -> bool:
+    """Delete one comment of the Yjs document `document_name` (a note's, or a task body's), as the
+    editor's own Delete does (MIP-3672). False when it was gone already. `user_id` is its author as
+    the document said when the comment was read, None when that was not a user id.
+
+    Raises `ThreadWriteError`: `conflict` when the comment with this id is by somebody else now
+    (nothing was deleted), `unsupported` from a collab that is older than this endpoint. Asking
+    again is safe.
+    """
+    answer = _write_thread(
+        DELETE_COMMENT_PATH,
+        {"documentName": document_name, "commentId": comment_id, "userId": user_id},
+        "deleted",
+    )
+    return answer["deleted"] is True
 
 
 READ_BLOCKS_PATH = "/internal/documents/read-blocks"

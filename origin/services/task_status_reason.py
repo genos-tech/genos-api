@@ -34,6 +34,7 @@ from typing import Any
 from django.db import transaction
 
 from origin.models.task.task_models import TaskComments, TaskMaster
+from origin.services import content_filter
 from origin.services.task_comment_fanout import fan_out_task_comment
 from origin.services.task_comment_ids import next_task_comment_id
 
@@ -60,10 +61,13 @@ def clean_status_reason(raw: Any) -> str:
     return _CONTROLS.sub("", _WHITESPACE_CONTROLS.sub(" ", raw)).strip()
 
 
-def status_reason_error(old: str, new: str, raw_reason: Any, *, arg: str = "reason") -> str | None:
-    """Why this status change cannot go ahead, or None. The only refusal left is a reason too long
-    to be one comment: a missing reason is NOT refused, it earns a suggestion
-    (`status_reason_suggestions`). Cutting a long reason would store words nobody wrote."""
+def status_reason_error(
+    old: str, new: str, raw_reason: Any, *, team_id: Any, arg: str = "reason"
+) -> str | None:
+    """Why this status change cannot go ahead, or None. Refused are a reason too long to be one
+    comment, and one the check before sending refuses (`content_filter`): a missing reason is NOT
+    refused, it earns a suggestion (`status_reason_suggestions`). Cutting a long reason would store
+    words nobody wrote."""
     if old == new:
         return None
     reason = clean_status_reason(raw_reason)
@@ -72,6 +76,8 @@ def status_reason_error(old: str, new: str, raw_reason: Any, *, arg: str = "reas
             f"`{arg}` is too long ({len(reason)} characters; at most {STATUS_REASON_MAX}): "
             "one or two sentences. Nothing was changed."
         )
+    if refusal := content_filter.check_text(reason, team_id=team_id):
+        return f"`{arg}`: {refusal.sentence} Nothing was changed."
     return None
 
 

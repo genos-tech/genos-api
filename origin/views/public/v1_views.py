@@ -431,7 +431,7 @@ class TaskDetailView(PublicApiView):
                     if message := status_value_error(value, status_before):
                         return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
                     if message := status_reason_error(
-                        status_before, value, request.data.get("reason")
+                        status_before, value, request.data.get("reason"), team_id=task.team_id
                     ):
                         return Response(
                             {"error": message, "field": "reason"},

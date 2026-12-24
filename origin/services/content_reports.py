@@ -316,7 +316,8 @@ def delete_item(user, report_id, *, tell_author: Any = True) -> ContentReport:
     that `user` cannot open. An item that is gone already closes the report the same way.
 
     The author is told what was deleted, why, and where to object, unless `tell_author` is False:
-    the choice of the person who answers, for when it would put somebody at risk.
+    the choice of the person who answers, for when it would put somebody at risk. Nobody is told
+    when our own records do not say who the author is.
 
     Other open reports of the same item are answered with it when `user` may answer them; one that
     only Genos support may answer stays open for support."""
@@ -345,6 +346,9 @@ def delete_item(user, report_id, *, tell_author: Any = True) -> ContentReport:
         deleted = delete_reported_item(report, named=in_the_team)
         if not deleted:
             details = {"item": "already_gone"}
+        elif report.reported_user_id is None:
+            # Our records do not say who wrote it, such as a comment inside a note.
+            details = {"author": "not_known"}
         elif tell_author and report_notices.tell_author(report, by_support=not in_the_team):
             details = {"author": "told"}
         else:

@@ -289,7 +289,11 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             errors.append(f"{where}: `rationale` is required — say WHY in one sentence.")
         elif "status" in changes and (
             message := status_reason_error(
-                task.status, changes["status"], row.get("rationale"), arg="rationale"
+                task.status,
+                changes["status"],
+                row.get("rationale"),
+                team_id=ctx.team_id,
+                arg="rationale",
             )
         ):
             # MIP-1997: for a status change the rationale is posted on the task as a comment.

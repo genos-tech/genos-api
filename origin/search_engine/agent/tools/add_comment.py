@@ -31,7 +31,7 @@ from origin.search_engine.agent.tools.entity_chips import chip_resolver
 from origin.search_engine.agent.tools.entity_links import resolve_note_entity_link
 from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.search_engine.agent.undo import UNDO_KEY, comment_capture
-from origin.services import realtime_push
+from origin.services import content_filter, realtime_push
 from origin.services.task_comment_fanout import fan_out_task_comment
 from origin.services.task_comment_ids import next_task_comment_id
 
@@ -119,14 +119,18 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # this; with the transaction the unique constraint will surface
     # any remaining race as a ToolError on .save().
     try:
+        blocks = _wrap_blocknote(body_text, ctx)
+        content_filter.check_for_tool(blocks, ctx.team_id)
         with transaction.atomic():
             next_id = next_task_comment_id(task.task_id)
             comment = TaskComments.objects.create(
                 task=task,
                 sender_id=ctx.user_id,
                 comment_id=next_id,
-                comment_body=_wrap_blocknote(body_text, ctx),
+                comment_body=blocks,
             )
+    except ToolError:
+        raise
     except Exception as e:  # noqa: BLE001
         # The model and the MCP caller read this; the database error
         # goes to the log with a reference (MIP-622).
