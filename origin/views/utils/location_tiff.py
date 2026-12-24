@@ -180,6 +180,10 @@ def blank_tiff_position(
             elif entry.tag in (_SUB_IFDS, _EXIF_IFD):
                 queue.extend(tiff.numbers(entry))
             elif entry.tag in _TEXTS:
+                if entry.size is not None and entry.where + entry.size > tiff.length:
+                    # Not read, and no claim on the bytes it names.
+                    logger.warning("location not removed from a block that lies outside")
+                    continue
                 tiff.text(entry, _TEXTS[entry.tag])
             if entry.size is not None and entry.size > tiff.value_size:
                 used.append((entry.where, entry.where + entry.size))
