@@ -36,6 +36,7 @@ SECRET = "a-livekit-secret-for-tests-of-32-chars-or-more"
 
 ON = {
     "HUDDLES_ENABLED": True,
+    "HUDDLES_ONLY_TEAMS": None,
     "LIVEKIT_URL": "wss://livekit.example.test",
     "LIVEKIT_API_KEY": KEY,
     "LIVEKIT_API_SECRET": SECRET,

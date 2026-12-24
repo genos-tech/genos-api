@@ -6,6 +6,10 @@
 
 All three answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
 
+While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), the first two also answer 404 to
+whoever is not a member of one of them (the web app then shows no headset), join answers 404 in a
+chat of another team, and live lists only the calls of those teams. The webhook is not limited.
+
 Everybody in the chat may start and join, guests and people with a View only share too: a call
 changes nothing in the chat. Somebody who is not in the chat gets the answer of a chat that does not
 exist. The rules are in `origin/services/huddles.py`.
@@ -56,6 +60,9 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
         ).first()
         if channel is None or not is_chat_member(channel.id, request.user.id):
             raise Http404("Channel not found.")
+        # The boundary of the pilot: answered like huddles that are off.
+        if not (huddles.team_has_huddles(channel.team_id) and huddles.has_huddles(request.user.id)):
+            raise Http404
         if refused := archived_chat_response(channel):
             return refused
         if request.user.is_demo or channel.team.is_demo:
@@ -87,6 +94,8 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
 
 class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
     def get(self, request):
+        if not huddles.has_huddles(request.user.id):
+            raise Http404
         return Response({"huddles": huddles.live_huddles(request.user.id)})
 
 
