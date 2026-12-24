@@ -79,8 +79,8 @@ def _ensure_pm_channel_for_project(sender, instance, created, **kwargs):
             # exists, so track it so the channel hides/unhides in lockstep.
             "is_deleted": getattr(instance, "is_deleted", False),
             # Bridge the legacy PM chat id. PM's legacy chat id IS the
-            # project id — `unified_writer._resolve_channel` looks the
-            # channel up by `legacy_chat_id=int(project_id)`, and the FE
+            # project id — `unified_writer` looks the channel up by
+            # `legacy_chat_id=int(project_id)`, and the FE
             # `resolveV3ChannelId` matches `legacyChatId === projectId`
             # for kind=PM. Omitting it here (the prior behavior) left
             # signal-created PM channels unresolvable from every legacy

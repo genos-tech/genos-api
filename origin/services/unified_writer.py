@@ -1,34 +1,15 @@
-"""Dual-write helper for Track B Phase 1 of the chat system rewrite.
+"""The task-comment mirror: a `TaskComments` row shows in its task's chat thread as a unified
+`Message`, a reply under the task card in the project's PM channel. This module makes, edits and
+tombstones that row, and makes the task card first when the task has none.
 
-Every legacy `(dm|gm|pm|mdm)/messages/` POST/PUT (and the reaction /
-mention / read-status writers) calls into this module to insert a
-matching row in the unified `Channel` / `Message` / `MessageReaction` /
-`MessageMention` / `ReadCursor` schema. After the Phase 6 cutover the
-legacy callers go away and only the unified path remains.
+- The mirror's id is derived from `(task_id, comment_id)` (`task_comment_message_uuid`), so making
+  it again is a no-op.
 
-Design notes:
+- The `TaskComments` row is the source of truth: every function here catches and logs its own
+  errors, so the caller's save never fails because of the mirror.
 
-- All writes are idempotent. The dual-write helper uses `update_or_create`
-  / `get_or_create` keyed on natural identity (`(channel, seq)` for
-  messages, `(channel, user)` for members, etc.). Re-running is safe;
-  the drift cron lifts the lid on any divergence.
-
-- Channel resolution is a single indexed read on `(kind, legacy_chat_id)`
-  — the partial unique constraint added in migration `0126`. If the
-  channel isn't found, the helper logs and returns `None`. It does NOT
-  lazy-create channels here: per the rollout plan, dual-write is enabled
-  AFTER the backfill has populated every legacy row's `Channel`, so a
-  missing channel is a signal that the operator turned on the flag too
-  early. Logging it loudly is the right escalation.
-
-- All exceptions are caught and logged. The legacy write must succeed
-  even if the unified mirror fails — dual-write is "best effort" until
-  the cutover. The drift cron is the safety net that catches mirror
-  failures over a 1h window.
-
-- The whole module is a no-op when `settings.UNIFIED_MESSAGING_DUAL_WRITE`
-  is False (default). Callers should still invoke the helper
-  unconditionally; the flag check lives at the top of each entry point.
+- `write_task_comment_as_thread_reply` does nothing while `settings.UNIFIED_MESSAGING_DUAL_WRITE`
+  is off, unless the caller passes `bypass_flag=True`. The edit and the delete do not read it.
 """
 
 from __future__ import annotations
@@ -44,9 +25,7 @@ from django.db.models import F
 from origin.models.chat.unified_models import (
     Channel,
     ChannelKind,
-    Flag,
     Message,
-    Pin,
 )
 from origin.services import (
     message_tombstone,
@@ -83,62 +62,8 @@ def task_comment_message_uuid(task_id: int, comment_id: int) -> uuid.UUID:
 
 
 def _is_enabled() -> bool:
-    """Single point of feature-flag gating. The caller is expected to
-    invoke each writer unconditionally; we no-op here when the flag is
-    off so the legacy code path stays clean of `if`s."""
+    """Whether `UNIFIED_MESSAGING_DUAL_WRITE` is on."""
     return bool(getattr(settings, "UNIFIED_MESSAGING_DUAL_WRITE", False))
-
-
-def _kind_from_chat_type(chat_type: int) -> Optional[int]:
-    """`chat_type` (1=DM/2=GM/3=PM/4=MDM) → `ChannelKind` int. Returns
-    None for an unknown chat_type so callers can short-circuit."""
-    try:
-        return ChannelKind(int(chat_type)).value
-    except (ValueError, TypeError):
-        logger.warning("[unified_writer] unknown chat_type=%r", chat_type)
-        return None
-
-
-def _resolve_channel(chat_type: int, chat_id: int) -> Optional[Channel]:
-    """Find the unified Channel for a legacy `(chat_type, chat_id)` pair.
-
-    Uses the partial unique index on `(kind, legacy_chat_id)` (migration
-    0126) for an O(1) indexed read. A miss means the channel hasn't
-    been backfilled yet — log and return None.
-    """
-    kind = _kind_from_chat_type(chat_type)
-    if kind is None:
-        return None
-    try:
-        legacy_chat_id_int = int(chat_id)
-    except (ValueError, TypeError):
-        logger.warning(
-            "[unified_writer] non-numeric chat_id=%r for chat_type=%s", chat_id, chat_type
-        )
-        return None
-    channel = Channel.objects.filter(kind=kind, legacy_chat_id=legacy_chat_id_int).first()
-    if channel is None:
-        logger.warning(
-            "[unified_writer] no Channel for (chat_type=%s, chat_id=%s) — "
-            "backfill must run before UNIFIED_MESSAGING_DUAL_WRITE is enabled",
-            chat_type,
-            chat_id,
-        )
-    return channel
-
-
-def _resolve_message(chat_type: int, chat_id: int, message_id: int) -> Optional[Message]:
-    """Find a unified Message by its legacy `(chat_type, chat_id, seq)`
-    composite. Returns None on a miss (logged)."""
-    channel = _resolve_channel(chat_type, chat_id)
-    if channel is None:
-        return None
-    try:
-        seq_int = int(message_id)
-    except (ValueError, TypeError):
-        logger.warning("[unified_writer] non-numeric message_id=%r", message_id)
-        return None
-    return Message.objects.filter(channel=channel, seq=seq_int).first()
 
 
 def _body_text_from_body(body: Any) -> str:
@@ -159,96 +84,6 @@ def _body_text_from_body(body: Any) -> str:
 
 
 # ---- Public writers ---------------------------------------------------------
-
-
-def delete_message(
-    *, chat_type: int, chat_id: int, message_id: int, is_thread: bool = False
-) -> Optional[Message]:
-    """Soft-delete the matching unified Message (sets `deleted_at`).
-    Idempotent: a second call is a no-op."""
-    if not _is_enabled():
-        return None
-    try:
-        msg = _resolve_message(chat_type, chat_id, message_id)
-        if msg is None:
-            return None
-        message_tombstone.tombstone_message(msg)
-        return msg
-    except Exception:  # noqa: BLE001
-        logger.exception(
-            "[unified_writer] delete_message failed for "
-            "(chat_type=%s, chat_id=%s, message_id=%s, is_thread=%s)",
-            chat_type,
-            chat_id,
-            message_id,
-            is_thread,
-        )
-        return None
-
-
-def write_pin(*, chat_type: int, chat_id: int, user_id: str) -> Optional[Pin]:
-    """Mirror a pin add — legacy stores this in `UserChatMaster.pinned_chats`
-    JSON; unified uses a `Pin` row."""
-    if not _is_enabled():
-        return None
-    try:
-        channel = _resolve_channel(chat_type, chat_id)
-        if channel is None:
-            return None
-        pin, _ = Pin.objects.get_or_create(user_id=user_id, channel=channel)
-        return pin
-    except Exception:  # noqa: BLE001
-        logger.exception("[unified_writer] write_pin failed")
-        return None
-
-
-def delete_pin(*, chat_type: int, chat_id: int, user_id: str) -> bool:
-    if not _is_enabled():
-        return False
-    try:
-        channel = _resolve_channel(chat_type, chat_id)
-        if channel is None:
-            return False
-        deleted, _ = Pin.objects.filter(user_id=user_id, channel=channel).delete()
-        return bool(deleted)
-    except Exception:  # noqa: BLE001
-        logger.exception("[unified_writer] delete_pin failed")
-        return False
-
-
-def write_flag(*, chat_type: int, chat_id: int, message_id: int, user_id: str) -> Optional[Flag]:
-    """Mirror a flag add — legacy stores in `UserChatMaster.flagged_messages`
-    JSON; unified uses a `Flag` row."""
-    if not _is_enabled():
-        return None
-    try:
-        msg = _resolve_message(chat_type, chat_id, message_id)
-        if msg is None:
-            return None
-        flag, created = Flag.objects.get_or_create(user_id=user_id, message=msg)
-        # Parity with FlagView.post: re-flagging a completed message must
-        # reactivate it (clear completed_at) rather than leave it done.
-        if not created and flag.completed_at is not None:
-            flag.completed_at = None
-            flag.save(update_fields=["completed_at"])
-        return flag
-    except Exception:  # noqa: BLE001
-        logger.exception("[unified_writer] write_flag failed")
-        return None
-
-
-def delete_flag(*, chat_type: int, chat_id: int, message_id: int, user_id: str) -> bool:
-    if not _is_enabled():
-        return False
-    try:
-        msg = _resolve_message(chat_type, chat_id, message_id)
-        if msg is None:
-            return False
-        deleted, _ = Flag.objects.filter(user_id=user_id, message=msg).delete()
-        return bool(deleted)
-    except Exception:  # noqa: BLE001
-        logger.exception("[unified_writer] delete_flag failed")
-        return False
 
 
 def _header_content(task_id, sender_id, title) -> tuple[list, str, dict]:
