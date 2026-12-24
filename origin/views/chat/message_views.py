@@ -911,12 +911,14 @@ def _around_side(request, name) -> int | None:
 
 
 class MessagesAroundView(AuthenticatedAPIView):
-    """GET /api/v3/channels/{channel_id}/messages/around/?message_id= | ?seq=
+    """GET /api/v3/channels/{channel_id}/messages/around/?message_id= | ?seq= | ?task_id=
 
     One message of the main timeline (`main_timeline_q`) with the `before` messages just before it
     and the `after` messages just after it (MIP-3748: a search result or a link opens a chat at an
-    old message). The message is named by its id or by its number in the chat (`seq`, what a web
-    link carries). `before` and `after` are 0 to `MAX_AROUND_SIDE`, `AROUND_SIDE` when left out.
+    old message). The message is named by its id, by its number in the chat (`seq`) or, in a
+    project chat, by the task whose card it is (`task_id`): a web link carries the number, and for
+    a task card the task's. `before` and `after` are 0 to `MAX_AROUND_SIDE`, `AROUND_SIDE` when
+    left out.
 
     The answer has `messages` (oldest first, the named one among them), `messageId` (which one it
     is), `hasOlder` and `hasNewer`. The rules are those of `OlderMessagesView`: deleted messages
@@ -937,9 +939,10 @@ class MessagesAroundView(AuthenticatedAPIView):
                 {"error": "before and after must be numbers from 0."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if ("message_id" in request.GET) == ("seq" in request.GET):
+        if sum(key in request.GET for key in ("message_id", "seq", "task_id")) != 1:
             return Response(
-                {"error": "Send one of message_id and seq."}, status=status.HTTP_400_BAD_REQUEST
+                {"error": "Send one of message_id, seq and task_id."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         if "message_id" in request.GET:
             message_id = as_uuid(request.GET.get("message_id"))
@@ -950,15 +953,17 @@ class MessagesAroundView(AuthenticatedAPIView):
                 )
             named = {"id": message_id}
         else:
-            seq = as_int(request.GET.get("seq"))
-            if seq is None:
+            key = "seq" if "seq" in request.GET else "task_id"
+            number = as_int(request.GET.get(key))
+            if number is None:
                 return Response(
-                    {"error": "seq must be a number."}, status=status.HTTP_400_BAD_REQUEST
+                    {"error": f"{key} must be a number."}, status=status.HTTP_400_BAD_REQUEST
                 )
             # A number the column cannot hold names no message.
-            if not 0 < seq < 2**63:
+            if not 0 < number < 2**63:
                 raise Http404("Message not found.")
-            named = {"seq": seq}
+            # A task's card is a top-level message; the copies of its comments are replies.
+            named = {key: number} if key == "seq" else {key: number, "is_thread_reply": False}
 
         rows = Message.seen_by(request.user.id)
         if "thread_root_id" in request.GET:
@@ -978,7 +983,8 @@ class MessagesAroundView(AuthenticatedAPIView):
         _days, cutoff = _retention_cutoff(request.user)
         if cutoff is not None:
             qs = qs.filter(ts_sent_at__gte=cutoff)
-        middle = qs.filter(**named).values_list("id", "ts_sent_at").first()
+        # The first one, as a project chat shows one card per task.
+        middle = qs.filter(**named).order_by("seq").values_list("id", "ts_sent_at").first()
         if middle is None:
             raise Http404("Message not found.")
         middle_id, sent = middle

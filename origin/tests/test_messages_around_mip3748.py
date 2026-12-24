@@ -21,6 +21,8 @@ from origin.models.chat.unified_models import (
     MessageReaction,
 )
 from origin.models.common.content_report_models import UserBlock
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.task.task_models import TaskMaster
 
 from .test_base import User
 from .test_message_retention import RetentionTestBase
@@ -92,6 +94,26 @@ class AroundTests(AroundBase):
         self.assertEqual(self.texts(res), ["0"])
         self.assertEqual(self.around(theirs).status_code, 404)
 
+    def test_a_project_chats_card_by_its_tasks_number(self):
+        project = ProjectMaster.objects.create(team=self.team, project_name="P", code="PRJ")
+        ProjectMembers.objects.create(project=project, attendee=self.user)
+        chat = Channel.objects.get(project=project, kind=ChannelKind.PM)
+        ChannelMember.objects.update_or_create(
+            channel=chat, user=self.user, defaults={"is_deleted": False}
+        )
+        task = TaskMaster.objects.create(team=self.team, project=project, title="t")
+        self.say_in(chat, "before")
+        card = self.say_in(chat, "card", task=task)
+        self.say_in(chat, "comment copy", task=task, is_thread_reply=True, thread_root=card)
+        res = self.around(channel=chat, task_id=task.task_id, before=1, after=1)
+        self.assertEqual(self.texts(res), ["before", "card"])
+        self.assertEqual(res.data["messageId"], str(card.id))
+        # Another chat has no card of this task, and a task of nothing has none anywhere.
+        self.assertEqual(self.around(task_id=task.task_id).status_code, 404)
+        self.assertEqual(self.around(channel=chat, task_id=task.task_id + 1).status_code, 404)
+        self.authenticate(self.user2)
+        self.assertEqual(self.around(channel=chat, task_id=task.task_id).status_code, 404)
+
     def test_nothing_on_a_side_when_none_is_asked_for(self):
         messages = self.ten()
         res = self.around(messages[5], before=0, after=2)
@@ -152,6 +174,8 @@ class AroundTests(AroundBase):
         for params in (
             {},
             {"message_id": str(message.id), "seq": "1"},
+            {"seq": "1", "task_id": "1"},
+            {"task_id": "PRJ-1"},
             {"message_id": "nope"},
             {"seq": "one"},
             {"seq": "1.5"},

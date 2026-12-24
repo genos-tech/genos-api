@@ -33,7 +33,7 @@ URL shape (see plan §2):
     GET    /api/v3/channels/{id}/messages/older/?before=  the page before a message
     GET    /api/v3/channels/{id}/messages/older/?thread_root_id=&before=
                                                           one thread's replies, newest page first
-    GET    /api/v3/channels/{id}/messages/around/?message_id=|seq=
+    GET    /api/v3/channels/{id}/messages/around/?message_id=|seq=|task_id=
                                                           one message with those around it
     GET    /api/v3/channels/{id}/threads/?since=ISO       thread-reply delta
     GET    /api/v3/messages/{id}/                         single message detail
