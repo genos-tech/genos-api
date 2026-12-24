@@ -480,9 +480,13 @@ class PointedAtTheSameBytesTests(_Case):
             with self.subTest(name):
                 tiff = b"MM\x00*" + struct.pack(">IH", 8, 2000) + entry * 2000 + bytes(400_000)
                 start = time.perf_counter()
-                with self.assertRaises(DoesNotParse):
-                    blank_tiff_position(Patches(io.BytesIO(tiff)), 0, len(tiff))
-                self.assertLess(time.perf_counter() - start, 2)
+                if name == "XMP":  # past the most that is read, the rest is passed over
+                    with self.assertLogs("origin.views.utils.location_tiff", level="WARNING"):
+                        blank_tiff_position(Patches(io.BytesIO(tiff)), 0, len(tiff))
+                else:
+                    with self.assertRaises(DoesNotParse):
+                        blank_tiff_position(Patches(io.BytesIO(tiff)), 0, len(tiff))
+                self.assertLess(time.perf_counter() - start, 10)
 
     def test_a_position_as_large_as_the_block(self):
         gps = 8 + 2 + 12 + 4

@@ -1,10 +1,12 @@
 """Take the position out of a TIFF structure where it is.
 
-A TIFF block is what a picture's EXIF is written in. The position sits in a
+A TIFF block is what a TIFF file, a camera raw file of that family (DNG, CR2, NEF, ARW,
+PEF, ORF, RW2 and others) and a picture's EXIF are written in. The position sits in a
 directory of its own (the GPS IFD), and can also be written in an XMP text. The values
 of the GPS directory are zeroed and the directory is left holding its version number
 alone; the position in the XMP is written over with spaces. Nothing moves, and no other
-byte changes.
+byte changes. A raw file carries previews as JPEG with an EXIF and XMP of their own:
+those are cleaned the same way.
 
 The block does not parse, and is left as it is, when something to be written over is
 also part of another value or of the picture data.
@@ -12,11 +14,20 @@ also part of another value or of the picture data.
 
 from __future__ import annotations
 
+import logging
+import re
 from dataclasses import dataclass
 
 from origin.views.utils.image_heif import _overlap
 from origin.views.utils.in_place import DoesNotParse, Patches
 from origin.views.utils.location_xmp import MAX_XMP_BYTES, blank_xmp_position
+
+logger = logging.getLogger(__name__)
+
+# How a file laid out as TIFF starts: TIFF and BigTIFF in either byte order, then
+# Olympus and Panasonic raw, which have a number of their own in the same place.
+_STARTS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+", b"IIRO", b"IIRS", b"MMOR", b"IIU\x00")
+_CLASSIC = frozenset((42, 0x4F52, 0x5352, 0x55))
 
 # Bytes of one value of each TIFF type.
 _TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8}
@@ -51,6 +62,17 @@ class _Entry:
     size: int | None  # of the value; None for a type that is not known
 
 
+def _blank_text(patches: Patches, at: int, held: bytes) -> None:
+    """Collect in `patches` what takes the position out of the XMP `held`, found at `at`."""
+    try:
+        blanked = blank_xmp_position(held)
+    except DoesNotParse:
+        logger.warning("location not removed from a block that does not parse")
+        return
+    if blanked != held:
+        patches.write(at, blanked)
+
+
 class _Tiff:
     def __init__(self, patches: Patches, base: int, length: int):
         self.patches, self.base, self.length = patches, base, length
@@ -62,7 +84,7 @@ class _Tiff:
             raise DoesNotParse
         self.order = order
         magic = self.number(head[2:4])
-        if magic == 42:
+        if magic in _CLASSIC:
             # The bytes of: an entry count, an entry, a value or offset in an entry.
             self.count_size, self.entry_size, self.value_size = 2, 12, 4
             self.first = self.number(self.read(4, 4))
@@ -111,15 +133,12 @@ class _Tiff:
         return [self.number(data[at : at + width]) for at in range(0, len(data), width)]
 
     def xmp(self, entry: _Entry) -> None:
-        if entry.size is None or entry.size > MAX_XMP_BYTES:
-            raise DoesNotParse
+        """A text that can't be read does not stop the rest of the file."""
+        if entry.size is None or entry.size > min(MAX_XMP_BYTES, self.xmp_left):
+            logger.warning("location not removed from a block too long to read")
+            return
         self.xmp_left -= entry.size
-        if self.xmp_left < 0:
-            raise DoesNotParse
-        held = self.read(entry.where, entry.size)
-        blanked = blank_xmp_position(held)
-        if blanked != held:
-            self.patches.write(self.base + entry.where, blanked)
+        _blank_text(self.patches, self.base + entry.where, self.read(entry.where, entry.size))
 
 
 def blank_tiff_position(patches: Patches, base: int, length: int) -> None:
@@ -187,3 +206,56 @@ def blank_tiff_position(patches: Patches, base: int, length: int) -> None:
     )
     for at in emptied:
         patches.write(base + at, version)
+
+
+# A JPEG segment that holds EXIF or XMP: its marker, length and name.
+_SEGMENT = re.compile(
+    rb"\xff\xe1(..)(Exif\x00\x00|http://ns\.adobe\.com/x(?:ap/1\.0|mp/extension)/\x00)", re.DOTALL
+)
+_SEGMENT_HEAD = 4 + 35  # the longest marker, length and name
+_SCAN_AT_ONCE = 1024 * 1024
+# A raw file carries a few previews.
+_MAX_SEGMENTS = 64
+
+
+def _segments(patches: Patches):
+    """`(where its content starts, where it ends, its name)` of each such segment."""
+    found = 0
+    for start in range(0, patches.size, _SCAN_AT_ONCE):
+        chunk = patches.read(start, min(_SCAN_AT_ONCE + _SEGMENT_HEAD, patches.size - start))
+        for match in _SEGMENT.finditer(chunk):
+            if match.start() >= _SCAN_AT_ONCE:  # the next round's
+                break
+            found += 1
+            if found > _MAX_SEGMENTS:  # what was found so far is still cleaned
+                logger.warning("location not removed from previews past the first %d", found - 1)
+                return
+            end = start + match.start() + 2 + int.from_bytes(match[1], "big")
+            yield start + match.end(), min(end, patches.size), match[2]
+
+
+def _blank_previews(patches: Patches) -> None:
+    for content, end, name in _segments(patches):
+        if end <= content:
+            continue
+        if name.startswith(b"Exif"):
+            try:
+                blank_tiff_position(patches, content, end - content)
+            except DoesNotParse:  # the rest of the file is still cleaned
+                logger.warning("location not removed from a preview inside, it does not parse")
+        else:
+            _blank_text(patches, content, patches.read(content, end - content))
+
+
+def is_tiff(head: bytes) -> bool:
+    """True when `head` is the start of a file laid out as TIFF."""
+    return head.startswith(_STARTS)
+
+
+def blank_tiff_location(file) -> bool:
+    """Take the position out of the TIFF or raw file in `file`, in place. True when
+    anything was written. Raises `DoesNotParse`, with the file untouched."""
+    patches = Patches(file)
+    blank_tiff_position(patches, 0, patches.size)
+    _blank_previews(patches)
+    return patches.apply()
