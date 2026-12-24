@@ -10,7 +10,7 @@ upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
 
-A picture that is not decoded (more pixels than Pillow decodes, or a
+A picture that is not decoded (more than `_MAX_DECODED_PIXELS`, or a
 decode or encode that fails) has the same blocks taken out of the file
 itself (`image_chunks`, `image_heif`). The picture data is not touched and
 the orientation tag alone is kept, so the memory used follows the size of
@@ -84,6 +84,10 @@ _LOSSY_QUALITY = 92
 # Enough for the whole list of brands of an `ftyp` box.
 _SNIFF_BYTES = 256
 
+# A picture of more pixels than this is not decoded: the memory that takes grows with
+# the number of pixels. Phones' usual sizes, up to 48 MP, are under it.
+_MAX_DECODED_PIXELS = 50_000_000
+
 # Every picture of a multi-picture HEIC is decoded and held at once. Phones
 # write two or three.
 _MAX_HEIF_PICTURES = 8
@@ -109,6 +113,10 @@ _TURNS = {
     7: Image.Transpose.TRANSVERSE,
     8: Image.Transpose.ROTATE_90,
 }
+
+
+class _TooLargeToDecode(Exception):
+    """More pixels than are decoded, where the blocks can be taken out instead."""
 
 
 def _brands(head: bytes) -> set[bytes]:
@@ -157,8 +165,9 @@ def _clean_heif_picture(im: Image.Image) -> Image.Image:
     return clean
 
 
-def _reencode_heif(im: Image.Image) -> bytes:
-    """Every picture of the file written again. Raises ValueError when there are too many."""
+def _reencode_heif(im: Image.Image, most_pixels: int | None) -> bytes:
+    """Every picture of the file written again. Raises ValueError when there are too
+    many, and `_TooLargeToDecode` when together they are over `most_pixels`."""
     count = getattr(im, "n_frames", 1)
     primary = im.tell()  # pillow-heif opens at the primary picture
     pictures: list[Image.Image] = []
@@ -169,6 +178,8 @@ def _reencode_heif(im: Image.Image) -> bytes:
         # Together no larger than the largest single picture Pillow decodes.
         if count > 1 and (count > _MAX_HEIF_PICTURES or pixels > 2 * Image.MAX_IMAGE_PIXELS):
             raise ValueError(f"HEIF with {count} pictures is over the limit")
+        if most_pixels is not None and pixels > most_pixels:
+            raise _TooLargeToDecode(f"{pixels} pixels")
         pictures.append(_clean_heif_picture(im))
     out = io.BytesIO()
     first, *rest = pictures
@@ -183,8 +194,9 @@ def _reencode_heif(im: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def reencode(data: bytes, fmt: str) -> bytes | None:
-    """The image in `data` without metadata, or None when it must stay as it is."""
+def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | None:
+    """The image in `data` without metadata, or None when it must stay as it is.
+    Raises `_TooLargeToDecode` for a picture of more than `most_pixels`."""
     if fmt == "AVIF":
         blanked = blank_heif_metadata(data)
         if blanked is None:
@@ -201,7 +213,7 @@ def reencode(data: bytes, fmt: str) -> bytes | None:
             return None if stripped == data else stripped
     with Image.open(io.BytesIO(data)) as im:
         if fmt == "HEIF":
-            return _reencode_heif(im)
+            return _reencode_heif(im, most_pixels)
         # A JPEG with several pictures (Pillow calls it MPO) does not move:
         # its first, main picture is written alone.
         if fmt != "JPEG" and (getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) > 1):
@@ -209,6 +221,8 @@ def reencode(data: bytes, fmt: str) -> bytes | None:
                 "image metadata not stripped: animated %s does not parse, kept as uploaded", fmt
             )
             return None
+        if most_pixels is not None and im.width * im.height > most_pixels:
+            raise _TooLargeToDecode(f"{im.width * im.height} pixels")
         im.load()
         icc = im.info.get("icc_profile")
         # Orientation first: the tag is about to be dropped.
@@ -236,10 +250,12 @@ def reencode(data: bytes, fmt: str) -> bytes | None:
 def _clean(data: bytes, fmt: str) -> bytes | None:
     """`reencode`, or where the picture can't be decoded, the blocks taken out of the file."""
     try:
-        return reencode(data, fmt)
+        return reencode(data, fmt, _MAX_DECODED_PIXELS)
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit
         stripped = _WITHOUT_DECODING[fmt](data)
         if stripped is None:
+            if isinstance(exc, _TooLargeToDecode):  # only Pillow reads this one
+                return reencode(data, fmt)
             raise
         if stripped == data:
             return None

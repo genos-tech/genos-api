@@ -15,7 +15,7 @@ from unittest import mock
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageFile, PngImagePlugin
 
 from origin.views.utils import image_chunks
 from origin.views.utils.image_heif import blank_heif_metadata
@@ -490,6 +490,72 @@ class DamagedPictureTests(_Case):
             with self.assertLogs(_LOGGER, level="WARNING"):
                 self.assertFalse(strip_image_metadata(f))
         self.assertEqual(_read(f), data)
+
+
+class AboveTheDecodingSizeTests(_Case):
+    """A picture Pillow would decode, but too large to hold twice, is not decoded."""
+
+    def _not_decoded(self, data: bytes, name: str) -> bytes:
+        load = ImageFile.ImageFile.load
+        with mock.patch.object(
+            ImageFile.ImageFile, "load", autospec=True, side_effect=load
+        ) as seen:
+            out = self._strip(data, name)
+        seen.assert_not_called()
+        return out
+
+    def test_a_108_megapixel_photo(self):
+        # 10400 x 10400: under the size Pillow refuses, over the size decoded here.
+        data = claim_jpeg_size(make_jpeg(orientation=6), side=10_400)
+        out = self._not_decoded(data, "a.jpg")
+        self.assertEqual(_scan(out), _scan(data))
+        self.assertEqual(_tags(out), {_ORIENTATION: 6})
+
+    def test_every_format_just_over_the_size(self):
+        heic = make_heic(1, primary=0)
+        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 64 * 48 - 1):
+            for name, data, kind in (
+                ("a.jpg", make_jpeg(), b"\xff\xda"),
+                ("a.png", make_png(), b"IDAT"),
+                ("a.webp", make_webp(), b"VP8L"),
+            ):
+                with self.subTest(name):
+                    out = self._not_decoded(data, name)
+                    # The picture data is the one that came in: not written again.
+                    start = data.index(kind)
+                    self.assertIn(data[start : start + 24], out)
+            f = _file("a.heic", heic)
+            with mock.patch(
+                "origin.views.utils.image_sanitize._clean_heif_picture",
+                side_effect=AssertionError("decoded"),
+            ):
+                with self.assertLogs(_LOGGER, level="INFO"):
+                    self.assertTrue(strip_image_metadata(f))
+            self.assertEqual(len(_read(f)), len(heic))
+
+    def test_a_picture_of_that_size_exactly_is_written_again(self):
+        data = make_jpeg(orientation=6)
+        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 64 * 48):
+            f = _file("a.jpg", data)
+            self.assertTrue(strip_image_metadata(f))
+        with Image.open(io.BytesIO(_read(f))) as im:
+            self.assertEqual(im.size, (48, 64))  # the pixels are turned
+
+    def test_one_whose_blocks_cannot_be_taken_out_is_written_again(self):
+        data = make_jpeg()
+        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 1):
+            with mock.patch.dict(
+                "origin.views.utils.image_sanitize._WITHOUT_DECODING",
+                {"JPEG": mock.Mock(return_value=None)},
+            ):
+                out = self._strip_quietly(data)
+        for secret in _SECRETS:
+            self.assertNotIn(secret, out)
+
+    def _strip_quietly(self, data: bytes) -> bytes:
+        f = _file("a.jpg", data)
+        self.assertTrue(strip_image_metadata(f))
+        return _read(f)
 
 
 @override_settings(MEDIA_ROOT=_MEDIA_ROOT)
