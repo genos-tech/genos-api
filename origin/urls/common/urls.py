@@ -151,6 +151,15 @@ from origin.views.common.passkey_views import (
     PasskeyRegisterVerifyView,
 )
 from origin.views.common.recent_auth_views import ConfirmPasswordView
+from origin.views.common.report_block_views import (
+    AllowedWordsView,
+    AllowedWordView,
+    BlocksView,
+    BlockView,
+    ReportAnswerView,
+    ReportsView,
+    ReportView,
+)
 from origin.views.common.runtime_config_views import RuntimeConfigView
 from origin.views.common.sample_data_views import SampleDataView
 from origin.views.common.schedule_views import (
@@ -1064,6 +1073,24 @@ urlpatterns = [
         "api/v2/note/role/fromInbox/",
         GrantNoteAccessFromInboxView.as_view(),
         name="grant_note_access_from_inbox",
+    ),
+    # Report, block and allowed words (MIP-3627); 404 while REPORT_AND_BLOCK_ENABLED is off.
+    path("api/v3/reports/", ReportsView.as_view(), name="reports"),
+    path("api/v3/reports/<uuid:report_id>/", ReportView.as_view(), name="report"),
+    path(
+        "api/v3/reports/<uuid:report_id>/answer/", ReportAnswerView.as_view(), name="report_answer"
+    ),
+    path("api/v3/blocks/", BlocksView.as_view(), name="blocks"),
+    path("api/v3/blocks/<uuid:user_id>/", BlockView.as_view(), name="block"),
+    path(
+        "api/v3/teams/<uuid:team_id>/allowed-words/",
+        AllowedWordsView.as_view(),
+        name="allowed_words",
+    ),
+    path(
+        "api/v3/teams/<uuid:team_id>/allowed-words/<int:word_id>/",
+        AllowedWordView.as_view(),
+        name="allowed_word",
     ),
     path("api/v2/getPageTitle/", PageTitleView.as_view(), name="get_page_title"),
 ]

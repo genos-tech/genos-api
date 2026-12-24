@@ -83,6 +83,16 @@ _INBOX = "acts on an inbox item addressed to the caller (receiver=request.user)"
 
 
 REGISTRY = {
+    # views.common.report_block_views (MIP-3627): 404 for all while switched off.
+    "origin.views.common.report_block_views.ReportsView": checked("readable_reports", "find_item"),
+    "origin.views.common.report_block_views.ReportView": checked("readable_reports"),
+    "origin.views.common.report_block_views.ReportAnswerView": checked("readable_reports"),
+    "origin.views.common.report_block_views.BlocksView": checked("visible_person"),
+    "origin.views.common.report_block_views.BlockView": self_only(
+        "the caller's own blocks (blocker=request.user)"
+    ),
+    "origin.views.common.report_block_views.AllowedWordsView": checked("managed_team"),
+    "origin.views.common.report_block_views.AllowedWordView": checked("managed_team"),
     # search_engine.agent_views
     # Huddles (MIP-3530): 404 for a chat the caller is not in, 404 for all while switched off.
     "origin.views.chat.huddle_views.HuddleJoinView": checked("is_chat_member"),
