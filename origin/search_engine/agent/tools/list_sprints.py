@@ -15,9 +15,9 @@ off by a limit applied before the sort.
 
 ACL contract:
   * Tenant guard: ctx.team_id.
-  * Membership guard: only sprints in projects where ctx.user_id is a
-    `ProjectMembers` row. Explicit `project_id` validated against the
-    set.
+  * Membership guard: only sprints in projects ctx.user_id is on, or owns
+    while on the team (`project_scope`). Explicit `project_id` validated
+    against the set.
 """
 
 from __future__ import annotations
@@ -26,11 +26,11 @@ from typing import Any
 
 from django.db.models import Count, Q
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.services.sprint_status import (
     SPRINT_STATUS_ACTIVE,
     SPRINT_STATUS_ARCHIVED,
@@ -54,22 +54,16 @@ _CLOSED_STATUSES = ["Closed", "Rejected", "Deleted"]
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    project_ids = member_or_owned_project_ids(ctx)
 
     raw_project_id = args.get("project_id")
-    scoped_project_ids: set[int] = member_project_ids
+    scoped_project_ids: set[int] = project_ids
     if raw_project_id is not None:
         try:
             project_id = int(raw_project_id)
         except (TypeError, ValueError):
             raise ToolError(f"`project_id` must be an integer (got {raw_project_id!r}).")
-        if project_id not in member_project_ids:
+        if project_id not in project_ids:
             raise ToolForbidden(
                 f"Not authorized to list sprints in project {project_id}. "
                 "You are not a member of that project."
