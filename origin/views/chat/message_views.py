@@ -56,6 +56,7 @@ from origin.serializers.chat.unified_serializers import (
 from origin.services import (
     chat_messages,
     message_mention_view,
+    message_tombstone,
     message_via,
     moved_messages,
     realtime_push,
@@ -1023,11 +1024,15 @@ def _write_card_messages(rewrites, *, sync_mentions) -> None:
     if not rewrites:
         return
     with transaction.atomic():
+        # A card deleted since its caller read it takes no new text (MIP-3648).
+        live = message_tombstone.lock_live([message for message, *_ in rewrites])
         now = timezone.now()
         edited: dict = {}  # channel id -> threads whose text changed
         messages = []
         update_fields = {"body", "body_text", "edited_at", "ts_updated_at"}
         for message, body, body_text, metadata in rewrites:
+            if message.pk not in live:
+                continue
             if message.body != body or message.body_text != body_text:
                 edited.setdefault(message.channel_id, []).append(
                     message.thread_root_id or message.pk
