@@ -10,7 +10,8 @@ incremental sync all hang on it), so what a delete removes is everything that SA
   * the `MessageMention` rows (who was named is part of what was said);
   * its `MessagePin` row, so it leaves the chat's pinned messages (MIP-2487);
   * the original file names of the `MessageAttachment` rows. The rows and the stored files stay:
-    removing files is a purge with its own decision (MIP-1785);
+    removing files is a purge with its own decision (MIP-1785). They are not served any more, nor
+    are the pictures pasted into the text (`deleted_message_files`, MIP-3671);
   * the cached summary of the message's thread (`ThreadSummary`, an LLM digest of the replies),
     and its search chunk after the commit (MIP-1802);
   * its plain-message rows still waiting in the email outbox, which quote it (MIP-3586).
@@ -41,7 +42,12 @@ from origin.models.chat.unified_models import (
     MessagePin,
 )
 from origin.models.common.erasure_models import ErasureObjectType
-from origin.services import erasure_log, message_via, thread_summary_cleanup
+from origin.services import (
+    deleted_message_files,
+    erasure_log,
+    message_via,
+    thread_summary_cleanup,
+)
 
 #: The `metadata` keys a tombstone keeps: ids that link it to its task or comment, and the
 #: connected-app stamp (`message_via`, already reduced to a kind and a family). Nothing in them is
@@ -124,6 +130,8 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     now = now or timezone.now()
     if newly_deleted:
         message.deleted_at = now
+    # Which pictures the text showed, so that they are not served any more (MIP-3671).
+    deleted_message_files.remember_files(message)
     message.body = []
     message.body_text = ""
     message.metadata = tombstone_metadata(message.metadata)

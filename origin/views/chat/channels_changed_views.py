@@ -27,9 +27,9 @@ commits during the query is later than it, so the next sync, which uses it, sees
 from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from rest_framework.response import Response
 
-from origin.models.chat.unified_models import Message, MessageMovedAway, MessageReaction, seen_q
+from origin.models.chat.unified_models import Message, MessageReaction, seen_q
 from origin.services.channel_scope import user_channels_qs
-from origin.services.moved_messages import _COMMIT_OVERLAP
+from origin.services.moved_messages import moved_since
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.incremental import capture_server_time, is_since_too_old, parse_since
 
@@ -51,9 +51,7 @@ class ChannelsChangedView(AuthenticatedAPIView):
             message__channel=OuterRef("pk"),
             ts_updated_at__gt=since,
         )
-        moved_away = MessageMovedAway.objects.filter(
-            channel=OuterRef("pk"), moved_at__gt=since - _COMMIT_OVERLAP
-        )
+        moved_away = moved_since(since).filter(channel=OuterRef("pk"))
         rows = (
             user_channels_qs(request.user)
             .select_related(None)

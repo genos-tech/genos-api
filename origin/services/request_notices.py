@@ -23,6 +23,13 @@ _APPROVED = {
     JOIN_GM_REQUEST: "Request has been approved to join the GM: ",
     NOTE_ACCESS_REQUEST: "Your request was approved — you can now view the note: ",
 }
+# The title of the approval's push and email: the one that is sent (MIP-3651).
+_APPROVED_TITLE = {
+    JOIN_TEAM_REQUEST: "Your request to join {name} was approved",
+    JOIN_PROJECT_REQUEST: "Your request to join {name} was approved",
+    JOIN_GM_REQUEST: "Your request to join {name} was approved",
+    NOTE_ACCESS_REQUEST: "Your request to access {name} was approved",
+}
 _REJECTED = {
     JOIN_TEAM_REQUEST: "Request has been rejected to join the team.",
     JOIN_PROJECT_REQUEST: "Request has been rejected to join the project.",
@@ -40,7 +47,9 @@ def _paragraph(*runs: dict) -> dict:
     }
 
 
-def _write(item: InboxItems, answered_by, first: dict, optionals: dict | None) -> None:
+def _write(
+    item: InboxItems, answered_by, first: dict, optionals: dict | None, title: str | None = None
+) -> None:
     from origin.services.webpush_dispatch import schedule_push_for_inbox_item
 
     if item.sender_id is None:
@@ -56,14 +65,16 @@ def _write(item: InboxItems, answered_by, first: dict, optionals: dict | None) -
         item_optionals=block_effects.as_answer(inbox_via.stamped(optionals)),
         is_read=False,
     )
-    schedule_push_for_inbox_item(notice)
+    schedule_push_for_inbox_item(notice, title=title)
 
 
 def tell_approved(item: InboxItems, answered_by, name: str, optionals: dict | None = None) -> None:
     """`optionals` is what the requester's card links to, which they may open now."""
     lead = {"text": _APPROVED[item.item_type], "type": "text", "styles": {}}
     named = {"text": name, "type": "text", "styles": {"bold": True, "textColor": "pink"}}
-    _write(item, answered_by, _paragraph(lead, named), optionals)
+    # One line, and short: it is an email subject too.
+    title = _APPROVED_TITLE[item.item_type].format(name=" ".join(name.split())[:200])
+    _write(item, answered_by, _paragraph(lead, named), optionals, title)
 
 
 def tell_rejected(item: InboxItems, answered_by) -> None:

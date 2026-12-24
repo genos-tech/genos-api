@@ -57,6 +57,7 @@ from origin.serializers.chat.unified_serializers import (
 from origin.services import (
     block_effects,
     chat_messages,
+    deleted_message_files,
     message_mention_view,
     message_via,
     moved_messages,
@@ -532,6 +533,8 @@ def _allocate_seq_and_create_message(
             ),
         )
 
+        if msg.withheld:
+            deleted_message_files.remember_files(msg)
         _unhide_for_new_message(channel, only=sender.id if msg.withheld else None)
 
         # Outbound webhook for `message.created`.
