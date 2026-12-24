@@ -68,6 +68,19 @@ def _enabled() -> bool:
     return bool(getattr(settings, "EMAIL_NOTIFICATIONS_ENABLED", False))
 
 
+# The email panel has four mention switches (genos-frontend `emailCategories.ts`): the category a
+# mention's mail is filed and gated under, by the kind's push switch.
+_EMAIL_CATEGORY_OF_SWITCH = {
+    "mention_chat": "mention_chat",
+    "mention_thread": "mention_thread",
+    "mention_task_body": "mention_task",
+    "mention_task_comment": "mention_task",
+    "mention_note_my": "mention_note",
+    "mention_note_task": "mention_note",
+    "mention_note_chat": "mention_note",
+}
+
+
 def _email_spec(act, *, minimal: bool = False, task_link: str | None = None) -> dict | None:
     """Map an Activity to its email (category, title, body, url).
 
@@ -92,7 +105,10 @@ def _email_spec(act, *, minimal: bool = False, task_link: str | None = None) -> 
             "body": (act.meta or {}).get("displayId", ""),
             "url": _task_url(act.meta),
         }
-    return _push_spec(act, minimal=minimal, task_link=task_link)
+    spec = _push_spec(act, minimal=minimal, task_link=task_link)
+    if spec is not None and "switch" in spec:
+        spec = {**spec, "category": _EMAIL_CATEGORY_OF_SWITCH[spec["switch"]]}
+    return spec
 
 
 def enqueue_email_for_activities(activities) -> None:

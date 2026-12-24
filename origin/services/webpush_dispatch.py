@@ -187,9 +187,27 @@ def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> d
     return spec
 
 
+# A surface mention -> its switch on Settings > Notifications > Mentions (`MENTION_SWITCHES`).
+_SURFACE_MENTION_SWITCH = {
+    SURFACE_TASK_BODY: "mention_task_body",
+    SURFACE_TASK_NOTE: "mention_note_task",
+    SURFACE_PERSONAL_NOTE: "mention_note_my",
+    SURFACE_CHAT_NOTE: "mention_note_chat",
+}
+
+
+def _chat_mention_switch(message) -> str:
+    """The switch of an @mention in a chat message, as the web app files it: a task comment (the
+    project chat's mirror of it), a thread reply, else the chat."""
+    if (getattr(message, "metadata", None) or {}).get("taskCommentId"):
+        return "mention_task_comment"
+    return "mention_thread" if getattr(message, "is_thread_reply", False) else "mention_chat"
+
+
 def _full_push_spec(act) -> dict | None:
     """Map an Activity to its push (category, title, url); None = not a
-    pushable type. Routing keys, in order:
+    pushable type. A mention also names its `switch`, the finer preference
+    of its kind. Routing keys, in order:
 
       - REACTION                          -> reactions
       - THREAD_REPLY with meta.taskClosed -> task_closed
@@ -302,6 +320,7 @@ def _full_push_spec(act) -> dict | None:
             )
             return {
                 "category": "mention_task",
+                "switch": _SURFACE_MENTION_SWITCH[st],
                 "title": title,
                 "body": (act.meta or {}).get("displayId", ""),
                 "url": _task_url(act.meta) if st == SURFACE_TASK_BODY else _note_url(act.meta, st),
@@ -314,6 +333,7 @@ def _full_push_spec(act) -> dict | None:
             )
             return {
                 "category": "mention_note",
+                "switch": _SURFACE_MENTION_SWITCH[st],
                 "title": title,
                 "body": "",
                 "url": _note_url(act.meta, st),
@@ -323,6 +343,7 @@ def _full_push_spec(act) -> dict | None:
         if (act.meta or {}).get("taskAssign"):
             return {
                 "category": "mention_chat",
+                "switch": "mention_chat",
                 # A project rule moved the task (MIP-2500): nobody assigned anything.
                 "title": "A rule moved your task"
                 if (act.meta or {}).get("ruleMove")
@@ -334,6 +355,7 @@ def _full_push_spec(act) -> dict | None:
         # comment @mentions on the PM mirror — all gated as mentions).
         return {
             "category": "mention_chat",
+            "switch": _chat_mention_switch(act.message),
             "title": f"{actor_name} mentioned you",
             "body": body,
             "url": chat_url,
@@ -354,6 +376,7 @@ def _queue_push(
     presence_scope="device",
     team_id=None,
     app_family=None,
+    switch=None,
     message_id=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
@@ -400,7 +423,7 @@ def _queue_push(
     value that is not an official family, leaves the card as it was.
     """
     recipient_id = str(recipient_id)
-    if not should_push(recipient_id, category):
+    if not should_push(recipient_id, category, switch):
         return False
     subs = list(
         PushSubscription.objects.filter(user_id=recipient_id, is_active=True).values(
@@ -547,6 +570,7 @@ def dispatch_push_for_activities(activities) -> None:
             _queue_push(
                 recipient_id=act.recipient_id,
                 category=spec["category"],
+                switch=spec.get("switch"),
                 title=spec["title"],
                 body=spec["body"],
                 url=spec["url"],

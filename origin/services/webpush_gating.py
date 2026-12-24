@@ -110,8 +110,35 @@ _PUSH_DEFAULTS.update(ai_app_switches.DEFAULTS)
 _COARSE_FIELD.update(dict.fromkeys(ai_app_switches.KEYS, "enable_ai_apps"))
 
 
-def should_push(user_id, category: str) -> bool:
-    """True when a Web Push for `category` should be sent to `user_id`."""
+# The switches of Settings > Notifications > Mentions, each by the name the web app stores it under
+# (genos-frontend `categories.ts`). A mention's push names the one that is its own (`switch`);
+# `category` is what it is grouped and tagged as, which is coarser. `test_mention_switches.py`
+# holds the names.
+MENTION_SWITCHES = frozenset(
+    {
+        "mention_chat",
+        "mention_thread",
+        "mention_task_body",
+        "mention_task_comment",
+        "mention_note_my",
+        "mention_note_task",
+        "mention_note_chat",
+    }
+)
+
+
+def _stored_key(settings: dict, category: str, switch: str | None) -> str:
+    """The key of `category_settings` that decides this push. `switch` comes first. A category
+    that is itself a mention switch speaks only for its own kind; a coarser name
+    (`mention_task`, `mention_note`) covers the kinds whose own switch is not stored."""
+    if switch and (switch in settings or category in MENTION_SWITCHES):
+        return switch
+    return category
+
+
+def should_push(user_id, category: str, switch: str | None = None) -> bool:
+    """True when a Web Push for `category` should be sent to `user_id`. `switch` is the mention
+    switch of its kind, when it has one (`MENTION_SWITCHES`)."""
     prefs = NotificationPreference.objects.filter(user_id=user_id).first()
     if prefs is None:
         # No row yet => every toggle is at its default; push master on.
@@ -125,7 +152,8 @@ def should_push(user_id, category: str) -> bool:
     coarse_field = _COARSE_FIELD.get(category)
     if coarse_field and not getattr(prefs, coarse_field):
         return False
-    return prefs.category_settings.get(category, _PUSH_DEFAULTS.get(category, True))
+    key = _stored_key(prefs.category_settings, category, switch)
+    return prefs.category_settings.get(key, _PUSH_DEFAULTS.get(category, True))
 
 
 def _chat_muted(prefs, channel_id) -> bool:
