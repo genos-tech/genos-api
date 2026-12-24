@@ -99,6 +99,28 @@ def enabled() -> bool:
 
 
 # --- Who may be in ---------------------------------------------------------------------------
+#
+# A pilot can limit huddles to some teams (`HUDDLES_ONLY_TEAMS`, MIP-3703): a chat of one of those
+# teams, for a member of one of them. It limits who is let in and who is shown the calls, nothing
+# else: what LiveKit tells us and the repair count and end every call as before.
+
+
+def team_has_huddles(team_id) -> bool:
+    only = settings.HUDDLES_ONLY_TEAMS
+    return only is None or team_id in only
+
+
+def has_huddles(user_id) -> bool:
+    """Whether this person has huddles at all. While they are limited to some teams, only the members
+    and owners of those have them: a guest from another team does not."""
+    only = settings.HUDDLES_ONLY_TEAMS
+    if only is None:
+        return True
+    # Imported here for the reason given in `_member_q`.
+    from origin.views.utils.scope_guards import on_team_q  # noqa: PLC0415
+
+    teams = TeamMaster.objects.filter(pk__in=only, is_deleted=False)
+    return teams.filter(on_team_q(OuterRef("pk"), user_id)).exists()
 
 
 def chats_with_calls():
@@ -158,8 +180,10 @@ def describe(huddle, people) -> dict:
 
 def live_huddles(user_id) -> list[dict]:
     """The huddles with someone in them, in the chats `user_id` is a member of. Two queries, however
-    many chats, huddles or people."""
+    many chats, huddles or people. The caller has checked `has_huddles`."""
     chats = chats_with_calls().filter(_member_q(user_id))
+    if settings.HUDDLES_ONLY_TEAMS is not None:
+        chats = chats.filter(team_id__in=settings.HUDDLES_ONLY_TEAMS)
     present = HuddleParticipant.objects.filter(present=True).order_by("joined_at", "pk")
     rows = (
         Huddle.objects.filter(
@@ -419,6 +443,27 @@ def join(channel, user) -> Joined:
             people=_people(huddle),
         )
     raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
+
+
+# --- Staying ---------------------------------------------------------------------------------
+
+
+@transaction.atomic
+def stay(huddle_id, user_id) -> bool:
+    """ "Stay", from somebody who is alone: the time until `huddle_repair` ends the call for that
+    starts again (MIP-3704). False when they are not in this call. Only `alone_since` moves: how long
+    a call may run and the month's minutes are counted as before."""
+    huddle = _locked(huddle_id)
+    if huddle is None or not team_has_huddles(huddle.team_id):
+        return False
+    mine = huddle.participants.filter(user_id=user_id, present=True)
+    if not with_allowed(mine).filter(allowed=True).exists():
+        return False
+    # Only when we count one person as in: a time written on a call of several would end it later.
+    if huddle.alone_since:
+        huddle.alone_since = timezone.now()
+        huddle.save(update_fields=["alone_since"])
+    return True
 
 
 # --- What LiveKit tells us -------------------------------------------------------------------

@@ -36,6 +36,7 @@ SECRET = "a-livekit-secret-for-tests-of-32-chars-or-more"
 
 ON = {
     "HUDDLES_ENABLED": True,
+    "HUDDLES_ONLY_TEAMS": None,
     "LIVEKIT_URL": "wss://livekit.example.test",
     "LIVEKIT_API_KEY": KEY,
     "LIVEKIT_API_SECRET": SECRET,
@@ -51,6 +52,10 @@ NOW = int(time.time()) - 600
 
 def join_url(channel_id) -> str:
     return f"/api/v3/channels/{channel_id}/huddle/join/"
+
+
+def stay_url(huddle_id) -> str:
+    return f"/api/v3/huddles/{huddle_id}/stay/"
 
 
 def signed(body: bytes, *, key=KEY, secret=SECRET, drop=(), **claims) -> str:

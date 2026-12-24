@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import sys
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -3197,6 +3198,33 @@ LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "").strip().rstrip("/")
 LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "").strip()
 # Signs join tokens and our calls, and verifies LiveKit's webhooks. Never logged, never defaulted.
 LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+
+
+def _huddle_only_teams(value: str, *, name: str) -> frozenset[uuid.UUID] | None:
+    """Team ids, comma separated, or None for every team: only for an empty value (on Railway a
+    reference to a variable that is not set arrives empty). Any other value that is not one or more
+    ids refuses the start, huddles on or off: a limit that cannot be read must never mean "everyone".
+    """
+    if value == "":
+        return None
+    parts = [part for part in (part.strip() for part in value.split(",")) if part]
+    try:
+        teams = [uuid.UUID(part) for part in parts]
+    except ValueError:
+        teams = []
+    # `uuid.UUID` also reads braces, "urn:uuid:" and stray hyphens. Only the usual form passes.
+    if teams and [str(team) for team in teams] == [part.lower() for part in parts]:
+        return frozenset(teams)
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(f"{name} must be team ids (UUIDs) separated by commas, or empty.")
+
+
+# A pilot (MIP-3703): when set, only these teams have huddles, and only their members see or join
+# one. Empty: every team. LiveKit's webhooks and the repair job are not limited by it.
+HUDDLES_ONLY_TEAMS = _huddle_only_teams(
+    os.environ.get("HUDDLES_ONLY_TEAMS", ""), name="HUDDLES_ONLY_TEAMS"
+)
 
 
 def _huddle_number(

@@ -109,7 +109,11 @@ from origin.services import collab_push
 from origin.services.note_delete import DeleteRefused, delete_note
 from origin.services.skills import guard, text
 from origin.views.utils.note_role import NOTE_TYPE_PERSONAL, ROLE_EDITOR, ROLE_OWNER
-from origin.views.utils.scope_guards import is_project_member, is_team_member
+from origin.views.utils.scope_guards import (
+    is_live_team_member,
+    is_project_member,
+    is_team_member,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -679,7 +683,7 @@ def get_owned(user_id: Any, skill_id: Any, *, lock: bool = False, need_team: boo
     skill = get_readable(user_id, skill_id)
     if not is_owner(skill, user_id):
         raise SkillForbidden("Only the owner can change this skill.")
-    if need_team and not is_team_member(skill.team_id, user_id):
+    if need_team and not is_live_team_member(skill.team_id, user_id):
         raise SkillForbidden("You are no longer a member of this skill's team.")
     if lock:
         skill = Skill.objects.select_for_update().get(pk=skill.pk)
@@ -696,7 +700,7 @@ def get_editable(user_id: Any, skill_id: Any, *, lock: bool = False) -> Skill:
     def check(row: Skill) -> None:
         if not can_edit(row, user_id):
             raise SkillForbidden("Only the owner and the editors can change this skill.")
-        if not is_team_member(row.team_id, user_id):
+        if not is_live_team_member(row.team_id, user_id):
             raise SkillForbidden("You are no longer a member of this skill's team.")
 
     check(skill)
@@ -1234,7 +1238,7 @@ def _wrap(call):
 
 
 def _require_member(user: CustomUser, team_id: Any) -> None:
-    if not is_team_member(team_id, user.pk):
+    if not is_live_team_member(team_id, user.pk):
         # The same sentence as a missing team: it must not confirm that a team exists.
         raise SkillNotFound("Team not found.")
 
