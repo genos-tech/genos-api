@@ -45,6 +45,7 @@ import uuid
 from typing import Iterable, List, Optional
 
 from django.db.models import Q
+from django.utils import timezone
 
 from origin.models.chat.unified_models import (
     Activity,
@@ -249,17 +250,21 @@ def _delete_removed_mentions(*, team_id, actor, ids) -> None:
     Activity.objects.filter(id__in=[i for i, _, _ in rows if i not in unreadable]).delete()
 
 
-def delete_surface_comment_activities(
+# When a row's first line was last rewritten, in epoch seconds: the feed re-serves such a row to
+# a client that synced before then (a row has no update time of its own).
+LINE_EDITED_TS = "lineEditedTs"
+
+
+def _surface_comment_rows(
     *,
     team_id,
     surface_type: int,
     object_id: int,
     comment_ids: Iterable[str],
     author_id=None,
-) -> int:
-    """Delete the rows that announced `comment_ids` on one task body or note: the participant
-    rows and the comment's mention rows, which hold its first line. `author_id` keeps it to the
-    comments that person wrote. Returns how many rows went.
+) -> List[Activity]:
+    """The rows that announced `comment_ids` on one task body or note: the participant rows and
+    the comment's mention rows. `author_id` keeps it to the comments that person wrote.
 
     A row does not store its comment's id, but its primary key is derived from it, so each row
     of the object is matched against the keys its recipient could have for those comments."""
@@ -277,20 +282,77 @@ def delete_surface_comment_activities(
         for kind in ("comment", "comment-participant")
     ]
     ids_of: dict = {}
-    gone = []
-    for row_id, recipient_id in rows.values_list("id", "recipient_id"):
-        if recipient_id not in ids_of:
-            ids_of[recipient_id] = {
+    found = []
+    for row in rows.only("id", "recipient_id", "meta"):
+        if row.recipient_id not in ids_of:
+            ids_of[row.recipient_id] = {
                 surface_activity_id(
-                    surface_type=surface_type, entity_key=key, recipient_id=str(recipient_id)
+                    surface_type=surface_type,
+                    entity_key=key,
+                    recipient_id=str(row.recipient_id),
                 )
                 for key in keys
             }
-        if row_id in ids_of[recipient_id]:
-            gone.append(row_id)
+        if row.id in ids_of[row.recipient_id]:
+            found.append(row)
+    return found
+
+
+def delete_surface_comment_activities(
+    *,
+    team_id,
+    surface_type: int,
+    object_id: int,
+    comment_ids: Iterable[str],
+    author_id=None,
+) -> int:
+    """Delete the rows that announced `comment_ids` (`_surface_comment_rows`): they hold the
+    comment's first line. Returns how many rows went."""
+    gone = [
+        row.id
+        for row in _surface_comment_rows(
+            team_id=team_id,
+            surface_type=surface_type,
+            object_id=object_id,
+            comment_ids=comment_ids,
+            author_id=author_id,
+        )
+    ]
     if gone:
         Activity.objects.filter(id__in=gone).delete()
     return len(gone)
+
+
+def rewrite_surface_comment_line(
+    *,
+    team_id,
+    surface_type: int,
+    object_id: int,
+    comment_id: str,
+    author_id,
+    line: str,
+) -> int:
+    """Set the first line on the rows that announced a comment `author_id` wrote. Nothing is
+    created, pushed or marked unread. Returns how many rows changed."""
+    changed = []
+    for row in _surface_comment_rows(
+        team_id=team_id,
+        surface_type=surface_type,
+        object_id=object_id,
+        comment_ids=(comment_id,),
+        author_id=author_id,
+    ):
+        if row.meta.get("firstLineContent") == line:
+            continue
+        row.meta = {**row.meta, "firstLineContent": line}
+        changed.append(row)
+    if changed:
+        # Stamped next to the write: a sync that started before it asks again from earlier.
+        stamp = timezone.now().timestamp()
+        for row in changed:
+            row.meta[LINE_EDITED_TS] = stamp
+        Activity.objects.bulk_update(changed, ["meta"])
+    return len(changed)
 
 
 def create_surface_mention_activities(
