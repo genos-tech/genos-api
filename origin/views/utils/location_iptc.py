@@ -3,10 +3,13 @@
 IPTC data is a list of datasets: a record number, a dataset number and a value. TIFF
 files hold it under a tag of its own, or as one of Photoshop's image resources, next to
 a copy of the XMP; a JPEG picture holds those resources in a segment. The values that
-name a place are written over with spaces. Everything else is left as it is.
+name a place are written over with spaces. Everything else is left as it is. Photoshop's
+resources can also hold a copy of the EXIF, which the caller reads as the TIFF block it is.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from origin.views.utils.in_place import DoesNotParse
 from origin.views.utils.location_xmp import blank_xmp_position
@@ -18,6 +21,7 @@ _PLACES = frozenset((26, 27, 90, 92, 95, 100, 101))
 # What an image resource starts with.
 _RESOURCE_SIGNS = (b"8BIM", b"MeSa", b"AgHg", b"PHUT", b"DCSR")
 _IPTC_RESOURCE, _XMP_RESOURCE = 0x0404, 0x0424
+_EXIF_RESOURCES = frozenset((0x0422, 0x0423))
 
 
 def blank_iptc_places(data: bytes) -> bytes:
@@ -47,9 +51,10 @@ def blank_iptc_places(data: bytes) -> bytes:
     return bytes(out)
 
 
-def blank_resource_places(data: bytes) -> bytes:
+def blank_resource_places(data: bytes, blank_exif: Callable[[bytes], bytes]) -> bytes:
     """Photoshop's image resources with the place names in their IPTC and XMP written
-    over with spaces, as long as before."""
+    over with spaces, and each copy of the EXIF as `blank_exif` returns it, as long as
+    before."""
     out, pos = bytearray(data), 0
     while pos < len(data):
         if not data.startswith(_RESOURCE_SIGNS, pos):
@@ -68,5 +73,7 @@ def blank_resource_places(data: bytes) -> bytes:
             out[start : start + size] = blank_iptc_places(data[start : start + size])
         elif number == _XMP_RESOURCE:
             out[start : start + size] = blank_xmp_position(data[start : start + size])
+        elif number in _EXIF_RESOURCES:
+            out[start : start + size] = blank_exif(data[start : start + size])
         pos = start + size + size % 2
     return bytes(out)
