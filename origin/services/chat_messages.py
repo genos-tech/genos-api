@@ -270,8 +270,9 @@ def delete_message(actor, message_id) -> Message:
         return message
 
     with transaction.atomic():
-        message_tombstone.tombstone_message(message)
-        if message.parent_id is not None:
+        # False when another delete got there first: it counts, this one does not.
+        newly_deleted = message_tombstone.tombstone_message(message)
+        if newly_deleted and message.parent_id is not None:
             # Decrement the parent's reply_count via an F-expression so
             # the read-modify-write happens atomically in SQL. The
             # `gt=0` filter floors at 0 so a double-delete (e.g. via

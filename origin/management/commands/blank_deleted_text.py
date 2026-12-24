@@ -144,8 +144,8 @@ class Command(BaseCommand):
             for batch in _batches(mirror_pks, size):
                 with transaction.atomic():
                     for message in Message.objects.filter(pk__in=batch, deleted_at__isnull=True):
-                        message_tombstone.tombstone_message(message)
-                        if message.parent_id is not None:
+                        newly_deleted = message_tombstone.tombstone_message(message)
+                        if newly_deleted and message.parent_id is not None:
                             Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
                                 reply_count=F("reply_count") - 1,
                                 ts_updated_at=timezone.now(),

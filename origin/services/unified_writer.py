@@ -744,7 +744,8 @@ def soft_delete_task_comment_as_thread_reply(
                 message_tombstone.tombstone_message(msg)
                 return False
             # Flag and text together (MIP-1784), the same as a chat delete.
-            message_tombstone.tombstone_message(msg)
+            if not message_tombstone.tombstone_message(msg):
+                return False
             if msg.parent_id is not None:
                 Message.objects.filter(pk=msg.parent_id, reply_count__gt=0).update(
                     reply_count=F("reply_count") - 1,
