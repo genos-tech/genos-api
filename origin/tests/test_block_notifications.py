@@ -256,6 +256,12 @@ class FeedTests(BlockTestCase):
         self.assertIn(bobs, answer["ids"])
         self.assertNotIn(bobs, answer["tombstones"])
 
+    def test_marking_all_read_leaves_the_hidden_row_unread(self):
+        self.block()
+        self.client_of(self.anna).put("/api/v3/activities/read-all/", {}, format="json")
+        unread = Activity.objects.filter(recipient=self.anna, is_read=False)
+        self.assertEqual([a.actor_id for a in unread], [self.bob.id])
+
     def test_the_unread_digest(self):
         ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.anna.id))
         self.assertEqual(unread_digest.build_unread(ctx)["stats"]["unread"], 2)
@@ -331,6 +337,45 @@ class InboxTests(BlockTestCase):
         self.unblock()
         self.assertEqual(self.inbox(), [str(self.bob.id)])
 
+    def test_a_synced_device_drops_and_gets_back_a_notice(self):
+        self.notice(self.bob)
+        self.notice(self.cleo)
+
+        def sync(change):
+            since = timezone.now().isoformat()
+            with self.captureOnCommitCallbacks() as callbacks:
+                change()
+            query = {"team_id": self.team.team_id, "since": since}
+            items = self.client_of(self.anna).get(INBOX, query).json()["data"]["items"]
+            return [(i["senderId"], i["isDeleted"], bool(i["itemBody"])) for i in items], names(
+                callbacks
+            )
+
+        bob = str(self.bob.id)
+        gone, told = sync(lambda: user_blocks.block(self.anna, self.bob.id))
+        self.assertEqual(gone, [(bob, True, False)])
+        self.assertIn("push_inbox_changed", told)
+        self.assertEqual(sync(lambda: user_blocks.block(self.anna, self.bob.id)), ([], []))
+        back, _ = sync(lambda: user_blocks.unblock(self.anna, self.bob.id))
+        self.assertEqual(back, [(bob, False, True)])
+
+    def test_marking_all_read_leaves_the_hidden_notice_unread(self):
+        self.notice(self.bob)
+        self.notice(self.cleo)
+        self.block()
+        up_to = InboxItems.objects.latest("item_id").item_id
+        self.client_of(self.anna).post(
+            f"{INBOX}mark-read/",
+            {"team_id": self.team.team_id, "scope": "activities", "up_to_item_id": up_to},
+            format="json",
+        )
+        unread = InboxItems.objects.filter(is_read=False)
+        self.assertEqual([i.sender_id for i in unread], [self.bob.id])
+
+    def test_a_claim_on_the_readers_team_is_announced(self):
+        self.block()
+        self.assertFalse(block_effects.inbox_item_is_quiet(self.request_from(self.bob, 5)))
+
     def test_the_sender_is_answered_the_same(self):
         def call():
             InboxItems.objects.all().delete()
@@ -377,6 +422,8 @@ class InboxTests(BlockTestCase):
             tell_approved(self.request_from(self.anna, receiver=self.bob), self.bob, "P")
         self.assertIn("schedule_push_for_inbox_item", names(callbacks))
         self.assertEqual(self.inbox(), [str(self.bob.id)])
+        answer = self.client_of(self.anna).get(INBOX, {"team_id": self.team.team_id})
+        self.assertNotIn(block_effects.ANSWER_KEY, answer.content.decode())
 
     def test_a_client_cannot_claim_to_be_such_an_answer(self):
         self.block()

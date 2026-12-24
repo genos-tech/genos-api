@@ -19,11 +19,13 @@ from __future__ import annotations
 from typing import Iterable
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import BooleanField, Case, Exists, OuterRef, Q, When
+from django.utils import timezone
 
 from origin.models.common.content_report_models import UserBlock
-from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES
+from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
 from origin.models.common.team_models import TeamMaster
+from origin.services.ownership_claim import ITEM_TYPE_OWNERSHIP_CLAIM
 
 # In `InboxItems.item_optionals`: Genos wrote this notice about something the reader asked for.
 # The server's to set (`InboxItemsSerializer` drops a client's).
@@ -81,21 +83,25 @@ def rows_for_response(request, activities) -> list:
 # --- Inbox --------------------------------------------------------------------
 #
 # A request stays in the Inbox, since somebody waits for its answer, but nobody is pushed or
-# mailed about it. A notice of something that happened is not shown while the block lasts. Two
-# kinds still arrive in full: a notice from the owner of the team it is in, and what Genos writes
-# about the reader's own request or between two teams (`ANSWER_KEY`, the item types below).
+# mailed about it. A notice of something that happened is not shown while the block lasts. Three
+# kinds still arrive in full: a notice from the owner of the team it is in, what Genos writes
+# about the reader's own request (`ANSWER_KEY`), and a request that is not between two people.
 
-_BETWEEN_TEAMS = frozenset({7, 8})  # a connection request, a share offer
+# A claim on the reader's team, which they lose if they do not answer in time; a connection
+# request and a share offer, from one team to another.
+_ALWAYS_ANNOUNCED = frozenset({ITEM_TYPE_OWNERSHIP_CLAIM, 7, 8})
 _NOTICE = 0
 
 
 def as_answer(optionals: dict | None) -> dict | None:
-    """`item_optionals` of a notice Genos writes about something the receiver asked for."""
+    """`item_optionals` of a notice Genos writes about something the receiver asked for. With the
+    switch off nothing is added, so an answer from before it is an ordinary notice to a block."""
     return {**(optionals or {}), ANSWER_KEY: True} if enabled() else optionals
 
 
 def without_answer(optionals):
-    """`item_optionals` as a client sent them, minus a claim to be such a notice."""
+    """`item_optionals` as a client sends or reads them: whether this is such a notice is only
+    for the server."""
     if not isinstance(optionals, dict) or ANSWER_KEY not in optionals:
         return optionals
     return {k: v for k, v in optionals.items() if k != ANSWER_KEY}
@@ -104,18 +110,45 @@ def without_answer(optionals):
 def shown_inbox(queryset, viewer_id):
     """`viewer_id`'s Inbox rows without the notices of the people they block. One query more, and
     none while the switch is off."""
+    shown = _shown_inbox_q(viewer_id)
+    return queryset if shown is None else queryset.filter(shown)
+
+
+def with_hidden(queryset, viewer_id):
+    """For a sync of what changed: every row, each with `hidden_by_block`, so that a device takes
+    off what it holds. `touch_inbox` makes the rows of a new block, or of one that ended, part of
+    the next sync."""
+    shown = _shown_inbox_q(viewer_id)
+    if shown is None:
+        return queryset
+    return queryset.annotate(
+        hidden_by_block=Case(When(shown, then=False), default=True, output_field=BooleanField())
+    )
+
+
+def touch_inbox(viewer_id, person_id) -> bool:
+    """`viewer_id` blocked or unblocked `person_id`: their other devices sync these notices."""
+    return bool(
+        InboxItems.objects.filter(
+            receiver_id=viewer_id, sender_id=person_id, item_type=_NOTICE, is_deleted=False
+        ).update(ts_updated_at=timezone.now())
+    )
+
+
+def _shown_inbox_q(viewer_id) -> Q | None:
+    """Which Inbox rows are shown; None for all of them."""
     people = blocked_ids(viewer_id)
     if not people:
-        return queryset
+        return None
     owned = TeamMaster.objects.filter(owner_id__in=people)
     by_the_owner = Exists(owned.filter(team_id=OuterRef("team_id"), owner_id=OuterRef("sender_id")))
     # What stays, spelled out: `NOT` over a column that may be null would lose rows.
-    return queryset.filter(
+    return (
         ~Q(item_type=_NOTICE)
         | Q(sender_id__isnull=True)
         | ~Q(sender_id__in=people)
         | Q(item_optionals__has_key=ANSWER_KEY)
-        | by_the_owner
+        | Q(by_the_owner)
     )
 
 
@@ -130,7 +163,7 @@ def quiet_inbox_ids(items) -> set[int]:
         i
         for i in items
         if i.sender_id in people
-        and i.item_type not in _BETWEEN_TEAMS
+        and i.item_type not in _ALWAYS_ANNOUNCED
         and ANSWER_KEY not in (i.item_optionals or {})
         # A reminder the reader set themselves names the message's author as its sender.
         and (i.item_type == _NOTICE or i.item_type not in ACTIVITY_INBOX_ITEM_TYPES)

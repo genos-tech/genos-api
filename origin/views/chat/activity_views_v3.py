@@ -687,6 +687,8 @@ class ActivityReadAllView(AuthenticatedAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             qs = qs.filter(channel_id=channel_uuid)
+        # A row a block hides was not on screen: it is unread when it is back.
+        qs = block_effects.not_from(qs, block_effects.blocked_ids(request.user.id), "actor_id")
         updated = qs.update(is_read=True)
         return Response({"updated": updated}, status=status.HTTP_200_OK)
 
