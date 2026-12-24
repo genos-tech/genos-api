@@ -218,7 +218,10 @@ def export_team(team_id, out: Path, *, include_emails: bool = False) -> dict:
                     "size_bytes": a.size_bytes,
                     "file": w.copy_file("message", m.id, a.file.name, a.original_name),
                 }
-                for a in MessageAttachment.objects.filter(message=m)
+                # A deleted message's files are not handed out (MIP-3671).
+                for a in MessageAttachment.objects.filter(
+                    message=m, message__deleted_at__isnull=True
+                )
             ]
             yield {
                 "message_id": str(m.id),
