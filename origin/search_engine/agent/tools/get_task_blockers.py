@@ -33,7 +33,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools import ancestor_rule, task_access
@@ -44,6 +43,7 @@ from origin.search_engine.agent.tools.base import (
     ToolForbidden,
 )
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 
 
 def _hydrate_ref(dep_id: int, other: TaskMaster) -> dict[str, Any]:
@@ -91,13 +91,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Per-edge ACL set: projects the caller can see at all. The OTHER
     # endpoint of each dependency must live in one of these projects;
     # cross-project edges to a project the caller isn't in are redacted.
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     # None = flag off. Only the projects the caller is in: an edge into any other project is redacted
     # (and counted) whatever the task there reads as, so the rule never tells what a hidden task is.

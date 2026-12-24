@@ -6,9 +6,8 @@ remain?" without fetching individual task records.
 
 ACL contract:
   * Tenant guard: project.team_id must equal ctx.team_id.
-  * Membership guard: ctx.user_id must appear in ProjectMembers for the
-    requested project.  Statistics for a project the user isn't a member
-    of are not returned — even though the counts themselves don't contain
+  * Membership guard: ctx.user_id must be on the requested project, or own
+    it (`project_scope`).  Statistics for any other project are not returned — even though the counts themselves don't contain
     any user-authored text, enumerating task volumes for inaccessible
     projects would still leak organisational structure.
 """
@@ -17,10 +16,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.services.hidden_scope import project_hidden_from
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
@@ -52,11 +52,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # counts toward the refusal alarm.
         raise ToolForbidden(f"Project {project_id} not found.")
 
-    is_member = ProjectMembers.objects.filter(
-        project_id=project_id,
-        attendee_id=ctx.user_id,
-    ).exists()
-    if not is_member:
+    if project_id not in member_or_owned_project_ids(ctx):
         raise ToolForbidden(
             f"Not authorized to access project {project_id}. You are not a member of that project."
         )

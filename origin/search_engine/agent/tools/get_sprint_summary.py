@@ -13,7 +13,7 @@ sprint_id filter is the canonical scope.
 
 ACL contract:
   * Tenant guard: sprint.team_id == ctx.team_id.
-  * Membership guard: sprint.project_id is in caller's ProjectMembers.
+  * Membership guard: the caller is on the sprint's project, or owns it (`project_scope`).
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from typing import Any
 
 from django.db.models import Count, Q
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.sprint_status import derive_status
 from origin.services.user_time import today_for_user_id
@@ -60,11 +60,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if in_deleted_project(sprint):
         # MIP-1621 (flag `AGENT_PARITY_FOLLOWUPS`): a sprint of a soft-deleted project reads as a missing one.
         raise ToolError(not_found)
-    is_member = ProjectMembers.objects.filter(
-        project_id=sprint.project_id,
-        attendee_id=ctx.user_id,
-    ).exists()
-    if not is_member:
+    if sprint.project_id not in member_or_owned_project_ids(ctx):
         raise ToolForbidden(not_found)
 
     today = today_for_user_id(ctx.user_id)

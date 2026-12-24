@@ -18,8 +18,8 @@ say "look at A first" while the dashboard says "look at B first".
 
 ACL contract:
   * Tenant guard: ctx.team_id.
-  * Scope: `assignee_id == ctx.user_id` AND the task's project is in
-    ctx.user_id's `ProjectMembers` set.
+  * Scope: `assignee_id == ctx.user_id` AND ctx.user_id is on the task's project, or
+    owns it (`project_scope`).
   * `status NOT IN ("Closed", "Deleted")` — focus is on actionable work.
 
 `delivery` filter (MIP-687), read from `TaskDelivery`:
@@ -37,11 +37,11 @@ from __future__ import annotations
 from functools import cmp_to_key
 from typing import Any
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliveryState
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
@@ -69,13 +69,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if delivery is not None and delivery not in _DELIVERY_FILTERS:
         raise ToolError(f"`delivery` must be one of {list(_DELIVERY_FILTERS)} (got {delivery!r}).")
 
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     today = today_for_user_id(ctx.user_id)
 

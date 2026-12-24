@@ -17,8 +17,8 @@ Differences from `get_project_summary`:
 
 ACL contract:
   * Tenant guard: ctx.team_id.
-  * Membership scope: every task counted lives in a project where
-    ctx.user_id is a `ProjectMembers` row.
+  * Membership scope: every task counted lives in a project ctx.user_id is on, or
+    owns (`project_scope`).
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ from typing import Any
 
 from django.db.models import Count, Q
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext
+from origin.search_engine.agent.tools.project_scope import member_or_owned_projects
 from origin.services.user_time import today_for_user_id
 
 _STATUS_LABELS = ["Open", "WIP", "Blocked", "Pending", "Closed", "Rejected", "Deleted"]
@@ -43,13 +43,7 @@ _PER_PROJECT_LIMIT = 10
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_projects = list(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", "project__project_name")
-    )
+    member_projects = list(member_or_owned_projects(ctx).values_list("project_id", "project_name"))
     member_project_ids = {pid for pid, _ in member_projects}
     project_name_by_id: dict[int, str | None] = {pid: name for pid, name in member_projects}
 

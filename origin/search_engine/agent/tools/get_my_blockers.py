@@ -36,10 +36,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.services.task_status_values import FINISHED_STATUSES
 
 _INACTIVE_STATUSES = list(FINISHED_STATUSES)
@@ -71,13 +71,7 @@ def _serialize_edge(dep_id: int, other: TaskMaster) -> dict[str, Any]:
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG001
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     # None = flag off: every filter below is the old one.
     rule = (

@@ -24,6 +24,7 @@ from origin.models.common.mention_group_models import MentionGroupLink
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.search_engine.agent.tools import group_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.services.hidden_scope import project_hidden_from
 
 
@@ -51,7 +52,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolForbidden(f"Project {project_id} not found.")
 
     memberships = ProjectMembers.objects.filter(project_id=project_id).select_related("attendee")
-    if not any(str(m.attendee_id) == ctx.user_id for m in memberships):
+    if project_id not in member_or_owned_project_ids(ctx):
         raise ToolForbidden(
             f"Not authorized to access project {project_id}. You are not a member of that project."
         )
