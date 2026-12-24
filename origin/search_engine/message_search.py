@@ -57,6 +57,7 @@ _TOKEN = re.compile(r"[^\W_]+")
 _LETTER = re.compile("(?s).[\u0300-\u036f\u3099\u309a\uff9e\uff9f]*")
 # What an English word form adds to the word.
 _ENDINGS = re.compile(r"s|es|d|ed|ings?|ers?|ly|ments?|(?:at)?ions?|[b-df-hj-np-tv-z](?:ed|ing)")
+_LONGEST_ENDING = len("ations")
 
 
 def words_of(query: str) -> list[str]:
@@ -155,7 +156,8 @@ def _is_form(term: str, word: str, folded: str) -> bool:
 def _stems(word: str) -> set[str]:
     """What an English word can be a form of, itself among them."""
     word = re.sub(r"ie[sd]$", "y", word)
-    stems = {word} | {word[:i] for i in range(2, len(word)) if _ENDINGS.fullmatch(word[i:])}
+    ends = range(max(2, len(word) - _LONGEST_ENDING), len(word))
+    stems = {word} | {word[:i] for i in ends if _ENDINGS.fullmatch(word[i:])}
     return stems | {stem[:-1] for stem in stems if len(stem) > 2 and stem.endswith("e")}
 
 
