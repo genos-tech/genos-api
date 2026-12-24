@@ -116,7 +116,7 @@ class Base(BaseAPITestCase):
 
     def call(self, user, method, url, data=None):
         self.authenticate(user)
-        if data is None:
+        if data is None or method == "get":
             return getattr(self.client, method)(url)
         # `json.dumps` writes half a character as an escape, like a browser does.
         return getattr(self.client, method)(url, json.dumps(data), content_type="application/json")
