@@ -345,6 +345,60 @@ class TaskQuestionsTests(BaseAPITestCase):
         with override_settings(AGENT_QUESTIONS=False):
             self.assertEqual(self._rest(self.user).json(), {"questions": [], "count": 0})
 
+    # -- which app asked (MIP-3618) ---------------------------------------------------------
+
+    def _ask_from(self, user, via):
+        return self._call(
+            "add_comment",
+            {
+                "task_id": self.task.task_id,
+                "body_text": "Blocked on a call.",
+                "question": {"text": "Ship on Friday?"},
+            },
+            user=user,
+            via=via,
+        )
+
+    def test_rest_says_which_of_the_readers_own_apps_asked(self):
+        via = {"kind": "oauth", "connection_id": "c1", "client_name": "My client", "app": "claude"}
+        self._ask_from(self.user, via)
+        [row] = self._rest(self.user).json()["questions"]
+        self.assertEqual(row["asked_via"], via)
+
+    def test_rest_gives_only_the_kind_and_app_of_another_members_app(self):
+        key = {"kind": "api_key", "key_id": "k1", "key_name": "my-laptop", "key_prefix": "gk_ab"}
+        for stored, shown in (
+            ({**key, "app": "chatgpt"}, {"kind": "api_key", "app": "chatgpt"}),
+            (key, {"kind": "api_key"}),
+        ):
+            with self.subTest(shown=shown):
+                asked = self._ask_from(self.user2, stored)
+                res = self._rest(self.user)
+                row = next(
+                    r for r in res.json()["questions"] if r["comment_id"] == asked["comment_id"]
+                )
+                self.assertEqual(row["asked_via"], shown)
+                self.assertNotIn("my-laptop", res.content.decode())
+                self.assertNotIn("gk_ab", res.content.decode())
+
+    def test_rest_says_nothing_when_the_app_is_not_known(self):
+        asked = self._ask()
+        TaskQuestion.objects.filter(comment_id=asked["comment_id"]).update(ask_via=None)
+        [row] = self._rest(self.user).json()["questions"]
+        self.assertIsNone(row["asked_via"])
+
+    def test_rest_says_which_app_asked_on_answered_and_closed_rows_too(self):
+        via = {"kind": "oauth", "app": "claude"}
+        answered = self._ask_from(self.user2, via)
+        self._answer(answered)
+        closed = self._ask_from(self.user2, via)
+        self._set_status(self.task, "Closed")
+        rows = self._rest(self.user, include_answered="1").json()["answered"]
+        self.assertEqual(
+            {r["comment_id"]: r["asked_via"] for r in rows},
+            {answered["comment_id"]: via, closed["comment_id"]: via},
+        )
+
     # -- closed with the task (MIP-3348) ----------------------------------------------------
 
     def _set_status(self, task, status):
