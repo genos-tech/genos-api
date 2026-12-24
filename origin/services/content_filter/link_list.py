@@ -45,6 +45,8 @@ def clean_host(raw: str) -> str | None:
     if len(host) > 253:
         return None
     if not host.isascii():
+        if host.count(".") > 20:  # slow to convert, and none is listed
+            return None
         try:
             host = host.encode("idna").decode("ascii").lower()
         except UnicodeError:
