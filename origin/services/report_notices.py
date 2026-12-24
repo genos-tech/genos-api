@@ -283,14 +283,15 @@ def _written_at(copy: dict, author, language: str) -> str:
     """When the item was written, as its author's own app shows it: in the zone their browser
     reported (`timezone`), which is what stamps their messages, else the one they picked in their
     profile. With neither, UTC, and it says so."""
-    try:
-        when = datetime.fromisoformat(copy.get("sentAt") or "")
-    except (TypeError, ValueError):
-        return ""
     zone = next(
         (z for z in (author.timezone, author.current_location) if is_valid_timezone(z)), None
     )
-    local = when.astimezone(ZoneInfo(zone) if zone else UTC)
+    try:
+        when = datetime.fromisoformat(copy.get("sentAt") or "")
+        local = when.astimezone(ZoneInfo(zone) if zone else UTC)
+    except (TypeError, ValueError, OverflowError):
+        # Not a time, or one no calendar here can show in that zone.
+        return ""
     if language == "ja":
         stamp = f"{local:%Y/%m/%d %H:%M}"
         return stamp if zone else f"{stamp}（UTC）"
