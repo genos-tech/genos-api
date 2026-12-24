@@ -161,7 +161,7 @@ class ChannelListLatestAndUnreadTests(BaseAPITestCase):
     # ── the shape that keeps the plan cheap ──────────────────────────────
 
     def test_the_read_cursor_lookup_is_correlated_to_the_chat_not_to_each_message(self):
-        sql = str(_annotate_unread(Channel.objects.all(), self.user).query)
+        sql = str(_annotate_unread(Channel.objects.all(), self.user, cutoff=None).query)
         cursor = re.search(r'FROM "origin_readcursor".*?LIMIT 1', sql, re.S)
         self.assertIsNotNone(cursor, sql)
         text = cursor.group(0)

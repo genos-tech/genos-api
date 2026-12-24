@@ -198,12 +198,12 @@ class CreateAndReadTests(_AlsoSendBase):
         self.assertEqual(unread_badge._unread_chats(self.user3.id, str(self.team.team_id)), 0)
         self._send(self.user2, parent=self.root)
         row = _annotate_latest_and_unread(
-            Channel.objects.filter(pk=self.channel.pk), self.user3
+            Channel.objects.filter(pk=self.channel.pk), self.user3, cutoff=None
         ).get()
         self.assertEqual((row._unread_count, row._latest_seq), (0, self.root.seq))
         reply = self._also()
         row = _annotate_latest_and_unread(
-            Channel.objects.filter(pk=self.channel.pk), self.user3
+            Channel.objects.filter(pk=self.channel.pk), self.user3, cutoff=None
         ).get()
         self.assertEqual((row._unread_count, row._latest_seq), (1, reply.seq))
         self.assertEqual(unread_badge._unread_chats(self.user3.id, str(self.team.team_id)), 1)
