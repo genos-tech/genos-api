@@ -52,7 +52,7 @@ class TheHelper(McpBase):
         )
 
     def test_no_change_needs_no_reason(self):
-        self.assertIsNone(status_reason_error("Open", "Open", None))
+        self.assertIsNone(status_reason_error("Open", "Open", None, team_id=None))
         self.assertIsNone(
             post_status_change_comment(
                 task_id=self.task.task_id,
@@ -66,7 +66,7 @@ class TheHelper(McpBase):
 
     def test_a_missing_blank_or_non_text_reason_is_suggested_not_refused(self):
         for raw in (None, "", "   ", "\n\t", 5, ["x"], "‮\x00"):
-            self.assertIsNone(status_reason_error("Open", "Closed", raw))
+            self.assertIsNone(status_reason_error("Open", "Closed", raw, team_id=None))
             (entry,) = status_reason_suggestions("Open", "Closed", raw)
             # The shape MIP-2015's organize suggestions use: kind, message, candidates.
             self.assertEqual(set(entry), {"kind", "message", "candidates"})
@@ -96,9 +96,12 @@ class TheHelper(McpBase):
         self.assertEqual(comments_of(self.task.task_id), [])
 
     def test_a_long_reason_is_refused_not_cut(self):
-        self.assertIsNone(status_reason_error("Open", "Closed", "x" * STATUS_REASON_MAX))
+        self.assertIsNone(
+            status_reason_error("Open", "Closed", "x" * STATUS_REASON_MAX, team_id=None)
+        )
         self.assertIn(
-            "too long", status_reason_error("Open", "Closed", "x" * (STATUS_REASON_MAX + 1))
+            "too long",
+            status_reason_error("Open", "Closed", "x" * (STATUS_REASON_MAX + 1), team_id=None),
         )
 
     def test_the_reason_is_one_clean_line(self):

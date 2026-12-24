@@ -162,6 +162,7 @@ from origin.views.common.report_block_views import (
     ReportDeleteItemView,
     ReportsView,
     ReportView,
+    TextCheckView,
 )
 from origin.views.common.runtime_config_views import RuntimeConfigView
 from origin.views.common.sample_data_views import SampleDataView
@@ -1110,5 +1111,6 @@ urlpatterns = [
         AllowedWordView.as_view(),
         name="allowed_word",
     ),
+    path("api/v3/text-check/", TextCheckView.as_view(), name="text_check"),
     path("api/v2/getPageTitle/", PageTitleView.as_view(), name="get_page_title"),
 ]

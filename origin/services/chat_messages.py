@@ -44,6 +44,7 @@ from origin.services import (
 )
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
+from origin.services.content_filter import REFUSED_STATUS, check_text
 from origin.services.deleted_account_channel_owners import acts_as_owner
 from origin.views.utils.scope_guards import can_name_task
 
@@ -129,6 +130,11 @@ class SentMessage(NamedTuple):
     activities: list
 
 
+def _check_content(channel, body, body_text) -> None:
+    if refusal := check_text(body, body_text, team_id=channel.team_id):
+        raise ChatWriteRefused(refusal.payload, REFUSED_STATUS)
+
+
 def send_message(
     actor,
     channel_id,
@@ -155,6 +161,7 @@ def send_message(
     channel = writable_chat(actor, channel_id)
     if body is None or not isinstance(body, list):
         _refuse(BODY_REFUSAL)
+    _check_content(channel, body, body_text)
     parent_id = parent_id or None
     metadata = metadata or {}
     if not isinstance(metadata, dict):
@@ -212,6 +219,7 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
         _refuse("Cannot edit a deleted message.")
     if body is None or not isinstance(body, list):
         _refuse(BODY_REFUSAL)
+    _check_content(message.channel, body, body_text)
 
     # Body change + mention re-sync must be atomic — otherwise a
     # crash between the body save and the mention delete leaves the
