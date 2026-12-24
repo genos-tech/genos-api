@@ -6,9 +6,13 @@ team that does not exist.
 
 A deleted team takes none from anyone (MIP-3643), and no personal note or note folder either: the
 note creates ask the same guard.
+
+Moving a to-do to another day makes that day in the to-do's team, so it asks the same thing, on the
+route and in `update_todo_item`.
 """
 
 import uuid
+from datetime import timedelta
 
 from django.utils import timezone
 
@@ -16,6 +20,8 @@ from origin.models.chat.todo_models import ToDoCategory, ToDoGroup, ToDoItem, To
 from origin.models.common.team_models import TeamMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMembers
+from origin.search_engine.agent.tools import ToolContext, ToolForbidden
+from origin.search_engine.agent.tools.update_todo_item import UPDATE_TODO_ITEM
 from origin.services.external_grants import add_external_participants
 from origin.tests.cross_team_fixtures import CrossTeamTestCase
 
@@ -198,3 +204,102 @@ class TodoCreateTeamTests(CrossTeamTestCase):
                 self.assertEqual(res.status_code, 404, res.data)
         after = (PersonalNoteMaster.objects.count(), PersonalNoteFolder.objects.count())
         self.assertEqual(after, before)
+
+
+class TodoDayMoveTeamTests(CrossTeamTestCase):
+    def setUp(self):
+        super().setUp()
+        self.day = timezone.now().date() - timedelta(days=3)
+        self.next_day = self.day + timedelta(days=1)
+
+    def _todo(self, user, team="team_a"):
+        team = self.team_a if team == "team_a" else team
+        group = ToDoGroup.objects.create(team=team, user=user, local_date=self.day)
+        return ToDoItem.objects.create(group=group, title="Buy milk")
+
+    def _guest(self):
+        guest = self._user("guest")
+        ProjectMembers.objects.create(team=self.team_a, project=self.project, attendee=guest)
+        return guest
+
+    def _shared_person(self):
+        _, grant = self.shared_chat()
+        add_external_participants(grant, [self.b_viewer.id], self.b_owner)
+        return self.b_viewer
+
+    def _delete_team_a(self):
+        TeamMaster.objects.filter(team_id=self.team_a.team_id).update(is_deleted=True)
+
+    def _patch(self, user, item, **body):
+        self.authenticate(user)
+        return self.client.patch(f"{ITEMS}{item.item_id}/", body, format="json")
+
+    def _move(self, user, item):
+        return self._patch(user, item, local_date=self.next_day.isoformat(), title="Moved")
+
+    def _tool(self, user, item):
+        ctx = ToolContext(team_id=str(self.team_a.team_id), user_id=str(user.id))
+        args = {"item_id": item.item_id, "target_date": self.next_day.isoformat(), "title": "Moved"}
+        return UPDATE_TODO_ITEM.run(args, ctx)
+
+    def _unknown_team_answer(self, user):
+        self.authenticate(user)
+        body = {"team_id": str(uuid.uuid4()), "local_date": self.day.isoformat(), "title": "T"}
+        res = self.client.post(ITEMS, body, format="json")
+        return res.status_code, res.data
+
+    def _assert_nothing_written(self, item):
+        item.refresh_from_db()
+        self.assertEqual((item.title, item.group.local_date), ("Buy milk", self.day))
+        self.assertFalse(
+            ToDoGroup.objects.filter(user=item.group.user, local_date=self.next_day).exists()
+        )
+
+    def _assert_move_refused(self, user, item):
+        with self.subTest(user=user.username, surface="route"):
+            res = self._move(user, item)
+
+            self.assertEqual((res.status_code, res.data), self._unknown_team_answer(user))
+            self.assertEqual(res.status_code, 404)
+            self._assert_nothing_written(item)
+        with self.subTest(user=user.username, surface="tool"):
+            with self.assertRaisesMessage(ToolForbidden, "Team not found."):
+                self._tool(user, item)
+            self._assert_nothing_written(item)
+
+    def test_a_person_who_takes_no_part_in_the_team_moves_nothing(self):
+        self._assert_move_refused(self.c_owner, self._todo(self.c_owner))
+
+    def test_nobody_moves_a_todo_of_a_deleted_team(self):
+        people = (self.a_owner, self.a_viewer, self._guest(), self._shared_person())
+        items = [self._todo(user) for user in people]
+        self._delete_team_a()
+
+        for user, item in zip(people, items):
+            self._assert_move_refused(user, item)
+
+    def test_a_todo_with_no_team_is_not_moved(self):
+        item = self._todo(self.a_viewer, team=None)
+
+        res = self._move(self.a_viewer, item)
+
+        self.assertEqual(res.status_code, 404, res.data)
+        self._assert_nothing_written(item)
+
+    def test_whoever_takes_part_moves_their_todo(self):
+        for user in (self.a_owner, self.a_viewer, self._guest(), self._shared_person()):
+            with self.subTest(user=user.username, surface="route"):
+                item = self._todo(user)
+
+                res = self._move(user, item)
+
+                self.assertEqual(res.status_code, 200, res.data)
+                item.refresh_from_db()
+                self.assertEqual(item.group.local_date, self.next_day)
+            with self.subTest(user=user.username, surface="tool"):
+                item.group.local_date = self.day
+                item.group.save(update_fields=["local_date"])
+
+                out = self._tool(user, item)
+
+                self.assertEqual(out["local_date"], self.next_day.isoformat())
