@@ -42,7 +42,6 @@ from origin.serializers.task.task_serializers import *
 from origin.services import (
     after_save,
     automation_engine,
-    content_filter,
     message_mention_view,
     realtime_push,
     task_ancestry,
@@ -55,6 +54,7 @@ from origin.services.activity_minimal_card import (
 )
 from origin.services.archive import archived_project_response, archived_task_response
 from origin.services.channel_scope import chat_member_q
+from origin.services.content_filter import REFUSED_STATUS, check_text
 from origin.services.create_correlation import KIND_TASK, create_once
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
 from origin.services.github_webhooks import ensure_webhooks_for_links
@@ -3069,10 +3069,8 @@ def _comment_via_by_comment_id(task_id: int, viewer_id) -> dict[int, dict | None
 
 def _refused_comment(request, task_id) -> Response | None:
     """The answer to a comment the check before sending refuses, or None (MIP-3630)."""
-    refusal = content_filter.check_text(
-        request.data.get("comment_body"), team_id=partial(task_team_id, task_id)
-    )
-    return Response(refusal.payload, status=content_filter.STATUS) if refusal else None
+    refusal = check_text(request.data.get("comment_body"), team_id=partial(task_team_id, task_id))
+    return Response(refusal.payload, status=REFUSED_STATUS) if refusal else None
 
 
 class TaskCommentsView(AuthenticatedAPIView):

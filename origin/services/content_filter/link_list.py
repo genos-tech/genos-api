@@ -25,6 +25,8 @@ RECORD = 6
 # A listed host with this many listed hosts under it is a hosting service, not one scam page: its
 # pages are listed one by one, and the service itself is left out.
 SHARED_HOST_CHILDREN = 20
+# Of a longer host only the whole and its last labels are looked up. Hardly any listed host has more.
+MOST_LABELS = 10
 
 _IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 _HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9_-]{1,63}\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})")
@@ -71,7 +73,7 @@ def keys_for(host: str, rest: str) -> Iterator[str]:
     yield host
     if not _IPV4.fullmatch(host):
         labels = host.split(".")
-        for start in range(1, len(labels) - 1):
+        for start in range(max(1, len(labels) - MOST_LABELS), len(labels) - 1):
             yield ".".join(labels[start:])
     if rest:
         yield host + rest

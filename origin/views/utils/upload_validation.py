@@ -197,7 +197,7 @@ def check_attachment_upload(
     ext = _stored_ext(original)
     head = read_head(file)
     if refusal := content_filter.check_file(original, head):
-        return None, Response(refusal.payload, status=content_filter.STATUS)
+        return None, Response(refusal.payload, status=content_filter.REFUSED_STATUS)
     mime = _attachment_mime(head, ext)
     file.name = _generated_name(ext)
     strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)

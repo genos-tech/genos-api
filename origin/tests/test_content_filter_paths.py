@@ -65,7 +65,7 @@ class Base(TaskNoteBase):
 
     def request(self, method, url, data):
         res = getattr(self.client, method)(url, data, format="json")
-        if res.status_code == content_filter.STATUS:
+        if res.status_code == content_filter.REFUSED_STATUS:
             self.assertEqual(set(res.data), {"error", "code", "found"})
             return res.data["error"]
         self.assertLess(res.status_code, 300, res.data)
@@ -297,5 +297,6 @@ class TextCheck(Base):
     def test_a_wrong_team_id_and_nobody_signed_in(self):
         self.assertEqual(self.check(CLEAN, "x").status_code, 400)
         self.assertEqual(self.check(None).status_code, 200)
+        self.assertEqual(self.check("a" * 200_001).status_code, 413)
         self.unauthenticate()
         self.assertEqual(self.check(CLEAN).status_code, 401)

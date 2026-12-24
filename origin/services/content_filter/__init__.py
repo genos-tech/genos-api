@@ -33,7 +33,7 @@ from origin.services.report_and_block import enabled
 
 LINK, FILE, WORD = "link", "file", "word"
 KINDS = (LINK, FILE, WORD)
-STATUS = 422
+REFUSED_STATUS = 422
 
 _SENTENCES = {
     LINK: (

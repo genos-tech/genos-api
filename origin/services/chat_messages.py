@@ -31,13 +31,13 @@ from django.utils import timezone
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageMention
 from origin.services import (
     chat_drafts,
-    content_filter,
     message_tombstone,
     message_via,
     thread_summary_cleanup,
 )
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
+from origin.services.content_filter import REFUSED_STATUS, check_text
 from origin.services.deleted_account_channel_owners import acts_as_owner
 from origin.views.utils.scope_guards import can_name_task
 
@@ -123,8 +123,8 @@ class SentMessage(NamedTuple):
 
 
 def _check_content(channel, body, body_text) -> None:
-    if refusal := content_filter.check_text(body, body_text, team_id=channel.team_id):
-        raise ChatWriteRefused(refusal.payload, content_filter.STATUS)
+    if refusal := check_text(body, body_text, team_id=channel.team_id):
+        raise ChatWriteRefused(refusal.payload, REFUSED_STATUS)
 
 
 def send_message(

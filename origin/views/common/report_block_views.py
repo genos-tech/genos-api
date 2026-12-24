@@ -304,15 +304,19 @@ class TextCheckView(_Base):
     the answer tells nobody else what they are."""
 
     throttle_classes = with_defaults(TextCheckThrottle)
+    MAX_CHARS = 200_000  # one comment, with its formatting
 
     def post(self, request):
         team_id = as_uuid(request.data.get("teamId"))
         if team_id is None:
             raise Refused("`teamId` is not an id.")
+        body = request.data.get("body")
+        if len(json.dumps(body)) > self.MAX_CHARS:
+            raise Refused("The text is too long for one comment.", status=413, code="too_long")
         refusal = content_filter.check_text(
-            request.data.get("body"),
+            body,
             team_id=lambda: team_id if _takes_part_in(request.user, team_id) else None,
         )
         if refusal:
-            return Response(refusal.payload, status=content_filter.STATUS)
+            return Response(refusal.payload, status=content_filter.REFUSED_STATUS)
         return Response({"ok": True})

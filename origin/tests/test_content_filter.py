@@ -58,6 +58,7 @@ class LinkTests(SimpleTestCase):
             "see http://EVIL.example.com:8080/pay?x=1#top.",
             "(https://www.evil.example.com/)",
             "evil.example.com/login",
+            "https://" + "a." * 60 + "evil.example.com",
             "open evil.example.com now",
             "https://google.com@evil.example.com/",
             "https:\\\\evil.example.com\\a",
