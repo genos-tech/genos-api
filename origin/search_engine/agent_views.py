@@ -225,7 +225,7 @@ from origin.services.webpush_dispatch import schedule_push_to_user
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.foreign_team_scope import aligned_team
 from origin.views.utils.request_validators import body_object, refuse_non_string_fields
-from origin.views.utils.scope_guards import participates_in_team
+from origin.views.utils.scope_guards import participates_in_live_team, participates_in_team
 
 log = logging.getLogger(__name__)
 
@@ -1321,7 +1321,7 @@ class AgentAskView(AuthenticatedAPIView):
         # an aspiration rather than a fact — and the agent surface reads
         # far more than the REST one, through tools whose own ACL notes
         # assume the team is already established.
-        if not participates_in_team(team_id, user_id):
+        if not participates_in_live_team(team_id, user_id):
             if str(team_id) != str(claimed_team):
                 # The team was substituted, not named: refusing it by name would tell the person about a team they
                 # never sent. The restore route answers the task's own words here, and so does this.
@@ -2614,8 +2614,9 @@ class AgentDecideView(AuthenticatedAPIView):
             )
 
         # Someone removed from the team since the pause may not act in it (MIP-2613): the
-        # write tools' own checks do not all cover this. The same answer as an ask.
-        if not participates_in_team(run.team_id, run.user_id):
+        # write tools' own checks do not all cover this. The same for a team deleted since
+        # (MIP-3681). The same answer as an ask.
+        if not participates_in_live_team(run.team_id, run.user_id):
             return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
 
         refusal = _approval_gate(run, approval_token)
@@ -3506,7 +3507,7 @@ class NoteSummaryView(AuthenticatedAPIView):
         # The tenant check: the caller must take part in the team the body names (the gate `/ask/`
         # has), and the note is looked up only inside it. Anything else is the answer a missing
         # note gets, so neither a team id nor a note id can be probed (MIP-1516).
-        if not participates_in_team(team_id, user_id):
+        if not participates_in_live_team(team_id, user_id):
             return Response({"error": NOTE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
 
         chosen = _resolve_choice_for(request.user)
@@ -3687,6 +3688,11 @@ class ThreadSummaryView(AuthenticatedAPIView):
             )
 
         force = bool(data.get("force_regenerate"))
+
+        # The gate `/ask/` and the note summary have: the summary is metered and its session is
+        # looked up under the team the body names.
+        if not participates_in_live_team(team_id, user_id):
+            return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
 
         # Resolve LLM choice up-front so both the quota key and the
         # actual generation use the same model.
@@ -4862,9 +4868,9 @@ def _pending_card_of(session: AgentSession, run: AgentRun) -> dict[str, Any] | N
     raises: a card that cannot be built costs the buttons, not the whole conversation.
     """
     try:
-        if not participates_in_team(run.team_id, run.user_id) or not session_scope.object_readable(
-            session, run.user_id
-        ):
+        if not participates_in_live_team(
+            run.team_id, run.user_id
+        ) or not session_scope.object_readable(session, run.user_id):
             return None
         step = pending_step_of(run)
         if step is None or run.pending_approval_token is None or _approval_expired(step):
