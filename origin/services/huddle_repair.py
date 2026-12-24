@@ -8,9 +8,9 @@ code of ours runs. So every pass asks LiveKit itself:
 * a huddle in a chat that is gone or archived ends;
 * people who came or left without us hearing are marked so, and whoever may not be in is put out;
 * somebody who is in two calls stays in the one they came into last;
-* one person alone for `ALONE_AFTER` ends the huddle, and so does a call that has run for
-  HUDDLES_MAX_CALL_HOURS or whose team is clearly over its monthly minutes (MIP-3552), and every
-  call does when all teams together are over the total (MIP-3553).
+* one person alone for `ALONE_AFTER` ends the huddle (their "Stay" starts that time again), and so
+  does a call that has run for HUDDLES_MAX_CALL_HOURS or whose team is clearly over its monthly
+  minutes (MIP-3552), and every call does when all teams together are over the total (MIP-3553).
 
 It also alerts the operator, once a month, before that total is reached (`_warn_of_the_total`).
 
