@@ -660,6 +660,8 @@ export default defineRailway(() => {
       RETENTION_TASK_ACTIVITY_BODIES_DAYS: preserve(),
       RETENTION_TASK_ACTIVITIES_DAYS: preserve(),
       RETENTION_SECURITY_EVENT_NETWORK_DAYS: preserve(),
+      // MIP-3705: who changed a project, a sprint, a label or a tag, 365.
+      RETENTION_WORKSPACE_CHANGES_DAYS: preserve(),
       // MIP-3534: huddle records, 90 days after the call ended. Set it when huddles are switched on:
       // the privacy page states this period.
       RETENTION_HUDDLES_DAYS: preserve(),
