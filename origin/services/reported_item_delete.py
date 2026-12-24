@@ -92,7 +92,8 @@ def _delete_message(report: ContentReport, *, named: bool) -> bool:
     message = Message.objects.select_related("channel").filter(pk=report.item_key).first()
     if message is None or message.deleted_at is not None:
         return False
-    if message.channel.team_id != report.team_id:
+    # A report of a direct chat can be filed under another team than the chat's (MIP-3738).
+    if message.channel.kind != ChannelKind.DM and message.channel.team_id != report.team_id:
         raise _moved()
     if _is_card(message):
         raise _cannot_delete(

@@ -59,6 +59,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.task.task_question_models import TaskQuestion
 from origin.services import block_effects
 from origin.services.channel_scope import team_scope_q, user_channels_qs
+from origin.services.direct_chat_membership import openable_team_id
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,10 @@ def unread_badge_total(user_id, team_id=None) -> int | None:
     """
     try:
         team_id = _team_uuid(team_id)
+        if team_id:
+            # A push about a direct chat names the team it was started in, which its reader may
+            # have left (MIP-3736).
+            team_id = openable_team_id(user_id, team_id)
         return int(
             _unread_inbox(user_id, team_id)
             + _unread_chats(user_id, team_id)

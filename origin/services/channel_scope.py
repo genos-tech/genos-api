@@ -41,7 +41,7 @@ from origin.models.chat.unified_models import (
     ChannelKind,
     ChannelMember,
 )
-from origin.models.common.team_models import ExternalGrant, TeamMaster
+from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMembers
 from origin.services.external_grants import external_objects_by_type
 from origin.views.utils.scope_guards import on_team_q
@@ -158,6 +158,33 @@ def chat_member_q(user_id) -> Q:
     )
 
 
+def _departed_rows(**which):
+    """The `TeamMembers` rows of people who have LEFT a team: a soft-deleted row, and since then
+    neither the team's owner nor a guest on one of its projects."""
+    back_as_guest = ProjectMembers.objects.filter(
+        attendee_id=OuterRef("attendee_id"), project__team_id=OuterRef("team_id")
+    )
+    return (
+        TeamMembers.objects.filter(is_deleted=True, **which)
+        .exclude(team__owner_id=F("attendee_id"))
+        .exclude(Exists(back_as_guest))
+    )
+
+
+def departures(user_ids, team_ids) -> set[tuple[str, str]]:
+    """The `(user id, team id)` pairs, among these, of a person who has left the team."""
+    rows = _departed_rows(attendee_id__in=list(user_ids), team_id__in=list(team_ids))
+    return {(str(user), str(team)) for user, team in rows.values_list("attendee_id", "team_id")}
+
+
+def left_the_notes_team(team_id, chat_type, user_ids) -> set[str]:
+    """Of `user_ids`, a direct chat's readers, the ones a note of `team_id` in it is closed to:
+    `chat_note_member_q`'s clause for a caller that holds the readers as a set."""
+    if chat_type != ChannelKind.DM or not team_id:
+        return set()
+    return {user for user, _ in departures(user_ids, [team_id])}
+
+
 def chat_note_member_q(user_id) -> Q:
     """The chat notes `user_id` may open by being in their chat: a `Q` on `ChatNoteMaster`.
 
@@ -170,13 +197,23 @@ def chat_note_member_q(user_id) -> Q:
     A note opens when its channel is live, the channel's kind is the `chat_type` the note was
     filed under, and the person is a member of that channel by `chat_member_q` (a project chat is
     read by whoever is ON THE PROJECT: its channel-member row only mirrors that, and a stray row
-    opens nothing). An explicit grant or the note's owner are the note's own ACL, not the chat's:
-    callers add them.
+    opens nothing). A direct chat outlives a team (MIP-3736), a team's notes do not: one filed
+    under a team the person has left (`departures`) is not opened by the chat. An explicit grant
+    or the note's owner are the note's own ACL, not the chat's: callers add them.
 
     Fails closed on no user, as `chat_member_q` does.
     """
+    if not user_id:
+        return Q(pk__in=[])
     live_and_mine = Channel.objects.filter(chat_member_q(user_id), is_deleted=False).values("id")
-    return Q(channel_id__in=live_and_mine) & Q(chat_type=F("channel__kind"))
+    return (
+        Q(channel_id__in=live_and_mine)
+        & Q(chat_type=F("channel__kind"))
+        & ~Q(
+            chat_type=ChannelKind.DM,
+            team_id__in=_departed_rows(attendee_id=user_id).values("team_id"),
+        )
+    )
 
 
 def is_chat_member(channel_id, user_id) -> bool:

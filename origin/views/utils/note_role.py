@@ -6,7 +6,7 @@ from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMembers
-from origin.services.channel_scope import chat_note_member_q
+from origin.services.channel_scope import chat_note_member_q, departures
 
 NOTE_TYPE_PERSONAL = 1
 NOTE_TYPE_TASK = 2
@@ -349,7 +349,7 @@ def chat_note_reader_pairs(user_ids, note_ids) -> set[tuple[str, int]]:
     pairs = _explicit_pairs(who, NOTE_TYPE_CHAT, wanted)
     notes = list(
         ChatNoteMaster.objects.filter(note_id__in=wanted, channel_id__isnull=False).values_list(
-            "note_id", "channel_id", "chat_type"
+            "note_id", "channel_id", "chat_type", "team_id"
         )
     )
     if not notes:
@@ -357,15 +357,22 @@ def chat_note_reader_pairs(user_ids, note_ids) -> set[tuple[str, int]]:
     channels = {
         channel: (kind, project)
         for channel, kind, project in Channel.objects.filter(
-            id__in={c for _, c, _ in notes}, is_deleted=False
+            id__in={c for _, c, _, _ in notes}, is_deleted=False
         ).values_list("id", "kind", "project_id")
     }
     # The note's chat, when it is live and of the kind the note was filed under.
     chat_of = {
         note: channel
-        for note, channel, chat_type in notes
+        for note, channel, chat_type, _ in notes
         if channel in channels and channels[channel][0] == chat_type
     }
+    # A direct chat's note of a team the person has left is not opened by the chat (MIP-3736).
+    team_of = {
+        note: str(team)
+        for note, _, _, team in notes
+        if note in chat_of and channels[chat_of[note]][0] == ChannelKind.DM
+    }
+    left = departures(who, set(team_of.values())) if team_of else set()
     plain = {c for c in chat_of.values() if channels[c][0] != ChannelKind.PM}
     projects = {channels[c][1] for c in chat_of.values() if channels[c][0] == ChannelKind.PM}
     in_channel = (
@@ -394,7 +401,7 @@ def chat_note_reader_pairs(user_ids, note_ids) -> set[tuple[str, int]]:
             if (
                 (user, project) in on_project
                 if kind == ChannelKind.PM
-                else (user, channel) in in_channel
+                else (user, channel) in in_channel and (str(user), team_of.get(note)) not in left
             ):
                 pairs.add((user, note))
     return pairs

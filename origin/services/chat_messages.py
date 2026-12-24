@@ -37,6 +37,7 @@ from origin.models.chat.unified_models import (
 from origin.services import (
     chat_drafts,
     deleted_message_files,
+    direct_chat_host,
     message_tombstone,
     message_via,
     thread_summary_cleanup,
@@ -247,7 +248,9 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
         message.edited_at = timezone.now()
         update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
         # The mark says who wrote the text that is there now (MIP-1570, MIP-3517).
-        metadata = message_via.stamped(current_metadata)
+        metadata = direct_chat_host.keeping_mark(
+            message.metadata, message_via.stamped(current_metadata)
+        )
         if metadata != (message.metadata or {}):
             message.metadata = metadata
             update_fields.append("metadata")

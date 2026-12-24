@@ -10,6 +10,8 @@
 JSON Lines, one object per line, every set read with `queryset.iterator()` and written as it goes,
 so memory stays bounded however big the team is. Notes carry the BlockNote JSON and a Markdown body.
 Secrets are never exported: no tokens, key hashes, OAuth or webhook secrets, password data.
+A direct chat that either person has left the team from holds only what was written, and the files
+added, before that (`direct_chat_host`, MIP-3738).
 The security event for the run is written by the command, not here.
 """
 
@@ -98,6 +100,7 @@ def export_team(team_id, out: Path, *, include_emails: bool = False) -> dict:
     from origin.models.note.task_note_models import TaskNoteMaster
     from origin.models.project.prj_models import ProjectMaster, ProjectMembers
     from origin.models.task.task_models import TaskAttachments, TaskComments, TaskMaster
+    from origin.services.direct_chat_host import closed_from
 
     team = TeamMaster._base_manager.get(team_id=team_id)
     out.mkdir(parents=True, exist_ok=True)
@@ -209,8 +212,19 @@ def export_team(team_id, out: Path, *, include_emails: bool = False) -> dict:
             }
 
     def messages():
+        closed = closed_from(team.team_id)
         qs = Message.objects.filter(channel__team=team_id).order_by("channel_id", "seq")
         for m in qs.iterator(chunk_size=_CHUNK):
+            since = closed.get(m.channel_id)
+            if since and any(
+                at and at >= since for at in (m.ts_sent_at, m.edited_at, m.deleted_at)
+            ):
+                continue
+            # A deleted message's files are not handed out (MIP-3671).
+            added = MessageAttachment.objects.filter(message=m, message__deleted_at__isnull=True)
+            if since:
+                # A file added later does not take the message with it.
+                added = added.filter(ts_created_at__lt=since)
             files = [
                 {
                     "name": a.original_name,
@@ -218,10 +232,7 @@ def export_team(team_id, out: Path, *, include_emails: bool = False) -> dict:
                     "size_bytes": a.size_bytes,
                     "file": w.copy_file("message", m.id, a.file.name, a.original_name),
                 }
-                # A deleted message's files are not handed out (MIP-3671).
-                for a in MessageAttachment.objects.filter(
-                    message=m, message__deleted_at__isnull=True
-                )
+                for a in added
             ]
             yield {
                 "message_id": str(m.id),
