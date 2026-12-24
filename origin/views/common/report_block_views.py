@@ -28,6 +28,7 @@ from rest_framework.response import Response
 from origin.models.common.content_report_models import (
     ContentReport,
     ContentReportText,
+    ReportAudience,
     ReportStatus,
 )
 from origin.services import allowed_words, content_reports, user_blocks
@@ -36,6 +37,7 @@ from origin.services.reported_items import item_ids
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.common.object_body import TEXT_PARSERS
 from origin.views.utils.request_validators import as_uuid
 
 PAGE_SIZE = 50
@@ -52,6 +54,7 @@ class ReportAndBlockThrottle(WindowRateThrottle):
 class _Base(AuthenticatedAPIView):
     authentication_classes = [SessionJWTAuthentication]
     throttle_classes = with_defaults(ReportAndBlockThrottle)
+    parser_classes = TEXT_PARSERS  # the note and a word are stored as typed
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -130,16 +133,18 @@ class ReportsView(_Base):
         wanted = request.query_params.get("status", ReportStatus.OPEN)
         if wanted not in ReportStatus.values:
             raise Refused(f"`status` must be one of: {', '.join(ReportStatus.values)}.")
-        reports = content_reports.readable_reports(request.user).filter(status=wanted)
+        readable = content_reports.readable_reports(request.user)
+        reports = readable.filter(status=wanted)
         if "teamId" in request.query_params:
             team_id = as_uuid(request.query_params["teamId"])
             if team_id is None:
                 raise Refused("`teamId` is not an id.")
             reports = reports.filter(team_id=team_id)
         if "before" in request.query_params:
-            last = reports.filter(pk=as_uuid(request.query_params["before"])).first()
+            # Not looked up in `reports`: it may have been answered since the page was read.
+            last = readable.filter(pk=as_uuid(request.query_params["before"])).first()
             if last is None:
-                raise Refused("`before` is not a report of this list.")
+                raise Refused("`before` is not a report you can read.")
             reports = reports.filter(created_at__lte=last.created_at).exclude(
                 created_at=last.created_at, pk__gte=last.pk
             )
@@ -172,7 +177,11 @@ class ReportsView(_Base):
             {
                 "report": {
                     "id": str(report.pk),
-                    "goesTo": report.audience,
+                    "goesTo": (
+                        ReportAudience.SUPPORT
+                        if content_reports.goes_to_support(report)
+                        else ReportAudience.TEAM
+                    ),
                     "status": report.status,
                     "createdAt": _iso(report.created_at),
                 }

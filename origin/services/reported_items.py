@@ -7,20 +7,23 @@ person cannot open answers like an item that does not exist.
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any
 
 from django.http import Http404
 
 from origin.models.common.content_report_models import ReportKind
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services import chat_messages, collab_push
+from origin.services.html_note_limits import BODY_FORMAT_HTML
 from origin.services.report_and_block import NotFound, Refused, visible_person
 from origin.views.utils.note_role import (
     NOTE_TYPE_CHAT,
@@ -33,6 +36,8 @@ from origin.views.utils.scope_guards import can_access_task
 
 MAX_COPY_CHARS = 20_000
 MAX_FILES = 50
+MAX_ADDRESSES = 200
+MAX_ADDRESS_CHARS = 500
 
 # The names of an item's ids, in a request and in an answer, in the order `item_key` holds them.
 ID_FIELDS: dict[str, tuple[str, ...]] = {
@@ -57,7 +62,8 @@ class ReportedItem:
     kind: str
     key: str
     team_id: Any
-    # Who wrote it, or the reported person. None when nobody did, or nobody is known.
+    # Who wrote it, or the reported person, by our own records. None when nobody did, or when only
+    # the document says who did.
     author_id: Any
     copy: dict[str, Any]
 
@@ -84,7 +90,13 @@ def _text(body: Any, fallback: str = "") -> dict[str, Any]:
     return _cut(blocks_to_markdown(body) or fallback or "")
 
 
+def _storable(text: str) -> str:
+    """Without half characters, which cannot be encoded."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _cut(text: str) -> dict[str, Any]:
+    text = _storable(text)
     return {"text": text[:MAX_COPY_CHARS], "truncated": len(text) > MAX_COPY_CHARS}
 
 
@@ -170,8 +182,20 @@ def _task_comment(user, ids) -> ReportedItem:
     )
 
 
-def _document_comment(threads, ids) -> tuple[str, Any, dict[str, Any]]:
-    """`(comment id, author id, copy)` of one live comment in a document's threads."""
+_PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def comment_key(comment_id: str) -> str:
+    """A document comment's id as `item_key` holds it: itself, or its hash when it is not a short
+    plain id. The copy has the id itself."""
+    if _PLAIN_ID.fullmatch(comment_id):
+        return comment_id
+    return f"sha256-{hashlib.sha256(comment_id.encode()).hexdigest()}"
+
+
+def _document_comment(threads, ids) -> tuple[str, dict[str, Any]]:
+    """`(comment key, copy)` of one live comment in a document's threads. Who wrote it is only in the
+    copy: the document says so, and the server has no record of its own to decide by."""
     if threads is None:
         raise Refused(
             "The comment could not be read just now. Try again in a moment.",
@@ -185,17 +209,14 @@ def _document_comment(threads, ids) -> tuple[str, Any, dict[str, Any]]:
                 continue
             if isinstance(wanted, str) and wanted and comment.get("id") == wanted:
                 author = as_uuid(comment.get("userId"))
-                if author and not CustomUser.objects.filter(pk=author).exists():
-                    author = None
                 created = comment.get("createdAt")
                 return (
-                    wanted,
-                    author,
+                    comment_key(wanted),
                     {
                         **_text(comment.get("body")),
-                        "sentAt": created if isinstance(created, str) else None,
-                        # The document says who wrote it; the server has no record of its own.
-                        "authorFromDocument": True,
+                        "commentId": wanted[:MAX_ADDRESS_CHARS],
+                        "authorInDocument": str(author) if author else None,
+                        "sentAt": _storable(created)[:40] if isinstance(created, str) else None,
                     },
                 )
     raise NotFound
@@ -203,10 +224,8 @@ def _document_comment(threads, ids) -> tuple[str, Any, dict[str, Any]]:
 
 def _task_body_comment(user, ids) -> ReportedItem:
     task_id, team_id = _readable_task(user, ids)
-    comment_id, author, copy = _document_comment(collab_push.read_task_body_threads(task_id), ids)
-    return ReportedItem(
-        ReportKind.TASK_BODY_COMMENT, _key(task_id, comment_id), team_id, author, copy
-    )
+    comment, copy = _document_comment(collab_push.read_task_body_threads(task_id), ids)
+    return ReportedItem(ReportKind.TASK_BODY_COMMENT, _key(task_id, comment), team_id, None, copy)
 
 
 def _readable_note(user, ids):
@@ -221,6 +240,44 @@ def _readable_note(user, ids):
     return note_type, family, note
 
 
+class _Addresses(HTMLParser):
+    """Every address a page links to, loads from or sends to, in order, each once."""
+
+    _NAMES = frozenset(
+        {"href", "xlink:href", "src", "srcset", "poster", "data", "action", "formaction"}
+    )
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: dict[str, None] = {}
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            value = (value or "").strip()
+            if name not in self._NAMES or not value or value.startswith("#"):
+                continue
+            if value[:5].lower() == "data:":  # a file inside the page: its type, not its bytes
+                value = value[:100].split(",", 1)[0]
+            if len(self.found) < MAX_ADDRESSES:
+                self.found[_storable(value)[:MAX_ADDRESS_CHARS]] = None
+
+
+def _page(note_type: int, note_id: int) -> dict[str, Any]:
+    """What an HTML note's page has beyond its words: the version, and the addresses in it."""
+    from origin.services.html_notes import latest_revision
+
+    revision = latest_revision(note_type, note_id)
+    if revision is None:
+        return {}
+    page = _Addresses()
+    try:
+        page.feed(revision.html)
+        page.close()
+    except Exception:  # noqa: BLE001 - as `html_notes.scan_html`: what was read so far still counts
+        pass
+    return {"pageVersion": revision.rev, "addresses": list(page.found)}
+
+
 def _note(user, ids) -> ReportedItem:
     note_type, _family, note = _readable_note(user, ids)
     return ReportedItem(
@@ -229,9 +286,10 @@ def _note(user, ids) -> ReportedItem:
         note.team_id,
         note.owner_id,
         {
-            "title": note.title,
+            "title": note.title or "",
             **_text(note.body),
             "format": note.body_format,
+            **(_page(note_type, note.note_id) if note.body_format == BODY_FORMAT_HTML else {}),
             "sentAt": _iso(note.ts_created_at),
             "editedAt": _iso(note.ts_updated_at),
         },
@@ -240,14 +298,12 @@ def _note(user, ids) -> ReportedItem:
 
 def _note_comment(user, ids) -> ReportedItem:
     note_type, family, note = _readable_note(user, ids)
-    comment_id, author, copy = _document_comment(
-        collab_push.read_note_threads(family, note.note_id), ids
-    )
+    comment, copy = _document_comment(collab_push.read_note_threads(family, note.note_id), ids)
     return ReportedItem(
         ReportKind.NOTE_COMMENT,
-        _key(note_type, note.note_id, comment_id),
+        _key(note_type, note.note_id, comment),
         note.team_id,
-        author,
+        None,
         copy,
     )
 

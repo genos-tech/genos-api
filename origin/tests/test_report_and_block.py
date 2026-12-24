@@ -34,11 +34,13 @@ from origin.models.common.security_event_models import SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.models.note.common_note_models import NotePermissionMaster
+from origin.models.note.html_note_models import NoteHtmlRevision
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.models import AgentRun
 from origin.services import allowed_words, content_reports, user_blocks
+from origin.services.report_and_block import NotFound
 from origin.tests.test_base import BaseAPITestCase
 
 REPORTS = "/api/v3/reports/"
@@ -114,7 +116,10 @@ class Base(BaseAPITestCase):
 
     def call(self, user, method, url, data=None):
         self.authenticate(user)
-        return getattr(self.client, method)(url, data, format="json")
+        if data is None:
+            return getattr(self.client, method)(url)
+        # `json.dumps` writes half a character as an escape, like a browser does.
+        return getattr(self.client, method)(url, json.dumps(data), content_type="application/json")
 
     def send(self, user, item, **extra):
         return self.call(user, "post", REPORTS, {"item": item, "reason": "harassment", **extra})
@@ -325,7 +330,8 @@ class ReportItemTests(Base):
                     self.send(self.mika, {**item, "commentId": other}).status_code, 404
                 )
             res = self.send(self.mika, item)
-            self.assertEqual((res.status_code, res.data["report"]["goesTo"]), (201, "team"))
+            # Only the document says who wrote it, so support looks, not the team.
+            self.assertEqual((res.status_code, res.data["report"]["goesTo"]), (201, "support"))
             read.assert_called_with("personal", note.note_id)
             read.return_value = None
             unreadable = self.send(self.mika, {**item, "commentId": "c2"})
@@ -333,9 +339,58 @@ class ReportItemTests(Base):
             (unreadable.status_code, unreadable.data["code"]), (503, "comments_unavailable")
         )
         row = ContentReport.objects.get()
-        self.assertEqual((row.reported_user, self.copy(row)["text"]), (self.viktor, "Nasty"))
+        self.assertEqual((row.reported_user, self.copy(row)["text"]), (None, "Nasty"))
+        self.assertEqual(self.copy(row)["authorInDocument"], str(self.viktor.pk))
 
-    def test_a_comment_in_a_tasks_text_by_nobody_known_goes_to_support(self):
+    def test_a_document_comment_with_an_unusual_id_or_text_can_be_reported(self):
+        for number, comment_id in enumerate(("x" * 300, "a:b\x00c")):
+            comment = {
+                "id": comment_id,
+                "userId": str(self.mika.pk),  # the document names the reporter: no reason to refuse
+                "body": paragraph("half \ud83d"),
+                "createdAt": "\ud83d" * 100,
+            }
+            item = {
+                "kind": "task_body_comment",
+                "taskId": self.task.task_id,
+                "commentId": comment_id,
+            }
+            with mock.patch("origin.services.collab_push.read_task_body_threads") as read:
+                read.return_value = [{"id": "t", "comments": [comment]}]
+                res = self.send(self.mika, item)
+                again = self.send(self.mika, item)
+            self.assertEqual((res.status_code, again.status_code), (201, 200), number)
+            detail = self.call(self.support, "get", f"{REPORTS}{res.data['report']['id']}/")
+            self.assertEqual(detail.status_code, 200)
+            self.assertEqual(detail.data["report"]["copy"]["text"], "half ?")
+            self.assertEqual(detail.data["report"]["copy"]["commentId"], comment_id)
+            detail.render()
+
+    def test_the_copy_of_a_page_has_its_addresses(self):
+        note = self._shared_note()
+        page = (
+            '<!doctype html><title>T</title><a href="https://scam.example/a?x=1&amp;y=2">Sign in</a>'
+            '<a href="#top">Up</a><img src="data:image/png;base64,AAAA"><img src="/i.png">'
+            '<form action="https://scam.example/post"></form><a href="https://scam.example/a?x=1&amp;y=2">'
+        )
+        PersonalNoteMaster.objects.filter(pk=note.pk).update(body_format="html")
+        NoteHtmlRevision.objects.create(
+            note_type=1, note_id=note.note_id, rev=4, html=page, sha256="0", size=len(page)
+        )
+        res = self.send(self.mika, {"kind": "note", "noteType": 1, "noteId": note.note_id})
+        copy = self.copy(res.data["report"]["id"])
+        self.assertEqual((copy["format"], copy["pageVersion"]), ("html", 4))
+        self.assertEqual(
+            copy["addresses"],
+            [
+                "https://scam.example/a?x=1&y=2",
+                "data:image/png;base64",
+                "/i.png",
+                "https://scam.example/post",
+            ],
+        )
+
+    def test_a_comment_in_a_tasks_text(self):
         item = {"kind": "task_body_comment", "taskId": self.task.task_id, "commentId": "c1"}
         with mock.patch("origin.services.collab_push.read_task_body_threads") as read:
             read.return_value = self._threads(uuid.uuid4())
@@ -395,6 +450,7 @@ class ReportItemTests(Base):
             {"item": {"kind": "planet"}, "reason": "spam"},
             {"item": {"kind": ["message"]}, "reason": "spam"},
             {"item": item, "reason": "spam", "note": 5},
+            {"item": item, "reason": "spam", "note": "half \ud83d"},
             {"item": item, "reason": "spam", "note": "a" * 1001},
             {"item": item, "reason": "spam", "toSupport": "yes"},
         ):
@@ -414,8 +470,35 @@ class LimitTests(Base):
         content_reports.answer(self.editor, first.pk, "kept")
         self.assertEqual(self.send(self.mika, self.item(message)).status_code, 201)
 
+    def test_asking_for_support_passes_the_open_report_on(self):
+        message = self.message()
+        first = self.report_message(message=message)
+        self.assertFalse(self.visible_to(self.support, first))
+
+        for _ in range(2):
+            again = self.send(self.mika, self.item(message), toSupport=True)
+            self.assertEqual((again.status_code, again.data["report"]["goesTo"]), (200, "support"))
+
+        self.assertTrue(self.visible_to(self.support, first))
+        self.assertTrue(self.visible_to(self.editor, first))
+        events = SecurityEvent.objects.filter(target_id=str(first.pk)).order_by("event_id")
+        self.assertEqual([e.metadata for e in events], [{}, {"passed_on": "support"}])
+
+    def test_it_is_passed_on_when_the_author_became_an_editor(self):
+        message = self.message()
+        first = self.report_message(message=message)
+        TeamMembers.objects.filter(attendee=self.viktor).update(member_role="editor")
+        self.send(self.mika, self.item(message))
+        self.assertTrue(self.visible_to(self.support, first))
+
+    def test_an_account_being_deleted_sends_nothing(self):
+        message = self.message()
+        CustomUser.objects.filter(pk=self.mika.pk).update(is_deleted=True)
+        with self.assertRaises(NotFound):  # `self.mika` was read before the deletion
+            content_reports.send_report(self.mika, item=self.item(message), reason="spam")
+        self.assertFalse(ContentReport.objects.exists())
+
     def test_two_people_can_report_the_same_item(self):
-        self.message()
         chat = self.chat(self.mika, self.viktor, self.owner)
         message = self.message(channel=chat)
         self.report_message(self.mika, message)
@@ -516,12 +599,27 @@ class WhoReadsTests(Base):
         report = self.report_message()
         TeamMembers.objects.filter(attendee=self.editor).update(is_deleted=True)
         TeamMembers.objects.filter(attendee=self.editor2).update(member_role="viewer")
-        self.assertEqual(self.readers(report, self.owner, self.editor, self.editor2), {"testuser"})
+        self.assertEqual(
+            self.readers(report, self.owner, self.editor, self.editor2, self.support), {"testuser"}
+        )
 
-    def test_a_closed_teams_reports_are_read_by_nobody_there(self):
+    def test_support_reads_it_when_nobody_in_the_team_can_answer_any_more(self):
+        TeamMembers.objects.filter(attendee=self.editor2).update(member_role="viewer")
+        chat = self.chat(self.owner, self.viktor)
+        report = self.report_message(self.owner, self.message(channel=chat))
+        self.assertFalse(self.visible_to(self.support, report))
+        CustomUser.objects.filter(pk=self.editor.pk).update(is_deleted=True)
+        self.assertTrue(self.visible_to(self.support, report))
+        # The reporter's account is gone: the owner may answer again.
+        ContentReport.objects.filter(pk=report.pk).update(reporter=None)
+        self.assertFalse(self.visible_to(self.support, report))
+        self.assertTrue(self.visible_to(self.owner, report))
+
+    def test_a_closed_teams_reports_are_read_by_support_only(self):
         report = self.report_message()
         TeamMaster.objects.filter(pk=self.team.pk).update(is_deleted=True)
         self.assertFalse(self.visible_to(self.owner, report))
+        self.assertTrue(self.visible_to(self.support, report))
 
 
 class AnswerTests(Base):
@@ -586,6 +684,15 @@ class AnswerTests(Base):
             self.assertEqual(self.call(self.editor, "get", f"{REPORTS}?{query}").status_code, code)
         other = self.call(self.editor, "get", f"{REPORTS}?teamId={uuid.uuid4()}")
         self.assertEqual(other.data["reports"], [])
+
+    def test_the_next_page_after_its_last_report_was_answered(self):
+        for _ in range(3):
+            self.report_message()
+        with mock.patch("origin.views.common.report_block_views.PAGE_SIZE", 2):
+            before = self.call(self.editor, "get", REPORTS).data["nextBefore"]
+            content_reports.answer(self.editor, before, "kept")
+            page = self.call(self.editor, "get", f"{REPORTS}?before={before}")
+        self.assertEqual((page.status_code, len(page.data["reports"])), (200, 1))
 
     def test_a_longer_list_costs_no_more_queries(self):
         def cost():
@@ -760,7 +867,7 @@ class AllowedWordTests(Base):
         self.assertTrue(TeamAllowedWord.objects.filter(pk=word.pk).exists())
 
     def test_what_is_not_a_word_is_refused(self):
-        for word in (None, 5, "", "   ", "a" * 65, "a\x00b"):
+        for word in (None, 5, "", "   ", "a" * 65, "a\x00b", "\ud800"):
             self.assertEqual(self.add(word).status_code, 400, repr(word))
 
     def test_the_cap(self):

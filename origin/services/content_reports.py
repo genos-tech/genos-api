@@ -2,8 +2,9 @@
 
 WHO ANSWERS. The owner and the editors of the team the item belongs to, or Genos support. A report
 goes to support when the reporter asks for that, when it is about an owner or editor, when nobody
-else in the team could answer it, when it is not known who wrote the item, and always for an
-assistant answer. A report for the team can also be passed on to support (`escalated_at`).
+else in the team could answer it, when our own records do not say who wrote the item, and always for
+an assistant answer. A report for the team can also be passed on to support (`escalated_at`), and
+support sees it when nobody in the team can answer it any more.
 
 WHO MAY READ ONE. `readable_reports`, and nothing else: every read and every answer starts from it.
 The reported person never may, whatever their role. To anybody else a report does not exist.
@@ -15,11 +16,13 @@ WHAT IS KEPT. See `models/common/content_report_models.py`. The private words ar
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet, UUIDField, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from origin.models.common.content_report_models import (
@@ -52,6 +55,10 @@ def is_support(user) -> bool:
     return bool(user.is_authenticated and user.is_staff)
 
 
+def goes_to_support(report: ContentReport) -> bool:
+    return report.audience == ReportAudience.SUPPORT or report.escalated_at is not None
+
+
 def _team_manager_ids(team_id) -> set:
     """The owner and editors of a live team whose accounts are live."""
     owner = CustomUser.objects.filter(
@@ -76,12 +83,34 @@ def _audience(item: ReportedItem, reporter, *, to_support: bool) -> str:
     return ReportAudience.TEAM
 
 
+def _somebody_in_the_team_can_answer() -> Exists:
+    """For a query of reports: is there an owner or editor who is neither the reporter nor the
+    reported person? The same people as `_team_manager_ids`."""
+    nobody = Value(uuid.UUID(int=0), output_field=UUIDField())
+    owns = TeamMaster.objects.filter(
+        team_id=OuterRef(OuterRef("team_id")), is_deleted=False, owner_id=OuterRef("pk")
+    )
+    edits = TeamMembers.objects.filter(
+        team_id=OuterRef(OuterRef("team_id")),
+        team__is_deleted=False,
+        attendee_id=OuterRef("pk"),
+        member_role=EDITOR,
+        is_deleted=False,
+    )
+    return Exists(
+        CustomUser.objects.filter(Exists(owns) | Exists(edits), is_deleted=False)
+        .exclude(pk=Coalesce(OuterRef("reporter_id"), nobody))
+        .exclude(pk=Coalesce(OuterRef("reported_user_id"), nobody))
+    )
+
+
 def readable_reports(user) -> QuerySet[ContentReport]:
     """The reports `user` may read and answer: the one rule for it.
 
     * Never one about themselves, also as owner, editor or support.
     * A report for the team: its owner and editors, except the one who sent it.
-    * A report for support, or passed on to support: Genos support (a staff account)."""
+    * A report for support, passed on to support, or that nobody in its team can answer any more:
+      Genos support (a staff account)."""
     if not user.is_authenticated:
         return ContentReport.objects.none()
     managed = TeamMaster.objects.filter(is_deleted=False).filter(
@@ -99,7 +128,11 @@ def readable_reports(user) -> QuerySet[ContentReport]:
         reporter_id=user.pk
     )
     if is_support(user):
-        allowed |= Q(audience=ReportAudience.SUPPORT) | Q(escalated_at__isnull=False)
+        allowed |= (
+            Q(audience=ReportAudience.SUPPORT)
+            | Q(escalated_at__isnull=False)
+            | ~Q(_somebody_in_the_team_can_answer())
+        )
     return ContentReport.objects.filter(allowed).exclude(reported_user_id=user.pk)
 
 
@@ -120,7 +153,8 @@ def _clean_note(note: Any) -> str:
 def send_report(
     user, *, item: Any, reason: Any, note: Any = None, to_support: bool = False
 ) -> tuple[ContentReport, bool]:
-    """`(report, created)`. A second report of the same item while the first is open is the first."""
+    """`(report, created)`. A second report of the same item while the first is open is the first; it
+    passes the first on to support when a new one would go there."""
     if reason not in ReportReason.values:
         raise Refused(f"`reason` must be one of: {', '.join(ReportReason.values)}.")
     note = _clean_note(note)
@@ -130,12 +164,19 @@ def send_report(
     audience = _audience(found, user, to_support=to_support)
     with transaction.atomic():
         # Two requests of one person wait for each other here, so both rules below hold.
-        CustomUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+        # So does the deletion of the account, which takes the person out of their reports.
+        sender = CustomUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+        if sender.is_deleted:
+            raise NotFound
         mine = ContentReport.objects.filter(reporter_id=user.pk)
         existing = mine.filter(
             kind=found.kind, item_key=found.key, status=ReportStatus.OPEN
         ).first()
         if existing is not None:
+            if audience == ReportAudience.SUPPORT and not goes_to_support(existing):
+                existing.escalated_at = timezone.now()
+                existing.save(update_fields=["escalated_at"])
+                _log(SecurityAction.REPORT_SENT, user, existing, passed_on="support")
             return existing, False
         since = timezone.now() - timedelta(days=1)
         if mine.filter(created_at__gte=since).count() >= REPORTS_PER_DAY:
