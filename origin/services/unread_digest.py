@@ -18,8 +18,9 @@ Left out on purpose (Ken, 2026-11-12):
 
   * Plain messages in a project (PM) chat. They create no Activity row; only a mention or a
     reply there does, and those are listed.
-  * Anything that is not addressed to the member's team (`Activity.team`), the rule the app's
-    own Activity sidebar applies (`?team_id=`).
+  * Anything that is not in the team's feed (`channel_scope.team_activity_q`: its own rows and
+    those of the direct chats it lists), the rule the app's own Activity sidebar applies
+    (`?team_id=`).
 
 ## The rules that make it safe to hand to a model
 
@@ -79,7 +80,11 @@ from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.search_engine.text_extraction import extract_text
 from origin.services import app_links, block_effects, briefing
 from origin.services.activity_minimal_card import task_reader_pairs, task_row_ids
-from origin.services.channel_scope import channel_titles, readable_chats_qs
+from origin.services.channel_scope import (
+    channel_titles,
+    readable_chats_qs,
+    team_activity_q,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -481,8 +486,8 @@ def build_unread(
     pool = list(
         block_effects.not_from(
             Activity.objects.filter(
+                team_activity_q(ctx.team_id, ctx.user_id),
                 recipient_id=ctx.user_id,
-                team_id=ctx.team_id,
                 is_read=False,
                 ts_created_at__gte=since_dt,
                 ts_created_at__lte=now,
