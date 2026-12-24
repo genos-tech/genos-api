@@ -131,7 +131,7 @@ def _apply_retention(qs, channel, user, *, is_thread_reply):
     return qs, {"days": days, "cutoff": cutoff.isoformat(), "truncated": truncated}
 
 
-def _apply_message_since_filter(qs, since):
+def _apply_message_since_filter(qs, since, reader_id):
     """Like `apply_since_filter` but adapted for the new schema's
     `deleted_at` timestamp (vs the legacy `is_deleted` boolean).
 
@@ -143,7 +143,8 @@ def _apply_message_since_filter(qs, since):
     """
     if since is None:
         return qs.filter(deleted_at__isnull=True)
-    return qs.filter(ts_updated_at__gt=since)
+    # `own_change_q`: what only the reader sees does not move `ts_updated_at` (MIP-3687).
+    return qs.filter(Q(ts_updated_at__gt=since) | undelivered.own_change_q(reader_id, since))
 
 
 def _verify_member_or_404(channel_id, user):
@@ -685,7 +686,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
 
         # Top-level messages, plus the replies also sent to the chat (MIP-2486).
         qs = Message.seen_by(request.user.id).filter(main_timeline_q(), channel=channel)
-        qs = _apply_message_since_filter(qs, since)
+        qs = _apply_message_since_filter(qs, since, request.user.id)
 
         # Indirect change: messages whose reactions changed since checkpoint
         # need to be re-served so the chip count refreshes. Compute the
@@ -909,7 +910,7 @@ class ThreadMessagesDeltaView(AuthenticatedAPIView):
         since, force_full = check_since(request)
 
         qs = Message.seen_by(request.user.id).filter(channel=channel, is_thread_reply=True)
-        qs = _apply_message_since_filter(qs, since)
+        qs = _apply_message_since_filter(qs, since, request.user.id)
 
         if since is not None and not force_full:
             recent_reaction_msg_ids = set(
@@ -1216,8 +1217,12 @@ class MessageAttachmentsView(AuthenticatedAPIView):
             # Touch the parent message so delta sync picks up the new
             # attachment on the next `?since=` poll. `ts_updated_at`
             # is auto_now=True so we just need to ensure it's in the
-            # `update_fields` of the save.
-            message.save(update_fields=["ts_updated_at"])
+            # `update_fields` of the save. A file only its uploader reads
+            # must not move it: the other person is shown that time.
+            if attachment.withheld:
+                undelivered.file_kept(message)
+            else:
+                message.save(update_fields=["ts_updated_at"])
 
         return Response(
             MessageAttachmentSerializer(attachment, context={"request": request}).data,

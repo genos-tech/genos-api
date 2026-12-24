@@ -42,6 +42,7 @@ from origin.search_engine.llm import AgentMessage, get_model_client
 from origin.search_engine.llm.spend import spend_purpose
 from origin.search_engine.models import ThreadSummary
 from origin.search_engine.text_extraction import extract_text
+from origin.services import undelivered
 
 log = logging.getLogger(__name__)
 
@@ -220,6 +221,7 @@ def fetch_thread_messages_for_agent(
         if not text:
             continue
         sid = str(r.sender_id) if r.sender_id else ""
+        own_only = r.withheld or bool((r.undelivered or {}).get("text"))
         out.append(
             ThreadMessageRecord(
                 thread_message_id=r.seq,
@@ -227,8 +229,10 @@ def fetch_thread_messages_for_agent(
                 sender_name=names_by_id.get(sid, sid or "Unknown"),
                 text=text,
                 ts_sent=r.ts_sent_at,
-                ts_updated=r.ts_updated_at,
-                own_only=r.withheld or bool((r.undelivered or {}).get("text")),
+                # With the same words the two share one summary, so one time: a file one of
+                # them added alone must not make each regenerate the other's.
+                ts_updated=r.ts_updated_at if own_only else undelivered.time_for_everyone(r),
+                own_only=own_only,
             )
         )
     return out

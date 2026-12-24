@@ -320,9 +320,7 @@ class AssignedTasksScopeTests(TeamTasksPageBase):
         return {r["title"] for r in res.json()}
 
     def test_a_non_member_is_not_handed_the_teams_projectless_tasks(self):
-        # (Only the non-member side is asserted: a MEMBER's own projectless task makes
-        # this route answer 500 today, `t.project.project_id` on a null project. That
-        # is a separate bug and not part of this change.)
+        # (Only the non-member side is asserted; `test_my_assigned_tasks` has the member's.)
         outsider = User.objects.create_user(
             username="ttcout", email="ttcout@example.com", password="pw-12345-pw"
         )

@@ -11,6 +11,11 @@ has to ask about blocks (or about the feature switch):
 * a file added to a message A already has: `MessageAttachment.withheld`.
 * the number of replies B sees on a delivered message: `Message.undelivered["replies"]`.
 
+None of the three moves the `ts_updated_at` of a message A has, so none of A's answers says that B
+did something. The time is kept in `undelivered["changed"]` (per person) and `["changed_at"]` (the
+latest of them): B reads it as the message's change time, B's `?since=` sync finds the row by it
+(`own_change_q`) and the search index too (`kept_since_q`).
+
 Deleting is always for both. Only chats of two people work this way: a group is a shared place,
 where the reader's app folds the message.
 
@@ -19,6 +24,8 @@ where the reader's app folds the message.
 
 from __future__ import annotations
 
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from functools import partial
 
 from django.db import transaction
@@ -40,6 +47,10 @@ from origin.services import block_effects
 
 TEXT = "text"
 REPLIES = "replies"
+# When a person last changed what only they read, in microseconds since 1970 (numbers, so that
+# the database compares them as times).
+CHANGED = "changed"
+CHANGED_AT = "changed_at"
 
 # Keys of an answer to genos-sockets, see `room_keys`.
 ONLY_TO = "_only_to"
@@ -65,12 +76,59 @@ def new_message_is_withheld(channel, sender_id, parent) -> bool:
     return stays_with_sender(channel, sender_id)
 
 
+# --- When ---------------------------------------------------------------------
+
+
+def _micros(at: datetime) -> int:
+    return int(at.timestamp()) * 1_000_000 + at.microsecond
+
+
+def _moment(micros: int) -> datetime:
+    seconds, microsecond = divmod(micros, 1_000_000)
+    return datetime.fromtimestamp(seconds, dt_timezone.utc).replace(microsecond=microsecond)
+
+
+def own_change_q(reader_id, since: datetime, prefix: str = "") -> Q:
+    """Rows where `reader_id` changed, after `since`, something only they read. Or it with the
+    `ts_updated_at` filter of a read for one person. `prefix`: the path to the message."""
+    newer = {f"{prefix}undelivered__{CHANGED}__{reader_id}__gt": _micros(since)}
+    # `isnull=False` lets the database use the small index of these rows.
+    return Q(**{f"{prefix}undelivered__isnull": False}, **newer)
+
+
+def time_for_everyone(message):
+    """The `ts_updated_at` everyone in the chat is shown, also on a row `show_to` has read for
+    one person. What is shared between them is keyed by this one."""
+    return message.__dict__.get("_time_for_everyone") or message.ts_updated_at
+
+
+def kept_since_q(since: datetime) -> Q:
+    """Rows where anybody changed, at or after `since`, something only they read."""
+    return Q(undelivered__isnull=False, **{f"undelivered__{CHANGED_AT}__gte": _micros(since)})
+
+
 # --- Writing ------------------------------------------------------------------
 
 
-def _change(message_id, change) -> None:
-    """Apply `change(data)` to a row's `undelivered`, under its lock, and stamp the row so the
-    sender's other devices read it again."""
+def forget_unread_times(data: dict) -> None:
+    """Take the change times out of `data` where nothing is kept any more and nobody has to read
+    the row again: a `ts_updated_at` everyone reads moves with it, or the person is gone."""
+    if not (data.get(TEXT) or data.get(REPLIES)):
+        data.pop(CHANGED, None)
+        data.pop(CHANGED_AT, None)
+
+
+def without_text(data: dict) -> dict | None:
+    """`data` once everyone reads the same words again."""
+    left = {key: value for key, value in data.items() if key != TEXT}
+    forget_unread_times(left)
+    return left or None
+
+
+def _change(message_id, person_id, change) -> None:
+    """Apply `change(data)` to a row's `undelivered`, under its lock, and note when `person_id`
+    did, so that their other devices read the row again. `ts_updated_at` stays: the other person
+    is shown it. No `person_id`: nothing to note."""
     with transaction.atomic(savepoint=False):
         row = (
             Message.all_rows.select_for_update(no_key=True)
@@ -82,12 +140,18 @@ def _change(message_id, change) -> None:
             return
         data = dict(row.undelivered or {})
         change(data)
-        Message.all_rows.filter(pk=message_id).update(
-            undelivered=data or None, ts_updated_at=timezone.now()
-        )
+        if person_id is None:
+            forget_unread_times(data)
+        else:
+            now = _micros(timezone.now())
+            data[CHANGED] = {**(data.get(CHANGED) or {}), str(person_id): now}
+            data[CHANGED_AT] = now
+        Message.all_rows.filter(pk=message_id).update(undelivered=data or None)
 
 
-def _count_replies(message_id, sender_id, by: int) -> None:
+def _count_replies(message_id, sender_id, by: int, *, gone: bool = False) -> None:
+    """Add `by` to the replies only `sender_id` counts. `gone`: their account is being erased."""
+
     def change(data):
         replies = dict(data.pop(REPLIES, None) or {})
         count = max(0, replies.pop(str(sender_id), 0) + by)
@@ -96,7 +160,7 @@ def _count_replies(message_id, sender_id, by: int) -> None:
         if replies:
             data[REPLIES] = replies
 
-    _change(message_id, change)
+    _change(message_id, None if gone else sender_id, change)
 
 
 def reply_added(message, parent) -> None:
@@ -141,13 +205,18 @@ def keep_text(message, *, body, body_text, metadata, mentioned_ids) -> None:
             for row in (MessageMention(mentioned_user_id=uid) for uid in sorted(mentioned_ids))
         ],
     }
-    _change(message.pk, lambda data: data.update({TEXT: text}))
+    _change(message.pk, message.sender_id, lambda data: data.update({TEXT: text}))
 
 
 def drop_text(message) -> None:
-    """The other person now has the sender's version."""
+    """The other person now has the sender's version: the caller's save moves `ts_updated_at`."""
     if (message.undelivered or {}).get(TEXT):
-        _change(message.pk, lambda data: data.pop(TEXT, None))
+        _change(message.pk, None, lambda data: data.pop(TEXT, None))
+
+
+def file_kept(message) -> None:
+    """A file only its uploader reads was added to a message the other person has."""
+    _change(message.pk, message.sender_id, lambda data: None)
 
 
 # --- Reading ------------------------------------------------------------------
@@ -160,6 +229,11 @@ def show_to(message, reader_id) -> None:
         return
     message._shown_to = reader
     message.reply_count += (message.undelivered.get(REPLIES) or {}).get(reader, 0)
+    changed = (message.undelivered.get(CHANGED) or {}).get(reader)
+    # Only where the column was loaded: reading a deferred one would be a query per row.
+    if changed and message.__dict__.get("ts_updated_at"):
+        message._time_for_everyone = message.ts_updated_at
+        message.ts_updated_at = max(message.ts_updated_at, _moment(changed))
     text = message.undelivered.get(TEXT)
     if not text or str(message.sender_id) != reader:
         return
@@ -262,9 +336,26 @@ def erase_for_account(user_id) -> list[str]:
     for message in own.filter(withheld=False).only("pk", "undelivered"):
         drop_text(message)
     for parent_id in {parent for _pk, parent in withheld if parent}:
-        _count_replies(parent_id, user_id, -len(withheld))
+        _count_replies(parent_id, user_id, -len(withheld), gone=True)
     Message.all_rows.filter(pk__in=[pk for pk, _parent in withheld]).delete()
+    _forget_change_times(user_id)
     if chats:
         mark_channels_dirty(chats)
         transaction.on_commit(partial(purge_own_chat_copies, str(user_id), chats), robust=True)
     return names
+
+
+def _forget_change_times(user_id) -> None:
+    """Take an erased account's own change times off the rows that stay."""
+
+    def change(data):
+        changed = {u: at for u, at in (data.get(CHANGED) or {}).items() if u != str(user_id)}
+        data[CHANGED] = changed
+        if not changed:
+            del data[CHANGED]
+            data.pop(CHANGED_AT, None)
+
+    stamped = {f"undelivered__{CHANGED}__has_key": str(user_id)}
+    rows = Message.all_rows.filter(undelivered__isnull=False, **stamped)
+    for pk in rows.values_list("pk", flat=True):
+        _change(pk, None, change)

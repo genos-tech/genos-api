@@ -12,7 +12,9 @@ chat when ANY of the things those delta views read moved after `since`:
   * a message row (a top-level message, a thread reply, a soft-delete: `ts_updated_at`);
   * a reaction on one of its messages (`ts_updated_at`);
   * a message that left the chat (`MessageMovedAway.moved_at`, with the same 5-minute overlap the delta view
-    uses, so its tombstone is never missed).
+    uses, so its tombstone is never missed);
+  * something only the caller reads on a message (`undelivered.own_change_q`), which moves no
+    `ts_updated_at`. A query of its own, so that it uses the small index of those rows.
 
 `known_ids` lists every chat the caller is in, so a caller can tell "unchanged" (named in `known_ids`, not in
 `channel_ids`) from "not one of yours" (named in neither: ask the per-chat view, which answers 404).
@@ -30,6 +32,7 @@ from rest_framework.response import Response
 from origin.models.chat.unified_models import Message, MessageReaction, seen_q
 from origin.services.channel_scope import user_channels_qs
 from origin.services.moved_messages import moved_since
+from origin.services.undelivered import own_change_q
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.incremental import capture_server_time, is_since_too_old, parse_since
 
@@ -52,12 +55,18 @@ class ChannelsChangedView(AuthenticatedAPIView):
             ts_updated_at__gt=since,
         )
         moved_away = moved_since(since).filter(channel=OuterRef("pk"))
+        own_change = Message.seen_by(request.user.id).filter(
+            own_change_q(request.user.id, since), channel=OuterRef("pk")
+        )
         rows = (
             user_channels_qs(request.user)
             .select_related(None)
             .annotate(
                 changed=ExpressionWrapper(
-                    Q(Exists(newer_message)) | Q(Exists(newer_reaction)) | Q(Exists(moved_away)),
+                    Q(Exists(newer_message))
+                    | Q(Exists(newer_reaction))
+                    | Q(Exists(moved_away))
+                    | Q(Exists(own_change)),
                     output_field=BooleanField(),
                 )
             )
