@@ -20,7 +20,10 @@ How it runs, with NO new table and NO migration:
     member again, is a demo team (it has its own teardown, `delete_demo_environment`) or is held for
     billing is skipped. A failed database step rolls back whole and the team stays pending.
 
-What goes: every row that points at the team, found by walking the model's relations (the sweep of
+What stays: a direct chat hosted by the team whose two people share another live team moves to it
+with its messages, files and Activity rows (`rehome_before_purge`, MIP-3736).
+
+What goes: every other row that points at the team, found by walking the model's relations (the sweep of
 `demo_seeder._delete_remaining_team_rows`, including SET_NULL rows that survive
 `TeamMaster.delete()`; no table is listed by hand), the team's stored files, its OpenSearch chunks
 and its genos-collab documents. Search, file and collab steps are best-effort (as in the demo
@@ -49,6 +52,7 @@ from origin.models.common.team_models import (
     TeamMembers,
 )
 from origin.services import erasure_log, huddles
+from origin.services.direct_chat_membership import rehome_before_purge
 from origin.services.realtime_push import push_memberships_removed
 from origin.views.utils.scope_guards import on_team_q
 
@@ -460,6 +464,8 @@ def purge_team(team_id) -> PurgeOutcome:
         if _billing_hold(team):
             return PurgeOutcome(purged=False, held=HELD_BILLING)
 
+        # A direct chat its two people still use from another team moves there first (MIP-3736).
+        rehome_before_purge(team_id)
         counts = survey(team_id)
         files = _stored_files(team_id)
         documents = _collab_documents(team_id)

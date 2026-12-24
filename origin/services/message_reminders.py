@@ -37,6 +37,7 @@ from origin.models.common.inbox_models import InboxItems
 # `reminder_window`), and every existing caller of these names imports
 # them from this module.
 from origin.services.channel_scope import is_chat_member
+from origin.services.direct_chat_membership import notice_team_id
 from origin.services.reminder_window import (  # noqa: F401
     MAX_HORIZON,
     OVERDUE_WARN_AFTER,
@@ -243,7 +244,7 @@ def fire(reminder, *, now=None) -> bool:
         if not claimed:
             return False
         item = InboxItems.objects.create(
-            team_id=message.channel.team_id,
+            team_id=notice_team_id(message.channel, reminder.user_id),
             # The message's author, so the card and the push card icon show
             # whose message you asked to be reminded about. Unlike a request
             # item, nobody "sent" this — the sender is the subject, not an

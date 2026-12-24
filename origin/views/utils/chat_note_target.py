@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from django.core.exceptions import ValidationError
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
-from origin.services.channel_scope import chat_member_q
+from origin.services.channel_scope import chat_member_q, departures
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER
 from origin.views.utils.scope_guards import is_team_member
 
@@ -54,6 +54,9 @@ def resolve_chat_note_target(
     if not Channel.objects.filter(chat_member_q(user_id), id=channel.id).exists():
         raise ChatNoteTargetNotFound("Chat not found.")
     if str(team_id) != str(channel.team_id) and not is_team_member(team_id, user_id):
+        raise ChatNoteTargetNotFound("Chat not found.")
+    # A direct chat stays with a person who left its team; the team's notes do not (MIP-3736).
+    if channel.kind == ChannelKind.DM and departures([user_id], [team_id]):
         raise ChatNoteTargetNotFound("Chat not found.")
 
     root = None

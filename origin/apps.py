@@ -30,6 +30,7 @@ class OriginConfig(AppConfig):
             cache_invalidation,  # noqa: F401
             change_feed_signals,  # noqa: F401
             dependency_signals,  # noqa: F401
+            direct_chat_signals,  # noqa: F401
             email_suppression_signals,  # noqa: F401
             huddle_signals,  # noqa: F401
             inbox_signals,  # noqa: F401

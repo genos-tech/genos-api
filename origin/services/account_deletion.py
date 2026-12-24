@@ -582,6 +582,11 @@ def delete_account(user) -> dict:
         TeamMembers.objects.filter(attendee=user, is_deleted=False).update(
             is_deleted=True, ts_updated_at=timezone.now()
         )
+        # On no team now, so a direct chat stays with the other person only if they are on the
+        # team it was started in, or never were (MIP-3736).
+        from origin.services.direct_chat_membership import end_unshared
+
+        end_unshared(user.pk, account_deleted=True)
         # A team nobody else is live in goes with the person (MIP-1958): the owned one above, and
         # also a team they were a plain member of whose owner is long gone. Closing is the
         # "enqueue"; the cron `closed-team-purge` deletes its data, outside this request.

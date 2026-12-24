@@ -552,9 +552,12 @@ def _comment_recipients(surface_type: int, meta: dict) -> set:
     if surface_type == SURFACE_CHAT_NOTE:
         from origin.models.note.chat_note_models import ChatNoteMaster
         from origin.search_engine.agent.acl import chat_acl_user_ids
+        from origin.services.channel_scope import left_the_notes_team
 
         row = (
-            ChatNoteMaster.objects.filter(note_id=note_id).values("channel_id", "chat_type").first()
+            ChatNoteMaster.objects.filter(note_id=note_id)
+            .values("channel_id", "chat_type", "team_id")
+            .first()
         )
         if row is None:
             return set()
@@ -565,7 +568,8 @@ def _comment_recipients(surface_type: int, meta: dict) -> set:
         # opens nothing, so it notifies no one.
         out = _note_grant_user_ids(3, note_id)
         if row["channel_id"] is not None:
-            out |= chat_acl_user_ids(row["chat_type"], row["channel_id"])
+            readers = chat_acl_user_ids(row["chat_type"], row["channel_id"])
+            out |= readers - left_the_notes_team(row["team_id"], row["chat_type"], readers)
         return out
 
     return set()
