@@ -48,6 +48,7 @@ from origin.services import (
     erasure_log,
     message_via,
     thread_summary_cleanup,
+    undelivered,
 )
 
 #: The `metadata` keys a tombstone keeps: ids that link it to its task or comment, the
@@ -153,7 +154,7 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     fields = ["deleted_at", "body", "body_text", "metadata", "ts_updated_at"]
     if message.undelivered:
         # The sender's own newer version goes too; the count of replies stays.
-        message.undelivered = {k: v for k, v in message.undelivered.items() if k != "text"} or None
+        message.undelivered = undelivered.without_text(message.undelivered)
         fields.append("undelivered")
     message.save(update_fields=fields)
     MessageMention.objects.filter(message=message).delete()

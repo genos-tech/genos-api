@@ -2,7 +2,8 @@
 
 ## `scam_links.bin`, `scam_links.json`
 
-Made by `manage.py refresh_scam_links` from the active domains and links of
+Made by `manage.py refresh_scam_links`, every week by `.github/workflows/scam-links.yml`, from the
+active domains and links of
 [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database), under the MIT License:
 
 > Copyright (c) 2018-2026 Mitchell Krog - github.com/mitchellkrogza
