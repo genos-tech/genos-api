@@ -414,7 +414,13 @@ class MilestoneView(AuthenticatedAPIView):
             )
         except MilestoneMaster.DoesNotExist:
             return _converted_or_not_found(request, milestone_id)
-        if not is_project_member(m.project_id, request.user.id):
+        # The project's members, and whoever may open the milestone's own task (its assignee
+        # and reporter while on the team, MIP-3621). This read only: the writes, the list and
+        # the folders are for the project's members.
+        if not (
+            is_project_member(m.project_id, request.user.id)
+            or can_access_task(m.task_id, request.user.id)
+        ):
             return _deny_not_found("Milestone")
         # Lazy-create the backing task for legacy milestones so the
         # client always gets a non-null `taskId` to drive comments /

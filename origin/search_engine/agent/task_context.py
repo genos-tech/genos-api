@@ -17,10 +17,10 @@ milestone is read from the row, never taken from the client.
 **Who may read it.** `read_task` is the one rule, used by the ask, by the restore endpoint and by the leg
 resumed after an approval, and it is the rule `fetch_task` applies, no wider: the task exists and is not deleted,
 it is in the team the request names, its project is not deleted, and the asker is in `task_acl_user_ids` (a
-project member, or the assignee or reporter while still on the team). A milestone is also held to what the
-milestone endpoints hold it to: the asker is on its project. A collaborator who is none of those cannot open the
-task (MIP-1567), so cannot ask about it. A task that does not exist, one that was deleted, one in another team and
-one the asker may not read all give `None`: the same answer, so nothing here says which of them it was.
+project member, or the assignee or reporter while still on the team). A milestone is held to more: the asker is on
+its project. A collaborator who is none of those cannot open the task (MIP-1567), so cannot ask about it. A task
+that does not exist, one that was deleted, one in another team and one the asker may not read all give `None`: the
+same answer, so nothing here says which of them it was.
 
 **What reaches the model.** One block per ask, in the per-ask `system_extra` (the slot a thread or note summary
 takes; never `AGENT_SYSTEM_PROMPT` or a tool declaration, so the cached prefix does not move). Everything a person
@@ -153,8 +153,8 @@ def _readable(task_id: int, team_id: str, user_id: str):
             .values_list("milestone_id", flat=True)
             .first()
         )
-        # The milestone endpoints are for the project's members (`MilestoneView.get`), a narrower
-        # set than the task's: its assignee or reporter off the project may open the row as a task.
+        # Asking about a milestone is for the project's members, a narrower set than the task's and
+        # than `MilestoneView.get`'s, which also answers the milestone task's assignee and reporter.
         if milestone_id is not None and not is_project_member(task.project_id, user_id):
             return None
     return task, milestone_id
