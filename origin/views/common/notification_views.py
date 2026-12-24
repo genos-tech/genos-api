@@ -124,13 +124,19 @@ class PresenceAppView(AuthenticatedAPIView):
     def get(self, request):
         device_id = linked_app.device_id_of(request.GET.get("device_id"))
         tag = str(request.GET.get("tag") or "")[:200]
-        quiet = bool(device_id) and linked_app.shown_elsewhere(request.user, device_id, tag)
+        just_left = request.GET.get("just_left") == "1"
+        quiet = bool(device_id) and linked_app.shown_elsewhere(
+            request.user, device_id, tag, just_left=just_left
+        )
         return Response({"quiet": quiet}, status=status.HTTP_200_OK)
 
     def post(self, request):
         device_id = linked_app.device_id_of(request.data.get("device_id"))
         if not device_id:
             return Response({"error": "device_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        # `card`: one that the server handed to it has arrived.
+        if card_id := linked_app.device_id_of(request.data.get("card")):
+            linked_app.app_has_card(request.user, device_id, card_id)
         linked = linked_app.app_runs(request.user, device_id)
         return Response({"linked": linked}, status=status.HTTP_200_OK)
 
@@ -142,8 +148,8 @@ class PresenceAppView(AuthenticatedAPIView):
 class AppLinkView(AuthenticatedAPIView):
     """The link between a browser and the Mac app on the same computer (MIP-3655).
 
-    The browser POSTs `{device_id, side: "browser"}`, then opens the app; the app POSTs
-    `{device_id, side: "app"}`, which makes the link. Both must be signed in as the same person:
+    The browser POSTs `{device_id, side: "browser"}`, gets a `code` and opens the app with it; the
+    app POSTs `{device_id, side: "app", code}`, which makes the link. Both must be signed in as the same person:
     the request is kept under the caller's own id. DELETE undoes it from either side.
     """
 
@@ -153,8 +159,7 @@ class AppLinkView(AuthenticatedAPIView):
         return Response(
             {
                 "linked": bool(device_id) and (device_id in links or device_id in links.values()),
-                "running": device_id in links
-                and linked_app.is_app_running(request.user.pk, device_id),
+                "running": linked_app.is_app_running(request.user, device_id),
                 "appSeen": linked_app.app_seen(request.user),
             },
             status=status.HTTP_200_OK,
@@ -168,9 +173,10 @@ class AppLinkView(AuthenticatedAPIView):
                 {"error": "device_id and side are required."}, status=status.HTTP_400_BAD_REQUEST
             )
         if side == "browser":
-            linked_app.want_link(request.user, device_id)
-            return Response({"linked": False}, status=status.HTTP_202_ACCEPTED)
-        linked = linked_app.accept_link(request.user, device_id)
+            code = linked_app.want_link(request.user, device_id)
+            return Response({"linked": False, "code": code}, status=status.HTTP_202_ACCEPTED)
+        code = linked_app.device_id_of(request.data.get("code"))
+        linked = linked_app.accept_link(request.user, device_id, code)
         return Response({"linked": linked}, status=status.HTTP_200_OK)
 
     def delete(self, request):

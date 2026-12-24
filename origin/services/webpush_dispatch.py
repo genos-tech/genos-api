@@ -354,6 +354,7 @@ def _queue_push(
     presence_scope="device",
     team_id=None,
     app_family=None,
+    message_id=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send. Returns True when at
@@ -448,16 +449,15 @@ def _queue_push(
             payload=payload,
         )
         if sub["device_id"] in with_app:
-            held.append(send)
+            held.append((sub["device_id"], with_app[sub["device_id"]], send))
         else:
             _submit(send_web_push, **send)
     if held:
         _submit(
             _show_in_app,
             recipient_id=recipient_id,
-            category=category,
             held=held,
-            apps=sorted(set(with_app.values())),
+            message_id=message_id,
         )
     return True
 
@@ -470,16 +470,22 @@ def _submit(fn, **kwargs) -> None:
         fn(**kwargs)
 
 
-def _show_in_app(*, recipient_id, category: str, held: list[dict], apps: list[str]) -> None:
-    """The app shows the card; if it cannot be told, the browser's push goes out after all."""
-    card = {key: held[0]["payload"][key] for key in ("tag", "title", "body", "url", "icon")}
+def _show_in_app(*, recipient_id, held: list[tuple[str, str, dict]], message_id=None) -> None:
+    """The apps show the card; a browser whose app does not have it gets its push after all.
+
+    `held`: `(browser, app, the push)`. `message_id`: the chat message the card is about, for the app
+    to tell it from the card its page raised for that message: the tag names the chat or an activity.
+    """
+    payload = held[0][2]["payload"]
+    card = {key: payload[key] for key in ("tag", "title", "body", "url", "icon")}
+    card["messageId"] = str(message_id) if message_id else None
     try:
-        handed = linked_app.hand_to_app(recipient_id, category, card, apps)
+        has_it = linked_app.hand_to_app(recipient_id, card, {b: app for b, app, _ in held})
     except Exception:  # noqa: BLE001 - whatever failed, somebody has to show the card
         logger.warning("[webpush] card could not be handed to the app", exc_info=True)
-        handed = False
-    if not handed:
-        for send in held:
+        has_it = set()
+    for browser, _, send in held:
+        if browser not in has_it:
             send_web_push(**send)
 
 
@@ -549,6 +555,7 @@ def dispatch_push_for_activities(activities) -> None:
                 team_id=getattr(act, "team_id", None),
                 # A minimal card (a task or note the recipient cannot open) shows nothing new.
                 app_family=None if act.id in minimal else _app_family(act),
+                message_id=act.message_id if spec["category"] == "thread_replies" else None,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -827,6 +834,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 tag=tag,
                 actor=message.sender,
                 team_id=getattr(channel, "team_id", None),
+                message_id=getattr(message, "id", None),
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)

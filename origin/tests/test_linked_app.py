@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 
 from origin.models.common.notification_models import PushSubscription
+from origin.models.common.user_models import CustomUser
 from origin.services import linked_app, presence, webpush_dispatch
 from origin.tests.test_base import BaseAPITestCase
 
@@ -23,7 +24,11 @@ class LinkedAppBase(BaseAPITestCase):
     def _link(self, browser=CHROME, app=MAC_APP):
         asked = self.client.post(LINK, {"device_id": browser, "side": "browser"}, format="json")
         self.assertEqual(asked.status_code, 202)
-        return self.client.post(LINK, {"device_id": app, "side": "app"}, format="json").data
+        return self._answer(asked.data["code"], app)
+
+    def _answer(self, code, app=MAC_APP):
+        body = {"device_id": app, "side": "app", "code": code}
+        return self.client.post(LINK, body, format="json").data
 
     def _runs(self, app=MAC_APP):
         return self.client.post(APP, {"device_id": app}, format="json").data["linked"]
@@ -42,22 +47,40 @@ class LinkTests(LinkedAppBase):
         self.assertTrue(self._linked(MAC_APP))
         self.assertFalse(self._linked(PHONE))
 
-    def test_opening_the_app_without_the_browser_asking_links_nothing(self):
-        self.assertFalse(
-            self.client.post(LINK, {"device_id": MAC_APP, "side": "app"}, format="json").data[
-                "linked"
-            ]
+    def _ask(self, browser=CHROME):
+        body = {"device_id": browser, "side": "browser"}
+        return self.client.post(LINK, body, format="json").data["code"]
+
+    def test_the_app_needs_the_code_the_browser_got_and_only_once(self):
+        for code in ("", "wrong", None):
+            self.assertFalse(self._answer(code)["linked"])
+        code = self._ask()
+        self.assertTrue(self._answer(code)["linked"])
+        # The same address opened again changes nothing.
+        self.assertFalse(self._answer(code, "app-2")["linked"])
+
+    def test_two_computers_at_once_are_not_mixed_up(self):
+        first, second = self._ask("browser-1"), self._ask("browser-2")
+        self.assertTrue(self._answer(first, "app-1")["linked"])
+        self.assertTrue(self._answer(second, "app-2")["linked"])
+        self.user.refresh_from_db()
+        self.assertEqual(
+            linked_app.links_of(self.user), {"browser-1": "app-1", "browser-2": "app-2"}
         )
-        self._link()
-        # The request is used up: the same address opened again changes nothing.
-        again = self.client.post(LINK, {"device_id": "app-2", "side": "app"}, format="json")
-        self.assertFalse(again.data["linked"])
 
     def test_somebody_elses_app_cannot_answer(self):
-        self.client.post(LINK, {"device_id": CHROME, "side": "browser"}, format="json")
+        code = self._ask()
         self.authenticate(self.user2)
-        answered = self.client.post(LINK, {"device_id": MAC_APP, "side": "app"}, format="json")
-        self.assertFalse(answered.data["linked"])
+        self.assertFalse(self._answer(code)["linked"])
+
+    def test_a_setting_saved_from_an_older_copy_keeps_the_link(self):
+        stale = CustomUser.objects.get(pk=self.user.pk)
+        self._link()
+        self.client.force_authenticate(user=stale)
+        self.client.patch("/api/v2/user/preferences/ui-settings/", {"theme": "dark"}, format="json")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.ui_settings["theme"], "dark")
+        self.assertEqual(linked_app.links_of(self.user), {CHROME: MAC_APP})
 
     def test_either_side_undoes_it_and_other_settings_stay(self):
         for side in (CHROME, MAC_APP):
@@ -118,14 +141,23 @@ class WhoShowsTheCardTests(LinkedAppBase):
         presence.mark_visible(self.user.id, CHROME)
         self.assertTrue(self._quiet(MAC_APP))
 
+    def test_a_browser_that_was_just_left_shows_it_unless_the_person_went_to_the_app(self):
+        self._link()
+        self._runs()
+        self.assertFalse(self._quiet(CHROME, just_left="1"))
+        presence.mark_visible(self.user.id, MAC_APP)
+        self.assertTrue(self._quiet(CHROME, just_left="1"))
+
     def test_an_ai_answer_only_the_browser_knows_is_asked_by_its_tag(self):
         self._link()
         self._runs()
         self.assertFalse(self._quiet(CHROME, tag="agent_run_done:r1"))
-        with patch.object(linked_app.realtime_push, "send_app_card", return_value=True):
-            linked_app.hand_to_app(
-                self.user.id, "agent_run_done", {"tag": "agent_run_done:r1"}, [MAC_APP]
-            )
+        with (
+            patch.object(linked_app.realtime_push, "send_app_card", return_value=True),
+            patch.object(linked_app.cache, "delete_many"),
+            patch.object(linked_app, "ANSWER_SECONDS", 0),
+        ):
+            linked_app.hand_to_app(self.user.id, {"tag": "agent_run_done:r1"}, {CHROME: MAC_APP})
         self.assertTrue(self._quiet(CHROME, tag="agent_run_done:r1"))
         # Handed to the app of another computer only: this browser's own is not running.
         self.client.delete(APP, {"device_id": MAC_APP}, format="json")
@@ -138,8 +170,7 @@ class WhoShowsTheCardTests(LinkedAppBase):
         self._runs()
         self.assertTrue(state()["running"])
         # Linked again, to an app that has not said yet that it runs.
-        self.client.post(LINK, {"device_id": CHROME, "side": "browser"}, format="json")
-        self.client.post(LINK, {"device_id": "new-id", "side": "app"}, format="json")
+        self._link(app="new-id")
         self.assertEqual((state()["linked"], state()["running"]), (True, False))
 
 
@@ -156,15 +187,20 @@ class PushTests(LinkedAppBase):
             )
         self._link()
 
-    def _push(self, category="reactions", handed=True, **more):
-        """(endpoints pushed to, the cards handed to the app)"""
+    def _push(self, category="reactions", handed=True, answers=(MAC_APP,), **more):
+        """(endpoints pushed to, the cards handed to the app). `answers`: the apps that say that
+        the card came."""
         sent, cards = [], []
 
         def send_app_card(user_id, card):
+            card_id = card.pop("id")
             cards.append(card)
+            for app in answers:
+                self.client.post(APP, {"device_id": app, "card": card_id}, format="json")
             return handed
 
         with (
+            patch.object(linked_app, "ANSWER_SECONDS", 0),
             patch.object(webpush_dispatch, "should_push", return_value=True),
             patch.object(webpush_dispatch, "unread_badge_total", return_value=None),
             patch.object(
@@ -203,14 +239,44 @@ class PushTests(LinkedAppBase):
                     "body": "",
                     "url": "/workspace/x",
                     "icon": None,
+                    "messageId": None,
                 }
             ],
         )
 
-    def test_what_the_app_hears_live_is_not_handed_over_too(self):
+    def test_the_app_is_told_which_message_a_card_is_about(self):
         self._runs()
-        for category in sorted(linked_app.HEARD_LIVE):
-            self.assertEqual(self._push(category), ([PHONE], []), category)
+        _, [card] = self._push("chats", message_id=7)
+        self.assertEqual(card["messageId"], "7")
+
+    def test_an_app_that_does_not_answer_loses_nothing(self):
+        self._runs()
+        sent, cards = self._push(answers=())
+        self.assertEqual((sent, len(cards)), ([CHROME, PHONE], 1))
+        # Nor does the next card wait for it.
+        self.assertFalse(self._quiet(CHROME))
+        self.assertEqual(self._push(), ([CHROME, PHONE], []))
+        self._runs()
+        self.assertEqual(self._push()[0], [PHONE])
+
+    def test_only_the_browser_of_the_silent_app_gets_its_push(self):
+        PushSubscription.objects.create(
+            user=self.user,
+            endpoint="https://p/browser-2",
+            p256dh="p",
+            auth="a",
+            device_id="browser-2",
+        )
+        self._link("browser-2", "app-2")
+        self._runs()
+        self._runs("app-2")
+        self.assertEqual(self._push()[0], ["browser-2", PHONE])
+
+    def test_a_report_that_crossed_an_undo_holds_nothing_back(self):
+        self._runs()
+        self.client.delete(LINK, {"device_id": CHROME}, format="json")
+        cache.set(linked_app._running_key(self.user.id, CHROME), MAC_APP)
+        self.assertEqual(self._push(), ([CHROME, PHONE], []))
 
     def test_the_browser_gets_the_push_when_the_app_cannot_be_told(self):
         self._runs()
