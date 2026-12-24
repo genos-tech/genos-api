@@ -10,7 +10,8 @@ How it runs, with NO new table and NO migration:
   * The marker is derived. A team is PENDING PURGE when it is closed (`is_deleted`), is not a demo
     team, and has no live member (`has_live_member`). `close_team_if_empty` closes a team the moment
     its last live member goes (`delete_account`, `remove_team_member`); closing is one row in the
-    request's own transaction, so it survives a worker restart.
+    request's own transaction, so it survives a worker restart. The team's shares to other teams
+    (`revoke_owned_grants`) and its guests' project seats (`remove_guest_seats`) end with it.
   * The purge itself is NOT in the request. The daily cron `closed-team-purge` runs
     `manage.py purge_closed_teams --apply --yes`, which calls `purge_team` for each pending team.
     The same command, run by hand, is the one-off for teams closed before this change.
@@ -47,6 +48,8 @@ from origin.models.common.team_models import (
     TeamMembers,
 )
 from origin.services import erasure_log, huddles
+from origin.services.realtime_push import push_memberships_removed
+from origin.views.utils.scope_guards import on_team_q
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +120,44 @@ def revoke_owned_grants(team_id) -> int:
     return total
 
 
+def remove_guest_seats(team_id) -> int:
+    """Remove the seats of the team's guests on its projects, for a team that is closing.
+
+    A guest seat is a `ProjectMembers` row of a person who is not on the team (`on_team_q`: a live
+    `TeamMembers` row, or the owner). Deleting the row ends the project chat membership and the
+    roles that came with the seat (`post_delete`), and after commit the guest's open sockets leave
+    the rooms and the guest is put out of those calls. Returns the number of seats removed.
+    """
+    from origin.models.project.prj_models import ProjectMembers
+    from origin.services.project_manage import project_chats
+
+    seats = ProjectMembers.objects.filter(
+        project__team_id=team_id, attendee__is_system_user=False
+    ).exclude(on_team_q(team_id, OuterRef("attendee_id")))
+    with transaction.atomic():
+        lost: dict = {}  # guest -> their projects, read before the rows go
+        for user_id, project_id in seats.values_list("attendee_id", "project_id"):
+            lost.setdefault(user_id, []).append(project_id)
+        if not lost:
+            return 0
+        seats.delete()
+        huddles.after_access_lost(list(lost))
+        chats = {p: project_chats(p) for p in set().union(*lost.values())}
+        push_memberships_removed(
+            [
+                {
+                    "user_id": user_id,
+                    "team_id": team_id,
+                    "scope": "project",
+                    "project_ids": project_ids,
+                    "channels": [chat for p in project_ids for chat in chats[p]],
+                }
+                for user_id, project_ids in lost.items()
+            ]
+        )
+    return sum(len(project_ids) for project_ids in lost.values())
+
+
 def close_team_if_empty(team_id) -> bool:
     """Close the team when no live member is left. True when it was closed by this call.
 
@@ -145,6 +186,7 @@ def close_team_if_empty(team_id) -> bool:
         )
         if updated:
             revoke_owned_grants(team_id)
+            remove_guest_seats(team_id)
             huddles.end_after_commit(team_id=team_id)
         return bool(updated)
 
