@@ -59,7 +59,7 @@ from origin.services.task_questions import (
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.public.mcp.via_privacy import via_for_viewer
 from origin.views.utils.request_validators import as_uuid
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_live_team_member
 
 
 class OpenTaskQuestionsView(AuthenticatedAPIView):
@@ -127,7 +127,7 @@ class TaskQuestionsOfTaskView(AuthenticatedAPIView):
             return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
         if not getattr(settings, "AGENT_QUESTIONS", False):
             return Response({"questions": []}, status=status.HTTP_200_OK)
-        if not is_team_member(team, request.user.id):
+        if not is_live_team_member(team, request.user.id):
             return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         ctx = ToolContext(team_id=str(team), user_id=str(request.user.id))
         try:

@@ -21,9 +21,10 @@ from origin.models.note.note_template_models import NoteTemplate
 from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.services import change_feed
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.note_folder_role import get_folder_role, is_team_member
+from origin.views.utils.note_folder_role import get_folder_role
 from origin.views.utils.note_role import ROLE_EDITOR
 from origin.views.utils.request_validators import as_int, as_uuid
+from origin.views.utils.scope_guards import is_live_team_member
 
 MAX_NAME = 100
 MAX_TITLE = 255
@@ -66,7 +67,7 @@ def template_dict(t: NoteTemplate, *, with_body: bool, names=None) -> dict:
 def _member_team(request, team_id):
     """The team id as a UUID string if the caller is in it, else None (the caller answers 404)."""
     uid = as_uuid(team_id)
-    if uid is None or not is_team_member(uid, request.user.id):
+    if uid is None or not is_live_team_member(uid, request.user.id):
         return None
     return str(uid)
 

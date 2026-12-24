@@ -1,10 +1,11 @@
 """The Mac app and a browser on one computer show one card (MIP-3655)."""
 
+import time
 from unittest.mock import patch
 
 from django.core.cache import cache
 
-from origin.models.common.notification_models import PushSubscription
+from origin.models.common.notification_models import NotificationPreference, PushSubscription
 from origin.models.common.user_models import CustomUser
 from origin.services import linked_app, presence, webpush_dispatch
 from origin.tests.test_base import BaseAPITestCase
@@ -38,6 +39,41 @@ class LinkedAppBase(BaseAPITestCase):
 
     def _quiet(self, device, **more):
         return self.client.get(APP, {"device_id": device, **more}).data["quiet"]
+
+    def _push(self, category="reactions", handed=True, answers=(MAC_APP,), **more):
+        """(endpoints pushed to, the cards handed to the app). `answers`: the apps that say that
+        the card came."""
+        sent, cards = [], []
+
+        def send_app_card(user_id, card):
+            card_id = card.pop("id")
+            cards.append(card)
+            for app in answers:
+                self.client.post(APP, {"device_id": app, "card": card_id}, format="json")
+            return handed
+
+        with (
+            patch.object(linked_app, "ANSWER_SECONDS", 0),
+            patch.object(webpush_dispatch, "should_push", return_value=True),
+            patch.object(webpush_dispatch, "unread_badge_total", return_value=None),
+            patch.object(
+                webpush_dispatch,
+                "send_web_push",
+                side_effect=lambda **k: sent.append(k["endpoint"]),
+            ),
+            patch.object(webpush_dispatch._executor, "submit", side_effect=lambda fn, **k: fn(**k)),
+            patch.object(linked_app.realtime_push, "send_app_card", side_effect=send_app_card),
+        ):
+            webpush_dispatch._queue_push(
+                recipient_id=self.user.id,
+                category=category,
+                title="Bo reacted",
+                body="",
+                url="/workspace/x",
+                tag=f"{category}:1",
+                **more,
+            )
+        return sorted(e.rsplit("/", 1)[1] for e in sent), cards
 
 
 class LinkTests(LinkedAppBase):
@@ -187,41 +223,6 @@ class PushTests(LinkedAppBase):
             )
         self._link()
 
-    def _push(self, category="reactions", handed=True, answers=(MAC_APP,), **more):
-        """(endpoints pushed to, the cards handed to the app). `answers`: the apps that say that
-        the card came."""
-        sent, cards = [], []
-
-        def send_app_card(user_id, card):
-            card_id = card.pop("id")
-            cards.append(card)
-            for app in answers:
-                self.client.post(APP, {"device_id": app, "card": card_id}, format="json")
-            return handed
-
-        with (
-            patch.object(linked_app, "ANSWER_SECONDS", 0),
-            patch.object(webpush_dispatch, "should_push", return_value=True),
-            patch.object(webpush_dispatch, "unread_badge_total", return_value=None),
-            patch.object(
-                webpush_dispatch,
-                "send_web_push",
-                side_effect=lambda **k: sent.append(k["endpoint"]),
-            ),
-            patch.object(webpush_dispatch._executor, "submit", side_effect=lambda fn, **k: fn(**k)),
-            patch.object(linked_app.realtime_push, "send_app_card", side_effect=send_app_card),
-        ):
-            webpush_dispatch._queue_push(
-                recipient_id=self.user.id,
-                category=category,
-                title="Bo reacted",
-                body="",
-                url="/workspace/x",
-                tag=f"{category}:1",
-                **more,
-            )
-        return sorted(e.rsplit("/", 1)[1] for e in sent), cards
-
     def test_both_get_it_while_the_app_is_not_running(self):
         self.assertEqual(self._push(), ([CHROME, PHONE], []))
 
@@ -276,7 +277,9 @@ class PushTests(LinkedAppBase):
         self._runs()
         self.client.delete(LINK, {"device_id": CHROME}, format="json")
         cache.set(linked_app._running_key(self.user.id, CHROME), MAC_APP)
-        self.assertEqual(self._push(), ([CHROME, PHONE], []))
+        # The app, linked to nothing now, has the card by itself (`OwnCardTests`).
+        self.assertEqual(self._push("chats"), ([CHROME, PHONE], []))
+        self.assertEqual(self._push()[0], [CHROME, PHONE])
 
     def test_the_browser_gets_the_push_when_the_app_cannot_be_told(self):
         self._runs()
@@ -303,3 +306,156 @@ class PushTests(LinkedAppBase):
         self._push()
         with self.assertNumQueries(1):
             self._push()
+
+
+class OwnCardTests(LinkedAppBase):
+    """A running app gets the cards its page does not raise by itself (MIP-3666), with or without
+    a linked browser."""
+
+    def _subscribe(self, device):
+        PushSubscription.objects.create(
+            user=self.user,
+            endpoint=f"https://p/{device}",
+            p256dh="p",
+            auth="a",
+            device_id=device,
+        )
+
+    def test_the_app_gets_what_its_page_does_not_raise_itself(self):
+        self.assertFalse(self._runs())
+        for category in ("reactions", "inbox", "agent_run_done"):
+            with self.subTest(category):
+                self.assertEqual(
+                    self._push(category),
+                    (
+                        [],
+                        [
+                            {
+                                "apps": [MAC_APP],
+                                "tag": f"{category}:1",
+                                "title": "Bo reacted",
+                                "body": "",
+                                "url": "/workspace/x",
+                                "icon": None,
+                                "messageId": None,
+                            }
+                        ],
+                    ),
+                )
+
+    def test_what_the_page_raises_itself_is_left_to_it(self):
+        self._runs()
+        for category in (
+            "chats",
+            "thread_replies",
+            "mention_chat",
+            "mention_task",
+            "task_comments",
+            "task_closed",
+            "ai_app",
+            "message_reminder",
+            "todo_reminder",
+            "task_reminder",
+        ):
+            with self.subTest(category):
+                self.assertEqual(self._push(category), ([], []))
+
+    def test_an_app_that_does_not_run_gets_nothing(self):
+        self.assertEqual(self._push(), ([], []))
+        self._runs()
+        self.client.delete(APP, {"device_id": MAC_APP}, format="json")
+        self.assertEqual(self._push(), ([], []))
+
+    def test_an_app_that_stopped_saying_so_is_forgotten(self):
+        self._runs()
+        later = time.time() + linked_app.RUNNING_TTL_SECONDS + 1
+        with patch.object(linked_app.time, "time", return_value=later):
+            self.assertEqual(self._push(), ([], []))
+
+    def test_every_running_app_gets_the_one_card(self):
+        self._runs()
+        self._runs("app-2")
+        _, [card] = self._push()
+        self.assertEqual(card["apps"], [MAC_APP, "app-2"])
+
+    def test_the_app_in_use_shows_it_inside_genos(self):
+        self._runs()
+        self._runs("app-2")
+        presence.mark_visible(self.user.id, MAC_APP)
+        _, [card] = self._push()
+        self.assertEqual(card["apps"], ["app-2"])
+        # An AI answer the person asked for is on the screen they are looking at.
+        self.assertEqual(self._push("agent_run_done", presence_scope="user"), ([], []))
+
+    def test_the_browsers_keep_their_push(self):
+        self._subscribe(PHONE)
+        self._runs()
+        sent, cards = self._push()
+        self.assertEqual((sent, len(cards)), ([PHONE], 1))
+
+    def test_a_linked_app_gets_the_card_once(self):
+        for device in (CHROME, PHONE):
+            self._subscribe(device)
+        self._link()
+        self._runs()
+        sent, cards = self._push()
+        self.assertEqual((sent, [card["apps"] for card in cards]), ([PHONE], [[MAC_APP]]))
+        # A second computer has the app and no linked browser.
+        self._runs("app-2")
+        sent, cards = self._push()
+        self.assertEqual(sent, [PHONE])
+        self.assertEqual(sorted(card["apps"] for card in cards), [[MAC_APP], ["app-2"]])
+
+    def test_a_linked_browser_that_gets_no_push_leaves_the_app_its_card(self):
+        self._link()
+        self._runs()
+        self.assertEqual([card["apps"] for card in self._push()[1]], [[MAC_APP]])
+
+    def test_the_browser_page_is_told_that_its_ai_answer_went_to_the_app(self):
+        self._link()
+        self._runs()
+        self.assertFalse(self._quiet(CHROME, tag="agent_run_done:1"))
+        self._push("agent_run_done")
+        self.assertTrue(self._quiet(CHROME, tag="agent_run_done:1"))
+
+    def test_a_card_that_could_not_be_sent_leaves_the_browser_page_to_show_it(self):
+        self._link()
+        self._runs()
+        self._push("agent_run_done", handed=False, answers=())
+        self.assertFalse(self._quiet(CHROME, tag="agent_run_done:1"))
+
+    def test_a_switch_that_is_off_keeps_the_app_silent(self):
+        self._runs()
+        NotificationPreference.objects.create(
+            user=self.user, category_settings={"reactions": False}
+        )
+        with patch.object(linked_app.realtime_push, "send_app_card") as send:
+            sent = webpush_dispatch._queue_push(
+                recipient_id=self.user.id,
+                category="reactions",
+                title="t",
+                body="",
+                url="/workspace/x",
+                tag="reactions:1",
+            )
+        self.assertFalse(sent)
+        send.assert_not_called()
+
+    def test_a_linked_app_stays_quiet_while_its_browser_is_in_use(self):
+        self._link()
+        self._runs()
+        self._runs("app-2")
+        presence.mark_visible(self.user.id, CHROME)
+        self.assertEqual([card["apps"] for card in self._push()[1]], [["app-2"]])
+
+    def test_a_linked_app_that_did_not_answer_is_not_handed_the_next_card(self):
+        self._subscribe(CHROME)
+        self._link()
+        self._runs()
+        self.assertEqual(self._push(answers=())[0], [CHROME])
+        self.assertEqual(self._push(), ([CHROME], []))
+
+    def test_another_persons_app_gets_nothing(self):
+        self.authenticate(self.user2)
+        self._runs("app-2")
+        self.assertEqual(self._push(), ([], []))

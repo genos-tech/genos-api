@@ -93,6 +93,7 @@ from origin.views.utils.scope_guards import (
     participates_in_team,
     require_team_member_or_response,
     shell_visible_user_ids,
+    team_standing,
 )
 from origin.views.utils.upload_validation import check_image_upload
 
@@ -555,14 +556,15 @@ class TeamMembersView(AuthenticatedAPIView):
         actor_id = str(request.user.id)
         is_self = str(attendee_id) == actor_id
 
+        live, on_team = team_standing(team_id, request.user.id)
+        # Nobody is added to a deleted team, by themselves or by anyone on it.
+        if on_team and not live:
+            return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
+
         if is_self:
             # (1) the owner FK covers a team whose creator has no row
             # yet; (2) a live row covers the team switch.
-            if TeamMaster.objects.filter(team_id=team_id, owner=request.user).exists():
-                return None
-            if TeamMembers.objects.filter(
-                team_id=team_id, attendee_id=attendee_id, is_deleted=False
-            ).exists():
+            if on_team:
                 return None
             return Response(
                 {
@@ -573,7 +575,7 @@ class TeamMembersView(AuthenticatedAPIView):
             )
 
         # Adding someone else always requires the actor to be in the team.
-        if not is_team_member(team_id, request.user.id):
+        if not on_team:
             return Response(
                 {"error": "Team not found."},
                 status=status.HTTP_404_NOT_FOUND,

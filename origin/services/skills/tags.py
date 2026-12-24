@@ -32,7 +32,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.skills.skill_models import Skill, SkillTag
 from origin.services.skills import text
 from origin.services.skills.service import SkillError, shared_as
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_live_team_member
 
 # The tag palette of the app (`TagColorPickerMenu`): hex values; a text colour that reads on each is
 # chosen the way the frontend does (`getContrastTextColor`: black on light, white on dark).
@@ -327,7 +327,7 @@ def _own_tag(tag_id: Any, user: CustomUser) -> SkillTag:
     """The caller's own tag, locked, while they are still on its team (a member who left must not
     rewrite the drafts of the skills they still own there). Anything else is a 404."""
     tag = SkillTag.objects.select_for_update().filter(tag_id=tag_id, owner_id=user.pk).first()
-    if tag is None or not is_team_member(tag.team_id, user.pk):
+    if tag is None or not is_live_team_member(tag.team_id, user.pk):
         raise TagError("Tag not found.", status=404)
     return tag
 

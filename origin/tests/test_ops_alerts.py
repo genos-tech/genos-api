@@ -216,6 +216,7 @@ class TestEveryCronReports(TestCase):
             "RETENTION_AGENT_RUNS_DAYS",
             "RETENTION_EMAIL_NOTIFICATION_EVENTS_DAYS",
             "RETENTION_SECURITY_EVENTS_HIGH_VOLUME_DAYS",
+            "RETENTION_HUDDLES_DAYS",
         ):
             self.assertEqual(env_values(block, "retention-purge")[var], "preserve()")
 
