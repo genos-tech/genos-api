@@ -135,14 +135,16 @@ class ReportsView(_Base):
             raise Refused(f"`status` must be one of: {', '.join(ReportStatus.values)}.")
         readable = content_reports.readable_reports(request.user)
         reports = readable.filter(status=wanted)
-        if "teamId" in request.query_params:
-            team_id = as_uuid(request.query_params["teamId"])
+        wanted_team = request.query_params.get("teamId")
+        if wanted_team is not None:
+            team_id = as_uuid(wanted_team)
             if team_id is None:
                 raise Refused("`teamId` is not an id.")
             reports = reports.filter(team_id=team_id)
-        if "before" in request.query_params:
+        before = request.query_params.get("before")
+        if before is not None:
             # Not looked up in `reports`: it may have been answered since the page was read.
-            last = readable.filter(pk=as_uuid(request.query_params["before"])).first()
+            last = readable.filter(pk=as_uuid(before)).first()
             if last is None:
                 raise Refused("`before` is not a report you can read.")
             reports = reports.filter(created_at__lte=last.created_at).exclude(
