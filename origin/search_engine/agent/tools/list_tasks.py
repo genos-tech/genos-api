@@ -31,21 +31,21 @@ import json
 from datetime import date, datetime
 from typing import Any
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Q, QuerySet
 
-from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectTags
+from origin.models.project.prj_models import ProjectTags
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import held_or_live_q
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.task_tags import tag_names
 from origin.services.milestone_rollup import milestone_tasks_q
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
-from origin.views.utils.scope_guards import on_team_q
 
 _MAX_LIMIT = 50
 _VALID_STATUSES = {"Open", "WIP", "Blocked", "Pending", "Closed", "Rejected", "Deleted"}
@@ -100,18 +100,6 @@ def _date_arg(args: dict[str, Any], key: str) -> date | None:
         return date.fromisoformat(str(raw))
     except ValueError:
         raise ToolError(f"`{key}` must be an ISO 8601 date such as 2026-06-30 (got {raw!r}).")
-
-
-def _member_or_owned_project_ids(ctx: ToolContext) -> set[int]:
-    """The team's live projects the caller is on, or owns while on the team: the ones whose
-    tasks they may read as a whole."""
-    member = ProjectMembers.objects.filter(project_id=OuterRef("pk"), attendee_id=ctx.user_id)
-    owned = Q(owner_id=ctx.user_id) & on_team_q(OuterRef("team_id"), ctx.user_id)
-    return set(
-        ProjectMaster.objects.filter(
-            Q(Exists(member)) | owned, team_id=ctx.team_id, is_deleted=False
-        ).values_list("project_id", flat=True)
-    )
 
 
 def _known_tags(
@@ -174,7 +162,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # Used for validating explicit project, milestone and sprint requests, and
     # for the tag names.
-    project_ids = _member_or_owned_project_ids(ctx)
+    project_ids = member_or_owned_project_ids(ctx)
 
     # --- Base queryset: what the caller may read. ---
     # The page and `has_more` below are all computed on this set.

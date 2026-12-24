@@ -43,11 +43,13 @@ from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.models.task.task_models import TaskMaster
 from origin.serializers.chat.unified_serializers import (
     USER_LITE_FIELDS,
     ActivitySerializer,
     attachments_prefetch,
 )
+from origin.services import block_effects
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_links_failing_open,
@@ -250,7 +252,8 @@ def _checked_row_meta(user, team_id, surface_type, entity_key, meta) -> dict:
     task note the row is about: a note can be shared with someone who is not on its task's
     project, and its rows still lead to the task. A refused `taskId` takes `projectId` with it;
     with no `taskId`, `projectId` stays (the route to a project note that has no task). The
-    producer reads `displayId`, and `projectId`, from the task.
+    producer reads `displayId`, and `projectId`, from the task. A task note row names the note's
+    own task or none. The names and the chat route come from the task or note (`_set_stored_fields`).
 
     Call it only after `_unreadable_note`: the note exception trusts that `user` reads the note.
     """
@@ -262,21 +265,70 @@ def _checked_row_meta(user, team_id, surface_type, entity_key, meta) -> dict:
         kind, _, ref = str(entity_key).partition(":")
         if kind == "task":
             meta["taskId"] = ref
-    if meta.get("taskId") is None:
-        return meta
-    task_id = as_int(meta.pop("taskId"))
-    meta.pop("projectId", None)
-    if task_id is None:
-        return meta
-    allowed = can_name_task(task_id, user.id, team_id)
-    note_id = as_int(meta.get("noteId"))
-    if not allowed and surface_type == SURFACE_TASK_NOTE and note_id is not None:
-        own = TaskNoteMaster.objects.filter(note_id=note_id, team_id=team_id, task_id=task_id)
-        allowed = own.exists() and is_task_of_team(task_id, team_id)
-    if allowed:
-        # Stored as the number that was checked, however it was written.
-        meta["taskId"] = task_id
+    note = _row_note(team_id, surface_type, meta)
+    if meta.get("taskId") is not None:
+        task_id = as_int(meta.pop("taskId"))
+        meta.pop("projectId", None)
+        if task_id is not None and surface_type == SURFACE_TASK_NOTE:
+            task_id = task_id if note and task_id == note.task_id else None
+        if task_id is not None:
+            allowed = can_name_task(task_id, user.id, team_id)
+            if not allowed and surface_type == SURFACE_TASK_NOTE:
+                allowed = is_task_of_team(task_id, team_id)
+            if allowed:
+                # Stored as the number that was checked, however it was written.
+                meta["taskId"] = task_id
+    elif "projectId" in meta and note is not None:
+        meta.pop("projectId")
+        if surface_type == SURFACE_TASK_NOTE and note.project_id is not None:
+            meta["projectId"] = note.project_id
+    _set_stored_fields(team_id, surface_type, note, meta)
     return meta
+
+
+# `meta` keys that describe a note, and the parent chat of a chat note.
+_NOTE_META_KEYS = ("noteId", "noteType", "noteTitle")
+_CHAT_ROUTE_META_KEYS = ("chatType", "chatId", "threadId")
+
+
+def _row_note(team_id, surface_type, meta):
+    """The note a note surface row is about (`_unreadable_note` found it), else None."""
+    if surface_type == SURFACE_TASK_BODY:
+        return None
+    master = {SURFACE_PERSONAL_NOTE: PersonalNoteMaster, SURFACE_TASK_NOTE: TaskNoteMaster}.get(
+        surface_type, ChatNoteMaster
+    )
+    return master.objects.filter(note_id=as_int(meta.get("noteId")), team_id=team_id).first()
+
+
+def _set_stored_fields(team_id, surface_type, note, meta) -> None:
+    """Give the project name, note fields and chat route that `meta` carries the values of the
+    task or note, mutating it. A field with no stored value is left out, and none is added."""
+    had_project_name = meta.pop("projectName", None) is not None
+    had_route = [meta.pop(key) for key in _CHAT_ROUTE_META_KEYS if key in meta]
+    if note is None:
+        for key in _NOTE_META_KEYS:
+            meta.pop(key, None)
+        if surface_type == SURFACE_TASK_BODY and had_project_name and meta.get("taskId"):
+            name = (
+                TaskMaster.objects.filter(task_id=meta["taskId"])
+                .values_list("project__project_name", flat=True)
+                .first()
+            )
+            if name:
+                meta["projectName"] = name
+        return
+    stored = {
+        "noteId": note.note_id,
+        "noteType": _SURFACE_NOTE_TYPE[surface_type],
+        "noteTitle": note.title,
+    }
+    meta.update({key: value for key, value in stored.items() if key in meta})
+    if had_route and surface_type == SURFACE_CHAT_NOTE and note.channel_id is not None:
+        meta["chatType"] = note.chat_type
+        meta["chatId"] = str(note.channel_id)
+        # The app sends 0 for a note outside a thread.
+        meta["threadId"] = str(note.thread_root_id) if note.thread_root_id else 0
 
 
 def _parse_since(raw):
@@ -415,6 +467,8 @@ class ActivityListView(AuthenticatedAPIView):
         readable = Channel.objects.filter(chat_member_q(request.user.id), is_deleted=False).values(
             "id"
         )
+        # What a blocked person did is not listed, and is taken off the devices that hold it.
+        blocked = block_effects.blocked_ids(request.user.id)
         position = _decode_cursor(request.GET.get("cursor"))
         read_state = request.GET.get("read_state") == "1"
         # Over the whole retention window: the rows the client already holds are older than
@@ -521,6 +575,7 @@ class ActivityListView(AuthenticatedAPIView):
             )
             .order_by("-ts_created_at", "-id")
         )
+        qs = block_effects.not_from(qs, blocked, "actor_id")
         if position is not None:
             when, row_id = position
             # Strictly older in the (ts_created_at, id) order.
@@ -544,17 +599,34 @@ class ActivityListView(AuthenticatedAPIView):
                 .order_by("-ts_created_at", "-id")
                 .values_list("id", "ts_created_at")[:_MAX_TOMBSTONES]
             )
+            if blocked:
+                lost.update(
+                    Activity.objects.filter(
+                        actor_id__in=blocked,
+                        recipient=request.user,
+                        ts_created_at__gte=window,
+                        **narrowing,
+                    )
+                    .order_by("-ts_created_at", "-id")
+                    .values_list("id", "ts_created_at")[:_MAX_TOMBSTONES]
+                )
             newest_first = sorted(lost.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)
             tombstones = [str(row_id) for row_id, _ in newest_first[:_MAX_TOMBSTONES]]
         extra = {}
         if read_state and position is None:
             # Every row the feed would list for the whole window, under the same access rules.
             held = list(
-                Activity.objects.filter(
-                    Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
-                    recipient=request.user,
-                    ts_created_at__gte=feed_start,
-                    **narrowing,
+                block_effects.not_from(
+                    Activity.objects.filter(
+                        Q(channel_id__isnull=True)
+                        | Q(channel_id__in=readable)
+                        | Q(id__in=task_kept),
+                        recipient=request.user,
+                        ts_created_at__gte=feed_start,
+                        **narrowing,
+                    ),
+                    blocked,
+                    "actor_id",
                 )
                 .exclude(id__in=lost_ids)
                 .order_by("-ts_created_at", "-id")
@@ -677,6 +749,8 @@ class ActivityReadAllView(AuthenticatedAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             qs = qs.filter(channel_id=channel_uuid)
+        # A row a block hides was not on screen: it is unread when it is back.
+        qs = block_effects.not_from(qs, block_effects.blocked_ids(request.user.id), "actor_id")
         updated = qs.update(is_read=True)
         return Response({"updated": updated}, status=status.HTTP_200_OK)
 
@@ -802,7 +876,7 @@ class ActivitySurfaceView(AuthenticatedAPIView):
 
         schedule_push_for_activities(rows)
         return Response(
-            {"activities": activities_wire(rows)},
+            {"activities": activities_wire(block_effects.rows_for_response(request, rows))},
             status=status.HTTP_201_CREATED,
         )
 
@@ -898,7 +972,7 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
 
         schedule_push_for_activities(rows)
         return Response(
-            {"activities": activities_wire(rows)},
+            {"activities": activities_wire(block_effects.rows_for_response(request, rows))},
             status=status.HTTP_201_CREATED,
         )
 

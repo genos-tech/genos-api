@@ -157,6 +157,7 @@ from origin.views.common.report_block_views import (
     BlocksView,
     BlockView,
     ReportAnswerView,
+    ReportDeleteItemView,
     ReportsView,
     ReportView,
 )
@@ -1079,6 +1080,11 @@ urlpatterns = [
     path("api/v3/reports/<uuid:report_id>/", ReportView.as_view(), name="report"),
     path(
         "api/v3/reports/<uuid:report_id>/answer/", ReportAnswerView.as_view(), name="report_answer"
+    ),
+    path(
+        "api/v3/reports/<uuid:report_id>/delete-item/",
+        ReportDeleteItemView.as_view(),
+        name="report_delete_item",
     ),
     path("api/v3/blocks/", BlocksView.as_view(), name="blocks"),
     path("api/v3/blocks/<uuid:user_id>/", BlockView.as_view(), name="block"),

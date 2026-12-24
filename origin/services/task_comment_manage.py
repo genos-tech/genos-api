@@ -31,7 +31,7 @@ def live_comment_count(task_id: int) -> int:
     return TaskComments.objects.filter(task=task_id, is_deleted=False).count()
 
 
-def soft_delete_comment(comment: TaskComments) -> int:
+def soft_delete_comment(comment: TaskComments, *, index_after_commit: bool = False) -> int:
     """Soft-delete one comment, and return the task's live comment count.
 
     Soft, not hard: `comment_id` is a per-task sequence taken from a row COUNT
@@ -42,6 +42,8 @@ def soft_delete_comment(comment: TaskComments) -> int:
     the mirror's with it: nothing brings a deleted comment back, so nothing needs it.
     Idempotent: deleting a deleted comment writes no second history row; one deleted before
     the text was cleared is cleaned (without the signal, the history already says deleted).
+    `index_after_commit` is for a caller that has a transaction open around this: the search index
+    is then changed once that has committed.
     """
     newly_deleted = not comment.is_deleted
     if newly_deleted:
@@ -58,7 +60,11 @@ def soft_delete_comment(comment: TaskComments) -> int:
         # Best-effort: drop the comment's chunk from OpenSearch now. The
         # `ts_updated_at` bump also marks the task dirty for the incremental
         # reindexer, which re-chunks without it.
-        purge_task_comment(comment.task_id, comment.comment_id)
+        if index_after_commit:
+            task_id, comment_id = comment.task_id, comment.comment_id
+            transaction.on_commit(lambda: purge_task_comment(task_id, comment_id), robust=True)
+        else:
+            purge_task_comment(comment.task_id, comment.comment_id)
     elif comment.comment_body:
         # Deleted before the text was cleared: blank it, and stamp it (`update` skips `auto_now`)
         # so a client holding the row, and the search reindexer, see the change.
@@ -84,7 +90,8 @@ def soft_delete_comment(comment: TaskComments) -> int:
 
 def lock_live_comment(comment: TaskComments) -> TaskComments | None:
     """`comment`'s row, read again and locked until the transaction ends; None when it has been
-    deleted. An edit saves what this returns, so that it and a delete take turns (MIP-3637)."""
+    deleted. An edit saves what this returns, so that it and a delete take turns (MIP-3637), and
+    updates the thread's copy before it commits, so that two edits do too (MIP-3656)."""
     return (
         TaskComments.objects.select_for_update(no_key=True)
         .filter(pk=comment.pk, is_deleted=False)
@@ -109,11 +116,11 @@ def edit_comment(comment: TaskComments, body: list[dict[str, Any]]) -> list[str]
         before = mentioned_ids(comment.comment_body, team_id)
         comment.comment_body = body
         comment.save(update_fields=["comment_body", "ts_updated_at"])
+        mirror = unified_writer.update_task_comment_thread_reply(
+            task_id=int(comment.task_id), comment_id=int(comment.comment_id), body=body
+        )
     realtime_push.push_task_comment(comment.task_id, comment.comment_id, realtime_push.EDITED)
 
-    mirror = unified_writer.update_task_comment_thread_reply(
-        task_id=int(comment.task_id), comment_id=int(comment.comment_id), body=body
-    )
     added = sorted(mentioned_ids(body, team_id) - before)
     if not added or mirror is None or mirror.sender is None:
         return []

@@ -10,7 +10,8 @@ incremental sync all hang on it), so what a delete removes is everything that SA
   * the `MessageMention` rows (who was named is part of what was said);
   * its `MessagePin` row, so it leaves the chat's pinned messages (MIP-2487);
   * the original file names of the `MessageAttachment` rows. The rows and the stored files stay:
-    removing files is a purge with its own decision (MIP-1785);
+    removing files is a purge with its own decision (MIP-1785). They are not served any more, nor
+    are the pictures pasted into the text (`deleted_message_files`, MIP-3671);
   * the cached summary of the message's thread (`ThreadSummary`, an LLM digest of the replies),
     and its search chunk after the commit (MIP-1802);
   * its plain-message rows still waiting in the email outbox, which quote it (MIP-3586).
@@ -41,7 +42,12 @@ from origin.models.chat.unified_models import (
     MessagePin,
 )
 from origin.models.common.erasure_models import ErasureObjectType
-from origin.services import erasure_log, message_via, thread_summary_cleanup
+from origin.services import (
+    deleted_message_files,
+    erasure_log,
+    message_via,
+    thread_summary_cleanup,
+)
 
 #: The `metadata` keys a tombstone keeps: ids that link it to its task or comment, and the
 #: connected-app stamp (`message_via`, already reduced to a kind and a family). Nothing in them is
@@ -110,6 +116,19 @@ def lock_row(message: Message) -> bool:
     return True
 
 
+def lock_live(messages) -> set:
+    """Lock the rows of `messages` until the transaction ends, in one query, and return the ids of
+    those that are not deleted. For a rewrite of many messages (MIP-3648), so that a rewrite and
+    a delete of one message take turns. Call it inside a transaction."""
+    return set(
+        Message.objects.select_for_update(no_key=True)
+        .filter(pk__in=[message.pk for message in messages], deleted_at__isnull=True)
+        # One order for everyone who locks several, so two of them cannot deadlock.
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+
+
 def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     if not lock_row(message):
         return False
@@ -119,6 +138,8 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     now = now or timezone.now()
     if newly_deleted:
         message.deleted_at = now
+    # Which pictures the text showed, so that they are not served any more (MIP-3671).
+    deleted_message_files.remember_files(message)
     message.body = []
     message.body_text = ""
     message.metadata = tombstone_metadata(message.metadata)

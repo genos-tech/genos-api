@@ -15,7 +15,8 @@ around it are the endpoint's (`services/todo_items`): a sub-item's category is
 its parent's, so it can't be set on one, and setting it on a parent carries it
 to its sub-items.
 
-ACL: the requesting user must own the group the item belongs to.
+ACL: the requesting user must own the group the item belongs to, and a move to
+another day also needs them to take part in that group's live team.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from typing import Any
 from django.db import transaction
 
 from origin.models.chat.todo_models import ToDoCategory
-from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
+from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.body_limits import check_body_size
 from origin.search_engine.agent.tools.field_limits import (
     TODO_CATEGORY_MAX,
@@ -44,6 +45,7 @@ from origin.search_engine.agent.tools.todo_args import (
 )
 from origin.services import todo_items, todo_reminders
 from origin.services.user_time import zone_for_user_id
+from origin.views.utils.scope_guards import participates_in_live_team
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -63,6 +65,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     move_to = None
     if args.get("target_date") not in (None, ""):
         move_to = parse_iso_date(args["target_date"], "target_date")
+        # As on the REST move: the day is made in the to-do's team, which is `ctx`'s.
+        if not participates_in_live_team(ctx.team_id, ctx.user_id):
+            raise ToolForbidden("Team not found.")
         try:
             todo_items.check_can_move(item)
         except todo_items.TodoItemError as exc:

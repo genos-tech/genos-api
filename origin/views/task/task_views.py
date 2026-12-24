@@ -3000,10 +3000,6 @@ def _own_comment(request, task_id, comment_id, *, allow_deleted=False):
     return comment
 
 
-def _no_comment() -> Response:
-    return Response({"error": "Comment not found."}, status=status.HTTP_404_NOT_FOUND)
-
-
 def _comment_broadcast_context(task_id) -> dict:
     """The task's own project, for the socket layer's live broadcast.
 
@@ -3110,7 +3106,7 @@ class TaskCommentsView(AuthenticatedAPIView):
             activities = fanout.activities
             if message_mention_view.hand_over_activities(
                 activities,
-                actor_id=request.user.id,
+                request=request,
                 team_id=task_team_id(task_id),
                 body=comment_obj.comment_body,
             ):
@@ -3181,15 +3177,15 @@ class TaskCommentsView(AuthenticatedAPIView):
             valid = serializer.is_valid()
             if valid:
                 serializer.save()
+                # The PM thread shows the comment through its mirror row, so the
+                # edit has to reach it too (MIP-946), under the same lock (MIP-3656).
+                if "comment_body" in update_data:
+                    unified_writer.update_task_comment_thread_reply(
+                        task_id=int(task_id),
+                        comment_id=int(comment_id),
+                        body=serializer.instance.comment_body,
+                    )
         if valid:
-            # The PM thread shows the comment through its mirror row, so the
-            # edit has to reach it too (MIP-946).
-            if "comment_body" in update_data:
-                unified_writer.update_task_comment_thread_reply(
-                    task_id=int(task_id),
-                    comment_id=int(comment_id),
-                    body=serializer.instance.comment_body,
-                )
             realtime_push.push_task_comment(int(task_id), int(comment_id), realtime_push.EDITED)
             return Response(
                 {**serializer.data, **_comment_broadcast_context(task_id)},

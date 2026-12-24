@@ -41,6 +41,9 @@ belongs to and checked against that object's existing ACL.
                                         showing it moved, of the chat it is in
                                         now (and of this one only while a
                                         message here still shows it)
+      either one, of a deleted message → nobody, unless something else the
+                                        person can open still shows the file
+                                        (`deleted_message_files`, MIP-3671)
     notes/personal|task|chat/<id>/…   → note_role.get_effective_role
 
 The ACLs are *borrowed*, never re-derived: an attachment is exactly as
@@ -192,6 +195,7 @@ def _may_read_media(clean: str, user_id) -> bool:
     """
     from origin.models.chat.unified_models import Message  # noqa: PLC0415
     from origin.services.channel_scope import is_chat_member  # noqa: PLC0415
+    from origin.services.deleted_message_files import still_shown_to  # noqa: PLC0415
     from origin.services.moved_messages import may_read_moved_file  # noqa: PLC0415
     from origin.views.utils.note_role import (  # noqa: PLC0415
         NOTE_TYPE_CHAT,
@@ -224,6 +228,7 @@ def _may_read_media(clean: str, user_id) -> bool:
     # it is only visible in the production media tree.
     if segments[0] == "chats" and len(segments) >= 4 and segments[2] in ("messages", "inline"):
         channel_id = _uuid_or_none(segments[1])
+        deleted = False
         # The path names the chat the file was sent in; the message may have moved since (a
         # task's thread goes with it to another project, MIP-2505), and its file is as visible as
         # the message is now. A directory belongs to exactly one message.
@@ -232,10 +237,12 @@ def _may_read_media(clean: str, user_id) -> bool:
             if message_id is not None:
                 current = (
                     Message.objects.filter(id=message_id)
-                    .values_list("channel_id", flat=True)
+                    .values_list("channel_id", "deleted_at")
                     .first()
                 )
-                channel_id = current or channel_id
+                # No row: the message was removed for good.
+                deleted = current is None or current[1] is not None
+                channel_id = current[0] if current else channel_id
         if channel_id is None:
             return False
         # A pasted image has no row of its own; the moves of the messages showing it do.
@@ -245,7 +252,9 @@ def _may_read_media(clean: str, user_id) -> bool:
             allowed = may_read_moved_file(path, channel_id, user_id)
             if allowed is not None:
                 return allowed
-        return is_chat_member(channel_id, user_id)
+        return is_chat_member(channel_id, user_id) and (
+            not deleted or still_shown_to(user_id, clean)
+        )
 
     # Notes carry a real ACL of their own (explicit grants, project/chat
     # membership, and Team-Note folder inheritance). Reuse it wholesale —

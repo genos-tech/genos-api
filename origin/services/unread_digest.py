@@ -77,7 +77,7 @@ from origin.search_engine.agent.tools.base import (
 )
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.search_engine.text_extraction import extract_text
-from origin.services import app_links, briefing
+from origin.services import app_links, block_effects, briefing
 from origin.services.activity_minimal_card import task_reader_pairs, task_row_ids
 from origin.services.channel_scope import channel_titles, readable_chats_qs
 
@@ -439,8 +439,11 @@ def _parse_limit(limit: Any) -> int:
 def _inbox_counts(ctx: ToolContext) -> dict[str, int]:
     """Unread inbox items, for the same team. Counted, not listed: `list_my_inbox` lists them
     (requests someone is waiting on are not activity, and answering one is its own action)."""
-    unread = InboxItems.objects.filter(
-        receiver_id=ctx.user_id, team_id=ctx.team_id, is_read=False, is_deleted=False
+    unread = block_effects.shown_inbox(
+        InboxItems.objects.filter(
+            receiver_id=ctx.user_id, team_id=ctx.team_id, is_read=False, is_deleted=False
+        ),
+        ctx.user_id,
     )
     return {
         "unread": unread.count(),
@@ -476,12 +479,16 @@ def build_unread(
 
     # ---- the pool ----------------------------------------------------------
     pool = list(
-        Activity.objects.filter(
-            recipient_id=ctx.user_id,
-            team_id=ctx.team_id,
-            is_read=False,
-            ts_created_at__gte=since_dt,
-            ts_created_at__lte=now,
+        block_effects.not_from(
+            Activity.objects.filter(
+                recipient_id=ctx.user_id,
+                team_id=ctx.team_id,
+                is_read=False,
+                ts_created_at__gte=since_dt,
+                ts_created_at__lte=now,
+            ),
+            block_effects.blocked_ids(ctx.user_id),
+            "actor_id",
         )
         # The member's own AI app's doings (MIP-1432) are not news for an AI app to read back.
         .exclude(activity_type=ActivityType.AI_APP)

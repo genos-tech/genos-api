@@ -84,6 +84,7 @@ PRODUCERS: dict[str, dict[str, Any]] = {
         "ai": False,
     },  # the app's own POSTs
     "origin/views/common/ownership_claim_views.py": {"types": (5,), "ai": False},
+    "origin/services/report_notices.py": {"types": (0, 11), "ai": False},
     "origin/services/request_notices.py": {"types": (0,), "ai": False},
     "origin/services/cross_team_notices.py": {"types": (0,), "ai": False},
     "origin/services/todo_reminders.py": {"types": (9,), "ai": False},

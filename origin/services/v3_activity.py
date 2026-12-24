@@ -55,7 +55,7 @@ from origin.models.chat.unified_models import (
     Message,
 )
 from origin.models.common.user_models import CustomUser
-from origin.services import inbox_via
+from origin.services import block_effects, inbox_via
 from origin.services.channel_scope import can_read_chat, chat_member_rows
 
 logger = logging.getLogger(__name__)
@@ -163,6 +163,15 @@ def _drop_deleted_accounts(recipient_ids: Iterable[str]) -> List[str]:
         )
     }
     return [uid for uid in ids if uid not in gone] if gone else ids
+
+
+def _tellable(recipient_ids: Iterable[str], actor: Optional[CustomUser]) -> List[str]:
+    """Who of `recipient_ids` is told what `actor` did: not a deleted account, and not a person
+    who blocks `actor` (`block_effects`). Every producer here asks this before it writes a row,
+    and push, email and the digest all start from the rows."""
+    return block_effects.without_blockers(
+        _drop_deleted_accounts(recipient_ids), getattr(actor, "id", None)
+    )
 
 
 def _drop_active_viewers(recipient_ids: Iterable[str], surface: str, *, kind: str) -> List[str]:
@@ -401,6 +410,7 @@ def create_surface_mention_activities(
             team_id=team_id, attendee_id__in=targets, is_deleted=False
         ).values_list("attendee_id", flat=True)
     }
+    valid = set(block_effects.without_blockers(valid, getattr(actor, "id", None)))
     rows = [
         Activity(
             id=surface_activity_id(
@@ -629,7 +639,7 @@ def create_surface_comment_activities(
             team_id=team_id, attendee_id__in=list(recipients), is_deleted=False
         ).values_list("attendee_id", flat=True)
     }
-    targets = [uid for uid in recipients if uid in valid]
+    targets = block_effects.without_blockers((uid for uid in recipients if uid in valid), actor_id)
     if not targets:
         return []
 
@@ -707,7 +717,7 @@ def create_task_closed_activities(
             team_id=task.team_id, attendee_id__in=list(recipients), is_deleted=False
         ).values_list("attendee_id", flat=True)
     }
-    targets = [uid for uid in recipients if uid in valid]
+    targets = block_effects.without_blockers((uid for uid in recipients if uid in valid), actor_id)
     if not targets:
         return []
 
@@ -790,7 +800,7 @@ def create_mention_activities(
     targets = [
         str(uid) for uid in mentioned_user_ids if uid and (not skip_actor or str(uid) != actor_id)
     ]
-    targets = _drop_deleted_accounts(targets)
+    targets = _tellable(targets, actor)
     if not targets:
         return []
     # A bot @-mention is an assignment, not a conversation — see the
@@ -894,7 +904,7 @@ def create_task_assign_activity(
     # (MIP-1513).
     if not can_read_chat(channel, _team_id_for_channel(channel), recipient_id):
         return []
-    if not _drop_deleted_accounts([recipient_id]):
+    if not _tellable([recipient_id], actor):
         return []
     if not getattr(message.sender, "is_system_user", False):
         if not _drop_active_viewers([recipient_id], message_surface(message), kind="mention"):
@@ -1005,7 +1015,7 @@ def create_thread_reply_activity(
     channel = reply.channel
 
     recipients = thread_participant_ids(reply=reply, parent=parent, actor=actor) - excluded
-    recipients = set(_drop_deleted_accounts(recipients))
+    recipients = set(_tellable(recipients, actor))
     if not recipients:
         logger.info("[v3_activity] thread_reply skipped: no other participants")
         return []
@@ -1079,7 +1089,7 @@ def create_message_activities(
             continue
         seen.add(s)
         targets.append(s)
-    targets = _drop_deleted_accounts(targets)
+    targets = _tellable(targets, actor)
     targets = _drop_active_viewers(targets, channel_surface(channel.id), kind="message")
     if not targets:
         return []
@@ -1133,7 +1143,7 @@ def create_comment_participant_activities(
             continue
         seen.add(s)
         targets.append(s)
-    targets = _drop_deleted_accounts(targets)
+    targets = _tellable(targets, actor)
     # The comment's own surface is the task preview it renders in, so the
     # token is the task rather than the PM mirror channel — a project
     # member with the PM chat open is not reading this task's comments.
@@ -1191,7 +1201,7 @@ def create_reaction_activity(*, message: Message, emoji: str, actor: CustomUser)
         return []
     if not _sender_hears_of_reactions(message):
         return []
-    if not _drop_deleted_accounts([sender_id]):
+    if not _tellable([sender_id], actor):
         return []
     still_unaware = _drop_active_viewers([sender_id], message_surface(message), kind="reaction")
     if not still_unaware:

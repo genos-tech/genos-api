@@ -229,7 +229,8 @@ class LinksTests(ParityUpdateBase):
     def test_a_pr_link_asks_for_the_repos_webhook_as_the_task_save_does(self):
         task = self.task()
 
-        self.set(task, links=[{"url": PR["url"]}])
+        with self.captureOnCommitCallbacks(execute=True):
+            self.set(task, links=[{"url": PR["url"]}])
 
         self.hook.assert_called_once()
         self.assertEqual(self.hook.call_args.args[0].id, self.user.id)

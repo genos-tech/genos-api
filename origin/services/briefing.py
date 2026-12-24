@@ -66,7 +66,7 @@ from origin.search_engine.agent.tools.list_my_mentions import LIST_MY_MENTIONS
 from origin.search_engine.agent.tools.list_today_todos import LIST_TODAY_TODOS
 from origin.search_engine.agent.tools.list_uncompleted_todos import LIST_UNCOMPLETED_TODOS
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
-from origin.services import member_events, note_scope, section_perf
+from origin.services import block_effects, member_events, note_scope, section_perf
 from origin.services.channel_scope import chat_note_member_q, readable_chats_qs
 from origin.services.history_words import HistoryWords
 from origin.services.plain_text import body_text, message_text
@@ -511,11 +511,14 @@ def _changed_tasks(
         .order_by("-ts_created_at")[:EVENT_POOL]
     )
     comments = list(
-        TaskComments.objects.filter(
-            task_id__in=mine_ids,
-            ts_sent_at__gte=win.since,
-            ts_sent_at__lte=win.until,
-            is_deleted=False,
+        block_effects.not_from(
+            TaskComments.objects.filter(
+                task_id__in=mine_ids,
+                ts_sent_at__gte=win.since,
+                ts_sent_at__lte=win.until,
+                is_deleted=False,
+            ),
+            block_effects.blocked_ids(me),
         )
         .exclude(sender_id=me)
         .order_by("-ts_sent_at")[:EVENT_POOL]
@@ -583,12 +586,15 @@ def _changed_threads(ctx: ToolContext, win: Window, names: _Names) -> list[dict[
     my_roots = mine.filter(thread_root__isnull=True, is_thread_reply=False).values("id")
     replied_roots = mine.filter(is_thread_reply=True).values("thread_root_id")
     replies = list(
-        Message.objects.filter(
-            is_thread_reply=True,
-            deleted_at__isnull=True,
-            channel_id__in=readable_chat_ids,
-            ts_sent_at__gte=win.since,
-            ts_sent_at__lte=win.until,
+        block_effects.not_from(
+            Message.objects.filter(
+                is_thread_reply=True,
+                deleted_at__isnull=True,
+                channel_id__in=readable_chat_ids,
+                ts_sent_at__gte=win.since,
+                ts_sent_at__lte=win.until,
+            ),
+            block_effects.blocked_ids(me),
         )
         .filter(Q(thread_root_id__in=my_roots) | Q(thread_root_id__in=replied_roots))
         .exclude(sender_id=me)
@@ -695,6 +701,7 @@ def answers_in_chats(
         .exclude(sender__is_system_user=True)
         .exclude(id__in=list(told_as_mentions))
     )
+    others = block_effects.not_from(others, block_effects.blocked_ids(me))
     news = Q()
     for channel_id, above in floor.items():
         news |= Q(channel_id=channel_id, seq__gt=above)
@@ -1157,11 +1164,15 @@ def _activity_mentions(
     opened the feed entry (a reply in a note's own comment thread is not visible from here).
     """
     rows = list(
-        Activity.objects.filter(
-            recipient_id=ctx.user_id,
-            team_id=ctx.team_id,
-            activity_type=ActivityType.MENTION,
-            ts_created_at__gte=now - MENTION_LOOKBACK,
+        block_effects.not_from(
+            Activity.objects.filter(
+                recipient_id=ctx.user_id,
+                team_id=ctx.team_id,
+                activity_type=ActivityType.MENTION,
+                ts_created_at__gte=now - MENTION_LOOKBACK,
+            ),
+            block_effects.blocked_ids(ctx.user_id),
+            "actor_id",
         )
         .select_related("message", "message__thread_root")
         .order_by("-ts_created_at")[:MENTION_POOL]
