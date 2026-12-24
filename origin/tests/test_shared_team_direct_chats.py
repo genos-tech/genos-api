@@ -14,7 +14,7 @@ from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMembe
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.services.briefing import build_briefing
-from origin.services.channel_scope import can_read_chat
+from origin.services.channel_scope import can_read_chat, readable_chats_qs
 from origin.services.unread_badge import unread_badge_total
 from origin.tests.test_base import BaseAPITestCase
 
@@ -277,3 +277,17 @@ class SharedTeamDirectChatTests(BaseAPITestCase):
         self.assertTrue(can_read_chat(channel, str(self.second.team_id), self.user.id))
         self.assertTrue(can_read_chat(channel, str(self.second.team_id), self.user2.id))
         self.assertFalse(can_read_chat(channel, str(self.second.team_id), self.colleague.id))
+
+    def test_the_list_takes_the_objects_as_well_as_their_ids(self):
+        self.assertIn(
+            self.dm,
+            {
+                str(pk)
+                for pk in readable_chats_qs(self.second, self.user).values_list("id", flat=True)
+            },
+        )
+
+    def test_no_user_reads_nothing(self):
+        for nobody in ("", None):
+            with self.subTest(nobody=nobody):
+                self.assertFalse(readable_chats_qs(str(self.second.team_id), nobody).exists())

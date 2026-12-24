@@ -105,8 +105,13 @@ def team_scope_q(team_id, user_id) -> Q:
 def team_direct_chat_ids(team_id, user_id):
     """The channel ids (a subquery) of `user_id`'s direct chats whose two people are both on
     `team_id`, a live team: `on_team_q`, the membership a direct chat is started with. A chat with
-    yourself counts you twice, so it is in each of your teams. Empty for a team you are not on.
+    yourself counts you twice, so it is in each of your teams. Empty for a team you are not on,
+    and for no user at all. Takes ids or the objects themselves.
     """
+    team_id = getattr(team_id, "team_id", team_id)
+    user_id = getattr(user_id, "id", user_id)
+    if not user_id:
+        return ChannelDirectPair.objects.none().values("channel_id")
     with_the_other = (Q(user_lo=user_id) & on_team_q(team_id, OuterRef("user_hi"))) | (
         Q(user_hi=user_id) & on_team_q(team_id, OuterRef("user_lo"))
     )
