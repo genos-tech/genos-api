@@ -6,8 +6,8 @@ removes it the way its author's own delete does. It takes no id from a request.
 
 A message, a task comment and a note can be deleted. A person cannot (the team removes them, as
 ever), nor can an assistant answer, nor a task's card in the project chat: its words are the task's,
-and stay there. A comment inside a note or a task's text lives in the document,
-which genos-collab holds: it is not deleted from here.
+and stay there. A comment inside a note or a task's text lives in the document, which genos-collab
+holds: it is not deleted from here.
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ from collections.abc import Callable
 from django.db.models import F, Q
 from django.utils import timezone
 
-from origin.models.chat.unified_models import Message
+from origin.models.chat.unified_models import ChannelKind, Message
 from origin.models.common.content_report_models import ContentReport, ReportKind
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskComments, TaskMaster
-from origin.services import message_tombstone, realtime_push
+from origin.services import message_tombstone, realtime_push, task_card_post
 from origin.services.activity_suppression import suppress_task_activity
 from origin.services.note_delete import DeleteRefused, delete_note
 from origin.services.report_and_block import Refused
@@ -50,7 +50,20 @@ def _comment_of(message: Message) -> TaskComments | None:
 
 
 def _is_card(message: Message) -> bool:
-    return message.task_id is not None and not message.is_thread_reply
+    """Whether this is the card of a task as the server writes it, in the project's own chat. The
+    link to a task proves nothing: the client may name one on any message."""
+    if message.task_id is None or message.is_thread_reply:
+        return False
+    project_id = (
+        TaskMaster.objects.filter(task_id=message.task_id)
+        .values_list("project_id", flat=True)
+        .first()
+    )
+    chat = message.channel
+    if project_id is None or (chat.kind, chat.legacy_chat_id) != (ChannelKind.PM, project_id):
+        return False
+    parts = task_card_post.header_parts(message.task_id, language_of=message.sender_id)
+    return parts is not None and message.body == parts[0]
 
 
 def _cannot_delete(message: str) -> Refused:
@@ -151,7 +164,7 @@ _DELETERS: dict[str, Callable[..., bool]] = {
 def can_delete(report: ContentReport) -> bool:
     """Whether the item of `report` is one that is deleted from a report."""
     if report.kind == ReportKind.MESSAGE:
-        message = Message.objects.filter(pk=report.item_key).first()
+        message = Message.objects.select_related("channel").filter(pk=report.item_key).first()
         return message is None or not _is_card(message)
     return report.kind in _DELETERS
 
