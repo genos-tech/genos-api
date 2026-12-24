@@ -119,7 +119,10 @@ class NoticeWithTheAnswerTests(RequestNoticeBase):
                 self.assertEqual(notice.sender_id, self.user.id)
                 self.assertEqual(notice.team_id, self.team.team_id)
                 self.assertFalse(notice.is_read)
-                push.assert_called_once_with(notice)
+                # One push, and it says what happened (MIP-3651).
+                verb = "access" if name == "note" else "join"
+                title = f"Your request to {verb} {body[0]['content'][1]['text']} was approved"
+                push.assert_called_once_with(notice, title=title)
 
     def test_a_rejection_tells_the_requester(self):
         for name, _url, _module, make, _body, _optionals, sentence in self._cases():

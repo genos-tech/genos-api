@@ -778,18 +778,6 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
                 {"gm_id": str(gm_id), "gm_name": gm_name},
             )
 
-        # A push that names the chat, besides the notice's own.
-        from origin.services.webpush_dispatch import schedule_push_to_user
-
-        schedule_push_to_user(
-            recipient_id=sender_id,
-            category="inbox",
-            title=f"Your request to join {gm_name or 'a group chat'} was approved",
-            url="/workspace/inbox",
-            actor=request.user,
-            team_id=gm_channel.team_id,
-        )
-
         return Response({**approved, "noticeSent": True}, status=status.HTTP_201_CREATED)
 
 
@@ -1212,16 +1200,5 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
                 )
             mark_approved(item)
             tell_approved(item, request.user, note_title)
-
-        from origin.services.webpush_dispatch import schedule_push_to_user
-
-        schedule_push_to_user(
-            recipient_id=sender_id,
-            category="inbox",
-            title=f"Your request to access {note_title} was approved",
-            url="/workspace/inbox",
-            actor=request.user,
-            team_id=note.team_id,
-        )
 
         return Response({**approved, "noticeSent": True}, status=status.HTTP_201_CREATED)
