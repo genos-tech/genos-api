@@ -24,26 +24,33 @@ _IPTC_RESOURCE, _XMP_RESOURCE = 0x0404, 0x0424
 _EXIF_RESOURCES = frozenset((0x0422, 0x0423))
 
 
-def blank_iptc_places(data: bytes) -> bytes:
-    """`data` with its place names written over with spaces, as long as before."""
+def blank_iptc_places(data: bytes, *, cut_off: bool = False) -> bytes:
+    """`data` with its place names written over with spaces, as long as before.
+    `cut_off`: `data` is the start of a block that stops short, and is read as far as it goes."""
     out, pos = bytearray(data), 0
     while pos < len(data):
         if data[pos] != 0x1C:
-            if data[pos:].count(0) == len(data) - pos:  # padded to a length
+            if cut_off or data[pos:].count(0) == len(data) - pos:  # padded to a length
                 break
             raise DoesNotParse
         if pos + 5 > len(data):
+            if cut_off:
+                break
             raise DoesNotParse
         record, number = data[pos + 1], data[pos + 2]
         size, start = int.from_bytes(data[pos + 3 : pos + 5], "big"), pos + 5
         if size & 0x8000:  # a long value: these bytes say how many say its length
             width = size & 0x7FFF
-            if not 1 <= width <= 4:
+            if not 1 <= width <= 4 or (cut_off and start + width > len(data)):
+                if cut_off:
+                    break
                 raise DoesNotParse
             size = int.from_bytes(data[start : start + width], "big")
             start += width
         if start + size > len(data):
-            raise DoesNotParse
+            if not cut_off:
+                raise DoesNotParse
+            size = len(data) - start
         # A camera writes the fields empty, filled with zeros: those stay.
         if record == 2 and number in _PLACES and data[start : start + size].strip(b"\x00 "):
             out[start : start + size] = b" " * size
@@ -51,28 +58,41 @@ def blank_iptc_places(data: bytes) -> bytes:
     return bytes(out)
 
 
-def blank_resource_places(data: bytes, blank_exif: Callable[[bytes], bytes]) -> bytes:
+def blank_resource_places(
+    data: bytes, blank_exif: Callable[[bytes], bytes], *, cut_off: bool = False
+) -> bytes:
     """Photoshop's image resources with the place names in their IPTC and XMP written
     over with spaces, and each copy of the EXIF as `blank_exif` returns it, as long as
-    before."""
+    before. `cut_off`: `data` is the start of a block that stops short, and is read as far
+    as it goes."""
     out, pos = bytearray(data), 0
     while pos < len(data):
         if not data.startswith(_RESOURCE_SIGNS, pos):
-            if data[pos:].count(0) == len(data) - pos:
+            if cut_off or data[pos:].count(0) == len(data) - pos:
                 break
             raise DoesNotParse
         if pos + 7 > len(data):
+            if cut_off:
+                break
             raise DoesNotParse
         number = int.from_bytes(data[pos + 4 : pos + 6], "big")
         # The name: its length and its letters, to an even number of bytes.
         start = pos + 6 + ((data[pos + 6] + 2) & ~1) + 4
         size = int.from_bytes(data[start - 4 : start], "big")
+        if cut_off and start > len(data):
+            break
         if start + size > len(data):
-            raise DoesNotParse
+            if not cut_off:
+                raise DoesNotParse
+            size = len(data) - start
         if number == _IPTC_RESOURCE:
-            out[start : start + size] = blank_iptc_places(data[start : start + size])
+            out[start : start + size] = blank_iptc_places(
+                data[start : start + size], cut_off=cut_off
+            )
         elif number == _XMP_RESOURCE:
-            out[start : start + size] = blank_xmp_position(data[start : start + size])
+            out[start : start + size] = blank_xmp_position(
+                data[start : start + size], cut_off=cut_off
+            )
         elif number in _EXIF_RESOURCES:
             out[start : start + size] = blank_exif(data[start : start + size])
         pos = start + size + size % 2
