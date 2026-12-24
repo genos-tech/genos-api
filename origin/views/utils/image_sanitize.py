@@ -20,8 +20,8 @@ An AVIF still picture is never decoded: its blocks are blanked where they are,
 the same way.
 
 A video (MP4, MOV, animated AVIF) keeps everything but the place it was filmed
-(`video_location`), and a TIFF or camera raw file everything but the place it was
-taken (`location_tiff`): both are written over where they are.
+(`video_location`), and a TIFF file or a raw file laid out as one everything but
+the place it was taken (`location_tiff`): both are written over where they are.
 
 Files with several frames or pictures (MIP-3612):
 

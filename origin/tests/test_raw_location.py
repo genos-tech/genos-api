@@ -224,6 +224,34 @@ class RawTests(_Case):
         with self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
             self._strip(data)
 
+    def test_past_the_most_previews_the_rest_is_still_cleaned(self):
+        preview = jpeg_preview()
+        data = raw_file() + preview * 65
+        with self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
+            f = _file(data)
+            self.assertTrue(strip_image_metadata(f))
+        out = _read(f)
+        self.assertEqual(list(_gps_of(out)), [0])
+        first = data.index(preview)
+        self.assertEqual(list(_gps_of(out[first : first + len(preview)])), [0])
+
+    def test_a_text_that_cannot_be_read_leaves_the_rest_clean(self):
+        for name, limit, block in (
+            ("too long", 10, _XMP),
+            ("nested too far", None, b"<a>" * 2000),
+        ):
+            with self.subTest(name):
+                tiff = Tiff()
+                first = tiff.ifd((0x02BC, _BYTE, block), (0x8825, _LONG, [position(tiff)]))
+                data = tiff.done(first)
+                with mock.patch(
+                    "origin.views.utils.location_tiff.MAX_XMP_BYTES", limit or len(data)
+                ):
+                    with self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
+                        f = _file(data)
+                        self.assertTrue(strip_image_metadata(f))
+                self.assertNotIn(struct.pack("<6I", *_DEGREES), _read(f))
+
     def test_a_tiff_looks_the_same(self):
         data = raw_file()
         with Image.open(io.BytesIO(data)) as im:
@@ -272,9 +300,6 @@ class DoesNotParseTests(_Case):
         for name, data in cases.items():
             with self.subTest(name):
                 self._kept(data)
-
-    def test_too_many_previews_are_not_walked(self):
-        self._kept(raw_file() + jpeg_preview() * 65)
 
     def test_damaged_files_never_stop_an_upload(self):
         data = raw_file(preview=jpeg_preview())

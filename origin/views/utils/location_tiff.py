@@ -8,8 +8,6 @@ alone; the position in the XMP is written over with spaces. Nothing moves, and n
 byte changes. A raw file carries previews as JPEG with an EXIF and XMP of their own:
 those are cleaned the same way.
 
-Raw files that are not laid out as TIFF (CR3, RAF, X3F, MRW, CRW) are not read.
-
 The block does not parse, and is left as it is, when something to be written over is
 also part of another value or of the picture data.
 """
@@ -62,6 +60,17 @@ class _Entry:
     count: int
     where: int  # of the value, from the start of the block
     size: int | None  # of the value; None for a type that is not known
+
+
+def _blank_text(patches: Patches, at: int, held: bytes) -> None:
+    """Collect in `patches` what takes the position out of the XMP `held`, found at `at`."""
+    try:
+        blanked = blank_xmp_position(held)
+    except DoesNotParse:
+        logger.warning("location not removed from a block that does not parse")
+        return
+    if blanked != held:
+        patches.write(at, blanked)
 
 
 class _Tiff:
@@ -124,15 +133,12 @@ class _Tiff:
         return [self.number(data[at : at + width]) for at in range(0, len(data), width)]
 
     def xmp(self, entry: _Entry) -> None:
-        if entry.size is None or entry.size > MAX_XMP_BYTES:
-            raise DoesNotParse
+        """A text that can't be read does not stop the rest of the file."""
+        if entry.size is None or entry.size > min(MAX_XMP_BYTES, self.xmp_left):
+            logger.warning("location not removed from a block too long to read")
+            return
         self.xmp_left -= entry.size
-        if self.xmp_left < 0:
-            raise DoesNotParse
-        held = self.read(entry.where, entry.size)
-        blanked = blank_xmp_position(held)
-        if blanked != held:
-            self.patches.write(self.base + entry.where, blanked)
+        _blank_text(self.patches, self.base + entry.where, self.read(entry.where, entry.size))
 
 
 def blank_tiff_position(patches: Patches, base: int, length: int) -> None:
@@ -221,8 +227,9 @@ def _segments(patches: Patches):
             if match.start() >= _SCAN_AT_ONCE:  # the next round's
                 break
             found += 1
-            if found > _MAX_SEGMENTS:
-                raise DoesNotParse
+            if found > _MAX_SEGMENTS:  # what was found so far is still cleaned
+                logger.warning("location not removed from previews past the first %d", found - 1)
+                return
             end = start + match.start() + 2 + int.from_bytes(match[1], "big")
             yield start + match.end(), min(end, patches.size), match[2]
 
@@ -237,10 +244,7 @@ def _blank_previews(patches: Patches) -> None:
             except DoesNotParse:  # the rest of the file is still cleaned
                 logger.warning("location not removed from a preview inside, it does not parse")
         else:
-            held = patches.read(content, end - content)
-            blanked = blank_xmp_position(held)
-            if blanked != held:
-                patches.write(content, blanked)
+            _blank_text(patches, content, patches.read(content, end - content))
 
 
 def is_tiff(head: bytes) -> bool:
