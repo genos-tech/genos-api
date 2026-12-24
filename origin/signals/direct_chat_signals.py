@@ -2,8 +2,8 @@
 (`channel_scope.departures`), so taking or ending one can change what their direct chats and the
 team's chat notes on them are open to (MIP-3736).
 
-Before somebody comes back onto a team, by a membership row or a seat, their direct chats the team
-hosts are marked with when they left (`services/direct_chat_host`, MIP-3738).
+The time somebody leaves a team, and before they come back the time they were off it, is kept on
+their direct chats the team hosts (`services/direct_chat_host`, MIP-3738, MIP-3741).
 
 Seats are written from many places (project removal and leaving, a team departure, account
 deletion, a closed team), so this hangs on the row itself.
@@ -56,6 +56,17 @@ def _member_coming(sender, instance, raw=False, update_fields=None, **kwargs):
         record_return(instance.team_id, instance.attendee_id)
 
 
+@receiver(post_save, sender=TeamMembers)
+def _member_left(sender, instance, raw=False, update_fields=None, **kwargs):
+    # The save that ends a membership. A queryset update sends no signal: its writer records.
+    if raw or not instance.is_deleted or "is_deleted" not in (update_fields or ()):
+        return
+    if instance.team_id and instance.attendee_id:
+        from origin.services.direct_chat_host import record_departure
+
+        record_departure(instance.team_id, instance.attendee_id)
+
+
 @receiver(pre_save, sender=ProjectMembers)
 def _seat_coming(sender, instance, raw=False, **kwargs):
     if raw or not instance._state.adding or not instance.project_id or not instance.attendee_id:
@@ -88,6 +99,10 @@ def _seat_taken(sender, instance, created, **kwargs):
 
 @receiver(post_delete, sender=ProjectMembers)
 def _seat_ended(sender, instance, **kwargs):
+    if instance.project_id and instance.attendee_id:
+        from origin.services.direct_chat_host import record_seat_ended
+
+        record_seat_ended(instance.project_id, instance.attendee_id)
     if not _left_the_team_once(instance):
         return
     _mark_team_notes(instance)
