@@ -39,6 +39,7 @@ from origin.search_engine.purge import purge_task
 from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.serializers.task.task_serializers import *
 from origin.services import (
+    after_save,
     automation_engine,
     message_mention_view,
     realtime_push,
@@ -384,6 +385,29 @@ def _refuse_milestone_row_move(milestone, project_changed, milestone_id, new_par
     return None
 
 
+def _register_link_webhooks(user, task_id, links, *, team_id):
+    """Register the GitHub webhook for the PR links of a saved task, off the request thread.
+
+    The registration calls GitHub and nothing in the answer depends on it. Call this after the
+    save's own writes (the chat card, the quota count), so none of them waits behind it.
+    """
+    if not links:
+        return
+
+    def register():
+        logger.info(
+            "task %s: invoking ensure_webhooks_for_links (links_count=%s)",
+            task_id,
+            len(links) if isinstance(links, list) else "non-list",
+        )
+        try:
+            ensure_webhooks_for_links(user, links, team_id=team_id)
+        except Exception:
+            logger.exception("ensure_webhooks_for_links crashed (swallowed)")
+
+    transaction.on_commit(lambda: after_save.submit(after_save.GITHUB, f"task:{task_id}", register))
+
+
 def _created_task_response(request, task, row, *, team_id, newly_mentioned):
     """The answer of a task create, from the stored task and its serialized `row`."""
     # A guest is told only of the people mentioned directly (MIP-2798).
@@ -706,26 +730,20 @@ class TaskMasterView(AuthenticatedAPIView):
             # the FK target values (team_id / project_id, given the
             # `to_field` settings on TaskMaster).
             invalidate_project_tasks_cache(data.get("team"), data.get("project"))
-            # Best-effort: if any of the task's links is a GitHub PR URL,
-            # auto-register our webhook on that repo so PR merges sync
-            # back to task status. Swallows all errors — user lacking
-            # repo admin is the common failure path.
-            links_for_webhook = data.get("links")
-            logger.info(
-                "task POST: invoking ensure_webhooks_for_links (links_count=%s)",
-                len(links_for_webhook) if isinstance(links_for_webhook, list) else "non-list",
-            )
-            try:
-                ensure_webhooks_for_links(
-                    request.user, links_for_webhook, team_id=serializer.instance.team_id
-                )
-            except Exception:
-                logger.exception("ensure_webhooks_for_links crashed (swallowed)")
             # A one-request create (quick add, diagram sub-task, to-do to task) is the whole
             # create, so its project-chat card is posted here (MIP-2483). The create form's
             # scaffold row gets its card when the form's PUT finalizes it.
             if not serializer.instance.is_init_task:
                 post_task_created_card(serializer.instance, actor_id=request.user.id)
+            # Best-effort: if any of the task's links is a GitHub PR URL,
+            # auto-register our webhook on that repo so PR merges sync
+            # back to task status.
+            _register_link_webhooks(
+                request.user,
+                serializer.instance.task_id,
+                data.get("links"),
+                team_id=serializer.instance.team_id,
+            )
             return _created_task_response(
                 request,
                 serializer.instance,
@@ -1323,20 +1341,6 @@ class TaskMasterView(AuthenticatedAPIView):
             if project_changed:
                 claim_project_task_number(task)
 
-            # Same best-effort webhook registration as the POST path:
-            # whenever a task's links change, scan for new PR URLs and
-            # try to register the webhook for each unseen (owner, repo).
-            links_for_webhook = update_data.get("links")
-            logger.info(
-                "task PUT %s: invoking ensure_webhooks_for_links (links_count=%s)",
-                task_id,
-                len(links_for_webhook) if isinstance(links_for_webhook, list) else "non-list",
-            )
-            try:
-                ensure_webhooks_for_links(request.user, links_for_webhook, team_id=task.team_id)
-            except Exception:
-                logger.exception("ensure_webhooks_for_links crashed (swallowed)")
-
             # Apply the explicit-clear intent captured above. The
             # serializer never saw `due_date` / `start_date` (the
             # None-strip removed them), so we have to write them
@@ -1448,6 +1452,13 @@ class TaskMasterView(AuthenticatedAPIView):
                 task.refresh_from_db()
                 if not task.is_init_task:
                     post_task_created_card(task, actor_id=request.user.id, self_assign=True)
+
+            # Same best-effort webhook registration as the POST path:
+            # whenever a task's links change, scan for new PR URLs and
+            # try to register the webhook for each unseen (owner, repo).
+            _register_link_webhooks(
+                request.user, task.task_id, update_data.get("links"), team_id=task.team_id
+            )
 
             # What a move did that the person who made it is told (MIP-1583, MIP-1597), on a move
             # only: the task notes whose author lost their Owner role because they are not on the
