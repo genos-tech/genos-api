@@ -418,6 +418,12 @@ class OwnCardTests(LinkedAppBase):
         self._push("agent_run_done")
         self.assertTrue(self._quiet(CHROME, tag="agent_run_done:1"))
 
+    def test_a_card_that_could_not_be_sent_leaves_the_browser_page_to_show_it(self):
+        self._link()
+        self._runs()
+        self._push("agent_run_done", handed=False, answers=())
+        self.assertFalse(self._quiet(CHROME, tag="agent_run_done:1"))
+
     def test_a_switch_that_is_off_keeps_the_app_silent(self):
         self._runs()
         NotificationPreference.objects.create(

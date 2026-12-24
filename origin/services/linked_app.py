@@ -263,8 +263,11 @@ def hand_to_app(user_id, card: dict, browsers: dict[str, str]) -> set[str]:
 def send_to_apps(user_id, card: dict, apps: list[str]) -> None:
     """Hand a card to apps that stand in for no browser: there is no push to fall back to, so
     nobody waits for their word."""
-    cache.set(_handed_key(user_id, card["tag"]), "1", timeout=HANDED_TTL_SECONDS)
-    realtime_push.send_app_card(user_id, {**card, "id": uuid.uuid4().hex, "apps": apps})
+    # Said before it is sent: a linked browser asks for it (`shown_elsewhere`).
+    key = _handed_key(user_id, card["tag"])
+    cache.set(key, "1", timeout=HANDED_TTL_SECONDS)
+    if not realtime_push.send_app_card(user_id, {**card, "id": uuid.uuid4().hex, "apps": apps}):
+        cache.delete(key)
 
 
 def app_has_card(user, app_id: str, card_id: str) -> None:
