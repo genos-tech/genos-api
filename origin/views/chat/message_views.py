@@ -54,6 +54,7 @@ from origin.serializers.chat.unified_serializers import (
     attachments_prefetch,
 )
 from origin.services import (
+    block_effects,
     chat_messages,
     message_mention_view,
     message_via,
@@ -338,7 +339,9 @@ def _allocate_seq_and_create_message_with_activities(
         member_ids = (
             chat_member_rows(channel).exclude(user_id=sender.id).values_list("user_id", flat=True)
         )
-        msg_recipients = [str(m) for m in member_ids if str(m) not in already_notified]
+        msg_recipients = block_effects.without_blockers(
+            (m for m in member_ids if str(m) not in already_notified), sender.id
+        )
         # Activity-feed rows for the plain message so DM/GM/MDM messages show
         # in the recipient's sidebar (not just a web push). Scoped to DM/GM/MDM
         # and bot-suppressed inside the producer; PM is excluded. APPENDED AFTER
@@ -768,7 +771,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         # A guest is not told who a group mention reached (MIP-2809).
         if message_mention_view.hand_over_activities(
             activities,
-            actor_id=request.user.id,
+            request=request,
             team_id=channel.team_id,
             body=msg_body,
         ):

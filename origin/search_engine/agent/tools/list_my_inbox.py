@@ -32,6 +32,7 @@ from origin.models.common.inbox_models import (
 )
 from origin.search_engine.agent.tools import inbox_report
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
+from origin.services import block_effects
 
 _MAX_LIMIT = 50
 _DEFAULT_LIMIT = 20
@@ -137,6 +138,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         receiver_id=ctx.user_id,
         is_deleted=False,
     )
+    qs = block_effects.shown_inbox(qs, ctx.user_id)
     if category == "activity":
         qs = qs.filter(item_type__in=ACTIVITY_INBOX_ITEM_TYPES)
     elif category == "requests":

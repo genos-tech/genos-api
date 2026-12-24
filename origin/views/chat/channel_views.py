@@ -49,7 +49,7 @@ from origin.serializers.chat.unified_serializers import (
     MessageSerializer,
     attachments_prefetch,
 )
-from origin.services import group_links, huddles
+from origin.services import block_effects, group_links, huddles
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
 from origin.services.channel_scope import (
@@ -308,13 +308,15 @@ def _inside_window(cutoff) -> Q:
     return Q() if cutoff is None else Q(ts_sent_at__gte=cutoff)
 
 
-def _annotate_unread(qs, user, cutoff):
+def _annotate_unread(qs, user, cutoff, blocked=frozenset()):
     """Attach `_unread_count` to each channel in qs: the count, capped at `UNREAD_COUNT_CAP`, of
     main-timeline (`main_timeline_q`), non-deleted messages inside the reader's history window
     whose seq is beyond the user's main-timeline read cursor. A single correlated COUNT subquery (NOT
     N+1). `seq` is allocated per channel across thread replies AND
     soft-deleted rows, so a `latest_seq - read_seq` difference would
     over-count — hence the explicit COUNT.
+
+    `blocked`: the people `user` blocks, whose messages are not counted.
 
     The client shows 100 or more as "99+" (MIP-2729), so at most that many rows are read per
     channel: the cost no longer grows with the number of unread messages.
@@ -326,12 +328,15 @@ def _annotate_unread(qs, user, cutoff):
     read_cursor_seq = _main_cursor_seq(user, OuterRef(OuterRef("pk")))
 
     unread = (
-        Message.objects.filter(
-            main_timeline_q(),
-            _inside_window(cutoff),
-            channel=OuterRef("pk"),
-            deleted_at__isnull=True,
-            seq__gt=Coalesce(Subquery(read_cursor_seq), 0),
+        block_effects.not_from(
+            Message.objects.filter(
+                main_timeline_q(),
+                _inside_window(cutoff),
+                channel=OuterRef("pk"),
+                deleted_at__isnull=True,
+                seq__gt=Coalesce(Subquery(read_cursor_seq), 0),
+            ),
+            blocked,
         )
         .order_by()
         .values("id")[:UNREAD_COUNT_CAP]
@@ -339,7 +344,7 @@ def _annotate_unread(qs, user, cutoff):
     return qs.annotate(_unread_count=_RowCount(unread))
 
 
-def _reader_fields(channels, user, cutoff) -> dict:
+def _reader_fields(channels, user, cutoff, blocked=frozenset()) -> dict:
     """`{channel_id: {...}}`, what only a chat list row says about its reader and the room
     (MIP-3585), in two queries however many chats there are. The channels carry `_unread_count`
     and `_last_read_seq`.
@@ -363,12 +368,15 @@ def _reader_fields(channels, user, cutoff) -> dict:
             .values("message_id")[:RECENT_MENTIONS_READ]
         )
         newest_mention = dict(
-            Message.objects.filter(
-                main_timeline_q(),
-                _inside_window(cutoff),
-                id__in=recent_mentions,
-                channel_id__in=unread_ids,
-                deleted_at__isnull=True,
+            block_effects.not_from(
+                Message.objects.filter(
+                    main_timeline_q(),
+                    _inside_window(cutoff),
+                    id__in=recent_mentions,
+                    channel_id__in=unread_ids,
+                    deleted_at__isnull=True,
+                ),
+                blocked,
             )
             .exclude(sender=user)
             .values("channel_id")
@@ -392,7 +400,7 @@ def _reader_fields(channels, user, cutoff) -> dict:
     return fields
 
 
-def _annotate_latest_and_unread(qs, user, cutoff):
+def _annotate_latest_and_unread(qs, user, cutoff, blocked=frozenset()):
     """`_annotate_unread` + `_latest_seq` (the highest main-timeline non-deleted seq per channel
     inside the reader's history window, used to resolve `latestMessage`).
 
@@ -411,7 +419,7 @@ def _annotate_latest_and_unread(qs, user, cutoff):
         .order_by("-seq")
         .values("seq")[:1]
     )
-    return _annotate_unread(qs, user, cutoff).annotate(_latest_seq=Subquery(latest_seq))
+    return _annotate_unread(qs, user, cutoff, blocked).annotate(_latest_seq=Subquery(latest_seq))
 
 
 # A page of the chat list. Opt-in: a request with no `cursor` and no `limit`
@@ -528,7 +536,8 @@ class ChannelListView(AuthenticatedAPIView):
         channels_qs = _user_channels_qs(user).select_related(None).select_related("team")
         # The reader's history window, asked once for the whole list.
         cutoff = _history_cutoff(user)
-        qs = _annotate_unread(channels_qs, user, cutoff).annotate(
+        blocked = block_effects.blocked_ids(user.id)
+        qs = _annotate_unread(channels_qs, user, cutoff, blocked).annotate(
             _last_read_seq=Subquery(_main_cursor_seq(user, OuterRef("pk")))
         )
         qs, team_id = _listed_channels(request, qs)
@@ -637,7 +646,7 @@ class ChannelListView(AuthenticatedAPIView):
         ).data
         # Added here and not in the serializer: they are one reader's, and its other rows go to
         # a whole room.
-        reader_fields = _reader_fields(channels, user, cutoff)
+        reader_fields = _reader_fields(channels, user, cutoff, blocked)
         for row, channel in zip(data, channels):
             row.update(reader_fields[channel.id])
         body = {"channels": data}
@@ -1035,7 +1044,10 @@ class ChannelDetailView(AuthenticatedAPIView):
         # Attach the latest message + unread count for parity with list.
         cutoff = _history_cutoff(request.user)
         qs = _annotate_latest_and_unread(
-            Channel.objects.filter(id=channel.id), request.user, cutoff
+            Channel.objects.filter(id=channel.id),
+            request.user,
+            cutoff,
+            block_effects.blocked_ids(request.user.id),
         )
         annotated = qs.first()
         if annotated and annotated._latest_seq is not None:
