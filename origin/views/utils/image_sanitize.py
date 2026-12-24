@@ -19,6 +19,9 @@ the file, not the number of pixels.
 An AVIF still picture is never decoded: its blocks are blanked where they are,
 the same way.
 
+A video (MP4, MOV, animated AVIF) keeps everything but the place it was filmed
+(`video_location`), written over where it is.
+
 Files with several frames or pictures (MIP-3612):
 
 - A JPEG with several pictures inside (MPO) is stored as one plain JPEG,
@@ -35,8 +38,9 @@ What is left alone, on purpose, and logged where it is a surprise:
 - A file whose structure does not parse: the existing validation already
   accepted it, so it is stored as it came rather than rejected.
 
-The helper changes the uploaded file in place (content and `size`), so it
-must run before anything reads the size for accounting.
+The helper changes the uploaded file in place (a picture's content and `size`
+change, a video keeps its length), so it must run before anything reads the
+size for accounting.
 """
 
 from __future__ import annotations
@@ -54,6 +58,8 @@ from origin.views.utils.image_chunks import (
     strip_webp,
 )
 from origin.views.utils.image_heif import blank_heif_metadata
+from origin.views.utils.in_place import DoesNotParse
+from origin.views.utils.video_location import blank_video_location, has_movie, is_boxed
 
 logger = logging.getLogger(__name__)
 
@@ -240,19 +246,30 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
 
 
 def strip_image_metadata(file) -> bool:
-    """Take EXIF, XMP and IPTC out of `file` (a Django uploaded file).
+    """Take EXIF, XMP and IPTC out of a picture, and the place it was filmed out of a
+    video. `file` is a Django uploaded file.
 
-    Returns True when the file's content was replaced. Never raises: any
+    Returns True when the file's content was changed. Never raises: any
     failure keeps the upload as it came and is logged.
     """
     try:
         file.seek(0)
+        head = file.read(_SNIFF_BYTES)
+        file.seek(0)
+        fmt = detect_format(head)
+        if fmt is None and not is_boxed(head):
+            return False
+        # A video is not read whole: it is changed where it is.
+        if fmt is None or (fmt == "AVIF" and has_movie(file)):
+            return blank_video_location(file)
+        file.seek(0)
         data = file.read()
         file.seek(0)
-        fmt = detect_format(data[:_SNIFF_BYTES])
-        if fmt is None:
-            return False
         stripped = _clean(data, fmt)
+    except DoesNotParse:
+        file.seek(0)
+        logger.warning("location not removed: the video does not parse, kept as uploaded")
+        return False
     except Exception as exc:  # noqa: BLE001 - upload validation already accepted the file
         file.seek(0)
         logger.warning("image metadata not stripped: %s: %s", type(exc).__name__, exc)
