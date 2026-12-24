@@ -15,9 +15,6 @@ It runs only for a file of a deleted message, so no other file pays for it.
 What it cannot see, so such a copy stops showing: a comment inside a note or a task's text (kept by
 genos-collab), a draft that is only in somebody's browser (it shows again once it is sent), and
 older versions of a note or a task's text (they show again once restored).
-
-What stays served: a picture of a message that was deleted before this existed, since nothing says
-which message showed it, and one that was edited out of its message before the delete.
 """
 
 from __future__ import annotations
