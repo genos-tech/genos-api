@@ -18,6 +18,7 @@ DELETED, because the row exists only for the person and has no purpose without t
   `HuddleParticipant` (that they were in a call, and when; the huddle keeps only the total time),
   `TaskRecent`, `TaskReminder`, `ToDoSchedule` (a recurring personal to-do title),
   `NoteFolderFavorite`.
+* `UserBlock` (MIP-3627), in both directions: whom they blocked, and that somebody blocked them.
 * `ModelUsageCounter` (quota counters) and `UserFeatureAccess` (a grant with a free-text note).
 
 BLANKED, because another member's open app has to be told the card is gone:
@@ -28,6 +29,9 @@ BLANKED, because another member's open app has to be told the card is gone:
   request stays as it is: it is the receiver's history, and the sender reads "Deleted user".
 
 ANONYMISED, because the row is shared and stays:
+
+* A report of content or a person (`ContentReport`, MIP-3627) stays until it is answered and its time
+  is over, like a skill report. `_anonymise_reports` says what is taken out of it.
 
 * The security log (`SecurityEvent`, MIP-1789): `ip` and `user_agent` of the rows whose ACTOR is
   the person are blanked. The action, the time, the team, the actor id and the target stay: that
@@ -85,10 +89,17 @@ from origin.models.chat.unified_models import (
     MessageReminder,
     Pin,
 )
+from origin.models.common.content_report_models import (
+    ContentReport,
+    ContentReportText,
+    ReportKind,
+    UserBlock,
+)
 from origin.models.common.feature_models import UserFeatureAccess
 from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.common.usage_models import ModelUsageCounter
+from origin.models.common.user_models import CustomUser
 from origin.models.note.favorite_note_models import NoteFolderFavorite
 from origin.models.task.task_models import TaskCommentMentionFact, TaskCommentReactionFact
 from origin.models.task.task_recent_models import TaskRecent
@@ -128,6 +139,8 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("todo_schedules", ToDoSchedule.objects.filter(**of("user"))),
         ("folder_favorites", NoteFolderFavorite.objects.filter(**of("user"))),
         ("huddles", HuddleParticipant.objects.filter(**of("user"))),
+        ("blocks_made", UserBlock.objects.filter(**of("blocker"))),
+        ("blocks_received", UserBlock.objects.filter(**of("blocked"))),
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),
         ("feature_access", UserFeatureAccess.objects.filter(**of("user"))),
     ]
@@ -215,6 +228,24 @@ def _anonymise_summaries(user_ids: list[str]) -> int:
     for model in (ThreadSummary, NoteSummary):
         n += model.objects.filter(generated_by_user_id__in=user_ids).update(generated_by_user_id="")
     return n
+
+
+def _anonymise_reports(user_ids: list[str], *, apply: bool = True) -> int:
+    """The reports these accounts sent, or that are about them (MIP-3627). Returns how many they sent.
+
+    Sent by them: the link to them and their note go. The copy of what somebody else wrote stays for
+    whoever answers; the copy of an assistant answer goes too, because it is their own conversation.
+    About them: the report stays, linked to the account that now reads "Deleted user", and the copy
+    of their profile goes. The copy of a message or note they wrote stays like the message does."""
+    sent = ContentReport.objects.filter(reporter_id__in=user_ids)
+    if not apply:
+        return sent.count()
+    ContentReportText.objects.filter(
+        Q(report__in=sent.filter(kind=ReportKind.ASSISTANT_ANSWER))
+        | Q(report__reported_user_id__in=user_ids, report__kind=ReportKind.PERSON)
+    ).update(item_copy="")
+    ContentReportText.objects.filter(report__in=sent).update(note="")
+    return sent.update(reporter=None)
 
 
 def _tell_receivers(receivers: set[tuple]) -> None:
@@ -524,6 +555,10 @@ def delete_for_user(user_id, name: str | None = None) -> dict[str, int]:
     counts["forgotten_summaries"] = _forget_summaries_sent_in([uid], apply=True)
     counts.update({name_: _delete_batched(qs) for name_, qs in _scopes({"": user_id})})
     counts["anonymised_summaries"] = _anonymise_summaries([uid])
+    # A report being sent holds this lock: it is saved before the line below, or it waits for the
+    # deletion and is then refused (`content_reports.send_report`).
+    CustomUser.objects.select_for_update(no_key=True).filter(pk=user_id).first()
+    counts["anonymised_reports"] = _anonymise_reports([uid])
     receivers: set[tuple] = set()
     counts["anonymised_reminder_cards"] = _anonymise_reminder_cards(
         {"sender_id": user_id}, receivers
@@ -551,8 +586,6 @@ class PruneResult:
 
 
 def _deleted_account_ids() -> list[str]:
-    from origin.models.common.user_models import CustomUser
-
     return [
         str(pk) for pk in CustomUser.objects.filter(is_deleted=True).values_list("pk", flat=True)
     ]
@@ -572,6 +605,7 @@ def prune(*, apply: bool = False) -> PruneResult:
     by_table["anonymised_summaries"] = sum(
         m.objects.filter(generated_by_user_id__in=ids).count() for m in (ThreadSummary, NoteSummary)
     )
+    by_table["anonymised_reports"] = _anonymise_reports(ids, apply=False)
     by_table["anonymised_message_previews"] = _blank_mention_previews(
         ids, apply=False, via_rows=False
     )
@@ -593,6 +627,7 @@ def prune(*, apply: bool = False) -> PruneResult:
     changed = _blank_mention_previews(ids, apply=True, via_rows=False)
     changed += sum(_delete_batched(qs) for _name, qs in scopes)
     changed += _anonymise_summaries(ids)
+    changed += _anonymise_reports(ids)
     receivers: set[tuple] = set()
     # Cards already rewritten are announced also when a later step fails: a re-run no longer
     # selects them, so nothing else would.

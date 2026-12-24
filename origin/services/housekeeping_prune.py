@@ -15,7 +15,8 @@ clock that is a little off, or a prune that runs late, can never touch a live th
 * a pending invite that has not expired, or one that expired recently;
 * a push subscription that registered or re-registered recently;
 * the id of a create request made in the last 30 days;
-* an alert that is still open.
+* an alert that is still open;
+* a report nobody has answered.
 """
 
 from __future__ import annotations
@@ -65,6 +66,10 @@ OPS_ALERT_RESOLVED_GRACE_DAYS = 90
 
 # The record of what a rule did (MIP-2498); the task's own history keeps the lines.
 AUTOMATION_RUN_DAYS = 90
+# After a report of content or a person was answered (MIP-3627): the copied item and the reporter's
+# note, then the rest of the report.
+REPORT_TEXT_DAYS = 90
+REPORT_DAYS = 365
 
 
 def _days(n: int) -> timedelta:
@@ -209,6 +214,18 @@ def app_sessions(now) -> QuerySet:
     return AppSession.objects.filter(expires_at__lt=now)
 
 
+def content_report_texts(now) -> QuerySet:
+    from origin.models.common.content_report_models import ContentReportText  # noqa: PLC0415
+
+    return ContentReportText.objects.filter(report__answered_at__lt=now - _days(REPORT_TEXT_DAYS))
+
+
+def content_reports(now) -> QuerySet:
+    from origin.models.common.content_report_models import ContentReport  # noqa: PLC0415
+
+    return ContentReport.objects.filter(answered_at__lt=now - _days(REPORT_DAYS))
+
+
 @dataclass(frozen=True)
 class PruneSet:
     name: str
@@ -232,6 +249,8 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("app_signin_used_tickets", app_signin_used_tickets),
     PruneSet("app_sessions", app_sessions),
     PruneSet("create_correlations", create_correlations),
+    PruneSet("content_report_texts", content_report_texts),
+    PruneSet("content_reports", content_reports),
 )
 BY_NAME = {s.name: s for s in SETS}
 
