@@ -87,6 +87,7 @@ REGISTRY = {
     "origin.views.common.report_block_views.ReportsView": checked("readable_reports", "find_item"),
     "origin.views.common.report_block_views.ReportView": checked("readable_reports"),
     "origin.views.common.report_block_views.ReportAnswerView": checked("readable_reports"),
+    "origin.views.common.report_block_views.ReportDeleteItemView": checked("readable_reports"),
     "origin.views.common.report_block_views.BlocksView": checked("visible_person"),
     "origin.views.common.report_block_views.BlockView": self_only(
         "the caller's own blocks (blocker=request.user)"
