@@ -17,6 +17,8 @@ Designed to be safe to call from a worker thread: it takes plain fields
 (not an ORM instance) and only touches the DB to prune a gone endpoint.
 """
 
+import base64
+import hashlib
 import json
 import logging
 import re
@@ -31,6 +33,22 @@ from origin.models.common.notification_models import PushSubscription
 from origin.services.push_endpoints import is_allowed_push_endpoint
 
 logger = logging.getLogger(__name__)
+
+
+# How long the push service holds a message for a device that is asleep or offline (MIP-3667). A
+# day: a mention, a message, an inbox request or a reminder is still wanted when the laptop opens
+# again the same day. A push that is useless late (a ringing call) would need its own, short one.
+PUSH_TTL_SECONDS = 24 * 60 * 60
+
+
+def _topic(tag) -> str | None:
+    """The `Topic` header of a tag: a message still waiting at the push service is replaced by the
+    next one of the same topic, so a chat that moved on arrives as one card. At most 32
+    characters of the URL-safe base64 alphabet (RFC 8030); a digest, so that the push service is
+    told nothing by it."""
+    if not tag:
+        return None
+    return base64.urlsafe_b64encode(hashlib.sha256(str(tag).encode()).digest()[:24]).decode()
 
 
 def vapid_configured() -> bool:
@@ -82,9 +100,7 @@ class _PushSession(requests.Session):
         return super().post(url, data=data, json=json, **kwargs)
 
 
-def send_web_push(
-    *, subscription_id, endpoint: str, p256dh: str, auth: str, payload: dict
-) -> None:
+def send_web_push(*, subscription_id, endpoint: str, p256dh: str, auth: str, payload: dict) -> None:
     """Best-effort single push. Never raises — push is fire-and-forget.
 
     Runs in a worker thread (see webpush_dispatch), so it manages its own
@@ -109,8 +125,11 @@ def send_web_push(
         # MIP-2886: rows are checked again here, whenever they were stored.
         if not is_allowed_push_endpoint(endpoint):
             PushSubscription.objects.filter(pk=subscription_id).update(is_active=False)
-            logger.info("[webpush] deactivated subscription %s (endpoint not accepted)", subscription_id)
+            logger.info(
+                "[webpush] deactivated subscription %s (endpoint not accepted)", subscription_id
+            )
             return
+        topic = _topic(payload.get("tag"))
         webpush(
             subscription_info={
                 "endpoint": endpoint,
@@ -120,6 +139,8 @@ def send_web_push(
             vapid_private_key=settings.WEBPUSH_VAPID_PRIVATE_KEY,
             vapid_claims={"sub": f"mailto:{settings.WEBPUSH_VAPID_ADMIN_EMAIL}"},
             timeout=10,
+            ttl=PUSH_TTL_SECONDS,
+            headers={"Topic": topic} if topic else None,
             requests_session=_PushSession(),
         )
     except WebPushException as exc:
