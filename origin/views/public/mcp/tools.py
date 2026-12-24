@@ -1877,6 +1877,40 @@ CATALOG: tuple[McpTool, ...] = (
         surface_args={"tags": note_tag_args.HTML_TAGS_ARG_SCHEMA},
         # Exists only while `HTML_NOTES` is on (MIP-2214).
         setting="HTML_NOTES",
+        # MIP-3440: only while `HTML_NOTE_UPLOAD` is on; off, the description is what it was.
+        gated_by="HTML_NOTE_UPLOAD",
+        gated_text=(
+            " If the page is already a file on your machine and you can run a command there, use "
+            "`upload_html_note` instead of copying it into `html`."
+        ),
+    ),
+    McpTool(
+        name="upload_html_note",
+        registry_name="upload_html_note",
+        description=html_notes.upload_html_note.mcp_description(),
+        write=True,
+        task_ref_args=("task_id",),
+        note_ref_args=("note_id",),
+        optional_args=("note_type",),
+        schema_overrides={
+            "note_id": {
+                **_NOTE_REF_SCHEMA,
+                "description": (
+                    "Only to REPLACE the page of an existing HTML note: its Genos URL, or a "
+                    "numeric id with `note_type`. Omit it to create a new note."
+                ),
+            },
+            "task_id": {
+                **_TASK_REF_SCHEMA,
+                "description": (
+                    "Optional, and only with note_type='task': attach the note to one task in "
+                    "the project. Its display id (PRJ-123), its Genos URL, or its numeric id."
+                ),
+            },
+        },
+        surface_args={"tags": note_tag_args.HTML_TAGS_ARG_SCHEMA},
+        # MIP-3440: exists only while `HTML_NOTE_UPLOAD` is on (which needs `HTML_NOTES`).
+        setting="HTML_NOTE_UPLOAD",
     ),
     McpTool(
         name="update_note",
@@ -3289,6 +3323,7 @@ OVERWRITE_TOOLS = frozenset(
         "restore_note_version",
         "restore_task_body",
         "save_html_note",  # with `note_id` it replaces an HTML note's page; the old page is kept as a revision
+        "upload_html_note",  # its address does what `save_html_note` does, a replace included
         "update_calendar_event",
         "edit_note_block",  # replaces or removes one block; the note's history keeps the old one
         "update_comment",

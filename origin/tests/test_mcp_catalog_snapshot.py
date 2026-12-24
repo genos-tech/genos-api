@@ -87,6 +87,7 @@ class TestMcpCatalogSnapshot(SimpleTestCase):
             {r["switch"] for r in rows} - {""}
             <= {
                 "HTML_NOTES",
+                "HTML_NOTE_UPLOAD",
                 "GENOS_SKILLS",
                 "AGENT_PARITY_TOOLS",
                 "AGENT_CHANGE_READS",

@@ -275,8 +275,14 @@ def db_timeout_options(
     options = dict(base or {})
     if connect_s > 0:
         options.setdefault("connect_timeout", connect_s)
-    if under_gunicorn and statement_ms > 0 and "statement_timeout" not in options.get("options", ""):
-        options["options"] = (options.get("options", "") + f" -c statement_timeout={statement_ms}").strip()
+    if (
+        under_gunicorn
+        and statement_ms > 0
+        and "statement_timeout" not in options.get("options", "")
+    ):
+        options["options"] = (
+            options.get("options", "") + f" -c statement_timeout={statement_ms}"
+        ).strip()
     return options
 
 
@@ -536,9 +542,7 @@ REST_FRAMEWORK = {
     # else (MIP-718). The public API names the key authenticator itself
     # (`v1_views.PublicApiView`), so a key now works there and nowhere
     # else; `test_api_keys.TestKeysAreConfinedToThePublicApi` pins it.
-    "DEFAULT_AUTHENTICATION_CLASSES": (
-        "origin.services.session_auth.SessionJWTAuthentication",
-    ),
+    "DEFAULT_AUTHENTICATION_CLASSES": ("origin.services.session_auth.SessionJWTAuthentication",),
     # DRF's own default is AllowAny, so a view that forgot to say
     # otherwise was public. Every view today names its permissions
     # (`AuthenticatedAPIView`, or an explicit `AllowAny` on the sign-in,
@@ -3462,6 +3466,11 @@ GENOS_SKILLS_PUBLIC_REVIEW = (
 # answers 404, so the catalog a client sees is what it was. Dark-shipped for the team's own use
 # first (the viewer is a later task). Off by default.
 HTML_NOTES = os.environ.get("HTML_NOTES", "false").lower() == "true"
+
+# HTML_NOTE_UPLOAD adds saving an HTML note from a file (MIP-3440): the MCP tool `upload_html_note`
+# and the one-time upload address it hands out. Off (the default) neither exists. Needs HTML_NOTES,
+# and API_PUBLIC_BASE_URL for the address.
+HTML_NOTE_UPLOAD = HTML_NOTES and _env_on("HTML_NOTE_UPLOAD")
 
 # --- Agent track record (MIP-2834) ---
 # AGENT_TRACK_RECORD lists the MCP tool `get_my_agent_track_record`: per AI app, how the member's
