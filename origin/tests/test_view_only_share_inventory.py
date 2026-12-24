@@ -63,7 +63,7 @@ NOT_A_SHARED_WRITE = {
     "activity_views_v3.ActivityReadAllView put": "own read state",
     "activity_views_v3.ActivityReadBatchView put": "own read state",
     "activity_views_v3.ActivitySurfaceView post": "own notifications",
-    "activity_views_v3.ActivityCommentSurfaceView post delete": "activity rows only; team members, and a View only participant of another team is not one",
+    "activity_views_v3.ActivityCommentSurfaceView post delete patch": "activity rows only; team members, and a View only participant of another team is not one",
     "channel_restore_views.ChannelRestoreView post": "the chat's owner only",
     "channel_views.ChannelListView post": "creates a new chat",
     "channel_views.ChannelDetailView delete": "only the chat's owner may delete it",

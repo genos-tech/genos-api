@@ -59,6 +59,7 @@ from origin.services.activity_surface_access import (
 )
 from origin.services.channel_scope import chat_member_q
 from origin.services.v3_activity import (
+    LINE_EDITED_TS,
     SURFACE_CHAT_NOTE,
     SURFACE_PERSONAL_NOTE,
     SURFACE_TASK_BODY,
@@ -79,6 +80,8 @@ _DEFAULT_SINCE_DAYS = 30
 _MAX_ROWS = 200
 # The most comments one delete may name: a thread's worth, with room to spare.
 _MAX_DELETED_COMMENTS = 200
+# The longest first line a comment edit may put on a row: a feed row shows one line.
+_MAX_EDITED_LINE = 2000
 # The most ids one response lists as tombstones (newest first). Ids only, so this is ~80 KB; a
 # member with more rows than this in chats they lost gets the rest on the next full reload.
 _MAX_TOMBSTONES = 2000
@@ -414,10 +417,10 @@ class ActivityListView(AuthenticatedAPIView):
         )
         position = _decode_cursor(request.GET.get("cursor"))
         read_state = request.GET.get("read_state") == "1"
-        # Over the whole retention window on a first page (the rows the client already holds are
-        # older than `since`, and they are the ones to drop), from `since` on a later page.
+        # Over the whole retention window: the rows the client already holds are older than
+        # `since`, and they are the ones to drop, or to serve again when a comment was edited.
         feed_start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
-        window = since if position is not None else min(since, feed_start)
+        window = min(since, feed_start)
         # The task / note rows the caller can no longer open (MIP-1560): `{id: ts_created_at}`.
         # (A tuple, not `list(...)`: a test pins the page query by patching `list` here.)
         surface_rows = tuple(
@@ -481,7 +484,15 @@ class ActivityListView(AuthenticatedAPIView):
                     **{f"message__{lookup}": value for lookup, value in changed.items()},
                 )
                 ids = ids.order_by().union(kept.values_list("id", flat=True).order_by())
-            changed_since = tuple(ids)
+            # And a task-body or note comment row whose first line was rewritten since `since`
+            # (MIP-3659), read from the rows above: no query of its own.
+            changed_since = tuple(ids) + tuple(
+                row_id
+                for row_id, created, _, meta in surface_rows
+                if created < since
+                and isinstance(meta, dict)
+                and meta.get(LINE_EDITED_TS, 0) >= since.timestamp()
+            )
         qs = (
             Activity.objects.filter(
                 Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
@@ -796,6 +807,27 @@ class ActivitySurfaceView(AuthenticatedAPIView):
         )
 
 
+def _commented_object(user, team_id, surface_type, data) -> tuple[int | None, Response | None]:
+    """`(object_id, None)` for the task or note whose comments `meta` names, when `user` is in
+    the team and can open it; else `(None, refusal)`."""
+    if not is_team_member(team_id, user.id):
+        return None, Response(
+            {"error": "Not a member of this team."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    if surface_type == SURFACE_TASK_BODY:
+        from origin.views.utils.scope_guards import can_name_task
+
+        object_id = as_int(meta.get("taskId"))
+        if object_id is None or not can_name_task(object_id, user.id, team_id):
+            return None, Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+        return object_id, None
+    if refusal := _unreadable_note(user, team_id, surface_type, meta):
+        return None, refusal
+    return as_int(meta.get("noteId")), None
+
+
 class ActivityCommentSurfaceView(AuthenticatedAPIView):
     """Create "someone commented" surface activities for a comment left on a
     task body / note — the general-comment fan-out (surface owner +
@@ -901,32 +933,63 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
                 {"error": "team_id and comment_ids are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not is_team_member(team_id, request.user.id):
-            return Response(
-                {"error": "Not a member of this team."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
-        if surface_type == SURFACE_TASK_BODY:
-            from origin.views.utils.scope_guards import can_name_task
-
-            object_id = as_int(meta.get("taskId"))
-            if object_id is None or not can_name_task(object_id, request.user.id, team_id):
-                return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
-            any_author = True
-        else:
-            if refusal := _unreadable_note(request.user, team_id, surface_type, meta):
-                return refusal
-            object_id = as_int(meta.get("noteId"))
-            role = get_effective_role(
-                request.user.id, _SURFACE_NOTE_TYPE[surface_type], object_id, team_id
-            )
-            any_author = role in (ROLE_OWNER, ROLE_EDITOR)
+        object_id, refusal = _commented_object(request.user, team_id, surface_type, data)
+        if refusal:
+            return refusal
+        any_author = surface_type == SURFACE_TASK_BODY or get_effective_role(
+            request.user.id, _SURFACE_NOTE_TYPE[surface_type], object_id, team_id
+        ) in (ROLE_OWNER, ROLE_EDITOR)
         v3_activity.delete_surface_comment_activities(
             team_id=team_id,
             surface_type=surface_type,
             object_id=object_id,
             comment_ids=comment_ids,
             author_id=None if any_author else request.user.id,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def patch(self, request):
+        """A comment was edited: the rows that announced it take its new first line.
+
+        Body:
+          surface_type:  5|6|7|8
+          team_id:       uuid
+          meta:          {taskId} for surface 5, else {noteId}
+          comment_id:    str
+          first_line:    str, the comment's first line now (may be empty)
+
+        The caller must be able to open the task or note, and only the rows of comments they
+        wrote change, as in the editor. It tells nobody: no new row, no push, and a read row
+        stays read. Answers 204 whether or not a row matched.
+        """
+        from origin.services import v3_activity
+
+        data = body_object(request)
+        surface_type = as_int(data.get("surface_type"))
+        if surface_type not in CLIENT_SURFACES:
+            return _surface_refusal()
+        team_id = as_uuid(data.get("team_id"))
+        comment_id = data.get("comment_id")
+        line = data.get("first_line")
+        if (
+            team_id is None
+            or not isinstance(comment_id, str)
+            or not comment_id
+            or not isinstance(line, str)
+        ):
+            return Response(
+                {"error": "team_id, comment_id and first_line are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        object_id, refusal = _commented_object(request.user, team_id, surface_type, data)
+        if refusal:
+            return refusal
+        v3_activity.rewrite_surface_comment_line(
+            team_id=team_id,
+            surface_type=surface_type,
+            object_id=object_id,
+            comment_id=comment_id,
+            author_id=request.user.id,
+            line=line[:_MAX_EDITED_LINE],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
