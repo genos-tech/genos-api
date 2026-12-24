@@ -201,9 +201,9 @@ def milestone_acl_user_ids(project_id: int | None, milestone_id: int) -> set[str
     derivation so a back-filled citation chip is only surfaced to users search would have
     surfaced it to.
 
-    The reporter rides on the milestone's backing task, where they read it like any task's
-    reporter, so they are listed only while they are on the team (MIP-1609, as for a task:
-    MIP-1371). The owner is on `active_project_owners`' terms (MIP-1591)."""
+    The assignees and the reporter read it like a task's holders, so outside the project they
+    are listed only while they are on the team (the project's, else the milestone's own). The
+    owner is on `active_project_owners`' terms (MIP-1591)."""
     out: set[str] = set()
     if project_id:
         out.update(
@@ -216,22 +216,26 @@ def milestone_acl_user_ids(project_id: int | None, milestone_id: int) -> set[str
         owner = active_project_owners([project_id]).get(project_id)
         if owner:
             out.add(owner)
-    out.update(
+    holders = {
         str(uid)
         for uid in MilestoneAssignees.objects.filter(milestone_id=milestone_id).values_list(
             "user_id", flat=True
         )
         if uid
-    )
+    }
     row = (
         MilestoneMaster.objects.filter(milestone_id=milestone_id)
-        .values_list("team_id", "reporter_id")
+        .values_list("project__team_id", "team_id", "reporter_id")
         .first()
     )
-    if row is not None and row[0] is not None and row[1] is not None:
-        from origin.services.member_removal import active_team_member_ids
+    if row is not None:
+        project_team_id, team_id, reporter_id = row
+        if reporter_id is not None:
+            holders.add(str(reporter_id))
+        if (project_team_id or team_id) is not None and holders:
+            from origin.services.member_removal import active_team_member_ids
 
-        out |= active_team_member_ids(row[0], {row[1]})
+            out |= active_team_member_ids(project_team_id or team_id, holders)
     return out
 
 

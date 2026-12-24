@@ -101,7 +101,6 @@ from origin.models.chat.unified_models import (
     MessageReaction,
 )
 from origin.models.common.member_event_models import MemberEvent
-from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
@@ -137,6 +136,7 @@ from origin.services.milestone_rollup import milestone_work_q
 from origin.services.plain_text import body_text, chip_task_ids, message_text
 from origin.services.user_time import zone_for_user_id
 from origin.views.utils.mention_handler import mention_reader
+from origin.views.utils.scope_guards import on_team_q
 
 DEFAULT_DAYS = 7
 MAX_LOOKBACK = briefing.MAX_LOOKBACK
@@ -301,14 +301,6 @@ class _Read:
         return bool(self.cut)
 
 
-def _on_team_q(team: Any, user_id: str) -> Q:
-    """`user_id` is on the team the outer query's `team` names (a live member row, or its
-    owner): `LabelAccess._on_team_of` in SQL."""
-    member = TeamMembers.objects.filter(team_id=team, attendee_id=user_id, is_deleted=False)
-    owned = TeamMaster.objects.filter(team_id=team, owner_id=user_id)
-    return Q(Exists(member)) | Q(Exists(owned))
-
-
 def readable_task_q(ctx: ToolContext, prefix: str = "") -> Q:
     """`LabelAccess.task_readable` as a filter: this team, not deleted, and the member is on the
     project, or is the project's owner (while on the project's team), the assignee or the reporter
@@ -320,10 +312,10 @@ def readable_task_q(ctx: ToolContext, prefix: str = "") -> Q:
     projects = ProjectMembers.objects.filter(attendee_id=me).values("project_id")
     # The owner has no member row, and counts only while on the project's team (a live member
     # row, or the team's owner): `acl.active_project_owners` (MIP-1591, MIP-1609).
-    owner = Q(**{f"{prefix}project__owner_id": me}) & _on_team_q(
+    owner = Q(**{f"{prefix}project__owner_id": me}) & on_team_q(
         OuterRef(f"{prefix}project__team_id"), me
     )
-    holder = (Q(**{f"{prefix}assignee_id": me}) | Q(**{f"{prefix}reporter_id": me})) & _on_team_q(
+    holder = (Q(**{f"{prefix}assignee_id": me}) | Q(**{f"{prefix}reporter_id": me})) & on_team_q(
         Coalesce(OuterRef(f"{prefix}project__team_id"), OuterRef(f"{prefix}team_id")), me
     )
     return (

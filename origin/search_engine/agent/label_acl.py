@@ -171,20 +171,24 @@ class LabelAccess:
     # ---- milestones ----------------------------------------------------
 
     def milestone_readable(self, milestone: MilestoneMaster) -> bool:
-        """`milestone_acl_user_ids`: project member, the project's owner or the milestone's
-        reporter while on the team (MIP-1609), or a milestone assignee, inside the caller's
-        team."""
+        """`milestone_acl_user_ids`: project member, or the project's owner, the milestone's
+        reporter or one of its assignees while on the team, inside the caller's team."""
         if not self.usable:
             return False
         if str(getattr(milestone, "team_id", "") or "") != self.team_id:
             return False
         if milestone.project_id in self._projects() or self._owns_project(milestone.project):
             return True
-        if str(milestone.reporter_id or "") == self.user_id and self._on_team_of(self.team_id):
-            return True
-        return MilestoneAssignees.objects.filter(
-            milestone_id=milestone.milestone_id, user_id=self.user_id
-        ).exists()
+        holds = (
+            str(milestone.reporter_id or "") == self.user_id
+            or MilestoneAssignees.objects.filter(
+                milestone_id=milestone.milestone_id, user_id=self.user_id
+            ).exists()
+        )
+        if not holds:
+            return False
+        project = milestone.project if milestone.project_id else None
+        return self._on_team_of((project and project.team_id) or milestone.team_id)
 
     def milestone_titles(self, raw_ids: Iterable[Any]) -> dict[int, str]:
         """`milestone_id → title` for the ids the caller may read."""

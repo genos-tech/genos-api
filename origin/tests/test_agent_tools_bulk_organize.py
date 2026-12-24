@@ -170,7 +170,7 @@ class UpdateTasksBulkTests(OrganizeToolsTestBase):
 
     def test_foreign_team_and_non_member_denied(self):
         ctx2 = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user2.id))
-        with self.assertRaisesMessage(ToolError, "not authorized to update task"):
+        with self.assertRaisesMessage(ToolError, f"task {self.task_a.task_id} not found."):
             UPDATE_TASKS_BULK.run(
                 {
                     "updates": [
@@ -487,7 +487,9 @@ class FriendlyArgumentEnrichmentTests(OrganizeToolsTestBase):
         self.assertEqual((detach["current"]["milestone_id"], detach["milestone_id"]), ("v1.0", ""))
 
         into = controller._friendly_arguments(
-            {"task_id": self.task_b.task_id, "milestone_id": v1.milestone_id}, "update_task", ctx=self.ctx
+            {"task_id": self.task_b.task_id, "milestone_id": v1.milestone_id},
+            "update_task",
+            ctx=self.ctx,
         )
         self.assertEqual((into["current"]["milestone_id"], into["milestone_id"]), (None, "v1.0"))
 

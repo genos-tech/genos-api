@@ -5,15 +5,11 @@ filter for structural questions: "what are my overdue tasks?", "list all
 WIP tasks in project X", "which tasks are assigned to me?".
 
 ACL contract (defence-in-depth):
-  * Base scope: `team_id = ctx.team_id` — never crosses tenant boundary.
-  * Visibility scope: the query is further restricted to tasks that the
-    requesting user legitimately sees:
-      - Tasks in projects where ctx.user_id is a ProjectMember, OR
-      - Tasks where ctx.user_id is the assignee, OR
-      - Tasks where ctx.user_id is the reporter.
-    This mirrors the `task_acl_user_ids` derivation used by fetch_task but
-    applied as a Django Q-filter so the whole result set is scoped in one
-    query rather than per-row.
+  * Base scope and visibility are one filter, `item_lines.readable_task_q`:
+    this team, not deleted, and the requester is on the project, or is its
+    owner, the assignee or the reporter while on the team. It is
+    `LabelAccess.task_readable` as a Django Q-filter, so the whole result set
+    is scoped in one query rather than per-row.
   * If the caller additionally filters by `project_id`, we verify the user
     is a member of that specific project before narrowing the queryset.
     This catches the case where a user is assignee on a task in a project
@@ -38,10 +34,9 @@ from origin.models.project.prj_models import ProjectMembers, ProjectTags
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
-from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_gone import in_deleted_project, live_tasks_q
+from origin.search_engine.agent.tools.project_gone import held_or_live_q
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.task_tags import tag_names
 from origin.services.milestone_rollup import milestone_tasks_q
@@ -145,9 +140,13 @@ def _tag_q(raw: Any, project_ids: set[int]) -> Q | None:
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    # Imported here: both modules import `tools.base`, which runs this package's
+    # `__init__` (the same cycle `fetch_task` documents).
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+    from origin.services.item_lines import readable_task_q  # noqa: PLC0415
+
     # --- Derive the set of project ids the user belongs to. ---
-    # Used both for the base ACL filter and for validating explicit
-    # project_id requests.
+    # Used for validating explicit project, milestone and sprint requests.
     member_project_ids = set(
         ProjectMembers.objects.filter(
             attendee_id=ctx.user_id,
@@ -156,22 +155,11 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         ).values_list("project_id", flat=True)
     )
 
-    # --- Base queryset: tenant-scoped, soft-delete excluded. ---
+    # --- Base queryset: what the caller may read. ---
+    # The page and `has_more` below are all computed on this set.
     qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
-        is_deleted=False,
-        is_init_task=False,
-    ).filter(
-        # ACL row-filter: mirrors task_acl_user_ids logic as a set-based
-        # predicate so we get a single query rather than per-row checks.
-        Q(project_id__in=member_project_ids)
-        | Q(assignee_id=ctx.user_id)
-        | Q(reporter_id=ctx.user_id)
+        readable_task_q(ctx), held_or_live_q(ctx.user_id), is_init_task=False
     )
-    # The assignee and reporter branches above reach a task wherever it is, a soft-deleted project's
-    # included, so the project is asked on the task itself (MIP-1621, flag `AGENT_PARITY_FOLLOWUPS`;
-    # `Q()` while it is off). The page, `total` and `has_more` below are all computed on this set.
-    qs = qs.filter(live_tasks_q())
 
     # --- Optional caller filters ---
 
@@ -288,13 +276,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         )
         # A parent the caller cannot read answers as one that does not exist, so
         # the filter cannot be used to find out which task ids are in use.
-        if (
-            parent is None
-            or str(getattr(parent, "team_id", "") or "") != ctx.team_id
-            or in_deleted_project(parent)
-            or ctx.user_id
-            not in task_acl_user_ids(parent.project_id, parent.assignee_id, parent.reporter_id)
-        ):
+        if parent is None or not LabelAccess(ctx).task_readable(parent):
             raise ToolError(f"Task {parent_id} not found.")
         qs = qs.filter(parent_task_id=parent_id)
 

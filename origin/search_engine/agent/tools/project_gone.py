@@ -16,7 +16,7 @@ from django.db.models import Q
 
 from origin.models.project.prj_models import ProjectMaster
 from origin.search_engine.agent.parity import followups_on
-from origin.services.live_projects import not_in_gone_project
+from origin.services.live_projects import not_in_gone_project, project_is_gone
 
 
 def in_deleted_project(task: Any) -> bool:
@@ -48,6 +48,21 @@ def live_tasks_q(prefix: str = "") -> Q:
     live set; `member_project_ids` alone is not enough because the ACL also admits the assignee and
     the reporter of a task, wherever it is."""
     return not_in_gone_project(prefix) if followups_on() else Q()
+
+
+def held_or_live_q(user_id: str) -> Q:
+    """A task of a live project, or one `user_id` is the assignee or reporter of. With the flag off
+    `list_tasks` and the bulk tools reach a soft-deleted project's task only as its holder: a
+    membership of such a project opens nothing. Adds nothing while the flag is on (`live_tasks_q`)."""
+    return not_in_gone_project() | Q(assignee_id=user_id) | Q(reporter_id=user_id)
+
+
+def held_or_live(task: Any, user_id: str) -> bool:
+    """`held_or_live_q` for a task already loaded with `select_related("project")`."""
+    return not project_is_gone(task.project) or str(user_id) in (
+        str(task.assignee_id or ""),
+        str(task.reporter_id or ""),
+    )
 
 
 def drop_deleted_projects(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:

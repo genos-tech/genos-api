@@ -89,14 +89,19 @@ def iter_milestone_chunks(
         if row["user_id"] is not None:
             assignees_by_ms[row["milestone_id"]].append(str(row["user_id"]))
 
-    # The reporter rides on the backing task and reads it like any task's reporter: only while
-    # they are still on the team, as `task_chunker` does for a task (MIP-1371, MIP-1609).
-    reporters_by_team: dict[str, set[str]] = defaultdict(set)
+    # The assignees and the reporter read it like a task's holders: outside the project only
+    # while they are on the team (the project's, else the milestone's own), as `task_chunker`
+    # does for a task. One lookup per team.
+    holders_by_team: dict[str, set[str]] = defaultdict(set)
     for m in milestones:
-        if m.team_id and m.reporter_id:
-            reporters_by_team[str(m.team_id)].add(str(m.reporter_id))
+        team = (m.project and m.project.team_id) or m.team_id
+        if not team:
+            continue
+        holders_by_team[str(team)].update(assignees_by_ms.get(m.milestone_id, []))
+        if m.reporter_id:
+            holders_by_team[str(team)].add(str(m.reporter_id))
     still_on_team: dict[str, set[str]] = {
-        t: active_team_member_ids(t, ids) for t, ids in reporters_by_team.items()
+        t: active_team_member_ids(t, ids) for t, ids in holders_by_team.items()
     }
 
     for m in milestones:
@@ -108,9 +113,11 @@ def iter_milestone_chunks(
         acl = set(members_by_project.get(m.project_id, [])) if m.project_id else set()
         if m.project_id in owner_by_project:
             acl.add(owner_by_project[m.project_id])
-        acl.update(assignees_by_ms.get(m.milestone_id, []))
-        if m.reporter_id and str(m.reporter_id) in still_on_team.get(team_id, ()):
-            acl.add(str(m.reporter_id))
+        holders = set(assignees_by_ms.get(m.milestone_id, []))
+        if m.reporter_id:
+            holders.add(str(m.reporter_id))
+        holder_team = str((m.project and m.project.team_id) or m.team_id)
+        acl.update(holders & still_on_team.get(holder_team, set()))
 
         title_clean = (m.title or "").strip()
         # Untouched template prompts are not content (MIP-799).
