@@ -18,11 +18,11 @@ from typing import Any
 
 from django.db.models import Prefetch, Q
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneFolder, MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.template_prompts import has_written_body
 from origin.services.task_status_values import UNCOUNTED_STATUSES
@@ -99,13 +99,7 @@ def _rollups(milestones: list[MilestoneMaster], rule: Any, today: Any) -> dict[i
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     raw_project_id = args.get("project_id")
     scoped_project_ids: set[int] = member_project_ids

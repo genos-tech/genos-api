@@ -31,9 +31,9 @@ from django.db.models import Case, Count, When
 from django.db.models.functions import TruncDay, TruncWeek
 from django.utils import timezone
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q, THROUGHPUT_Q
 from origin.services.user_time import zone_for_user_id
 
@@ -59,13 +59,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         )
 
     # --- Derive the user's project membership set (ACL scope). ---
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     # --- Optional explicit project_id, validated against membership. ---
     raw_project_id = args.get("project_id")
@@ -110,8 +104,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             "created_total": created_total,
             "closed_total": closed_total,
             "__summary__": (
-                f"Past {days} day(s): {created_total} created, "
-                f"{closed_total} closed (net {net:+d})"
+                f"Past {days} day(s): {created_total} created, {closed_total} closed (net {net:+d})"
             ),
         }
 

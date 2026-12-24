@@ -18,22 +18,16 @@ from typing import Any
 
 from django.db.models import Case, Count, When
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 
 _MAX_LIMIT = 50
 _OPEN_STATUSES = ["Open", "WIP", "Blocked", "Pending"]
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     raw_project_id = args.get("project_id")
     scoped_project_ids: set[int] = member_project_ids
@@ -91,8 +85,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     if assignees:
         head = ", ".join(
-            f"{a['username']} ({a['open_milestone_count']} open / "
-            f"{a['milestone_count']} total)"
+            f"{a['username']} ({a['open_milestone_count']} open / {a['milestone_count']} total)"
             for a in assignees[:3]
         )
         summary = f"Top milestone owners: {head}" + (" …" if len(assignees) > 3 else "")
@@ -124,8 +117,7 @@ GET_MILESTONE_ASSIGNEE_COUNTS = Tool(
             "project_id": {
                 "type": "INTEGER",
                 "description": (
-                    "Restrict to milestones in one project. Omit to span all "
-                    "accessible projects."
+                    "Restrict to milestones in one project. Omit to span all accessible projects."
                 ),
             },
             "limit": {

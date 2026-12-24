@@ -26,9 +26,9 @@ from typing import Any
 from django.db.models import Count
 from django.utils import timezone
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_closes import CLOSE_Q
 
 _MAX_DAYS = 365
@@ -54,13 +54,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     limit = max(1, min(limit, _MAX_LIMIT))
 
     # --- Membership-scoped project ids (ACL). ---
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     raw_project_id = args.get("project_id")
     scoped_project_id: int | None = None
@@ -149,8 +143,7 @@ GET_TOP_TASK_CLOSERS = Tool(
             "limit": {
                 "type": "INTEGER",
                 "description": (
-                    f"Max number of users to return (1–{_MAX_LIMIT}). "
-                    f"Default {_DEFAULT_LIMIT}."
+                    f"Max number of users to return (1–{_MAX_LIMIT}). Default {_DEFAULT_LIMIT}."
                 ),
             },
         },

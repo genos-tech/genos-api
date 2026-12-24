@@ -24,23 +24,17 @@ from typing import Any
 
 from django.db.models import Case, Count, Q, When
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # --- Membership-scoped project ids (ACL). ---
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     raw_project_id = args.get("project_id")
     scoped_project_id: int | None = None

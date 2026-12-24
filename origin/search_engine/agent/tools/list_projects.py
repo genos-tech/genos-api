@@ -1,11 +1,11 @@
 """`list_projects` tool — enumerate projects accessible to the requesting user.
 
 ACL contract:
-  * Only projects where the requesting user is listed in `ProjectMembers`
-    are returned.  Membership is looked up by `ctx.user_id` (server-trusted),
-    never by any id supplied in the LLM's function-call args.
+  * Only projects the requesting user is on, or owns (`project_scope`), are
+    returned.  Both are looked up by `ctx.user_id` (server-trusted), never by
+    any id supplied in the LLM's function-call args.
   * The team_id guard ensures we never cross tenant boundaries even if a
-    future change widens the ProjectMembers query.
+    future change widens that rule.
 
 Use this to resolve a human-readable project name to its numeric id before
 calling `create_task`, `create_note`, or `get_project_summary`.
@@ -23,6 +23,7 @@ from origin.models.project.prj_models import (
     working_days_field,
 )
 from origin.search_engine.agent.tools.base import Tool, ToolContext
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -30,13 +31,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Double-scope: user must be a member AND the project must be in
     # the requesting team.  This prevents a user from seeing projects
     # they joined in a different team by guessing numeric ids.
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx)
 
     if not member_project_ids:
         return {"projects": [], "__summary__": "No accessible projects found."}

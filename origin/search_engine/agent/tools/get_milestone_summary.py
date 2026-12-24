@@ -18,8 +18,8 @@ not one of its tasks either.
 
 ACL contract:
   * Tenant guard: milestone.team_id must equal ctx.team_id.
-  * Membership guard: milestone.project_id must be in caller's
-    `ProjectMembers` set.
+  * Membership guard: the caller is on the milestone's project, or owns it
+    (`project_scope`).
 """
 
 from __future__ import annotations
@@ -28,13 +28,13 @@ from typing import Any
 
 from django.db.models import Count, Q
 
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.milestone_order import order_of_work
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.template_prompts import has_written_body
 from origin.services.hidden_scope import project_hidden_from
@@ -77,11 +77,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # A milestone of a hidden project reads as a missing one to a non-member (MIP-1947).
         raise ToolForbidden(f"Milestone {milestone_id} not found.")
 
-    is_member = ProjectMembers.objects.filter(
-        project_id=m.project_id,
-        attendee_id=ctx.user_id,
-    ).exists()
-    if not is_member:
+    if m.project_id not in member_or_owned_project_ids(ctx, with_deleted=True):
         raise ToolForbidden(
             f"Not authorized to access milestone {milestone_id}. "
             "You are not a member of that project."
@@ -163,11 +159,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     overdue_n = agg.get("overdue_count", 0) or 0
     total = agg.get("total_tasks", 0) or 0
 
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id, project__team_id=ctx.team_id
-        ).values_list("project_id", flat=True)
-    )
+    member_project_ids = member_or_owned_project_ids(ctx, with_deleted=True)
     order = order_of_work(
         m, member_project_ids, skip_ids=rule.not_open if rule is not None else frozenset()
     )
