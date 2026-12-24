@@ -19,7 +19,8 @@ Contract:
             "pm":  <int 0-10000>
           },
           "panic_switch": <bool>,
-          "chat_drafts": true        // only while CHAT_DRAFTS_ENABLED is on
+          "chat_drafts": true,       // only while CHAT_DRAFTS_ENABLED is on
+          "report_and_block": true   // only while REPORT_AND_BLOCK_ENABLED is on
         }
 
 Thresholds are basis-of-10000 (0 = off, 10000 = 100% of users). The
@@ -45,7 +46,7 @@ from django.conf import settings
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.services import chat_drafts
+from origin.services import chat_drafts, report_and_block
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
 # Defaults wire into the wire contract when settings.RUNTIME_CONFIG is
@@ -96,4 +97,6 @@ class RuntimeConfigView(AuthenticatedAPIView):
         # Named only when on, so with the switch off the answer is what it was (MIP-3525).
         if chat_drafts.enabled():
             config["chat_drafts"] = True
+        if report_and_block.enabled():
+            config["report_and_block"] = True
         return Response(config, status=status.HTTP_200_OK)

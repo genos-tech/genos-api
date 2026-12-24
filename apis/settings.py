@@ -2749,6 +2749,10 @@ APP_BROWSER_SIGNIN_ENABLED = _env_on("APP_BROWSER_SIGNIN_ENABLED")
 # Chat drafts from connected apps (MIP-3525). Off until CHAT_DRAFTS_ENABLED: the draft routes
 # answer 404 and the runtime config does not name the feature. Erasing runs either way.
 CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
+# Reporting content or a person, blocking a person, and a team's allowed words (MIP-3627). Off until
+# REPORT_AND_BLOCK_ENABLED: every route of it then answers 404 and the runtime config does not name
+# the feature. The nightly clean-up and account deletion run either way.
+REPORT_AND_BLOCK_ENABLED = _env_on("REPORT_AND_BLOCK_ENABLED")
 # The phone app's own session (MIP-3484): sign in, renew, end. Off until APP_SESSION_ENABLED: every
 # `/api/v2/app/session/` route but `end/` then answers 404 and a phone sign-in through the browser is
 # refused at the start. Turning it off again pauses the sessions; it does not end them.
