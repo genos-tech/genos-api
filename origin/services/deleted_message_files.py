@@ -54,11 +54,17 @@ _SIMPLE_NAME = re.compile(r"[-\w.]+")
 
 
 def _strings(value) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict | list):
-        for item in value.values() if isinstance(value, dict) else value:
-            yield from _strings(item)
+    """Every string in a JSON value. A loop, not recursion: a sender chooses how deeply a body
+    is nested, and that must not stop the message being deleted."""
+    waiting = [value]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            waiting.extend(item.values())
+        elif isinstance(item, list):
+            waiting.extend(item)
 
 
 def _inline_paths(body) -> set[tuple[str, str]]:
