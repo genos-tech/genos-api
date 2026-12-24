@@ -8,8 +8,8 @@
 * THE DELETION, for the author of what was deleted (`tell_author`): a notice of type 0 with what it
   was, why, and how to object. It does not say that there was a report, so it has no report id
   either. It is the only thing the reported person ever gets. Only somebody our own records name as
-  the author is told: of a comment inside a note or a task's text only the document says who wrote
-  it, so nobody is. Its time is part of the stored text, so it is in the author's time zone as it
+  the author is told: of a comment inside a note or a task's text, only where genos-collab's record
+  confirms who wrote it (MIP-3644); else only the document says so, and nobody is. Its time is part of the stored text, so it is in the author's time zone as it
   was when the item was deleted.
 
 All of them go out as push and email too, with the title only, and no title says who reported, who
