@@ -16,9 +16,10 @@ their own, which would cost every in-app turn a declaration.
 
 ACL contract (same shape as `list_project_members`):
   * Tenant guard: project.team_id must equal ctx.team_id.
-  * Membership guard: ctx.user_id must be in ProjectMembers for the
-    project — the REST tag list (`ProjectTagsView.get`) requires the
-    same, since a project's tag vocabulary sketches what it works on.
+  * Membership guard: ctx.user_id must be on the project, or own it while
+    on the team (`project_scope`) — whom the REST tag list
+    (`ProjectTagsView.get`) admits, since a project's tag vocabulary
+    sketches what it works on.
 """
 
 from __future__ import annotations
@@ -32,7 +33,6 @@ from origin.models.project.prj_models import (
     ProjectLabel,
     ProjectLabelAssignment,
     ProjectMaster,
-    ProjectMembers,
     ProjectSavedTaskFilter,
 )
 from origin.search_engine.agent.parity import followups_on
@@ -45,6 +45,7 @@ from origin.search_engine.agent.tools.base import (
     wrap_workspace_content,
 )
 from origin.search_engine.agent.tools.project_field_rules import rules_block, templates_block
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_custom_fields import field_definitions, project_fields
 from origin.search_engine.agent.tools.task_enums import VALID_EFFORTS, VALID_PRIORITIES
 from origin.search_engine.agent.tools.task_tags import project_tag_catalogue
@@ -174,7 +175,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # counts toward the refusal alarm.
         raise ToolForbidden(f"Project {project_id} not found.")
 
-    if not ProjectMembers.objects.filter(project_id=project_id, attendee_id=ctx.user_id).exists():
+    if project_id not in member_or_owned_project_ids(ctx):
         raise ToolForbidden(
             f"Not authorized to access project {project_id}. You are not a member of that project."
         )
