@@ -31,9 +31,12 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from django.db import transaction
+
 from apis.request_id import log_failure
 from origin.models.common.user_models import CustomUser
 from origin.search_engine.agent.tools.base import ToolError
+from origin.services import after_save
 from origin.services.github_webhooks import ensure_webhooks_for_links
 from origin.views.utils.request_validators import SAFE_LINK_SCHEMES, link_scheme
 
@@ -156,11 +159,18 @@ def register_pr_webhooks(user_id: str, links: list[dict[str, Any]], *, team_id) 
     write: a GitHub PR link gets the repo's webhook, so a merge reaches the task (none where the
     GitHub App already covers the repo for the task's `team_id`). Best effort
     and never raises: it needs the writer's own GitHub connection, most writers have none, and
-    the links are saved either way."""
-    user = CustomUser.objects.filter(id=user_id).first()
-    if user is None:
-        return
-    try:
-        ensure_webhooks_for_links(user, links, team_id=team_id)
-    except Exception as e:  # noqa: BLE001
-        log_failure("task links: PR webhook registration failed", e)
+    the links are saved either way.
+
+    It calls GitHub and no answer depends on it, so it is queued for the after-save pool, as the
+    app's saves queue theirs (`task_views._register_link_webhooks`)."""
+
+    def register() -> None:
+        user = CustomUser.objects.filter(id=user_id).first()
+        if user is None:
+            return
+        try:
+            ensure_webhooks_for_links(user, links, team_id=team_id)
+        except Exception as e:  # noqa: BLE001
+            log_failure("task links: PR webhook registration failed", e)
+
+    transaction.on_commit(lambda: after_save.submit(after_save.GITHUB, f"team:{team_id}", register))
