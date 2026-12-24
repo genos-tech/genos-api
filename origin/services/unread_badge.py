@@ -57,6 +57,7 @@ from origin.models.chat.unified_models import ChannelKind, Message, ReadCursor, 
 from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_question_models import TaskQuestion
+from origin.services import block_effects
 from origin.services.channel_scope import team_scope_q, user_channels_qs
 
 logger = logging.getLogger(__name__)
@@ -115,7 +116,7 @@ def _unread_inbox(user_id, team_id) -> int:
     )
     if team_id:
         items = items.filter(team_id=team_id)
-    return items.count()
+    return block_effects.shown_inbox(items, user_id).count()
 
 
 def _open_questions(user_id, team_id) -> int:
@@ -174,6 +175,8 @@ def _unread_chats(user_id, team_id) -> int:
         channel=OuterRef("pk"),
         deleted_at__isnull=True,
     )
+    # What a blocked person wrote is folded in the chat, and nothing to come back for.
+    top_level = block_effects.not_from(top_level, block_effects.blocked_ids(user_id))
     beyond_cursor = top_level.filter(seq__gt=Coalesce(Subquery(read_seq), 0))
     newest_sender = top_level.order_by("-seq").values("sender_id")[:1]
 
