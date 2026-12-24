@@ -124,6 +124,16 @@ class NoticeWithTheAnswerTests(RequestNoticeBase):
                 title = f"Your request to {verb} {body[0]['content'][1]['text']} was approved"
                 push.assert_called_once_with(notice, title=title)
 
+    def test_the_title_is_one_short_line(self):
+        self.team.team_name = "Acme\nEurope " + "x" * 400
+        self.team.save()
+        item = self._team_request()
+        with mock.patch("origin.services.webpush_dispatch.schedule_push_for_inbox_item") as push:
+            self.assertEqual(self._approve(TEAM_APPROVE, item).status_code, 201)
+        title = push.call_args.kwargs["title"]
+        self.assertTrue(title.startswith("Your request to join Acme Europe xxx"), title)
+        self.assertLess(len(title), 300)
+
     def test_a_rejection_tells_the_requester(self):
         for name, _url, _module, make, _body, _optionals, sentence in self._cases():
             with self.subTest(name):

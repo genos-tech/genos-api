@@ -72,7 +72,8 @@ def tell_approved(item: InboxItems, answered_by, name: str, optionals: dict | No
     """`optionals` is what the requester's card links to, which they may open now."""
     lead = {"text": _APPROVED[item.item_type], "type": "text", "styles": {}}
     named = {"text": name, "type": "text", "styles": {"bold": True, "textColor": "pink"}}
-    title = _APPROVED_TITLE[item.item_type].format(name=name)
+    # One line, and short: it is an email subject too.
+    title = _APPROVED_TITLE[item.item_type].format(name=" ".join(name.split())[:200])
     _write(item, answered_by, _paragraph(lead, named), optionals, title)
 
 
