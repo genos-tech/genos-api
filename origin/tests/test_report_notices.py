@@ -173,8 +173,10 @@ class ReporterIsToldTests(NoticeBase):
                 content_reports.answer(self.editor, report.pk, "handled")
             if step == "deleted":
                 content_reports.delete_item(self.editor, report.pk)
-        self.assertFalse(InboxItems.objects.filter(receiver=self.viktor).exists())
-        self.assertEqual(unread_badge_total(self.viktor.pk, self.team.team_id), 0)
+        # Only that it was deleted (`test_report_tell_author`).
+        (row,) = InboxItems.objects.filter(receiver=self.viktor)
+        self.assertEqual(row.item_optionals["kind"], "content_deleted")
+        self.assertEqual(unread_badge_total(self.viktor.pk, self.team.team_id), 1)
 
     def test_everybody_who_reported_the_deleted_item_is_told(self):
         ben = self.person("ben")

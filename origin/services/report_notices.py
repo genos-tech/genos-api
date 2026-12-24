@@ -5,31 +5,38 @@
   which checks again who may read it. Whoever answers first closes the request for all of them
   (`close_requests`).
 * THE RESULT, for the person who reported (`tell_reporter`): a notice of type 0.
+* THE DELETION, for the author of what was deleted (`tell_author`): a notice of type 0 with what it
+  was, why, and how to object. It does not say that there was a report, so it has no report id
+  either. It is the only thing the reported person ever gets.
 
-Both also go out as push and email, so neither says who reported, who was reported, or a word of
-the item. Neither has a sender: a row's sender is shown, and a block hides what it sends.
-
-The reported person gets nothing here, whatever their role.
+All of them go out as push and email too, with the title only, and no title says who reported, who
+was reported, or a word of the item. None has a sender: a row's sender is shown, and a block hides
+what it sends.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
+from datetime import UTC, datetime
 
 from origin.models.common.content_report_models import (
     ContentReport,
     ReportKind,
     ReportOutcome,
+    ReportReason,
 )
 from origin.models.common.inbox_models import ITEM_TYPE_CONTENT_REPORT, InboxItems
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
+from origin.services.contact_form import support_address
 from origin.services.inbox_rows import update_inbox_rows
 from origin.views.utils.scope_guards import is_guest, is_team_member, team_ids_for_user
 
 # `item_optionals["kind"]`, by which a client tells the rows apart.
 REQUEST_KIND = "content_report"
 RESULT_KIND = "content_report_result"
+DELETED_KIND = "content_deleted"
 
 _NOTICE = 0
 # `request_status` of a request taken back; the row is deleted as well, so no app shows it.
@@ -82,6 +89,55 @@ _RESULT = {
         ReportOutcome.ITEM_DELETED: "報告された内容は削除されました。",
     },
 }
+_DELETED = {
+    "en": {
+        "titles": {
+            ReportKind.MESSAGE: "Your message was deleted",
+            ReportKind.TASK_COMMENT: "Your comment was deleted",
+            ReportKind.NOTE: "Your note was deleted",
+        },
+        "named": "Its title was “{title}”.",
+        "when": "You wrote it on {when} UTC.",
+        "when_team": "You wrote it on {when} UTC in the team “{team}”.",
+        "by_team": "The team's owner or an editor decided this.",
+        "by_support": "Genos support decided this.",
+        "why": "Why: {reason}",
+        "object": "Do you think this is wrong? Write to {email}, and a person will look at it again.",
+    },
+    "ja": {
+        "titles": {
+            ReportKind.MESSAGE: "あなたのメッセージは削除されました",
+            ReportKind.TASK_COMMENT: "あなたのコメントは削除されました",
+            ReportKind.NOTE: "あなたのノートは削除されました",
+        },
+        "named": "タイトル：「{title}」",
+        "when": "{when}（UTC）に書かれたものです。",
+        "when_team": "{when}（UTC）にチーム「{team}」で書かれたものです。",
+        "by_team": "チームのオーナーまたは編集者が判断しました。",
+        "by_support": "Genos サポートが判断しました。",
+        "why": "理由：{reason}",
+        "object": "この判断に異議がある場合は {email} までご連絡ください。担当者があらためて確認します。",
+    },
+}
+_REASONS = {
+    "en": {
+        ReportReason.HARASSMENT: "harassment or bullying",
+        ReportReason.HATE: "hate or threats",
+        ReportReason.SEXUAL: "sexual content",
+        ReportReason.SPAM: "spam or scam",
+        ReportReason.PRIVATE_INFO: "somebody's private information",
+        ReportReason.OTHER: "it breaks the rules for what people write in Genos",
+    },
+    "ja": {
+        ReportReason.HARASSMENT: "嫌がらせ・いじめ",
+        ReportReason.HATE: "ヘイト・脅迫",
+        ReportReason.SEXUAL: "性的な内容",
+        ReportReason.SPAM: "スパム・詐欺",
+        ReportReason.PRIVATE_INFO: "他人の個人情報",
+        ReportReason.OTHER: "Genos での投稿ルールへの違反",
+    },
+}
+_MAX_TITLE = 120
 
 
 def language_of(user) -> str:
@@ -209,3 +265,55 @@ def tell_reporter(report: ContentReport) -> None:
         },
         request_status="",
     )
+
+
+def _written_at(copy: dict) -> str:
+    try:
+        when = datetime.fromisoformat(copy.get("sentAt") or "")
+    except (TypeError, ValueError):
+        return ""
+    return f"{when.astimezone(UTC):%Y-%m-%d %H:%M}"
+
+
+def tell_author(report: ContentReport, *, by_support: bool) -> bool:
+    """The author of the item just deleted: what it was, why, and where to object. Whether they were
+    told: not when the account is gone or in no team."""
+    author = report.reported_user
+    if author is None or author.is_deleted:
+        return False
+    team_id = inbox_team(author, report.team_id)
+    if team_id is None:
+        return False
+    language = language_of(author)
+    words = _DELETED[language]
+    copy = json.loads(report.text.item_copy)
+    lines = []
+    title = " ".join(str(copy.get("title") or "").split())[:_MAX_TITLE]
+    if title:
+        lines.append(words["named"].format(title=title))
+    if when := _written_at(copy):
+        team = report.team
+        lines.append(
+            words["when_team"].format(when=when, team=team.team_name)
+            if team
+            else words["when"].format(when=when)
+        )
+    lines += [
+        words["by_support" if by_support else "by_team"],
+        words["why"].format(reason=_REASONS[language][report.reason]),
+        words["object"].format(email=support_address()),
+    ]
+    write_row(
+        receiver=author,
+        team_id=team_id,
+        title=words["titles"][report.kind],
+        lines=lines,
+        item_type=_NOTICE,
+        item_optionals={
+            "kind": DELETED_KIND,
+            "item_kind": report.kind,
+            "reason": report.reason,
+        },
+        request_status="",
+    )
+    return True
