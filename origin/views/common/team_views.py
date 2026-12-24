@@ -37,6 +37,7 @@ from origin.services.hidden_scope import project_hidden_from
 from origin.services.member_removal import (
     clean_up_after_removal,
     count_open_work,
+    memberships_ended,
     memberships_in_team,
 )
 from origin.services.member_roles import (
@@ -717,7 +718,7 @@ class LeaveTeamView(AuthenticatedAPIView):
             team_id=team.team_id,
             scope="channel",
             project_ids=lost_projects,
-            channels=lost_channels,
+            channels=memberships_ended(lost_channels, attendee_id),
         )
         huddles.after_access_lost([attendee_id])
         record_security_event(
@@ -1999,7 +2000,7 @@ class RemoveTeamMemberView(AuthenticatedAPIView):
                     team_id=team.team_id,
                     scope="team",
                     project_ids=lost_projects,
-                    channels=lost_channels,
+                    channels=memberships_ended(lost_channels, user_id),
                 )
                 huddles.after_access_lost([user_id])
                 record_security_event(

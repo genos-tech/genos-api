@@ -212,9 +212,10 @@ def erase_for_member(user_id, channel_id) -> None:
     ChatDraft.objects.filter(user_id=user_id, channel_id=channel_id).delete()
 
 
-def erase_for_team_member(user_id, team_id) -> None:
-    """The person left the team."""
-    ChatDraft.objects.filter(user_id=user_id, channel__team_id=team_id).delete()
+def erase_for_team_member(user_id, team_id, *, keep=()) -> None:
+    """The person left the team. `keep`: the chats of the team that stay with them."""
+    drafts = ChatDraft.objects.filter(user_id=user_id, channel__team_id=team_id)
+    drafts.exclude(channel_id__in=keep).delete()
 
 
 def erase_for_channel(channel_id) -> None:

@@ -34,6 +34,7 @@ from origin.models.project.prj_models import ProjectMembers
 from origin.search_engine.acl_dirty import DirtyScopes
 from origin.search_engine.agent.acl import chat_acl_user_ids, team_folder_acl_user_ids
 from origin.search_engine.chunkers.base import (
+    CHAT_TYPE_DM,
     CHAT_TYPE_LABEL,
     NOTE_TYPE_CHAT,
     NOTE_TYPE_PERSONAL,
@@ -51,6 +52,7 @@ from origin.search_engine.note_context import (
     task_note_contexts,
 )
 from origin.search_engine.text_extraction import extract_sections
+from origin.services.channel_scope import departures
 from origin.services.note_tags import tag_names_by_note
 from origin.views.utils.note_folder_role import effective_folder_ids
 
@@ -89,6 +91,12 @@ def iter_chat_note_chunks(
     # Pre-resolve chat ACLs in batches keyed by channel UUID.
     acl_by_chat = _resolve_chat_acls(notes)
     contexts = chat_note_contexts(notes, acl_by_chat)
+    # A direct chat outlives a team, the team's notes do not (MIP-3736).
+    direct = [n for n in notes if n.chat_type == CHAT_TYPE_DM and n.team_id]
+    left = departures(
+        {u for n in direct for u in acl_by_chat.get(n.channel_id, [])},
+        {n.team_id for n in direct},
+    )
 
     for note in notes:
         if not note.team_id:
@@ -98,7 +106,9 @@ def iter_chat_note_chunks(
         # is not added: one who left the chat, the project or the team is no longer a reader
         # (MIP-1492).
         acl = set()
-        acl.update(acl_by_chat.get(note.channel_id, []))
+        acl.update(
+            u for u in acl_by_chat.get(note.channel_id, []) if (u, str(note.team_id)) not in left
+        )
         acl.update(grants_by_note.get(note.note_id, []))
 
         related = []

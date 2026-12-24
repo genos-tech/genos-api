@@ -466,11 +466,11 @@ class TotalTests(_Fixture):
         big = (queries("a"), queries(None))
         self.assertEqual(small, big)  # no per-chat or per-row queries
         # requests 1 + chats 1 + the team's share lookup (shared chats and
-        # shared projects come from one grants query)
-        self.assertEqual(big, (3, 2))
+        # shared projects come from one grants query) + with a team, whether they left it
+        self.assertEqual(big, (4, 2))
         # With agent questions on: one read for them; with no team, one to find their teams.
         with override_settings(AGENT_QUESTIONS=True):
-            self.assertEqual((queries("a"), queries(None)), (4, 3))
+            self.assertEqual((queries("a"), queries(None)), (5, 3))
 
 
 # ----------------------------------------------------------------------
