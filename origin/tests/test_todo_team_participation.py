@@ -3,6 +3,9 @@
 The team id comes from the request, so each create asks `participates_in_team`: a member, a
 project guest and a person admitted by a cross-team share may; anyone else is answered as for a
 team that does not exist.
+
+A deleted team takes none from anyone (MIP-3643), and no personal note or note folder either: the
+note creates ask the same guard.
 """
 
 import uuid
@@ -10,6 +13,8 @@ import uuid
 from django.utils import timezone
 
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup, ToDoItem, ToDoSchedule
+from origin.models.common.team_models import TeamMaster
+from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMembers
 from origin.services.external_grants import add_external_participants
 from origin.tests.cross_team_fixtures import CrossTeamTestCase
@@ -17,6 +22,10 @@ from origin.tests.cross_team_fixtures import CrossTeamTestCase
 ITEMS = "/api/v2/todo/items/"
 CATEGORIES = "/api/v2/todo/categories/"
 SCHEDULES = "/api/v2/todo/schedules/"
+
+
+NOTES = "/api/v2/note/personal/"
+NOTE_FOLDERS = "/api/v2/note/personal/folder/"
 
 
 def _claim_url(schedule):
@@ -132,3 +141,60 @@ class TodoCreateTeamTests(CrossTeamTestCase):
         self.assertEqual(res.status_code, 200, res.data)
         self.assertTrue(res.data["claimed"])
         self.assertEqual(ToDoItem.objects.filter(group__team=self.team_a).count(), 1)
+
+    # ── A deleted team ──────────────────────────────────────────────────
+
+    def _delete_team_a(self):
+        TeamMaster.objects.filter(team_id=self.team_a.team_id).update(is_deleted=True)
+
+    def _everyone_who_takes_part(self):
+        _, grant = self.shared_chat()
+        add_external_participants(grant, [self.b_viewer.id], self.b_owner)
+        return (self.a_owner, self.a_viewer, self._guest(), self.b_viewer)
+
+    def test_a_deleted_team_is_answered_as_an_unknown_one(self):
+        people = self._everyone_who_takes_part()
+        self._delete_team_a()
+        before = self._rows()
+        unknown = _creates(str(uuid.uuid4()))
+        for user in people:
+            for (url, body), (_, unknown_body) in zip(_creates(str(self.team_a.team_id)), unknown):
+                with self.subTest(user=user.username, url=url):
+                    res = self._post(user, url, body)
+                    other = self._post(user, url, unknown_body)
+
+                    self.assertEqual(res.status_code, 404, res.data)
+                    self.assertEqual((res.status_code, res.data), (other.status_code, other.data))
+        self.assertEqual(self._rows(), before)
+
+    def test_a_claim_makes_no_todo_in_a_deleted_team(self):
+        schedule = self._schedule(self.a_viewer)
+        self._delete_team_a()
+
+        res = self._post(
+            self.a_viewer,
+            _claim_url(schedule),
+            {"date": timezone.now().date().isoformat(), "create_item": True},
+        )
+
+        self.assertEqual(res.status_code, 404, res.data)
+        self.assertEqual(ToDoItem.objects.count(), 0)
+        schedule.refresh_from_db()
+        self.assertIsNone(schedule.last_materialized_date)
+
+    def test_no_note_or_note_folder_is_created_in_a_deleted_team(self):
+        self._delete_team_a()
+        team_id = str(self.team_a.team_id)
+        user_id = str(self.a_viewer.id)
+        before = (PersonalNoteMaster.objects.count(), PersonalNoteFolder.objects.count())
+
+        for url, body in (
+            (NOTES, {"team_id": team_id, "user_id": user_id, "title": "T", "body": []}),
+            (NOTE_FOLDERS, {"team_id": team_id, "user_id": user_id, "name": "F"}),
+        ):
+            with self.subTest(url=url):
+                res = self._post(self.a_viewer, url, body)
+
+                self.assertEqual(res.status_code, 404, res.data)
+        after = (PersonalNoteMaster.objects.count(), PersonalNoteFolder.objects.count())
+        self.assertEqual(after, before)
