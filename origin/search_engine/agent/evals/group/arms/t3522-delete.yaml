@@ -1,0 +1,6 @@
+# MIP-3518 / MIP-3522 (flag AGENT_CHAT_DELETE_TOOL, default off; needs AGENT_CHAT_WRITE_TOOLS): the in-app
+# `delete_chat_message` on top of send and edit. The main cases of t3522-chat-write.yaml run here.
+arm: t3522-delete
+overrides:
+    AGENT_CHAT_DELETE_TOOL: true
+requires: [t3522-write]

@@ -131,7 +131,38 @@ def prepare_case(case: GroupCase) -> dict[str, Any]:
         _substitute(raw, mapping)
         _reject_placeholders(raw, case.id)
         _selection_from_note(raw, info, case.id)
+    elif case.fixture == "chatdesk":
+        _chat_desk_case(raw, viewer, case.id)
     return raw
+
+
+def _chat_desk_case(raw: dict[str, Any], viewer: str | None, case_id: str) -> None:
+    """`fixture: chatdesk` (`group/chat_desk.py`, MIP-3522): the case runs as that world's viewer,
+    and `{launch}`, `{venue_msg}` in its question and its `expect` become the rows' ids."""
+    from origin.search_engine.agent.evals.group import chat_desk  # noqa: PLC0415
+
+    with _seed_lock:
+        try:
+            info = chat_desk.ensure(viewer or "en")
+        except KeyError as exc:
+            raise HarnessError(f"case {case_id}: unknown chatdesk viewer {viewer!r}") from exc
+    raw["team_id"] = info["team_id"]
+    raw["user_id"] = info["user_id"]
+    mapping = {"{" + key + "}": value for key, value in info["ids"].items()}
+    _substitute(raw, mapping)
+    if "expect" in raw:
+        raw["expect"] = _filled(raw["expect"], mapping)
+
+
+def _filled(node: Any, mapping: dict[str, str]) -> Any:
+    if isinstance(node, dict):
+        return {key: _filled(value, mapping) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_filled(value, mapping) for value in node]
+    if isinstance(node, str):
+        for old, new in mapping.items():
+            node = node.replace(old, new)
+    return node
 
 
 def _selection_from_note(raw: dict[str, Any], info: dict[str, Any], case_id: str) -> None:
