@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 
 from .test_base import BaseAPITestCase
@@ -148,6 +149,43 @@ class TaskQuerySearchTests(BaseAPITestCase):
         res = self._get(q="shared word", team_id=str(other_team.team_id))
         self.assertNotIn(secret.task_id, self._ids(res))
         self.assertNotIn(mine.task_id, self._ids(res))
+
+    def test_one_persons_tasks_on_every_page(self):
+        mine = [self._task(f"Report {n}", assignee=self.user) for n in range(3)]
+        for n in range(3):
+            self._task(f"Report of {n}", assignee=self.user2)
+        first = self._get(q="report", assignee_id=str(self.user.id), limit=2)
+        rest = self._get(q="report", assignee_id=str(self.user.id), limit=2, offset=2)
+        self.assertEqual(self._ids(first) + self._ids(rest), [t.task_id for t in reversed(mine)])
+        self.assertFalse(rest.data["hasMore"])
+
+    def test_the_tasks_of_a_milestone_in_every_status(self):
+        milestone = MilestoneMaster.objects.create(
+            team=self.team, project=self.project, title="Launch"
+        )
+        self._task("Launch", is_milestone=True, milestone=milestone)
+        done = self._task("Done", status="Closed", milestone=milestone)
+        parent = self._task("Open one", milestone=milestone, priority="High", due_date="2026-03-04")
+        child = self._task("Under it", milestone=milestone, parent_task_id=parent.task_id)
+        self._task("Another")
+        res = self._get(milestone_id=milestone.milestone_id)
+        self.assertEqual(self._ids(res), [child.task_id, parent.task_id, done.task_id])
+        rows = {row["taskId"]: row for row in res.data["results"]}
+        self.assertEqual(rows[child.task_id]["parentTaskId"], parent.task_id)
+        self.assertEqual(rows[child.task_id]["milestoneId"], milestone.milestone_id)
+        self.assertEqual(rows[parent.task_id]["priority"], "High")
+        self.assertEqual(str(rows[parent.task_id]["dueDate"]), "2026-03-04")
+
+    def test_a_milestone_of_a_project_the_caller_is_not_in_gives_nothing(self):
+        other = self._project("Secret", "SEC", owner=self.user2)
+        milestone = MilestoneMaster.objects.create(team=self.team, project=other, title="Hidden")
+        self._task("Hidden", project=other, milestone=milestone, assignee=self.user2)
+        self.assertEqual(self._ids(self._get(milestone_id=milestone.milestone_id)), [])
+        self.assertEqual(self._ids(self._get(assignee_id=str(self.user2.id))), [])
+
+    def test_a_bad_person_or_milestone_is_a_400(self):
+        self.assertEqual(self._get(assignee_id="me").status_code, 400)
+        self.assertEqual(self._get(milestone_id="x").status_code, 400)
 
     def test_a_missing_or_bad_team_is_a_400(self):
         self.assertEqual(self.client.get(URL, {"q": "x"}).status_code, 400)

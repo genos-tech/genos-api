@@ -67,18 +67,16 @@ def _is_enabled() -> bool:
 
 
 def _body_text_from_body(body: Any) -> str:
-    """Best-effort `body_text` for the unified `Message`. Mirrors the
-    backfill's logic so dual-written rows look the same as backfilled
-    rows."""
+    """Best-effort `body_text` for a task comment's mirror `Message`: its first
+    block's line, with a task reference read as its display id."""
     if not body:
         return ""
     try:
         # `generate_first_line` lives next to the legacy views and
-        # accepts a single BlockNote block dict — same as how the
-        # backfill computes it.
+        # accepts a single BlockNote block dict.
         from origin.views.chat.modules.common import generate_first_line
 
-        return generate_first_line.get(body[0]) or ""
+        return generate_first_line.get(body[0], task_ids=True) or ""
     except Exception:  # noqa: BLE001  — best effort, mirror only
         return ""
 

@@ -4,11 +4,16 @@ A phone photo carries EXIF (GPS position, device, time), XMP and IPTC
 blocks. Nobody asked us to keep them, and avatars are served without
 auth, so a photo used as an avatar could publish where it was taken.
 
-`strip_image_metadata` decodes JPEG, PNG, WebP and HEIC/HEIF uploads,
+`strip_image_metadata` decodes JPEG, PNG and HEIC/HEIF uploads,
 applies the EXIF orientation to the pixels (so the picture still looks
 upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
+
+A WebP takes far more memory to decode than the other formats, so it is not
+decoded: the blocks are taken out of the file (`image_chunks`). Browsers do not
+apply the orientation tag of a WebP, so a turned one of up to
+`_MAX_DECODED_WEBP_PIXELS` is written anew, upright.
 
 A picture that is not decoded (more than `_MAX_DECODED_PIXELS`, or a
 decode or encode that fails) has the same blocks taken out of the file
@@ -54,8 +59,8 @@ import logging
 from PIL import Image
 
 from origin.views.utils.image_chunks import (
+    is_turned_still_webp,
     strip_animated_png,
-    strip_animated_webp,
     strip_jpeg,
     strip_png,
     strip_webp,
@@ -90,17 +95,18 @@ _SNIFF_BYTES = 256
 # A picture of more pixels than this is not decoded: the memory that takes grows with
 # the number of pixels. Phones' usual sizes, up to 48 MP, are under it.
 _MAX_DECODED_PIXELS = 50_000_000
+# The limit for a WebP, which is decoded only to turn it upright: a 12 MP camera
+# picture is under it.
+_MAX_DECODED_WEBP_PIXELS = 12_600_000
 
 # Every picture of a multi-picture HEIC is decoded and held at once. Phones
 # write two or three.
 _MAX_HEIF_PICTURES = 8
 
-_CHUNK_STRIPPERS = {"PNG": strip_animated_png, "WEBP": strip_animated_webp}
 # For a picture that is not decoded.
 _WITHOUT_DECODING = {
     "JPEG": strip_jpeg,
     "PNG": strip_png,
-    "WEBP": strip_webp,
     "HEIF": blank_heif_metadata,
     "AVIF": blank_heif_metadata,
 }
@@ -210,8 +216,8 @@ def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | N
             return None
         return None if blanked == data else blanked
     # An animation is not written anew: its metadata chunks are taken out.
-    if strip_chunks := _CHUNK_STRIPPERS.get(fmt):
-        stripped = strip_chunks(data)
+    if fmt == "PNG":
+        stripped = strip_animated_png(data)
         if stripped is not None:
             return None if stripped == data else stripped
     with Image.open(io.BytesIO(data)) as im:
@@ -250,8 +256,24 @@ def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | N
         return out.getvalue()
 
 
+def _clean_webp(data: bytes) -> bytes | None:
+    """The blocks taken out of the file, or for a turned picture of a usual size, or one
+    whose chunks do not parse, the picture written anew."""
+    stripped = strip_webp(data)
+    if stripped is None:  # only a decode can tell whether there is a picture in it
+        return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+    if is_turned_still_webp(stripped):
+        try:
+            return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        except Exception as exc:  # noqa: BLE001 - too large or damaged: the tag stays
+            logger.info("image cleaned without decoding: %s: %s", type(exc).__name__, exc)
+    return None if stripped == data else stripped
+
+
 def _clean(data: bytes, fmt: str) -> bytes | None:
     """`reencode`, or where the picture can't be decoded, the blocks taken out of the file."""
+    if fmt == "WEBP":
+        return _clean_webp(data)
     try:
         return reencode(data, fmt, _MAX_DECODED_PIXELS)
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit

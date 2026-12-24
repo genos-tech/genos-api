@@ -516,6 +516,10 @@ class ChannelSerializer(serializers.ModelSerializer):
         with the team already in hand) the owning team is named for any
         external chat.
         """
+        # A direct chat is its two people's, not a team's room: a list of another team they
+        # share has it as its own (MIP-3721).
+        if obj.kind == ChannelKind.DM:
+            return None
         viewer_team_id = self.context.get("viewer_team_id")
         if viewer_team_id:
             if str(obj.team_id) == str(viewer_team_id):
@@ -801,6 +805,10 @@ class ActivitySerializer(serializers.ModelSerializer):
             meta = data["meta"] = {k: v for k, v in meta.items() if k != _TASK_URL}
         if instance.id in links:
             data["meta"] = {**(meta or {}), _TASK_URL: links[instance.id]}
+        # A list of one team's feed: a direct chat's row is filed under the team the chat was
+        # started in, and is this team's here (MIP-3721).
+        if feed_team_id := self.context.get("feed_team_id"):
+            data["teamId"] = feed_team_id
         return data
 
 

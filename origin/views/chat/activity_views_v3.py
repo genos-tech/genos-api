@@ -49,7 +49,7 @@ from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     attachments_prefetch,
 )
-from origin.services import block_effects
+from origin.services import block_effects, undelivered
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_links_failing_open,
@@ -59,7 +59,7 @@ from origin.services.activity_surface_access import (
     COVERED_SURFACES,
     unreadable_surface_activity_ids,
 )
-from origin.services.channel_scope import chat_member_q
+from origin.services.channel_scope import chat_member_q, team_activity_q
 from origin.services.v3_activity import (
     LINE_EDITED_TS,
     SURFACE_CHAT_NOTE,
@@ -383,15 +383,17 @@ def _decode_cursor(raw):
 class ActivityListView(AuthenticatedAPIView):
     """GET /api/v3/activities/?since=ISO&team_id=UUID
 
-    `?team_id=` narrows to one team, and the sidebar now sends it.
+    `?team_id=` narrows to one team, and the sidebar now sends it. A team's feed also has the
+    rows of the direct chats it lists that were started in another team (MIP-3721), and says of
+    each that it is this team's (`teamId`).
 
     It used to pass nothing, which meant a user who belongs to two teams
     got both teams' entries in one list — team A's mentions and replies
-    showed up while team B was on screen. An `Activity` belongs to
-    exactly one team (`Activity.team` is non-null, surface mentions
-    included), so narrowing is all it takes. Same fix, same reasoning as
-    `ChannelListView`, which the chat list already relies on; unnarrowed
-    is the compatibility path rather than the intended one.
+    showed up while team B was on screen. An `Activity` is filed under
+    one team (`Activity.team` is non-null, surface mentions included).
+    Same reasoning as `ChannelListView`, which the chat list already
+    relies on; unnarrowed is the compatibility path rather than the
+    intended one.
 
     **A page is the `_MAX_ROWS` newest rows, and the response says so.** It
     used to cut at 200 silently, and the client stores `server_time` as its
@@ -412,7 +414,8 @@ class ActivityListView(AuthenticatedAPIView):
     ride on a request with no `cursor` (the first page of a sync); a `cursor` page is a later
     page of the same sync and carries `[]`. The rule is the chat-membership one
     (`channel_scope.chat_member_q`, the rule `can_read_chat` applies, on a live chat): an
-    `Activity.team` is its channel's team, so `can_read_chat`'s team scoping is always met.
+    `Activity.team` is its channel's team, and a direct chat of another team is in the narrowing
+    only where `can_read_chat` allows it, so its team scoping is always met.
     One exception (MIP-1598, MIP-1599, MIP-1609, MIP-3560): a task row of a project chat (an
     @mention in a task comment, the "X commented" row of a participant, a reaction on the
     caller's comment, or a reply under a task's card: `activity_minimal_card.TASK_ROW_Q`) is
@@ -461,8 +464,9 @@ class ActivityListView(AuthenticatedAPIView):
                     }
                 )
         # The team narrowing has to land BEFORE the `[:_MAX_ROWS]` slice
-        # below — a filter on a sliced queryset raises.
-        narrowing = {"team_id": team_id} if team_id else {}
+        # below — a filter on a sliced queryset raises. The team's own rows, and those of the
+        # direct chats it lists (`channel_scope.team_activity_q`).
+        narrowing = team_activity_q(team_id, request.user.id) if team_id else Q()
         # The chats the caller may read now (MIP-1513): a row of any other chat is a tombstone.
         readable = Channel.objects.filter(chat_member_q(request.user.id), is_deleted=False).values(
             "id"
@@ -479,10 +483,10 @@ class ActivityListView(AuthenticatedAPIView):
         # (A tuple, not `list(...)`: a test pins the page query by patching `list` here.)
         surface_rows = tuple(
             Activity.objects.filter(
+                narrowing,
                 surface_type__in=COVERED_SURFACES,
                 recipient=request.user,
                 ts_created_at__gte=window,
-                **narrowing,
             ).values_list("id", "ts_created_at", "surface_type", "meta")
         )
         lost_ids = unreadable_surface_activity_ids(
@@ -497,11 +501,11 @@ class ActivityListView(AuthenticatedAPIView):
         task_kept = task_readable_row_ids(
             request.user.id,
             Activity.objects.filter(
+                narrowing,
                 ~Q(channel_id__in=readable),
                 channel_id__isnull=False,
                 recipient=request.user,
                 ts_created_at__gte=min(since, feed_start),
-                **narrowing,
             ),
             limit=_MAX_TOMBSTONES,
         )
@@ -517,15 +521,17 @@ class ActivityListView(AuthenticatedAPIView):
         changed_since: tuple = ()
         if since > feed_start:
             cached = Activity.objects.filter(
+                narrowing,
                 recipient=request.user,
                 ts_created_at__gte=feed_start,
                 ts_created_at__lt=since,
-                **narrowing,
             )
+            # A change only its writer reads leaves `ts_updated_at` where it was (MIP-3687);
+            # their other devices still need the row again.
             ids = cached.filter(
                 message_id__in=Message.objects.filter(
+                    Q(ts_updated_at__gte=since) | undelivered.own_change_q(request.user.id, since),
                     channel_id__in=readable,
-                    ts_updated_at__gte=since,
                     **changed,
                 ).values("id"),
             ).values_list("id", flat=True)
@@ -533,8 +539,9 @@ class ActivityListView(AuthenticatedAPIView):
                 # The kept task rows too, and no other row of their chats. One query still.
                 # (Driven from the kept ids: a join by primary key.)
                 kept = cached.filter(
+                    Q(message__ts_updated_at__gte=since)
+                    | undelivered.own_change_q(request.user.id, since, "message__"),
                     id__in=task_kept,
-                    message__ts_updated_at__gte=since,
                     **{f"message__{lookup}": value for lookup, value in changed.items()},
                 )
                 ids = ids.order_by().union(kept.values_list("id", flat=True).order_by())
@@ -549,10 +556,10 @@ class ActivityListView(AuthenticatedAPIView):
             )
         qs = (
             Activity.objects.filter(
+                narrowing,
                 Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
                 Q(ts_created_at__gte=since) | Q(id__in=changed_since),
                 recipient=request.user,
-                **narrowing,
             )
             .exclude(id__in=lost_ids)
             .select_related(
@@ -589,11 +596,11 @@ class ActivityListView(AuthenticatedAPIView):
             lost = dict(lost_surface)
             lost.update(
                 Activity.objects.filter(
+                    narrowing,
                     ~Q(channel_id__in=readable),
                     channel_id__isnull=False,
                     recipient=request.user,
                     ts_created_at__gte=window,
-                    **narrowing,
                 )
                 .exclude(id__in=task_kept)
                 .order_by("-ts_created_at", "-id")
@@ -602,10 +609,10 @@ class ActivityListView(AuthenticatedAPIView):
             if blocked:
                 lost.update(
                     Activity.objects.filter(
+                        narrowing,
                         actor_id__in=blocked,
                         recipient=request.user,
                         ts_created_at__gte=window,
-                        **narrowing,
                     )
                     .order_by("-ts_created_at", "-id")
                     .values_list("id", "ts_created_at")[:_MAX_TOMBSTONES]
@@ -618,12 +625,12 @@ class ActivityListView(AuthenticatedAPIView):
             held = list(
                 block_effects.not_from(
                     Activity.objects.filter(
+                        narrowing,
                         Q(channel_id__isnull=True)
                         | Q(channel_id__in=readable)
                         | Q(id__in=task_kept),
                         recipient=request.user,
                         ts_created_at__gte=feed_start,
-                        **narrowing,
                     ),
                     blocked,
                     "actor_id",
@@ -646,7 +653,9 @@ class ActivityListView(AuthenticatedAPIView):
                     rows,
                     many=True,
                     context={
-                        "task_links": task_links_failing_open(r for r in rows if r.id in task_kept)
+                        "task_links": task_links_failing_open(r for r in rows if r.id in task_kept),
+                        # Every row here is in this team's feed, and the client keeps one team's.
+                        "feed_team_id": team_id,
                     },
                 ).data,
                 "tombstones": tombstones,
