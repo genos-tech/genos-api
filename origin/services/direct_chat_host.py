@@ -6,11 +6,12 @@ return does not bring it back.
 
 `closed_from` answers from when, chat by chat, out of:
 
+  * `ChannelDirectPair.host_left_at`, written when somebody leaves (`record_departure`,
+    `record_seat_ended`) and before somebody comes back (`record_return`), so it needs no message
+    in the chat and outlives the security log (MIP-3741);
   * the ended `TeamMembers` row of somebody who is not a member now;
   * the security log's `member.removed` rows, which also cover a guest's project seats and
-    somebody who has since come back, for as long as the log is kept;
-  * the mark `record_return` writes on the chat's messages before somebody comes back, which
-    outlives the log.
+    somebody who has since come back, for as long as the log is kept.
 
 Somebody who is off the team with no recorded time closes the whole chat to it, unless nothing
 says they were ever on it and their team is one this team shares with (`_outsiders`).
@@ -21,8 +22,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Value
-from django.db.models.functions import Lower
+from django.db import transaction
+from django.db.models import Exists, F, Func, JSONField, Min, OuterRef, Q, TextField, Value
+from django.db.models.functions import Cast, Lower
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from origin.models.chat.unified_models import (
@@ -35,12 +38,9 @@ from origin.models.chat.unified_models import (
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
-from origin.models.project.prj_models import ProjectMembers
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.services.direct_chat_membership import locked_pairs_of
 from origin.views.utils.scope_guards import on_team_q
-
-#: `Message.metadata` key: `{"team": <host team id>, "since": <ISO time>}`. Only the server writes
-#: it (`signals/direct_chat_signals` takes it off a new message) and no API answer carries it.
-AWAY_KEY = "hostAway"
 
 
 @dataclass
@@ -48,6 +48,7 @@ class _Record:
     """What is stored about one person leaving one team."""
 
     was_member: bool = False
+    row_made_at: datetime | None = None  # when their membership row was first written
     ended_at: datetime | None = None
     left: list = field(default_factory=list)  # times they left the team, by the security log
     seats_ended: list = field(default_factory=list)  # times a project seat of theirs ended
@@ -70,11 +71,12 @@ def _on_team(team_id, user_ids) -> set[str]:
 def _records(team_id, user_ids) -> dict[str, _Record]:
     records = {str(u): _Record() for u in user_ids}
     rows = TeamMembers.objects.filter(team_id=team_id, attendee_id__in=user_ids).values_list(
-        "attendee_id", "is_deleted", "ts_updated_at"
+        "attendee_id", "is_deleted", "ts_created_at", "ts_updated_at"
     )
-    for user_id, ended, changed_at in rows:
+    for user_id, ended, made_at, changed_at in rows:
         record = records[str(user_id)]
         record.was_member = True
+        record.row_made_at = made_at
         if ended:
             record.ended_at = changed_at
     events = (
@@ -128,40 +130,41 @@ def _closed_by(
     return min(times, default=None)
 
 
+def _of(user_id) -> Q:
+    """The direct-chat pairs `user_id` is one of."""
+    return Q(user_lo=user_id) | Q(user_hi=user_id)
+
+
 def _hosted_pairs(team_id, **which):
-    """`(channel id, {the two people}, when it started)` of the team's direct chats."""
+    """`(channel id, {the two people}, when it started, its `host_left_at`)` of the team's direct
+    chats."""
     chats = Channel._base_manager.filter(team_id=team_id, kind=ChannelKind.DM)
     pairs = list(
         ChannelDirectPair.objects.filter(
             *which.get("filters", ()), channel_id__in=chats.values("id")
-        ).values_list("channel_id", "user_lo", "user_hi", "channel__ts_created_at")
+        ).values_list("channel_id", "user_lo", "user_hi", "channel__ts_created_at", "host_left_at")
     )
-    return [(channel, {str(lo), str(hi)}, started) for channel, lo, hi, started in pairs]
+    return [(channel, {str(lo), str(hi)}, *times) for channel, lo, hi, *times in pairs]
 
 
-def _marked(team_id, channel_ids) -> dict:
-    """`{channel id: the earliest time the marks on its messages name}`."""
-    rows = (
-        Message.all_rows.filter(channel_id__in=channel_ids, metadata__has_key=AWAY_KEY)
-        .values_list("channel_id", f"metadata__{AWAY_KEY}")
-        .order_by()
-        .distinct()
-    )
-    found: dict = {}
-    for channel_id, mark in rows:
-        if not isinstance(mark, dict) or mark.get("team") != str(team_id):
-            continue
-        since = parse_datetime(str(mark.get("since")))
-        if since and (channel_id not in found or since < found[channel_id]):
-            found[channel_id] = since
-    return found
+def _close_from(channel_ids, since: datetime) -> None:
+    """Set these chats' `host_left_at` to `since`, keeping an earlier one."""
+    ChannelDirectPair.objects.filter(
+        Q(host_left_at__isnull=True) | Q(host_left_at__gt=since), channel_id__in=channel_ids
+    ).update(host_left_at=since)
 
 
-def keeping_mark(stored: dict | None, metadata: dict | None) -> dict | None:
-    """`metadata` with the mark the stored row holds, for a writer that replaces the column."""
-    if stored and AWAY_KEY in stored:
-        return {**(metadata or {}), AWAY_KEY: stored[AWAY_KEY]}
-    return metadata
+def _close_for(user_id, channel_ids, since: datetime) -> None:
+    """`_close_from` for a departure or a return of `user_id`'s: their pairs are row-locked first,
+    in the order every departure takes them."""
+    with transaction.atomic():
+        locked_pairs_of(user_id)
+        _close_from(channel_ids, since)
+
+
+def _is_system_user(user_id) -> bool:
+    """A project's own account, which `closed_from` does not count."""
+    return CustomUser.objects.filter(pk=user_id, is_system_user=True).exists()
 
 
 def closed_from(team_id, channel_ids=None) -> dict:
@@ -171,15 +174,15 @@ def closed_from(team_id, channel_ids=None) -> dict:
     pairs = _hosted_pairs(team_id, filters=filters)
     if not pairs:
         return {}
-    everyone = set().union(*(people for _, people, _ in pairs))
+    everyone = set().union(*(people for _, people, _, _ in pairs))
     system = CustomUser.objects.filter(pk__in=everyone, is_system_user=True)
     everyone -= {str(pk) for pk in system.values_list("pk", flat=True)}
     on_team = _on_team(team_id, everyone)
     records = _records(team_id, everyone)
     outsiders = _outsiders(team_id, everyone - on_team)
-    closed = _marked(team_id, [channel for channel, _, _ in pairs])
-    for channel, people, started_at in pairs:
-        times = []
+    closed = {}
+    for channel, people, started_at, left_at in pairs:
+        times = [left_at] if left_at else []
         for person in people & everyone:
             at = _closed_by(
                 records[person],
@@ -189,8 +192,6 @@ def closed_from(team_id, channel_ids=None) -> dict:
             )
             if at:
                 times.append(at)
-        if channel in closed:
-            times.append(closed[channel])
         if times:
             closed[channel] = min(times)
     return closed
@@ -288,38 +289,145 @@ def seat_coming(team_id, user_id) -> bool:
 
 
 def record_return(team_id, user_id) -> None:
-    """Keep, on the messages themselves, that `user_id` was off the team, before they come back:
-    on each of their direct chats the team hosts, the messages written or changed since they left,
-    and the latest one. A no-op for somebody who is on the team. Call in the return's transaction.
-    """
+    """Before `user_id` comes back onto the team, keep on their direct chats the team hosts from
+    when they were off it. A no-op for somebody who is on the team. Call in the return's
+    transaction."""
     user = str(user_id)
-    pairs = _hosted_pairs(team_id, filters=(Q(user_lo=user) | Q(user_hi=user),))
-    # Not a project's own account: `closed_from` does not count it either.
-    if (
-        not pairs
-        or _on_team(team_id, [user])
-        or CustomUser.objects.filter(pk=user, is_system_user=True).exists()
-    ):
+    pairs = _hosted_pairs(team_id, filters=(_of(user),))
+    if not pairs or _on_team(team_id, [user]) or _is_system_user(user):
         return
     record = _records(team_id, [user])[user]
     outsider = user in _outsiders(team_id, [user])
-    for channel, _people, started_at in pairs:
+    for channel, _people, started_at, _left_at in pairs:
         since = _closed_by(record, away=True, outsider=outsider, started_at=started_at)
-        if since is None:
-            continue
-        messages = Message.all_rows.filter(channel_id=channel)
-        # One everybody has, so that it stays.
-        latest = messages.filter(withheld=False).order_by("-seq").values("pk")[:1]
-        mark = {AWAY_KEY: {"team": str(team_id), "since": since.isoformat()}}
-        # A queryset update: the messages themselves have not changed.
-        messages.filter(written_since(since) | Q(pk__in=latest)).exclude(
-            metadata__has_key=AWAY_KEY, **{f"metadata__{AWAY_KEY}__team": str(team_id)}
-        ).update(
-            metadata=Func(
-                F("metadata"),
-                Value(mark, output_field=JSONField()),
-                template="%(expressions)s",
-                arg_joiner=" || ",
-                output_field=JSONField(),
-            )
+        if since:
+            _close_for(user, [channel], since)
+
+
+def record_departure(team_id, user_id) -> None:
+    """`user_id`'s membership of the team ends now: keep that on their direct chats the team
+    hosts. Call in the departure's transaction."""
+    channels = [row[0] for row in _hosted_pairs(team_id, filters=(_of(user_id),))]
+    if channels and not _is_system_user(user_id):
+        _close_for(user_id, channels, timezone.now())
+
+
+def record_seat_ended(project_id, user_id) -> None:
+    """A project seat of `user_id`'s ends now. When nothing else holds them on the project's team,
+    keep that on their direct chats the team hosts. One query unless there is something to record,
+    since seats end in bulk."""
+    team = ProjectMaster._base_manager.filter(pk=project_id).values("team_id")
+    open_chats = list(
+        ChannelDirectPair.objects.filter(
+            _of(user_id),
+            host_left_at__isnull=True,
+            channel__kind=ChannelKind.DM,
+            channel__team_id__in=team,
+        ).values_list("channel_id", "channel__team_id")
+    )
+    if not open_chats:
+        return
+    team_id = open_chats[0][1]
+    if not _on_team(team_id, [user_id]) and not _is_system_user(user_id):
+        _close_for(user_id, [channel for channel, _ in open_chats], timezone.now())
+
+
+# -- the chats that existed before `host_left_at` (migration 0342) -------------------------------
+
+#: `Message.metadata` key that holds a departure: `{"team": <host team id>, "since": <ISO time>}`.
+_MARK_KEY = "hostAway"
+
+
+def fill_left_at() -> None:
+    """Store on every direct chat what is recorded today about one of the two having left its
+    team: ended membership rows, the security log, and the `hostAway` metadata of messages, which
+    is then taken off them. It writes one chat at a time and running it again changes nothing."""
+    teams = Channel._base_manager.filter(kind=ChannelKind.DM, team_id__isnull=False)
+    for team_id in list(teams.values_list("team_id", flat=True).order_by().distinct()):
+        _fill_team(team_id)
+
+
+def _held_then(record: _Record, first_seat: datetime | None, at: datetime) -> bool:
+    """Whether what is stored shows the person on the team at `at`: a membership that had started
+    and not ended, or a seat they still hold."""
+    member = (
+        record.row_made_at is not None
+        and record.row_made_at <= at
+        and (record.ended_at is None or record.ended_at > at)
+    )
+    return member or (first_seat is not None and first_seat <= at)
+
+
+def _fill_team(team_id) -> None:
+    pairs = _hosted_pairs(team_id)
+    if not pairs:
+        return
+    everyone = set().union(*(people for _, people, _, _ in pairs))
+    system = CustomUser.objects.filter(pk__in=everyone, is_system_user=True)
+    everyone -= {str(pk) for pk in system.values_list("pk", flat=True)}
+    on_team = _on_team(team_id, everyone)
+    records = _records(team_id, everyone)
+    owner = str(
+        TeamMaster._base_manager.filter(team_id=team_id).values_list("owner_id", flat=True)[0]
+    )
+    first_seats = {
+        str(user): at
+        for user, at in ProjectMembers.objects.filter(
+            project__team_id=team_id, attendee_id__in=everyone
         )
+        .values_list("attendee_id")
+        .annotate(Min("ts_created_at"))
+    }
+    channel_ids = [channel for channel, _, _, _ in pairs]
+    marked = _marked(team_id, channel_ids)
+
+    for channel, people, started_at, _left_at in pairs:
+        times = [marked[channel]] if channel in marked else []
+        for person in people & everyone:
+            record = records[person]
+            # `outsider=True`: only a stored time. A chat closed for want of one stays answered
+            # by `closed_from`.
+            at = _closed_by(
+                record, away=person not in on_team, outsider=True, started_at=started_at
+            )
+            if at:
+                times.append(at)
+            if person != owner:
+                # A guest who lost a seat and was on the team by nothing else stored: they were
+                # off it then and have come back since.
+                times += [
+                    ended
+                    for ended in record.seats_ended
+                    if ended >= started_at
+                    and not _held_then(record, first_seats.get(person), ended)
+                ]
+        if times:
+            _close_from([channel], min(times))
+
+    Message.all_rows.filter(channel_id__in=channel_ids, metadata__has_key=_MARK_KEY).update(
+        metadata=Func(
+            F("metadata"),
+            Cast(Value(_MARK_KEY), TextField()),
+            template="%(expressions)s",
+            arg_joiner=" - ",
+            output_field=JSONField(),
+        )
+    )
+
+
+def _marked(team_id, channel_ids) -> dict:
+    """`{channel id: the earliest time the metadata of its messages names for the team}`."""
+    rows = (
+        Message.all_rows.filter(channel_id__in=channel_ids, metadata__has_key=_MARK_KEY)
+        .values_list("channel_id", f"metadata__{_MARK_KEY}")
+        .order_by()
+        .distinct()
+    )
+    found: dict = {}
+    for channel_id, mark in rows:
+        if not isinstance(mark, dict) or mark.get("team") != str(team_id):
+            continue
+        since = parse_datetime(str(mark.get("since")))
+        if since and (channel_id not in found or since < found[channel_id]):
+            found[channel_id] = since
+    return found

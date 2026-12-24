@@ -190,6 +190,9 @@ class ChannelDirectPair(models.Model):
     )
     user_lo = models.UUIDField()
     user_hi = models.UUIDField()
+    #: The team the chat was started in gets nothing written from this time on: the earliest time
+    #: stored for one of the two leaving it (`services/direct_chat_host`). Null: none stored.
+    host_left_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
