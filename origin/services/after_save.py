@@ -59,7 +59,8 @@ LANES = {
     WEBPUSH: Lane(threads=1, queue_size=500, max_age_s=None),
     CALENDAR: Lane(threads=1, queue_size=500, max_age_s=None),
     REINDEX: Lane(threads=1, queue_size=20, max_age_s=None),
-    GITHUB: Lane(threads=1, queue_size=200, max_age_s=None),
+    # Two, with jobs keyed by team: a team whose calls are slow holds up only its own thread.
+    GITHUB: Lane(threads=2, queue_size=200, max_age_s=None),
 }
 
 # How long a worker that is exiting waits for queued work. Kept short: with one gunicorn

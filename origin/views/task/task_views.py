@@ -393,6 +393,8 @@ def _register_link_webhooks(user, task_id, links, *, team_id):
     """
     if not links:
         return
+    # Ids and values only go to the pool's thread, never the request's own user object.
+    user_id = user.id
 
     def register():
         logger.info(
@@ -401,11 +403,13 @@ def _register_link_webhooks(user, task_id, links, *, team_id):
             len(links) if isinstance(links, list) else "non-list",
         )
         try:
-            ensure_webhooks_for_links(user, links, team_id=team_id)
+            registrar = CustomUser.objects.filter(id=user_id).first()
+            if registrar is not None:
+                ensure_webhooks_for_links(registrar, links, team_id=team_id)
         except Exception:
             logger.exception("ensure_webhooks_for_links crashed (swallowed)")
 
-    transaction.on_commit(lambda: after_save.submit(after_save.GITHUB, f"task:{task_id}", register))
+    transaction.on_commit(lambda: after_save.submit(after_save.GITHUB, f"team:{team_id}", register))
 
 
 def _created_task_response(request, task, row, *, team_id, newly_mentioned):
