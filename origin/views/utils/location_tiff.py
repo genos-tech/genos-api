@@ -191,14 +191,16 @@ def blank_tiff_position(
                 positions.update(tiff.numbers(entry))
             elif entry.tag in (_SUB_IFDS, _EXIF_IFD):
                 queue.extend(tiff.numbers(entry))
-            elif entry.tag == _PHOTOSHOP:
-                tiff.text(entry, partial(blank_resource_places, blank_exif=tiff.blank_copy))
-            elif entry.tag in _TEXTS:
+            elif entry.tag == _PHOTOSHOP or entry.tag in _TEXTS:
                 if entry.size is not None and entry.where + entry.size > tiff.length:
                     # Not read, and no claim on the bytes it names.
                     logger.warning("location not removed from a block that lies outside")
                     continue
-                tiff.text(entry, _TEXTS[entry.tag])
+                if entry.tag == _PHOTOSHOP:
+                    blank = partial(blank_resource_places, blank_exif=tiff.blank_copy)
+                else:
+                    blank = _TEXTS[entry.tag]
+                tiff.text(entry, blank)
             if entry.size is not None and entry.size > tiff.value_size:
                 used.append((entry.where, entry.where + entry.size))
         for offsets, lengths in _PICTURE_DATA:
