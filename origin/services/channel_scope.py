@@ -11,8 +11,11 @@ Two parts, kept apart on purpose:
     an active `ChannelMember` row on.
   * `team_scope_q(team_id, user_id)` is which of those belong to a team's chat
     list: the team's own channels, the chats another team shared with it that
-    this person was admitted to, and the PM chat of a project shared with it.
+    this person was admitted to, the PM chat of a project shared with it, and
+    the direct chats whose two people are both on it (MIP-3721).
     It is a `Q` on `Channel` and does not look at membership itself.
+  * `team_activity_q(team_id, user_id)` is the same for the Activity rows of a
+    team's feed: the team's own, and those of its direct chats.
 
 And one rule built from them for the agent's chat tools (MIP-917), because
 "may this person read this chat, in this team?" was being answered three ways:
@@ -32,10 +35,16 @@ from typing import Any
 
 from django.db.models import Count, Exists, F, OuterRef, Q
 
-from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
-from origin.models.common.team_models import ExternalGrant
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelDirectPair,
+    ChannelKind,
+    ChannelMember,
+)
+from origin.models.common.team_models import ExternalGrant, TeamMaster
 from origin.models.project.prj_models import ProjectMembers
 from origin.services.external_grants import external_objects_by_type
+from origin.views.utils.scope_guards import on_team_q
 
 
 def user_channels_qs(user):
@@ -72,7 +81,11 @@ def team_scope_q(team_id, user_id) -> Q:
         (ExternalGrant.ObjectType.CHANNEL, ExternalGrant.ObjectType.PROJECT), team_id, user_id
     )
     shared = reach[ExternalGrant.ObjectType.CHANNEL]
-    scope = Q(team_id=team_id)
+    # A direct chat is between two people, and every team they are both on lists it, whichever
+    # one it was started in.
+    scope = Q(team_id=team_id) | Q(
+        kind=ChannelKind.DM, id__in=team_direct_chat_ids(team_id, user_id)
+    )
     if shared:
         scope |= Q(id__in=list(shared.keys()))
     # And the PM chat of a project shared with this team. A project
@@ -87,6 +100,30 @@ def team_scope_q(team_id, user_id) -> Q:
     if shared_projects:
         scope |= Q(kind=ChannelKind.PM, project_id__in=list(shared_projects.keys()))
     return scope
+
+
+def team_direct_chat_ids(team_id, user_id):
+    """The channel ids (a subquery) of `user_id`'s direct chats whose two people are both on
+    `team_id`, a live team: `on_team_q`, the membership a direct chat is started with. A chat with
+    yourself counts you twice, so it is in each of your teams. Empty for a team you are not on.
+    """
+    with_the_other = (Q(user_lo=user_id) & on_team_q(team_id, OuterRef("user_hi"))) | (
+        Q(user_hi=user_id) & on_team_q(team_id, OuterRef("user_lo"))
+    )
+    return ChannelDirectPair.objects.filter(
+        with_the_other,
+        on_team_q(team_id, user_id),
+        Exists(TeamMaster.objects.filter(team_id=team_id, is_deleted=False)),
+    ).values("channel_id")
+
+
+def team_activity_q(team_id, user_id) -> Q:
+    """The `Activity` rows of `user_id`'s that belong in `team_id`'s feed: the team's own, and
+    those of the direct chats it lists (`team_direct_chat_ids`), whose rows are filed under the
+    team the chat was started in. Narrowing only, like `team_scope_q`: apply it to the person's
+    own rows.
+    """
+    return Q(team_id=team_id) | Q(channel_id__in=team_direct_chat_ids(team_id, user_id))
 
 
 def chat_member_q(user_id) -> Q:

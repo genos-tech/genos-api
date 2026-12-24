@@ -67,7 +67,11 @@ from origin.search_engine.agent.tools.list_today_todos import LIST_TODAY_TODOS
 from origin.search_engine.agent.tools.list_uncompleted_todos import LIST_UNCOMPLETED_TODOS
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.services import block_effects, member_events, note_scope, section_perf
-from origin.services.channel_scope import chat_note_member_q, readable_chats_qs
+from origin.services.channel_scope import (
+    chat_note_member_q,
+    readable_chats_qs,
+    team_activity_q,
+)
 from origin.services.history_words import HistoryWords
 from origin.services.plain_text import body_text, message_text
 from origin.services.task_status_values import FINISHED_STATUSES
@@ -1172,8 +1176,8 @@ def _activity_mentions(
     rows = list(
         block_effects.not_from(
             Activity.objects.filter(
+                team_activity_q(ctx.team_id, ctx.user_id),
                 recipient_id=ctx.user_id,
-                team_id=ctx.team_id,
                 activity_type=ActivityType.MENTION,
                 ts_created_at__gte=now - MENTION_LOOKBACK,
             ),
