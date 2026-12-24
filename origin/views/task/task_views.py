@@ -96,7 +96,7 @@ from origin.services.task_collaborators import may_name_person as _may_name_pers
 from origin.services.task_collaborators import people_allowed_on as _people_allowed_on
 from origin.services.task_comment_fanout import fan_out_task_comment, task_team_id
 from origin.services.task_comment_ids import next_task_comment_id
-from origin.services.task_comment_manage import soft_delete_comment
+from origin.services.task_comment_manage import lock_live_comment, soft_delete_comment
 from origin.services.task_dependency_loops import path_along_blocks
 from origin.services.task_milestone_move import (
     bridge_milestone_to_parent as _bridge_milestone_to_parent,
@@ -3156,9 +3156,17 @@ class TaskCommentsView(AuthenticatedAPIView):
         if comment_body is not None:
             update_data["comment_body"] = comment_body
 
-        serializer = TaskCommentsSerializer(message, data=update_data, partial=True)
-        if serializer.is_valid():
-            serializer.save()
+        with transaction.atomic():
+            # The save writes every column, so it starts from the row as it is now, locked
+            # (MIP-3637).
+            message = lock_live_comment(message)
+            if message is None:
+                return _no_comment()
+            serializer = TaskCommentsSerializer(message, data=update_data, partial=True)
+            valid = serializer.is_valid()
+            if valid:
+                serializer.save()
+        if valid:
             # The PM thread shows the comment through its mirror row, so the
             # edit has to reach it too (MIP-946).
             if "comment_body" in update_data:

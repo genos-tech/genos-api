@@ -37,7 +37,12 @@ from origin.search_engine.agent.parity import ignore_unless_parity, parity_on
 from origin.search_engine.agent.tools.add_comment import _wrap_blocknote
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.body_limits import check_body_size
-from origin.search_engine.agent.tools.task_access import load_comment, load_own_comment, load_task
+from origin.search_engine.agent.tools.task_access import (
+    load_comment,
+    load_own_comment,
+    load_task,
+    own_comment_not_found,
+)
 from origin.services import message_flags, task_comment_reactions
 from origin.services.task_comment_manage import edit_comment
 
@@ -67,6 +72,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         ref = log_failure("update_comment tool failed", e)
         raise ToolError(f"Failed to edit the comment (ref {ref}).")
+    if newly_mentioned is None:
+        raise own_comment_not_found(task, comment.comment_id)
 
     summary = f"Edited comment #{comment.comment_id} on {task.display_id}"
     if newly_mentioned:
