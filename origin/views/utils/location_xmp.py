@@ -1,8 +1,9 @@
-"""Blank the position in a block of XMP text, keeping the block's length.
+"""Blank the location in a block of XMP text, keeping the block's length.
 
-The position is what an attribute or an element named for it holds (`exif:GPSLatitude`,
-`drone-dji:GpsLongtitude`, `...Altitude`), and the values inside a group named for GPS.
-Everything else is left as it is. Works on UTF-8 and UTF-16.
+The location is what an attribute or an element named for it holds: a position
+(`exif:GPSLatitude`, `drone-dji:GpsLongtitude`, `...Altitude`) or a place written out
+(`photoshop:City`, `Iptc4xmpExt:LocationShown`), and the values inside a group named for
+GPS. Everything else is left as it is. Works on UTF-8 and UTF-16.
 """
 
 from __future__ import annotations
@@ -16,6 +17,26 @@ MAX_XMP_BYTES = 4 * 1024 * 1024
 _MAX_DEPTH = 1000
 
 _POSITION = re.compile(rb"gps|latitude|longitude|longtitude|altitude", re.IGNORECASE)
+# A place written out, as Photoshop, IPTC Core and Extension and video editors name it.
+# Unlike the words of a position, these are the whole name.
+_PLACE_NAMES = frozenset(
+    (
+        b"City",
+        b"State",
+        b"Country",
+        b"CountryCode",
+        b"CountryName",
+        b"ProvinceState",
+        b"Sublocation",
+        b"Location",
+        b"LocationShown",
+        b"LocationCreated",
+        b"LocationName",
+        b"LocationId",
+        b"WorldRegion",
+        b"shotLocation",
+    )
+)
 _NAME = re.compile(rb"[^\s/>]*")
 # What can end a tag, or start a value in which it does not.
 _IN_TAG = re.compile(rb"""[<>"']""")
@@ -25,6 +46,11 @@ _ATTRIBUTE = re.compile(rb"""(?<![\w.:-])([\w.:-]+)\s*=\s*("[^"]*"|'[^']*')""")
 
 def _local(name: bytes) -> bytes:
     return name.rsplit(b":", 1)[-1]
+
+
+def _names_location(name: bytes) -> bool:
+    local = _local(name)
+    return local in _PLACE_NAMES or bool(_POSITION.search(local))
 
 
 def _tag_end(text: bytes, pos: int) -> tuple[int, bool]:
@@ -41,11 +67,11 @@ def _tag_end(text: bytes, pos: int) -> tuple[int, bool]:
     return len(text), False
 
 
-def _position_spans(text: bytes) -> list[tuple[int, int]]:
-    """Where in `text` a position is written, as `(start, end)`."""
+def _location_spans(text: bytes) -> list[tuple[int, int]]:
+    """Where in `text` a location is written, as `(start, end)`."""
     spans: list[tuple[int, int]] = []
     open_elements: list[tuple[bytes, bool]] = []
-    inside = 0  # how many of the open elements are named for a position
+    inside = 0  # how many of the open elements are named for a location
     pos = 0
     while pos < len(text):
         start = text.find(b"<", pos)
@@ -81,16 +107,14 @@ def _position_spans(text: bytes) -> list[tuple[int, int]]:
             continue
         name = _NAME.match(tag).group()
         attributes = list(_ATTRIBUTE.finditer(tag))
-        named = bool(_POSITION.search(_local(name))) or any(
+        named = _names_location(name) or any(
             found[1] == b"name" and b"gps" in found[2].lower() for found in attributes
         )
         for found in attributes:
             attribute = found[1]
             if attribute.startswith(b"xmlns"):
                 continue
-            if _POSITION.search(_local(attribute)) or (
-                (inside or named) and _local(attribute) == b"value"
-            ):
+            if _names_location(attribute) or ((inside or named) and _local(attribute) == b"value"):
                 # Between the quotes.
                 spans.append((start + 2 + found.start(2), start + found.end(2)))
         if not tag.endswith(b"/"):
@@ -102,7 +126,7 @@ def _position_spans(text: bytes) -> list[tuple[int, int]]:
 
 
 def blank_xmp_position(data: bytes) -> bytes:
-    """`data` with any position in it written over with spaces, as long as before."""
+    """`data` with any location in it written over with spaces, as long as before."""
     # The offset of the first letter and the bytes a letter takes.
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         first, width, little = 2, 2, data[0] == 0xFF
@@ -120,7 +144,7 @@ def blank_xmp_position(data: bytes) -> bytes:
         for other in re.finditer(rb"[^\x00]+", high):
             letters[other.start() : other.end()] = b"?" * (other.end() - other.start())
         text = bytes(letters)
-    spans = _position_spans(text)
+    spans = _location_spans(text)
     if not spans:
         return data
     space = b" " if width == 1 else (b" \x00" if little else b"\x00 ")

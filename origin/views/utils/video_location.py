@@ -5,7 +5,9 @@ MP4, MOV and animated AVIF files are made of boxes, and the place is written in:
 - `©xyz` and `loci` boxes in a user data box (`udta`), of the movie or of a track,
 - items of a `meta` box: Apple's location keys, `©xyz`, or a free-form item named for it,
 - XMP (`XMP_`, or a `uuid` box) and the XML block some cameras write (`xml `),
-- in an animated AVIF, the EXIF and XMP items of its still picture.
+- in an animated AVIF, the EXIF and XMP items of its still picture,
+- in Canon's own box of a CR3 raw file or video, the position directory (`CMT4`) and
+  the first directory of the picture (`CMT1`); a CR3's JPEG previews are cleaned too.
 
 A box or item that holds only a position becomes a `free` box of zeros; a position among
 other text or EXIF values is written over with spaces or zeros. The file keeps its length, no offset moves and nothing
@@ -22,12 +24,22 @@ from collections.abc import Iterator
 
 from origin.views.utils.image_heif import _METADATA_ITEMS, _item_places, _item_types
 from origin.views.utils.in_place import DoesNotParse, Patches
-from origin.views.utils.location_tiff import blank_tiff_position
+from origin.views.utils.location_tiff import (
+    Budget,
+    blank_gps_block,
+    blank_previews,
+    blank_tiff_position,
+)
 from origin.views.utils.location_xmp import MAX_XMP_BYTES, blank_xmp_position
 
 logger = logging.getLogger(__name__)
 
 _XMP_UUID = bytes.fromhex("be7acfcb97a942e89c71999491e3afac")
+_CANON_UUID = bytes.fromhex("85c0b687820f11e08111f4ce462b6a48")
+# The boxes in Canon's that can hold a location, each a TIFF block, and how it is read.
+_CANON_BLOCKS = {b"CMT1": blank_tiff_position, b"CMT4": blank_gps_block}
+# A camera writes one of each.
+_MAX_CANON_BLOCKS = 8
 # What a file made of boxes can start with: QuickTime files need no `ftyp`.
 _FIRST_BOXES = frozenset((b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot"))
 _POSITION_BOXES = frozenset((b"\xa9xyz", b"loci"))
@@ -52,6 +64,8 @@ class _Walk:
         self.boxes = 0
         self.text_left = _MAX_TEXT
         self.items_left = _MAX_BLOCK
+        self.canon_blocks_left = _MAX_CANON_BLOCKS
+        self.tiff_budget = Budget()  # for all the TIFF blocks inside
 
     def children(self, pos: int, end: int, top: bool = False) -> Iterator[tuple]:
         """`(type, start, start of the content, end)` of each box from `pos` to `end`."""
@@ -143,8 +157,26 @@ class _Walk:
             self.own_box(content, end)
 
     def own_box(self, content: int, end: int) -> None:
-        if end - content >= 16 and self.patches.read(content, 16) == _XMP_UUID:
+        if end - content < 16:
+            return
+        owner = self.patches.read(content, 16)
+        if owner == _XMP_UUID:
             self.text(content + 16, end)
+        elif owner == _CANON_UUID:
+            self.canon_box(content + 16, end)
+
+    def canon_box(self, content: int, end: int) -> None:
+        for kind, _, start, stop in self.children(content, end):
+            blank = _CANON_BLOCKS.get(kind)
+            if blank is None:
+                continue
+            self.canon_blocks_left -= 1
+            if self.canon_blocks_left < 0:
+                raise DoesNotParse
+            try:
+                blank(self.patches, start, stop - start, self.tiff_budget)
+            except DoesNotParse:  # the rest of the file is still cleaned
+                logger.warning("location not removed from a block that does not parse")
 
     def user_data(self, content: int, end: int) -> None:
         for kind, start, where, finish in self.children(content, end):
@@ -231,7 +263,7 @@ class _Walk:
                 raise DoesNotParse
             held = b"".join(self.patches.read(start, stop - start) for start, stop in ranges)
             try:
-                new = _without_position(kind, held)
+                new = _without_position(kind, held, self.tiff_budget)
             except DoesNotParse:  # the rest of the file is still cleaned
                 logger.warning("location not removed from a block that does not parse")
                 continue
@@ -243,7 +275,7 @@ class _Walk:
                 at += stop - start
 
 
-def _without_position(kind: bytes, held: bytes) -> bytes:
+def _without_position(kind: bytes, held: bytes, budget: Budget) -> bytes:
     """What a metadata item holds afterwards, as long as before."""
     if kind != b"Exif":
         return blank_xmp_position(held)
@@ -251,7 +283,7 @@ def _without_position(kind: bytes, held: bytes) -> bytes:
     start = 4 + int.from_bytes(held[:4], "big")
     block = io.BytesIO(held[start:])
     patches = Patches(block)
-    blank_tiff_position(patches, 0, patches.size)
+    blank_tiff_position(patches, 0, patches.size, budget)
     patches.apply()
     return held[:start] + block.getvalue()
 
@@ -267,8 +299,10 @@ def has_movie(file) -> bool:
 
 
 def blank_video_location(file) -> bool:
-    """Take the position out of the video in `file`, in place. True when anything was
-    written. Raises `DoesNotParse`, with the file untouched."""
+    """Take the location out of the video or CR3 file in `file`, in place. True when
+    anything was written. Raises `DoesNotParse`, with the file untouched."""
     patches = Patches(file)
     _Walk(patches).file()
+    if patches.size >= 12 and patches.read(4, 8) == b"ftypcrx ":
+        blank_previews(patches)
     return patches.apply()

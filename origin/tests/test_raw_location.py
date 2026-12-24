@@ -18,6 +18,7 @@ from origin.models.task.task_models import TaskAttachments
 from origin.views.utils.image_sanitize import strip_image_metadata
 
 from .test_agent_parity_attachments import URL, AttachmentsBase
+from .test_video_location import _MAX_ALL_TEXT, box, bytes_of_text_read, shared_text_block
 
 _MEDIA_ROOT = tempfile.mkdtemp()
 _LOGGER = "origin.views.utils.image_sanitize"
@@ -141,6 +142,14 @@ def _gps_of(data: bytes) -> dict:
         return dict(im.getexif().get_ifd(0x8825))
 
 
+def _gps_of_block(block: bytes) -> list[int]:
+    """The tags of the first directory of a TIFF block."""
+    order = "<" if block[:2] == b"II" else ">"
+    (first,) = struct.unpack_from(order + "I", block, 4)
+    (count,) = struct.unpack_from(order + "H", block, first)
+    return [struct.unpack_from(order + "H", block, first + 2 + 12 * i)[0] for i in range(count)]
+
+
 def _file(data: bytes, name: str = "a.dng") -> SimpleUploadedFile:
     return SimpleUploadedFile(name, data)
 
@@ -224,6 +233,14 @@ class RawTests(_Case):
         with self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
             self._strip(data)
 
+    def test_previews_are_read_within_one_budget(self):
+        content = b"Exif\x00\x00" + shared_text_block()
+        preview = b"\xff\xd8\xff\xe1" + struct.pack(">H", len(content) + 2) + content
+        with bytes_of_text_read() as read, self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
+            strip_image_metadata(_file(raf_file(preview * 64), "a.raf"))
+        self.assertLessEqual(sum(read), _MAX_ALL_TEXT)
+        self.assertGreater(sum(read), 0)
+
     def test_past_the_most_previews_the_rest_is_still_cleaned(self):
         preview = jpeg_preview()
         data = raw_file() + preview * 65
@@ -267,6 +284,135 @@ class RawTests(_Case):
         with self.assertNoLogs(_LOGGER, level="INFO"):
             self.assertFalse(strip_image_metadata(f))
         self.assertEqual(_read(f), data)
+
+
+def raf_file(preview: bytes, *, start: int | None = None, length: int | None = None) -> bytes:
+    """A RAF header, the JPEG preview it points at, then the sensor data."""
+    head = bytearray(b"FUJIFILMCCD-RAW 0201FF000000X-T0".ljust(148, b"\x00"))
+    head[84:92] = struct.pack(
+        ">II", len(head) if start is None else start, len(preview) if length is None else length
+    )
+    return bytes(head) + preview + _SENSOR
+
+
+# The sensor data, with the exposure among it: never changed.
+_SENSOR = _PIXELS + struct.pack(">2I", *_EXPOSURE)
+
+
+_CANON = bytes.fromhex("85c0b687820f11e08111f4ce462b6a48")
+_XMP_UUID = bytes.fromhex("be7acfcb97a942e89c71999491e3afac")
+
+
+def cmt1(order: str = "<") -> bytes:
+    tiff = Tiff(order)
+    return tiff.done(tiff.ifd((0x0110, _ASCII, _MODEL), (0x829A, _RATIONAL, _EXPOSURE)))
+
+
+def cmt4(order: str = "<") -> bytes:
+    """A TIFF block whose first directory is the position itself, with room after it."""
+    tiff = Tiff(order)
+    return tiff.done(position(tiff)) + bytes(64)
+
+
+def cr3_file(*blocks: bytes, preview: bytes = b"") -> bytes:
+    """A CR3: boxes, with Canon's own box in the movie box."""
+    blocks = blocks or (box(b"CMT1", cmt1()), box(b"CMT4", cmt4()))
+    canon = box(b"uuid", _CANON, box(b"CNCV", b"CanonCR3_001"), *blocks)
+    parts = [
+        box(b"ftyp", b"crx ", bytes(4), b"crx isom"),
+        box(b"moov", canon),
+        box(b"uuid", _XMP_UUID, _XMP),
+    ]
+    if preview:
+        parts.append(box(b"mdat", preview + _PIXELS))
+    else:
+        parts.append(box(b"mdat", _PIXELS))
+    return b"".join(parts)
+
+
+class Cr3Tests(_Case):
+    def test_the_position_directory_and_the_xmp_are_blanked(self):
+        for order in "<>":
+            with self.subTest(order):
+                data = cr3_file(box(b"CMT1", cmt1(order)), box(b"CMT4", cmt4(order)))
+                out = self._strip(data, order)
+                block = out[out.index(b"CMT4") + 4 :]
+                self.assertEqual(list(_gps_of_block(block)), [0])
+                # Again, there is nothing left to take out.
+                self.assertFalse(strip_image_metadata(_file(out)))
+
+    def test_the_previews_are_cleaned_too(self):
+        preview = jpeg_preview()
+        out = self._strip(cr3_file(preview=preview))
+        at = out.index(b"\xff\xd8\xff")
+        self.assertEqual(list(_gps_of(out[at : at + len(preview)])), [0])
+
+    def test_a_block_that_does_not_parse_leaves_the_rest_clean(self):
+        broken = cmt4().replace(b"II*\x00", b"II!\x00")
+        data = cr3_file(box(b"CMT1", cmt1()), box(b"CMT4", broken))
+        f = _file(data)
+        with self.assertLogs("origin.views.utils.video_location", level="WARNING"):
+            self.assertTrue(strip_image_metadata(f))
+        out = _read(f)
+        self.assertIn(broken, out)
+        self.assertNotIn(b"35,41.37N", out)
+
+    def test_the_blocks_are_read_within_one_budget(self):
+        data = cr3_file(*[box(b"CMT1", shared_text_block())] * 8)
+        with bytes_of_text_read() as read, self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
+            strip_image_metadata(_file(data))
+        self.assertLessEqual(sum(read), _MAX_ALL_TEXT)
+        self.assertGreater(sum(read), 0)
+
+    def test_more_blocks_than_a_camera_writes_are_kept_as_they_came(self):
+        self._kept(cr3_file(*[box(b"CMT4", cmt4())] * 9))
+
+    def test_a_file_with_no_position_is_not_written(self):
+        data = cr3_file(box(b"CMT1", cmt1())).replace(_XMP, b" " * len(_XMP))
+        f = _file(data)
+        with self.assertNoLogs(_LOGGER, level="INFO"):
+            self.assertFalse(strip_image_metadata(f))
+        self.assertEqual(_read(f), data)
+
+
+class RafTests(_Case):
+    def test_the_preview_loses_the_position_alone(self):
+        preview = jpeg_preview()
+        data = raf_file(preview)
+        out = self._strip(data, ">")
+        at = data.index(preview)
+        stored = out[at : at + len(preview)]
+        self.assertEqual(list(_gps_of(stored)), [0])
+        scan = preview.index(b"\xff\xda")
+        self.assertEqual(stored[scan:], preview[scan:])
+        self.assertEqual(out[:at], data[:at])
+        self.assertEqual(out[at + len(preview) :], _SENSOR)
+        with Image.open(io.BytesIO(stored)) as im:
+            self.assertEqual(im.getexif()[0x0110], "KeepModel")
+
+    def test_a_preview_that_is_not_where_the_header_says_is_kept_and_logged(self):
+        preview = jpeg_preview()
+        for name, kind in (
+            ("past the end", {"start": 100_000}),
+            ("longer than the file", {"length": 100_000}),
+            ("not a picture", {"start": 100}),
+        ):
+            with self.subTest(name):
+                self._kept(raf_file(preview, **kind))
+        self._kept(raf_file(preview)[:60])
+
+    def test_damaged_headers_never_stop_an_upload(self):
+        data = raf_file(jpeg_preview())
+        with mock.patch("origin.views.utils.image_sanitize.logger"):
+            with mock.patch("origin.views.utils.location_tiff.logger"):
+                for at in range(160):
+                    for damaged in (data[:at], data[:at] + b"\xff\xff" + data[at + 2 :]):
+                        f = _file(damaged, "a.raf")
+                        changed = strip_image_metadata(f)
+                        out = _read(f)
+                        self.assertEqual(len(out), len(damaged), at)
+                        if not changed:
+                            self.assertEqual(out, damaged, at)
 
 
 class DoesNotParseTests(_Case):

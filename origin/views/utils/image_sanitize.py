@@ -20,8 +20,10 @@ An AVIF still picture is never decoded: its blocks are blanked where they are,
 the same way.
 
 A video (MP4, MOV, animated AVIF) keeps everything but the place it was filmed
-(`video_location`), and a TIFF file or a raw file laid out as one everything but
-the place it was taken (`location_tiff`): both are written over where they are.
+(`video_location`), and a TIFF or camera raw file everything but the place it was
+taken: a raw file laid out as TIFF (`location_tiff`), a Canon CR3, which is made of
+boxes like a video, and a Fujifilm RAF (`location_raf`). All are written over where
+they are.
 
 Files with several frames or pictures (MIP-3612):
 
@@ -60,6 +62,7 @@ from origin.views.utils.image_chunks import (
 )
 from origin.views.utils.image_heif import blank_heif_metadata
 from origin.views.utils.in_place import DoesNotParse
+from origin.views.utils.location_raf import blank_raf_location, is_raf
 from origin.views.utils.location_tiff import blank_tiff_location, is_tiff
 from origin.views.utils.video_location import blank_video_location, has_movie, is_boxed
 
@@ -264,8 +267,8 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
 
 
 def strip_image_metadata(file) -> bool:
-    """Take EXIF, XMP and IPTC out of a picture, and the place out of a video, TIFF or
-    raw file. `file` is a Django uploaded file.
+    """Take EXIF, XMP and IPTC out of a picture, and the location out of a video, TIFF
+    or raw file. `file` is a Django uploaded file.
 
     Returns True when the file's content was changed. Never raises: any
     failure keeps the upload as it came and is logged.
@@ -278,6 +281,8 @@ def strip_image_metadata(file) -> bool:
         # A TIFF, a raw file and a video are not read whole: they are changed where they are.
         if fmt is None and is_tiff(head):
             return blank_tiff_location(file)
+        if fmt is None and is_raf(head):
+            return blank_raf_location(file)
         if fmt is None and not is_boxed(head):
             return False
         if fmt is None or (fmt == "AVIF" and has_movie(file)):
