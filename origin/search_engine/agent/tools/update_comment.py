@@ -64,12 +64,13 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     task = load_task(args.get("task_id"), ctx, action="edit a comment on")
     comment = load_own_comment(task, args.get("comment_id"), ctx)
-    content_filter.check_for_tool(body_text, ctx.team_id)
 
     try:
-        newly_mentioned = edit_comment(
-            comment, _wrap_blocknote(body_text, ctx, comment.comment_body)
-        )
+        blocks = _wrap_blocknote(body_text, ctx, comment.comment_body)
+        content_filter.check_for_tool(blocks, ctx.team_id)
+        newly_mentioned = edit_comment(comment, blocks)
+    except ToolError:
+        raise
     except Exception as e:  # noqa: BLE001
         ref = log_failure("update_comment tool failed", e)
         raise ToolError(f"Failed to edit the comment (ref {ref}).")

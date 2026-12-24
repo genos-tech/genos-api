@@ -38,6 +38,10 @@ WELL_KNOWN = 100_000
 EVERYDAY = (
     *("genosai.dev", "google.com", "docs.google.com", "drive.google.com", "github.com"),
     *("gitlab.com", "slack.com", "notion.so", "figma.com", "microsoft.com", "sharepoint.com"),
+    *("firebasestorage.googleapis.com", "storage.googleapis.com", "storage.cloud.google.com"),
+    *("forms.gle", "docs.googleusercontent.com", "s3.amazonaws.com", "blob.core.windows.net"),
+    *("nyc3.digitaloceanspaces.com", "forms.zohopublic.com", "ap-south-1.linodeobjects.com"),
+    *("ewr1.vultrobjects.com", "objectstorage.us-ashburn-1.oraclecloud.com", "typeform.com"),
     *("dropbox.com", "youtube.com", "zoom.us", "wikipedia.org", "amazonaws.com", "bit.ly"),
 )
 FEWEST, MOST = 100_000, 1_000_000
@@ -54,8 +58,7 @@ class Command(BaseCommand):
         texts = {name: self._read(name, folder) for name in SOURCES}
         ranks = csv.DictReader(io.StringIO(texts["majestic_million.csv"]))
         well_known = {row["Domain"] for row, _ in zip(ranks, range(WELL_KNOWN))}
-        # Under a public suffix every name is somebody else's: `s3.eu-west-1.amazonaws.com`.
-        well_known |= {
+        suffix_rules = {
             line.strip()
             for line in texts["public_suffix_list.dat"].splitlines()
             if line.strip() and not line.startswith("//")
@@ -64,10 +67,11 @@ class Command(BaseCommand):
             texts["phishing-domains-ACTIVE.txt"].splitlines(),
             texts["phishing-links-ACTIVE.txt"].splitlines(),
             well_known,
+            suffix_rules,
         )
         if not FEWEST <= len(keys) <= MOST:
             raise CommandError(f"{len(keys)} entries: not between {FEWEST} and {MOST}.")
-        if wrong := sorted(keys.intersection(EVERYDAY)):
+        if wrong := [host for host in EVERYDAY if keys.intersection(link_list.keys_for(host, ""))]:
             raise CommandError(f"Everyday sites on the list: {', '.join(wrong)}")
         packed = link_list.pack(keys)
         about = {

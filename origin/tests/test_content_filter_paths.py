@@ -17,6 +17,7 @@ from origin.models.common.content_report_models import TeamAllowedWord
 from origin.models.common.schedule_models import MemberSchedule
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskComments, TaskMaster
+from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.tools import MCP_ONLY_REGISTRY, REGISTRY
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.services import chat_messages, content_filter, schedules
@@ -236,6 +237,37 @@ class SwitchedOn(Base):
                 with self.subTest(writer=writer.__name__, text=text):
                     TaskMaster.objects.filter(pk=self.task.pk).update(status="Open")
                     self.assertIsNone(writer(self, text))
+
+    def test_a_mark_inside_a_word_does_not_hide_it(self):
+        for text, kind in (("f**aggot**", "word"), ("https://evil.exa**mple.com**", "link")):
+            for writer in (self.tool_comment, self.tool_comment_edit):
+                said = writer(text)
+                self.assertEqual(said, content_filter.Refusal(kind).sentence, (text, writer))
+
+    def test_a_refused_answer_to_a_question_is_not_stored_and_can_be_given_again(self):
+        question = TaskQuestion.objects.create(
+            team=self.team,
+            task=self.task,
+            comment_id=1,
+            asked_by=self.author,
+            decider=self.author,
+            question="Which?",
+        )
+
+        def answer(text):
+            return self.tool(
+                "record_question_answer",
+                task_id=self.task.task_id,
+                question_comment_id=1,
+                answer_text=text,
+            )
+
+        before = self.written()
+        self.assertEqual(answer(WORD), content_filter.Refusal("word").sentence)
+        question.refresh_from_db()
+        self.assertIsNone(question.answered_at)
+        self.assertEqual(self.written(), before)
+        self.assertIsNone(answer(CLEAN))
 
     def test_the_answer_names_the_word_or_the_link_for_the_writer(self):
         url = f"/api/v3/channels/{self.channel.id}/messages/"

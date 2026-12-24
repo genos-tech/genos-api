@@ -30,13 +30,15 @@ MOST_LABELS = 10
 
 _IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 _HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9_-]{1,63}\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})")
-_SCHEME = re.compile(r"(?i)\s*(?:https?:)?[/\\]{2,}")
+# A browser takes any number of slashes after the scheme, and drops what comes before it.
+_SCHEME = re.compile(r"(?i)[\x00-\x20]*(?:https?:[/\\]*|[/\\]{2,})")
 _NOT_WEB = re.compile(r"(?i)\s*(?:mailto|tel|sms|data|blob|javascript|file):")
 _IGNORED = re.compile(r"[\t\r\n]")
 
 
 def clean_host(raw: str) -> str | None:
-    """The host as the list writes it (lower case, punycode, no port or sign-in part), or None."""
+    """The host as the list writes it (lower case, punycode, no `www.`, port or sign-in part), or
+    None."""
     host = unquote(raw).rsplit("@", 1)[-1]
     host = re.sub(r"[\u3002\uff0e\uff61]", ".", host)
     host = re.sub(r":\d*\Z", "", host).strip(". ").lower()
@@ -47,7 +49,11 @@ def clean_host(raw: str) -> str | None:
             host = host.encode("idna").decode("ascii").lower()
         except UnicodeError:
             return None
-    return host if _HOST.fullmatch(host) or _IPV4.fullmatch(host) else None
+    if _IPV4.fullmatch(host):
+        return host
+    if _HOST.fullmatch(host.removeprefix("www.")):
+        return host.removeprefix("www.")
+    return host if _HOST.fullmatch(host) else None
 
 
 def split_link(link: str) -> tuple[str, str] | None:
@@ -113,9 +119,30 @@ def about() -> dict:
 # ── making the file ──────────────────────────────────────────────────────────────────────────────
 
 
-def select(domains: Iterable[str], links: Iterable[str], well_known: set[str]) -> set[str]:
-    """The keys to list. A host many people use for good things (`well_known`, or a hosting service
-    by the number of its listed pages) is never listed itself, only addresses on it."""
+def select(
+    domains: Iterable[str], links: Iterable[str], well_known: set[str], suffix_rules: set[str]
+) -> set[str]:
+    """The keys to list. A host many people use for good things is never listed itself, only
+    addresses on it. That is a host
+
+    * that is well known, or is a public suffix (every name under it is somebody else's);
+    * with many listed hosts under it: a hosting service;
+    * of a well-known site that is not a hosting service: `forms.example.com` is one of its own.
+    """
+
+    def is_suffix(host: str) -> bool:
+        return host in suffix_rules or (
+            f"*.{host.partition('.')[2]}" in suffix_rules and f"!{host}" not in suffix_rules
+        )
+
+    def is_shared(host: str) -> bool:
+        return host in well_known or is_suffix(host) or children[host] >= SHARED_HOST_CHILDREN
+
+    def is_part_of_a_known_site(host: str) -> bool:
+        return any(
+            above in well_known and children[above] < SHARED_HOST_CHILDREN for above in _above(host)
+        )
+
     hosts: set[str] = set()
     addresses: set[str] = set()
     for line in (*domains, *links):
@@ -129,22 +156,17 @@ def select(domains: Iterable[str], links: Iterable[str], well_known: set[str]) -
             hosts.add(host)
     children: Counter[str] = Counter()
     for host in hosts:
-        if not _IPV4.fullmatch(host):
-            children.update(key for key in list(keys_for(host, ""))[1:])
-    kept = {
-        host
-        for host in hosts
-        if host not in well_known
-        and host.removeprefix("www.") not in well_known
-        and children[host] < SHARED_HOST_CHILDREN
-    }
+        children.update(_above(host))
+    kept = {host for host in hosts if not is_shared(host) and not is_part_of_a_known_site(host)}
     return kept | {
-        address for address in addresses if not any(k in kept for k in _hosts_of(address))
+        address
+        for address in addresses
+        if not kept.intersection(keys_for(re.split(r"[/?]", address, maxsplit=1)[0], ""))
     }
 
 
-def _hosts_of(address: str) -> Iterator[str]:
-    return keys_for(re.split(r"[/?]", address, maxsplit=1)[0], "")
+def _above(host: str) -> list[str]:
+    return list(keys_for(host, ""))[1:]
 
 
 def pack(keys: Iterable[str]) -> bytes:

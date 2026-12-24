@@ -7,6 +7,8 @@ with macros are not here. By content: a Windows program under any name.
 
 from __future__ import annotations
 
+import os
+
 PROGRAM_ENDINGS = frozenset(
     {
         # programs and installers
@@ -20,15 +22,18 @@ PROGRAM_ENDINGS = frozenset(
 )
 
 
-def is_dangerous(name: str, head: bytes) -> bool:
-    """Whether a file with this name and these first bytes is one of them."""
+def has_program_ending(name: str) -> bool:
     # Windows drops dots and spaces at the end of a name.
     _, dot, ending = name.rstrip(". ").rpartition(".")
-    return (bool(dot) and ending.lower() in PROGRAM_ENDINGS) or _is_windows_program(head)
+    return bool(dot) and ending.lower() in PROGRAM_ENDINGS
 
 
-def _is_windows_program(head: bytes) -> bool:
-    if not head.startswith(b"MZ") or len(head) < 64:
-        return False
-    start = int.from_bytes(head[60:64], "little")
-    return head[start : start + 4] == b"PE\0\0"
+def is_windows_program(file) -> bool:
+    """Whether `file` starts as one does: `MZ`, and at byte 60 the place of a `PE` mark."""
+    head = file.read(64)
+    found = False
+    if head.startswith(b"MZ") and len(head) == 64:
+        file.seek(int.from_bytes(head[60:], "little"), os.SEEK_SET)
+        found = file.read(4) == b"PE\0\0"
+    file.seek(0)
+    return found

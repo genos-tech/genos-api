@@ -100,9 +100,7 @@ def _parse_since(raw: Any) -> datetime | None:
             if d is not None:
                 dt = datetime.combine(d, time.min)
     except ValueError as e:
-        raise ToolError(
-            f"`since` must be an ISO 8601 datetime or date (got {raw!r}): {e}."
-        ) from e
+        raise ToolError(f"`since` must be an ISO 8601 datetime or date (got {raw!r}): {e}.") from e
     if dt is None:
         raise ToolError(f"`since` must be an ISO 8601 datetime or date (got {raw!r}).")
     if timezone.is_naive(dt):
@@ -206,7 +204,9 @@ LIST_MY_MENTIONS = Tool(
             },
             "limit": {
                 "type": "INTEGER",
-                "description": (f"Max mentions to return (1–{_MAX_LIMIT}). Default {_DEFAULT_LIMIT}."),
+                "description": (
+                    f"Max mentions to return (1–{_MAX_LIMIT}). Default {_DEFAULT_LIMIT}."
+                ),
             },
         },
         "required": [],

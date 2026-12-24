@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from django.core.cache import cache
@@ -66,18 +66,23 @@ class Refusal:
         return {**out, "found": self.found} if self.found else out
 
 
-def check_text(*texts: Any, team_id: Any) -> Refusal | None:
-    """Why these may not be sent in this team, or None. Each is a string or a BlockNote body.
+def check_text(body: Any, preview: Any = None, *, team_id: Any) -> Refusal | None:
+    """Why this may not be sent in this team, or None. `body` is a string or a BlockNote body, or a
+    function that makes one; `preview` is the plain text an app sends beside its body.
 
     `team_id` may be a function that finds the team: it is called only for a listed word."""
     if not enabled():
         return None
-    read = [_read(text) for text in texts]
-    for _, links in read:
-        for link in links:
-            if link_list.is_listed(link):
-                return _refuse(LINK, link)
-    text = "\n".join(text for text, _ in read)
+    read = _read(body() if callable(body) else body)
+    text = read.text
+    if isinstance(preview, str) and (more := _only_in(preview, read.pieces)):
+        text = f"{text}\n{more}"
+    for link in read.links | _addresses_in(text):
+        if link_list.is_listed(link):
+            return _refuse(LINK, link)
+    # The name of a file in a message is the sender's to change, and the name it is saved under.
+    if any(files.has_program_ending(name) for name in read.file_names):
+        return _refuse(FILE)
     if listed := words.find(text):
         team_id = team_id() if callable(team_id) else team_id
         rows = TeamAllowedWord.objects.filter(team_id=team_id)
@@ -88,16 +93,16 @@ def check_text(*texts: Any, team_id: Any) -> Refusal | None:
     return None
 
 
-def check_file(name: str, head: bytes) -> Refusal | None:
-    """Why this file may not be uploaded, or None. `head` is its first kilobyte."""
-    if enabled() and files.is_dangerous(name, head):
+def check_file(name: str, file) -> Refusal | None:
+    """Why this file may not be uploaded, or None. `file` is at its start, before and after."""
+    if enabled() and (files.has_program_ending(name) or files.is_windows_program(file)):
         return _refuse(FILE)
     return None
 
 
-def check_for_tool(text: Any, team_id: Any) -> None:
+def check_for_tool(body: Any, team_id: Any) -> None:
     """`check_text` for an AI app's or the assistant's tool: a refusal is a `ToolError`."""
-    if refusal := check_text(text, team_id=team_id):
+    if refusal := check_text(body, team_id=team_id):
         from origin.search_engine.agent.tools.base import ToolError  # noqa: PLC0415 (import cycle)
 
         raise ToolError(refusal.sentence)
@@ -132,14 +137,19 @@ def refused_count(kind: str, day: int | None = None) -> int:
 
 # A web address in plain text. With its scheme it goes up to a space, and is also read up to the
 # first character that is not plain ASCII, because Japanese and Chinese put no space after it.
-_ADDRESS = re.compile(r"https?:[/\\]{2}[^\s<>\"'`]+", re.IGNORECASE)
+_ADDRESS = re.compile(r"https?:[^\s<>\"'`]+", re.IGNORECASE)
 _ASCII_START = re.compile(r"[\x21-\x7e]+")
 # Without a scheme: `name.example/path`, not after a character that makes it part of something else
 # (an email address, a path, a longer word).
+_PATH = r"(?:[/?][\x21\x23-\x26\x28-\x3b=\x3f-\x5f\x61-\x7e]*)?"
 _BARE_ADDRESS = re.compile(
-    r"(?<![A-Za-z0-9_@./\\-])(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+"
-    r"(?:xn--[a-z0-9-]{2,59}|[a-z]{2,24})(?![A-Za-z0-9_@-])(?:[/?][\x21\x23-\x26\x28-\x3b=\x3f-\x5f\x61-\x7e]*)?",
+    r"(?<![A-Za-z0-9@./\\-])(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+"
+    r"(?:xn--[a-z0-9-]{2,59}|[a-z]{2,24})(?![A-Za-z0-9@-])" + _PATH,
     re.IGNORECASE,
+)
+# The same in other scripts. Read beside the one above: in Japanese a word can touch an address.
+_BARE_ADDRESS_ANY_SCRIPT = re.compile(
+    r"(?<![\w@./\\-])(?:[^\W_](?:[\w-]{0,61}[^\W_])?\.)+[^\W\d_]{2,24}(?![\w@-])" + _PATH
 )
 _AFTER_ADDRESS = ".,;:!?)]}*_~|"
 # `main.rs`, `deploy.sh`: with these endings a bare name is a file unless more says it is a page.
@@ -147,69 +157,117 @@ _FILE_NAME = re.compile(r"[\w-]+\.(?:cc|md|mov|pl|ps|py|rs|sh|so|zip)", re.IGNOR
 _FILE_BLOCKS = ("audio", "file", "image", "video")
 
 
-def _read(body: Any) -> tuple[str, set[str]]:
-    """The text a person wrote in `body`, one line a block, and every web address in it.
-
-    The names in `@` and `#` chips are left out: they are not the writer's words."""
-    lines: list[str] = []
+def _addresses_in(text: str) -> set[str]:
     links: set[str] = set()
+    for match in _ADDRESS.finditer(text):
+        links.add(match.group().rstrip(_AFTER_ADDRESS))
+        links.add(_ASCII_START.match(match.group()).group().rstrip(_AFTER_ADDRESS))
+    bare = [_BARE_ADDRESS] if text.isascii() else [_BARE_ADDRESS, _BARE_ADDRESS_ANY_SCRIPT]
+    for pattern in bare:
+        for match in pattern.finditer(text):
+            address = match.group().rstrip(_AFTER_ADDRESS)
+            if not _FILE_NAME.fullmatch(address):
+                links.add(address)
+    return links
+
+
+@dataclass
+class _Reading:
+    """What a person wrote in a body."""
+
+    lines: list[str] = field(default_factory=list)
+    links: set[str] = field(default_factory=set)  # where links and files point to
+    file_names: list[str] = field(default_factory=list)
+    # The runs of text and the names in chips, in order: what an app makes its preview from.
+    pieces: list[str] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+def _read(body: Any) -> _Reading:
+    """The text of `body`, one line a block, and where its links point to.
+
+    The names in `@` and `#` chips are not in the text: they are not the writer's words."""
+    read = _Reading()
     # What is still to read. A stack, not recursion: the nesting is the sender's to choose.
     todo: list[Any] = [body]
     while todo:
         node = todo.pop()
         if isinstance(node, str):
-            lines.append(node)
+            read.lines.append(node)
+            read.pieces.append(node)
         elif isinstance(node, list):
             if any(isinstance(item, dict) and _is_text(item) for item in node):
-                lines.append("".join(_line(node, links, todo)))
+                read.lines.append("".join(_line(node, read)))
             else:
-                todo.extend(node)
+                todo.extend(reversed(node))
         elif isinstance(node, dict):
-            links.update(_addresses_of(node))
-            if isinstance(node.get("text"), str):
-                lines.append(node["text"])
+            read.links.update(_addresses_of(node))
             props = node.get("props")
             if isinstance(props, dict):
-                links.update(_addresses_of(props))
+                read.links.update(_addresses_of(props))
                 if node.get("type") in _FILE_BLOCKS:
-                    lines.extend(str(props[k]) for k in ("caption", "name") if props.get(k))
-            # `rows` and `cells` are a table's.
-            todo.extend(node[k] for k in ("content", "children", "rows", "cells") if node.get(k))
-    text = "\n".join(lines)
-    for match in _ADDRESS.finditer(text):
-        links.add(match.group().rstrip(_AFTER_ADDRESS))
-        links.add(_ASCII_START.match(match.group()).group().rstrip(_AFTER_ADDRESS))
-    for match in _BARE_ADDRESS.finditer(text):
-        address = match.group().rstrip(_AFTER_ADDRESS)
-        if not _FILE_NAME.fullmatch(address):
-            links.add(address)
-    return text, links
+                    read.lines.extend(str(props[k]) for k in ("caption", "name") if props.get(k))
+                    read.file_names.append(str(props.get("name") or ""))
+                else:
+                    read.pieces.extend(_names_in(props))
+            # `rows` and `cells` are a table's. The last one is read first.
+            todo.extend(node[k] for k in ("cells", "rows", "children", "content") if node.get(k))
+    return read
 
 
 def _is_text(item: dict[str, Any]) -> bool:
-    return "text" in item or item.get("type") == "link"
+    return isinstance(item.get("text"), str) or item.get("type") == "link"
 
 
 def _addresses_of(holder: dict[str, Any]) -> Iterator[str]:
     return (holder[k] for k in ("href", "url") if isinstance(holder.get(k), str) and holder[k])
 
 
-def _line(items: list[Any], links: set[str], todo: list[Any]) -> Iterator[str]:
+def _names_in(props: dict[str, Any]) -> Iterator[str]:
+    """A mention's name, as the preview writes it (`deriveBodyText` in genos-frontend)."""
+    return (f"@{props[k]}" for k in ("userName", "groupName") if props.get(k))
+
+
+def _line(items: list[Any], read: _Reading) -> Iterator[str]:
     """The text of one line, whole however it is styled or linked. A chip or an emoji in it becomes a
-    space, and what it holds is read by itself."""
-    stack = list(reversed(items))
+    space."""
+    stack = [(item, False) for item in reversed(items)]
     while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            yield item
-        elif isinstance(item, dict):
-            if isinstance(item.get("text"), str):
-                links.update(_addresses_of(item))
-                yield item["text"]
-            elif item.get("type") == "link":
-                links.update(_addresses_of(item))
+        item, in_link = stack.pop()
+        if isinstance(item, dict):
+            read.links.update(_addresses_of(item))
+            if item.get("type") == "link":
                 inner = item.get("content")
-                stack.extend(reversed(inner) if isinstance(inner, list) else [inner])
-            else:
-                todo.append(item)
+                inner = inner if isinstance(inner, list) else [inner]
+                stack.extend((part, True) for part in reversed(inner))
+                continue
+            if not isinstance(item.get("text"), str):
+                props = item.get("props")
+                if isinstance(props, dict):
+                    read.links.update(_addresses_of(props))
+                    read.pieces.extend(_names_in(props))
                 yield " "
+                continue
+            item = item["text"]
+        if isinstance(item, str):
+            if not in_link:  # a preview leaves the words of a link out
+                read.pieces.append(item)
+            yield item
+
+
+def _only_in(preview: str, pieces: list[str]) -> str:
+    """What `preview` says that the body does not: usually nothing. The preview puts a space between
+    pieces and writes out the names in chips, so as text of its own it would be read wrongly."""
+    preview = " ".join(preview.split())
+    left, at = [], 0
+    for piece in pieces:
+        piece = " ".join(piece.split())
+        start = preview.find(piece, at) if piece else -1
+        if start >= 0:
+            left.append(preview[at:start])
+            at = start + len(piece)
+    left.append(preview[at:])
+    return "\n".join(part for part in left if part.strip())

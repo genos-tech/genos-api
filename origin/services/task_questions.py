@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, timedelta
+from functools import partial
 from typing import Any
 
 from django.conf import settings
@@ -39,7 +40,7 @@ from origin.search_engine.agent.tools.base import (
 )
 from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.search_engine.text_extraction import extract_text
-from origin.services import app_links
+from origin.services import app_links, content_filter
 from origin.services.item_lines import readable_task_q
 from origin.services.task_ancestry import CLOSED, DELETED, REJECTED, effective_statuses
 from origin.services.write_via import recorded_via
@@ -227,7 +228,10 @@ def record_answer(
     reply_comment_id: Any = None,
 ) -> dict[str, Any]:
     """`record_question_answer`: the answer, wherever the person gave it."""
-    from origin.search_engine.agent.tools.add_comment import _run as add_comment  # noqa: PLC0415
+    from origin.search_engine.agent.tools.add_comment import (  # noqa: PLC0415
+        _run as add_comment,
+    )
+    from origin.search_engine.agent.tools.add_comment import _wrap_blocknote  # noqa: PLC0415
 
     task = _readable_task(task_id, ctx)
     try:
@@ -275,6 +279,10 @@ def record_answer(
         raise ToolError("Give `choice`, `answer_text` or `reply_comment_id`.")
     if answered_by not in task_acl_user_ids(task.project_id, task.assignee_id, task.reporter_id):
         raise ToolError("`answered_by` must be someone who can open the task.")
+
+    # Before anything is stored: the comment below makes the same check, and would come too late.
+    said = f"{choice}\n\n{answer_text}\n\n{where}"
+    content_filter.check_for_tool(partial(_wrap_blocknote, said, ctx), ctx.team_id)
 
     with transaction.atomic():
         changed = TaskQuestion.objects.filter(pk=q.pk, answered_at__isnull=True).update(
@@ -349,9 +357,7 @@ def _row(
         "decider_id": str(q.decider_id),
         "asked_by": str(q.asked_by_id) if q.asked_by_id else None,
         "asked_at": q.created_at.isoformat(),
-        "status": (
-            "answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"
-        ),
+        "status": ("answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"),
     }
     if q.recommendation:
         out["recommendation"] = wrap_workspace_content(q.recommendation)

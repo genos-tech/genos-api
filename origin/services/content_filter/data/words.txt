@@ -7,13 +7,12 @@
 # One entry a line: the forms of one word, with commas. A team that allows one form allows the
 # line. Written as `words.fold` leaves them (lower case); accents count, so both forms are listed.
 #
-# A section says how a whole word is told: [words] by the letters around it; [katakana] and [kanji]
-# by the same script around it; [han] is for Chinese, which has no spaces: found anywhere, so an
-# entry must not be part of an ordinary word.
+# A section is a script, and a whole word is told by the letters of that script around it. [han] is
+# for Chinese, which has no spaces: found anywhere, so an entry must not be part of an ordinary word.
 #
 # Partly from the "List of Dirty, Naughty, Obscene, and Otherwise Bad Words", changed. See NOTICE.md.
 
-[words]
+[latin]
 # English
 nigger, niggers
 faggot, faggots
@@ -29,13 +28,16 @@ sudaca, sudacas
 negrata, negratas
 # French
 bougnoule, bougnoules, bougnoul, bougnouls
-youpin, youpins, youpine, youpines
+youpine, youpines
 négresse, négresses
 tarlouze, tarlouzes
-# Arabic, with and without the article
+
+[arabic]
+# With and without the article
 زنجي, الزنجي, زنجية, الزنجية
 لوطي, اللوطي, لوطية, اللوطية
-# Hindi
+
+[devanagari]
 कटुआ, कटुए, कटुवा, कटुवे
 हिजड़ा, हिजड़े, हिजड़ों
 

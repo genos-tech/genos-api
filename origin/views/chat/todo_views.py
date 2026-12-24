@@ -189,9 +189,7 @@ def _done_window_response(request, team_id, today, done_since, whole_days):
         Q(is_completed=False) | Q(ts_completed_at__gte=today_start)
     )
     groups = list(
-        mine.filter(
-            Q(local_date__gte=done_since) | Q(local_date__in=whole_days) | Q(Exists(live))
-        )
+        mine.filter(Q(local_date__gte=done_since) | Q(local_date__in=whole_days) | Q(Exists(live)))
         .prefetch_related("items", "items__category")
         .order_by("-local_date")
     )

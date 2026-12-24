@@ -62,6 +62,12 @@ class LinkTests(SimpleTestCase):
             "open evil.example.com now",
             "https://google.com@evil.example.com/",
             "https:\\\\evil.example.com\\a",
+            "http:/evil.example.com",
+            "https:evil.example.com",
+            "_evil.example.com_",
+            "пример.com/a",
+            "見てпример.com/a です пример.com/a",
+            "https://www.shared-host.com/u/evil",
             "https://evil%2Eexample.com/",
             "https://evil。example。com/",
             "https://ＥＶＩＬ.example.com/",
@@ -89,6 +95,8 @@ class LinkTests(SimpleTestCase):
             [{"type": "table", "content": {"rows": [{"cells": [[link(bad)]]}]}}],
             [{"type": "table", "content": {"rows": [{"cells": [{"content": [link(bad)]}]}]}}],
             [{"type": "codeBlock", "content": bad}],
+            [line("x", link("http:/evil.example.com"))],
+            [line("x", link("\x01https://evil.example.com"))],
             # One address written in two styles.
             [line("https://evil.exa", {"type": "text", "text": "mple.com", "styles": {"bold": 1}})],
         ):
@@ -142,8 +150,8 @@ class WordTests(BaseAPITestCase):
         super().setUp()
         cache.clear()
 
-    def found(self, text):
-        refusal = content_filter.check_text(text, team_id=self.team.team_id)
+    def found(self, *texts):
+        refusal = content_filter.check_text(*texts, team_id=self.team.team_id)
         return refusal.found if refusal else None
 
     def test_a_word_in_each_language_of_the_app(self):
@@ -156,6 +164,7 @@ class WordTests(BaseAPITestCase):
             ("あの土人が", "土人"),
             ("ﾆｶﾞｰ", "ニガー"),
             ("那个支那猪说", "支那猪"),
+            ("このfaggotは", "faggot"),
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.found(text), words.fold(word))
@@ -180,9 +189,24 @@ class WordTests(BaseAPITestCase):
         ):
             self.assertIsNone(self.found(text), text)
 
+    def test_a_phrase_is_on_one_line(self):
+        for body in ("in jail\nbait shop", [line("he is in jail"), line("bait shop is open")]):
+            self.assertIsNone(self.found(body))
+
     def test_the_name_in_a_mention_is_not_the_writers_word(self):
         chip = {"type": "mention", "props": {"userId": "1", "userName": "Faggot"}}
+        group = {"type": "mentionGroup", "props": {"groupId": "1", "groupName": "Faggot"}}
         self.assertIsNone(self.found([line("Hi ", chip)]))
+        self.assertIsNone(self.found([line("Hi ", chip, group)], "Hi @Faggot @Faggot"))
+        self.assertIsNone(self.found([line(chip)], "@Faggot"))
+
+    def test_the_preview_is_read_for_what_the_body_does_not_say(self):
+        body = [line("a s", "nigger", " ", link("https://ok.example.org", "x")), line("in jail")]
+        body += [{**line("bait"), "children": [line("last")]}]
+        self.assertIsNone(self.found(body, "a s nigger in jail bait last"))
+        self.assertEqual(self.found(body, "a s nigger in jail bait last faggot"), "faggot")
+        self.assertEqual(self.found([], "faggot"), "faggot")
+        self.assertIsNone(self.found([line("x")], ["faggot"]))
 
     def test_a_team_allows_a_word_in_all_its_forms_and_no_other_team_does(self):
         other = TeamMaster.objects.create(team_name="Other", owner=self.user2)
@@ -220,6 +244,11 @@ class FileTests(BaseAPITestCase):
             ("Invoice.PDF.Scr", b"x"),
             ("a.bat. ", b"x"),
             ("holiday.jpg", PROGRAM),
+            (
+                "holiday.jpg",
+                b"MZ" + bytes(58) + (5000).to_bytes(4, "little") + bytes(4936) + b"PE\0\0",
+            ),
+            ("a.LNK", b"x"),
         ):
             upload, res = check_attachment_upload(self.user, SimpleUploadedFile(name, content))
             self.assertIsNone(upload, name)
@@ -244,9 +273,16 @@ class FileTests(BaseAPITestCase):
             self.assertIsNone(res, name)
             self.assertEqual(upload.display_name, name)
 
+    @override_settings(REPORT_AND_BLOCK_ENABLED=True)
+    def test_a_file_in_a_message_cannot_be_renamed_to_a_program(self):
+        for name, kind in (("invoice.bat", content_filter.FILE), ("invoice.txt", None)):
+            body = [{"type": "file", "props": {"url": "/media/a", "name": name}, "children": []}]
+            refusal = content_filter.check_text(body, team_id=None)
+            self.assertEqual(refusal and refusal.kind, kind)
+
     @override_settings(REPORT_AND_BLOCK_ENABLED=False)
     def test_with_the_switch_off_every_file_is_taken(self):
-        with mock.patch.object(files, "is_dangerous") as asked:
+        with mock.patch.object(files, "is_windows_program") as asked:
             _, res = check_attachment_upload(self.user, SimpleUploadedFile("setup.exe", PROGRAM))
         self.assertIsNone(res)
         asked.assert_not_called()
@@ -266,10 +302,10 @@ class SwitchAndCountTests(SimpleTestCase):
     def test_only_a_number_is_kept_and_nothing_is_logged(self):
         with listed_links(), self.assertNoLogs(level="DEBUG"):
             content_filter.check_text("https://evil.example.com", team_id=None)
-            content_filter.check_file("a.exe", b"")
-            content_filter.check_file("a.exe", b"")
+            content_filter.check_file("a.exe", None)
+            content_filter.check_file("a.exe", None)
         with mock.patch.object(cache, "add", side_effect=ConnectionError):
-            self.assertIsNotNone(content_filter.check_file("a.exe", b""))
+            self.assertIsNotNone(content_filter.check_file("a.exe", None))
         counts = [content_filter.refused_count(kind) for kind in content_filter.KINDS]
         self.assertEqual(counts, [1, 2, 0])
         out = StringIO()
@@ -307,11 +343,12 @@ class RefreshTests(SimpleTestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.write(
             {
-                "phishing-domains-ACTIVE.txt": "bad.com\nknown.com\nhost.net\nbit.ly.\nnot a host\n"
+                "phishing-domains-ACTIVE.txt": "www.bad.com\nknown.com\nhost.net\nbit.ly.\nnot a host\n"
+                "forms.known.com\neu.store.org\nme.eu.store.org\ncity.store.org\n"
                 + "".join(f"u{i}.host.net\n" for i in range(link_list.SHARED_HOST_CHILDREN)),
-                "phishing-links-ACTIVE.txt": "https://bad.com/a\nhttps://known.com/evil\n",
+                "phishing-links-ACTIVE.txt": "https://bad.com/a\nhttps://www.known.com/evil\n",
                 "majestic_million.csv": "GlobalRank,Domain\n1,known.com\n2,bit.ly\n",
-                "public_suffix_list.dat": "// x\ncom\n",
+                "public_suffix_list.dat": "// x\ncom\n*.store.org\n!city.store.org\n",
             }
         )
 
@@ -327,9 +364,15 @@ class RefreshTests(SimpleTestCase):
             )
         records = (self.dir / "scam_links.bin").read_bytes()
         with mock.patch.object(link_list, "_records", return_value=records):
-            for url in ("bad.com", "x.bad.com/z", "u3.host.net", "known.com/evil"):
+            for url in (
+                *("bad.com", "x.bad.com/z", "u3.host.net", "known.com/evil", "www.known.com/evil"),
+                *("me.eu.store.org", "city.store.org"),
+            ):
                 self.assertTrue(link_list.is_listed(url), url)
-            for url in ("known.com", "host.net", "z.host.net", "bit.ly/abc"):
+            for url in (
+                *("known.com", "host.net", "z.host.net", "bit.ly/abc", "forms.known.com"),
+                *("eu.store.org/bucket", "you.eu.store.org"),
+            ):
                 self.assertFalse(link_list.is_listed(url), url)
 
     def test_a_list_that_looks_wrong_is_not_written(self):

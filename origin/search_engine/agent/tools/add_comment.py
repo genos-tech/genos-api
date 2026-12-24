@@ -113,22 +113,24 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if ctx.user_id not in allowed:
         raise task_access.unreadable(task, ctx, f"Not authorized to comment on task {task_id}.")
 
-    content_filter.check_for_tool(body_text, ctx.team_id)
-
     # `comment_id` is per-task (UniqueConstraint(task, comment_id)).
     # Wrap the count + insert in a transaction so concurrent inserts
     # can't collide on the same id. SELECT-then-INSERT is racy without
     # this; with the transaction the unique constraint will surface
     # any remaining race as a ToolError on .save().
     try:
+        blocks = _wrap_blocknote(body_text, ctx)
+        content_filter.check_for_tool(blocks, ctx.team_id)
         with transaction.atomic():
             next_id = next_task_comment_id(task.task_id)
             comment = TaskComments.objects.create(
                 task=task,
                 sender_id=ctx.user_id,
                 comment_id=next_id,
-                comment_body=_wrap_blocknote(body_text, ctx),
+                comment_body=blocks,
             )
+    except ToolError:
+        raise
     except Exception as e:  # noqa: BLE001
         # The model and the MCP caller read this; the database error
         # goes to the log with a reference (MIP-622).

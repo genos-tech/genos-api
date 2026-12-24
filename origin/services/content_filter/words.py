@@ -13,17 +13,20 @@ from pathlib import Path
 
 WORDS = Path(__file__).parent / "data" / "words.txt"
 
-# Python's `\w` leaves out the vowel signs of Hindi and Arabic, which are part of a word, and takes in
-# `_`, which is not.
-_LETTER = r"(?:[^\W_]|[\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u0900-\u0963])"
+# What belongs to the same word, by section: only the same script, since Japanese and Chinese put no
+# space around a foreign word. Vowel signs and accents belong to it, `_` does not.
 _SAME_SCRIPT = {
-    "words": _LETTER,
+    "latin": r"[0-9a-z\u00aa\u00b5\u00ba\u00c0-\u024f\u0300-\u036f\u1e00-\u1eff]",
+    "arabic": r"[\u0610-\u061a\u0620-\u0669\u066e-\u06d3\u06d5-\u06dc\u06fa-\u06ff]",
+    "devanagari": r"[\u0900-\u0963\u0966-\u097f]",
     "katakana": r"[\u30a1-\u30ff]",
     "kanji": r"[\u3005\u3400-\u4dbf\u4e00-\u9fff]",
     "han": None,
 }
 # Characters that are not seen (joiners, direction marks), Arabic short vowels and the stretching
 # line: a word is the same word with or without them.
+# Between the words of one entry: not a new line, which starts another block.
+_SPACE = r"[^\S\n]+"
 _UNSEEN = re.compile(
     r"[\u00ad\u061c\u0640\u064b-\u0652\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]"
 )
@@ -55,7 +58,7 @@ def _listed() -> tuple[re.Pattern, dict[str, frozenset[str]]]:
     parts = []
     for name, words in forms.items():
         choice = "|".join(
-            r"\s+".join(map(re.escape, word.split()))
+            _SPACE.join(map(re.escape, word.split()))
             for word in sorted(words, key=len, reverse=True)
         )
         around = _SAME_SCRIPT[name]
