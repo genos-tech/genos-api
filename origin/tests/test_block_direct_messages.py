@@ -3,6 +3,7 @@ everywhere, A never sees anything, also not after unblocking."""
 
 import json
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
@@ -10,6 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from origin.models.chat.unified_models import (
     Activity,
@@ -68,7 +70,7 @@ class DirectMessageCase(BlockTestCase):
 
     def everything(self, client, message_ids=(), root=None):
         """Every read of the chat API, as one text."""
-        old = "2026-12-01T00:00:00Z"
+        old = (timezone.now() - timedelta(days=1)).isoformat()
         team = {"team_id": self.team.team_id}
         chat = f"/api/v3/channels/{self.dm.id}"
         reads = [
@@ -291,7 +293,9 @@ class EditTests(DirectMessageCase):
         self.as_bob.delete(f"/api/v3/messages/{message}/")
         row = Message.all_rows.get(pk=message)
         self.assertEqual((row.body, row.body_text, row.undelivered), ([], "", None))
-        listed = self.as_anna.get(self.url, {"since": "2026-12-01T00:00:00Z"}).json()
+        listed = self.as_anna.get(
+            self.url, {"since": (timezone.now() - timedelta(days=1)).isoformat()}
+        ).json()
         self.assertIsNotNone(listed["data"]["messages"][0]["deletedAt"])
 
 

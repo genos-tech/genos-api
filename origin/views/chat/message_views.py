@@ -593,6 +593,14 @@ def _allocate_seq_and_create_message(
         return msg
 
 
+def _reader_context(request) -> dict:
+    """The serializer context of an answer that only the caller reads."""
+    return {
+        "mention_viewer_id": request.user.id,
+        "blocked_mark": block_effects.BlockedMark(request.user.id),
+    }
+
+
 def _add_member_copy(response_data, message, request, request_body) -> None:
     """`_member_mentions` on a send or edit response (MIP-2821), only when asked for with
     `member_copy`: genos-sockets that knows the key sends it and strips it from the room copy.
@@ -713,9 +721,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         force_full = force_full or count_cap_tripped
 
         qs = _prefetched_messages(qs)
-        messages_data = MessageSerializer(
-            qs, many=True, context={"mention_viewer_id": request.user.id}
-        ).data
+        messages_data = MessageSerializer(qs, many=True, context=_reader_context(request)).data
         # `deletes` is a separate array per the envelope spec, but since
         # `apply_since_filter` already returns soft-deleted rows in the
         # `messages` array (with deletedAt set), the client can read
@@ -878,7 +884,7 @@ class OlderMessagesView(AuthenticatedAPIView):
         return Response(
             {
                 "messages": MessageSerializer(
-                    page, many=True, context={"mention_viewer_id": request.user.id}
+                    page, many=True, context=_reader_context(request)
                 ).data,
                 "hasMore": len(ids) > MAX_MESSAGES_PER_DELTA,
             }
@@ -935,7 +941,7 @@ class ThreadMessagesDeltaView(AuthenticatedAPIView):
             build_delta_response(
                 {
                     "messages": MessageSerializer(
-                        qs, many=True, context={"mention_viewer_id": request.user.id}
+                        qs, many=True, context=_reader_context(request)
                     ).data,
                     "deletes": _deletes_since(channel, since, is_thread_reply=True),
                 },
@@ -973,7 +979,7 @@ class MessageDetailView(AuthenticatedAPIView):
         _days, cutoff = _retention_cutoff(request.user)
         if cutoff is not None and message.ts_sent_at < cutoff:
             raise Http404("Message not found.")
-        data = MessageSerializer(message, context={"mention_viewer_id": request.user.id}).data
+        data = MessageSerializer(message, context=_reader_context(request)).data
         return Response({**data, **undelivered.room_keys(request, message, words=True)})
 
     def patch(self, request, message_id):

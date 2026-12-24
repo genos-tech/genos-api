@@ -68,32 +68,6 @@ class BlockedMark:
         return {MARK_KEY: True} if author_id in self._blocked else {}
 
 
-def mark_hits(rows: list[dict], viewer_id) -> None:
-    """Mark the search results whose shown text a blocked person wrote. Takes the private
-    `_written_by` out of every row: an author's id, or `(task id, comment id)`."""
-    from origin.models.task.task_models import TaskComments  # noqa: PLC0415
-
-    writers = [row.pop("_written_by", None) for row in rows]
-    blocked = {str(uid) for uid in blocked_ids(viewer_id)} if any(writers) else set()
-    if not blocked:
-        return
-    comments = {w for w in writers if isinstance(w, tuple)}
-    senders = (
-        {
-            (task_id, comment_id): str(sender_id)
-            for task_id, comment_id, sender_id in TaskComments.objects.filter(
-                task_id__in={task_id for task_id, _ in comments},
-                comment_id__in={comment_id for _, comment_id in comments},
-            ).values_list("task_id", "comment_id", "sender_id")
-        }
-        if comments
-        else {}
-    )
-    for row, writer in zip(rows, writers):
-        if (senders.get(writer) if isinstance(writer, tuple) else writer) in blocked:
-            row[MARK_KEY] = True
-
-
 def without_blockers(person_ids: Iterable, actor_id) -> list[str]:
     """`person_ids`, in order, without those who block `actor_id`."""
     ids = [str(uid) for uid in person_ids]
