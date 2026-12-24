@@ -646,6 +646,7 @@ class ChannelListView(AuthenticatedAPIView):
                 "viewer_team_id": team_id,
                 "mention_viewer_id": request.user.id,
                 "mention_cache": {},
+                "blocked_mark": block_effects.BlockedMark(user.id, blocked),
             },
         ).data
         # Added here and not in the serializer: they are one reader's, and its other rows go to

@@ -51,6 +51,7 @@ MESSAGE_PATH = "/internal/broadcast/message"
 OWN_MESSAGE_PATH = "/internal/broadcast/own-message"
 MESSAGES_DELETED_PATH = "/internal/broadcast/messages-deleted"
 INBOX_PATH = "/internal/broadcast/inbox"
+BLOCKS_PATH = "/internal/broadcast/blocks"
 MEMBERSHIP_PATH = "/internal/membership/removed"
 USER_DISCONNECT_PATH = "/internal/user/disconnect"
 HUDDLE_PATH = "/internal/broadcast/huddle"
@@ -282,6 +283,23 @@ def push_inbox_changed(user_id, team_id=None) -> None:
         )
     except Exception:  # noqa: BLE001 — the row is saved; an observer must not break it
         logger.warning("sockets inbox push could not be scheduled", exc_info=True)
+
+
+def push_blocks_changed(user_id) -> None:
+    """Tell `user_id`'s other devices that their list of blocked people changed (MIP-3628), so
+    they read it again. To nobody else, and it names nobody. Like `push_inbox_changed`."""
+    try:
+        if not settings.SOCKETS_INTERNAL_URL or not settings.SOCKETS_INTERNAL_SECRET:
+            return
+        payload = {"userId": str(user_id)}
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE, f"user:{user_id}", _post, payload, BLOCKS_PATH, "blocks"
+            ),
+            robust=True,
+        )
+    except Exception:  # noqa: BLE001 — the block is saved; an observer must not break it
+        logger.warning("sockets blocks push could not be scheduled", exc_info=True)
 
 
 def push_activities(activities) -> None:

@@ -33,7 +33,13 @@ from origin.models.chat.unified_models import (
     Pin,
     ReadCursor,
 )
-from origin.services import inbox_via, message_mention_view, message_tombstone, message_via
+from origin.services import (
+    block_effects,
+    inbox_via,
+    message_mention_view,
+    message_tombstone,
+    message_via,
+)
 from origin.services.member_roles import channel_role_to_member_role
 from origin.services.mention_extractor import extract_mention_group_ids
 
@@ -179,6 +185,7 @@ class MessageSerializer(serializers.ModelSerializer):
           "deletedAt": "<iso>" | null,
           "tsSent": "<iso>",
           "tsUpdated": "<iso>",
+          "fromBlocked": true              // only for a reader who blocks the sender
         }
 
     PM-specific fields are in `metadata`. No per-kind divergence anywhere.
@@ -296,6 +303,13 @@ class MessageSerializer(serializers.ModelSerializer):
             # for a writer that forgets. It is what keeps the `?since=` sync, which serves the
             # tombstone so a client can apply it, from carrying the words.
             data = message_tombstone.public_tombstone(data)
+        # Only a view that serves one person's read says who the reader is here; an activity row
+        # and a payload for a room do not.
+        elif "mention_viewer_id" in self.context:
+            mark = self.context.get("blocked_mark") or self.root.__dict__.setdefault(
+                "_blocked_mark", block_effects.BlockedMark(self.context["mention_viewer_id"])
+            )
+            data.update(mark(instance.sender_id))
         return data
 
     def get_channelKind(self, obj):

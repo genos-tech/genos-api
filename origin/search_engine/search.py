@@ -64,6 +64,7 @@ from origin.search_engine.search_budget import (
     budget_for,
     is_unavailable,
 )
+from origin.services import block_effects
 
 log = logging.getLogger(__name__)
 
@@ -746,6 +747,7 @@ def search(
 
     final = grouped[:limit]
     apply_friendly_titles(final, user_id)
+    block_effects.mark_hits(final, user_id)
 
     _log_stage_timing(mode, _stage_ms, time.perf_counter() - _search_started, len(final))
     response = {"query": query, "results": final}
@@ -1446,6 +1448,19 @@ def _apply_mention_boost(
 # The id is the v3 `Message.id` UUID ([0-9a-fA-F-]); the legacy numeric
 # form is a subset of this class, so the pattern stays back-compatible.
 _CHAT_MSG_ID_RE = re.compile(r":msg:([0-9a-fA-F-]+)$")
+_COMMENT_ID_RE = re.compile(r"^task:(\d+):comment:(\d+)$")
+
+
+def _written_by(chunk: dict):
+    """Who wrote the chunk's text, for `block_effects.mark_hits`: the author of a chat message, or
+    `(task id, comment id)`, whose author is not in the index. None when it is not one person's."""
+    src = chunk["source"]
+    if src.get("chunk_type") == "chat_message":
+        return src.get("author_id")
+    if src.get("chunk_type") == "task_comment":
+        match = _COMMENT_ID_RE.match(chunk["chunk_id"] or "")
+        return (int(match[1]), int(match[2])) if match else None
+    return None
 
 
 def _extract_chat_message_id(chunk_id: str | None, chunk_type: str | None) -> str | None:
@@ -2322,6 +2337,7 @@ def _group_by_entity(
                 # on docs indexed before the field was written.
                 entry["task_status"] = src.get("task_status")
                 entry["task_display_id"] = src.get("task_display_id")
+                entry["_written_by"] = _written_by(c)
             if "lexical_tier" in c:
                 entry["lexical_tier"] = c["lexical_tier"]
             if not for_agent and c.get("match_snippet"):
@@ -2345,6 +2361,7 @@ def _group_by_entity(
             ):
                 # This chunk is the entity's best match: show its text.
                 existing["_match_snippet"] = c["match_snippet"]
+                existing["_written_by"] = _written_by(c)
             chunk_type = src.get("chunk_type")
             if chunk_type and chunk_type not in existing["matched_chunk_types"]:
                 existing["matched_chunk_types"].append(chunk_type)

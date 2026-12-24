@@ -20,7 +20,7 @@ from rest_framework.response import Response
 
 from origin.models.chat.unified_models import Channel, Message, MessagePin, seen_q
 from origin.serializers.chat.unified_serializers import MessagePinSerializer, MessageSerializer
-from origin.services import undelivered
+from origin.services import block_effects, undelivered
 from origin.services.archive import archived_channel_response
 from origin.views.chat.message_views import (
     _prefetched_messages,
@@ -64,7 +64,11 @@ class ChannelMessagePinListView(AuthenticatedAPIView):
                 Message.seen_by(request.user.id).filter(id__in=[pin.message_id for pin in pins])
             )
         }
-        context = {"mention_viewer_id": request.user.id, "mention_cache": {}}
+        context = {
+            "mention_viewer_id": request.user.id,
+            "mention_cache": {},
+            "blocked_mark": block_effects.BlockedMark(request.user.id),
+        }
         rows = [
             {
                 **MessagePinSerializer(pin).data,

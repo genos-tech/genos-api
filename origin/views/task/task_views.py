@@ -41,6 +41,7 @@ from origin.serializers.task.task_serializers import *
 from origin.services import (
     after_save,
     automation_engine,
+    block_effects,
     message_mention_view,
     realtime_push,
     task_ancestry,
@@ -3351,6 +3352,7 @@ class TaskCommentsView(AuthenticatedAPIView):
             mirrored = {m for m, channel_id in mirror_channels.items() if channel_id in member_of}
             via_by_comment = _comment_via_by_comment_id(task_id, request.user.id)
 
+            mark = block_effects.BlockedMark(request.user.id)
             response_data = []
             for comment in comments:
                 mirror_id = mirror_ids[comment["comment_id"]]
@@ -3369,6 +3371,8 @@ class TaskCommentsView(AuthenticatedAPIView):
                         # (`api_key`), a connected app (`oauth`), the agent, a plain edit (`app`);
                         # the key's or app's name only to the writer. `null` when unknown.
                         "via": via_by_comment.get(int(comment["comment_id"])),
+                        # `fromBlocked`, only for a reader who blocks the sender (MIP-3628).
+                        **mark(comment["sender__id"]),
                     }
                 )
 

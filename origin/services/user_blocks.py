@@ -12,6 +12,7 @@ from django.db import transaction
 from origin.models.common.content_report_models import UserBlock
 from origin.models.common.user_models import CustomUser
 from origin.services.email_enqueue import erase_queued_message_emails_from
+from origin.services.realtime_push import push_blocks_changed
 from origin.services.report_and_block import Refused, visible_person
 
 MAX_BLOCKS = 1000
@@ -47,9 +48,12 @@ def block(user, person_id) -> tuple[UserBlock, bool]:
             )
         row = UserBlock.objects.create(blocker=user, blocked=person)
         erase_queued_message_emails_from(user.pk, person.pk)
+        push_blocks_changed(user.pk)
         return row, True
 
 
 def unblock(user, person_id) -> None:
     """Undo a block. No block is no error."""
-    UserBlock.objects.filter(blocker_id=user.pk, blocked_id=person_id).delete()
+    removed, _ = UserBlock.objects.filter(blocker_id=user.pk, blocked_id=person_id).delete()
+    if removed:
+        push_blocks_changed(user.pk)
