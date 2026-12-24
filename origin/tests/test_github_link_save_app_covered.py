@@ -177,14 +177,16 @@ class LinkSaveOnAppCoveredRepoTests(BaseAPITestCase):
 
     def test_the_agents_link_writes_add_no_hook(self):
         _install(self.team, "genos-tech", "genos-api")
-        CREATE_TASK.run(
-            {"title": "T", "project_id": self.project.project_id, "links": [{"url": PR}]},
-            self.ctx,
-        )
-        UPDATE_TASK.run({"task_id": self._task().task_id, "links": [{"url": PR}]}, self.ctx)
+        with self.captureOnCommitCallbacks(execute=True):
+            CREATE_TASK.run(
+                {"title": "T", "project_id": self.project.project_id, "links": [{"url": PR}]},
+                self.ctx,
+            )
+            UPDATE_TASK.run({"task_id": self._task().task_id, "links": [{"url": PR}]}, self.ctx)
         self.mock_post.assert_not_called()
         self.assertEqual(self._hooked(), [])
 
     def test_the_agents_link_writes_still_add_a_hook_elsewhere(self):
-        UPDATE_TASK.run({"task_id": self._task().task_id, "links": [{"url": PR}]}, self.ctx)
+        with self.captureOnCommitCallbacks(execute=True):
+            UPDATE_TASK.run({"task_id": self._task().task_id, "links": [{"url": PR}]}, self.ctx)
         self.assertEqual(self._hooked(), ["genos-api"])

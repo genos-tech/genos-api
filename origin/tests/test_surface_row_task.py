@@ -29,7 +29,7 @@ TASK_KEYS = ("taskId", "displayId", "projectId")
 NOTE_SURFACES = {6: 1, 7: 2, 8: 3}
 
 
-class SurfaceRowTask(BaseAPITestCase):
+class SurfaceRowBase(BaseAPITestCase):
     def setUp(self):
         super().setUp()
         self.actor = self.user2
@@ -125,6 +125,8 @@ class SurfaceRowTask(BaseAPITestCase):
             for surface in NOTE_SURFACES:
                 yield url, surface, self.make_note(surface)
 
+
+class SurfaceRowTask(SurfaceRowBase):
     def test_a_note_row_leaves_out_a_task_of_another_team(self):
         for url, surface, note in self.note_cases():
             with self.subTest(url=url, surface=surface):

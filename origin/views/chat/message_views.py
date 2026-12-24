@@ -54,8 +54,10 @@ from origin.serializers.chat.unified_serializers import (
     attachments_prefetch,
 )
 from origin.services import (
+    block_effects,
     chat_messages,
     message_mention_view,
+    message_tombstone,
     message_via,
     moved_messages,
     realtime_push,
@@ -338,7 +340,9 @@ def _allocate_seq_and_create_message_with_activities(
         member_ids = (
             chat_member_rows(channel).exclude(user_id=sender.id).values_list("user_id", flat=True)
         )
-        msg_recipients = [str(m) for m in member_ids if str(m) not in already_notified]
+        msg_recipients = block_effects.without_blockers(
+            (m for m in member_ids if str(m) not in already_notified), sender.id
+        )
         # Activity-feed rows for the plain message so DM/GM/MDM messages show
         # in the recipient's sidebar (not just a web push). Scoped to DM/GM/MDM
         # and bot-suppressed inside the producer; PM is excluded. APPENDED AFTER
@@ -768,7 +772,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         # A guest is not told who a group mention reached (MIP-2809).
         if message_mention_view.hand_over_activities(
             activities,
-            actor_id=request.user.id,
+            request=request,
             team_id=channel.team_id,
             body=msg_body,
         ):
@@ -1023,11 +1027,15 @@ def _write_card_messages(rewrites, *, sync_mentions) -> None:
     if not rewrites:
         return
     with transaction.atomic():
+        # A card deleted since its caller read it takes no new text (MIP-3648).
+        live = message_tombstone.lock_live([message for message, *_ in rewrites])
         now = timezone.now()
         edited: dict = {}  # channel id -> threads whose text changed
         messages = []
         update_fields = {"body", "body_text", "edited_at", "ts_updated_at"}
         for message, body, body_text, metadata in rewrites:
+            if message.pk not in live:
+                continue
             if message.body != body or message.body_text != body_text:
                 edited.setdefault(message.channel_id, []).append(
                     message.thread_root_id or message.pk

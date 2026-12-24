@@ -62,6 +62,7 @@ from origin.search_engine.agent.tools.base import (
 )
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 from origin.search_engine.text_extraction import extract_text
+from origin.services import block_effects
 from origin.services.channel_scope import readable_chats_qs
 
 _MAX_LIMIT = 50
@@ -130,6 +131,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         message__deleted_at__isnull=True,
         message__channel_id__in=readable_chats_qs(ctx.team_id, ctx.user_id).values("id"),
     )
+    qs = block_effects.not_from(qs, block_effects.blocked_ids(ctx.user_id), "message__sender_id")
     if since_dt is not None:
         qs = qs.filter(ts_created_at__gte=since_dt)
     qs = qs.order_by("-ts_created_at")[:limit]

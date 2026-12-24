@@ -504,6 +504,9 @@ class MessageMovedAway(models.Model):
       * `/media/` lets the readers of the chat the message is in NOW open the files it pasted
         inline, which stay under `chats/<old channel>/inline/`.
 
+    A DELETED message has a row here too when its text showed inline files, with the chat it was
+    in: `/media/` does not serve those any more (`services/deleted_message_files.py`, MIP-3671).
+
     `message_id` is a plain UUID, not a foreign key: the row must outlive the message.
     Never pruned: the second reader needs it as long as the file exists.
     """
@@ -515,7 +518,7 @@ class MessageMovedAway(models.Model):
     )
     message_id = models.UUIDField()
     is_thread_reply = models.BooleanField(default=False)
-    #: Storage paths (`chats/<uuid>/inline/<name>`) the message showed when it moved.
+    #: Storage paths (`chats/<uuid>/inline/<name>`) the message showed when it moved, or was deleted.
     inline_files = models.JSONField(default=list, blank=True)
     moved_at = models.DateTimeField(auto_now_add=True)
 

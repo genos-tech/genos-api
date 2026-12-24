@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from unittest import mock
 
-from origin.models.chat.unified_models import Activity
+from origin.models.chat.unified_models import Activity, Channel, ChannelKind
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.services.webpush_dispatch import _push_spec
@@ -111,8 +111,21 @@ class SurfaceRowMeta(BaseAPITestCase):
         from origin.models.note.common_note_models import NotePermissionMaster
         from origin.views.utils.note_role import ROLE_EDITOR
 
+        channel = Channel.objects.create(
+            id="b2f7c1de-0000-4000-8000-000000000001",
+            team=self.team,
+            kind=ChannelKind.GM,
+            title="Room",
+            owner=self.actor,
+        )
         note = ChatNoteMaster.objects.create(
-            team=self.team, owner=self.actor, title="n", chat_type=2, is_thread=False
+            team=self.team,
+            owner=self.actor,
+            title="n",
+            chat_type=2,
+            channel=channel,
+            is_thread=True,
+            thread_root_id="b2f7c1de-0000-4000-8000-000000000002",
         )
         for user in (self.actor, self.recipient):
             NotePermissionMaster.objects.create(

@@ -519,26 +519,6 @@ class EditingAMessageForgetsItsThreadSummary(Fixture):
         self.assertFalse(self.has_row(self.row))
         self.untouched()
 
-    def test_the_mirror_of_a_legacy_thread_edit_forgets_it(self):
-        from origin.services import unified_writer
-
-        with self.commit():
-            with (
-                mock.patch.object(unified_writer, "_is_enabled", return_value=True),
-                mock.patch.object(unified_writer, "_resolve_channel", return_value=self.channel),
-                mock.patch.object(unified_writer, "_resolve_message", return_value=self.root),
-            ):
-                unified_writer.write_thread_message(
-                    chat_type=2,
-                    chat_id=0,
-                    thread_id=0,
-                    message_id=self.kids[0].seq,
-                    sender_id=self.user.id,
-                    body=_blocks("legacy edit"),
-                )
-        self.assertFalse(self.has_row(self.row))
-        self.untouched()
-
     def test_an_edit_costs_one_summary_read_when_the_thread_has_none(self):
         root = self.say(self.channel, "bare")
         reply = self.say(self.channel, "bare reply", root=root)

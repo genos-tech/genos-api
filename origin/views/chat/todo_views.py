@@ -439,7 +439,8 @@ class ToDoItemDetailView(AuthenticatedAPIView):
     `local_date` re-homes the to-do into another day — "move this to
     tomorrow", for the leftovers of a day you didn't finish. It's the one
     field here that changes which GROUP the row belongs to rather than the
-    row's own content, so it's handled apart from the others below.
+    row's own content, so it's handled apart from the others below, and only
+    somebody who takes part in the to-do's live team may send it.
     """
 
     def get(self, request, item_id):
@@ -460,6 +461,9 @@ class ToDoItemDetailView(AuthenticatedAPIView):
         # nothing, not a rollback of half-applied sibling fields.
         move_to = None
         if "local_date" in request.data:
+            # A move makes that day in the to-do's team, so it asks what a create there asks.
+            if res := require_team_participant_or_response(request.user, item.group.team_id):
+                return res
             try:
                 todo_items.check_can_move(item)
             except todo_items.TodoItemError as exc:

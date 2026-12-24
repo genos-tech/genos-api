@@ -41,7 +41,7 @@ from origin.search_engine.agent.label_acl import LabelAccess
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, wrap_workspace_content
 from origin.search_engine.text_extraction import extract_text
-from origin.services import app_links
+from origin.services import app_links, block_effects
 from origin.services.item_lines import readable_task_q
 from origin.services.task_status_values import FINISHED_STATUSES
 
@@ -267,11 +267,14 @@ def build_comments_for_me(
     described = _description_mentions(ctx)
     tasks_qs = _open_involved_tasks(ctx, described, only)
     pool = list(
-        TaskComments.objects.filter(
-            task_id__in=tasks_qs.values("task_id"),
-            is_deleted=False,
-            ts_sent_at__gte=since,
-            ts_sent_at__lte=now,
+        block_effects.not_from(
+            TaskComments.objects.filter(
+                task_id__in=tasks_qs.values("task_id"),
+                is_deleted=False,
+                ts_sent_at__gte=since,
+                ts_sent_at__lte=now,
+            ),
+            block_effects.blocked_ids(ctx.user_id),
         )
         .exclude(sender_id=ctx.user_id)
         .order_by("-ts_sent_at", "-comment_id")
