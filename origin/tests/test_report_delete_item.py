@@ -247,7 +247,7 @@ class WhatIsDeletedTests(DeleteBase):
         chat = Channel.objects.get(kind=ChannelKind.PM, legacy_chat_id=self.task.project_id)
         message = self.message(channel=chat)
         Message.objects.filter(pk=message.pk).update(task=self.task, body=body)
-        return ContentReport.objects.create(
+        report = ContentReport.objects.create(
             team=self.team,
             reporter=self.mika,
             reported_user=self.viktor,
@@ -256,6 +256,8 @@ class WhatIsDeletedTests(DeleteBase):
             reason="spam",
             audience="team",
         )
+        ContentReportText.objects.create(report=report, note="", item_copy="{}")
+        return report
 
     def can_delete(self, report):
         return self.call(self.editor, "get", f"{REPORTS}{report.pk}/").data["report"][
