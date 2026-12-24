@@ -92,7 +92,11 @@ class Index:
             hits.append(
                 {"_id": doc["chunk_id"], "_source": doc, "highlight": {"search_text": [marked]}}
             )
-        hits.sort(key=lambda h: h["_source"].get("created_at") or "", reverse=True)
+        for hit in hits:
+            hit["sort"] = [hit["_source"].get("created_at") or "", hit["_id"]]
+        hits.sort(key=lambda h: h["sort"], reverse=True)
+        if after := body.get("search_after"):
+            hits = [h for h in hits if h["sort"] < after]
         return {"hits": {"hits": hits[: body.get("size", 10)]}}
 
 
@@ -207,6 +211,33 @@ class PerMessageTests(ChatSearchBase):
         self.assertTrue(data["has_more"])
         data = self.ask("invoice", per_message=True, limit=5).json()
         self.assertFalse(data["has_more"])
+
+    def test_a_page_of_candidates_without_a_result_is_followed_by_the_next(self):
+        older = self.say("payment at the start")
+        self.say("yes")
+        self.say("no")
+        index = Index()
+        with mock.patch.object(message_search, "POOL", 2):
+            data = self.ask("payment", index=index, per_message=True).json()
+        self.assertEqual([r["message_id"] for r in data["results"]], [str(older.id)])
+        self.assertEqual(len(index.bodies), 2)
+
+    def test_no_more_than_the_allowed_pages_are_read(self):
+        self.say("payment at the start")
+        for i in range(4):
+            self.say("payment" if i % 2 else "yes")
+        index = Index()
+        with mock.patch.object(message_search, "POOL", 1):
+            data = self.ask("payment", index=index, per_message=True).json()
+        self.assertEqual(len(index.bodies), message_search.MAX_PAGES)
+        self.assertTrue(data["has_more"])
+
+    def test_a_reply_since_indexing_is_shown_as_a_thread(self):
+        root = self.say("invoice")
+        index = Index()
+        Message.objects.filter(pk=root.pk).update(reply_count=1)
+        row = self.ask("invoice", index=index, per_message=True).json()["results"][0]
+        self.assertEqual(row["thread_id"], str(root.id))
 
     def test_a_query_without_a_word_finds_nothing_and_asks_nothing(self):
         self.say("invoice ?!")
@@ -394,9 +425,26 @@ class MatchingTests(BaseAPITestCase):
         return message_search._matched(text, message_search.words_of(query), list(terms))
 
     def test_word_forms_the_analyzers_found(self):
-        self.assertIsNotNone(self.marks("two studies", "study", ["studies"]))
-        self.assertIsNotNone(self.marks("we deploy now", "deployed", ["deploy"]))
+        for text, query, term in (
+            ("two studies", "study", "studies"),
+            ("we deploy now", "deployed", "deploy"),
+            ("he tries again", "try x", "tries"),
+            ("they are making it", "make it", "making"),
+            ("stopping here", "stop here", "stopping"),
+            ("the deployment ran", "deploy ran", "deployment"),
+        ):
+            text = f"{text} x"
+            self.assertIsNotNone(self.marks(text, query, [term]), (text, query))
         self.assertIsNotNone(self.marks("走った", "走る", ["走っ"]))
+
+    def test_one_part_of_a_word_is_not_the_word(self):
+        self.assertIsNone(self.marks("MIP is slow today", "MIP-739", ["mip", "739"]))
+        self.assertIsNotNone(self.marks("see MIP-739", "MIP-739", ["mip", "739"]))
+        self.assertIsNone(self.marks("cat food", "catalog", ["cat"]))
+
+    def test_only_the_last_word_may_be_unfinished(self):
+        self.assertIsNone(self.marks("catalog for the dog", "cat dog", ["cat", "dog"]))
+        self.assertIsNotNone(self.marks("the cat and the dogma", "cat dog"))
 
     def test_a_latin_word_starts_a_word(self):
         self.assertIsNone(self.marks("concatenate", "cat"))
@@ -405,11 +453,15 @@ class MatchingTests(BaseAPITestCase):
 
     def test_one_shared_character_is_no_japanese_form(self):
         self.assertIsNone(self.marks("要請を確認", "請求書", ["請"]))
+        self.assertIsNone(self.marks("問題ない", "問い合わせ", ["問"]))
         self.assertIsNotNone(self.marks("サーバが落ちた", "サーバー", ["サーバ"]))
 
     def test_japanese_and_full_width(self):
         self.assertEqual(self.marks("請求書を送りました", "請求書"), ["請求書"])
         self.assertEqual(self.marks("ＡＰＩ error", "api"), ["api"])
+        # A client marks the words as the message has them.
+        self.assertEqual(message_search._as_written("ＡＰＩ error", ["api"]), ["ａｐｉ"])
+        self.assertEqual(message_search._as_written("ｻｰﾊﾞが落ちた", ["サーバ"]), ["ｻｰﾊﾞ"])
 
     def test_punctuation_around_a_word(self):
         self.assertIsNotNone(self.marks("see MIP-739 today", "(MIP-739)"))
@@ -420,8 +472,9 @@ class MatchingTests(BaseAPITestCase):
         self.assertEqual(words, ["b" * 100])
 
     def test_a_long_message_shows_the_part_that_matched(self):
-        text = "filler " * 100 + "the invoice is here " + "filler " * 100
-        passage = message_search._passage(text, ["invoice"])
-        self.assertIn("invoice", passage)
-        self.assertTrue(passage.startswith("… ") and passage.endswith(" …"))
-        self.assertLessEqual(len(passage), 280)
+        for filler in ("filler ", "…… "):
+            text = filler * 300 + "the invoice is here " + filler * 300
+            passage = message_search._passage(text, ["invoice"])
+            self.assertIn("invoice", passage)
+            self.assertTrue(passage.startswith("… ") and passage.endswith(" …"))
+            self.assertLessEqual(len(passage), 280)

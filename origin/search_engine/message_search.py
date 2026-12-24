@@ -38,9 +38,10 @@ from origin.services.block_effects import BlockedMark
 from origin.services.channel_scope import readable_chats_qs
 
 MAX_LIMIT = 100
-# The most candidates read for one search: more than `MAX_LIMIT`, as some hold a word only in
-# the messages before them.
+# Candidates are read this many at a time, newest first, more than `MAX_LIMIT` as some hold a
+# word only in the messages before them; up to `MAX_PAGES` times while results are still short.
 POOL = 300
+MAX_PAGES = 3
 # Words after these, and letters of one word after these, are left out of the query.
 MAX_WORDS = 16
 MAX_WORD_CHARS = 100
@@ -50,18 +51,18 @@ _FIELDS = ("search_text", "search_text.en", "search_text.icu", "search_text.ja")
 _SNIPPET_CHARS = 250
 _SNIPPET_PAD = 30
 _LATIN = "0-9A-Za-zÀ-ɏ"
+# The parts of a typed word that the analyzers take apart, such as "MIP" and "739".
+_TOKEN = re.compile(r"[^\W_]+")
+# One letter with the marks that belong to it, such as a voiced sound of Japanese.
+_LETTER = re.compile("(?s).[\u0300-\u036f\u3099\u309a\uff9e\uff9f]*")
+# What an English word form adds to the word.
+_ENDINGS = re.compile(r"s|es|d|ed|ings?|ers?|ly|ments?|(?:at)?ions?|[b-df-hj-np-tv-z](?:ed|ing)")
 
 
 def words_of(query: str) -> list[str]:
     """The words a result must have. A run without spaces, such as Japanese, is one word."""
     words = [w[:MAX_WORD_CHARS] for w in query.split()]
     return [w for w in words if any(c.isalnum() for c in w)][:MAX_WORDS]
-
-
-def _bare(word: str) -> str:
-    """The word without the punctuation around it, as the analyzers read it."""
-    letters = [i for i, c in enumerate(word) if c.isalnum()]
-    return word[letters[0] : letters[-1] + 1] if letters else word
 
 
 def _clauses(words: list[str]) -> list[dict]:
@@ -76,7 +77,7 @@ def _clauses(words: list[str]) -> list[dict]:
     return out
 
 
-def _candidates(client, query_filter: list[dict], words: list[str]) -> list[dict]:
+def _candidates(client, query_filter: list[dict], words: list[str], after=None) -> list[dict]:
     body = {
         "size": POOL,
         "track_total_hits": False,
@@ -98,6 +99,8 @@ def _candidates(client, query_filter: list[dict], words: list[str]) -> list[dict
             "fields": {field: {"number_of_fragments": 0} for field in _FIELDS},
         },
     }
+    if after:
+        body["search_after"] = after
     try:
         response = client.search(index=get_index_alias(), body=body)
     except NotFoundError:
@@ -114,47 +117,74 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
-def _place(folded: str, part: str) -> int:
-    """Where `part` is in `folded`, or -1. Latin letters must start a word there."""
+def _placed(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """`text` folded, and for each place in that the letter of `text` it comes from."""
+    folded, places = [], []
+    for letter in _LETTER.finditer(text):
+        same = _fold(letter.group())
+        folded.append(same)
+        places.extend([letter.span()] * len(same))
+    return "".join(folded), places
+
+
+def _place(folded: str, part: str, *, whole: bool) -> int:
+    """Where `part` is in `folded`, or -1. Latin letters must start a word there, and with
+    `whole` end it too."""
     if engine._cjk_chars(part):
         return folded.find(part)
-    found = re.search(rf"(?<![{_LATIN}]){re.escape(part)}", folded)
+    end = f"(?![{_LATIN}])" if whole else ""
+    found = re.search(f"(?<![{_LATIN}]){re.escape(part)}{end}", folded)
     return found.start() if found else -1
 
 
-def _is_form(term: str, word: str) -> bool:
-    """Whether the analyzer's match `term` is another form of the typed `word`."""
+def _is_form(term: str, word: str, folded: str) -> bool:
+    """Whether `term`, a word of the message `folded` that the analyzers matched, is another form
+    of the typed `word`."""
     if engine._cjk_chars(word):
-        # A word ending in hiragana inflects there, so the part before it is what stays.
+        # A word ending in hiragana inflects there: the part before it stays, and hiragana
+        # follows it again.
         stem = re.match(r"[^ぁ-ゟ]*", word).group()
         if stem and stem != word:
-            return term.startswith(stem)
+            inflected = re.search(re.escape(stem) + r"(?![^ぁ-ゟ])", folded)
+            return term.startswith(stem) and bool(inflected)
         # A noun differs at most by its last character (a long vowel mark).
         return len(term) >= max(2, len(word) - 1) and word.startswith(term)
-    if term.startswith(word) or (len(term) >= 3 and word.startswith(term)):
+    short, long = sorted((re.sub(r"ie[sd]$", "y", w) for w in (term, word)), key=len)
+    if short == long:
         return True
-    shared = 0
-    for a, b in zip(term, word):
-        if a != b:
-            break
-        shared += 1
-    return shared >= max(3, min(len(term), len(word)) - 2)
+    bases = [short, short[:-1]] if short.endswith("e") else [short]
+    return any(
+        len(base) >= 2 and long.startswith(base) and _ENDINGS.fullmatch(long[len(base) :])
+        for base in bases
+    )
 
 
 def _matched(text: str, words: list[str], terms: list[str]) -> list[str] | None:
-    """What to mark in `text`, longest first, or None when one of the words is not in it."""
+    """What was found in `text`, folded, or None when one of the words is not in it."""
     folded = _fold(text)
-    there = [t for t in (_fold(t) for t in terms) if t and _place(folded, t) >= 0]
+    there = [t for t in (_fold(t) for t in terms) if t and _place(folded, t, whole=True) >= 0]
+    typed = [token for word in words for token in _TOKEN.findall(_fold(word))]
     marks = set()
-    for word in (_fold(w) for w in words):
-        word = _bare(word)
-        forms = [t for t in there if _is_form(t, word)]
-        if _place(folded, word) >= 0:
-            forms.append(word)
+    for i, token in enumerate(typed):
+        forms = [t for t in there if _is_form(t, token, folded)]
+        # Only the last one may be unfinished.
+        if _place(folded, token, whole=i < len(typed) - 1) >= 0:
+            forms.append(token)
         if not forms:
             return None
         marks.update(forms)
     return sorted(marks, key=lambda m: (-len(m), m))
+
+
+def _as_written(text: str, marks: list[str]) -> list[str]:
+    """The marks as the message has them (such as in full width), longest first, to mark there."""
+    folded, places = _placed(text)
+    found = set()
+    for mark in marks:
+        at = _place(folded, mark, whole=False)
+        if at >= 0:
+            found.add(text[places[at][0] : places[at + len(mark) - 1][1]].lower())
+    return sorted(found, key=lambda m: (-len(m), m))
 
 
 def _passage(text: str, marks: list[str]) -> str:
@@ -162,10 +192,9 @@ def _passage(text: str, marks: list[str]) -> str:
     line = " ".join(text.split())
     if len(line) <= engine._MATCH_SNIPPET_MIN_TEXT:
         return line
-    folded = _fold(line)
-    places = [p for p in (_place(folded, m) for m in marks) if p >= 0]
-    start = max(0, min(places) - _SNIPPET_PAD) if places else 0
-    # Folding can change the length (ligatures, full-width forms), so the place is approximate.
+    folded, places = _placed(line)
+    at = [p for p in (_place(folded, m, whole=False) for m in marks) if p >= 0]
+    start = max(0, places[min(at)][0] - _SNIPPET_PAD) if at else 0
     start = min(start, len(line) - _SNIPPET_CHARS)
     if start <= 0:
         return make_snippet(line)
@@ -201,7 +230,11 @@ def _messages(ids: list, channel_ids, user_id: str, cutoff) -> dict:
 
 def _result(source: dict, message: Message, text: str, marks: list[str]) -> dict:
     # A thread's first message carries its own id here, as in the other chat rows.
-    thread = str(message.thread_root_id) if message.is_thread_reply else source.get("thread_id")
+    if message.is_thread_reply:
+        thread = str(message.thread_root_id)
+    else:
+        # The index says so, or the row does for a first reply written since.
+        thread = source.get("thread_id") or (str(message.id) if message.reply_count else None)
     entity = f"{source.get('chat_type')}:{source.get('chat_id')}"
     return {
         "entity_type": "chat",
@@ -215,7 +248,7 @@ def _result(source: dict, message: Message, text: str, marks: list[str]) -> dict
         "is_thread_reply": message.is_thread_reply,
         "project_id": source.get("project_id"),
         "snippet": _passage(text, marks),
-        "matched_terms": marks,
+        "matched_terms": _as_written(text, marks),
         "sender_id": str(message.sender_id) if message.sender_id else None,
         "sender_name": message.sender.username if message.sender_id else None,
         "sent_at": message.ts_sent_at.isoformat(),
@@ -269,33 +302,39 @@ def search_messages(
     client = BudgetClient(
         with_query_timeout(get_client(), for_agent=False), budget_for(for_agent=False)
     )
-    hits = _candidates(client, query_filter, words)
-
-    ids = [h["_source"].get("chat_message_id") for h in hits]
     channel_ids = [channel.id] if channel else readable_chats_qs(team_id, user_id).values("id")
-    messages = _messages([i for i in ids if i], channel_ids, user_id, cutoff)
 
     results: list[dict] = []
     blocked = BlockedMark(user_id)
     seen: set[str] = set()
-    more = len(hits) >= POOL
-    for hit, message_id in zip(hits, ids):
-        message = messages.get(str(message_id))
-        # A direct message kept from the other person is indexed once per reader.
-        if message is None or str(message.id) in seen:
-            continue
-        seen.add(str(message.id))
-        text = extract_text(message.body)
-        terms = engine._extract_matched_terms(hit.get("highlight"))
-        marks = _matched(text, words, terms)
-        if marks is None:
-            continue
-        if len(results) == limit:
-            more = True
+    after = None
+    more = False
+    for _page in range(MAX_PAGES):
+        hits = _candidates(client, query_filter, words, after)
+        ids = [h["_source"].get("chat_message_id") for h in hits]
+        messages = _messages([i for i in ids if i], channel_ids, user_id, cutoff)
+        for hit, message_id in zip(hits, ids):
+            message = messages.get(str(message_id))
+            # A message that got or lost its thread since it was indexed can be there twice.
+            if message is None or str(message.id) in seen:
+                continue
+            seen.add(str(message.id))
+            text = extract_text(message.body)
+            terms = engine._extract_matched_terms(hit.get("highlight"))
+            marks = _matched(text, words, terms)
+            if marks is None:
+                continue
+            if len(results) == limit:
+                more = True
+                break
+            row = _result(hit["_source"], message, text, marks)
+            row.update(blocked(message.sender_id))
+            results.append(row)
+        # A full page means there are older candidates still.
+        more = more or len(hits) >= POOL
+        if len(results) == limit or len(hits) < POOL:
             break
-        row = _result(hit["_source"], message, text, marks)
-        row.update(blocked(message.sender_id))
-        results.append(row)
+        after = hits[-1].get("sort")
 
     apply_friendly_titles(results, user_id)
     return {"query": query, "results": results, "has_more": more, "per_message": True}
