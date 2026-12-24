@@ -19,6 +19,8 @@ where the reader's app folds the message.
 
 from __future__ import annotations
 
+from functools import partial
+
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -32,6 +34,8 @@ from origin.models.chat.unified_models import (
     MessageMention,
 )
 from origin.models.common.content_report_models import UserBlock
+from origin.search_engine.acl_dirty import mark_channels_dirty
+from origin.search_engine.purge import purge_own_chat_copies
 from origin.services import block_effects
 
 TEXT = "text"
@@ -40,6 +44,8 @@ REPLIES = "replies"
 # Keys of an answer to genos-sockets, see `room_keys`.
 ONLY_TO = "_only_to"
 REPLY_COUNTS = "_reply_counts"
+COPIES = "_copies"
+EVERYONE = "all"
 
 
 def stays_with_sender(channel, sender_id) -> bool:
@@ -190,9 +196,44 @@ def room_keys(request, message, *, words=False) -> dict:
     if message.withheld or (words and data.get(TEXT)):
         keys[ONLY_TO] = [str(message.sender_id)]
     if replies:
-        shown = replies.get(message.__dict__.get("_shown_to"), 0)
-        total = message.reply_count - shown
-        keys[REPLY_COUNTS] = {"all": total, **{user: total + n for user, n in replies.items()}}
+        keys[REPLY_COUNTS] = _reply_counts(message, replies)
+    return keys
+
+
+def _reply_counts(message, replies) -> dict:
+    total = message.reply_count - replies.get(message.__dict__.get("_shown_to"), 0)
+    return {EVERYONE: total, **{user: total + n for user, n in replies.items()}}
+
+
+def room_copies(message, sent: dict) -> dict:
+    """`{"all": {...}, "<user id>": {...}}`: the fields of `sent` (the sender's serialized message)
+    that people of the chat do not read alike, as everyone reads them and as a person does. Empty
+    for a message they all read the same. No query: the files are prefetched."""
+    copies: dict[str, dict] = {}
+    if replies := (message.undelivered or {}).get(REPLIES):
+        for user, count in _reply_counts(message, replies).items():
+            copies.setdefault(user, {})["replyCount"] = count
+    own = {str(a.pk) for a in message.attachments.all() if a.withheld}
+    if own:
+        files = sent["attachments"]
+        copies.setdefault(EVERYONE, {})["attachments"] = [
+            f for f in files if str(f["id"]) not in own
+        ]
+        copies.setdefault(str(message.sender_id), {})["attachments"] = files
+    return copies
+
+
+def answer_keys(request, message, sent: dict) -> dict:
+    """`room_keys` of a send or an edit, whose answer genos-sockets sends on to the chat's room.
+    `_copies`: see `room_copies`."""
+    from origin.services.realtime_push import signed_by_sockets  # noqa: PLC0415
+
+    keys = room_keys(request, message, words=True)
+    if ONLY_TO in keys:
+        return keys
+    copies = room_copies(message, sent)
+    if copies and signed_by_sockets(request):
+        keys[COPIES] = copies
     return keys
 
 
@@ -206,11 +247,13 @@ def differs_by_reader_q() -> Q:
 
 def erase_for_account(user_id) -> list[str]:
     """What a deleted account kept to itself: nobody else ever saw it, so it goes. In the caller's
-    transaction; returns the names of the stored files, to remove after the commit."""
+    transaction; returns the names of the stored files, to remove after the commit. The search
+    index drops the account's own copies then, and its next pass writes these chats again."""
     own = Message.all_rows.filter(sender_id=user_id).filter(
         Q(withheld=True) | Q(undelivered__isnull=False)
     )
     withheld = list(own.filter(withheld=True).values_list("pk", "parent_id"))
+    chats = {str(pk) for pk in own.order_by().values_list("channel_id", flat=True).distinct()}
     files = MessageAttachment.all_rows.filter(
         Q(message_id__in=[pk for pk, _parent in withheld]) | Q(withheld=True, uploader_id=user_id)
     )
@@ -221,4 +264,7 @@ def erase_for_account(user_id) -> list[str]:
     for parent_id in {parent for _pk, parent in withheld if parent}:
         _count_replies(parent_id, user_id, -len(withheld))
     Message.all_rows.filter(pk__in=[pk for pk, _parent in withheld]).delete()
+    if chats:
+        mark_channels_dirty(chats)
+        transaction.on_commit(partial(purge_own_chat_copies, str(user_id), chats), robust=True)
     return names

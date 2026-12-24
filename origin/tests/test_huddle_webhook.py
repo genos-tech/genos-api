@@ -16,7 +16,8 @@ from rest_framework.test import APIClient
 
 from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.chat.unified_models import Channel, ChannelMember
-from origin.services import huddles, realtime_push
+from origin.services import huddles, livekit, realtime_push, throttles
+from origin.services.throttles import parse_rate
 from origin.tests.huddle_support import (
     LIVE_URL,
     NOW,
@@ -28,6 +29,8 @@ from origin.tests.huddle_support import (
     webhook,
 )
 from origin.tests.test_base import BaseAPITestCase
+from origin.views.chat.huddle_views import HuddleWebhookThrottle
+from origin.views.public import anonymous_throttle
 
 
 class HookBase(HuddleMixin, BaseAPITestCase):
@@ -140,6 +143,80 @@ class SignatureTests(HookBase):
             self.post_hook(self.body, secret="x" * 40)
         self.assertNotIn("not-for-the-logs", "\n".join(logs.output))
         self.assertNotIn(str(self.row.pk), "\n".join(logs.output))
+
+
+class RefusedOftenTests(HookBase):
+    """Requests without a valid signature are slowed down, per address. Signed ones never are."""
+
+    limit = parse_rate(HuddleWebhookThrottle.rate)[0]
+
+    def setUp(self):
+        super().setUp()
+        self.join(self.user)
+        self.row = HuddleParticipant.objects.get()
+        # Both within one minute of the clock, or the count starts again halfway.
+        clock = mock.patch.object(anonymous_throttle, "time", mock.Mock(time=lambda: 1_000_000_020))
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def unsigned(self, address="203.0.113.7", **extra):
+        return APIClient().post(
+            WEBHOOK_URL,
+            data=b"{}",
+            content_type="application/webhook+json",
+            REMOTE_ADDR=address,
+            **extra,
+        )
+
+    def test_after_the_limit_an_address_is_told_to_wait(self):
+        for _ in range(self.limit):
+            self.assertEqual(self.unsigned().status_code, 401)
+        with (
+            self.assertNoLogs("origin.views.chat.huddle_views", level="WARNING"),
+            mock.patch.object(livekit, "verify_webhook", wraps=livekit.verify_webhook) as check,
+        ):
+            answer = self.unsigned(HTTP_AUTHORIZATION="Bearer x")
+        self.assertEqual(answer.status_code, 429)
+        self.assertGreater(int(answer["Retry-After"]), 0)
+        self.assertEqual(check.call_count, 1)
+        self.assertEqual(self.unsigned("203.0.113.8").status_code, 401)
+
+    def test_a_large_body_counts_too(self):
+        big = b"x" * (256 * 1024 + 1)
+        for expected in [413] * self.limit + [429]:
+            answer = APIClient().post(
+                WEBHOOK_URL, data=big, content_type="application/webhook+json"
+            )
+            self.assertEqual(answer.status_code, expected)
+
+    def test_signed_events_in_a_burst_are_all_taken(self):
+        """Many calls that end at once, all told by one address."""
+        with mock.patch.object(huddles, "apply_event", return_value=True) as apply:
+            for _ in range(self.limit * 3):
+                answer = self.post_hook(webhook("room_finished", self.row.huddle))
+                self.assertEqual(answer.status_code, 200)
+        self.assertEqual(apply.call_count, self.limit * 3)
+        self.assertEqual(self.unsigned("127.0.0.1").status_code, 401)  # none of them was counted
+
+    def test_a_signed_event_counts_from_an_address_that_has_to_wait(self):
+        for _ in range(self.limit + 5):
+            last = self.unsigned("127.0.0.1")
+        self.assertEqual(last.status_code, 429)
+        answer = self.post_hook(webhook("participant_joined", self.row.huddle, self.row))
+        self.assertEqual(answer.status_code, 200)
+        self.row.refresh_from_db()
+        self.assertTrue(self.row.present)
+
+    def test_without_the_cache_the_signature_still_decides(self):
+        with mock.patch.object(throttles, "throttle_cache", side_effect=throttles.CacheDown):
+            self.assertEqual(self.unsigned().status_code, 401)
+            answer = self.post_hook(webhook("participant_joined", self.row.huddle, self.row))
+        self.assertEqual(answer.status_code, 200)
+
+    @override_settings(HUDDLES_ENABLED=False)
+    def test_with_huddles_off_it_stays_a_404(self):
+        for _ in range(self.limit + 5):
+            self.assertEqual(self.unsigned().status_code, 404)
 
 
 class PresenceTests(HookBase):

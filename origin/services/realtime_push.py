@@ -383,11 +383,14 @@ def push_messages(message_ids, event) -> None:
 
         from origin.models.chat.unified_models import Message  # noqa: PLC0415
         from origin.serializers.chat.unified_serializers import MessageSerializer  # noqa: PLC0415
+        from origin.services.undelivered import EVERYONE, room_copies  # noqa: PLC0415
         from origin.views.chat.message_views import _prefetched_messages  # noqa: PLC0415
 
         fresh = {
             row.pk: row
-            for row in _prefetched_messages(Message.all_rows.filter(pk__in=set(message_ids)))
+            for row in _prefetched_messages(
+                Message.all_rows.filter(pk__in=set(message_ids)), every_file=True
+            )
         }
     except Exception:  # noqa: BLE001 — the messages are saved; an observer must not break it
         logger.warning("sockets message push could not be scheduled", exc_info=True)
@@ -397,29 +400,36 @@ def push_messages(message_ids, event) -> None:
         if row is None:
             continue
         try:
-            path = MESSAGE_PATH
-            own = {}
-            if row.withheld or (row.undelivered or {}).get("text"):
+            own_only = row.withheld or bool((row.undelivered or {}).get("text"))
+            if own_only:
                 # Read by its sender alone (`services/undelivered.py`). A path of its own: a
                 # genos-sockets that does not know it sends nothing.
                 if row.sender_id is None:
                     continue
-                path, own = OWN_MESSAGE_PATH, {"userId": str(row.sender_id)}
                 row.read_as(row.sender_id)
-            payload: dict[str, Any] = {
-                **own,
-                "event": event,
-                "message": json.loads(JSONRenderer().render(MessageSerializer(row).data)),
-                # For the log line only: sockets reads `event` and `message`.
-                "taskId": row.task_id,
-            }
-            # A lambda, not a `partial`: Django's robust handler reads the callback's name.
-            transaction.on_commit(
-                lambda payload=payload, path=path, key=f"chat:{row.channel_id}": after_save.submit(
-                    after_save.LIVE, key, _post, payload, path, "message"
-                ),
-                robust=True,
-            )
+            sent = json.loads(JSONRenderer().render(MessageSerializer(row).data))
+            if own_only:
+                sends = [(OWN_MESSAGE_PATH, {"userId": str(row.sender_id)}, {})]
+            else:
+                # The room, then each person of the chat who reads it another way.
+                copies = room_copies(row, sent)
+                sends = [(MESSAGE_PATH, {}, copies.pop(EVERYONE, {}))]
+                sends += [(OWN_MESSAGE_PATH, {"userId": u}, f) for u, f in copies.items()]
+            for path, own, fields in sends:
+                payload: dict[str, Any] = {
+                    **own,
+                    "event": event,
+                    "message": {**sent, **fields},
+                    # For the log line only: sockets reads `event` and `message`.
+                    "taskId": row.task_id,
+                }
+                # A lambda, not a `partial`: Django's robust handler reads the callback's name.
+                transaction.on_commit(
+                    lambda payload=payload, path=path, key=f"chat:{row.channel_id}": (
+                        after_save.submit(after_save.LIVE, key, _post, payload, path, "message")
+                    ),
+                    robust=True,
+                )
         except Exception:  # noqa: BLE001 — one row that cannot be sent costs only itself
             logger.warning("sockets message push could not be scheduled", exc_info=True)
 

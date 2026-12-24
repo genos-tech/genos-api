@@ -27,7 +27,8 @@ from origin.search_engine.agent.tools.fetch_chat_thread import FETCH_CHAT_THREAD
 from origin.search_engine.agent.tools.list_my_chats import LIST_MY_CHATS
 from origin.search_engine.agent.tools.list_my_mentions import LIST_MY_MENTIONS
 from origin.search_engine.chunkers import chat_chunker
-from origin.search_engine.chunkers.base import shown_chunk_id
+from origin.search_engine.chunkers.base import own_chunk_id, shown_chunk_id
+from origin.search_engine.models import RagChunk, SearchAclDirty
 from origin.services import realtime_push, tombstone_prune, undelivered
 from origin.services.account_deletion import delete_account
 from origin.services.account_export import build_export
@@ -320,6 +321,46 @@ class FileTests(DirectMessageCase):
         self.assertEqual(names(self.as_anna), [str(shared.id)])
         self.assertCountEqual(names(self.as_bob), [str(shared.id), str(added.id)])
 
+    def test_a_later_edit_does_not_tell_the_room_about_them(self):
+        root = self.send("early", correlation_id="c1")["id"]
+        shared = str(self.upload(root).id)
+        self.block()
+        added = str(self.upload(root).id)
+        self.send(parent_id=root)
+        self.unblock()
+        url = f"/api/v3/messages/{root}/"
+        sockets = self.client_of(self.bob, sockets=True)
+        words = {"body": said("w"), "body_text": "w"}
+        again = {"body": said("early"), "body_text": "early", "correlation_id": "c1"}
+        for answer in (
+            sockets.patch(url, words, format="json").json(),
+            sockets.post(self.url, again, format="json").json(),
+        ):
+            self.assertNotIn("_only_to", answer)
+            self.assertEqual(answer["replyCount"], 1)
+            self.assertCountEqual([a["id"] for a in answer["attachments"]], [shared, added])
+            everyone, bob = answer["_copies"]["all"], answer["_copies"][str(self.bob.id)]
+            self.assertEqual(everyone["replyCount"], 0)
+            self.assertEqual([a["id"] for a in everyone["attachments"]], [shared])
+            self.assertEqual(bob["replyCount"], 1)
+            self.assertCountEqual([a["id"] for a in bob["attachments"]], [shared, added])
+        self.assertNotIn("_copies", self.as_bob.patch(url, words, format="json").json())
+
+        with (
+            patch.object(realtime_push.after_save, "submit") as submit,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            realtime_push.push_message(Message.objects.get(pk=root), realtime_push.UPDATED)
+        (room, room_path), (own, own_path) = [c.args[3:5] for c in submit.call_args_list]
+        self.assertEqual(
+            (room_path, own_path), (realtime_push.MESSAGE_PATH, realtime_push.OWN_MESSAGE_PATH)
+        )
+        self.assertNotIn(added, json.dumps(room))
+        self.assertEqual(room["message"]["replyCount"], 0)
+        self.assertEqual(own["userId"], str(self.bob.id))
+        self.assertIn(added, json.dumps(own))
+        self.assertEqual(own["message"]["replyCount"], 1)
+
 
 class StartingAChatTests(DirectMessageCase):
     def start(self, client, other):
@@ -562,6 +603,41 @@ class RestTests(DirectMessageCase):
         delete_account(self.bob)
         self.assertFalse(Message.all_rows.filter(withheld=True).exists())
         self.assertIsNone(Message.objects.get(pk=root).undelivered)
+
+    def test_the_search_index_drops_what_a_deleted_account_kept(self):
+        self.block()
+        self.send()
+        ids = {
+            who.username: own_chunk_id(str(who.id), f"chat:dm:{self.dm.id}:message:1")
+            for who in (self.anna, self.bob)
+        }
+        for chunk_id in ids.values():
+            RagChunk.objects.create(
+                chunk_id=chunk_id,
+                entity_type="chat",
+                entity_id=f"dm:{self.dm.id}",
+                chunk_type="message",
+                team_id=self.team.team_id,
+                text_hash="x",
+            )
+        with (
+            patch("origin.search_engine.purge.purge_chunks") as purge,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            undelivered.erase_for_account(self.bob.id)
+        self.assertEqual([c.args[0] for c in purge.call_args_list], [[ids["bob"]]])
+        self.assertTrue(SearchAclDirty.objects.filter(scope_id=str(self.dm.id)).exists())
+
+    def test_a_deleted_name_leaves_the_senders_own_version(self):
+        first = self.send("first words")["id"]
+        self.block()
+        text = f"hi @{self.anna.username}"
+        body = {"body": mention(self.anna), "body_text": text}
+        self.as_bob.patch(f"/api/v3/messages/{first}/", body, format="json")
+        kept = lambda: Message.all_rows.get(pk=first).undelivered["text"]["body_text"]  # noqa: E731
+        self.assertEqual(kept(), text)
+        delete_account(self.anna)
+        self.assertEqual(kept(), "hi @Deleted user")
 
     def test_upkeep_sees_every_row(self):
         root = self.send("root", client=self.as_anna)["id"]
