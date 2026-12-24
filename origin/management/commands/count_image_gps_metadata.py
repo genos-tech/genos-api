@@ -22,6 +22,7 @@ from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand
 from PIL import Image
 
+from origin.services.media_storage import SMALL_ROOT
 from origin.views.utils import image_sanitize  # noqa: F401  (registers the HEIC opener)
 
 _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
@@ -37,6 +38,9 @@ def _walk(storage, path: str = ""):
     for name in files:
         yield f"{path}/{name}" if path else name
     for name in dirs:
+        # The smaller copies of pictures are not uploads, and carry no metadata.
+        if not path and name == SMALL_ROOT:
+            continue
         yield from _walk(storage, f"{path}/{name}" if path else name)
 
 

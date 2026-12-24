@@ -17,12 +17,14 @@ in kind from breaking the others.
     GET    /api/public/v1/tasks/<int:task_id>/
     PATCH  /api/public/v1/tasks/<int:task_id>/
     POST   /api/public/v1/mcp            (MCP — JSON-RPC, no trailing slash)
+    POST   /api/public/v1/mcp/html-upload    (an HTML note's page as a file, one-time token)
     GET    /api/public/v1/openapi.json   (unauthenticated — the spec)
 """
 
 from django.urls import path
 
 from origin.views.public.mcp import surfaces
+from origin.views.public.mcp.html_upload import HtmlUploadView
 from origin.views.public.mcp.views import McpView
 from origin.views.public.openai_challenge import openai_apps_challenge_view
 from origin.views.public.openapi import OpenApiSchemaView
@@ -65,6 +67,8 @@ urlpatterns = [
         )
         for segment, surface in surfaces.SURFACE_SEGMENTS.items()
     ],
+    # MIP-3440: the file `upload_html_note` asked for. Its one-time token is the credential.
+    path("api/public/v1/mcp/html-upload", HtmlUploadView.as_view(), name="public_v1_html_upload"),
     # MIP-2271: GitHub secret scanning posts leaked-key matches here (signature is the credential).
     path(
         "api/public/v1/secret-scanning/",

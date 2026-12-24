@@ -1755,10 +1755,16 @@ class TestTheNewWrites(McpBase):
         self._key(scope=SCOPE_READ)
         # With the parity flag on, so the flag-gated write (MIP-1563) is a published one too, and with
         # HTML_NOTES on, so the setting-gated write `save_html_note` (MIP-2214) is one, and likewise
-        # CHAT_DRAFTS_ENABLED for `create_chat_draft` (MIP-3520).
+        # CHAT_DRAFTS_ENABLED for `create_chat_draft` (MIP-3520) and HTML_NOTE_UPLOAD for
+        # `upload_html_note` (MIP-3440).
         with (
             patch.dict(settings.SEARCH_ENGINE, {"AGENT_PARITY_TOOLS": True}),
-            override_settings(HTML_NOTES=True, AGENT_QUESTIONS=True, CHAT_DRAFTS_ENABLED=True),
+            override_settings(
+                HTML_NOTES=True,
+                HTML_NOTE_UPLOAD=True,
+                AGENT_QUESTIONS=True,
+                CHAT_DRAFTS_ENABLED=True,
+            ),
         ):
             for tool in tools.CATALOG:
                 if not tool.write:

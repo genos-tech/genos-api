@@ -78,7 +78,9 @@ class TestTheSurfaceLists(McpBase):
         # make one (MIP-3354).
         # 50 + delete_note and delete_note_folder, shown only to a destructive opt-in (MIP-3357).
         # 52 + create_chat_draft, listed only while CHAT_DRAFTS_ENABLED is on (MIP-3520).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 53)
+        # 53 + upload_html_note, `save_html_note` for a page that is a file, listed only while
+        # HTML_NOTE_UPLOAD is on (MIP-3440).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 54)
 
     def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):
         # MIP-3354: `create_note` with `note_type: team` needs a `folder_id` that only
@@ -147,6 +149,7 @@ class TestTheSurfaceLists(McpBase):
 # On core but published only while their switch is on (off by default in tests).
 GATED_ON_CORE = (
     "save_html_note",
+    "upload_html_note",
     "list_my_skills",
     "get_skill",
     "run_skill",

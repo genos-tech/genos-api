@@ -50,11 +50,12 @@ MCP_ONLY = 25
 # `get_my_agent_track_record`, published only while AGENT_TRACK_RECORD is on (off by default).
 # MIP-3285 added a seventh, a write: `record_question_answer`, published only while AGENT_QUESTIONS is on
 # (off by default). MIP-3520 added an eighth, a write: `create_chat_draft`, published only while
-# CHAT_DRAFTS_ENABLED is on (off by default).
+# CHAT_DRAFTS_ENABLED is on (off by default). MIP-3440 added a ninth, a write: `upload_html_note`,
+# published only while HTML_NOTE_UPLOAD is on (off by default).
 # `SKILLS_GATED` are the three skills reads;
 # `SETTING_GATED` is all of them.
 SKILLS_GATED = 3
-SETTING_GATED = 8
+SETTING_GATED = 9
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
 MCP_ONLY_READS = 10
 MCP_ONLY_WRITES = 15
@@ -120,6 +121,7 @@ class McpToolCountTests(SimpleTestCase):
             {
                 "GENOS_SKILLS",
                 "HTML_NOTES",
+                "HTML_NOTE_UPLOAD",
                 "AGENT_CHANGE_READS",
                 "AGENT_TRACK_RECORD",
                 "AGENT_QUESTIONS",
