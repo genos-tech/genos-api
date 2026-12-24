@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 
+from django.conf import settings
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -576,6 +577,17 @@ for _segment in surfaces.SURFACE_SEGMENTS:
     OPENAPI["paths"][f"/api/public/v1/mcp/{_segment}"] = _surface_path
 
 
+_HTML_UPLOAD_PATH = "/api/public/v1/mcp/html-upload"
+
+
+def _published() -> dict:
+    """`OPENAPI` without the routes whose switch is off."""
+    if settings.HTML_NOTE_UPLOAD:
+        return OPENAPI
+    paths = {path: item for path, item in OPENAPI["paths"].items() if path != _HTML_UPLOAD_PATH}
+    return {**OPENAPI, "paths": paths}
+
+
 class OpenApiSchemaView(APIView):
     """`GET /api/public/v1/openapi.json` — the spec itself.
 
@@ -587,4 +599,4 @@ class OpenApiSchemaView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        return Response(OPENAPI, status=status.HTTP_200_OK)
+        return Response(_published(), status=status.HTTP_200_OK)
