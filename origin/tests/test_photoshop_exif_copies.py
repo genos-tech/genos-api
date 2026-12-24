@@ -92,6 +92,12 @@ class ExifCopyTests(_Case):
         self.assertNotIn(b"PlaceCity", out)
         self.assertNotIn(struct.pack("<6I", *_DEGREES), out)
 
+    def test_a_file_full_of_copies_is_read_only_so_far(self):
+        data = holding(resource(_COPIES[0], b"no") * 5000)
+        with self.assertLogs(_PREVIEW_LOGGER, level="WARNING") as logs:
+            strip_image_metadata(_file(data))
+        self.assertLess(len(logs.output), 100)
+
     def test_copies_inside_copies_are_followed_only_so_far(self):
         held = raw_file()
         for _ in range(400):

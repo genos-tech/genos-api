@@ -59,8 +59,10 @@ _MAX_NUMBERS = 1_000_000
 _MAX_GPS_ENTRIES = 256
 _MAX_POSITION_BYTES = 1024 * 1024
 _MAX_ALL_TEXT = 4 * MAX_XMP_BYTES
-# A copy of the EXIF can hold resources with a copy of its own: how deep that is followed.
+# A copy of the EXIF can hold resources with a copy of its own: how deep that is followed,
+# and how many copies are read in all.
 _MAX_COPY_DEPTH = 4
+_MAX_COPIES = 64
 
 
 @dataclass(frozen=True)
@@ -91,7 +93,8 @@ class Budget:
     entries: int = _MAX_ALL_ENTRIES
     numbers: int = _MAX_NUMBERS
     text: int = _MAX_ALL_TEXT
-    depth: int = 0  # of the copy of the EXIF being read
+    copies: int = _MAX_COPIES  # of the EXIF
+    depth: int = 0  # of the copy being read
 
 
 class _Tiff:
@@ -209,6 +212,11 @@ def blank_tiff_position(
 def _blank_exif_copy(data: bytes, budget: Budget) -> bytes:
     """A copy of the EXIF with its location taken out; as it came when it does not parse,
     so that what stands next to it is still cleaned."""
+    budget.copies -= 1
+    if budget.copies < 0:
+        if budget.copies == -1:
+            logger.warning("location not removed from copies of the EXIF past %d", _MAX_COPIES)
+        return data
     held = io.BytesIO(data)
     patches = Patches(held)
     budget.depth += 1
