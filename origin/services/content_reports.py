@@ -12,6 +12,9 @@ The reported person never may, whatever their role. To anybody else a report doe
 WHAT AN ANSWER DOES. `answer` only closes the report ("nothing had to change", or "handled", such as
 after the person was removed from the team). `delete_item` deletes the reported item and closes it.
 
+WHO IS TOLD. The people of the team who may answer get a request in their Inbox, and the reporter is
+told how it ended (`report_notices`).
+
 WHAT IS KEPT. See `models/common/content_report_models.py`. The private words are only in
 `ContentReportText`; the security log gets the report's id.
 """
@@ -39,6 +42,7 @@ from origin.models.common.content_report_models import (
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
+from origin.services import report_notices
 from origin.services.member_roles import EDITOR
 from origin.services.report_and_block import NotFound, Refused
 from origin.services.reported_item_delete import delete_reported_item, same_item
@@ -202,6 +206,8 @@ def send_report(
             report=report, note=note, item_copy=json.dumps(found.copy, ensure_ascii=False)
         )
         _log(SecurityAction.REPORT_SENT, user, report)
+        if audience == ReportAudience.TEAM:
+            report_notices.ask_managers(report, _team_manager_ids(report.team_id))
     return report, True
 
 
@@ -298,3 +304,5 @@ def _close(user, report: ContentReport, outcome: str, **metadata: str) -> None:
     report.answered_at = timezone.now()
     report.save(update_fields=["status", "outcome", "answered_by", "answered_at"])
     _log(SecurityAction.REPORT_ANSWERED, user, report, outcome=outcome, **metadata)
+    report_notices.close_requests(report)
+    report_notices.tell_reporter(report)
