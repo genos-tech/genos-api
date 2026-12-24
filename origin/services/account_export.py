@@ -324,6 +324,18 @@ def _more_data(user) -> dict:
         },
     )
 
+    # The name they chose to appear under in Genos Hub (MIP-3714), if they chose one.
+    from origin.models.skills.skill_models import PublicProfile  # noqa: PLC0415
+
+    public_profile = [
+        {
+            "handle": p.handle,
+            "display_name": p.display_name,
+            "created_at": _iso(p.created_at),
+        }
+        for p in PublicProfile.objects.filter(user=user)
+    ]
+
     from origin.models.skills.skill_models import SkillTag  # noqa: PLC0415
 
     skill_tags = _capped(
@@ -412,6 +424,7 @@ def _more_data(user) -> dict:
         "agent_calls": agent_call_rows,
         "skills": skills,
         "skill_tags": skill_tags,
+        "public_profile": public_profile,
         "huddles": huddles,
         "content_reports": content_reports,
         "blocked_people": blocked_people,

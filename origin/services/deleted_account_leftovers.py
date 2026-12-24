@@ -20,6 +20,8 @@ DELETED, because the row exists only for the person and has no purpose without t
   `NoteFolderFavorite`.
 * `UserBlock` (MIP-3627), in both directions: whom they blocked, and that somebody blocked them.
 * `ModelUsageCounter` (quota counters) and `UserFeatureAccess` (a grant with a free-text note).
+* `PublicProfile` (MIP-3714): the Genos Hub byline, a handle and a display name the person chose.
+  Their public skills are deleted with them, so no page or copy shows the byline afterwards.
 
 BLANKED, because another member's open app has to be told the card is gone:
 
@@ -101,6 +103,7 @@ from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.common.usage_models import ModelUsageCounter
 from origin.models.common.user_models import CustomUser
 from origin.models.note.favorite_note_models import NoteFolderFavorite
+from origin.models.skills.skill_models import PublicProfile
 from origin.models.task.task_models import TaskCommentMentionFact, TaskCommentReactionFact
 from origin.models.task.task_recent_models import TaskRecent
 from origin.models.task.task_reminder_models import TaskReminder
@@ -143,6 +146,8 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("blocks_received", UserBlock.objects.filter(**of("blocked"))),
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),
         ("feature_access", UserFeatureAccess.objects.filter(**of("user"))),
+        # The Genos Hub byline (MIP-3714): handle and display name, both chosen by the person.
+        ("public_profiles", PublicProfile.objects.filter(**of("user"))),
     ]
 
 
