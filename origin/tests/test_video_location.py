@@ -4,6 +4,7 @@ Every file here is made up; "+35.6895+139.6917/" stands for where it was filmed.
 boxes are built by hand, so no encoder is needed.
 """
 
+import contextlib
 import io
 import struct
 import tempfile
@@ -19,7 +20,7 @@ from PIL import Image
 from origin.models.task.task_models import TaskAttachments
 from origin.views.utils.image_sanitize import strip_image_metadata
 from origin.views.utils.in_place import DoesNotParse, Patches
-from origin.views.utils.location_tiff import blank_tiff_position
+from origin.views.utils.location_tiff import _MAX_ALL_TEXT, blank_tiff_position
 from origin.views.utils.location_xmp import blank_xmp_position
 
 from .test_agent_parity_attachments import URL, AttachmentsBase
@@ -328,6 +329,24 @@ def _exif_with_gps() -> bytes:
     return exif.tobytes()
 
 
+def shared_text_block() -> bytes:
+    """A small TIFF block with many entries that point at the same text."""
+    text, entries = b"<a>x</a>" * 4000, 2500
+    block = b"II*\x00" + struct.pack("<I", 8 + len(text)) + text + struct.pack("<H", entries)
+    return block + struct.pack("<HHII", 0x02BC, 1, len(text), 8) * entries + bytes(4)
+
+
+@contextlib.contextmanager
+def bytes_of_text_read():
+    """The length of each XMP text of a TIFF block that is read."""
+    read = []
+    with mock.patch.dict(
+        "origin.views.utils.location_tiff._TEXTS",
+        {0x02BC: lambda held: read.append(len(held)) or held},
+    ):
+        yield read
+
+
 def animated_avif() -> bytes:
     frames = [Image.new("RGB", (64, 48), colour) for colour in ((200, 30, 30), (30, 30, 200))]
     out = io.BytesIO()
@@ -487,6 +506,28 @@ class PointedAtTheSameBytesTests(_Case):
                     with self.assertRaises(DoesNotParse):
                         blank_tiff_position(Patches(io.BytesIO(tiff)), 0, len(tiff))
                 self.assertLess(time.perf_counter() - start, 10)
+
+    def test_picture_items_are_read_within_one_budget(self):
+        held = bytes(4) + shared_text_block()
+        number = 64
+        items = [
+            box(b"infe", b"\x02\x00\x00\x00", struct.pack(">HH", item, 0), b"Exif\x00")
+            for item in range(1, number + 1)
+        ]
+        iinf = full(b"iinf", struct.pack(">H", number), *items)
+
+        def picture(at: int) -> bytes:
+            places = [struct.pack(">HHHII", item, 0, 1, at, len(held)) for item in range(1, 65)]
+            iloc = full(b"iloc", struct.pack(">HH", 0x4400, number), *places)
+            ftyp = box(b"ftyp", b"avis", bytes(4), b"avif")
+            return ftyp + full(b"meta", hdlr(b"pict"), iinf, iloc) + box(b"moov")
+
+        data = picture(len(picture(0)) + 8) + box(b"mdat", held)
+        logger = "origin.views.utils.location_tiff"
+        with bytes_of_text_read() as read, self.assertLogs(logger, level="WARNING"):
+            strip_image_metadata(_file(data, "a.avif"))
+        self.assertLessEqual(sum(read), _MAX_ALL_TEXT)
+        self.assertGreater(sum(read), 0)
 
     def test_a_position_as_large_as_the_block(self):
         gps = 8 + 2 + 12 + 4
