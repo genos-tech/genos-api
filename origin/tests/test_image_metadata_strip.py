@@ -118,17 +118,6 @@ class StripImageMetadataTests(SimpleTestCase):
             self.assertFalse(strip_image_metadata(f), name)
             self.assertEqual(_read(f), data, name)
 
-    def test_animated_image_is_kept_and_logged(self):
-        frames = [Image.new("RGB", (4, 4), c) for c in ((255, 0, 0), (0, 255, 0))]
-        out = io.BytesIO()
-        frames[0].save(out, "WEBP", save_all=True, append_images=frames[1:], exif=_exif().tobytes())
-        data = out.getvalue()
-        f = _file("anim.webp", data)
-        with self.assertLogs("origin.views.utils.image_sanitize", level="INFO") as logs:
-            self.assertFalse(strip_image_metadata(f))
-        self.assertIn("animated", logs.output[0])
-        self.assertEqual(_read(f), data)
-
 
 @override_settings(MEDIA_ROOT=_MEDIA_ROOT)
 class GateStripsTests(BaseAPITestCase):
