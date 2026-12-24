@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.encoding import filepath_to_uri
 
 from origin.models.chat.draft_models import ChatDraft
 from origin.models.chat.todo_models import ToDoGroup, ToDoItem
@@ -31,6 +32,7 @@ from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectTaskTemplate
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services import message_tombstone, team_export
+from origin.services.moved_messages import record_moved_away
 from origin.tests.test_media_auth import _MEDIA_ROOT, MediaTestBase, _write
 from origin.views.utils.note_role import NOTE_TYPE_PERSONAL, ROLE_OWNER
 
@@ -151,15 +153,27 @@ class DeletedMessageFilesTests(MediaTestBase):
                 self._assert_gone(self.inline_url)
 
     def test_an_older_upload_that_kept_its_own_name(self):
-        path = f"chats/{self.chat.id}/inline/写真_1.png"
-        url = _write(path)
-        first = self._message(self.chat, self._image(quote(path)))
-        second = self._message(self.chat, self._image(quote(path)))
+        for name in ("写真_1.png", f"{uuid.uuid4()}-Screenshot 2026 (1) & more.png"):
+            with self.subTest(name):
+                path = f"chats/{self.chat.id}/inline/{name}"
+                url = quote(_write(path))
+                first = self._message(self.chat, self._image(filepath_to_uri(path)))
+                second = self._message(self.chat, self._image(filepath_to_uri(path)))
 
-        self._delete(first)
-        self._assert_served(url)
-        self._delete(second)
-        self._assert_gone(url)
+                self._delete(first)
+                self._assert_served(url)
+                self._delete(second)
+                self._assert_gone(url)
+
+    def test_an_address_inside_a_longer_text(self):
+        text = f"See ![one](https://api.example.com/media/{self.inline}) and more"
+        Message.objects.filter(pk=self.message.pk).update(
+            body=[{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
+        )
+
+        self._delete(self.message)
+
+        self._assert_gone(self.inline_url)
 
     def test_a_teams_export_leaves_them_out(self):
         kept = self._message(self.chat, [])
@@ -314,6 +328,17 @@ class DeletedMessageFilesTests(MediaTestBase):
                 self._assert_served(self.inline_url, self.user)
                 row.delete()
 
+    def test_a_draft_that_ended_does_not_keep_it(self):
+        ChatDraft.objects.create(
+            user=self.user,
+            channel=self.chat,
+            body=self._image(self.inline),
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+        self._delete(self.message)
+
+        self._assert_gone(self.inline_url, self.user)
+
     # ---- a message that moved --------------------------------------------
 
     def test_a_message_that_moved_and_was_then_deleted(self):
@@ -331,6 +356,20 @@ class DeletedMessageFilesTests(MediaTestBase):
         self._assert_gone(self.inline_url)
         self._assert_gone(self.file_url)
 
+    def test_an_older_name_the_move_did_not_bring_along(self):
+        path = f"chats/{self.chat.id}/inline/{uuid.uuid4()}-plan.png"
+        url = _write(path)
+        moved = self._message(self.chat, self._image(path))
+        new = self._chat(self.user2)
+        record_moved_away(self.chat.pk, [moved])
+        Message.objects.filter(pk=moved.pk).update(channel=new)
+        moved.refresh_from_db()
+        self._assert_served(url)
+
+        self._delete(moved)
+
+        self._assert_gone(url)
+
     # ---- what it costs, and what it leaves alone -------------------------
 
     def test_a_file_of_a_message_that_exists_costs_what_it_did(self):
@@ -343,9 +382,15 @@ class DeletedMessageFilesTests(MediaTestBase):
     def test_a_file_of_a_deleted_message_costs_a_bounded_search(self):
         self._delete(self.message)
         self.as_user()
-        for url, queries in ((self.file_url, 15), (self.inline_url, 16)):
+        for url, queries in ((self.file_url, 15), (self.inline_url, 17)):
             with self.subTest(url), self.assertNumQueries(queries):
                 self.client.get(url)
+
+    def test_a_file_that_is_not_there_is_not_searched_for(self):
+        self.as_user()
+        with self.assertNumQueries(4):
+            res = self.client.get(f"/media/chats/{self.chat.id}/messages/{uuid.uuid4()}/x.png")
+        self.assertEqual(res.status_code, 404)
 
     def test_a_delete_is_not_reported_as_a_move(self):
         since = (timezone.now() - timedelta(minutes=1)).isoformat()

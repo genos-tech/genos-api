@@ -22,14 +22,17 @@ which message showed it, and one that was edited out of its message before the d
 
 from __future__ import annotations
 
-import json
 import re
+from collections.abc import Iterator
+from functools import reduce
+from operator import or_
 from urllib.parse import quote, unquote
 
+from django.core.files.storage import default_storage
 from django.db.models import Q, QuerySet, TextField
 from django.db.models.functions import Cast
+from django.utils.encoding import filepath_to_uri
 
-from origin.models.chat.draft_models import ChatDraft
 from origin.models.chat.todo_models import ToDoItem
 from origin.models.chat.unified_models import Channel, Message, MessageMovedAway
 from origin.models.note.chat_note_models import ChatNoteMaster
@@ -39,6 +42,7 @@ from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectTaskTemplate
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services.channel_scope import chat_member_q
+from origin.services.chat_drafts import waiting_drafts
 from origin.views.utils.note_role import (
     NOTE_TYPE_CHAT,
     NOTE_TYPE_PERSONAL,
@@ -47,44 +51,70 @@ from origin.views.utils.note_role import (
 )
 from origin.views.utils.scope_guards import member_project_ids, readable_tasks_q
 
-# Read from the percent-decoded text, so every spelling of an address gives the stored path.
-_INLINE_PATH = re.compile(r"chats/+([0-9a-fA-F-]{36})/+inline/+([-\w.]+)")
+# The name runs to the end of the address, since an old upload may have a space or a bracket in it.
+_INLINE_PATH = re.compile(r"chats/+([0-9a-fA-F-]{36})/+inline/+([^/?#]+)")
+_SIMPLE_NAME = re.compile(r"[-\w.]+")
 
 
-def _inline_paths(body) -> set[str]:
-    """The storage path of every inline upload a message body shows."""
-    text = unquote(json.dumps(body, ensure_ascii=False))
-    return {f"chats/{chat.lower()}/inline/{name}" for chat, name in _INLINE_PATH.findall(text)}
+def _strings(value) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict | list):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _strings(item)
+
+
+def _inline_paths(body) -> set[tuple[str, str]]:
+    """`(chat id, storage path)` of every inline upload a message body shows, however its address
+    is spelled. An address inside a longer text gives its simple name too; a name that is no file
+    does no harm."""
+    found = set()
+    for text in _strings(body):
+        # Decoded as well, for an address whose slashes are percent-encoded.
+        for chat, raw in _INLINE_PATH.findall(text) + _INLINE_PATH.findall(unquote(text)):
+            chat, name = chat.lower(), unquote(raw)
+            simple = _SIMPLE_NAME.match(name)
+            for one in {name, simple[0]} if simple else {name}:
+                found.add((chat, f"chats/{chat}/inline/{one}"))
+    return found
 
 
 def remember_files(message: Message) -> None:
     """Remember the inline files `message` shows, before its text is emptied by a delete.
 
     As for a move (`moved_messages.record_moved_away`), only a file that was its chat's to show:
-    stored under it, or brought along by an earlier move. A link to some other chat's file
-    remembers nothing.
+    stored under it, or brought along by an earlier move. One the move did not bring (an old name)
+    is remembered for the chat it was left in. A link to some other chat's file remembers nothing.
     """
-    paths = _inline_paths(message.body)
-    own = f"chats/{message.channel_id}/inline/"
-    files = {path for path in paths if path.startswith(own)}
-    if paths - files:
-        for carried in MessageMovedAway.objects.filter(message_id=message.pk).values_list(
-            "inline_files", flat=True
-        ):
-            files |= paths.intersection(carried)
-    if files:
-        MessageMovedAway.objects.create(
-            channel_id=message.channel_id,
-            message_id=message.pk,
-            is_thread_reply=message.is_thread_reply,
-            inline_files=sorted(files),
-        )
+    here = str(message.channel_id)
+    shown = _inline_paths(message.body)
+    files: dict[str, set[str]] = {here: {path for chat, path in shown if chat == here}}
+    if any(chat != here for chat, _ in shown):
+        moves = MessageMovedAway.objects.filter(message_id=message.pk)
+        for left, carried in moves.values_list("channel_id", "inline_files"):
+            files[here] |= {path for _, path in shown if path in carried}
+            files.setdefault(str(left), set()).update(
+                path for chat, path in shown if chat == str(left) and path not in carried
+            )
+    MessageMovedAway.objects.bulk_create(
+        [
+            MessageMovedAway(
+                channel_id=chat,
+                message_id=message.pk,
+                is_thread_reply=message.is_thread_reply,
+                inline_files=sorted(paths),
+            )
+            for chat, paths in files.items()
+            if paths
+        ]
+    )
 
 
-def _showing(rows: QuerySet, field: str, path: str) -> QuerySet:
+def showing(rows: QuerySet, field: str, path: str) -> QuerySet:
     """The `rows` whose JSON `field` holds the address of `path`, plain or percent-encoded."""
+    spellings = {path, quote(path), filepath_to_uri(path)}
     return rows.annotate(shown_json=Cast(field, TextField())).filter(
-        Q(shown_json__contains=path) | Q(shown_json__contains=quote(path))
+        reduce(or_, (Q(shown_json__contains=one) for one in spellings))
     )
 
 
@@ -92,10 +122,13 @@ def still_shown_to(user_id, path: str) -> bool:
     """Does something that exists, and that `user_id` can open, still show the file `path`?
 
     A text search, narrowed to the person's own chats, tasks, teams and to-dos. The first match
-    ends it. The caller has checked that the person is in the chat of the file.
+    ends it, and a file that is not there is not looked for. The caller has checked that the
+    person is in the chat of the file.
     """
+    if not default_storage.exists(path):
+        return False
     chats = Channel.objects.filter(chat_member_q(user_id), is_deleted=False)
-    if _showing(
+    if showing(
         Message.objects.filter(channel_id__in=chats.values("id"), deleted_at__isnull=True),
         "body",
         path,
@@ -111,12 +144,12 @@ def still_shown_to(user_id, path: str) -> bool:
             TaskComments.objects.filter(task_id__in=tasks.values("task_id"), is_deleted=False),
             "comment_body",
         ),
-        (ChatDraft.objects.filter(user_id=user_id), "body"),
+        (waiting_drafts(user_id), "body"),
         (ToDoItem.objects.filter(group__user_id=user_id), "notes"),
         (NoteTemplate.objects.filter(team_id__in=teams), "body"),
         (ProjectTaskTemplate.objects.filter(project_id__in=member_project_ids(user_id)), "body"),
     )
-    if any(_showing(rows, field, path).exists() for rows, field in simple):
+    if any(showing(rows, field, path).exists() for rows, field in simple):
         return True
 
     for note_type, model in (
@@ -125,7 +158,7 @@ def still_shown_to(user_id, path: str) -> bool:
         (NOTE_TYPE_CHAT, ChatNoteMaster),
     ):
         notes = model.objects.filter(Q(team_id__in=teams) | Q(owner_id=user_id))
-        found = _showing(notes, "body", path).values_list("note_id", flat=True)
+        found = showing(notes, "body", path).values_list("note_id", flat=True)
         if readable_note_ids(user_id, note_type, found):
             return True
     return False

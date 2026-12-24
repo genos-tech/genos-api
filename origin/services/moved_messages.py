@@ -14,12 +14,9 @@ import re
 from datetime import timedelta
 from urllib.parse import unquote
 
-from django.db.models import TextField
-from django.db.models.functions import Cast
-
 from origin.models.chat.unified_models import Message, MessageMovedAway
 from origin.services.channel_scope import is_chat_member
-from origin.services.deleted_message_files import still_shown_to
+from origin.services.deleted_message_files import showing, still_shown_to
 
 _INLINE_URL = re.compile(r"chats/([0-9a-fA-F-]{36})/inline/([^\"'\\?#\s)<>]+)")
 # Only names the uploader generates (`upload_validation._generated_name`) are carried: one that
@@ -112,11 +109,8 @@ def may_read_moved_file(path: str, channel_id: str, user_id) -> bool | None:
     mine = [chat for chat in left if is_chat_member(chat, user_id)]
     if not mine:
         return False
-    if len(current) < len(ids):
-        return still_shown_to(user_id, path)
-    return (
-        Message.objects.filter(channel_id__in=mine, deleted_at__isnull=True)
-        .annotate(body_json=Cast("body", TextField()))
-        .filter(body_json__contains=path.rsplit("/", 1)[-1])
-        .exists()
-    )
+    # Its own chats first, also for a deleted message: the search of everything costs more.
+    here = Message.objects.filter(channel_id__in=mine, deleted_at__isnull=True)
+    if showing(here, "body", path).exists():
+        return True
+    return len(current) < len(ids) and still_shown_to(user_id, path)
