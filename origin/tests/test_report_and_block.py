@@ -3,6 +3,7 @@
 How long the rows stay is in `test_content_report_storage`."""
 
 import json
+import re
 import uuid
 from datetime import timedelta
 from unittest import mock
@@ -698,10 +699,9 @@ class BlockTests(Base):
                 self.authenticate(self.viktor)
                 with CaptureQueriesContext(connection) as ctx:
                     res = self.client.get(url)
-                body = json.loads(json.dumps(getattr(res, "data", None), default=str))
-                if isinstance(body, dict):
-                    body.pop("server_time", None)
-                    (body.get("retention") or {}).pop("cutoff", None)  # counted from now
+                body = json.dumps(res.data, default=str, sort_keys=True)
+                # Times counted from the moment of the answer.
+                body = re.sub(r'"(server_time|since|cutoff)": "[^"]*"', "", body)
                 seen[url] = (res.status_code, body, len(ctx.captured_queries))
             return seen
 
