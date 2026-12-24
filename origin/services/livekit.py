@@ -32,6 +32,14 @@ TOKEN_SECONDS = 600
 EMPTY_ROOM_SECONDS = TOKEN_SECONDS
 # After the last person left: long enough for a page reload or a lost connection to come back.
 DEPARTURE_SECONDS = 30
+# LiveKit bills every connection for at least this long, and in whole seconds, rounded up
+# (https://docs.livekit.io/deploy/admin/billing). `huddles` counts the same way.
+LEAST_SECONDS = 10
+# More connections of one person in a minute than this, and they are out until the minute is over.
+# Every reload, every other tab or device and every repaired line is one. Our own app cannot reach
+# it: it asks for a token each time it joins again, which `HuddleJoinThrottle` allows 20 times a
+# minute, and it waits when that is used up.
+MAX_CONNECTIONS_A_MINUTE = 30
 # (connect, read). A person waits for this call, and a server thread with them.
 TIMEOUT_SECONDS = (2, 3)
 # After LiveKit gave no answer at all, joins are refused at once for this long instead of each keeping

@@ -457,13 +457,14 @@ class JoinedWithoutAccessTests(RemovalBase):
         huddle = row.huddle
         self.finish(huddle)
         self.come_in(row, sid="PA_2", joined=NOW + 200)
-        self.assertEqual(self.asked, [("delete", row.huddle.room_name)])
+        room, token_ended = huddle.room_name, ("remove", huddle.room_name, str(row.pk))
+        self.assertEqual(self.asked, [("delete", room), token_ended])
         row.refresh_from_db()
         self.assertFalse(row.present)
         Huddle.objects.all().delete()
         row.huddle = huddle
         self.come_in(row, sid="PA_3", joined=NOW + 300)
-        self.assertEqual(self.asked, [("delete", huddle.room_name)])
+        self.assertEqual(self.asked, [("delete", room), token_ended])
 
     def test_leaving_an_ended_huddle_asks_nothing_of_livekit(self):
         row = self.enter(self.user)

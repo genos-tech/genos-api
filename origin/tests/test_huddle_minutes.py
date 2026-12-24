@@ -125,10 +125,10 @@ class CountedInItsMonthTests(MinutesBase):
     def test_teams_are_counted_apart(self):
         other = self.make_team(self.user)
         self.leave(self.enter(self.user))
-        self.leave(self.enter(self.user, self.make_chat(self.user, team=other)), at=NOW + 5)
+        self.leave(self.enter(self.user, self.make_chat(self.user, team=other)), at=NOW + 15)
         self.assertEqual(
             (sum(self.used().values()), sum(self.used(other).values())),
-            (60, 5),
+            (60, 15),
         )
 
     def test_finished_and_running_time_of_many_teams_is_one_query(self):
