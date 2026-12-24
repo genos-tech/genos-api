@@ -24,7 +24,6 @@ from origin.models.note.common_note_models import NoteTag, NoteTagLink
 from origin.services import note_tags
 from origin.services.archive import archived_note_refusal
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.note_folder_role import is_team_member
 from origin.views.utils.note_role import (
     NOTE_TYPE_CHAT,
     NOTE_TYPE_PERSONAL,
@@ -34,6 +33,7 @@ from origin.views.utils.note_role import (
     require_write_role,
 )
 from origin.views.utils.request_validators import as_int, as_uuid, validate_request_data
+from origin.views.utils.scope_guards import is_live_team_member
 
 FAMILY_OF_CODE = {NOTE_TYPE_PERSONAL: "personal", NOTE_TYPE_TASK: "task", NOTE_TYPE_CHAT: "chat"}
 
@@ -56,7 +56,7 @@ def _get_tag(tag_id, team_id, user_id) -> NoteTag:
     """One of the tags of a team the user belongs to. Raises DoesNotExist for a tag that is not
     there, is another team's, or whose team the user is not in: one answer for all three."""
     team = as_uuid(team_id)
-    if team is None or not is_team_member(team, user_id):
+    if team is None or not is_live_team_member(team, user_id):
         raise NoteTag.DoesNotExist
     return NoteTag.objects.get(tag_id=as_int(tag_id), team=team)
 
@@ -67,7 +67,7 @@ class NoteTagView(AuthenticatedAPIView):
         data = {"team_id": as_uuid(request.GET.get("team_id"))}
         if res := validate_request_data(data):
             return res
-        if not is_team_member(data["team_id"], request.user.id):
+        if not is_live_team_member(data["team_id"], request.user.id):
             return _not_a_member()
 
         tags = note_tags.vocabulary(data["team_id"])
@@ -84,7 +84,7 @@ class NoteTagView(AuthenticatedAPIView):
         }
         if res := validate_request_data(data):
             return res
-        if not is_team_member(data["team_id"], request.user.id):
+        if not is_live_team_member(data["team_id"], request.user.id):
             return _not_a_member()
         try:
             name = note_tags.clean_name(data["name"])
@@ -196,7 +196,7 @@ class NoteTagLinksView(AuthenticatedAPIView):
         data = {"team_id": as_uuid(request.GET.get("team_id"))}
         if res := validate_request_data(data):
             return res
-        if not is_team_member(data["team_id"], request.user.id):
+        if not is_live_team_member(data["team_id"], request.user.id):
             return _not_a_member()
 
         links = NoteTagLink.objects.filter(tag__team=data["team_id"])
@@ -246,7 +246,7 @@ class NoteTagLinkView(AuthenticatedAPIView):
         if res := require_write_role(request.user.id, data["note_type"], data["note_id"]):
             return res
         team_id = note_team_id(data["note_type"], data["note_id"])
-        if not is_team_member(team_id, request.user.id):
+        if not is_live_team_member(team_id, request.user.id):
             return _not_a_member()
         if refused := archived_note_refusal(
             FAMILY_OF_CODE[data["note_type"]], data["note_id"], request.user.id

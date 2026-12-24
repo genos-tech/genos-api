@@ -76,7 +76,7 @@ from origin.views.utils.request_validators import (
     body_object,
     refuse_non_object_body,
 )
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_live_team_member
 
 _DEFAULT_SINCE_DAYS = 30
 _MAX_ROWS = 200
@@ -843,7 +843,7 @@ class ActivitySurfaceView(AuthenticatedAPIView):
         # team membership inside the producer.) `is_team_member`, not a
         # bare TeamMembers query, so a team owner without a member row
         # isn't refused in their own team.
-        if not is_team_member(team_id, request.user.id):
+        if not is_live_team_member(team_id, request.user.id):
             return Response(
                 {"error": "Not a member of this team."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -884,7 +884,7 @@ class ActivitySurfaceView(AuthenticatedAPIView):
 def _commented_object(user, team_id, surface_type, data) -> tuple[int | None, Response | None]:
     """`(object_id, None)` for the task or note whose comments `meta` names, when `user` is in
     the team and can open it; else `(None, refusal)`."""
-    if not is_team_member(team_id, user.id):
+    if not is_live_team_member(team_id, user.id):
         return None, Response(
             {"error": "Not a member of this team."},
             status=status.HTTP_403_FORBIDDEN,
@@ -947,7 +947,7 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
         # must belong to the team, so an authenticated user can't fabricate
         # activities in a team they're not in. (Recipients are separately
         # validated against team membership inside the producer.)
-        if not is_team_member(team_id, request.user.id):
+        if not is_live_team_member(team_id, request.user.id):
             return Response(
                 {"error": "Not a member of this team."},
                 status=status.HTTP_403_FORBIDDEN,

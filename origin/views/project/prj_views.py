@@ -855,7 +855,7 @@ class JoinProjectView(AuthenticatedAPIView):
         project = None
         if as_int(project_id) is not None and as_uuid(team_id) is not None:
             project = ProjectMaster.objects.filter(
-                project_id=project_id, team=team_id, is_deleted=False
+                project_id=project_id, team=team_id, is_deleted=False, team__is_deleted=False
             ).first()
         # Self-service join of a public project (see the class docstring).
         # Team membership is required HERE rather than left to the 403

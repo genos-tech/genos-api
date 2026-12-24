@@ -148,7 +148,9 @@ REGISTRY = {
     # search_engine.views
     "origin.search_engine.views.SearchView": checked("is_team_member"),
     # views.chat.activity_views_v3
-    "origin.views.chat.activity_views_v3.ActivityCommentSurfaceView": checked("is_team_member"),
+    "origin.views.chat.activity_views_v3.ActivityCommentSurfaceView": checked(
+        "is_live_team_member"
+    ),
     "origin.views.chat.activity_views_v3.ActivityListView": self_only(_OWN_ACTIVITY),
     "origin.views.chat.activity_views_v3.ActivityUnreadView": self_only(
         "the caller's own unread activity (recipient=request.user); each item is re-checked "
@@ -157,7 +159,7 @@ REGISTRY = {
     "origin.views.chat.activity_views_v3.ActivityReadAllView": self_only(_OWN_ACTIVITY),
     "origin.views.chat.activity_views_v3.ActivityReadBatchView": self_only(_OWN_ACTIVITY),
     "origin.views.chat.activity_views_v3.ActivityReadView": self_only(_OWN_ACTIVITY),
-    "origin.views.chat.activity_views_v3.ActivitySurfaceView": checked("is_team_member"),
+    "origin.views.chat.activity_views_v3.ActivitySurfaceView": checked("is_live_team_member"),
     # views.chat.channel_views
     "origin.views.chat.channel_restore_views.ChannelRestoreView": checked("restorable_channels_qs"),
     # Which of the caller's OWN chats changed since `since` (MIP-2734): a subset of `user_channels_qs`, ids only.
@@ -821,13 +823,13 @@ REGISTRY = {
     # views.note.note_folder_tag_views
     "origin.views.note.note_folder_tag_views.NoteFolderTagLinkView": checked("get_folder_role"),
     "origin.views.note.note_folder_tag_views.NoteFolderTagView": checked(
-        "_can_edit_vocabulary", "is_team_member"
+        "_can_edit_vocabulary", "is_live_team_member"
     ),
     # views.note.note_tag_views (MIP-3276)
     "origin.views.note.note_tag_views.NoteTagLinkView": checked("require_write_role"),
     "origin.views.note.note_tag_views.NoteTagLinksView": checked("is_team_member"),
     "origin.views.note.note_tag_views.NoteTagView": checked(
-        "_can_edit_vocabulary", "is_team_member"
+        "_can_edit_vocabulary", "is_live_team_member"
     ),
     # views.note.note_template_views
     "origin.views.note.note_template_views.NoteTemplateView": checked(
@@ -1003,10 +1005,10 @@ REGISTRY = {
         "only the caller's own open questions (decider = request.user)"
     ),
     "origin.views.task.task_questions_views.TaskQuestionsOfTaskView": checked(
-        "is_team_member", "task_acl_user_ids"
+        "is_live_team_member", "task_acl_user_ids"
     ),
     "origin.views.task.task_question_answer_views.AnswerTaskQuestionView": checked(
-        "is_team_member", "task_acl_user_ids"
+        "is_live_team_member", "task_acl_user_ids"
     ),
     "origin.views.task.task_delivery_views.TaskDeliveryListView": checked("can_access_task"),
     # views.task.task_progress_views (MIP-1365): project membership, not can_access_task

@@ -45,7 +45,12 @@ from origin.views.utils.incremental import (
 )
 from origin.views.utils.note_role import ROLE_VIEWER, get_effective_role, get_explicit_role
 from origin.views.utils.request_validators import as_int, as_uuid, body_object, require_fields
-from origin.views.utils.scope_guards import is_guest, is_team_member
+from origin.views.utils.scope_guards import (
+    is_guest,
+    is_live_team_member,
+    is_team_member,
+    team_standing,
+)
 
 # Columns of an inbox item that `PUT /inbox/` never changes (MIP-1018).
 INBOX_SERVER_OWNED_FIELDS = (
@@ -72,7 +77,8 @@ def _require_team(request, team_id):
     """
     if not team_id:
         return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
-    if not is_team_member(team_id, request.user.id) and not is_guest(team_id, request.user.id):
+    live, member = team_standing(team_id, request.user.id)
+    if not live or not (member or is_guest(team_id, request.user.id)):
         return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
     return None
 
@@ -985,12 +991,11 @@ class InboxItemForNoteAccessRequestView(AuthenticatedAPIView):
             return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
 
         from origin.views.utils.note_role import get_effective_role
-        from origin.views.utils.scope_guards import is_team_member
 
         # The caller must belong to the team the request names, or a stranger who knows a team id
         # could tell a note that exists from one that does not (the request would be filed and
         # the note's title handed back). The answer is the one a missing note gets.
-        if not is_team_member(team_id, request.user.id):
+        if not is_live_team_member(team_id, request.user.id):
             return Response({"error": "Note not found."}, status=status.HTTP_404_NOT_FOUND)
 
         note, owner_id = _note_and_owner(note_type, note_id)
