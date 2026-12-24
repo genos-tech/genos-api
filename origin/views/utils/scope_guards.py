@@ -1001,15 +1001,19 @@ def require_team_member_or_response(user, team_id):
     return None
 
 
+def participates_in_live_team(team_id, user_id) -> bool:
+    """`participates_in_team`, in a team that is not deleted."""
+    live, is_member = team_standing(team_id, user_id)
+    # A member is answered by the one query; only the others are asked whether they are a guest.
+    return live and (is_member or participates_in_team(team_id, user_id))
+
+
 def require_team_participant_or_response(user, team_id):
     """As `require_team_member_or_response`, for the writes a guest may make too
     (`participates_in_team`): the same 404 for a team that is unknown, deleted or not theirs."""
-    user_id = getattr(user, "id", None)
-    live, is_member = team_standing(team_id, user_id)
-    # A member is answered by the one query; only the others are asked whether they are a guest.
-    if live and (is_member or participates_in_team(team_id, user_id)):
+    if participates_in_live_team(team_id, getattr(user, "id", None)):
         return None
-    if live:
+    if team_standing(team_id, None)[0]:
         note_refusal()
     return Response({"error": _TEAM_MISSING}, status=status.HTTP_404_NOT_FOUND)
 
