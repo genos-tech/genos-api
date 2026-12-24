@@ -8,6 +8,7 @@ alone; the position and place names in the XMP, and the place names in IPTC data
 written over with spaces. A copy of the EXIF among Photoshop's resources is such a
 block too, and is treated as one. Nothing moves, and no other byte changes. A raw file carries
 previews as JPEG with an EXIF, XMP and IPTC of their own: those are cleaned the same way.
+A block of text that runs past the end of the file is cleaned as far as it is there.
 
 The block does not parse, and is left as it is, when something to be written over is
 also part of another value or of the picture data.
@@ -63,6 +64,8 @@ _MAX_ALL_TEXT = 4 * MAX_XMP_BYTES
 # and how many copies are read in all.
 _MAX_COPY_DEPTH = 4
 _MAX_COPIES = 64
+# Blocks of one directory tree that run past the end: a damaged file has one or two.
+_MAX_CUT_OFF = 16
 
 
 @dataclass(frozen=True)
@@ -158,14 +161,25 @@ class _Tiff:
     def blank_copy(self, data: bytes) -> bytes:
         return _blank_exif_copy(data, self.left)
 
-    def text(self, entry: _Entry, blank) -> None:
+    def text(self, where: int, size: int | None, blank) -> None:
         """A text that can't be read does not stop the rest of the file."""
-        if entry.size is None or entry.size > min(MAX_XMP_BYTES, self.left.text):
+        if size is None or size > min(MAX_XMP_BYTES, self.left.text):
             logger.warning("location not removed from a block too long to read")
             return
-        self.left.text -= entry.size
-        held = self.read(entry.where, entry.size)
-        _blank_text(self.patches, self.base + entry.where, held, blank)
+        self.left.text -= size
+        held = self.read(where, size)
+        _blank_text(self.patches, self.base + where, held, blank)
+
+    def text_inside(self, where: int, kept: list[tuple[int, int]], blank) -> None:
+        """A block at `where` that runs past the end: cleaned up to the end, or up to
+        the next of `kept`, what the file holds besides it."""
+        if any(start <= where < end for start, end in kept):
+            logger.warning("location not removed from a block that lies over another value")
+            return
+        stop = min([self.length, *(start for start, _ in kept if start > where)])
+        size = min(stop - where, MAX_XMP_BYTES, self.left.text)
+        logger.warning("a block runs past the end: reading the part that is inside")
+        self.text(where, size, partial(blank, cut_off=True))
 
 
 def blank_tiff_position(
@@ -176,6 +190,7 @@ def blank_tiff_position(
     tiff = _Tiff(patches, base, length, budget)
     used = [(0, 8 if tiff.value_size == 4 else 16)]  # what must stay as it is
     queue, seen, positions = [tiff.first], set(), set()
+    cut_off = {}  # (where, tag) -> how it is read, of each block that runs past the end
     while queue:
         at = queue.pop()
         if at == 0 or at in seen:
@@ -192,15 +207,18 @@ def blank_tiff_position(
             elif entry.tag in (_SUB_IFDS, _EXIF_IFD):
                 queue.extend(tiff.numbers(entry))
             elif entry.tag == _PHOTOSHOP or entry.tag in _TEXTS:
-                if entry.size is not None and entry.where + entry.size > tiff.length:
-                    # Not read, and no claim on the bytes it names.
-                    logger.warning("location not removed from a block that lies outside")
-                    continue
                 if entry.tag == _PHOTOSHOP:
                     blank = partial(blank_resource_places, blank_exif=tiff.blank_copy)
                 else:
                     blank = _TEXTS[entry.tag]
-                tiff.text(entry, blank)
+                if entry.size is not None and entry.where + entry.size > tiff.length:
+                    # Read below, and no claim on the bytes it names.
+                    if entry.where < tiff.length:
+                        cut_off[entry.where, entry.tag] = blank
+                    else:
+                        logger.warning("location not removed from a block that lies outside")
+                    continue
+                tiff.text(entry.where, entry.size, blank)
             if entry.size is not None and entry.size > tiff.value_size:
                 used.append((entry.where, entry.where + entry.size))
         for offsets, lengths in _PICTURE_DATA:
@@ -212,6 +230,17 @@ def blank_tiff_position(
             following = tiff.number(tiff.read(end, tiff.value_size))
             if following < tiff.length:
                 queue.append(following)
+    # Once all that the file holds is known, and before the positions are emptied, so
+    # that what is written for them comes last.
+    if cut_off:
+        if len(cut_off) > _MAX_CUT_OFF:
+            logger.warning("location not removed from blocks past %d that run out", _MAX_CUT_OFF)
+        blocks = list(cut_off.items())[:_MAX_CUT_OFF]
+        kept = used + [(at, at + tiff.count_size) for at in positions if at]
+        for (where, _), blank in blocks:
+            # Each one stops where another starts, so that none is written over another.
+            others = [(at, at + 1) for (at, _), _ in blocks if at != where]
+            tiff.text_inside(where, kept + others, blank)
     _blank_positions(tiff, positions, used)
 
 
@@ -293,8 +322,8 @@ _MAX_SEGMENTS = 64
 
 
 def _segments(patches: Patches, first: int, last: int):
-    """`(where its content starts, where it ends, its name)` of each such segment
-    from `first` to `last`."""
+    """`(where its content starts, where it ends, its name, whether it runs past
+    `last`)` of each such segment from `first` to `last`."""
     found = 0
     for start in range(first, last, _SCAN_AT_ONCE):
         chunk = patches.read(start, min(_SCAN_AT_ONCE + _SEGMENT_HEAD, last - start))
@@ -306,19 +335,22 @@ def _segments(patches: Patches, first: int, last: int):
                 logger.warning("location not removed from previews past %d segments", found - 1)
                 return
             end = start + match.start() + 2 + int.from_bytes(match[1], "big")
-            yield start + match.end(), min(end, last), match[2]
+            yield start + match.end(), min(end, last), match[2], end > last
 
 
 # What comes before the content of a segment of Photoshop's resources: marker, length, name.
 _RESOURCES_HEAD = 4 + len(b"Photoshop 3.0\x00")
 
 
-def _blank_resources(patches: Patches, parts: list[tuple[int, int]], budget: Budget) -> None:
+def _blank_resources(
+    patches: Patches, parts: list[tuple[int, int]], budget: Budget, cut_off: bool
+) -> None:
     """Photoshop's resources of one picture: a long block is cut into segments that
     follow each other, and is read joined."""
     held = b"".join(patches.read(start, end - start) for start, end in parts)
     try:
-        blanked = blank_resource_places(held, partial(_blank_exif_copy, budget=budget))
+        blank_exif = partial(_blank_exif_copy, budget=budget)
+        blanked = blank_resource_places(held, blank_exif, cut_off=cut_off)
     except DoesNotParse:
         logger.warning("location not removed from a block that does not parse")
         return
@@ -335,28 +367,34 @@ def blank_previews(patches: Patches, first: int = 0, last: int | None = None) ->
     the whole file."""
     budget = Budget()  # one for them all
     resources: list[list[tuple[int, int]]] = []  # the segments of each block
-    others: list[tuple[int, int, bytes]] = []
-    for content, end, name in _segments(patches, first, patches.size if last is None else last):
+    others: list[tuple[int, int, bytes, bool]] = []
+    stopped = set()  # the ends of the segments that run past `last`
+    found = _segments(patches, first, patches.size if last is None else last)
+    for content, end, name, past in found:
         if end <= content:
             continue
         if not name.startswith(b"Photoshop"):
-            others.append((content, end, name))
-        elif resources and content == resources[-1][-1][1] + _RESOURCES_HEAD:
+            others.append((content, end, name, past))
+            continue
+        if past:
+            stopped.add(end)
+        if resources and content == resources[-1][-1][1] + _RESOURCES_HEAD:
             resources[-1].append((content, end))
         else:
             resources.append([(content, end)])
     # The resources first: a changed block is written back whole, and what is collected
     # for a picture inside it must come after.
     for parts in resources:
-        _blank_resources(patches, parts, budget)
-    for content, end, name in others:
+        _blank_resources(patches, parts, budget, parts[-1][1] in stopped)
+    for content, end, name, past in others:
         if name.startswith(b"Exif"):
             try:
                 blank_tiff_position(patches, content, end - content, budget)
             except DoesNotParse:  # the rest of the file is still cleaned
                 logger.warning("location not removed from a preview inside, it does not parse")
         else:
-            _blank_text(patches, content, patches.read(content, end - content))
+            blank = partial(blank_xmp_position, cut_off=past)
+            _blank_text(patches, content, patches.read(content, end - content), blank)
 
 
 def is_tiff(head: bytes) -> bool:
