@@ -615,6 +615,28 @@ class ChangeTimeTests(DirectMessageCase):
                 self.assertEqual(again.fingerprint, first.fingerprint)
         self.assertEqual(asked.call_count, 1)
 
+    def test_a_withheld_reply_edited_and_deleted_leaves_the_others_summary(self):
+        self.unblock()
+        self.send("a reply", parent_id=self.theirs)
+        self.block()
+
+        def summary():
+            return thread_summary.get_or_generate_thread_summary(
+                chat_type=ChannelKind.DM,
+                chat_id=str(self.dm.id),
+                thread_id=self.theirs,
+                team_id=str(self.team.team_id),
+                user_id=str(self.anna.id),
+            )
+
+        with patch.object(thread_summary, "summarise_thread", return_value=("s", "m")):
+            summary()
+            lost = self.send("never delivered", parent_id=self.theirs)["id"]
+            self.edit(lost, "edited")
+            self.assertFalse(summary().generated)
+            self.as_bob.delete(f"/api/v3/messages/{lost}/")
+            self.assertFalse(summary().generated)
+
     def test_an_erased_account_leaves_no_change_time(self):
         def upload():
             return self.as_bob.post(
