@@ -50,7 +50,7 @@ ID_FIELDS: dict[str, tuple[str, ...]] = {
     ReportKind.ASSISTANT_ANSWER: ("runId",),
 }
 
-_NOTES = {
+NOTE_FAMILIES = {
     NOTE_TYPE_PERSONAL: (PersonalNoteMaster, "personal"),
     NOTE_TYPE_TASK: (TaskNoteMaster, "task"),
     NOTE_TYPE_CHAT: (ChatNoteMaster, "chat"),
@@ -233,7 +233,7 @@ def _readable_note(user, ids):
     if ref is None:
         raise NotFound
     note_id, note_type = ref
-    model, family = _NOTES[note_type]
+    model, family = NOTE_FAMILIES[note_type]
     note = model.objects.filter(note_id=note_id).first()
     if note is None:
         raise NotFound

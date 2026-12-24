@@ -20,7 +20,8 @@ Contract:
           },
           "panic_switch": <bool>,
           "chat_drafts": true,       // only while CHAT_DRAFTS_ENABLED is on
-          "report_and_block": true   // only while REPORT_AND_BLOCK_ENABLED is on
+          "report_and_block": true,  // only while REPORT_AND_BLOCK_ENABLED is on
+          "report_reasons_to_support": ["hate", "sexual"]  // with it
         }
 
 Thresholds are basis-of-10000 (0 = off, 10000 = 100% of users). The
@@ -99,4 +100,6 @@ class RuntimeConfigView(AuthenticatedAPIView):
             config["chat_drafts"] = True
         if report_and_block.enabled():
             config["report_and_block"] = True
+            # For the report form: with these reasons the team's managers do not answer.
+            config["report_reasons_to_support"] = list(settings.REPORT_REASONS_TO_SUPPORT)
         return Response(config, status=status.HTTP_200_OK)

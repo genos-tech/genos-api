@@ -10,7 +10,8 @@ Each run:
 2. checks the OpenSearch certificates for expiry (one TLS handshake);
 3. checks OpenSearch disk, heap and document count against their limits;
 4. closes the security and server-error alerts that have gone quiet;
-5. mails every alert not yet sent, in ONE message, to `OPS_ALERT_EMAIL`.
+5. hands over the reports of content that wait for Genos support (`report_handover`);
+6. mails every alert not yet sent, in ONE message, to `OPS_ALERT_EMAIL`.
 
 Runs every 5 minutes (`.railway/railway.ts`). A failed send fails
 the run and leaves the rows unsent, so the next tick tries again and the
@@ -28,7 +29,7 @@ from django.utils import timezone
 from apis.request_id import describe_exception
 from origin.management.cron_command import CronCommand
 from origin.models.common.ops_models import OpsAlert, OpsAlertKind
-from origin.services import ops_alerts
+from origin.services import ops_alerts, report_handover
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,9 @@ _FACTS = (
     ("skill_event", "Skill event"),
     ("visibility", "Visibility"),
     ("report_reason", "Report reason"),
+    ("report_id", "Report id"),
+    ("report_kind", "Reported item"),
+    ("reported_at", "Reported at"),
 )
 
 
@@ -98,6 +102,12 @@ class Command(CronCommand):
             resolved = ops_alerts.resolve_quiet(now=now)
             if resolved:
                 self.stdout.write(f"Resolved {resolved} quiet alert(s).")
+            try:
+                handed_over, told = report_handover.run(now=now)
+                if handed_over or told:
+                    self.stdout.write(f"Reports: {handed_over} handed over, {told} to mail.")
+            except Exception as exc:  # the other alerts still go out; the run is marked failed
+                log.error("report hand-over failed: %s", describe_exception(exc))
 
         pending = list(OpsAlert.objects.filter(notified_at__isnull=True).order_by("opened_at"))
         if not pending:

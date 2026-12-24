@@ -182,12 +182,22 @@ def _forget_batch(code: int, ids: list[int]) -> None:
     ).delete()
 
 
-def delete_note(*, team_id, family: str, note_id, skill_body: bool = False) -> None:
+def delete_note(
+    *,
+    team_id,
+    family: str,
+    note_id,
+    skill_body: bool = False,
+    index_after_commit: bool = False,
+) -> None:
     """Hard-delete one note of `family` ("personal", "task" or "chat").
 
     The body of a Genos Skill is not deletable as a note (MIP-2043): the skill row points at it, and
     a co-editor holds an Editor role on it. Only the skills service, deleting the skill with it,
-    passes `skill_body=True`."""
+    passes `skill_body=True`.
+
+    `index_after_commit` is for a caller that has a transaction open around this: the search index
+    is then changed once that has committed."""
     model, code = FAMILIES[family]
     if family == "personal" and not skill_body:
         from origin.models.skills.skill_models import Skill  # noqa: PLC0415
@@ -210,14 +220,21 @@ def delete_note(*, team_id, family: str, note_id, skill_body: bool = False) -> N
         delete_note_permissions(code, note_id)
         delete_note_versions(code, note_id)
         forget_deleted_notes(code, [note_id])
+
     # Best-effort, after the commit: chunkers never revisit deleted rows, and the
     # orphan sweep in the reindex cron retries if this fails.
-    for gone in (note_id, *sorted(below)):
-        purge_note(family, gone)
-    if below:
-        # Their authors still find them: put them back with the narrower access.
-        with spend.spend_context(surface="index"), spend.spend_purpose("index"):
-            refresh_personal_notes(below)
+    def forget_in_the_index() -> None:
+        for gone in (note_id, *sorted(below)):
+            purge_note(family, gone)
+        if below:
+            # Their authors still find them: put them back with the narrower access.
+            with spend.spend_context(surface="index"), spend.spend_purpose("index"):
+                refresh_personal_notes(below)
+
+    if index_after_commit:
+        transaction.on_commit(forget_in_the_index, robust=True)
+    else:
+        forget_in_the_index()
 
 
 def child_note_count(*, team_id, family: str, note_id) -> int:
