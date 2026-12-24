@@ -4,6 +4,7 @@
     GET    /api/v3/reports/?status=&teamId=&before=      the reports you may answer
     GET    /api/v3/reports/{id}/                         one of them, with the copied item
     POST   /api/v3/reports/{id}/answer/                  close it: {"outcome": "kept" | "handled"}
+    POST   /api/v3/reports/{id}/delete-item/             delete the reported item and close it
     GET    /api/v3/blocks/                               the people you blocked
     POST   /api/v3/blocks/                               block a person: {"userId"}
     DELETE /api/v3/blocks/{user_id}/                     unblock
@@ -33,6 +34,7 @@ from origin.models.common.content_report_models import (
 )
 from origin.services import allowed_words, content_reports, user_blocks
 from origin.services.report_and_block import NotFound, Refused, enabled
+from origin.services.reported_item_delete import can_delete
 from origin.services.reported_items import item_ids
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle, with_defaults
@@ -123,6 +125,8 @@ def _report_detail(report: ContentReport) -> dict[str, Any]:
         words = None
     return {
         **_report_row(report),
+        # Whether `delete-item` takes this report now.
+        "canDeleteItem": report.status == ReportStatus.OPEN and can_delete(report),
         "note": words.note if words else None,
         "copy": json.loads(words.item_copy) if words and words.item_copy else None,
     }
@@ -201,6 +205,12 @@ class ReportView(_Base):
 class ReportAnswerView(_Base):
     def post(self, request, report_id):
         report = content_reports.answer(request.user, report_id, request.data.get("outcome"))
+        return Response({"report": _report_detail(report)})
+
+
+class ReportDeleteItemView(_Base):
+    def post(self, request, report_id):
+        report = content_reports.delete_item(request.user, report_id)
         return Response({"report": _report_detail(report)})
 
 
