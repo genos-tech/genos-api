@@ -188,7 +188,7 @@ def _hard_delete(
 
     files = [
         name
-        for name in MessageAttachment.objects.filter(message__channel_id=channel.id).values_list(
+        for name in MessageAttachment.all_rows.filter(message__channel_id=channel.id).values_list(
             "file", flat=True
         )
         if name

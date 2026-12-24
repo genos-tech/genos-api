@@ -364,26 +364,27 @@ class UiSettingsPreferenceView(AuthenticatedAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        current = request.user.ui_settings
-        if not isinstance(current, dict):
-            current = {}
-        merged = dict(current)
-        for key, value in patch.items():
-            # `null` deletes the key so the client can reset a preference
-            # to its built-in default rather than pinning an explicit one.
-            if value is None:
-                merged.pop(key, None)
-            else:
-                merged[key] = value
+        # Under a lock: two saves at once (another setting, the link to the Mac app) must not write
+        # back the state from before the other.
+        with transaction.atomic():
+            row = CustomUser.objects.select_for_update().only("ui_settings").get(pk=request.user.pk)
+            merged = dict(row.ui_settings) if isinstance(row.ui_settings, dict) else {}
+            for key, value in patch.items():
+                # `null` deletes the key so the client can reset a preference
+                # to its built-in default rather than pinning an explicit one.
+                if value is None:
+                    merged.pop(key, None)
+                else:
+                    merged[key] = value
 
-        if len(json.dumps(merged).encode("utf-8")) > self._MAX_SERIALIZED_BYTES:
-            return Response(
-                {"error": "Settings blob too large."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
+            if len(json.dumps(merged).encode("utf-8")) > self._MAX_SERIALIZED_BYTES:
+                return Response(
+                    {"error": "Settings blob too large."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            row.ui_settings = merged
+            row.save(update_fields=["ui_settings"])
         request.user.ui_settings = merged
-        request.user.save(update_fields=["ui_settings"])
         return Response({"ui_settings": merged}, status=status.HTTP_200_OK)
 
 

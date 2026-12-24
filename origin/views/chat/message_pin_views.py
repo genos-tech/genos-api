@@ -18,8 +18,9 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.models.chat.unified_models import Channel, Message, MessagePin
+from origin.models.chat.unified_models import Channel, Message, MessagePin, seen_q
 from origin.serializers.chat.unified_serializers import MessagePinSerializer, MessageSerializer
+from origin.services import block_effects, undelivered
 from origin.services.archive import archived_channel_response
 from origin.views.chat.message_views import (
     _prefetched_messages,
@@ -30,12 +31,13 @@ from origin.views.chat.reaction_views_v3 import _verify_message_member
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
 
-def _coordinates(message):
+def _coordinates(request, message):
     """What genos-sockets needs to tell the right room, taken from the row, never the client."""
     return {
         "messageId": str(message.id),
         "channelId": str(message.channel_id),
         "channelKind": message.channel.kind,
+        **undelivered.room_keys(request, message),
     }
 
 
@@ -45,7 +47,10 @@ class ChannelMessagePinListView(AuthenticatedAPIView):
     def get(self, request, channel_id):
         channel = _verify_member_or_404(channel_id, request.user)
         pins = MessagePin.objects.filter(
-            channel=channel, message__channel=channel, message__deleted_at__isnull=True
+            seen_q(request.user.id, "message__"),
+            channel=channel,
+            message__channel=channel,
+            message__deleted_at__isnull=True,
         )
         _days, cutoff = _retention_cutoff(request.user)
         hidden = 0
@@ -56,10 +61,14 @@ class ChannelMessagePinListView(AuthenticatedAPIView):
         messages = {
             message.id: message
             for message in _prefetched_messages(
-                Message.objects.filter(id__in=[pin.message_id for pin in pins])
+                Message.seen_by(request.user.id).filter(id__in=[pin.message_id for pin in pins])
             )
         }
-        context = {"mention_viewer_id": request.user.id, "mention_cache": {}}
+        context = {
+            "mention_viewer_id": request.user.id,
+            "mention_cache": {},
+            "blocked_mark": block_effects.BlockedMark(request.user.id),
+        }
         rows = [
             {
                 **MessagePinSerializer(pin).data,
@@ -126,7 +135,7 @@ class MessagePinView(AuthenticatedAPIView):
                     defaults={"channel_id": message.channel_id, "pinned_by": request.user},
                 )
         return Response(
-            _coordinates(message),
+            _coordinates(request, message),
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
@@ -135,4 +144,4 @@ class MessagePinView(AuthenticatedAPIView):
         if res := archived_channel_response(message.channel):
             return res
         removed, _ = MessagePin.objects.filter(message=message).delete()
-        return Response({**_coordinates(message), "removed": bool(removed)})
+        return Response({**_coordinates(request, message), "removed": bool(removed)})

@@ -584,6 +584,8 @@ origin.Message:
   deleted_at: none
   ts_sent_at: none
   ts_updated_at: none
+  withheld: none
+  undelivered: content
 origin.MessageAttachment:
   id: none
   message: none
@@ -593,6 +595,7 @@ origin.MessageAttachment:
   mime: none
   size_bytes: none
   ts_created_at: none
+  withheld: none
 origin.MessageMention:
   id: none
   message: none

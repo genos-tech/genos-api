@@ -18,12 +18,13 @@ from rest_framework.response import Response
 from origin.models.chat.unified_models import (
     Message,
     MessageReaction,
+    seen_q,
 )
 from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     MessageReactionSerializer,
 )
-from origin.services import message_mention_view, v3_activity
+from origin.services import message_mention_view, undelivered, v3_activity
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -36,7 +37,9 @@ def _verify_message_member(message_id, user):
     404 for non-members so we don't leak message existence.
     """
     try:
-        message = Message.objects.select_related("channel").get(id=message_id)
+        message = (
+            Message.all_rows.filter(seen_q(user.id)).select_related("channel").get(id=message_id)
+        )
     except Message.DoesNotExist:
         raise Http404("Message not found.")
     if not is_chat_member(message.channel_id, user.id):
@@ -113,6 +116,7 @@ class MessageReactionsView(AuthenticatedAPIView):
         # Flask handler pops these before forwarding the clean reaction.
         response_data["channelId"] = str(message.channel_id)
         response_data["channelKind"] = message.channel.kind
+        response_data.update(undelivered.room_keys(request, message))
         status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return Response(response_data, status=status_code)
 
@@ -141,6 +145,10 @@ class MessageReactionsView(AuthenticatedAPIView):
         # broadcasts `reaction.removed` to the server-derived room rather
         # than trusting the client-asserted channel coordinates.
         return Response(
-            {"channelId": str(message.channel_id), "channelKind": message.channel.kind},
+            {
+                "channelId": str(message.channel_id),
+                "channelKind": message.channel.kind,
+                **undelivered.room_keys(request, message),
+            },
             status=status.HTTP_200_OK,
         )

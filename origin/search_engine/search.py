@@ -43,6 +43,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from opensearchpy.exceptions import NotFoundError
 
 from apis.request_id import describe_exception
+from origin.search_engine.blocked_hits import WRITTEN_BY, mark_hits, without_context, written_by
+from origin.search_engine.chunkers.base import shown_chunk_id
 from origin.search_engine.embeddings import embed_one
 from origin.search_engine.llm.choice import active_effort_profile
 from origin.search_engine.llm.spend import spend_purpose
@@ -745,6 +747,7 @@ def search(
 
     final = grouped[:limit]
     apply_friendly_titles(final, user_id)
+    mark_hits(final, user_id)
 
     _log_stage_timing(mode, _stage_ms, time.perf_counter() - _search_started, len(final))
     response = {"query": query, "results": final}
@@ -2232,6 +2235,8 @@ def _rrf_fuse(keyword_hits: list[dict], vector_hits: list[dict]) -> list[dict]:
         # Only keyword hits carry highlights — overwrite unconditionally.
         by_chunk[cid]["matched_terms"] = _extract_matched_terms(hit.get("highlight"))
         by_chunk[cid]["match_snippet"] = _match_snippet(hit.get("highlight"))
+        if by_chunk[cid]["match_snippet"] and (own := without_context(hit.get("highlight"))):
+            by_chunk[cid]["own_snippet"] = _match_snippet(own)
 
     for rank, hit in enumerate(vector_hits, start=1):
         cid = hit["_id"]
@@ -2281,7 +2286,7 @@ def _group_by_entity(
                 "entity_type": src.get("entity_type"),
                 "entity_id": src.get("entity_id"),
                 "title": src.get("title"),
-                "best_matched_chunk_id": c["chunk_id"],
+                "best_matched_chunk_id": shown_chunk_id(c["chunk_id"]),
                 "matched_chunk_types": [src.get("chunk_type")] if src.get("chunk_type") else [],
                 "snippet": src.get("snippet_text"),
                 "score": c["score"],
@@ -2321,6 +2326,7 @@ def _group_by_entity(
                 # on docs indexed before the field was written.
                 entry["task_status"] = src.get("task_status")
                 entry["task_display_id"] = src.get("task_display_id")
+                entry[WRITTEN_BY] = written_by(c)
             if "lexical_tier" in c:
                 entry["lexical_tier"] = c["lexical_tier"]
             if not for_agent and c.get("match_snippet"):
@@ -2344,6 +2350,7 @@ def _group_by_entity(
             ):
                 # This chunk is the entity's best match: show its text.
                 existing["_match_snippet"] = c["match_snippet"]
+                existing[WRITTEN_BY] = written_by(c)
             chunk_type = src.get("chunk_type")
             if chunk_type and chunk_type not in existing["matched_chunk_types"]:
                 existing["matched_chunk_types"].append(chunk_type)
@@ -2408,7 +2415,7 @@ def _finalize_context(rows: list[dict], viewer_terms: list[str], viewer_id: str)
 def _chunk_for_agent(c: dict) -> dict:
     src = c["source"]
     return {
-        "chunk_id": c["chunk_id"],
+        "chunk_id": shown_chunk_id(c["chunk_id"]),
         "chunk_type": src.get("chunk_type"),
         "text": src.get("search_text") or src.get("snippet_text") or "",
         "score": c["score"],

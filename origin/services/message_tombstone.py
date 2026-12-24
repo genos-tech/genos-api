@@ -67,17 +67,22 @@ def has_text(message: Message) -> bool:
     return (
         bool(message.body_text)
         or bool(message.body)
+        or bool((message.undelivered or {}).get("text"))
         or (tombstone_metadata(message.metadata) != (message.metadata or {}))
     )
 
 
 def has_text_q() -> Q:
     """The rows `has_text` is true for, as a query. Metadata is checked per row by the caller."""
-    return ~Q(body_text="") | (~Q(body=[]) & ~Q(body={}))
+    return (
+        ~Q(body_text="")
+        | (~Q(body=[]) & ~Q(body={}))
+        | Q(undelivered__isnull=False, undelivered__has_key="text")
+    )
 
 
 #: The fields a delete decides from and writes, read again under the row's lock.
-_LOCKED_FIELDS = ("deleted_at", "body", "body_text", "metadata")
+_LOCKED_FIELDS = ("deleted_at", "body", "body_text", "metadata", "undelivered")
 
 
 def tombstone_message(message: Message, *, now: datetime | None = None) -> bool:
@@ -104,7 +109,7 @@ def lock_row(message: Message) -> bool:
     # `no_key`: the lock an UPDATE of these fields takes anyway, so rows that point at the
     # message (reactions, replies) are not held up.
     stored = (
-        Message.objects.select_for_update(no_key=True)
+        Message.all_rows.select_for_update(no_key=True)
         .filter(pk=message.pk)
         .values(*_LOCKED_FIELDS)
         .first()
@@ -143,11 +148,16 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     message.body = []
     message.body_text = ""
     message.metadata = tombstone_metadata(message.metadata)
-    message.save(update_fields=["deleted_at", "body", "body_text", "metadata", "ts_updated_at"])
+    fields = ["deleted_at", "body", "body_text", "metadata", "ts_updated_at"]
+    if message.undelivered:
+        # The sender's own newer version goes too; the count of replies stays.
+        message.undelivered = {k: v for k, v in message.undelivered.items() if k != "text"} or None
+        fields.append("undelivered")
+    message.save(update_fields=fields)
     MessageMention.objects.filter(message=message).delete()
     # A deleted message is not pinned any more (MIP-2487).
     MessagePin.objects.filter(message=message).delete()
-    MessageAttachment.objects.filter(message=message).exclude(original_name="").update(
+    MessageAttachment.all_rows.filter(message=message).exclude(original_name="").update(
         original_name=""
     )
     # The cached digest of this message's thread quotes its text (MIP-1802).

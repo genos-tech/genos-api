@@ -55,7 +55,7 @@ def thread_link_is_unreadable(user_id, team_id, chat_id, thread_id) -> bool:
         if channel is None:
             return True
     if thread_uuid is not None:
-        message = Message.objects.filter(id=thread_uuid).select_related("channel").first()
+        message = Message.seen_by(user_id).filter(id=thread_uuid).select_related("channel").first()
         if message is None:
             return True
         if channel is None:

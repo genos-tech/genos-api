@@ -71,11 +71,15 @@ def _channel_by_uuid(chat_id: str) -> Channel | None:
         return None
 
 
-def _message_by_uuid(channel: Channel, message_id: str) -> Message | None:
+def _message_by_uuid(channel: Channel, message_id: str, user_id: str) -> Message | None:
     """Resolve a top-level (non-reply) `Message` by its UUID within a
     channel. Returns None for an unknown or malformed id."""
     try:
-        return Message.objects.filter(channel=channel, id=message_id, is_thread_reply=False).first()
+        return (
+            Message.seen_by(user_id)
+            .filter(channel=channel, id=message_id, is_thread_reply=False)
+            .first()
+        )
     except (ValidationError, ValueError, TypeError):
         return None
 
@@ -157,12 +161,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if thread_id is None:
         # Main-channel mode: the newest `limit` top-level messages, oldest-first.
         # `id` is the stable client-facing UUID; `body` is the JSONField.
-        qs = Message.objects.filter(
-            main_timeline_q(), channel=channel, deleted_at__isnull=True
-        ).select_related("sender")
+        qs = (
+            Message.seen_by(ctx.user_id)
+            .filter(main_timeline_q(), channel=channel, deleted_at__isnull=True)
+            .select_related("sender")
+        )
         if before:
             anchor_seq = (
-                Message.objects.filter(main_timeline_q(), channel=channel, id=before)
+                Message.seen_by(ctx.user_id)
+                .filter(main_timeline_q(), channel=channel, id=before)
                 .values_list("seq", flat=True)
                 .first()
             )
@@ -202,7 +209,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     else:
         # Thread mode: the root message (anchor, whose `id` == thread_id) +
         # its replies (rooted by `thread_root_id`).
-        root = _message_by_uuid(channel, thread_id)
+        root = _message_by_uuid(channel, thread_id, ctx.user_id)
         if root is not None and root.deleted_at is None:
             text = extract_text(root.body)
             if text:
@@ -218,7 +225,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 )
         if root is not None:
             replies = list(
-                Message.objects.filter(
+                Message.seen_by(ctx.user_id)
+                .filter(
                     channel=channel,
                     thread_root_id=root.id,
                     is_thread_reply=True,

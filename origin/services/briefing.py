@@ -470,12 +470,16 @@ def _requested_task_ids(
             continue  # a legacy numeric thread id names no message here
     if not by_thread:
         return set()
-    started = Message.objects.filter(
-        id__in=list(by_thread),
-        sender_id=me,
-        is_thread_reply=False,
-        deleted_at__isnull=True,
-    ).values_list("id", flat=True)
+    started = (
+        Message.seen_by(me)
+        .filter(
+            id__in=list(by_thread),
+            sender_id=me,
+            is_thread_reply=False,
+            deleted_at__isnull=True,
+        )
+        .values_list("id", flat=True)
+    )
     return {task_id for root_id in started for task_id in by_thread[root_id]}
 
 
@@ -580,7 +584,7 @@ def _changed_threads(ctx: ToolContext, win: Window, names: _Names) -> list[dict[
     task comment is not a reply: the task item tells it."""
     me = ctx.user_id
     readable_chat_ids = readable_chats_qs(ctx.team_id, me).values("id")
-    mine = Message.objects.filter(
+    mine = Message.seen_by(me).filter(
         sender_id=me, deleted_at__isnull=True, channel_id__in=readable_chat_ids
     )
     my_roots = mine.filter(thread_root__isnull=True, is_thread_reply=False).values("id")
@@ -674,7 +678,7 @@ def answers_in_chats(
         return empty
     me = ctx.user_id
     readable = readable_chats_qs(ctx.team_id, me).values("id")
-    top_level = Message.objects.filter(
+    top_level = Message.seen_by(me).filter(
         is_thread_reply=False, deleted_at__isnull=True, channel_id__in=readable
     )
     wrote = {
@@ -1076,12 +1080,14 @@ def _chat_mentions(ctx: ToolContext, now: datetime) -> list[dict[str, Any]]:
     chat_ids = {m["chat_id"] for m in mentions}
     oldest = min(m["ts"] for m in mentions if m.get("ts"))
     mine = list(
-        Message.objects.filter(
+        Message.seen_by(ctx.user_id)
+        .filter(
             sender_id=ctx.user_id,
             deleted_at__isnull=True,
             channel_id__in=chat_ids,
             ts_sent_at__gte=oldest,
-        ).values("channel_id", "thread_root_id", "ts_sent_at")
+        )
+        .values("channel_id", "thread_root_id", "ts_sent_at")
     )
 
     def answered(mention: dict[str, Any]) -> bool:
@@ -1741,7 +1747,8 @@ def _did_in(
     # Chats are counted, never read. A task comment is mirrored into the project chat as a
     # message and is already counted as a comment; a task's card is not something said.
     sent = (
-        Message.objects.filter(
+        Message.seen_by(me)
+        .filter(
             sender_id=me,
             deleted_at__isnull=True,
             task_id__isnull=True,

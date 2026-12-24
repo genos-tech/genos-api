@@ -57,6 +57,7 @@ from origin.search_engine.chunkers.base import (
     chat_entity_id,
     iso,
     make_snippet,
+    own_chunk_id,
 )
 from origin.search_engine.models import ThreadSummary
 from origin.search_engine.text_extraction import extract_text
@@ -134,7 +135,7 @@ def _iter_kind_chunks(
 
     if since is not None:
         dirty_channel_ids = set(
-            Message.objects.filter(channel__kind=kind_code, ts_updated_at__gte=since).values_list(
+            Message.all_rows.filter(channel__kind=kind_code, ts_updated_at__gte=since).values_list(
                 "channel_id", flat=True
             )
         )
@@ -174,9 +175,15 @@ def _iter_kind_chunks(
                 members_by_channel[row["channel_id"]].append(str(row["user_id"]))
 
     summarized = _load_summarized_threads()
+    by_reader = _chats_that_differ_by_reader(kind_code, channel_ids)
 
     for channel in channel_list:
         if not channel.team_id:
+            continue
+        if channel.id in by_reader:
+            yield from _emit_per_reader(
+                channel, label, sorted(members_by_channel.get(channel.id, []))
+            )
             continue
         # One channel's messages at a time (MIP-1868): loading every dirty
         # channel up front held all of them in memory at once.
@@ -229,6 +236,48 @@ def _iter_kind_chunks(
             summarized=summarized,
             scope=scope,
         )
+
+
+def _chats_that_differ_by_reader(kind_code: int, channel_ids: list) -> set:
+    """The direct messages holding something only its sender reads (`services/undelivered.py`)."""
+    if kind_code != CHAT_TYPE_DM:
+        return set()
+    from origin.services.undelivered import differs_by_reader_q  # noqa: PLC0415
+
+    return set(
+        Message.all_rows.filter(differs_by_reader_q(), channel_id__in=channel_ids).values_list(
+            "channel_id", flat=True
+        )
+    )
+
+
+def _emit_per_reader(channel: Channel, label: str, readers: list[str]) -> Iterator[EntityChunks]:
+    """The chat once for each of its people: a chunk carries the words of the messages around it,
+    so a shared one would hand one person's to the other. The entities are the usual ones, and
+    each chunk is readable by one person and named after them. Always whole, never a `_Scope`."""
+    # Every entity of the chat, so that one nobody reads any more loses its chunks.
+    everything = _live_messages(Message.all_rows.filter(channel_id=channel.id))
+    entities: dict[str, list[Chunk]] = {
+        entity.entity_id: [] for entity in _tombstone_channel(label, channel, everything)
+    }
+    for reader in readers:
+        messages = _live_messages(Message.seen_by(reader).filter(channel_id=channel.id))
+        for entity in _emit_channel_chunks(
+            channel=channel,
+            label=label,
+            team_id=str(channel.team_id),
+            acl_user_ids=[reader],
+            messages=messages,
+            project_id=None,
+            sender_names=_load_sender_names({m.sender_id for m in messages if m.sender_id}),
+            # The digest of a thread is made for everyone, so the window chunk stays.
+            summarized=set(),
+        ):
+            for chunk in entity.chunks:
+                chunk.chunk_id = own_chunk_id(reader, chunk.chunk_id)
+            entities.setdefault(entity.entity_id, []).extend(entity.chunks)
+    for entity_id, chunks in entities.items():
+        yield EntityChunks(entity_type="chat", entity_id=entity_id, chunks=chunks)
 
 
 class _Scope:
@@ -310,7 +359,8 @@ def _load_channel_messages(channel_id) -> list[Message]:
 
 
 def _live_messages(qs) -> list[Message]:
-    return list(
+    # A queryset for one reader is loaded in one go: `iterator` would leave their words out.
+    rows = (
         qs.filter(deleted_at__isnull=True)
         .only(
             "id",
@@ -324,10 +374,14 @@ def _live_messages(qs) -> list[Message]:
             "is_thread_reply",
             "ts_sent_at",
             "ts_updated_at",
+            "body_text",
+            "edited_at",
+            "reply_count",
+            "undelivered",
         )
         .order_by("seq")
-        .iterator(chunk_size=500)
     )
+    return list(rows if rows._reader_id else rows.iterator(chunk_size=500))
 
 
 def _tombstone_channel(label: str, channel: Channel, msgs: list[Message]) -> Iterator[EntityChunks]:

@@ -9,7 +9,7 @@ from origin.serializers.common.notification_serializers import (
     NotificationPreferenceSerializer,
     PushSubscriptionSerializer,
 )
-from origin.services import presence
+from origin.services import linked_app, presence
 from origin.services.external_grants import presence_team_ids_for_user
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.roster_fields import shown_location
@@ -111,6 +111,78 @@ class PresenceHeartbeatView(AuthenticatedAPIView):
         device_id = str(request.data.get("device_id") or "")[:64]
         presence.clear_visible(request.user.id, device_id)
         presence.clear_viewing(request.user.id, device_id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PresenceAppView(AuthenticatedAPIView):
+    """The Mac app says that it runs and can show cards, for the browser linked to it (MIP-3655).
+
+    POST on a short interval, DELETE when it stops. GET is asked by either of the two before a page
+    raises a card: does the other one take care of it? Only ever about the caller's own devices.
+    """
+
+    def get(self, request):
+        device_id = linked_app.device_id_of(request.GET.get("device_id"))
+        tag = str(request.GET.get("tag") or "")[:200]
+        just_left = request.GET.get("just_left") == "1"
+        quiet = bool(device_id) and linked_app.shown_elsewhere(
+            request.user, device_id, tag, just_left=just_left
+        )
+        return Response({"quiet": quiet}, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        device_id = linked_app.device_id_of(request.data.get("device_id"))
+        if not device_id:
+            return Response({"error": "device_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        # `card`: one that the server handed to it has arrived.
+        if card_id := linked_app.device_id_of(request.data.get("card")):
+            linked_app.app_has_card(request.user, device_id, card_id)
+        linked = linked_app.app_runs(request.user, device_id)
+        return Response({"linked": linked}, status=status.HTTP_200_OK)
+
+    def delete(self, request):
+        linked_app.app_stopped(request.user, linked_app.device_id_of(request.data.get("device_id")))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppLinkView(AuthenticatedAPIView):
+    """The link between a browser and the Mac app on the same computer (MIP-3655).
+
+    The browser POSTs `{device_id, side: "browser"}`, gets a `code` and opens the app with it; the
+    app POSTs `{device_id, side: "app", code}`, which makes the link. Both must be signed in as the
+    same person: the request is kept under the caller's own id. DELETE undoes it from either side.
+    """
+
+    def get(self, request):
+        device_id = linked_app.device_id_of(request.GET.get("device_id"))
+        links = linked_app.links_of(request.user)
+        return Response(
+            {
+                "linked": bool(device_id) and (device_id in links or device_id in links.values()),
+                "running": linked_app.is_app_running(request.user, device_id),
+                "appSeen": linked_app.app_seen(request.user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        device_id = linked_app.device_id_of(request.data.get("device_id"))
+        side = request.data.get("side")
+        if not device_id or side not in ("browser", "app"):
+            return Response(
+                {"error": "device_id and side are required."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        if side == "browser":
+            code = linked_app.want_link(request.user, device_id)
+            return Response({"linked": False, "code": code}, status=status.HTTP_202_ACCEPTED)
+        code = linked_app.device_id_of(request.data.get("code"))
+        linked = linked_app.accept_link(request.user, device_id, code)
+        return Response({"linked": linked}, status=status.HTTP_200_OK)
+
+    def delete(self, request):
+        device_id = linked_app.device_id_of(request.data.get("device_id"))
+        if device_id:
+            linked_app.unlink(request.user, device_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

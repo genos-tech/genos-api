@@ -128,7 +128,7 @@ EXEMPT: frozenset[tuple[str, str]] = frozenset()
 
 def _with_file(kind: Kind):
     """The kind's rows that hold a file."""
-    return kind.model._default_manager.exclude(**{kind.file_attname: ""}).exclude(
+    return kind.model._base_manager.exclude(**{kind.file_attname: ""}).exclude(
         **{f"{kind.file_attname}__isnull": True}
     )
 

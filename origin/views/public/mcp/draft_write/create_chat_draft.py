@@ -84,7 +84,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolError(str(exc))
     root = None
     if thread_id:
-        root = Message.objects.filter(id=thread_id, channel=channel).first()
+        root = Message.seen_by(user.id).filter(id=thread_id, channel=channel).first()
         if root is None:
             raise ToolError("Thread not found.")
 
