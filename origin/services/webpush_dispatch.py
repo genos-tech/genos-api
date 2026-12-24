@@ -361,7 +361,8 @@ def _queue_push(
     push surface (activities, inbox, …) stays consistent — duplicating it
     per-path is what produced the original notification gaps.
 
-    `presence_scope` chooses how a visible tab silences this push:
+    `presence_scope` chooses how a tab in use (Genos is the active window there, MIP-3654)
+    silences this push:
 
     * ``"device"`` (default) — skip only the devices being looked at.
       News about what someone ELSE did arrives at an unpredictable
@@ -389,6 +390,9 @@ def _queue_push(
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
     It never affects WHO is pushed.
+
+    The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
+    and stays in the computer's own list, like the cards the open page raises.
 
     `app_family` (`claude` | `chatgpt`, from `_app_family`) puts that app's mark on the card in
     place of the sender's avatar (`icon`) and as the status-bar glyph (`badge`); None, and any
@@ -427,7 +431,6 @@ def _queue_push(
         # else None (the SW falls back to the app icon). `badge` only with a mark.
         "icon": mark["icon"] if mark else _avatar_url(actor),
         **({"badge": mark["badge"]} if mark else {}),
-        "requireInteraction": True,
         "actions": [{"action": "open", "title": "Open"}],
     }
     logger.info(
@@ -717,6 +720,9 @@ def schedule_push_to_user(
     """Defer a one-off notification (push + email enqueue) to a single
     user not backed by an Activity or InboxItems row (e.g. the GM-join
     approval notice to the requester). Fires after commit; never raises.
+
+    `tag` names the event. When it also files an Inbox item, pass `inbox:<item_id>`: an open page
+    recognises the push by that tag and raises no second card (MIP-3654).
 
     `presence_scope` and `team_id` are forwarded to `_queue_push` — see its
     docstring. Notices about something the user started themselves want

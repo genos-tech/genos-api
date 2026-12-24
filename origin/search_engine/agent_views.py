@@ -2925,12 +2925,12 @@ def _push_run_complete(run, *, failed: bool) -> None:
     (`"user"`, so a visible device silences the user's other devices
     rather than just itself).
 
-    The page ALSO raises its own card for this category (it can't see the
-    gates below, so deferring would risk notifying nobody). The two are
-    kept from stacking by the shared `tag`: the frontend builds the same
-    `agent_run_done:<run_id>` string as its intent id, and a same-tag
-    notification replaces rather than adds. Change the format on one side
-    and the user starts getting two cards for one answer.
+    The page raises its own card when no push arrives within a few seconds
+    (it can't see the gates below, so relying on the push would risk
+    notifying nobody). It recognises the push by the shared `tag`: the
+    frontend builds the same `agent_run_done:<run_id>` string as its intent
+    id. A page's card and a push's card never replace each other, so change
+    the format on one side and the user gets two cards for one answer.
 
     Best-effort: never raises, and never affects the run's stored state.
     """
