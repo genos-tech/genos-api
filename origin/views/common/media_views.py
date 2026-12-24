@@ -57,6 +57,10 @@ warning exists for the next `upload_to` somebody adds: a new family
 fails closed and says so in the log, rather than silently inheriting
 world-readability.
 
+`?w=800` on a protected picture answers with a smaller copy of it
+(`small_pictures`, MIP-3613). The rule above runs on the path asked for;
+the copies under `_small/` are never served by their own path.
+
 ### One normalized string
 
 `serve_media` normalizes the path ONCE and uses that single value to
@@ -85,6 +89,7 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
+from origin.services import small_pictures
 from origin.services.session_auth import SessionJWTAuthentication
 
 logger = logging.getLogger(__name__)
@@ -280,6 +285,10 @@ def _may_read_media(clean: str, user_id) -> bool:
             return False
         return get_effective_role(user_id, note_type, note_id) is not None
 
+    # Reached only through the path of the original (`?w=`), which has a rule of its own.
+    if segments[0] == small_pictures.SMALL_ROOT:
+        return False
+
     logger.warning(
         "serve_media: no ACL mapped for prefix %r — denied. Add it to _may_read_media.",
         "/".join(segments[:2]),
@@ -291,6 +300,16 @@ def _private_cache(response):
     """Per-user answers: no shared cache may keep them, and the browser re-checks each use."""
     response["Cache-Control"] = "private, no-cache"
     return response
+
+
+def _small_copy_asked_for(request, clean, document_root):
+    """(path, content type, width) of the smaller copy `?w=` asks for, or None."""
+    asked = request.GET.get("w")
+    width = next((w for w in small_pictures.SMALL_WIDTHS if str(w) == asked), None)
+    if width is None:
+        return None
+    made = small_pictures.small_copy(str(document_root), clean, width)
+    return None if made is None else (*made, width)
 
 
 def serve_media(request, path, document_root=None):
@@ -338,8 +357,23 @@ def serve_media(request, path, document_root=None):
     # bodies still render normally — the header only affects
     # top-level navigation and `fetch`/XHR consumers (which we
     # already wrap with `URL.createObjectURL` in `downloadFile`).
-    response = _serve_static(request, clean, document_root=document_root)
+    #
+    # `?w=` is for `private` paths only: a smaller copy is made for a signed-in
+    # person who may read the picture, never for an anonymous request.
     filename = clean.rsplit("/", 1)[-1] or "download"
+    small = _small_copy_asked_for(request, clean, document_root) if private else None
+    if small is None:
+        response = _serve_static(request, clean, document_root=document_root)
+        if "w" in request.GET:
+            response["X-Media-Variant"] = "original"
+    else:
+        copy_name, content_type, width = small
+        response = _serve_static(request, copy_name, document_root=document_root)
+        if response.status_code == 200:  # a 304 carries no content type
+            response["Content-Type"] = content_type
+        response["X-Media-Variant"] = f"w{width}"
+        extension = "png" if content_type == "image/png" else "jpg"
+        filename = f"{posixpath.splitext(filename)[0]}.{extension}"
     ascii_fallback = filename.encode("ascii", "ignore").decode("ascii") or "download"
     response["Content-Disposition"] = (
         f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(filename)}"

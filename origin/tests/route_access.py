@@ -942,6 +942,9 @@ REGISTRY = {
     "origin.views.project.prj_views.ProjectTaskTemplateView": checked("_is_member"),
     "origin.views.project.prj_views.ProjectTemplateDefaultsView": checked("_is_member"),
     "origin.views.project.prj_views.ProjectsView": checked("team_standing"),
+    # views.public.mcp.html_upload (MIP-3440): a one-time token made by `upload_html_note` for one
+    # member, team, credential and target; the MCP's own gate and the save tool's checks then run
+    "origin.views.public.mcp.html_upload.HtmlUploadView": checked("is_team_member"),
     # views.public.mcp.views
     "origin.views.public.mcp.views.McpView": checked("is_team_member"),
     # views.public.secret_scanning_views
@@ -979,7 +982,9 @@ REGISTRY = {
     "origin.views.task.milestone_views.MilestoneAssigneesView": checked("is_project_member"),
     "origin.views.task.milestone_views.MilestoneFolderListView": checked("is_project_member"),
     "origin.views.task.milestone_views.MilestoneFolderView": checked("is_project_member"),
-    "origin.views.task.milestone_views.MilestoneView": checked("is_project_member"),
+    "origin.views.task.milestone_views.MilestoneView": checked(
+        "is_project_member", "can_access_task"
+    ),
     "origin.views.task.milestone_views.ProjectMilestonesView": checked("is_project_member"),
     # views.task.search_views
     "origin.views.task.search_views.GetSearchTeamTasksView": checked("is_project_member"),

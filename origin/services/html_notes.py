@@ -25,6 +25,8 @@ import logging
 import re
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
@@ -876,6 +878,28 @@ def _count_save(ctx: ToolContext, limits: html_note_limits.HtmlNoteLimits) -> No
         raise ToolError(str(refused)) from None
 
 
+_from_file: ContextVar[bool] = ContextVar("html_note_from_uploaded_file", default=False)
+
+
+@contextmanager
+def page_from_uploaded_file():
+    """The page being saved arrived as a file (MIP-3440), so a fix is sent the same way."""
+    token = _from_file.set(True)
+    try:
+        yield
+    finally:
+        _from_file.reset(token)
+
+
+def _how_to_resend(note_id: int) -> str:
+    if _from_file.get():
+        return (
+            f"fix the file, call `upload_html_note` with `note_id` {note_id} and send it to the "
+            "new address."
+        )
+    return f"call `save_html_note` again with `note_id` {note_id} and the corrected page."
+
+
 def _answer(
     *,
     prepared: PreparedHtml,
@@ -910,8 +934,7 @@ def _answer(
     if warnings:
         out["suggestions"] = suggestions_for(warnings)
         out["next_step"] = (
-            "The page was saved as it is. To fix these, call `save_html_note` again with "
-            f"`note_id` {note.note_id} and the corrected page."
+            f"The page was saved as it is. To fix these, {_how_to_resend(note.note_id)}"
         )
     else:
         out["next_step"] = "The page was saved and the scan found nothing to fix."
@@ -976,13 +999,8 @@ def _tag_saved_page(result: dict[str, Any], tag_names: list[str], ctx: ToolConte
         result["__summary__"] += f" [tags: {', '.join(saved)}]"
 
 
-def _replace_page(
-    args: dict[str, Any],
-    ctx: ToolContext,
-    limits: html_note_limits.HtmlNoteLimits,
-    *,
-    server_rendered: bool,
-) -> dict[str, Any]:
+def check_replaceable(args: dict[str, Any], ctx: ToolContext):
+    """The HTML note `args` names, when this member may replace its page now; else the refusal."""
     ref = load_readable_note(args, ctx)
     note = ref.note
     if getattr(note, "body_format", BODY_FORMAT_BLOCKNOTE) != BODY_FORMAT_HTML:
@@ -1005,6 +1023,18 @@ def _replace_page(
         )
     if why := archived_note_refusal(ref.family, ref.note_id, ctx.user_id):
         raise ToolError(f"{why} Nothing was changed.")
+    return ref
+
+
+def _replace_page(
+    args: dict[str, Any],
+    ctx: ToolContext,
+    limits: html_note_limits.HtmlNoteLimits,
+    *,
+    server_rendered: bool,
+) -> dict[str, Any]:
+    ref = check_replaceable(args, ctx)
+    note = ref.note
     # The new version counts against the note OWNER's storage (nobody's, for a note whose owner's
     # account is gone). For someone else's note the save is counted BEFORE the check: a refusal
     # tells an editor that the owner is nearly full, so asking must not be free.
@@ -1058,13 +1088,8 @@ def _replace_page(
     return result
 
 
-def _create_page(
-    args: dict[str, Any],
-    ctx: ToolContext,
-    limits: html_note_limits.HtmlNoteLimits,
-    *,
-    server_rendered: bool,
-) -> dict[str, Any]:
+def check_new_target(args: dict[str, Any], ctx: ToolContext) -> tuple[str, int | None]:
+    """The kind of note a new page is for, and its folder; else the refusal."""
     note_type = normalize_note_type(args.get("note_type"))
     if note_type == "shared":
         raise ToolError(
@@ -1072,7 +1097,17 @@ def _create_page(
             "note_type='personal' for a note private to you, or 'team' for one in a Team Notes "
             "folder."
         )
-    folder_id = _resolve_folder_id(args, note_type, ctx)
+    return note_type, _resolve_folder_id(args, note_type, ctx)
+
+
+def _create_page(
+    args: dict[str, Any],
+    ctx: ToolContext,
+    limits: html_note_limits.HtmlNoteLimits,
+    *,
+    server_rendered: bool,
+) -> dict[str, Any]:
+    note_type, folder_id = check_new_target(args, ctx)
     allowed, _used, note_limit = check_remaining_monthly(ctx.user_id, NOTE_CREATE_KEY)
     if not allowed:
         raise ToolError(

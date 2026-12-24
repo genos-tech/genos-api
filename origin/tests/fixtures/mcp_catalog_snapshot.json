@@ -414,6 +414,12 @@
     "switch": "HTML_NOTES"
   },
   {
+    "name": "upload_html_note",
+    "write": true,
+    "destructive": false,
+    "switch": "HTML_NOTE_UPLOAD"
+  },
+  {
     "name": "update_note",
     "write": true,
     "destructive": false,

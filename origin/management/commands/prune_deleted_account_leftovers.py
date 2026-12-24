@@ -3,6 +3,7 @@
 Account deletion now removes the person's email outbox, inbox, reminders, flags, pins, reactions,
 mention rows, recents, to-do schedules, folder favorites, quota counters and feature grants, and
 blanks the "who generated this" id on shared summaries (`services/deleted_account_leftovers`).
+The Genos Hub public profile (handle and display name, MIP-3714) is removed the same way.
 Accounts deleted BEFORE that left those rows behind (the account is soft-deleted, so no foreign
 key cascaded). This finds and removes them: only rows of accounts that are deleted.
 
