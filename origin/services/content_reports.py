@@ -9,6 +9,9 @@ support sees it when nobody in the team can answer it any more.
 WHO MAY READ ONE. `readable_reports`, and nothing else: every read and every answer starts from it.
 The reported person never may, whatever their role. To anybody else a report does not exist.
 
+WHAT AN ANSWER DOES. `answer` only closes the report ("nothing had to change", or "handled", such as
+after the person was removed from the team). `delete_item` deletes the reported item and closes it.
+
 WHAT IS KEPT. See `models/common/content_report_models.py`. The private words are only in
 `ContentReportText`; the security log gets the report's id.
 """
@@ -38,13 +41,14 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.services.member_roles import EDITOR
 from origin.services.report_and_block import NotFound, Refused
+from origin.services.reported_item_delete import delete_reported_item, same_item
 from origin.services.reported_items import ReportedItem, find_item
 from origin.services.security_events import record_security_event
 
 REPORTS_PER_DAY = 20
 MAX_NOTE_CHARS = 1000
 
-# What a person can answer. `ITEM_DELETED` is not here: only deleting the item sets it.
+# What a person can answer. `ITEM_DELETED` is not here: only `delete_item` sets it.
 ANSWERS = (ReportOutcome.KEPT, ReportOutcome.HANDLED)
 
 
@@ -235,12 +239,62 @@ def answer(user, report_id, outcome: Any) -> ContentReport:
             raise NotFound
         if outcome not in ANSWERS:
             raise Refused(f"`outcome` must be one of: {', '.join(ANSWERS)}.")
-        if report.status != ReportStatus.OPEN:
-            raise Refused("This report was already answered.", status=409, code="already_answered")
-        report.status = ReportStatus.ANSWERED
-        report.outcome = outcome
-        report.answered_by = user
-        report.answered_at = timezone.now()
-        report.save(update_fields=["status", "outcome", "answered_by", "answered_at"])
-        _log(SecurityAction.REPORT_ANSWERED, user, report, outcome=outcome)
+        _must_be_open(report)
+        _close(user, report, outcome)
     return get_report(user, report_id)
+
+
+def delete_item(user, report_id) -> ContentReport:
+    """Delete the reported item and close the report, both or neither.
+
+    The right to delete is this report: it must be open and `user` must be allowed to answer it,
+    and only the item it names is deleted (`reported_item_delete`), also in a chat, task or note
+    that `user` cannot open. An item that is gone already closes the report the same way.
+
+    Other open reports of the same item are answered with it when `user` may answer them; one that
+    only Genos support may answer stays open for support."""
+    with transaction.atomic():
+        found = readable_reports(user).filter(pk=report_id).first()
+        if found is None:
+            raise NotFound
+        # In one order, so that two people answering two reports of one item cannot block each other.
+        locked = {
+            r.pk: r
+            for r in readable_reports(user)
+            .select_for_update(of=("self",))
+            .filter(Q(pk=found.pk) | (same_item(found) & Q(status=ReportStatus.OPEN)))
+            .order_by("pk")
+        }
+        report = locked.get(found.pk)
+        if report is None:
+            raise NotFound
+        _must_be_open(report)
+        # Support works for Genos, not in the team: the team's history does not name them.
+        for_the_team = report.audience == ReportAudience.TEAM
+        deleted = delete_reported_item(
+            report, named=for_the_team and user.pk in _team_manager_ids(report.team_id)
+        )
+        for each in locked.values():
+            if each.status == ReportStatus.OPEN:
+                _close(
+                    user,
+                    each,
+                    ReportOutcome.ITEM_DELETED,
+                    **({} if deleted else {"item": "already_gone"}),
+                )
+    return get_report(user, report_id)
+
+
+def _must_be_open(report: ContentReport) -> None:
+    if report.status != ReportStatus.OPEN:
+        raise Refused("This report was already answered.", status=409, code="already_answered")
+
+
+def _close(user, report: ContentReport, outcome: str, **metadata: str) -> None:
+    """The one place a report is answered. `report` is locked and open."""
+    report.status = ReportStatus.ANSWERED
+    report.outcome = outcome
+    report.answered_by = user
+    report.answered_at = timezone.now()
+    report.save(update_fields=["status", "outcome", "answered_by", "answered_at"])
+    _log(SecurityAction.REPORT_ANSWERED, user, report, outcome=outcome, **metadata)

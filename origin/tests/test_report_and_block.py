@@ -147,7 +147,8 @@ class Base(BaseAPITestCase):
                 user, "post", f"{REPORTS}{report.pk}/answer/", {"outcome": "handled"}
             )
             missing = self.call(user, "get", f"{REPORTS}{uuid.uuid4()}/")
-            for res in (one, answer):
+            delete = self.call(user, "post", f"{REPORTS}{report.pk}/delete-item/", {})
+            for res in (one, answer, delete):
                 self.assertEqual((res.status_code, res.data), (404, missing.data))
         else:
             self.assertEqual(one.status_code, 200)
@@ -163,6 +164,7 @@ class SwitchTests(Base):
             ("post", REPORTS),
             ("get", report),
             ("post", f"{report}answer/"),
+            ("post", f"{report}delete-item/"),
             ("get", BLOCKS),
             ("post", BLOCKS),
             ("delete", f"{BLOCKS}{self.viktor.pk}/"),
