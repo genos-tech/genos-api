@@ -32,6 +32,8 @@ REQUEST_KIND = "content_report"
 RESULT_KIND = "content_report_result"
 
 _NOTICE = 0
+# `request_status` of a request taken back; the row is deleted as well, so no app shows it.
+_WITHDRAWN = "withdrawn"
 
 # English and Japanese; every other language reads the English one.
 _ITEMS = {
@@ -138,6 +140,29 @@ def ask_managers(report: ContentReport, manager_ids: Iterable) -> int:
             request_status="pending",
         )
     return len(wanted)
+
+
+def sync_requests(report: ContentReport, manager_ids: Iterable) -> None:
+    """The open requests follow who may answer today: a new owner or editor is asked, the request of
+    somebody who is none any more leaves their Inbox, and is back when they are one again. One the
+    person removed from their Inbox themselves stays removed.
+
+    A new row is pushed and mailed only from a service that can do so. The `ops-alert-tick` cron
+    cannot: there the row waits in the Inbox."""
+    managers = set(manager_ids) - {report.reporter_id, report.reported_user_id}
+    ask_managers(report, managers)
+    rows = _requests(report)
+    update_inbox_rows(
+        rows.filter(request_status=_WITHDRAWN, receiver_id__in=managers),
+        request_status="pending",
+        is_deleted=False,
+        is_read=False,
+    )
+    update_inbox_rows(
+        rows.filter(request_status="pending", is_deleted=False).exclude(receiver_id__in=managers),
+        request_status=_WITHDRAWN,
+        is_deleted=True,
+    )
 
 
 def close_requests(report: ContentReport) -> None:

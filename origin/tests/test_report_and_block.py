@@ -181,9 +181,12 @@ class SwitchTests(Base):
             config = self.call(self.owner, "get", CONFIG)
         self.assertEqual(config.status_code, 200)
         self.assertNotIn("report_and_block", config.data)
+        self.assertNotIn("report_reasons_to_support", config.data)
 
     def test_with_the_switch_on_the_config_names_it(self):
-        self.assertIs(self.call(self.mika, "get", CONFIG).data["report_and_block"], True)
+        config = self.call(self.mika, "get", CONFIG).data
+        self.assertIs(config["report_and_block"], True)
+        self.assertEqual(config["report_reasons_to_support"], ["hate", "sexual"])
 
     def test_a_person_must_be_signed_in_and_an_api_key_is_not_enough(self):
         key = generate_key()
@@ -484,7 +487,9 @@ class LimitTests(Base):
         self.assertTrue(self.visible_to(self.support, first))
         self.assertTrue(self.visible_to(self.editor, first))
         events = SecurityEvent.objects.filter(target_id=str(first.pk)).order_by("event_id")
-        self.assertEqual([e.metadata for e in events], [{}, {"passed_on": "support"}])
+        self.assertEqual(
+            [e.metadata for e in events], [{}, {"passed_on": "support", "why": "reporter"}]
+        )
 
     def test_it_is_passed_on_when_the_author_became_an_editor(self):
         message = self.message()

@@ -1,7 +1,8 @@
 """Report content or a person, block a person, and a team's allowed words (MIP-3627).
 
     POST   /api/v3/reports/                              report something you can open
-    GET    /api/v3/reports/?status=&teamId=&before=      the reports you may answer
+    GET    /api/v3/reports/?status=&teamId=&queue=&before=   the reports you may answer; `queue`
+                                                         ("team" or "support") for one list of them
     GET    /api/v3/reports/{id}/                         one of them, with the copied item
     POST   /api/v3/reports/{id}/answer/                  close it: {"outcome": "kept" | "handled"}
     POST   /api/v3/reports/{id}/delete-item/             delete the reported item and close it
@@ -138,7 +139,11 @@ class ReportsView(_Base):
         if wanted not in ReportStatus.values:
             raise Refused(f"`status` must be one of: {', '.join(ReportStatus.values)}.")
         readable = content_reports.readable_reports(request.user)
-        reports = readable.filter(status=wanted)
+        queue = request.query_params.get("queue")
+        if queue is not None and queue not in ReportAudience.values:
+            raise Refused(f"`queue` must be one of: {', '.join(ReportAudience.values)}.")
+        reports = content_reports.in_queue(request.user, queue) if queue else readable
+        reports = reports.filter(status=wanted)
         wanted_team = request.query_params.get("teamId")
         if wanted_team is not None:
             team_id = as_uuid(wanted_team)
