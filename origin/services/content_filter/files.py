@@ -11,8 +11,9 @@ import os
 
 PROGRAM_ENDINGS = frozenset(
     {
-        # programs and installers
-        *("exe", "com", "scr", "pif", "cpl", "gadget", "application"),
+        # Programs and installers. Not `com`, which ends a web address too: today's Windows starts
+        # one only when its content is a program's, and that is found by content.
+        *("exe", "scr", "pif", "cpl", "gadget", "application"),
         *("msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller"),
         # scripts that Windows runs
         *("bat", "cmd", "vbs", "vbe", "jse", "wsf", "wsh", "hta"),

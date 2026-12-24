@@ -275,7 +275,7 @@ class FileTests(BaseAPITestCase):
 
     @override_settings(REPORT_AND_BLOCK_ENABLED=True)
     def test_a_file_in_a_message_cannot_be_renamed_to_a_program(self):
-        for name, kind in (("invoice.bat", content_filter.FILE), ("invoice.txt", None)):
+        for name, kind in (("a.bat", content_filter.FILE), ("a.txt", None), ("by x.com", None)):
             body = [{"type": "file", "props": {"url": "/media/a", "name": name}, "children": []}]
             refusal = content_filter.check_text(body, team_id=None)
             self.assertEqual(refusal and refusal.kind, kind)
