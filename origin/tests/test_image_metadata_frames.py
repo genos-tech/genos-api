@@ -293,13 +293,16 @@ class MultiPictureJpegTests(SimpleTestCase):
             self.assertFalse(strip_image_metadata(f))
         self.assertEqual(_read(f), data)
 
-    def test_a_picture_too_large_to_decode_is_kept_as_it_came(self):
+    def test_a_picture_too_large_to_decode_is_cleaned_without_decoding(self):
         data = _resize_jpeg_header(make_mpo(), 20_000)
         f = _file("a.jpg", data)
-        with self.assertLogs(_LOGGER, level="WARNING") as logs:
-            self.assertFalse(strip_image_metadata(f))
+        with self.assertLogs(_LOGGER, level="INFO") as logs:
+            self.assertTrue(strip_image_metadata(f))
         self.assertIn("DecompressionBombError", logs.output[0])
-        self.assertEqual(_read(f), data)
+        out = _read(f)
+        for secret in _SECRETS:
+            self.assertNotIn(secret, out)
+        self.assertNotIn(b"MPF\x00", out)
 
     def test_an_upload_held_on_disk_is_rewritten_too(self):
         data = make_mpo()
@@ -476,13 +479,17 @@ class MultiPictureHeicTests(SimpleTestCase):
         for secret in _SECRETS:
             self.assertNotIn(secret, _read(f))
 
-    def test_too_many_pictures_are_kept_as_they_came_and_logged(self):
+    def test_too_many_pictures_to_write_again_are_cleaned_in_place(self):
         data = make_heic(9, primary=0)
         f = _file("a.heic", data)
-        with self.assertLogs(_LOGGER, level="WARNING") as logs:
-            self.assertFalse(strip_image_metadata(f))
+        with self.assertLogs(_LOGGER, level="INFO") as logs:
+            self.assertTrue(strip_image_metadata(f))
         self.assertIn("9 pictures", logs.output[0])
-        self.assertEqual(_read(f), data)
+        out = _read(f)
+        for secret in _SECRETS:
+            self.assertNotIn(secret, out)
+        with Image.open(io.BytesIO(out)) as im:
+            self.assertEqual(im.n_frames, 9)
 
 
 @override_settings(MEDIA_ROOT=_MEDIA_ROOT)
@@ -545,13 +552,20 @@ class UploadTests(BaseAPITestCase):
             self.assertNotIn(secret, stored)
         self.assertEqual(attachment.size_bytes, len(stored))
 
-    def test_an_upload_never_fails_for_a_broken_or_very_large_picture(self):
+    def test_an_upload_never_fails_for_a_broken_picture(self):
         for name, data in (
             ("cut.jpg", make_mpo()[:200]),
             ("cut.webp", make_animated_webp()[:-7]),
-            ("huge.jpg", _resize_jpeg_header(make_mpo(), 20_000)),
         ):
             with self.subTest(name), self.assertLogs(_LOGGER, level="WARNING"):
                 stored, _ = self._chat_file(name, data)
                 self.assertEqual(stored, data)
                 self.assertEqual(self._avatar(name, data), data)
+
+    def test_a_very_large_picture_is_stored_without_its_metadata(self):
+        data = _resize_jpeg_header(make_mpo(), 20_000)
+        stored, attachment = self._chat_file("huge.jpg", data)
+        for out in (stored, self._avatar("huge.jpg", data)):
+            for secret in _SECRETS:
+                self.assertNotIn(secret, out)
+        self.assertEqual(attachment.size_bytes, len(stored))

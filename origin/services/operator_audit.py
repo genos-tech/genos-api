@@ -107,6 +107,9 @@ ALLOWED_WITHOUT_ARGS = frozenset(
         # ALERTS.md "Skill moderation": the queue (ids, names, reasons, a staff count). `--show`
         # prints a skill's text and the reports, and a decision changes it: both alert.
         "skills_moderate",
+        # The reports of content that wait for Genos support (ids, kinds, reasons, times, a staff
+        # count). `--show` prints private words and an answer changes data: both alert.
+        "reports_moderate",
         # Not typed by a person: the backend-django pre-deploy step and the reindexer cron's
         # entrypoint run it bare, without `--heartbeat`. `--recreate` destroys the index.
         "opensearch_setup",

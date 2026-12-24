@@ -1,20 +1,24 @@
-"""Take the metadata chunks out of an animated PNG or WebP (MIP-3612).
+"""Take the metadata out of a JPEG, PNG or WebP without decoding it.
 
-Writing an animation anew through Pillow can change its frames, times or
-pixels. Its metadata sits in chunks of its own, so those are left out and
-every other byte of the picture is copied as it came.
+Used where a picture is not written anew through Pillow: an animation,
+whose frames, times or pixels that could change (MIP-3612), and a picture
+that is too large or too damaged to decode. Metadata sits in segments or
+chunks of its own, so those are left out and the picture data is copied as
+it came. The memory used is a copy of the file, whatever its size in pixels.
 
-Only the chunks that change how the picture looks or moves are kept. The
+Only the parts that change how the picture looks or moves are kept. The
 orientation is one of those things: where the EXIF block says the picture
 is turned, a new block holding that one tag takes its place.
 
-Each function returns None when the file is not an animation or does not
-parse exactly; the caller decides what happens then. Bytes after the end
-of the picture are not part of it and are dropped.
+Each function returns None when the file does not parse (the `animated`
+ones also when it is not an animation); the caller decides what happens
+then. Bytes after the end of the picture are not part of it and are
+dropped.
 """
 
 from __future__ import annotations
 
+import re
 import zlib
 
 from PIL import Image
@@ -36,6 +40,17 @@ _WEBP_FRAME_KEEP = frozenset((b"ALPH", b"VP8 ", b"VP8L"))
 _WEBP_FRAME_HEADER = 16
 _WEBP_EXIF_FLAG = 0x08
 _WEBP_XMP_FLAG = 0x04
+_WEBP_PICTURE = frozenset((b"VP8 ", b"VP8L", b"ANMF"))
+
+# JPEG: a marker. `FF 00` is a data byte, `FF D0` to `FF D7` sit inside the
+# picture data, and `FF FF` is fill.
+_JPEG_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+_SOI, _EOI, _SOS, _TEM = 0xD8, 0xD9, 0xDA, 0x01
+_APP0, _APP1, _APP2, _APP14 = 0xE0, 0xE1, 0xE2, 0xEE
+# Frame headers, tables and scans (F7 and F8 are those of JPEG-LS).
+_JPEG_KEEP = frozenset((*range(0xC0, 0xD0), *range(0xDA, 0xE0), 0xF7, 0xF8))
+# Application segments that say how the colours are to be read.
+_JPEG_COLOUR = {_APP2: b"ICC_PROFILE\x00", _APP14: b"Adobe"}
 
 
 def _orientation_only(exif: bytes) -> bytes | None:
@@ -52,6 +67,63 @@ def _orientation_only(exif: bytes) -> bytes | None:
         return kept.tobytes().removeprefix(b"Exif\x00\x00")
     except Exception:  # noqa: BLE001 - an unreadable block turns nothing
         return None
+
+
+def _jpeg_segment(marker: int, payload: bytes) -> bytes:
+    return bytes((0xFF, marker)) + (len(payload) + 2).to_bytes(2, "big") + payload
+
+
+def strip_jpeg(data: bytes) -> bytes | None:
+    """The first picture of the JPEG in `data` without its metadata segments.
+
+    A file that is cut off inside its picture data keeps all of that data.
+    """
+    view = memoryview(data)
+    out: list[bytes | memoryview] = [b"\xff\xd8"]
+    pos = 2
+    scans = in_scan = exif_read = False
+    for _ in range(_MAX_CHUNKS):
+        found = _JPEG_MARKER.search(data, pos)
+        if found is None:
+            if in_scan:
+                out.append(view[pos:])
+            break
+        start = found.start()
+        if in_scan:
+            out.append(view[pos:start])
+        marker = data[start + 1]
+        if marker == _EOI:
+            out.append(b"\xff\xd9")
+            break
+        if marker in (_SOI, _TEM):  # no length follows
+            pos = start + 2
+            continue
+        if start + 4 > len(data):
+            break
+        length = int.from_bytes(data[start + 2 : start + 4], "big")
+        if length < 2:
+            return None
+        pos = start + 2 + length
+        segment = view[start:pos]  # shorter in a file that is cut off
+        payload = segment[4:]
+        in_scan = marker == _SOS
+        scans = scans or in_scan
+        if marker in _JPEG_KEEP:
+            out.append(segment)
+        elif marker == _APP0 and payload[:5] == b"JFIF\x00" and len(payload) >= 12:
+            # The header without the small copy of the picture it may carry.
+            out.append(_jpeg_segment(_APP0, bytes(payload[:12]) + b"\x00\x00"))
+        elif (
+            marker in _JPEG_COLOUR and payload[: len(_JPEG_COLOUR[marker])] == _JPEG_COLOUR[marker]
+        ):
+            out.append(segment)
+        elif marker == _APP1 and payload[:5] == b"Exif\x00" and not (exif_read or scans):
+            exif_read = True
+            if tiff := _orientation_only(bytes(payload)):
+                out.append(_jpeg_segment(_APP1, b"Exif\x00\x00" + tiff))
+    else:
+        return None
+    return b"".join(out) if scans else None
 
 
 def _png_chunks(data: bytes) -> list[tuple[bytes, memoryview]] | None:
@@ -78,10 +150,20 @@ def _png_chunk(kind: bytes, payload: bytes) -> bytes:
 
 
 def strip_animated_png(data: bytes) -> bytes | None:
-    """The animated PNG in `data` without its metadata chunks."""
+    """`strip_png` for an animation only."""
     chunks = _png_chunks(data)
     if chunks is None or not any(kind == b"acTL" for kind, _ in chunks):
         return None
+    return _without_png_metadata(chunks)
+
+
+def strip_png(data: bytes) -> bytes | None:
+    """The PNG in `data` without its metadata chunks."""
+    chunks = _png_chunks(data)
+    return None if chunks is None else _without_png_metadata(chunks)
+
+
+def _without_png_metadata(chunks: list[tuple[bytes, memoryview]]) -> bytes:
     out: list[bytes | memoryview] = [_PNG_SIGNATURE]
     for kind, chunk in chunks:
         if kind == b"eXIf":
@@ -127,19 +209,40 @@ def _webp_frame(chunk: memoryview) -> bytes | memoryview | None:
 
 
 def strip_animated_webp(data: bytes) -> bytes | None:
-    """The animated WebP in `data` without its metadata chunks."""
+    """`strip_webp` for an animation only."""
+    chunks = _webp_file_chunks(data)
+    if chunks is None or not any(kind == b"ANIM" for kind, _ in chunks):
+        return None
+    # An animation starts with the VP8X header.
+    return _without_webp_metadata(chunks) if chunks[0][0] == b"VP8X" else None
+
+
+def strip_webp(data: bytes) -> bytes | None:
+    """The WebP in `data` without its metadata chunks."""
+    chunks = _webp_file_chunks(data)
+    return None if chunks is None else _without_webp_metadata(chunks)
+
+
+def _webp_file_chunks(data: bytes) -> list[tuple[bytes, memoryview]] | None:
+    """The chunks of a WebP that holds a picture, or None when it does not parse."""
     chunks = _webp_chunks(data, 12, 8 + int.from_bytes(data[4:8], "little"))
-    # An animation starts with the 10-byte VP8X header, which carries the flags.
-    if not chunks or chunks[0][0] != b"VP8X" or len(chunks[0][1]) != 18:
+    if not chunks or not any(kind in _WEBP_PICTURE for kind, _ in chunks):
         return None
-    if not any(kind == b"ANIM" for kind, _ in chunks):
+    # The extended header is 10 bytes and carries the flags.
+    if chunks[0][0] == b"VP8X" and len(chunks[0][1]) != 18:
         return None
+    return chunks
+
+
+def _without_webp_metadata(chunks: list[tuple[bytes, memoryview]]) -> bytes | None:
+    extended = chunks[0][0] == b"VP8X"
     body: list[bytes | memoryview] = []
     flags = 0
-    for kind, chunk in chunks[1:]:
+    for kind, chunk in chunks[1:] if extended else chunks:
         if kind == b"EXIF":
             size = int.from_bytes(chunk[4:8], "little")
-            if tiff := _orientation_only(bytes(chunk[8 : 8 + size])):
+            tiff = _orientation_only(bytes(chunk[8 : 8 + size]))
+            if tiff and extended:
                 body.append(_webp_chunk(b"EXIF", tiff))
                 flags = _WEBP_EXIF_FLAG
         elif kind == b"ANMF":
@@ -149,7 +252,9 @@ def strip_animated_webp(data: bytes) -> bytes | None:
             body.append(frame)
         elif kind in _WEBP_KEEP:
             body.append(chunk)
-    header = bytearray(chunks[0][1])
-    header[8] = (header[8] & ~(_WEBP_EXIF_FLAG | _WEBP_XMP_FLAG)) | flags
-    payload = b"".join([b"WEBP", header, *body])
+    if extended:
+        header = bytearray(chunks[0][1])
+        header[8] = (header[8] & ~(_WEBP_EXIF_FLAG | _WEBP_XMP_FLAG)) | flags
+        body.insert(0, header)
+    payload = b"".join([b"WEBP", *body])
     return b"RIFF" + len(payload).to_bytes(4, "little") + payload

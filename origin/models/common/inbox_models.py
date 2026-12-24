@@ -15,6 +15,9 @@ ACTIVITY_INBOX_ITEM_TYPES = frozenset({0, 6, 9, 10})
 # `item_type` of the report a member's schedule filed (see the map on `InboxItems.item_type`).
 ITEM_TYPE_GENOS_REPORT = 10
 
+# `item_type` of the request to answer a report of content or a person.
+ITEM_TYPE_CONTENT_REPORT = 11
+
 # `item_type` of the proactive Genos digest. RETIRED (MIP-1968): nothing files it any more, but
 # the items already delivered stay readable.
 ITEM_TYPE_GENOS_DIGEST = 6
@@ -84,13 +87,19 @@ class InboxItems(models.Model):
     #       link?}]}]} (text is the one-line summary) and `item_optionals`
     #       {kind, schedule_id, job, run_at?}. Not a request, so
     #       `request_status` is "". Activities half, with 0, 6 and 9)
+    #   11: "content report" (somebody reported a message, a comment, a note or a
+    #       person: origin/services/report_notices.py; `receiver` is an owner or
+    #       editor of the team, `sender` is NULL, `item_body` is BlockNote
+    #       paragraphs that name nobody, and `item_optionals` {kind, report_id}.
+    #       Read and answered at /api/v3/reports/<report_id>/; "approved" means
+    #       that somebody answered it)
     # }
     #########################################################
     item_type = models.IntegerField(blank=False)
     item_optionals = models.JSONField(blank=True, null=True)
     is_read = models.BooleanField(default=False)
     #########################################################
-    # request_status: only relevant for request items (item_type 1-5, 7-8; never 0, 6, 9 or 10)
+    # request_status: only relevant for request items (item_type 1-5, 7-8, 11; never 0, 6, 9 or 10)
     #   "pending"  = waiting for action
     #   "approved" = approved by owner
     #   "rejected" = rejected by owner
