@@ -10,8 +10,12 @@ Read-path enforcement in `message_views.py`:
   - Paid tiers (retention None) get byte-identical responses — no
     `retention` key.
 
+  - The chat list row and the single chat (`channel_views.py`, MIP-3607)
+    leave older messages out of the preview, the unread count and the
+    unread mention.
+
 Quota numbers from `TEST_QUOTAS`: free = 90 days, pro/max/ent = None.
-The SHIPPED default is None for every tier (dark) — covered by the
+The SHIPPED table (free 180 days, pro unlimited) is covered by the
 final test class.
 """
 
@@ -26,6 +30,7 @@ from origin.models.chat.unified_models import (
     ChannelKind,
     ChannelMember,
     Message,
+    MessageMention,
     MessageReaction,
 )
 from origin.search_engine import quota
@@ -183,3 +188,86 @@ class ShippedDefaultsRetentionTests(RetentionTestBase):
         res = self.delta()
         self.assertEqual(self.message_texts(res), ["ancient"])
         self.assertNotIn("retention", res.data)
+
+
+@override_settings(SEARCH_ENGINE=_search_engine_with_quotas(TEST_QUOTAS))
+class ChatListRetentionTests(RetentionTestBase):
+    """The chat list row and the single chat follow the window too (MIP-3607): the preview
+    line, the unread count and the unread mention never stand for a message the reader cannot
+    open. The messages are the other member's, so they are unread and can name the reader."""
+
+    def received(self, text, *, days_ago=0, thread_root=None, names_reader=False):
+        msg = self.make_message(text, days_ago=days_ago, thread_root=thread_root)
+        Message.objects.filter(pk=msg.pk).update(sender=self.user2)
+        if names_reader:
+            MessageMention.objects.create(message=msg, mentioned_user=self.user)
+        return msg
+
+    def row(self):
+        res = self.client.get("/api/v3/channels/")
+        self.assertEqual(res.status_code, 200, res.data)
+        (row,) = [c for c in res.data["channels"] if c["id"] == str(self.channel.id)]
+        return row
+
+    def single(self):
+        res = self.client.get(f"/api/v3/channels/{self.channel.id}/")
+        self.assertEqual(res.status_code, 200, res.data)
+        return res.data["channel"]
+
+    @staticmethod
+    def preview(channel):
+        latest = channel["latestMessage"]
+        return latest and latest["bodyText"]
+
+    def test_a_chat_with_only_older_messages_shows_nothing_of_them(self):
+        root = self.received("ancient", days_ago=120, names_reader=True)
+        self.received("older still newest", days_ago=100, names_reader=True)
+        # A reply inside the window is not in the main timeline: it brings nothing back.
+        self.received("new reply", thread_root=root)
+
+        row = self.row()
+        self.assertEqual(
+            (self.preview(row), row["unreadCount"], row["unreadMentionSeq"]), (None, 0, None)
+        )
+        single = self.single()
+        self.assertEqual((self.preview(single), single["unreadCount"]), (None, 0))
+
+    def test_only_messages_inside_the_window_are_counted_and_named(self):
+        self.received("ancient", days_ago=120, names_reader=True)
+        self.received("recent")
+
+        row = self.row()
+        self.assertEqual(
+            (self.preview(row), row["unreadCount"], row["unreadMentionSeq"]), ("recent", 1, None)
+        )
+        self.assertEqual(self.single()["unreadCount"], 1)
+
+        named = self.received("recent, naming the reader", names_reader=True)
+        self.assertEqual(self.row()["unreadMentionSeq"], named.seq)
+
+    def test_the_preview_is_the_newest_message_inside_the_window(self):
+        # Imported history takes its own old time and a later number.
+        recent = self.received("recent", names_reader=True)
+        self.received("imported", days_ago=120, names_reader=True)
+
+        row = self.row()
+        self.assertEqual(
+            (self.preview(row), row["unreadCount"], row["unreadMentionSeq"]),
+            ("recent", 1, recent.seq),
+        )
+        single = self.single()
+        self.assertEqual((self.preview(single), single["unreadCount"]), ("recent", 1))
+
+    def test_a_reader_with_unlimited_history_sees_all_of_it(self):
+        old = self.received("ancient", days_ago=120, names_reader=True)
+        self.user.tier = "pro"
+        self.user.save(update_fields=["tier"])
+        quota.invalidate_effective_tier([self.user.id])
+
+        row = self.row()
+        self.assertEqual(
+            (self.preview(row), row["unreadCount"], row["unreadMentionSeq"]),
+            ("ancient", 1, old.seq),
+        )
+        single = self.single()
+        self.assertEqual((self.preview(single), single["unreadCount"]), ("ancient", 1))

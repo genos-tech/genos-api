@@ -28,9 +28,11 @@ import re
 from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from origin.models.chat.unified_models import (
@@ -61,6 +63,8 @@ GOLDEN = Path(__file__).parent / "golden" / "channel_list_response.json"
 # (authentication included):
 #
 #   1 auth
+#   2 the reader's plan, for the message history window (MIP-3607; cached a minute, and not
+#     asked while no plan has a window)
 #   1 channels (membership join, team scope, unread count as a subquery)
 #   1 team scope: shared chats AND shared projects in one grants query
 #   1 latest message per channel (sender, channel, task, project joined)
@@ -68,7 +72,8 @@ GOLDEN = Path(__file__).parent / "golden" / "channel_list_response.json"
 #   1 members of the DM channels
 #   1 the reader's unread mentions (MIP-3585)
 #   1 member counts of the groups and project chats (MIP-3585)
-CHANNEL_LIST_BUDGET = 10
+CHANNEL_LIST_BUDGET = 12
+PLAN_QUERIES = 2
 
 
 def _message(channel, sender, seq, text, **extra):
@@ -182,6 +187,21 @@ class ChannelListQueryCountTests(BaseAPITestCase):
         self.assertEqual(sum(row["latestMessage"] is not None for row in rows), 2 * self.N)
         self.assertEqual(sum(bool(row["members"]) for row in rows), self.N)
         self.assertEqual(sorted(built), ["ChannelMemberSerializer", "MessageSerializer"])
+
+    def test_the_plan_is_asked_only_where_a_window_can_apply(self):
+        self._add_channels(self.N)
+        cold, _, _ = self._measure()
+        with CaptureQueriesContext(connection) as warm:
+            self.client.get(CHANNELS, {"team_id": str(self.team.team_id)})
+        self.assertEqual(cold - len(warm), PLAN_QUERIES)
+
+        unlimited = {
+            tier: {**cfg, "message_retention_days": None}
+            for tier, cfg in settings.SEARCH_ENGINE["TIER_QUOTAS"].items()
+        }
+        with override_settings(SEARCH_ENGINE={**settings.SEARCH_ENGINE, "TIER_QUOTAS": unlimited}):
+            count, _, sqls = self._measure()
+        self.assertEqual(count, CHANNEL_LIST_BUDGET - PLAN_QUERIES, self._show(sqls))
 
     def test_the_paged_list_costs_the_same(self):
         """Paging narrows the rows, not the per-page work."""

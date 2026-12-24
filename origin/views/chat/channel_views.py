@@ -17,6 +17,7 @@ leak channel existence.
 
 import uuid
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.storage import default_storage
@@ -105,6 +106,7 @@ from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import is_view_only_channel, view_only_channel_response
 from origin.services.team_connection import normalize_team_pair
 from origin.services.workspace_changes import record as record_workspace_change
+from origin.views.chat.message_views import _retention_cutoff
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import (
     as_int,
@@ -288,10 +290,28 @@ def _main_cursor_seq(user, channel_ref):
     ).values("last_read_message__seq")[:1]
 
 
-def _annotate_unread(qs, user):
+def _history_cutoff(user):
+    """When the reader's history window starts (`_retention_cutoff`), or None for no window.
+    Asked once a request. While no plan has a window at all there is nothing to ask about the
+    reader, and no query for it."""
+    plans = (settings.SEARCH_ENGINE.get("TIER_QUOTAS") or {}).values()
+    if all(plan.get("message_retention_days") is None for plan in plans):
+        return None
+    _days, cutoff = _retention_cutoff(user)
+    return cutoff
+
+
+def _inside_window(cutoff) -> Q:
+    """The messages inside the reader's history window, which starts at `cutoff`
+    (`_history_cutoff`); every message when there is none. A list row never stands for a message the
+    reader cannot open in the chat (MIP-3607)."""
+    return Q() if cutoff is None else Q(ts_sent_at__gte=cutoff)
+
+
+def _annotate_unread(qs, user, cutoff):
     """Attach `_unread_count` to each channel in qs: the count, capped at `UNREAD_COUNT_CAP`, of
-    main-timeline (`main_timeline_q`), non-deleted messages whose seq is beyond the user's
-    main-timeline read cursor. A single correlated COUNT subquery (NOT
+    main-timeline (`main_timeline_q`), non-deleted messages inside the reader's history window
+    whose seq is beyond the user's main-timeline read cursor. A single correlated COUNT subquery (NOT
     N+1). `seq` is allocated per channel across thread replies AND
     soft-deleted rows, so a `latest_seq - read_seq` difference would
     over-count — hence the explicit COUNT.
@@ -308,6 +328,7 @@ def _annotate_unread(qs, user):
     unread = (
         Message.objects.filter(
             main_timeline_q(),
+            _inside_window(cutoff),
             channel=OuterRef("pk"),
             deleted_at__isnull=True,
             seq__gt=Coalesce(Subquery(read_cursor_seq), 0),
@@ -318,7 +339,7 @@ def _annotate_unread(qs, user):
     return qs.annotate(_unread_count=_RowCount(unread))
 
 
-def _reader_fields(channels, user) -> dict:
+def _reader_fields(channels, user, cutoff) -> dict:
     """`{channel_id: {...}}`, what only a chat list row says about its reader and the room
     (MIP-3585), in two queries however many chats there are. The channels carry `_unread_count`
     and `_last_read_seq`.
@@ -344,6 +365,7 @@ def _reader_fields(channels, user) -> dict:
         newest_mention = dict(
             Message.objects.filter(
                 main_timeline_q(),
+                _inside_window(cutoff),
                 id__in=recent_mentions,
                 channel_id__in=unread_ids,
                 deleted_at__isnull=True,
@@ -370,9 +392,9 @@ def _reader_fields(channels, user) -> dict:
     return fields
 
 
-def _annotate_latest_and_unread(qs, user):
-    """`_annotate_unread` + `_latest_seq` (the highest main-timeline
-    non-deleted seq per channel, used to resolve `latestMessage`).
+def _annotate_latest_and_unread(qs, user, cutoff):
+    """`_annotate_unread` + `_latest_seq` (the highest main-timeline non-deleted seq per channel
+    inside the reader's history window, used to resolve `latestMessage`).
 
     Only ChannelDetailView needs `_latest_seq`. The LIST view resolves
     `latestMessage` via a single Postgres DISTINCT ON query (see
@@ -382,13 +404,14 @@ def _annotate_latest_and_unread(qs, user):
     latest_seq = (
         Message.objects.filter(
             main_timeline_q(),
+            _inside_window(cutoff),
             channel=OuterRef("pk"),
             deleted_at__isnull=True,
         )
         .order_by("-seq")
         .values("seq")[:1]
     )
-    return _annotate_unread(qs, user).annotate(_latest_seq=Subquery(latest_seq))
+    return _annotate_unread(qs, user, cutoff).annotate(_latest_seq=Subquery(latest_seq))
 
 
 # A page of the chat list. Opt-in: a request with no `cursor` and no `limit`
@@ -503,7 +526,9 @@ class ChannelListView(AuthenticatedAPIView):
         # every row, so both are dropped here; `team` stays because
         # `hostTeamName` reads it.
         channels_qs = _user_channels_qs(user).select_related(None).select_related("team")
-        qs = _annotate_unread(channels_qs, user).annotate(
+        # The reader's history window, asked once for the whole list.
+        cutoff = _history_cutoff(user)
+        qs = _annotate_unread(channels_qs, user, cutoff).annotate(
             _last_read_seq=Subquery(_main_cursor_seq(user, OuterRef("pk")))
         )
         qs, team_id = _listed_channels(request, qs)
@@ -544,19 +569,19 @@ class ChannelListView(AuthenticatedAPIView):
         # means one row per channel, and the filters mirror `_latest_seq` exactly (main timeline,
         # non-deleted), so the message is the same one.
         ids = [c.id for c in channels]
+        readable = Message.objects.filter(
+            main_timeline_q(),
+            _inside_window(cutoff),
+            channel=OuterRef("pk"),
+            deleted_at__isnull=True,
+        )
+        probed = Channel.objects.filter(id__in=ids)
+        if cutoff is not None:
+            # A chat with nothing inside the window is left out first, by the (channel, ts_sent_at)
+            # index: the probe by number would read its whole history to find nothing.
+            probed = probed.filter(Exists(readable))
         latest_message_ids = (
-            Channel.objects.filter(id__in=ids)
-            .annotate(
-                _latest_id=Subquery(
-                    Message.objects.filter(
-                        main_timeline_q(),
-                        channel=OuterRef("pk"),
-                        deleted_at__isnull=True,
-                    )
-                    .order_by("-seq")
-                    .values("id")[:1]
-                )
-            )
+            probed.annotate(_latest_id=Subquery(readable.order_by("-seq").values("id")[:1]))
             .order_by()
             .values("_latest_id")
         )
@@ -612,7 +637,7 @@ class ChannelListView(AuthenticatedAPIView):
         ).data
         # Added here and not in the serializer: they are one reader's, and its other rows go to
         # a whole room.
-        reader_fields = _reader_fields(channels, user)
+        reader_fields = _reader_fields(channels, user, cutoff)
         for row, channel in zip(data, channels):
             row.update(reader_fields[channel.id])
         body = {"channels": data}
@@ -1008,7 +1033,10 @@ class ChannelDetailView(AuthenticatedAPIView):
         channel = _get_channel_for_user(channel_id, request.user)
 
         # Attach the latest message + unread count for parity with list.
-        qs = _annotate_latest_and_unread(Channel.objects.filter(id=channel.id), request.user)
+        cutoff = _history_cutoff(request.user)
+        qs = _annotate_latest_and_unread(
+            Channel.objects.filter(id=channel.id), request.user, cutoff
+        )
         annotated = qs.first()
         if annotated and annotated._latest_seq is not None:
             latest = MessageSerializer.annotate_task_comment_count(
