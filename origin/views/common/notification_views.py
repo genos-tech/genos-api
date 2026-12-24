@@ -149,8 +149,8 @@ class AppLinkView(AuthenticatedAPIView):
     """The link between a browser and the Mac app on the same computer (MIP-3655).
 
     The browser POSTs `{device_id, side: "browser"}`, gets a `code` and opens the app with it; the
-    app POSTs `{device_id, side: "app", code}`, which makes the link. Both must be signed in as the same person:
-    the request is kept under the caller's own id. DELETE undoes it from either side.
+    app POSTs `{device_id, side: "app", code}`, which makes the link. Both must be signed in as the
+    same person: the request is kept under the caller's own id. DELETE undoes it from either side.
     """
 
     def get(self, request):
