@@ -3,8 +3,8 @@
 A tool's `__summary__` and a tool's refusal are also read by a model: `__summary__` leads the answer a
 connected app gets, and a refusal goes back to the assistant. Both stay as the tool wrote them. The
 `tool_call_result` / `tool_call_error` events, which only the app reads, carry the person's version:
-no internal id, no instruction for the model, and a `refusal_code` the app words in the person's
-language.
+a summary with no internal id and no instruction for the model, an error with no lone id, and a
+`refusal_code` the app words in the person's language.
 
 The tools and the loop are real; only the model is a stub.
 """
@@ -274,6 +274,26 @@ class OtherToolLineTests(StepLineBase):
         )
         self.assertEqual(out, 'Created the Team Notes folder "Ideas". It is private to you')
 
+    def test_a_moved_folder_names_folders_without_their_ids(self):
+        def make(name, **args):
+            _event, _read, made = self.call(
+                "manage_note_folder",
+                {"action": "create", "name": name, "space": "personal", **args},
+            )
+            return made["folder_id"]
+
+        work, later = make("Work"), make("Later (folder 1)")
+        plans = make("Plans", parent_folder_id=work)
+
+        self.assertEqual(
+            self.line(
+                "manage_note_folder",
+                {"action": "move", "folder_id": plans, "parent_folder_id": later},
+            ),
+            'Moved the folder "Plans" from "Work" to "Later (folder 1)". '
+            "It is now at Later (folder 1) / Plans",
+        )
+
     def test_calendar_events(self):
         account = connect_google(self.me, "sub-1", "ken@example.com")
         google = FakeGoogle()
@@ -331,6 +351,21 @@ class TemplateLineTests(StepLineBase):
         self.assertEqual(
             self.said("delete_milestone", 'Deleted milestone milestone 41 "Q1"', result),
             'Deleted milestone "Q1"',
+        )
+        self.assertEqual(
+            self.said("delete_milestone", "milestone 41 was already deleted.", result),
+            "The milestone was already deleted.",
+        )
+
+    def test_a_move_from_a_folder_that_is_gone(self):
+        result = {"previous_parent_folder_id": 7, "parent_folder_id": None}
+        self.assertEqual(
+            self.said(
+                "manage_note_folder",
+                'Moved the folder "A" from folder 7 to the top level. It is now at A',
+                result,
+            ),
+            'Moved the folder "A" from another folder to the top level. It is now at A',
         )
 
     def test_a_converted_milestone(self):
@@ -512,6 +547,12 @@ class DecisionLineTests(StepLineBase):
             step_lines.step_error(f"Member {stranger} is not in the chat."),
             "Member is not in the chat.",
         )
+        # A tool quotes an id it could not use: the quotes go with it.
+        for quoted in (f"'{stranger}'", f'"{stranger}"', f"`{stranger}`", f"({stranger})"):
+            with self.subTest(quoted=quoted):
+                self.assertEqual(
+                    step_lines.step_error(f"User {quoted} not found."), "User not found."
+                )
         link = f"https://genosai.dev/workspace/chat/gm/{stranger}"
         self.assertEqual(step_lines.step_error(f"Open {link}"), f"Open {link}")
 

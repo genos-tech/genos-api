@@ -24,10 +24,11 @@ from origin.search_engine.agent.tools.base import ToolContext
 log = logging.getLogger(__name__)
 
 _NAME_CHARS = 80
-# An id standing alone. One that is part of a link or a path is left: cutting it would leave a
-# link that opens nothing.
+# An id standing alone, with the quotes or brackets around it. One that is part of a link or a
+# path is left: cutting it would leave a link that opens nothing.
+_UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
 _LONE_ID = re.compile(
-    r" ?(?<![\w/=?&:.#-])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![\w/-])"
+    rf" ?(?:'{_UUID}'|\"{_UUID}\"|`{_UUID}`|\({_UUID}\)|(?<![\w/=?&:.#-]){_UUID}(?![\w/-]))"
 )
 
 Rewrite = Callable[[str, dict[str, Any], ToolContext], str]
@@ -169,6 +170,8 @@ def _milestone(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
     if result.get("display_id"):
         return summary
     # One with no row of its own is named by its id.
+    if summary.startswith(f"milestone {mid} "):
+        return summary.replace(f"milestone {mid}", "The milestone", 1)
     return summary.replace(f"milestone milestone {mid}", "milestone", 1).replace(
         f"milestone {mid}", "the milestone", 1
     )
@@ -221,7 +224,15 @@ def _folder_list(summary: str, _result: dict[str, Any], _ctx: ToolContext) -> st
     return summary
 
 
-def _folder_change(summary: str, _result: dict[str, Any], _ctx: ToolContext) -> str:
+def _folder_change(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    # A move names both parents by name and id, or by id alone when one is gone.
+    for folder_id in (result.get("previous_parent_folder_id"), result.get("parent_folder_id")):
+        if folder_id:
+            summary = summary.replace(f" (folder {folder_id})", "", 1)
+            for word in ("from", "to"):
+                summary = summary.replace(
+                    f" {word} folder {folder_id}", f" {word} another folder", 1
+                )
     return summary.replace("; this tool can't share a folder or change who sees it", "")
 
 
