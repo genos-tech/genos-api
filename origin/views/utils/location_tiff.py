@@ -5,7 +5,8 @@ PEF, ORF, RW2 and others) and a picture's EXIF are written in. The position sits
 directory of its own (the GPS IFD), and can also be written in an XMP text. The values
 of the GPS directory are zeroed and the directory is left holding its version number
 alone; the position and place names in the XMP, and the place names in IPTC data, are
-written over with spaces. Nothing moves, and no other byte changes. A raw file carries
+written over with spaces. A copy of the EXIF among Photoshop's resources is such a
+block too, and is treated as one. Nothing moves, and no other byte changes. A raw file carries
 previews as JPEG with an EXIF, XMP and IPTC of their own: those are cleaned the same way.
 
 The block does not parse, and is left as it is, when something to be written over is
@@ -14,9 +15,11 @@ also part of another value or of the picture data.
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 from dataclasses import dataclass
+from functools import partial
 
 from origin.views.utils.image_heif import _overlap
 from origin.views.utils.in_place import DoesNotParse, Patches
@@ -41,7 +44,7 @@ _XMP = 0x02BC
 _IPTC = 0x83BB
 _PHOTOSHOP = 0x8649
 # The entries that hold a place in text, and what takes it out of each.
-_TEXTS = {_XMP: blank_xmp_position, _IPTC: blank_iptc_places, _PHOTOSHOP: blank_resource_places}
+_TEXTS = {_XMP: blank_xmp_position, _IPTC: blank_iptc_places}
 _EXIF_IFD = 0x8769
 _GPS_IFD = 0x8825
 # Where the picture data is: (the tag of the offsets, the tag of the lengths).
@@ -56,6 +59,8 @@ _MAX_NUMBERS = 1_000_000
 _MAX_GPS_ENTRIES = 256
 _MAX_POSITION_BYTES = 1024 * 1024
 _MAX_ALL_TEXT = 4 * MAX_XMP_BYTES
+# A copy of the EXIF can hold resources with a copy of its own: how deep that is followed.
+_MAX_COPY_DEPTH = 4
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,7 @@ class Budget:
     entries: int = _MAX_ALL_ENTRIES
     numbers: int = _MAX_NUMBERS
     text: int = _MAX_ALL_TEXT
+    depth: int = 0  # of the copy of the EXIF being read
 
 
 class _Tiff:
@@ -146,6 +152,9 @@ class _Tiff:
         width = _TYPE_SIZES[entry.kind]
         return [self.number(data[at : at + width]) for at in range(0, len(data), width)]
 
+    def blank_copy(self, data: bytes) -> bytes:
+        return _blank_exif_copy(data, self.left)
+
     def text(self, entry: _Entry, blank) -> None:
         """A text that can't be read does not stop the rest of the file."""
         if entry.size is None or entry.size > min(MAX_XMP_BYTES, self.left.text):
@@ -179,6 +188,8 @@ def blank_tiff_position(
                 positions.update(tiff.numbers(entry))
             elif entry.tag in (_SUB_IFDS, _EXIF_IFD):
                 queue.extend(tiff.numbers(entry))
+            elif entry.tag == _PHOTOSHOP:
+                tiff.text(entry, partial(blank_resource_places, blank_exif=tiff.blank_copy))
             elif entry.tag in _TEXTS:
                 tiff.text(entry, _TEXTS[entry.tag])
             if entry.size is not None and entry.size > tiff.value_size:
@@ -193,6 +204,25 @@ def blank_tiff_position(
             if following < tiff.length:
                 queue.append(following)
     _blank_positions(tiff, positions, used)
+
+
+def _blank_exif_copy(data: bytes, budget: Budget) -> bytes:
+    """A copy of the EXIF with its location taken out; as it came when it does not parse,
+    so that what stands next to it is still cleaned."""
+    held = io.BytesIO(data)
+    patches = Patches(held)
+    budget.depth += 1
+    try:
+        if budget.depth > _MAX_COPY_DEPTH:
+            raise DoesNotParse
+        blank_tiff_position(patches, 0, patches.size, budget)
+    except DoesNotParse:
+        logger.warning("location not removed from a copy of the EXIF, it does not parse")
+        return data
+    finally:
+        budget.depth -= 1
+    patches.apply()
+    return held.getvalue()
 
 
 def blank_gps_block(patches: Patches, base: int, length: int, budget: Budget | None = None) -> None:
@@ -269,12 +299,12 @@ def _segments(patches: Patches, first: int, last: int):
 _RESOURCES_HEAD = 4 + len(b"Photoshop 3.0\x00")
 
 
-def _blank_resources(patches: Patches, parts: list[tuple[int, int]]) -> None:
+def _blank_resources(patches: Patches, parts: list[tuple[int, int]], budget: Budget) -> None:
     """Photoshop's resources of one picture: a long block is cut into segments that
     follow each other, and is read joined."""
     held = b"".join(patches.read(start, end - start) for start, end in parts)
     try:
-        blanked = blank_resource_places(held)
+        blanked = blank_resource_places(held, partial(_blank_exif_copy, budget=budget))
     except DoesNotParse:
         logger.warning("location not removed from a block that does not parse")
         return
@@ -291,23 +321,28 @@ def blank_previews(patches: Patches, first: int = 0, last: int | None = None) ->
     the whole file."""
     budget = Budget()  # one for them all
     resources: list[list[tuple[int, int]]] = []  # the segments of each block
+    others: list[tuple[int, int, bytes]] = []
     for content, end, name in _segments(patches, first, patches.size if last is None else last):
         if end <= content:
             continue
+        if not name.startswith(b"Photoshop"):
+            others.append((content, end, name))
+        elif resources and content == resources[-1][-1][1] + _RESOURCES_HEAD:
+            resources[-1].append((content, end))
+        else:
+            resources.append([(content, end)])
+    # The resources first: a changed block is written back whole, and what is collected
+    # for a picture inside it must come after.
+    for parts in resources:
+        _blank_resources(patches, parts, budget)
+    for content, end, name in others:
         if name.startswith(b"Exif"):
             try:
                 blank_tiff_position(patches, content, end - content, budget)
             except DoesNotParse:  # the rest of the file is still cleaned
                 logger.warning("location not removed from a preview inside, it does not parse")
-        elif name.startswith(b"Photoshop"):
-            if resources and content == resources[-1][-1][1] + _RESOURCES_HEAD:
-                resources[-1].append((content, end))
-            else:
-                resources.append([(content, end)])
         else:
             _blank_text(patches, content, patches.read(content, end - content))
-    for parts in resources:
-        _blank_resources(patches, parts)
 
 
 def is_tiff(head: bytes) -> bool:
