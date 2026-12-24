@@ -16,6 +16,7 @@ follow the size of the video.
 from __future__ import annotations
 
 import io
+import logging
 import re
 from collections.abc import Iterator
 
@@ -23,6 +24,8 @@ from origin.views.utils.image_heif import _METADATA_ITEMS, _item_places, _item_t
 from origin.views.utils.in_place import DoesNotParse, Patches
 from origin.views.utils.location_tiff import blank_tiff_position
 from origin.views.utils.location_xmp import MAX_XMP_BYTES, blank_xmp_position
+
+logger = logging.getLogger(__name__)
 
 _XMP_UUID = bytes.fromhex("be7acfcb97a942e89c71999491e3afac")
 # What a file made of boxes can start with: QuickTime files need no `ftyp`.
@@ -84,11 +87,18 @@ class _Walk:
         self.patches.fill(content, end - content)
 
     def text(self, content: int, end: int) -> None:
-        self.text_left -= end - content
-        if self.text_left < 0 or end - content > MAX_XMP_BYTES:
-            raise DoesNotParse
-        held = self.patches.read(content, end - content)
-        blanked = blank_xmp_position(held)
+        """XMP or XML. A block that can't be read does not stop the rest of the file."""
+        size = end - content
+        if size > MAX_XMP_BYTES or size > self.text_left:
+            logger.warning("location not removed from a block too long to read")
+            return
+        self.text_left -= size
+        held = self.patches.read(content, size)
+        try:
+            blanked = blank_xmp_position(held)
+        except DoesNotParse:
+            logger.warning("location not removed from a block that does not parse")
+            return
         if blanked != held:
             self.patches.write(content, blanked)
 
@@ -220,7 +230,11 @@ class _Walk:
             if self.items_left < 0:  # items can point at the same bytes
                 raise DoesNotParse
             held = b"".join(self.patches.read(start, stop - start) for start, stop in ranges)
-            new = _without_position(kind, held)
+            try:
+                new = _without_position(kind, held)
+            except DoesNotParse:  # the rest of the file is still cleaned
+                logger.warning("location not removed from a block that does not parse")
+                continue
             at = 0
             for start, stop in ranges:
                 part = new[at : at + stop - start]

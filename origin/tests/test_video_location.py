@@ -275,6 +275,18 @@ class XmpTests(_Case):
         self.assertIn(b'<Item name="Gain" value="35"/>', out)
         self.assertEqual(len(out), len(data))
 
+    def test_a_value_that_holds_a_closing_bracket(self):
+        data = (
+            b'<rdf:Description dc:title="Home > Office" note=\'a>"b\' '
+            b'exif:GPSLatitude="35,40.5N" exif:GPSLongitude="139,45E">'
+            b"<exif:GPSAltitude a='>'>40/1</exif:GPSAltitude></rdf:Description>"
+        )
+        out = blank_xmp_position(data)
+        for secret in (b"35,40.5N", b"139,45E", b"40/1"):
+            self.assertNotIn(secret, out)
+        self.assertIn(b'dc:title="Home > Office"', out)
+        self.assertEqual(len(out), len(data))
+
     def test_text_with_no_position_is_the_same(self):
         data = b"<a><b c='1'>KeepTitle</b></a>"
         self.assertIs(blank_xmp_position(data), data)
@@ -300,6 +312,9 @@ class XmpTests(_Case):
             b"<a " + b"b" * 1_000_000 + b">",
             b"<a " + b" " * 1_000_000 + b">",
             b"</a>" * 250_000,
+            b'<"' * 500_000,
+            b"<a " + b"'>'" * 300_000,
+            b'<a b="' + b"<" * 1_000_000,
         ):
             start = time.perf_counter()
             self.assertEqual(blank_xmp_position(data), data)
@@ -383,9 +398,31 @@ class DoesNotParseTests(_Case):
             with self.subTest(name):
                 self._kept(movie(inside))
 
-    def test_text_too_long_to_read_is_kept_and_logged(self):
-        with mock.patch("origin.views.utils.video_location._MAX_TEXT", 100):
-            self._kept(movie(box(b"udta", box(b"XMP_", _PACKET))))
+    def test_a_block_that_cannot_be_read_does_not_stop_the_rest(self):
+        place = box(b"udta", quicktime_text(b"\xa9xyz", _PLACE))
+        deep = b"<a>" * 2000 + b"<exif:GPSLatitude>35</exif:GPSLatitude>"
+        for name, block, limit in (
+            ("XMP too long", box(b"udta", box(b"XMP_", _PACKET)), 100),
+            ("XMP nested too far", box(b"udta", box(b"XMP_", deep)), None),
+        ):
+            with self.subTest(name):
+                data = movie(block, place)
+                f = _file(data)
+                with mock.patch(
+                    "origin.views.utils.video_location.MAX_XMP_BYTES", limit or len(data)
+                ):
+                    with self.assertLogs("origin.views.utils.video_location", level="WARNING"):
+                        self.assertTrue(strip_image_metadata(f))
+                out = _read(f)
+                self.assertNotIn(_PLACE, out)
+                self.assertIn(block, out)
+
+    def test_a_metadata_item_that_does_not_parse_does_not_stop_the_rest(self):
+        data = animated_avif().replace(b"MM\x00*", b"MM\x00!")
+        f = _file(data, "a.avif")
+        with self.assertLogs("origin.views.utils.video_location", level="WARNING"):
+            self.assertTrue(strip_image_metadata(f))  # the XMP item is still cleaned
+        self.assertNotIn(b"139,41.50E", _read(f))
 
     def test_a_flood_of_boxes_is_not_walked_to_the_end(self):
         data = movie(box(b"free") * 300_000)

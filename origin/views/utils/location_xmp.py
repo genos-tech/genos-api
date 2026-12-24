@@ -17,12 +17,28 @@ _MAX_DEPTH = 1000
 
 _POSITION = re.compile(rb"gps|latitude|longitude|longtitude|altitude", re.IGNORECASE)
 _NAME = re.compile(rb"[^\s/>]*")
+# What can end a tag, or start a value in which it does not.
+_IN_TAG = re.compile(rb"""[<>"']""")
 # Starts only where a name starts, so a long run of letters is looked at once.
 _ATTRIBUTE = re.compile(rb"""(?<![\w.:-])([\w.:-]+)\s*=\s*("[^"]*"|'[^']*')""")
 
 
 def _local(name: bytes) -> bytes:
     return name.rsplit(b":", 1)[-1]
+
+
+def _tag_end(text: bytes, pos: int) -> tuple[int, bool]:
+    """Where the tag that runs from `pos` ends, and whether it ends there with a `>`;
+    a `>` inside a quoted value does not end it. Another `<` cuts a tag short."""
+    while found := _IN_TAG.search(text, pos):
+        mark, at = found[0], found.start()
+        if mark in (b"<", b">"):
+            return at, mark == b">"
+        close = text.find(mark, at + 1)
+        if close < 0:
+            break
+        pos = close + 1
+    return len(text), False
 
 
 def _position_spans(text: bytes) -> list[tuple[int, int]]:
@@ -52,11 +68,11 @@ def _position_spans(text: bytes) -> list[tuple[int, int]]:
                 spans.append((start + 9, close))
             pos = close + 3
             continue
-        close = text.find(b">", start + 1)
-        if close < 0:
-            break
+        close, whole = _tag_end(text, start + 1)
         tag = text[start + 1 : close]
-        pos = close + 1
+        pos = close + whole
+        if not whole:
+            continue
         if tag[:1] in (b"?", b"!"):
             continue
         if tag[:1] == b"/":
