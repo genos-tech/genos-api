@@ -110,6 +110,19 @@ def lock_row(message: Message) -> bool:
     return True
 
 
+def lock_live(messages) -> set:
+    """Lock the rows of `messages` until the transaction ends, in one query, and return the ids of
+    those that are not deleted. For a rewrite of many messages (MIP-3648), so that a rewrite and
+    a delete of one message take turns. Call it inside a transaction."""
+    return set(
+        Message.objects.select_for_update(no_key=True)
+        .filter(pk__in=[message.pk for message in messages], deleted_at__isnull=True)
+        # One order for everyone who locks several, so two of them cannot deadlock.
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+
+
 def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     if not lock_row(message):
         return False
