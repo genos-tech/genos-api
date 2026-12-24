@@ -43,8 +43,8 @@ PREVIEW_MAX = 140
 
 
 def may_remind(task, user_id) -> bool:
-    """Whoever can read the task. A milestone is read by its project's members only, so its
-    backing task's assignee and reporter do not count on their own."""
+    """Whoever can read the task. A reminder on a milestone is for its project's members only, so
+    its backing task's assignee and reporter do not count on their own."""
     if not can_access_task(task.task_id, user_id):
         return False
     return not task.is_milestone or is_project_member(task.project_id, user_id)
