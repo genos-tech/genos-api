@@ -83,7 +83,7 @@ from origin.views.utils.incremental import (
 )
 from origin.views.utils.mention_handler import resolve_group_members
 from origin.views.utils.mention_membership import non_member_mentions
-from origin.views.utils.request_validators import as_uuid, body_object
+from origin.views.utils.request_validators import as_int, as_uuid, body_object
 from origin.views.utils.scope_guards import is_team_member
 from origin.views.utils.upload_validation import check_attachment_upload
 
@@ -892,6 +892,122 @@ class OlderMessagesView(AuthenticatedAPIView):
                     page, many=True, context=_reader_context(request)
                 ).data,
                 "hasMore": len(ids) > MAX_MESSAGES_PER_DELTA,
+            }
+        )
+
+
+# The most one request for the messages around one gives on each side, and what it gives unasked.
+# Together with the message itself that is about one `MAX_MESSAGES_PER_DELTA`.
+MAX_AROUND_SIDE = 250
+AROUND_SIDE = 40
+
+
+def _around_side(request, name) -> int | None:
+    """`before` or `after` of a request for the messages around one; None when it is no count."""
+    if name not in request.GET:
+        return AROUND_SIDE
+    count = as_int(request.GET.get(name))
+    return None if count is None or count < 0 else min(count, MAX_AROUND_SIDE)
+
+
+class MessagesAroundView(AuthenticatedAPIView):
+    """GET /api/v3/channels/{channel_id}/messages/around/?message_id= | ?seq= | ?task_id=
+
+    One message of the main timeline (`main_timeline_q`) with the `before` messages just before it
+    and the `after` messages just after it (MIP-3748: a search result or a link opens a chat at an
+    old message). The message is named by its id, by its number in the chat (`seq`) or, in a
+    project chat, by the task whose card it is (`task_id`): a web link carries the number, and for
+    a task card the task's. `before` and `after` are 0 to `MAX_AROUND_SIDE`, `AROUND_SIDE` when
+    left out.
+
+    The answer has `messages` (oldest first, the named one among them), `messageId` (which one it
+    is), `hasOlder` and `hasNewer`. The rules are those of `OlderMessagesView`: deleted messages
+    are left out and the viewer's history window applies. A message that is not shown to the
+    viewer (deleted, out of the window, not theirs to see, only in a thread) is a 404, the same as
+    one that does not exist.
+
+    With `thread_root_id={message_id}` the window is of that thread's replies instead, as in the
+    older route; the named message must then be a reply of that thread.
+    """
+
+    def get(self, request, channel_id):
+        channel = _verify_member_or_404(channel_id, request.user)
+        before = _around_side(request, "before")
+        after = _around_side(request, "after")
+        if before is None or after is None:
+            return Response(
+                {"error": "before and after must be numbers from 0."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if sum(key in request.GET for key in ("message_id", "seq", "task_id")) != 1:
+            return Response(
+                {"error": "Send one of message_id, seq and task_id."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if "message_id" in request.GET:
+            message_id = as_uuid(request.GET.get("message_id"))
+            if message_id is None:
+                return Response(
+                    {"error": "message_id must be a message id."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            named = {"id": message_id}
+        else:
+            key = "seq" if "seq" in request.GET else "task_id"
+            number = as_int(request.GET.get(key))
+            if number is None:
+                return Response(
+                    {"error": f"{key} must be a number."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            # A number the column cannot hold names no message.
+            if not 0 < number < 2**63:
+                raise Http404("Message not found.")
+            # A task's card is a top-level message; the copies of its comments are replies.
+            named = {key: number} if key == "seq" else {key: number, "is_thread_reply": False}
+
+        rows = Message.seen_by(request.user.id)
+        if "thread_root_id" in request.GET:
+            root_id = as_uuid(request.GET.get("thread_root_id"))
+            if root_id is None:
+                return Response(
+                    {"error": "thread_root_id must be a message id."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not rows.filter(id=root_id, channel=channel, is_thread_reply=False).exists():
+                raise Http404("Message not found.")
+            timeline = rows.filter(channel=channel, thread_root_id=root_id, is_thread_reply=True)
+        else:
+            timeline = rows.filter(main_timeline_q(), channel=channel)
+
+        qs = timeline.filter(deleted_at__isnull=True)
+        _days, cutoff = _retention_cutoff(request.user)
+        if cutoff is not None:
+            qs = qs.filter(ts_sent_at__gte=cutoff)
+        # The first one, as a project chat shows one card per task.
+        middle = qs.filter(**named).order_by("seq").values_list("id", "ts_sent_at").first()
+        if middle is None:
+            raise Http404("Message not found.")
+        middle_id, sent = middle
+
+        # One row more than asked for says whether there are more.
+        older_qs = qs.filter(Q(ts_sent_at__lt=sent) | Q(ts_sent_at=sent, id__lt=middle_id))
+        older = list(
+            older_qs.order_by("-ts_sent_at", "-id").values_list("id", flat=True)[: before + 1]
+        )
+        newer_qs = qs.filter(Q(ts_sent_at__gt=sent) | Q(ts_sent_at=sent, id__gt=middle_id))
+        newer = list(
+            newer_qs.order_by("ts_sent_at", "id").values_list("id", flat=True)[: after + 1]
+        )
+        ids = [*older[:before], middle_id, *newer[:after]]
+        page = _prefetched_messages(rows.filter(id__in=ids)).order_by("ts_sent_at", "id")
+        return Response(
+            {
+                "messageId": str(middle_id),
+                "messages": MessageSerializer(
+                    page, many=True, context=_reader_context(request)
+                ).data,
+                "hasOlder": len(older) > before,
+                "hasNewer": len(newer) > after,
             }
         )
 

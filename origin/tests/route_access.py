@@ -185,6 +185,7 @@ REGISTRY = {
     # views.chat.message_views
     "origin.views.chat.message_views.MessageAttachmentsView": checked("ChannelMember"),
     "origin.views.chat.message_views.MessageDetailView": checked("_fetch_for_user"),
+    "origin.views.chat.message_views.MessagesAroundView": checked("_verify_member_or_404"),
     "origin.views.chat.message_views.OlderMessagesView": checked("_verify_member_or_404"),
     "origin.views.chat.message_views.MessagesDeltaView": checked("_verify_member_or_404"),
     "origin.views.chat.message_views.ThreadMessagesDeltaView": checked("_verify_member_or_404"),
