@@ -18,7 +18,7 @@ NDJSON event types emitted:
     {"type": "tool_call_result",           "step": N, "tool_name": "...", "summary": "...",
                                            "duration_ms": N}
     {"type": "tool_call_error",            "step": N, "tool_name": "...", "error": "...",
-                                           "duration_ms": N}
+                                           "duration_ms": N, "error_code": "..."}
     {"type": "tool_call_pending_approval", "step": N, "tool_name": "...", "arguments": {...},
                                            "approval_token": "<uuid>",
                                            "editable": ["title", ...]}   ← Phase 7

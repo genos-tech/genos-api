@@ -31,7 +31,9 @@ Event types emitted (full NDJSON protocol):
                                so it, not `undoable`, decides whether
                                to show Undo: `agent/undo.py`)
   tool_call_error              tool error (incl. user-rejected writes;
-                               + duration_ms when a tool ran)
+                               + duration_ms when a tool ran; a chat
+                               write whose approval is refused adds
+                               `error_code`: `agent/chat_write.py`)
   tool_call_pending_approval   write tool — paused, awaiting user (+
                                `editable`, the argument paths the card
                                may let the person change before
@@ -2718,6 +2720,14 @@ def _rank_sources_by_citation(
 # --------------------------------------------------------------------------- #
 
 
+def _chat_refusal_code(tool_name: str, error: Exception | None = None) -> dict[str, str]:
+    """`{"error_code": ...}` for the event of a chat write whose approval is refused, else `{}`."""
+    from origin.search_engine.agent import chat_write  # noqa: PLC0415 (import cycle)
+
+    code = chat_write.error_code(tool_name, error)
+    return {"error_code": code} if code else {}
+
+
 def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) -> str | None:
     """The shared archive refusal when an approved write would change an archived project's data
     (MIP-1917). These tools write straight to the database, so the services' guard cannot reach
@@ -3015,6 +3025,7 @@ def resume_agent(
                     "step": step_index,
                     "tool_name": call_name,
                     "error": err,
+                    **_chat_refusal_code(call_name),
                 }
             )
             try:
@@ -3057,6 +3068,7 @@ def resume_agent(
                         "tool_name": call_name,
                         "error": str(e),
                         "duration_ms": dur_ms,
+                        **_chat_refusal_code(call_name, e),
                     }
                 )
                 try:

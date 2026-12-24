@@ -45,7 +45,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine import agent_views
-from origin.search_engine.agent import approval_edits, controller, tool_tiers, undo
+from origin.search_engine.agent import approval_edits, chat_write, controller, tool_tiers, undo
 from origin.search_engine.agent.controller import _build_tool_declarations, resume_agent
 from origin.search_engine.agent.tools import (
     FLAGGED_REGISTRY,
@@ -66,6 +66,7 @@ from origin.tests.test_base import BaseAPITestCase
 from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 DECIDE = "/api/v2/agent/decide/"
+NOW = timezone.now()
 SEND, EDIT, DELETE = "send_chat_message", "edit_chat_message", "delete_chat_message"
 NAMES = (SEND, EDIT, DELETE)
 FLAG, DELETE_FLAG = "AGENT_CHAT_WRITE_TOOLS", "AGENT_CHAT_DELETE_TOOL"
@@ -1023,6 +1024,95 @@ class OwnMessagesTests(ChatWriteBase):
         sent = Message.objects.get(channel=self.dm)
         cursor = ReadCursor.objects.get(user=self.me, channel=self.dm, thread_root=None)
         self.assertEqual(cursor.last_read_message_id, sent.id)
+
+
+# ------------------------------------------------------------------------------------------ #
+# A refused approval names its reason                                                        #
+# ------------------------------------------------------------------------------------------ #
+
+
+class RefusalCodeTests(ChatWriteBase):
+    """A refused approval carries the reason as a code too, which the app writes in the person's
+    language (`error_code` of the `tool_call_error` event). What the model reads is the sentence."""
+
+    SENT = " Nothing was sent. Propose it again if the person still wants it."
+
+    def refusal(self, run, **kwargs):
+        events = self.events(self.decide(run, **kwargs))
+        (error,) = [e for e in events if e["type"] == "tool_call_error"]
+        return error
+
+    def test_the_event_names_why(self):
+        for code, tool, change_it in (
+            ("chat_archived", SEND, lambda gm, mine, root: self.change(gm, archived_at=NOW)),
+            ("chat_changed", SEND, lambda gm, mine, root: self.change(gm, title="other")),
+            (
+                "thread_start_changed",
+                SEND,
+                lambda gm, mine, root: self.change(root, body=words("Root, edited")),
+            ),
+            (
+                "somebody_joined",
+                SEND,
+                lambda gm, mine, root: ChannelMember.objects.create(
+                    channel=gm, user=self.ana, role="member"
+                ),
+            ),
+            ("message_changed", EDIT, lambda gm, mine, root: self.change(mine, body=words("x"))),
+            ("message_deleted", DELETE, lambda gm, mine, root: self.change(mine, deleted_at=NOW)),
+        ):
+            with self.subTest(code=code, tool=tool):
+                gm = self.chat(ChannelKind.GM, code, self.me, self.sam)
+                mine = self.message(gm, self.me, "Old")
+                root = self.message(gm, self.sam, "Root")
+                args = {
+                    SEND: {"chat_id": str(gm.id), "thread_id": str(root.id), "body_text": "hi"},
+                    EDIT: {"message_id": str(mine.id), "body_text": "New"},
+                    DELETE: {"message_id": str(mine.id)},
+                }[tool]
+                if code != "thread_start_changed" and tool == SEND:
+                    args.pop("thread_id")
+                run, _ = self.card(tool, args)
+                change_it(gm, mine, root)
+                self.assertEqual(self.refusal(run)["error_code"], code)
+
+    @staticmethod
+    def change(row, **fields):
+        type(row).objects.filter(pk=row.pk).update(**fields)
+
+    def test_the_model_reads_the_sentence_and_no_code(self):
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        ChannelMember.objects.filter(channel=self.gm, user=self.me).update(is_deleted=True)
+        event = self.refusal(run)
+        sentence = chat_write.NO_CHAT + self.SENT
+        self.assertEqual(event["error"], sentence)
+        self.assertEqual(event["error_code"], "chat_unavailable")
+        self.assertEqual(self.replayed[-1].function_response, {"error": sentence})
+        self.assertEqual(run.steps.get().error, sentence)
+
+    def test_a_chat_tool_that_is_no_longer_offered(self):
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        with switches(False, False):
+            event = self.refusal(run)
+        self.assertEqual(event["error_code"], "not_possible")
+        self.assertEqual(self.replayed[-1].function_response, {"error": event["error"]})
+
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        with mock.patch.object(controller, "_operator_disabled_tools", return_value={SEND}):
+            self.assertEqual(self.refusal(run)["error_code"], "not_possible")
+
+    def test_a_rejection_and_a_crash_name_no_reason(self):
+        args = {"chat_id": str(self.gm.id), "body_text": "hello"}
+        run, _ = self.card(SEND, args)
+        self.assertNotIn("error_code", self.refusal(run, decision="reject"))
+
+        run, _ = self.card(SEND, args)
+        with mock.patch.object(chat_messages, "send_message", side_effect=RuntimeError("boom")):
+            self.assertNotIn("error_code", self.refusal(run))
+
+    def test_another_tools_refusal_names_no_reason(self):
+        self.assertIsNone(chat_write.error_code("create_task", ToolError("No.")))
+        self.assertIsNone(chat_write.error_code("create_task"))
 
 
 # ------------------------------------------------------------------------------------------ #
