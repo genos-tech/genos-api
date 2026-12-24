@@ -54,7 +54,7 @@ GROUP_TAG = "eval-group"
 KINDS = ("behaviour", "routing", "resume")
 #: The model a routing case is sent to (as `agent_eval_routing`): one cheap call per case.
 ROUTING_MODEL = "gemini-3.5-flash-lite"
-FIXTURES = ("v1", "sequence")
+FIXTURES = ("v1", "sequence", "chatdesk")
 
 # Keys of a case file entry that the harness owns. They are removed before the entry
 # reaches `runner.run_behavior_case`, which would not know them.

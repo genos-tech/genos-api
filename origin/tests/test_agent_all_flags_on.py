@@ -81,7 +81,10 @@ from origin.tests.test_eval_group_resume_runner import PROMPT_CHECKS, RunnerBase
 # left). Measured by this test, not by a paid eval yet (the grouped run is the master's).
 # MIP-3356: `list_note_folders` takes five optional arguments (`name`, `path`, `folder_id`, `note_title`, `cursor`) and a
 # `path` on every folder: +~450 characters. 147,600 all-on, 149,055 with a Long member's block, so 149,500 (445 left).
-ALL_ON_BUDGET_CHARS = 149_500
+# MIP-3522: the arms `t3522-write` and `t3522-delete` put `send_chat_message`, `edit_chat_message` and `delete_chat_message`
+# into the union: +~2,400 characters. 149,993 all-on, 151,448 with a Long member's block, so 151,500 (52 left).
+# Production does not send them while the two switches are off. Not measured by a paid eval yet.
+ALL_ON_BUDGET_CHARS = 151_500
 ALL_ON = dict(harness.all_on_arm(harness.load_arms()).effective)
 # Turned on by default by MIP-1089 (grouped eval 2026-11-14; the timeline tool the same day after the
 # Japanese cases were re-read; content length 2026-11-14; the parity batch 2026-11-15 after the grouped
@@ -197,6 +200,9 @@ class AllOnDeclarationTests(SimpleTestCase):
                 "get_calendar_event",
                 "get_genos_help",
                 "list_my_waiting_comments",
+                "send_chat_message",
+                "edit_chat_message",
+                "delete_chat_message",
             ],
         )
         self.assertEqual(len({d.name for d in on}), len(on), "a tool is declared twice")
@@ -289,6 +295,9 @@ class AllOnDeclarationTests(SimpleTestCase):
                     "get_calendar_event",
                     "get_genos_help",
                     "list_my_waiting_comments",
+                    "send_chat_message",
+                    "edit_chat_message",
+                    "delete_chat_message",
                 ],
             )
         self.assertNotIn("get_timeline", REGISTRY)
@@ -374,7 +383,7 @@ class AllOnProviderTests(SimpleTestCase):
             names = [t.get("name") or t["function"]["name"] for t in tools]
             self.assertEqual(names, [d.name for d in decls], client_cls)
             self.assertEqual(
-                names[-6:],
+                names[-9:],
                 [
                     "get_timeline",
                     "edit_note_block",
@@ -382,6 +391,9 @@ class AllOnProviderTests(SimpleTestCase):
                     "get_calendar_event",
                     "get_genos_help",
                     "list_my_waiting_comments",
+                    "send_chat_message",
+                    "edit_chat_message",
+                    "delete_chat_message",
                 ],
             )
 
