@@ -1,18 +1,18 @@
 """Take the metadata out of a JPEG, PNG or WebP without decoding it.
 
 Used where a picture is not written anew through Pillow: an animation,
-whose frames, times or pixels that could change (MIP-3612), and a picture
-that is too large or too damaged to decode. Metadata sits in segments or
-chunks of its own, so those are left out and the picture data is copied as
-it came. The memory used is a copy of the file, whatever its size in pixels.
+whose frames, times or pixels that could change (MIP-3612), a WebP, which
+takes much memory to decode (MIP-3717), and a picture that is too large or
+too damaged to decode. Metadata sits in segments or chunks of its own, so
+those are left out and the picture data is copied as it came. The memory used is a copy of the file, whatever its size in pixels.
 
 Only the parts that change how the picture looks or moves are kept. The
 orientation is one of those things: where the EXIF block says the picture
 is turned, a new block holding that one tag takes its place.
 
-Each function returns None when the file does not parse (the `animated`
-ones also when it is not an animation); the caller decides what happens
-then. Bytes after the end of the picture are not part of it and are
+Each `strip_` function returns None when the file does not parse (the
+`animated` one also when it is not an animation); the caller decides what
+happens then. Bytes after the end of the picture are not part of it and are
 dropped.
 """
 
@@ -208,19 +208,17 @@ def _webp_frame(chunk: memoryview) -> bytes | memoryview | None:
     return _webp_chunk(b"ANMF", b"".join([header, *kept]))
 
 
-def strip_animated_webp(data: bytes) -> bytes | None:
-    """`strip_webp` for an animation only."""
-    chunks = _webp_file_chunks(data)
-    if chunks is None or not any(kind == b"ANIM" for kind, _ in chunks):
-        return None
-    # An animation starts with the VP8X header.
-    return _without_webp_metadata(chunks) if chunks[0][0] == b"VP8X" else None
-
-
 def strip_webp(data: bytes) -> bytes | None:
     """The WebP in `data` without its metadata chunks."""
     chunks = _webp_file_chunks(data)
     return None if chunks is None else _without_webp_metadata(chunks)
+
+
+def is_turned_still_webp(data: bytes) -> bool:
+    """Whether the WebP in `data`, as `strip_webp` wrote it, is one picture with an
+    orientation tag (the only EXIF that leaves in it)."""
+    kinds = {kind for kind, _ in _webp_file_chunks(data) or ()}
+    return b"EXIF" in kinds and b"ANIM" not in kinds
 
 
 def _webp_file_chunks(data: bytes) -> list[tuple[bytes, memoryview]] | None:
