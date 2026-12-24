@@ -49,7 +49,7 @@ from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     attachments_prefetch,
 )
-from origin.services import block_effects
+from origin.services import block_effects, undelivered
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_links_failing_open,
@@ -526,10 +526,12 @@ class ActivityListView(AuthenticatedAPIView):
                 ts_created_at__gte=feed_start,
                 ts_created_at__lt=since,
             )
+            # A change only its writer reads leaves `ts_updated_at` where it was (MIP-3687);
+            # their other devices still need the row again.
             ids = cached.filter(
                 message_id__in=Message.objects.filter(
+                    Q(ts_updated_at__gte=since) | undelivered.own_change_q(request.user.id, since),
                     channel_id__in=readable,
-                    ts_updated_at__gte=since,
                     **changed,
                 ).values("id"),
             ).values_list("id", flat=True)
@@ -537,8 +539,9 @@ class ActivityListView(AuthenticatedAPIView):
                 # The kept task rows too, and no other row of their chats. One query still.
                 # (Driven from the kept ids: a join by primary key.)
                 kept = cached.filter(
+                    Q(message__ts_updated_at__gte=since)
+                    | undelivered.own_change_q(request.user.id, since, "message__"),
                     id__in=task_kept,
-                    message__ts_updated_at__gte=since,
                     **{f"message__{lookup}": value for lookup, value in changed.items()},
                 )
                 ids = ids.order_by().union(kept.values_list("id", flat=True).order_by())
