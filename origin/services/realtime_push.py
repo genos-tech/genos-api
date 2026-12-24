@@ -52,6 +52,7 @@ OWN_MESSAGE_PATH = "/internal/broadcast/own-message"
 MESSAGES_DELETED_PATH = "/internal/broadcast/messages-deleted"
 INBOX_PATH = "/internal/broadcast/inbox"
 BLOCKS_PATH = "/internal/broadcast/blocks"
+APP_CARD_PATH = "/internal/broadcast/app-card"
 MEMBERSHIP_PATH = "/internal/membership/removed"
 USER_DISCONNECT_PATH = "/internal/user/disconnect"
 HUDDLE_PATH = "/internal/broadcast/huddle"
@@ -300,6 +301,14 @@ def push_blocks_changed(user_id) -> None:
         )
     except Exception:  # noqa: BLE001 — the block is saved; an observer must not break it
         logger.warning("sockets blocks push could not be scheduled", exc_info=True)
+
+
+def send_app_card(user_id, card: dict[str, Any]) -> bool:
+    """Send a notification to the member's desktop app now (MIP-3655): `card` is what a browser
+    would get as a push. True only when genos-sockets took it, so the caller can push instead."""
+    if not settings.SOCKETS_INTERNAL_URL or not settings.SOCKETS_INTERNAL_SECRET:
+        return False
+    return _post({"userId": str(user_id), "card": card}, APP_CARD_PATH, "app-card")
 
 
 def push_activities(activities) -> None:

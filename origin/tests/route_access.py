@@ -582,7 +582,13 @@ REGISTRY = {
     "origin.views.common.mention_group_views.MentionGroupRolesView": checked("is_team_member"),
     "origin.views.common.mention_group_views.MentionGroupView": checked("is_team_member"),
     # views.common.notification_views
+    "origin.views.common.notification_views.AppLinkView": self_only(
+        "the caller's own browser and app, in their own settings"
+    ),
     "origin.views.common.notification_views.NotificationPreferenceView": self_only(_PREF),
+    "origin.views.common.notification_views.PresenceAppView": self_only(
+        "marks and reads the caller's own devices"
+    ),
     "origin.views.common.notification_views.PresenceAudienceView": checked(
         "host_team_ids_for_user"
     ),
