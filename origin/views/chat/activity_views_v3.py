@@ -108,6 +108,27 @@ CLIENT_SURFACES = frozenset(
 # surface chat_type (6/7/8) -> note_type (1/2/3), as the sockets emitters key it.
 _SURFACE_NOTE_TYPE = {6: 1, 7: 2, 8: 3}
 
+# The keys of a client's `meta` that a surface row may hold: what genos-sockets sends
+# (`utils/activity_emitter.py`, `_build_meta`). Every other key of a row is written by the
+# server. A new field of a client goes here too. `displayId` is left out: the producer reads it
+# from the task.
+_CLIENT_META_KEYS = frozenset(
+    {
+        "firstLineContent",
+        "tsSent",
+        "isComment",
+        "taskId",
+        "projectId",
+        "projectName",
+        "noteId",
+        "noteType",
+        "noteTitle",
+        "chatType",
+        "chatId",
+        "threadId",
+    }
+)
+
 
 def _surface_refusal() -> Response:
     """400 for any other surface (MIP-1571).
@@ -213,21 +234,28 @@ def _refused_entity_key(user, team_id, surface_type, entity_key, meta) -> Respon
     return None
 
 
-def _checked_task_meta(user, team_id, surface_type, meta) -> dict:
-    """The caller's `meta` as a surface row may carry it.
+def _checked_row_meta(user, team_id, surface_type, entity_key, meta) -> dict:
+    """The caller's `meta` as a surface row may carry it: the keys of `_CLIENT_META_KEYS`, and a
+    task the caller may name.
+
+    A task body row filed under `task:<id>` names that task, whether or not `meta` does.
 
     `taskId` stays when `user` may name the task (`can_name_task`), or when it is the task of the
     task note the row is about: a note can be shared with someone who is not on its task's
     project, and its rows still lead to the task. A refused `taskId` takes `projectId` with it;
     with no `taskId`, `projectId` stays (the route to a project note that has no task). The
-    caller's `displayId` is never kept: the producer reads it, and `projectId`, from the task.
+    producer reads `displayId`, and `projectId`, from the task.
 
     Call it only after `_unreadable_note`: the note exception trusts that `user` reads the note.
     """
     from origin.views.utils.scope_guards import can_name_task, is_task_of_team
 
-    meta = dict(meta) if isinstance(meta, dict) else {}
-    meta.pop("displayId", None)
+    meta = meta if isinstance(meta, dict) else {}
+    meta = {key: value for key, value in meta.items() if key in _CLIENT_META_KEYS}
+    if surface_type == SURFACE_TASK_BODY and meta.get("taskId") is None:
+        kind, _, ref = str(entity_key).partition(":")
+        if kind == "task":
+            meta["taskId"] = ref
     if meta.get("taskId") is None:
         return meta
     task_id = as_int(meta.pop("taskId"))
@@ -749,7 +777,9 @@ class ActivitySurfaceView(AuthenticatedAPIView):
             entity_key=str(entity_key),
             newly_mentioned_user_ids=data.get("newly_mentioned_user_ids") or [],
             removed_user_ids=data.get("removed_user_ids") or [],
-            meta=_checked_task_meta(request.user, team_id, surface_type, data.get("meta")),
+            meta=_checked_row_meta(
+                request.user, team_id, surface_type, entity_key, data.get("meta")
+            ),
         )
         # Web Push for the away recipients of these surface (task-body /
         # note) mentions. `rows` is only the genuinely-new mentions, so a
@@ -824,7 +854,9 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
             actor=request.user,
             surface_type=surface_type,
             entity_key=str(entity_key),
-            meta=_checked_task_meta(request.user, team_id, surface_type, data.get("meta")),
+            meta=_checked_row_meta(
+                request.user, team_id, surface_type, entity_key, data.get("meta")
+            ),
             mentioned_user_ids=data.get("mentioned_user_ids") or [],
         )
         from origin.services.webpush_dispatch import schedule_push_for_activities
