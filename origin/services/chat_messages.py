@@ -210,6 +210,9 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
     # `mentions[]` array on the serialized message disagreeing with
     # the rendered chips. The transaction wraps both writes.
     with transaction.atomic():
+        # Asked again under the row's lock: a delete may have landed since (MIP-3637).
+        if not message_tombstone.lock_row(message) or message.deleted_at is not None:
+            _refuse("Cannot edit a deleted message.")
         old_body, old_body_text = message.body, message.body_text
         message.body = body
         message.body_text = body_text or ""

@@ -36,9 +36,10 @@ the person's teams: an upper bound that the app corrects when it opens (open
 questions are read team by team, each with the app's cap).
 
 A few queries however large the account (requests 1, chats 1 plus the
-team's two share lookups; with `AGENT_QUESTIONS` on, questions 1, plus 2 when
-there are any, per team with no team 1 more to find them); no per-chat or
-per-row queries. Open questions are loaded as rows (at most `OPEN_SCAN_CAP` a
+team's two share lookups, plus the reader's plan while some plan has a message
+history window; with `AGENT_QUESTIONS` on, questions 1, plus 2 when there are
+any, per team with no team 1 more to find them); no per-chat or per-row
+queries. Open questions are loaded as rows (at most `OPEN_SCAN_CAP` a
 team), the price of sharing the app's rule.
 
 Best-effort: any failure returns None and the client falls back to a
@@ -49,11 +50,12 @@ import logging
 import uuid
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
 from origin.models.chat.unified_models import ChannelKind, Message, ReadCursor, main_timeline_q
 from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
+from origin.models.common.user_models import CustomUser
 from origin.models.task.task_question_models import TaskQuestion
 from origin.services import block_effects
 from origin.services.channel_scope import team_scope_q, user_channels_qs
@@ -151,11 +153,16 @@ def _unread_chats(user_id, team_id) -> int:
     cursor AND its newest such message is not the user's own: the app treats
     a chat whose last word is yours as read even when the cursor lags
     (`channelToLegacyChat`'s `latestIsSelfSent`). A thread reply makes a chat
-    new only when it was also sent to the chat (MIP-2486).
+    new only when it was also sent to the chat (MIP-2486). Only messages inside
+    the reader's history window count, as in the list (MIP-3638).
 
     One query, no loop over chats: both conditions are correlated
-    subqueries on the (channel, seq) index.
+    subqueries on the channel's messages.
     """
+    # Imported here: a view module, which this service must not load on import.
+    from origin.views.chat.channel_views import _history_cutoff, _inside_window  # noqa: PLC0415
+
+    cutoff = _history_cutoff(CustomUser(id=user_id))
     # NB the cursor lookup correlates to the MESSAGE it is nested in
     # (`OuterRef("channel")`), the messages to the CHANNEL (`OuterRef("pk")`).
     read_seq = ReadCursor.objects.filter(
@@ -163,7 +170,10 @@ def _unread_chats(user_id, team_id) -> int:
     ).values("last_read_message__seq")[:1]
     # "Top level" here is the main timeline: a reply also sent to the chat counts (MIP-2486).
     top_level = Message.objects.filter(
-        main_timeline_q(), channel=OuterRef("pk"), deleted_at__isnull=True
+        main_timeline_q(),
+        _inside_window(cutoff),
+        channel=OuterRef("pk"),
+        deleted_at__isnull=True,
     )
     # What a blocked person wrote is folded in the chat, and nothing to come back for.
     top_level = block_effects.not_from(top_level, block_effects.blocked_ids(user_id))
@@ -173,11 +183,14 @@ def _unread_chats(user_id, team_id) -> int:
     chats = user_channels_qs(user_id).filter(kind__in=_COUNTED_CHAT_KINDS)
     if team_id:
         chats = chats.filter(team_scope_q(team_id, user_id))
+    # A sender who has since been deleted is nobody's own message.
+    not_mine = Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user_id)
+    # The sender test sits in the aggregate, not the WHERE clause, so the newest
+    # message is looked up only for the chats that have something new: in a chat
+    # with nothing inside the window that lookup would read its whole history.
     return (
-        chats.annotate(_newest_sender=Subquery(newest_sender))
-        .filter(Exists(beyond_cursor))
-        # A sender who has since been deleted is nobody's own message.
-        .filter(Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user_id))
+        chats.filter(Exists(beyond_cursor))
+        .annotate(_newest_sender=Subquery(newest_sender))
         .order_by()
-        .count()
+        .aggregate(total=Count("pk", filter=not_mine))["total"]
     )

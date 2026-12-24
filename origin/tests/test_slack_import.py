@@ -2,6 +2,7 @@
 
 import io
 import zipfile
+from datetime import datetime, timezone
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -17,7 +18,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.team_models import TeamMembers
 from origin.services import slack_import_zip
 from origin.services.slack_mrkdwn import mrkdwn_to_blocks
-from origin.tests.slack_fixtures import T0, build_zip, tree
+from origin.tests.slack_fixtures import T0, build_zip, msg, tree
 from origin.tests.test_base import BaseAPITestCase
 
 User = get_user_model()
@@ -398,6 +399,61 @@ class CommitTests(SlackBase):
 
 def real(ch):
     return Message.objects.filter(channel=ch).exclude(correlation_id__startswith="slack-run:")
+
+
+def edited_zip():
+    """`#general` gets an edited message, one with an unreadable edit time and one never edited."""
+    day = [
+        msg(500, "U1", "fixed a typo", edited={"user": "U1", "ts": f"{T0 + 900}.000200"}),
+        msg(520, "U1", "odd edit", edited={"user": "U1", "ts": "1e30"}),
+        msg(540, "U1", "no edit time", edited={"user": "U1"}),
+    ]
+    return build_zip(tree({"general/2024-03-06.json": day}))
+
+
+EDITED_AT = datetime.fromtimestamp(float(f"{T0 + 900}.000200"), tz=timezone.utc)
+
+
+class EditedMarkTests(SlackBase):
+    def test_a_message_edited_in_slack_arrives_marked_edited(self):
+        self.commit(edited_zip())
+        ch = self.gm("general")
+        edited = dict(real(ch).values_list("body_text", "edited_at"))
+        self.assertEqual(edited["fixed a typo"], EDITED_AT)
+        self.assertIsNone(edited["odd edit"])
+        self.assertIsNone(edited["no edit time"])
+        self.assertIsNone(edited["orphan"])
+
+    def test_undo_removes_a_message_that_was_edited_only_in_slack(self):
+        out = self.commit(edited_zip())
+        ch = self.gm("general")
+        Message.objects.create(
+            channel=ch,
+            sender=self.user,
+            seq=Message.objects.filter(channel=ch).order_by("-seq").first().seq + 1,
+            body=[],
+            body_text="live message",
+        )
+        run = f"{RUNS}{out['run_id']}/undo/"
+        team = {"team_id": str(self.team.team_id)}
+        self.assertEqual(self.client.get(run, team).data["kept"], 0)
+        self.client.post(run, team, format="json")
+        self.assertEqual(list(real(ch).values_list("body_text", flat=True)), ["live message"])
+
+    def test_undo_keeps_a_slack_edited_message_edited_again_here(self):
+        out = self.commit(edited_zip())
+        ch = self.gm("general")
+        mine = real(ch).get(body_text="fixed a typo")
+        sent = self.client.patch(
+            f"/api/v3/messages/{mine.id}/",
+            {"body": [], "body_text": "changed here"},
+            format="json",
+        )
+        self.assertEqual(sent.status_code, 200, sent.data)
+        self.client.post(
+            f"{RUNS}{out['run_id']}/undo/", {"team_id": str(self.team.team_id)}, format="json"
+        )
+        self.assertEqual(list(real(ch).values_list("body_text", flat=True)), ["changed here"])
 
 
 class UndoTests(SlackBase):

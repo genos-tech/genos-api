@@ -27,9 +27,11 @@ with the app's own rule re-written from the wire shape.
 """
 
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
@@ -64,6 +66,19 @@ ACTIVITY_NOTICE, JOIN_TEAM, JOIN_PROJECT, JOIN_GM, NOTE_ACCESS = 0, 1, 2, 3, 4
 OWNERSHIP_CLAIM, DIGEST, TEAM_CONNECTION, EXTERNAL_SHARE, MSG_REMINDER = 5, 6, 7, 8, 9
 REQUEST_TYPES = (JOIN_TEAM, JOIN_PROJECT, JOIN_GM, NOTE_ACCESS, OWNERSHIP_CLAIM)
 REQUEST_TYPES += (TEAM_CONNECTION, EXTERNAL_SHARE)
+
+
+def _plans(days):
+    """Every plan with a message history window of `days` (None: no window)."""
+    quotas = settings.SEARCH_ENGINE["TIER_QUOTAS"]
+    return override_settings(
+        SEARCH_ENGINE={
+            **settings.SEARCH_ENGINE,
+            "TIER_QUOTAS": {
+                tier: {**cfg, "message_retention_days": days} for tier, cfg in quotas.items()
+            },
+        }
+    )
 
 
 class _Fixture(BaseAPITestCase):
@@ -435,6 +450,7 @@ class TotalTests(_Fixture):
         with mock.patch.object(unread_badge, "_unread_inbox", side_effect=RuntimeError("db")):
             self.assertIsNone(self.badge())
 
+    @_plans(None)
     def test_a_few_queries_whatever_the_size(self):
         def queries(team):
             with CaptureQueriesContext(connection) as ctx:
@@ -455,6 +471,72 @@ class TotalTests(_Fixture):
         # With agent questions on: one read for them; with no team, one to find their teams.
         with override_settings(AGENT_QUESTIONS=True):
             self.assertEqual((queries("a"), queries(None)), (4, 3))
+
+
+# ----------------------------------------------------------------------
+# The reader's history window (MIP-3638)
+# ----------------------------------------------------------------------
+@override_settings(CACHES=LOCMEM)
+class HistoryWindowTests(_Fixture):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+
+    def old(self, channel, seq, **kw):
+        message = self.say(channel, seq, **kw)
+        Message.objects.filter(pk=message.pk).update(ts_sent_at=timezone.now() - timedelta(days=60))
+        return message
+
+    def listed_unread(self):
+        self.authenticate(self.me)
+        res = self.client.get("/api/v3/channels/", {"team_id": str(self.team_a.team_id)})
+        return [row["unreadCount"] for row in res.json()["channels"]]
+
+    @_plans(30)
+    def test_a_chat_unread_only_before_the_window_does_not_count(self):
+        channel = self.chat()
+        self.old(channel, 1)
+        self.old(channel, 2)
+        self.assertEqual(self.listed_unread(), [0])
+        self.assertEqual(self.badge(), 0)
+
+    @_plans(30)
+    def test_a_chat_with_something_new_inside_the_window_counts_once(self):
+        channel = self.chat()
+        self.old(channel, 1)
+        self.say(channel, 2)
+        self.assertEqual(self.listed_unread(), [1])
+        self.assertEqual(self.badge(), 1)
+
+    @_plans(30)
+    def test_your_own_last_word_inside_the_window_is_still_read(self):
+        channel = self.chat()
+        self.say(channel, 1)
+        self.say(channel, 2, sender=self.me)
+        self.assertEqual(self.badge(), 0)
+
+    def test_with_a_window_the_queries_do_not_grow_with_the_chats(self):
+        def queries():
+            cache.clear()
+            with CaptureQueriesContext(connection) as ctx:
+                self.badge()
+            return ctx
+
+        with _plans(30):
+            self.old(self.chat(), 1)
+            small = queries()
+            for _ in range(8):
+                self.say(self.chat(), 2)
+            big = queries()
+        with _plans(None):
+            without = queries()
+        self.assertEqual(len(small), len(big))
+        self.assertEqual(len(big) - len(without), 2)  # the reader's plan, as the chat list asks
+
+    @_plans(None)
+    def test_with_no_window_an_old_unread_chat_counts(self):
+        self.old(self.chat(), 1)
+        self.assertEqual(self.badge(), 1)
 
 
 # ----------------------------------------------------------------------

@@ -90,9 +90,13 @@ def tombstone_message(message: Message, *, now: datetime | None = None) -> bool:
         return _tombstone_locked(message, now)
 
 
-def _tombstone_locked(message: Message, now: datetime | None) -> bool:
-    # `no_key`: the lock the UPDATE below takes anyway, so rows that point at the message
-    # (reactions, replies) are not held up.
+def lock_row(message: Message) -> bool:
+    """Lock `message`'s row until the transaction ends and read again, onto `message`, the
+    fields a delete decides from and writes. False when there is no row. An edit asks it too
+    (MIP-3637), so that an edit and a delete of one message take turns. Call it inside a
+    transaction."""
+    # `no_key`: the lock an UPDATE of these fields takes anyway, so rows that point at the
+    # message (reactions, replies) are not held up.
     stored = (
         Message.objects.select_for_update(no_key=True)
         .filter(pk=message.pk)
@@ -103,6 +107,12 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
         return False
     for field, value in stored.items():
         setattr(message, field, value)
+    return True
+
+
+def _tombstone_locked(message: Message, now: datetime | None) -> bool:
+    if not lock_row(message):
+        return False
     newly_deleted = message.deleted_at is None
     if not newly_deleted and not has_text(message):
         return False
