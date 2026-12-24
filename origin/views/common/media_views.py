@@ -193,7 +193,9 @@ def _may_read_media(clean: str, user_id) -> bool:
     at URLconf load, and the app registry is not guaranteed ready then.
     `scope_guards.can_access_task` defers its import for the same reason.
     """
-    from origin.models.chat.unified_models import Message  # noqa: PLC0415
+    from django.db.models import Exists, OuterRef  # noqa: PLC0415
+
+    from origin.models.chat.unified_models import Message, MessageAttachment  # noqa: PLC0415
     from origin.services.channel_scope import is_chat_member  # noqa: PLC0415
     from origin.services.deleted_message_files import still_shown_to  # noqa: PLC0415
     from origin.services.moved_messages import may_read_moved_file  # noqa: PLC0415
@@ -235,14 +237,26 @@ def _may_read_media(clean: str, user_id) -> bool:
         if segments[2] == "messages" and len(segments) >= 5:
             message_id = _uuid_or_none(segments[3])
             if message_id is not None:
-                current = (
-                    Message.objects.filter(id=message_id)
-                    .values_list("channel_id", "deleted_at")
+                row = (
+                    Message.all_rows.filter(id=message_id)
+                    .annotate(
+                        own_file=Exists(
+                            MessageAttachment.all_rows.filter(
+                                message=OuterRef("pk"), withheld=True, file=clean
+                            )
+                        )
+                    )
+                    .values_list("channel_id", "sender_id", "deleted_at", "withheld", "own_file")
                     .first()
                 )
                 # No row: the message was removed for good.
-                deleted = current is None or current[1] is not None
-                channel_id = current[0] if current else channel_id
+                deleted = row is None or row[2] is not None
+                if row is not None:
+                    channel_id, sender_id, _deleted_at, withheld, own_file = row
+                    # Undelivered (MIP-3628): its sender's alone, deleted or not, whatever else
+                    # shows it. The only one who can add a file to a message is its sender.
+                    if (withheld or own_file) and str(sender_id) != str(user_id):
+                        return False
         if channel_id is None:
             return False
         # A pasted image has no row of its own; the moves of the messages showing it do.

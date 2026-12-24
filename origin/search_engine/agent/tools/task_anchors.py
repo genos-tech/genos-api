@@ -95,7 +95,8 @@ def _thread_anchor(task: TaskMaster, ctx: ToolContext) -> dict[str, str] | None:
     if thread_id is None:
         return None
     root = (
-        Message.objects.filter(id=thread_id, is_thread_reply=False, deleted_at__isnull=True)
+        Message.seen_by(ctx.user_id)
+        .filter(id=thread_id, is_thread_reply=False, deleted_at__isnull=True)
         .select_related("channel")
         .first()
     )

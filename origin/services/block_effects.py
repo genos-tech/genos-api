@@ -8,6 +8,9 @@ number. The rules, for whoever adds a producer or a reader:
 * **Before listing** rows for a viewer, take out those of the people the viewer blocks
   (`blocked_ids`, then `not_from`). Rows from before the block are left out while it lasts and are
   back after it.
+* **What is said in a shared place stays**, and the reader's app folds it. A read made for one
+  person marks it `fromBlocked` (`BlockedMark`); a payload for a whole room never does, and the
+  app compares its sender with the person's own list (`GET /api/v3/blocks/`).
 * **Nobody but the person who blocked learns of it.** An answer to the person who acted never says
   who was told, so it has the same shape for everyone (`rows_for_response`).
 
@@ -32,6 +35,8 @@ from origin.services.ownership_claim import ITEM_TYPE_OWNERSHIP_CLAIM
 ANSWER_KEY = "genos_answer"
 # In an answer to genos-sockets only: do not deliver this Inbox row live.
 QUIET_KEY = "_quiet"
+# On something the reader sees, written by a person they block. Absent on everything else.
+MARK_KEY = "fromBlocked"
 
 
 def enabled() -> bool:
@@ -45,6 +50,22 @@ def blocked_ids(viewer_id) -> frozenset:
     return frozenset(
         UserBlock.objects.filter(blocker_id=viewer_id).values_list("blocked_id", flat=True)
     )
+
+
+class BlockedMark:
+    """`{"fromBlocked": True}` for what a person `viewer_id` blocks wrote, `{}` for the rest. One
+    query for a whole answer, when the first row by somebody else comes."""
+
+    def __init__(self, viewer_id, blocked: frozenset | None = None):
+        self.viewer_id = viewer_id
+        self._blocked = blocked
+
+    def __call__(self, author_id) -> dict:
+        if not enabled() or not author_id or str(author_id) == str(self.viewer_id):
+            return {}
+        if self._blocked is None:
+            self._blocked = blocked_ids(self.viewer_id)
+        return {MARK_KEY: True} if author_id in self._blocked else {}
 
 
 def without_blockers(person_ids: Iterable, actor_id) -> list[str]:

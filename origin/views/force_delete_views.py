@@ -17,7 +17,7 @@ from django.http import Http404
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.models.chat.unified_models import Channel, Message
+from origin.models.chat.unified_models import Channel, Message, seen_q
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services import force_delete as svc
 from origin.services.channel_scope import is_chat_member
@@ -48,7 +48,11 @@ def _run(call):
 
 class MessageForceDeleteView(AuthenticatedAPIView):
     def post(self, request, message_id):
-        message = Message.objects.select_related("channel").filter(id=message_id).first()
+        message = (
+            Message.all_rows.filter(seen_q(request.user.id), id=message_id)
+            .select_related("channel")
+            .first()
+        )
         if message is None or not is_chat_member(message.channel_id, request.user.id):
             raise Http404("Message not found.")
         if (refused := _needs_confirmation(request)) is not None:

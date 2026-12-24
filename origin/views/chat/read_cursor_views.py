@@ -104,7 +104,8 @@ def mark_main_timeline_read(*, user, channel) -> None:
     activities that covers (MIP-1991: hiding a chat reads it). Forward-only, like the endpoint; a
     chat with no message makes no cursor row."""
     latest = (
-        Message.objects.filter(main_timeline_q(), channel=channel)
+        Message.seen_by(user.id)
+        .filter(main_timeline_q(), channel=channel)
         .order_by("-seq")
         .only("id", "seq")
         .first()
@@ -162,7 +163,7 @@ class ReadCursorView(AuthenticatedAPIView):
 
         # Verify the target message exists and belongs to this channel.
         try:
-            target = Message.objects.get(id=target_id, channel=channel)
+            target = Message.seen_by(request.user.id).get(id=target_id, channel=channel)
         except Message.DoesNotExist:
             return Response(
                 {"error": "last_read_message_id not found in this channel."},
@@ -179,7 +180,7 @@ class ReadCursorView(AuthenticatedAPIView):
                 )
             thread_root_id = root_id
             try:
-                Message.objects.get(id=root_id, channel=channel)
+                Message.seen_by(request.user.id).get(id=root_id, channel=channel)
             except Message.DoesNotExist:
                 return Response(
                     {"error": "thread_root_id not found in this channel."},

@@ -52,7 +52,7 @@ def _with_labels(anchors: list[dict], task: TaskMaster) -> list[dict]:
         from origin.models.chat.unified_models import Message  # noqa: PLC0415
 
         channel_for_thread = dict(
-            Message.objects.filter(id__in=thread_ids).values_list("id", "channel_id")
+            Message.all_rows.filter(id__in=thread_ids).values_list("id", "channel_id")
         )
         channel_ids |= {str(c) for c in channel_for_thread.values()}
     else:

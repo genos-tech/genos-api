@@ -689,7 +689,9 @@ def _read_messages(rd: _Reader) -> None:
     }
     # A task comment is mirrored into the project chat as a message and is told as the
     # comment; the task's card is not something said.
-    said = Message.objects.filter(**message_filter).exclude(metadata__has_key="taskCommentId")
+    said = (
+        Message.seen_by(rd.me).filter(**message_filter).exclude(metadata__has_key="taskCommentId")
+    )
     thread_of: dict[str, int] = {}
     wanted = {tid: _uuid_text(t.thread_id) for tid, t in rd.tasks.items() if t.thread_id}
     wanted = {tid: th for tid, th in wanted.items() if th}
@@ -1251,7 +1253,8 @@ def _unattached(
 
     claimed_threads = live.filter(thread_id__isnull=False).values("thread_id")
     own = list(
-        Message.objects.filter(
+        Message.seen_by(me)
+        .filter(
             sender_id=me,
             channel_id__in=readable_chats_qs(team, me).values("id"),
             deleted_at__isnull=True,
@@ -1262,7 +1265,9 @@ def _unattached(
         .exclude(metadata__has_key="taskCommentId")
         .annotate(root_text=Coalesce(Cast("thread_root_id", CharField()), Cast("id", CharField())))
         .exclude(root_text__in=claimed_threads)
-        .only("id", "thread_root_id", "body", "channel_id", "ts_sent_at")
+        .only(
+            "id", "thread_root_id", "body", "channel_id", "ts_sent_at", "sender_id", "undelivered"
+        )
         .order_by("-ts_sent_at", "-pk")[: POOL + 1]
     )
     if len(own) > POOL:

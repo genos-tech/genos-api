@@ -349,11 +349,11 @@ def _blank_mention_previews(user_ids: list[str], *, apply: bool, via_rows: bool)
     seen: set = set()
     for uid in user_ids:
         if via_rows:
-            qs = Message.objects.filter(
+            qs = Message.all_rows.filter(
                 pk__in=MessageMention.objects.filter(mentioned_user_id=uid).values("message_id")
             )
         else:
-            qs = Message.objects.annotate(_body=Cast("body", TextField())).filter(
+            qs = Message.all_rows.annotate(_body=Cast("body", TextField())).filter(
                 _body__contains=str(uid)
             )
         qs = qs.filter(deleted_at__isnull=True).exclude(body_text="")
@@ -368,8 +368,32 @@ def _blank_mention_previews(user_ids: list[str], *, apply: bool, via_rows: bool)
             if apply:
                 # `.update()`: no `edited_at`, no "edited" mark, no signal; `auto_now` does not
                 # run on it, so the stamp is explicit (the delta sync reads `ts_updated_at`).
-                Message.objects.filter(pk=msg.pk).update(
+                Message.all_rows.filter(pk=msg.pk).update(
                     body_text=new, ts_updated_at=timezone.now()
+                )
+        changed += _blank_kept_previews(uid, gone, apply=apply)
+    return changed
+
+
+def _blank_kept_previews(uid: str, gone: set[str], *, apply: bool) -> int:
+    """The same for the version of a message that only its sender has (`services/undelivered.py`),
+    which carries its mentions itself."""
+    changed = 0
+    rows = Message.all_rows.filter(
+        undelivered__isnull=False, undelivered__contains={"text": {"mentions": [{"user": uid}]}}
+    )
+    for pk in list(rows.values_list("pk", flat=True)):
+        with transaction.atomic():
+            row = Message.all_rows.select_for_update(no_key=True).only("undelivered").get(pk=pk)
+            text = (row.undelivered or {}).get("text") or {}
+            new = _blanked_preview(text.get("body_text") or "", text.get("body"), gone)
+            if new is None:
+                continue
+            changed += 1
+            if apply:
+                kept = {**row.undelivered, "text": {**text, "body_text": new}}
+                Message.all_rows.filter(pk=pk).update(
+                    undelivered=kept, ts_updated_at=timezone.now()
                 )
     return changed
 

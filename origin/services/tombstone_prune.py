@@ -55,7 +55,7 @@ class PruneResult:
 
 def _latest_removal(scope: str) -> Q:
     """The latest removal within `scope` ("channel" or "thread_root") that some run predates."""
-    later = Message.objects.filter(**{scope: OuterRef(scope)}).filter(
+    later = Message.all_rows.filter(**{scope: OuterRef(scope)}).filter(
         Q(deleted_at__gt=OuterRef("deleted_at"))
         | Q(deleted_at=OuterRef("deleted_at"), pk__gt=OuterRef("pk"))
     )
@@ -65,12 +65,12 @@ def _latest_removal(scope: str) -> Q:
 
 def _candidates(cutoff: datetime):
     """Deleted, quiet, empty-looking rows: the cheap part of the rule, in SQL."""
-    newer_seq = Message.objects.filter(channel=OuterRef("channel"), seq__gt=OuterRef("seq"))
+    newer_seq = Message.all_rows.filter(channel=OuterRef("channel"), seq__gt=OuterRef("seq"))
     return (
-        Message.objects.filter(deleted_at__lt=cutoff, ts_updated_at__lt=cutoff)
+        Message.all_rows.filter(deleted_at__lt=cutoff, ts_updated_at__lt=cutoff)
         .exclude(message_tombstone.has_text_q())
         .filter(Exists(newer_seq))
-        .exclude(Exists(MessageAttachment.objects.filter(message=OuterRef("pk"))))
+        .exclude(Exists(MessageAttachment.all_rows.filter(message=OuterRef("pk"))))
         .exclude(Exists(ReadCursor.objects.filter(last_read_message=OuterRef("pk"))))
         .exclude(_latest_removal("channel"))
         .exclude(Q(thread_root__isnull=False) & _latest_removal("thread_root"))
@@ -81,7 +81,7 @@ def _blocked_by_replies(message_ids: list, cutoff: datetime) -> set:
     """Roots with a reply that is live, was deleted inside the window, or is the chat's latest
     removal that a run predates."""
     return set(
-        Message.objects.filter(thread_root_id__in=message_ids)
+        Message.all_rows.filter(thread_root_id__in=message_ids)
         .filter(
             Q(deleted_at__isnull=True)
             | Q(deleted_at__gte=cutoff)
@@ -104,7 +104,9 @@ def prune(
         qs = _candidates(cutoff).order_by("pk")
         if last_pk is not None:
             qs = qs.filter(pk__gt=last_pk)
-        rows = list(qs.only("id", "body", "body_text", "metadata", "deleted_at")[:_SCAN])
+        rows = list(
+            qs.only("id", "body", "body_text", "metadata", "deleted_at", "undelivered")[:_SCAN]
+        )
         if not rows:
             break
         last_pk = rows[-1].pk
@@ -128,7 +130,7 @@ def prune(
                 activities = Activity.objects.filter(message_id__in=take)
                 erase_notification_traces(activities, take)
                 activities.delete()
-                result.changed += Message.objects.filter(pk__in=take).count()
-                Message.objects.filter(pk__in=take).delete()
+                result.changed += Message.all_rows.filter(pk__in=take).count()
+                Message.all_rows.filter(pk__in=take).delete()
     result.kept = kept
     return result
