@@ -349,11 +349,11 @@ def _blank_mention_previews(user_ids: list[str], *, apply: bool, via_rows: bool)
     seen: set = set()
     for uid in user_ids:
         if via_rows:
-            qs = Message.objects.filter(
+            qs = Message.all_rows.filter(
                 pk__in=MessageMention.objects.filter(mentioned_user_id=uid).values("message_id")
             )
         else:
-            qs = Message.objects.annotate(_body=Cast("body", TextField())).filter(
+            qs = Message.all_rows.annotate(_body=Cast("body", TextField())).filter(
                 _body__contains=str(uid)
             )
         qs = qs.filter(deleted_at__isnull=True).exclude(body_text="")
@@ -368,7 +368,7 @@ def _blank_mention_previews(user_ids: list[str], *, apply: bool, via_rows: bool)
             if apply:
                 # `.update()`: no `edited_at`, no "edited" mark, no signal; `auto_now` does not
                 # run on it, so the stamp is explicit (the delta sync reads `ts_updated_at`).
-                Message.objects.filter(pk=msg.pk).update(
+                Message.all_rows.filter(pk=msg.pk).update(
                     body_text=new, ts_updated_at=timezone.now()
                 )
     return changed

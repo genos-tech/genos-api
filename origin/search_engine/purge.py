@@ -620,7 +620,7 @@ def _roots_with_live_replies(root_uuids: set) -> set:
     from origin.models.chat.unified_models import Message
 
     return set(
-        Message.objects.filter(thread_root_id__in=root_uuids, deleted_at__isnull=True).values_list(
+        Message.all_rows.filter(thread_root_id__in=root_uuids, deleted_at__isnull=True).values_list(
             "thread_root_id", flat=True
         )
     )

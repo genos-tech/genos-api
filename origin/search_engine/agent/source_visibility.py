@@ -61,6 +61,7 @@ from origin.search_engine.chunkers.base import (
 )
 from origin.services.live_projects import live_project_ids
 from origin.services.slack_import import BANNER_PREFIX
+from origin.services.undelivered import differs_by_reader_q
 
 # Minimum audience for a collected answer. The asker is always inside the
 # intersection (the agent only ever retrieves content the asker is allowed to
@@ -486,12 +487,15 @@ def removed_since(sources: list[dict[str, Any]], since: Optional[datetime]) -> b
             tid = _int_or_none(source.get("task_id"))
             if tid is not None:
                 tasks.add(tid)
-    if roots and Message.objects.filter(pk__in=roots).count() != len(roots):
+    if roots and Message.all_rows.filter(pk__in=roots).count() != len(roots):
         return True
     if channels or roots:
         # `ts_updated_at` is stamped by the same save and is the indexed column.
         if (
-            Message.objects.filter(deleted_at__gte=since, ts_updated_at__gte=since)
+            Message.all_rows.filter(
+                # Or one that not everyone in the chat reads the same (MIP-3628).
+                Q(deleted_at__gte=since, ts_updated_at__gte=since) | differs_by_reader_q()
+            )
             .filter(Q(channel_id__in=channels) | Q(pk__in=roots) | Q(thread_root_id__in=roots))
             .exists()
         ):

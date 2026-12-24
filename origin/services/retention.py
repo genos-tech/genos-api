@@ -271,7 +271,7 @@ def _huddles() -> QuerySet:
 def _messages() -> QuerySet:
     from origin.models.chat.unified_models import Message
 
-    return Message.objects.all()
+    return Message.all_rows.all()
 
 
 def _finished_runs() -> Q:

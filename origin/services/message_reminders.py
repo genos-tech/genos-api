@@ -231,6 +231,7 @@ def fire(reminder, *, now=None) -> bool:
         return False
 
     message = reminder.message
+    message.read_as(reminder.user_id)
     body, optionals = _card(message, reminder)
     with transaction.atomic():
         # The claim and the delivery in one transaction. The UPDATE's own

@@ -499,7 +499,7 @@ def post_as_owner(schedule: MemberSchedule, *, run_at: datetime | None = None) -
             return None
         # The chat's row lock, taken before "was the owner up to date?" is asked.
         Channel.objects.select_for_update().filter(pk=channel.pk).first()
-        if key and Message.objects.filter(channel=channel, correlation_id=key).exists():
+        if key and Message.all_rows.filter(channel=channel, correlation_id=key).exists():
             log.info("schedule_delivery_repeat schedule=%s", schedule.id)
             return None
         caught_up = _read_to_the_end(schedule.user_id, channel)
@@ -539,7 +539,8 @@ def _read_to_the_end(user_id: Any, channel: Channel) -> bool:
     only then may their read mark move past a message posted for them, or unread messages would be
     marked read unseen."""
     newest = (
-        Message.objects.filter(main_timeline_q(), channel=channel, deleted_at__isnull=True)
+        Message.seen_by(user_id)
+        .filter(main_timeline_q(), channel=channel, deleted_at__isnull=True)
         .order_by("-seq")
         .values_list("seq", flat=True)
         .first()
@@ -728,7 +729,7 @@ def deliver_to_chat(
         if row is None:
             log.info("schedule_delivery_skipped schedule=%s reason=deleted", schedule.id)
             return None
-        if key and Message.objects.filter(channel=channel, correlation_id=key).exists():
+        if key and Message.all_rows.filter(channel=channel, correlation_id=key).exists():
             log.info("schedule_delivery_repeat schedule=%s", schedule.id)
             return None
         message = _allocate_seq_and_create_message(

@@ -13,7 +13,7 @@ calls were a regression that this rewrite eliminates by going back to the
 DRF default.
 """
 
-from django.db.models import Count, IntegerField, OuterRef, Prefetch, Subquery
+from django.db.models import Count, IntegerField, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.utils.functional import cached_property
 from rest_framework import serializers
@@ -98,20 +98,24 @@ class MessageMentionSerializer(serializers.ModelSerializer):
         fields = ["id", "mentionedUserId", "viaGroupId", "tsCreated"]
 
 
-def attachments_prefetch(lookup: str = "attachments") -> Prefetch:
+def attachments_prefetch(lookup: str = "attachments", reader_id=None) -> Prefetch:
     """What every read path that serializes messages prefetches for their attachments (MIP-2729).
 
     `MessageAttachmentSerializer` reads each attachment's uploader, so a bare `"attachments"` prefetch left
     one query per attachment. This loads attachments and uploaders together, and only the columns the
     serializer reads (the uploader's email is encrypted: a whole user row would decrypt every personal
-    field of every uploader). `lookup` is the path from the queryset's model, e.g. `message__attachments`.
+    field of every uploader). With `reader_id`, that person's own undelivered files are in it
+    (`services/undelivered.py`). `lookup` is the path from the queryset's model, e.g. `message__attachments`.
 
     ADDING A FIELD TO `MessageAttachmentSerializer` or `UserLiteSerializer`? Add it here too: a field read
     that is not loaded is one query per attachment again (`test_chat_attachment_uploader_queries` fails).
     """
+    rows = MessageAttachment.objects.all()
+    if reader_id is not None:
+        rows = MessageAttachment.all_rows.filter(Q(withheld=False) | Q(uploader_id=reader_id))
     return Prefetch(
         lookup,
-        queryset=MessageAttachment.objects.select_related("uploader").only(
+        queryset=rows.select_related("uploader").only(
             "id",
             "message",
             "uploader",
@@ -264,6 +268,11 @@ class MessageSerializer(serializers.ModelSerializer):
         kind and family, and a `via` that is anything else is left out. The writers store it in
         that form already (`message_via`); this is the second defence. A message with no `via`,
         and every other key of `metadata`, is served as it was."""
+        reader_id = getattr(instance, "_mention_viewer_id", None) or self.context.get(
+            "mention_viewer_id"
+        )
+        if reader_id is not None:
+            instance.read_as(reader_id)
         data = super().to_representation(instance)
         # Group-only mentions are for the team's members (MIP-2809). A reader is named by an
         # activity row (its recipient) or by a view serving one person's read
@@ -271,8 +280,7 @@ class MessageSerializer(serializers.ModelSerializer):
         data["mentions"] = message_mention_view.visible_mentions(
             instance,
             data["mentions"],
-            viewer_id=getattr(instance, "_mention_viewer_id", None)
-            or self.context.get("mention_viewer_id"),
+            viewer_id=reader_id,
             # A caller that builds one serializer per row passes `mention_cache` in the
             # context, so the checks are not repeated for each of them.
             cache=self.context["mention_cache"]

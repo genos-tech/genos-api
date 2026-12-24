@@ -47,6 +47,8 @@ session = new_session()
 BROADCAST_PATH = "/internal/broadcast/task-comment"
 ACTIVITY_PATH = "/internal/broadcast/activity"
 MESSAGE_PATH = "/internal/broadcast/message"
+# A message for one person's own devices, not for the chat's room.
+OWN_MESSAGE_PATH = "/internal/broadcast/own-message"
 MESSAGES_DELETED_PATH = "/internal/broadcast/messages-deleted"
 INBOX_PATH = "/internal/broadcast/inbox"
 MEMBERSHIP_PATH = "/internal/membership/removed"
@@ -367,7 +369,7 @@ def push_messages(message_ids, event) -> None:
 
         fresh = {
             row.pk: row
-            for row in _prefetched_messages(Message.objects.filter(pk__in=set(message_ids)))
+            for row in _prefetched_messages(Message.all_rows.filter(pk__in=set(message_ids)))
         }
     except Exception:  # noqa: BLE001 — the messages are saved; an observer must not break it
         logger.warning("sockets message push could not be scheduled", exc_info=True)
@@ -377,7 +379,17 @@ def push_messages(message_ids, event) -> None:
         if row is None:
             continue
         try:
+            path = MESSAGE_PATH
+            own = {}
+            if row.withheld or (row.undelivered or {}).get("text"):
+                # Read by its sender alone (`services/undelivered.py`). A path of its own: a
+                # genos-sockets that does not know it sends nothing.
+                if row.sender_id is None:
+                    continue
+                path, own = OWN_MESSAGE_PATH, {"userId": str(row.sender_id)}
+                row.read_as(row.sender_id)
             payload: dict[str, Any] = {
+                **own,
                 "event": event,
                 "message": json.loads(JSONRenderer().render(MessageSerializer(row).data)),
                 # For the log line only: sockets reads `event` and `message`.
@@ -385,8 +397,8 @@ def push_messages(message_ids, event) -> None:
             }
             # A lambda, not a `partial`: Django's robust handler reads the callback's name.
             transaction.on_commit(
-                lambda payload=payload, key=f"chat:{row.channel_id}": after_save.submit(
-                    after_save.LIVE, key, _post, payload, MESSAGE_PATH, "message"
+                lambda payload=payload, path=path, key=f"chat:{row.channel_id}": after_save.submit(
+                    after_save.LIVE, key, _post, payload, path, "message"
                 ),
                 robust=True,
             )

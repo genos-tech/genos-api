@@ -202,7 +202,7 @@ def survey(team_id) -> dict[str, int]:
         if rel.one_to_many or rel.one_to_one:
             total += rel.related_model._base_manager.filter(**{rel.field.name: team_id}).count()
     return {
-        "messages": Message.objects.filter(channel__team=team_id).count(),
+        "messages": Message.all_rows.filter(channel__team=team_id).count(),
         "tasks": TaskMaster.objects.filter(team=team_id).count(),
         "projects": ProjectMaster.objects.filter(team=team_id).count(),
         "notes": (

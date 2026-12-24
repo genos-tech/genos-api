@@ -46,6 +46,7 @@ from origin.models.chat.unified_models import (
     MessageMention,
     MessageReaction,
     main_timeline_q,
+    seen_q,
 )
 from origin.search_engine.quota import get_message_retention_days
 from origin.serializers.chat.unified_serializers import (
@@ -61,6 +62,7 @@ from origin.services import (
     moved_messages,
     realtime_push,
     thread_summary_cleanup,
+    undelivered,
     webhook_enqueue,
 )
 from origin.services.archive import archived_channel_response
@@ -114,12 +116,16 @@ def _apply_retention(qs, channel, user, *, is_thread_reply):
     if cutoff is None:
         return qs, None
     qs = qs.filter(ts_sent_at__gte=cutoff)
-    truncated = Message.objects.filter(
-        channel=channel,
-        is_thread_reply=is_thread_reply,
-        deleted_at__isnull=True,
-        ts_sent_at__lt=cutoff,
-    ).exists()
+    truncated = (
+        Message.seen_by(user.id)
+        .filter(
+            channel=channel,
+            is_thread_reply=is_thread_reply,
+            deleted_at__isnull=True,
+            ts_sent_at__lt=cutoff,
+        )
+        .exists()
+    )
     return qs, {"days": days, "cutoff": cutoff.isoformat(), "truncated": truncated}
 
 
@@ -270,6 +276,9 @@ def _allocate_seq_and_create_message_with_activities(
     # empty set on the dedup path.
     if not created:
         return msg, []
+    # Kept for its sender alone: nobody is told (`services/undelivered.py`).
+    if msg.withheld:
+        return msg, []
     activities = []
     mention_target_ids = _valid_mention_user_ids(channel, body or [])
     mention_acts = v3_activity.create_mention_activities(
@@ -375,13 +384,16 @@ def _existing_task_card(channel, metadata) -> Message | None:
     )
 
 
-def _unhide_for_new_message(channel) -> None:
+def _unhide_for_new_message(channel, only=None) -> None:
     """A new message brings a DM / MDM back into the sidebar of everyone who had removed it
     (MIP-1414), the sender included (they may write from another device). Their open apps are told
-    to re-read the chat list. A no-op for any other kind of chat and for a chat nobody hid."""
+    to re-read the chat list. A no-op for any other kind of chat and for a chat nobody hid. `only`:
+    the one person the message is there for."""
     if channel.kind not in (ChannelKind.DM, ChannelKind.MDM):
         return
     rows = ChannelMember.objects.filter(channel=channel, hidden_at__isnull=False)
+    if only is not None:
+        rows = rows.filter(user_id=only)
     user_ids = list(rows.values_list("user_id", flat=True))
     if not user_ids:
         return
@@ -446,7 +458,7 @@ def _allocate_seq_and_create_message(
         # carrying a correlation_id we've already stored returns the
         # existing row rather than creating a duplicate.
         if correlation_id:
-            existing = Message.objects.filter(
+            existing = Message.all_rows.filter(
                 channel=channel, correlation_id=correlation_id
             ).first()
             if existing is not None:
@@ -462,7 +474,7 @@ def _allocate_seq_and_create_message(
             return card
 
         # Compute next seq via Max() over the locked channel.
-        last_seq = Message.objects.filter(channel=channel).aggregate(m=Max("seq"))["m"] or 0
+        last_seq = Message.all_rows.filter(channel=channel).aggregate(m=Max("seq"))["m"] or 0
         next_seq = last_seq + 1
 
         parent = None
@@ -473,7 +485,9 @@ def _allocate_seq_and_create_message(
             # the same 404; it used to be a ValidationError 500 (MIP-1014).
             parent_uuid = as_uuid(parent_id)
             if parent_uuid is not None:
-                parent = Message.objects.filter(id=parent_uuid, channel=channel).first()
+                parent = Message.all_rows.filter(
+                    seen_q(sender.id if sender else None), id=parent_uuid, channel=channel
+                ).first()
             if parent is None:
                 raise Http404("parent_id not found in this channel.")
             thread_root_id = _resolve_thread_root(parent)
@@ -513,9 +527,12 @@ def _allocate_seq_and_create_message(
             task=task_obj,
             metadata=metadata or {},
             correlation_id=correlation_id,
+            withheld=undelivered.new_message_is_withheld(
+                channel, sender.id if sender else None, parent
+            ),
         )
 
-        _unhide_for_new_message(channel)
+        _unhide_for_new_message(channel, only=sender.id if msg.withheld else None)
 
         # Outbound webhook for `message.created`.
         #
@@ -540,8 +557,7 @@ def _allocate_seq_and_create_message(
         # above serializes concurrent inserts in this channel, so the
         # parent's counter doesn't need its own lock.
         if parent is not None:
-            parent.reply_count += 1
-            parent.save(update_fields=["reply_count", "ts_updated_at"])
+            undelivered.reply_added(msg, parent)
 
         # Extract direct user mentions from the body and persist them
         # as `MessageMention` rows so the FE's `@you` indicator + the
@@ -610,7 +626,7 @@ def _prefetched_messages(qs):
     ).prefetch_related(
         "reactions__user",
         "mentions",
-        attachments_prefetch(),
+        attachments_prefetch(reader_id=getattr(qs, "_reader_id", None)),
     )
     # PM bubble "N comments" chip: the authoritative live comment count,
     # so it matches the thread's Comments tab instead of `reply_count`
@@ -654,7 +670,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         since, force_full = check_since(request)
 
         # Top-level messages, plus the replies also sent to the chat (MIP-2486).
-        qs = Message.objects.filter(main_timeline_q(), channel=channel)
+        qs = Message.seen_by(request.user.id).filter(main_timeline_q(), channel=channel)
         qs = _apply_message_since_filter(qs, since)
 
         # Indirect change: messages whose reactions changed since checkpoint
@@ -673,7 +689,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
                 already_included = set(qs.values_list("id", flat=True))
                 missing_ids = recent_reaction_msg_ids - already_included
                 if missing_ids:
-                    extra = Message.objects.filter(
+                    extra = Message.seen_by(request.user.id).filter(
                         main_timeline_q(),
                         channel=channel,
                         id__in=missing_ids,
@@ -748,7 +764,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
 
         # Refresh with prefetches so the response matches what the
         # delta endpoint and detail endpoint return.
-        msg = _prefetched_messages(Message.objects.filter(pk=msg.pk)).first()
+        msg = _prefetched_messages(Message.seen_by(request.user.id).filter(pk=msg.pk)).first()
         from origin.serializers.chat.unified_serializers import (
             ActivitySerializer,
             activity_batch,
@@ -784,6 +800,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         else:
             response_data["_v3_activities"] = activity_rows
         _add_member_copy(response_data, msg, request, body)
+        response_data.update(undelivered.room_keys(request, msg, words=True))
         # Mentions of people outside the channel are dropped above and
         # never reach anyone — report them so the sender can offer to
         # add the person instead of the mention silently going nowhere.
@@ -816,6 +833,7 @@ class OlderMessagesView(AuthenticatedAPIView):
 
     def get(self, request, channel_id):
         channel = _verify_member_or_404(channel_id, request.user)
+        rows = Message.seen_by(request.user.id)
         in_thread = "thread_root_id" in request.GET
         if in_thread:
             root_id = as_uuid(request.GET.get("thread_root_id"))
@@ -824,14 +842,12 @@ class OlderMessagesView(AuthenticatedAPIView):
                     {"error": "thread_root_id must be a message id."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            roots = Message.objects.filter(id=root_id, channel=channel, is_thread_reply=False)
+            roots = rows.filter(id=root_id, channel=channel, is_thread_reply=False)
             if not roots.exists():
                 raise Http404("Message not found.")
-            timeline = Message.objects.filter(
-                channel=channel, thread_root_id=root_id, is_thread_reply=True
-            )
+            timeline = rows.filter(channel=channel, thread_root_id=root_id, is_thread_reply=True)
         else:
-            timeline = Message.objects.filter(main_timeline_q(), channel=channel)
+            timeline = rows.filter(main_timeline_q(), channel=channel)
 
         qs = timeline.filter(deleted_at__isnull=True)
         # A thread may be read from its newest reply; the chat itself is paged from a message.
@@ -841,7 +857,7 @@ class OlderMessagesView(AuthenticatedAPIView):
                 return Response(
                     {"error": "before must be a message id."}, status=status.HTTP_400_BAD_REQUEST
                 )
-            cursors = timeline if in_thread else Message.objects.filter(channel=channel)
+            cursors = timeline if in_thread else rows.filter(channel=channel)
             before = cursors.filter(id=before_id).first()
             if before is None:
                 raise Http404("Message not found.")
@@ -854,9 +870,9 @@ class OlderMessagesView(AuthenticatedAPIView):
             qs = qs.filter(ts_sent_at__gte=cutoff)
         newest_first = qs.order_by("-ts_sent_at", "-id")
         ids = list(newest_first.values_list("id", flat=True)[: MAX_MESSAGES_PER_DELTA + 1])
-        page = _prefetched_messages(
-            Message.objects.filter(id__in=ids[:MAX_MESSAGES_PER_DELTA])
-        ).order_by("ts_sent_at", "id")
+        page = _prefetched_messages(rows.filter(id__in=ids[:MAX_MESSAGES_PER_DELTA])).order_by(
+            "ts_sent_at", "id"
+        )
         return Response(
             {
                 "messages": MessageSerializer(
@@ -880,7 +896,7 @@ class ThreadMessagesDeltaView(AuthenticatedAPIView):
         server_time = capture_server_time()
         since, force_full = check_since(request)
 
-        qs = Message.objects.filter(channel=channel, is_thread_reply=True)
+        qs = Message.seen_by(request.user.id).filter(channel=channel, is_thread_reply=True)
         qs = _apply_message_since_filter(qs, since)
 
         if since is not None and not force_full:
@@ -895,7 +911,7 @@ class ThreadMessagesDeltaView(AuthenticatedAPIView):
                 already_included = set(qs.values_list("id", flat=True))
                 missing_ids = recent_reaction_msg_ids - already_included
                 if missing_ids:
-                    extra = Message.objects.filter(
+                    extra = Message.seen_by(request.user.id).filter(
                         channel=channel,
                         is_thread_reply=True,
                         id__in=missing_ids,
@@ -940,9 +956,11 @@ class MessageDetailView(AuthenticatedAPIView):
         404-not-403 for non-members (no existence leak). Returns the
         Message; raises Http404 otherwise.
         """
-        qs = Message.objects.select_related("channel", "sender")
+        qs = Message.seen_by(user.id).select_related("channel", "sender")
         if with_prefetch:
-            qs = qs.prefetch_related("reactions__user", "mentions", attachments_prefetch())
+            qs = qs.prefetch_related(
+                "reactions__user", "mentions", attachments_prefetch(reader_id=user.id)
+            )
         return chat_messages.member_message(message_id, user.id, qs)
 
     def get(self, request, message_id):
@@ -953,9 +971,8 @@ class MessageDetailView(AuthenticatedAPIView):
         _days, cutoff = _retention_cutoff(request.user)
         if cutoff is not None and message.ts_sent_at < cutoff:
             raise Http404("Message not found.")
-        return Response(
-            MessageSerializer(message, context={"mention_viewer_id": request.user.id}).data
-        )
+        data = MessageSerializer(message, context={"mention_viewer_id": request.user.id}).data
+        return Response({**data, **undelivered.room_keys(request, message, words=True)})
 
     def patch(self, request, message_id):
         """Edit the body of a message.
@@ -976,9 +993,12 @@ class MessageDetailView(AuthenticatedAPIView):
             return Response(refused.payload, status=refused.status)
 
         # Re-fetch with prefetches for the response.
-        message = _prefetched_messages(Message.objects.filter(pk=message.pk)).first()
+        message = _prefetched_messages(
+            Message.seen_by(request.user.id).filter(pk=message.pk)
+        ).first()
         response_data = MessageSerializer(message).data
         _add_member_copy(response_data, message, request, data)
+        response_data.update(undelivered.room_keys(request, message, words=True))
         return Response(response_data)
 
     def delete(self, request, message_id):
@@ -986,9 +1006,11 @@ class MessageDetailView(AuthenticatedAPIView):
         (`chat_messages.delete_message`).
         """
         try:
-            chat_messages.delete_message(request.user, message_id)
+            message = chat_messages.delete_message(request.user, message_id)
         except chat_messages.ChatWriteRefused as refused:
             return Response(refused.payload, status=refused.status)
+        if keys := undelivered.room_keys(request, message):
+            return Response(keys)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -1124,7 +1146,11 @@ class MessageAttachmentsView(AuthenticatedAPIView):
 
     def post(self, request, message_id):
         try:
-            message = Message.objects.select_related("channel").get(id=message_id)
+            message = (
+                Message.all_rows.filter(seen_q(request.user.id))
+                .select_related("channel")
+                .get(id=message_id)
+            )
         except Message.DoesNotExist:
             raise Http404("Message not found.")
 
@@ -1168,6 +1194,8 @@ class MessageAttachmentsView(AuthenticatedAPIView):
                 original_name=upload.display_name,
                 mime=upload.mime,
                 size_bytes=file.size,
+                withheld=not message.withheld
+                and undelivered.stays_with_sender(message.channel, request.user.id),
             )
             # Touch the parent message so delta sync picks up the new
             # attachment on the next `?since=` poll. `ts_updated_at`

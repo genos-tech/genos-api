@@ -158,7 +158,7 @@ def _more_data(user) -> dict:
     )
     message_attachments = _capped(
         "message_attachments",
-        MessageAttachment.objects.filter(uploader=user).order_by("-ts_created_at", "-id"),
+        MessageAttachment.all_rows.filter(uploader=user).order_by("-ts_created_at", "-id"),
         limits,
         lambda a: {
             "message_id": str(a.message_id),
@@ -646,9 +646,10 @@ def build_export(user) -> dict:
             "sent_at": _iso(m.ts_sent_at),
         }
         # Messages soft-delete via `deleted_at`, not an is_deleted flag.
-        for m in Message.objects.filter(sender=user, deleted_at__isnull=True)
+        for m in Message.seen_by(user.id)
+        .filter(sender=user, deleted_at__isnull=True)
         .order_by("ts_sent_at")
-        .only("id", "channel_id", "body_text", "ts_sent_at")
+        .only("id", "channel_id", "sender_id", "body_text", "undelivered", "ts_sent_at")
     ]
 
     comments = [

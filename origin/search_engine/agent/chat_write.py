@@ -31,7 +31,13 @@ from django.db import transaction
 from django.http import Http404
 
 from origin.middleware.current_user import acting_as
-from origin.models.chat.unified_models import Channel, ChannelKind, Message, ReadCursor
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelKind,
+    Message,
+    MessageAttachment,
+    ReadCursor,
+)
 from origin.models.common.team_models import ExternalGrant
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMembers
@@ -247,7 +253,7 @@ def _send_facts(args: dict[str, Any], user: CustomUser, ctx: ToolContext) -> _Fa
     )
     root = None
     if thread_id:
-        rows = Message.objects.select_related("sender", "thread_root__sender")
+        rows = Message.seen_by(user.id).select_related("sender", "thread_root__sender")
         root = rows.filter(id=_uuid(thread_id, "thread_id"), channel=channel).first()
         if root is not None and root.is_thread_reply and root.thread_root_id:
             root = root.thread_root
@@ -293,7 +299,8 @@ def _own_message_facts(
     action: str, args: dict[str, Any], user: CustomUser, ctx: ToolContext
 ) -> _Facts:
     message = (
-        Message.objects.select_related("channel", "sender", "thread_root__sender")
+        Message.seen_by(user.id)
+        .select_related("channel", "sender", "thread_root__sender")
         .filter(id=_uuid(args.get("message_id"), "message_id"))
         .first()
     )
@@ -304,7 +311,7 @@ def _own_message_facts(
         raise ToolError(MESSAGE_DELETED)
     if _is_a_tasks(message):
         raise ToolError(A_TASKS)
-    files = message.attachments.count()
+    files = MessageAttachment.all_rows.filter(message=message).count()
     blocks, not_in_chat = None, set()
     if action == EDIT:
         if files or not _holds_only_text(message.body):
@@ -610,11 +617,11 @@ def _lock(action: str, args: dict[str, Any]) -> None:
         if not thread_id:
             return
         thread_id = _uuid(thread_id, "thread_id")
-        given = Message.objects.filter(id=thread_id).values_list("thread_root_id", flat=True)
+        given = Message.all_rows.filter(id=thread_id).values_list("thread_root_id", flat=True)
         message_id = given.first() or thread_id
     else:
         message_id = _uuid(args.get("message_id"), "message_id")
-    list(Message.objects.select_for_update().filter(id=message_id))
+    list(Message.all_rows.select_for_update().filter(id=message_id))
 
 
 def _result(facts: _Facts, message: Message) -> dict[str, Any]:

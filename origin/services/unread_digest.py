@@ -557,8 +557,10 @@ def build_unread(
         chosen.append((item, take))
 
     # Text, thread roots and names are fetched for what is RETURNED only.
-    texts = _message_texts(r.message_id for _, take in chosen for r in take if r.message_id)
-    roots = _thread_roots(item for item, _ in chosen)
+    texts = _message_texts(
+        (r.message_id for _, take in chosen for r in take if r.message_id), ctx.user_id
+    )
+    roots = _thread_roots((item for item, _ in chosen), ctx.user_id)
     people_ids = {r.actor_id for item, _ in chosen for r in item.rows if r.actor_id}
     people_ids |= {sender for sender, _ in roots.values() if sender}
     names = LabelAccess(ctx).usernames(people_ids) if people_ids else {}
@@ -645,31 +647,35 @@ def _opened_at(ctx: ToolContext, items: dict[tuple, _Item]) -> dict[tuple, datet
     return out
 
 
-def _thread_roots(items) -> dict[str, tuple[str | None, str]]:
+# What `Message.read_as` and the lines below read of a message.
+_WORDS = ("seq", "body", "body_text", "metadata", "edited_at", "reply_count", "undelivered")
+
+
+def _thread_roots(items, reader_id) -> dict[str, tuple[str | None, str]]:
     """The first message of each thread that will be shown: a reply alone ("yes, do that") is
     unreadable, so it travels with the message it answers. `{root_id: (sender_id, text)}`."""
     root_ids = {item.key[2] for item in items if item.key[0] == "thread"}
     if not root_ids:
         return {}
     return {
-        str(m["id"]): (
-            str(m["sender_id"]) if m["sender_id"] else None,
-            _clip(m["body_text"] or extract_text(m["body"]), ROOT_CHARS),
+        str(m.id): (
+            str(m.sender_id) if m.sender_id else None,
+            _clip(m.body_text or extract_text(m.body), ROOT_CHARS),
         )
-        for m in Message.objects.filter(id__in=root_ids, deleted_at__isnull=True).values(
-            "id", "sender_id", "body_text", "body"
-        )
+        for m in Message.seen_by(reader_id)
+        .filter(id__in=root_ids, deleted_at__isnull=True)
+        .only("id", "sender_id", *_WORDS)
     }
 
 
-def _message_texts(message_ids) -> dict[str, tuple[int, str]]:
+def _message_texts(message_ids, reader_id) -> dict[str, tuple[int, str]]:
     """`{message_id: (seq, text)}`."""
     ids = list(set(message_ids))
     if not ids:
         return {}
     return {
-        str(m["id"]): (m["seq"], _clip(m["body_text"] or extract_text(m["body"]), TEXT_CHARS))
-        for m in Message.objects.filter(id__in=ids).values("id", "seq", "body_text", "body")
+        str(m.id): (m.seq, _clip(m.body_text or extract_text(m.body), TEXT_CHARS))
+        for m in Message.seen_by(reader_id).filter(id__in=ids).only("id", "sender_id", *_WORDS)
     }
 
 

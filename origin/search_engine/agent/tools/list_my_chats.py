@@ -117,7 +117,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         qs = qs.filter(_name_filter(query, ctx.user_id))
 
     last_message_at = (
-        Message.objects.filter(main_timeline_q(), channel=OuterRef("pk"), deleted_at__isnull=True)
+        Message.seen_by(ctx.user_id)
+        .filter(main_timeline_q(), channel=OuterRef("pk"), deleted_at__isnull=True)
         .order_by("-seq")
         .values("ts_sent_at")[:1]
     )

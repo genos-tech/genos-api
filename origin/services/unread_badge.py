@@ -162,7 +162,7 @@ def _unread_chats(user_id, team_id) -> int:
         user_id=user_id, channel=OuterRef("channel"), thread_root__isnull=True
     ).values("last_read_message__seq")[:1]
     # "Top level" here is the main timeline: a reply also sent to the chat counts (MIP-2486).
-    top_level = Message.objects.filter(
+    top_level = Message.seen_by(user_id).filter(
         main_timeline_q(), channel=OuterRef("pk"), deleted_at__isnull=True
     )
     # What a blocked person wrote is folded in the chat, and nothing to come back for.

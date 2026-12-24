@@ -43,6 +43,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from opensearchpy.exceptions import NotFoundError
 
 from apis.request_id import describe_exception
+from origin.search_engine.chunkers.base import shown_chunk_id
 from origin.search_engine.embeddings import embed_one
 from origin.search_engine.llm.choice import active_effort_profile
 from origin.search_engine.llm.spend import spend_purpose
@@ -2281,7 +2282,7 @@ def _group_by_entity(
                 "entity_type": src.get("entity_type"),
                 "entity_id": src.get("entity_id"),
                 "title": src.get("title"),
-                "best_matched_chunk_id": c["chunk_id"],
+                "best_matched_chunk_id": shown_chunk_id(c["chunk_id"]),
                 "matched_chunk_types": [src.get("chunk_type")] if src.get("chunk_type") else [],
                 "snippet": src.get("snippet_text"),
                 "score": c["score"],
@@ -2408,7 +2409,7 @@ def _finalize_context(rows: list[dict], viewer_terms: list[str], viewer_id: str)
 def _chunk_for_agent(c: dict) -> dict:
     src = c["source"]
     return {
-        "chunk_id": c["chunk_id"],
+        "chunk_id": shown_chunk_id(c["chunk_id"]),
         "chunk_type": src.get("chunk_type"),
         "text": src.get("search_text") or src.get("snippet_text") or "",
         "score": c["score"],

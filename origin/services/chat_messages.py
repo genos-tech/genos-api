@@ -24,16 +24,22 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from django.db import transaction
-from django.db.models import F
 from django.http import Http404
 from django.utils import timezone
 
-from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageMention
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelKind,
+    Message,
+    MessageMention,
+    seen_q,
+)
 from origin.services import (
     chat_drafts,
     message_tombstone,
     message_via,
     thread_summary_cleanup,
+    undelivered,
 )
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
@@ -94,7 +100,8 @@ def _checked_task_metadata(actor, channel: Channel, metadata: dict) -> dict:
 def member_message(message_id, user_id, queryset=None) -> Message:
     """The message, when `user_id` is in its chat; else `Http404` (no existence leak)."""
     if queryset is None:
-        queryset = Message.objects.select_related("channel", "sender")
+        # The stored row, for a write: `Message.seen_by` is what a reader is shown.
+        queryset = Message.all_rows.filter(seen_q(user_id)).select_related("channel", "sender")
     try:
         message = queryset.get(id=message_id)
     except Message.DoesNotExist:
@@ -210,13 +217,24 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
     # `mentions[]` array on the serialized message disagreeing with
     # the rendered chips. The transaction wraps both writes.
     with transaction.atomic():
+        if not message.withheld and undelivered.stays_with_sender(message.channel, actor.id):
+            undelivered.keep_text(
+                message,
+                body=body,
+                body_text=body_text or "",
+                metadata=message_via.stamped(undelivered.current_metadata(message)),
+                mentioned_ids=_valid_mention_user_ids(message.channel, body),
+            )
+            return message
+        current_metadata = undelivered.current_metadata(message)
+        undelivered.drop_text(message)
         old_body, old_body_text = message.body, message.body_text
         message.body = body
         message.body_text = body_text or ""
         message.edited_at = timezone.now()
         update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
         # The mark says who wrote the text that is there now (MIP-1570, MIP-3517).
-        metadata = message_via.stamped(message.metadata)
+        metadata = message_via.stamped(current_metadata)
         if metadata != (message.metadata or {}):
             message.metadata = metadata
             update_fields.append("metadata")
@@ -272,14 +290,6 @@ def delete_message(actor, message_id) -> Message:
     with transaction.atomic():
         # False when another delete got there first: it counts, this one does not.
         newly_deleted = message_tombstone.tombstone_message(message)
-        if newly_deleted and message.parent_id is not None:
-            # Decrement the parent's reply_count via an F-expression so
-            # the read-modify-write happens atomically in SQL. The
-            # `gt=0` filter floors at 0 so a double-delete (e.g. via
-            # two clients) can't underflow. `.update()` skips `auto_now`, and the
-            # `?since=` delta finds the parent's new count by `ts_updated_at`.
-            Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
-                reply_count=F("reply_count") - 1,
-                ts_updated_at=timezone.now(),
-            )
+        if newly_deleted:
+            undelivered.reply_removed(message)
     return message
