@@ -86,6 +86,8 @@ def count_open_work(team_id, user_id, *, project_id=None) -> dict[str, int]:
 
 def unassign_open_work(team_id, user_id, *, project_id=None) -> dict[str, int]:
     """Take the person off their open tasks and milestones. Returns how many of each."""
+    from origin.search_engine.acl_dirty import mark_projects_dirty
+
     tasks = 0
     with transaction.atomic():
         for task in open_assigned_tasks(team_id, user_id, project_id=project_id):
@@ -93,9 +95,14 @@ def unassign_open_work(team_id, user_id, *, project_id=None) -> dict[str, int]:
             task.save(update_fields=["assignee", "ts_updated_at"])
             tasks += 1
         milestones = 0
+        milestone_projects = set()
         for row in list(open_assigned_milestones(team_id, user_id, project_id=project_id)):
+            milestone_projects.add(row.milestone.project_id)
             row.delete()
             milestones += 1
+        # The milestone itself is not updated, and `mark_search_acl_dirty` no longer finds the
+        # row: ask search to refresh the project here.
+        mark_projects_dirty(milestone_projects)
     return {"tasks": tasks, "milestones": milestones}
 
 
@@ -211,9 +218,11 @@ def mark_search_acl_dirty(team_id, user_id) -> None:
     """Ask search to refresh the projects whose tasks the person is on.
 
     Their membership rows already mark the projects they WERE members of; this covers the
-    others: a project where they only appeared as assignee or reporter, or that they own
-    without a member row. Best-effort, like every ACL mark."""
+    others: a project where they only appeared as assignee or reporter (of a task, or as an
+    assignee of a milestone), or that they own without a member row. Best-effort, like every
+    ACL mark."""
     from origin.models.project.prj_models import ProjectMaster
+    from origin.models.task.milestone_models import MilestoneAssignees
     from origin.models.task.task_models import TaskMaster
     from origin.search_engine.acl_dirty import mark_projects_dirty
 
@@ -230,6 +239,11 @@ def mark_search_acl_dirty(team_id, user_id) -> None:
         ProjectMaster.objects.filter(team_id=team_id, owner_id=user_id).values_list(
             "project_id", flat=True
         )
+    )
+    ids.update(
+        MilestoneAssignees.objects.filter(user_id=user_id, milestone__team_id=team_id)
+        .exclude(milestone__project_id__isnull=True)
+        .values_list("milestone__project_id", flat=True)
     )
     mark_projects_dirty(list(ids))
 

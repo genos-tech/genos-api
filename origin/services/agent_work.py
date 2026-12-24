@@ -63,7 +63,7 @@ from origin.services.mcp_client_family import APP_FAMILIES, app_family
 from origin.services.note_scope import readable_note_rows
 from origin.services.plain_text import body_text
 from origin.views.public.mcp.via_privacy import via_for_viewer
-from origin.views.utils.scope_guards import reachable_project_ids
+from origin.views.utils.scope_guards import on_team_q, reachable_project_ids
 
 A = TaskActivityActionType
 
@@ -215,13 +215,14 @@ def _iso(value: datetime | None) -> str | None:
 def _visible_tasks(viewer_id: Any, team_id: str):
     """The tasks `viewer_id` may open in `team_id`, as one query. The rule of
     `scope_guards.can_access_task`: a live task, on a live project, that the viewer reaches through a
-    project (member, owner, a shared grant) or as its assignee or reporter on this team."""
+    project (member, owner, a shared grant) or as its assignee or reporter, on a task of this
+    team and while on the team."""
     projects = reachable_project_ids(viewer_id, team_id)
     holder = Q(assignee_id=viewer_id) | Q(reporter_id=viewer_id)
     on_team = Q(project__team_id=team_id) | Q(project__isnull=True, team_id=team_id)
     return TaskMaster.objects.filter(
         Q(is_deleted=False) & ~Q(project__is_deleted=True),
-    ).filter(Q(project_id__in=projects) | (holder & on_team))
+    ).filter(Q(project_id__in=projects) | (holder & on_team & on_team_q(team_id, viewer_id)))
 
 
 def _activity_qs(viewer_id: Any, team_id: str, since: datetime, f: Filters, *, agent=None):

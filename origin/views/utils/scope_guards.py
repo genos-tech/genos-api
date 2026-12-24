@@ -147,6 +147,14 @@ def is_team_member(team_id, user_id) -> bool:
     return team_standing(team_id, user_id)[1]
 
 
+def on_team_q(team, user_id) -> Q:
+    """`is_team_member` as a filter: `user_id` is on `team` (a live `TeamMembers` row, or the
+    team's owner). `team` is an id, or an `OuterRef` to one."""
+    member = TeamMembers.objects.filter(team_id=team, attendee_id=user_id, is_deleted=False)
+    owned = TeamMaster.objects.filter(team_id=team, owner_id=user_id)
+    return Q(Exists(member)) | Q(Exists(owned))
+
+
 def owner_on_project_team_q():
     """An annotation over `ProjectMaster`: its owner is on its team (a live `TeamMembers` row, or
     the team's owner), or it has no team (MIP-2829). For the bulk readers that list a project's

@@ -12,8 +12,8 @@ view does not make:
   * no self-dependency;
   * both tasks exist, are not deleted, and sit in the caller's team
     (cross-project is fine, cross-team never);
-  * the caller can read BOTH tasks (`task_acl_user_ids`, the same set
-    `fetch_task` / `assign_task` enforce) — linking reveals one task's
+  * the caller can read BOTH tasks (`LabelAccess.task_readable`, the
+    readers of `can_access_task`) — linking reveals one task's
     title to whoever can see the other, so access to one end is not
     enough;
   * no duplicate edge, and no added edge that closes a cycle in the
@@ -35,10 +35,9 @@ from django.db import transaction
 from django.db.models import Q
 
 from apis.request_id import log_failure
-from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
-from origin.search_engine.agent.tools.project_gone import in_deleted_project
+from origin.search_engine.agent.tools.project_gone import held_or_live
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_dependency_loops import path_along_blocks
 
@@ -90,30 +89,16 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         t.task_id: t
         for t in TaskMaster.objects.select_related("project").filter(task_id__in=task_ids)
     }
-    # Set-based form of `task_acl_user_ids`, as in update_tasks_bulk: one
-    # membership query for the caller rather than one per task.
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
+    # Imported here: `label_acl` imports `tools.base`, which runs this package's
+    # `__init__` (the same cycle `fetch_task` documents).
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+
+    access = LabelAccess(ctx)
 
     def _visible(task: TaskMaster | None) -> bool:
         # Not found, other team and no access all read the same way, so
         # an error can't be used to probe which ids exist elsewhere.
-        return (
-            task is not None
-            and not task.is_deleted
-            and not in_deleted_project(task)
-            and str(getattr(task, "team_id", "") or "") == ctx.team_id
-            and (
-                task.project_id in member_project_ids
-                or str(task.assignee_id or "") == ctx.user_id
-                or str(task.reporter_id or "") == ctx.user_id
-            )
-        )
+        return task is not None and held_or_live(task, ctx.user_id) and access.task_readable(task)
 
     for key, pairs in (("add", to_add), ("remove", to_remove)):
         for blocker, blocked in pairs:
