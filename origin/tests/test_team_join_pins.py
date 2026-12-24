@@ -452,7 +452,7 @@ class InboxJoinPins(JoinPinBase):
 
         self.assertEqual(response.status_code, 201, response.data)
         row = self.member_row(self.carol)
-        self.assertEqual(set(response.data), ROW_KEYS | {"teamName"})
+        self.assertEqual(set(response.data), ROW_KEYS | {"teamName", "noticeSent"})
         self.assertEqual(response.data["teamName"], "Test Team")
         self.assertEqual(response.data["id"], row.pk)
         self.assertEqual(str(response.data["team"]), str(self.team.team_id))
@@ -493,6 +493,7 @@ class InboxJoinPins(JoinPinBase):
                 "team": str(self.team.team_id),
                 "attendee": str(self.carol.id),
                 "teamName": "Test Team",
+                "noticeSent": True,
             },
         )
         self.assert_reactivated_in_place(before, self.carol)
@@ -516,6 +517,7 @@ class InboxJoinPins(JoinPinBase):
                 "team": str(self.team.team_id),
                 "attendee": str(self.carol.id),
                 "teamName": "Test Team",
+                "noticeSent": True,
             },
         )
         self.assertEqual(self.member_row(self.carol).ts_updated_at, before.ts_updated_at)

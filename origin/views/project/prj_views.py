@@ -72,6 +72,7 @@ from origin.services.project_statuses import (
     update_status,
 )
 from origin.services.realtime_push import push_membership_removed
+from origin.services.request_notices import tell_approved
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import view_only_project_response
 from origin.services.task_card_post import schedule_list_refresh
@@ -87,6 +88,7 @@ from origin.views.utils.inbox_approval import (
     mark_approved,
     mark_approved_if_open,
     not_found,
+    refuse_or_repeat,
 )
 from origin.views.utils.request_validators import (
     as_int,
@@ -1023,14 +1025,21 @@ class JoinProjectFromInboxView(AuthenticatedAPIView):
         attendee_id = str(item.sender_id)
         data = {"team": str(item.team_id), "project": project.project_id, "attendee": attendee_id}
         project_name = project.project_name
+        notice_link = {"project_id": project.project_id, "project_name": project_name}
+        membership = ProjectMembers.objects.filter(
+            team_id=item.team_id, project_id=project.project_id, attendee_id=attendee_id
+        )
 
         # Already in: nothing to add. This is also the repeated click.
-        if ProjectMembers.objects.filter(
-            team_id=item.team_id, project_id=project.project_id, attendee_id=attendee_id
-        ).exists():
-            if not mark_approved_if_open(item):
-                data["answeredNow"] = False  # answered before this call
+        if membership.exists():
             data["projectName"] = project_name
+            with transaction.atomic():
+                if mark_approved_if_open(item):
+                    tell_approved(item, request.user, project_name, notice_link)
+                else:
+                    data["answeredNow"] = False  # answered before this call
+            if "answeredNow" not in data or item.request_status == "approved":
+                data["noticeSent"] = True
             return Response(data, status=status.HTTP_201_CREATED)
 
         if not is_still_open(item):
@@ -1043,12 +1052,20 @@ class JoinProjectFromInboxView(AuthenticatedAPIView):
             )
 
         with transaction.atomic():
-            if not is_still_open(locked(item)):
-                return already_answered()
+            row = locked(item)
+            if not is_still_open(row):
+                # Approved by another call since the check above.
+                return refuse_or_repeat(
+                    row,
+                    request.user,
+                    {**data, "projectName": project_name},
+                    still_granted=membership.exists,
+                )
             serializer = ProjectMembersSerializer(data=data)
             if serializer.is_valid():
                 serializer.save()
                 mark_approved(item)
+                tell_approved(item, request.user, project_name, notice_link)
         if not serializer.errors:
             _record_project_member(
                 SecurityAction.MEMBER_ADDED,
@@ -1059,6 +1076,7 @@ class JoinProjectFromInboxView(AuthenticatedAPIView):
             )
             res = serializer.data
             res["projectName"] = project_name
+            res["noticeSent"] = True
             return Response(res, status=status.HTTP_201_CREATED)
 
         error = serializer.errors

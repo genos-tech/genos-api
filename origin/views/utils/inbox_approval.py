@@ -25,6 +25,8 @@ second one, on the row `locked` returns, in the same transaction as the write.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
@@ -40,14 +42,15 @@ JOIN_PROJECT_REQUEST = 2
 JOIN_GM_REQUEST = 3
 NOTE_ACCESS_REQUEST = 4
 
-# Approved by an approval call, which gives what was asked and closes the request together.
-_APPROVED_BY_CALL = (JOIN_TEAM_REQUEST, JOIN_PROJECT_REQUEST, JOIN_GM_REQUEST, NOTE_ACCESS_REQUEST)
+# The join and access requests: approved by an approval call, which gives what was asked and
+# closes the request together.
+REQUEST_TYPES = (JOIN_TEAM_REQUEST, JOIN_PROJECT_REQUEST, JOIN_GM_REQUEST, NOTE_ACCESS_REQUEST)
 
 
 def put_may_answer(item_type: int, answer: str) -> bool:
     """May `PUT /inbox/` turn a pending row of `item_type` into `answer`? Only to reject a join
     or note access request. Every other request is answered by its own endpoint."""
-    return item_type in _APPROVED_BY_CALL and answer == "rejected"
+    return item_type in REQUEST_TYPES and answer == "rejected"
 
 
 def answered_elsewhere() -> Response:
@@ -65,6 +68,24 @@ def already_answered() -> Response:
     return Response(
         {"error": "This request was already answered."}, status=status.HTTP_409_CONFLICT
     )
+
+
+def refuse_or_repeat(
+    item: InboxItems | None, user, data: dict, *, still_granted: Callable[[], bool]
+) -> Response:
+    """For an approval of a request that is no longer open. When it was approved, was addressed
+    to `user` and the requester still has what it gave, this repeats their approval and is
+    answered as one, with `answeredNow: false`; otherwise it is the 409."""
+    if (
+        item is not None
+        and item.request_status == "approved"
+        and str(item.receiver_id) == str(user.id)
+        and still_granted()
+    ):
+        return Response(
+            {**data, "answeredNow": False, "noticeSent": True}, status=status.HTTP_201_CREATED
+        )
+    return already_answered()
 
 
 def find_request_item(user, item_id: int, *, item_type: int) -> InboxItems | None:

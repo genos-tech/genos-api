@@ -20,15 +20,15 @@ from origin.services.external_grants import (
 )
 from origin.services.hidden_scope import channel_hidden_from, visible_projects_q
 from origin.services.inbox_rows import update_inbox_rows
+from origin.services.request_notices import tell_approved, tell_rejected
 from origin.services.share_roles import view_only_channel_response, view_only_note_response
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.forged_fields import refuse_forged_fields, stored_values
 from origin.views.utils.inbox_approval import (
     JOIN_GM_REQUEST,
-    JOIN_PROJECT_REQUEST,
-    JOIN_TEAM_REQUEST,
     NOTE_ACCESS_REQUEST,
     REQUEST_PENDING,
+    REQUEST_TYPES,
     already_answered,
     answered_elsewhere,
     is_still_open,
@@ -36,12 +36,14 @@ from origin.views.utils.inbox_approval import (
     locked,
     mark_approved,
     put_may_answer,
+    refuse_or_repeat,
 )
 from origin.views.utils.incremental import (
     build_delta_response,
     capture_server_time,
     check_since,
 )
+from origin.views.utils.note_role import ROLE_VIEWER, get_effective_role, get_explicit_role
 from origin.views.utils.request_validators import as_int, as_uuid, body_object, require_fields
 from origin.views.utils.scope_guards import is_guest, is_team_member
 
@@ -102,12 +104,7 @@ def _notice_receiver(request, team_id, raw):
         team_id=team_id,
         sender_id=receiver,
         receiver=request.user,
-        item_type__in=(
-            JOIN_TEAM_REQUEST,
-            JOIN_PROJECT_REQUEST,
-            JOIN_GM_REQUEST,
-            NOTE_ACCESS_REQUEST,
-        ),
+        item_type__in=REQUEST_TYPES,
     ).exists()
     return receiver if asked_the_caller else None
 
@@ -200,45 +197,59 @@ class InboxItemView(AuthenticatedAPIView):
             "is_read": False,
         }
 
-        # `.exists()` does an EXISTS subquery (no row materialization), unlike
-        # `len(qs.values())` which fetches every matching row just to count.
-        already_exist = InboxItems.objects.filter(
-            team=data["team"],
-            sender=data["sender"],
-            receiver=data["receiver"],
-            item_body=data["item_body"],
-            item_type=data["item_type"],
-            is_deleted=False,
-        ).exists()
+        # One notice of the same words: when it is there, the answer is that row, so a
+        # caller can deliver it (MIP-3617).
+        existing = (
+            InboxItems.objects.filter(
+                team=data["team"],
+                sender=data["sender"],
+                receiver=data["receiver"],
+                item_body=data["item_body"],
+                item_type=data["item_type"],
+                is_deleted=False,
+            )
+            .order_by("-item_id")
+            .first()
+        )
+        already_exist = existing is not None
 
         serializer = InboxItemsSerializer(data=data)
         if serializer.is_valid():
-            if already_exist == False:
+            if existing is None:
                 item = serializer.save()
                 # Web-push the receiver that a new inbox item arrived.
                 from origin.services.webpush_dispatch import schedule_push_for_inbox_item
 
                 schedule_push_for_inbox_item(item)
+                row = serializer.data
+            else:
+                # The echo of a send, so unread: whether the receiver has read it is theirs.
+                row = {**InboxItemsSerializer(existing).data, "is_read": False}
+                row["item_optionals"] = inbox_via.optionals_for_viewer(
+                    existing.item_optionals,
+                    sender_id=existing.sender_id,
+                    viewer_id=existing.receiver_id,
+                )
             return Response(
                 {
                     "wsType": "inbox",
                     "alreadyExist": already_exist,
                     "data": {
-                        "itemId": serializer.data.get("item_id", None),
-                        "itemBody": serializer.data.get("item_body", None),
-                        "itemType": serializer.data.get("item_type", None),
-                        "isRead": serializer.data.get("is_read", None),
-                        "tsSent": serializer.data.get("ts_created_at", None),
-                        **echo_sender_keys(request.user, serializer.data.get("receiver")),
+                        "itemId": row.get("item_id", None),
+                        "itemBody": row.get("item_body", None),
+                        "itemType": row.get("item_type", None),
+                        "isRead": row.get("is_read", None),
+                        "tsSent": row.get("ts_created_at", None),
+                        **echo_sender_keys(request.user, row.get("receiver")),
                         # Echoed so the caller can hand the socket-delivered
                         # payload the same shape a later GET returns. The
                         # sockets handlers copy this dict straight into their
                         # `send()` body, and the client stores that verbatim —
                         # so a field missing here is a field the live item
                         # lacks until the next full refetch.
-                        "itemOptionals": serializer.data.get("item_optionals", None),
+                        "itemOptionals": row.get("item_optionals", None),
                     },
-                    "receiver": serializer.data.get("receiver", None),
+                    "receiver": row.get("receiver", None),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -305,6 +316,10 @@ class InboxItemView(AuthenticatedAPIView):
         serializer = InboxItemsSerializer(inbox_item, data=update_data, partial=True)
         if serializer.is_valid():
             serializer.save()
+            if answer == "rejected" and not repeated:
+                tell_rejected(inbox_item, request.user)
+            # The requester of a join or access request is told by this API.
+            notice_sent = answer is not None and inbox_item.item_type in REQUEST_TYPES
             # The sockets service rebuilds the pushed card from this answer, and the client
             # replaces its stored row with it: without the sender the answered card would lose its
             # face (MIP-2182). The reader is the receiver, so only the sender can be named. This
@@ -317,6 +332,7 @@ class InboxItemView(AuthenticatedAPIView):
                     "senderId": keys["senderId"],
                     "senderProfile": keys["sender"],
                     **({"answeredNow": False} if repeated else {}),
+                    **({"noticeSent": True} if notice_sent else {}),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -718,8 +734,12 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
         # A View only participant of a shared chat admits nobody into it (MIP-2571).
         if res := view_only_channel_response(gm_channel, request.user.id):
             return res
+        approved = {"attendee": str(sender_id), "gmName": gm_name, "gmId": str(gm_id)}
+        membership = ChannelMember.objects.filter(
+            channel=gm_channel, user_id=sender_id, is_deleted=False
+        )
         if not is_still_open(item):
-            return already_answered()
+            return refuse_or_repeat(item, request.user, approved, still_granted=membership.exists)
         # The requester must still be someone who may ask (MIP-2831): the rule the request was
         # filed under (`_require_team`, a member or a guest of the team). Someone who has left
         # since is refused, and their request closes.
@@ -732,8 +752,11 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
             # The chat's shares before the request row (the lock order in
             # `services/external_grants`), so none can end between this check and the write.
             lock_shares(active_grants_for_object(ExternalGrant.ObjectType.CHANNEL, gm_channel.id))
-            if not is_still_open(locked(item)):
-                return already_answered()
+            row = locked(item)
+            if not is_still_open(row):
+                return refuse_or_repeat(
+                    row, request.user, approved, still_granted=membership.exists
+                )
             if not _may_join_group(gm_channel, sender_id):
                 _close_unadmitted(item)
                 return already_answered()
@@ -748,9 +771,14 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
             # Settle the consumed request so it stops showing as pending in
             # the approver's inbox (previously never flipped).
             mark_approved(item)
+            tell_approved(
+                item,
+                request.user,
+                gm_name or "a group chat",
+                {"gm_id": str(gm_id), "gm_name": gm_name},
+            )
 
-        # Notify the requester they were approved (push only — there's no
-        # inbox item addressed to them).
+        # A push that names the chat, besides the notice's own.
         from origin.services.webpush_dispatch import schedule_push_to_user
 
         schedule_push_to_user(
@@ -762,10 +790,7 @@ class JoinGMFromInboxView(AuthenticatedAPIView):
             team_id=gm_channel.team_id,
         )
 
-        return Response(
-            {"attendee": str(sender_id), "gmName": gm_name, "gmId": str(gm_id)},
-            status=status.HTTP_201_CREATED,
-        )
+        return Response({**approved, "noticeSent": True}, status=status.HTTP_201_CREATED)
 
 
 class InboxItemForJoinGMRequestView(AuthenticatedAPIView):
@@ -1124,8 +1149,19 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         # As `note_sharing`: a View only participant changes nobody's access (MIP-2571).
         if res := view_only_note_response(note_type, note_id, request.user.id):
             return res
+        note_title = optionals.get("note_title") or note.title or "Untitled note"
+        approved = {
+            "attendee": str(sender_id),
+            "noteTitle": note_title,
+            "noteType": note_type,
+            "noteId": note_id,
+        }
+
+        def still_granted() -> bool:
+            return get_effective_role(sender_id, note_type, note_id) is not None
+
         if not is_still_open(item):
-            return already_answered()
+            return refuse_or_repeat(item, request.user, approved, still_granted=still_granted)
         # Note access is asked by a team member only (`InboxItemForNoteAccessRequestView`); one who
         # has left since gets nothing (MIP-2831).
         if not _requester_still_in_team(item, note.team_id or item.team_id, allow_guest=False):
@@ -1137,9 +1173,7 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         )
         from origin.views.utils.mention_membership import is_team_folder
         from origin.views.utils.note_folder_role import effective_folder_id
-        from origin.views.utils.note_role import ROLE_VIEWER, get_explicit_role
 
-        note_title = optionals.get("note_title") or note.title or "Untitled note"
         # For a note in a TEAM folder, the folder is the ACL carrier —
         # approval must land there, as a folder Viewer role. A per-note
         # NotePermissionMaster row (the old behavior) produced an access
@@ -1150,8 +1184,9 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
         folder_id = effective_folder_id(note.note_id) if note_type == 1 else None
         team_folder_id = folder_id if is_team_folder(folder_id) else None
         with transaction.atomic():
-            if not is_still_open(locked(item)):
-                return already_answered()
+            row = locked(item)
+            if not is_still_open(row):
+                return refuse_or_repeat(row, request.user, approved, still_granted=still_granted)
             if team_folder_id is not None:
                 # get_or_create, not update_or_create: never downgrade a
                 # role the folder already grants (e.g. promoted to
@@ -1176,6 +1211,7 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
                     role_id=ROLE_VIEWER,
                 )
             mark_approved(item)
+            tell_approved(item, request.user, note_title)
 
         from origin.services.webpush_dispatch import schedule_push_to_user
 
@@ -1188,12 +1224,4 @@ class GrantNoteAccessFromInboxView(AuthenticatedAPIView):
             team_id=note.team_id,
         )
 
-        return Response(
-            {
-                "attendee": str(sender_id),
-                "noteTitle": note_title,
-                "noteType": note_type,
-                "noteId": note_id,
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        return Response({**approved, "noticeSent": True}, status=status.HTTP_201_CREATED)
