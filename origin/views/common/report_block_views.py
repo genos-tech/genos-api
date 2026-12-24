@@ -1,4 +1,5 @@
-"""Report content or a person, block a person, and a team's allowed words (MIP-3627).
+"""Report content or a person, block a person, a team's allowed words, and the check of a text
+before it is sent (MIP-3627, MIP-3630).
 
     POST   /api/v3/reports/                              report something you can open
     GET    /api/v3/reports/?status=&teamId=&queue=&before=   the reports you may answer; `queue`
@@ -13,6 +14,9 @@
     GET    /api/v3/teams/{team_id}/allowed-words/        a team's allowed words (owner, editors)
     POST   /api/v3/teams/{team_id}/allowed-words/        allow one: {"word"}
     DELETE /api/v3/teams/{team_id}/allowed-words/{id}/   take one back
+    POST   /api/v3/text-check/                           may this be sent: {"teamId", "body"}; for a
+                                                         comment in a note or a task's text, which
+                                                         the app writes without this server
 
 Every route answers 404 while `REPORT_AND_BLOCK_ENABLED` is off. Signed-in people only: an API key
 or a connected AI app cannot use them. The rules are in the services; a refusal is a sentence with a
@@ -34,7 +38,8 @@ from origin.models.common.content_report_models import (
     ReportAudience,
     ReportStatus,
 )
-from origin.services import allowed_words, content_reports, user_blocks
+from origin.services import allowed_words, content_filter, content_reports, user_blocks
+from origin.services.external_grants import host_team_ids_for_user
 from origin.services.report_and_block import NotFound, Refused, enabled
 from origin.services.reported_item_delete import can_delete
 from origin.services.reported_items import item_ids
@@ -43,6 +48,7 @@ from origin.services.throttles import WindowRateThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.common.object_body import TEXT_PARSERS
 from origin.views.utils.request_validators import as_uuid
+from origin.views.utils.scope_guards import is_guest, is_team_member
 
 PAGE_SIZE = 50
 
@@ -269,3 +275,44 @@ class AllowedWordView(_Base):
     def delete(self, request, team_id, word_id):
         allowed_words.remove_word(allowed_words.managed_team(request.user, team_id), word_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ── the check before sending ─────────────────────────────────────────────────────────────────────
+
+
+class TextCheckThrottle(WindowRateThrottle):
+    """Above what a person writing comments needs: refused here, a comment cannot be sent."""
+
+    scope = "text_check"
+    rate = "120/min"
+    methods = frozenset({"POST"})
+
+
+def _takes_part_in(user, team_id) -> bool:
+    return (
+        is_team_member(team_id, user.pk)
+        or is_guest(team_id, user.pk)
+        or str(team_id) in host_team_ids_for_user(user.pk)
+    )
+
+
+class TextCheckView(_Base):
+    """The check a chat message gets, for a comment in a note or a task's text: the app writes those
+    into the shared document itself, so it asks here first. Nothing is stored.
+
+    Anyone signed in may ask. The words a team allows count only for people who take part in it, so
+    the answer tells nobody else what they are."""
+
+    throttle_classes = with_defaults(TextCheckThrottle)
+
+    def post(self, request):
+        team_id = as_uuid(request.data.get("teamId"))
+        if team_id is None:
+            raise Refused("`teamId` is not an id.")
+        refusal = content_filter.check_text(
+            request.data.get("body"),
+            team_id=lambda: team_id if _takes_part_in(request.user, team_id) else None,
+        )
+        if refusal:
+            return Response(refusal.payload, status=content_filter.STATUS)
+        return Response({"ok": True})

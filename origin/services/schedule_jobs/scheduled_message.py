@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from origin.search_engine.agent.tools.base import ToolContext
-from origin.services import schedule_message
+from origin.services import content_filter, schedule_message
 from origin.services.schedule_jobs import Job, Report, register_job
 
 JOB_KEY = "scheduled_message"
@@ -27,6 +27,9 @@ def _check_params(ctx: ToolContext, params: dict[str, Any], schedule_id: Any) ->
         body = schedule_message.check_body(params.get("body"))
     except schedule_message.MessageProblem as exc:
         raise ScheduleError(str(exc)) from None
+    # When it is saved, not when it is posted: then its writer is there to change it.
+    if refusal := content_filter.check_text(body, team_id=ctx.team_id):
+        raise ScheduleError(refusal.sentence)
     return {"body": body}
 
 

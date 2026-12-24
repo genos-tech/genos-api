@@ -43,7 +43,7 @@ from origin.search_engine.agent.tools.task_access import (
     load_task,
     own_comment_not_found,
 )
-from origin.services import message_flags, task_comment_reactions
+from origin.services import content_filter, message_flags, task_comment_reactions
 from origin.services.task_comment_manage import edit_comment
 
 
@@ -64,6 +64,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     task = load_task(args.get("task_id"), ctx, action="edit a comment on")
     comment = load_own_comment(task, args.get("comment_id"), ctx)
+    content_filter.check_for_tool(body_text, ctx.team_id)
 
     try:
         newly_mentioned = edit_comment(

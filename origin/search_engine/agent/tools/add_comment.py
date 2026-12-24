@@ -31,7 +31,7 @@ from origin.search_engine.agent.tools.entity_chips import chip_resolver
 from origin.search_engine.agent.tools.entity_links import resolve_note_entity_link
 from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.search_engine.agent.undo import UNDO_KEY, comment_capture
-from origin.services import realtime_push
+from origin.services import content_filter, realtime_push
 from origin.services.task_comment_fanout import fan_out_task_comment
 from origin.services.task_comment_ids import next_task_comment_id
 
@@ -112,6 +112,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     )
     if ctx.user_id not in allowed:
         raise task_access.unreadable(task, ctx, f"Not authorized to comment on task {task_id}.")
+
+    content_filter.check_for_tool(body_text, ctx.team_id)
 
     # `comment_id` is per-task (UniqueConstraint(task, comment_id)).
     # Wrap the count + insert in a transaction so concurrent inserts

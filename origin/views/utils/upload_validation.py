@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from rest_framework import status
 from rest_framework.response import Response
 
+from origin.services import content_filter
 from origin.views.utils.image_sanitize import strip_image_metadata
 from origin.views.utils.upload_limits import check_upload_size
 
@@ -186,14 +187,18 @@ def check_attachment_upload(
     """Gate an attachment upload.
 
     Returns `(upload, None)` with `file` renamed in place, or
-    `(None, response)` (413 over the size limit). `fallback_bytes` is the
+    `(None, response)` (413 over the size limit, 422 for a file that can start a
+    program). `fallback_bytes` is the
     endpoint's own cap, as in `check_upload_size`.
     """
     if res := check_upload_size(user, file, fallback_bytes=fallback_bytes):
         return None, res
     original = display_name(file.name)
     ext = _stored_ext(original)
-    mime = _attachment_mime(read_head(file), ext)
+    head = read_head(file)
+    if refusal := content_filter.check_file(original, head):
+        return None, Response(refusal.payload, status=content_filter.STATUS)
+    mime = _attachment_mime(head, ext)
     file.name = _generated_name(ext)
     strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
     return CheckedUpload(

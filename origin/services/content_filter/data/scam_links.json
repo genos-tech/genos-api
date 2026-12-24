@@ -1,0 +1,9 @@
+{
+  "made": "2026-12-24",
+  "source": "https://github.com/Phishing-Database/Phishing.Database",
+  "entries": 407790,
+  "source_sha256": {
+    "phishing-domains-ACTIVE.txt": "234f1a0818a3df5164fac41685f42a26be76fdf1e4273dc3c717762289280484",
+    "phishing-links-ACTIVE.txt": "1fffdeb37b07b0e4b87644d4c861659932707b665570b1955b6ab359921e24a3"
+  }
+}

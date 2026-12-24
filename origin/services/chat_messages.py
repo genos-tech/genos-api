@@ -31,6 +31,7 @@ from django.utils import timezone
 from origin.models.chat.unified_models import Channel, ChannelKind, Message, MessageMention
 from origin.services import (
     chat_drafts,
+    content_filter,
     message_tombstone,
     message_via,
     thread_summary_cleanup,
@@ -121,6 +122,11 @@ class SentMessage(NamedTuple):
     activities: list
 
 
+def _check_content(channel, body, body_text) -> None:
+    if refusal := content_filter.check_text(body, body_text, team_id=channel.team_id):
+        raise ChatWriteRefused(refusal.payload, content_filter.STATUS)
+
+
 def send_message(
     actor,
     channel_id,
@@ -147,6 +153,7 @@ def send_message(
     channel = writable_chat(actor, channel_id)
     if body is None or not isinstance(body, list):
         _refuse(BODY_REFUSAL)
+    _check_content(channel, body, body_text)
     parent_id = parent_id or None
     metadata = metadata or {}
     if not isinstance(metadata, dict):
@@ -204,6 +211,7 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
         _refuse("Cannot edit a deleted message.")
     if body is None or not isinstance(body, list):
         _refuse(BODY_REFUSAL)
+    _check_content(message.channel, body, body_text)
 
     # Body change + mention re-sync must be atomic — otherwise a
     # crash between the body save and the mention delete leaves the

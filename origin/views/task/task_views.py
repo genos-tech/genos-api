@@ -5,6 +5,7 @@ import logging
 import os
 from collections import defaultdict
 from datetime import datetime, timedelta
+from functools import partial
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -41,6 +42,7 @@ from origin.serializers.task.task_serializers import *
 from origin.services import (
     after_save,
     automation_engine,
+    content_filter,
     message_mention_view,
     realtime_push,
     task_ancestry,
@@ -3065,6 +3067,14 @@ def _comment_via_by_comment_id(task_id: int, viewer_id) -> dict[int, dict | None
     return out
 
 
+def _refused_comment(request, task_id) -> Response | None:
+    """The answer to a comment the check before sending refuses, or None (MIP-3630)."""
+    refusal = content_filter.check_text(
+        request.data.get("comment_body"), team_id=partial(task_team_id, task_id)
+    )
+    return Response(refusal.payload, status=content_filter.STATUS) if refusal else None
+
+
 class TaskCommentsView(AuthenticatedAPIView):
     def post(self, request):
         task_id = request.data.get("task_id")
@@ -3077,6 +3087,8 @@ class TaskCommentsView(AuthenticatedAPIView):
             return _no_task()
         # An archived project is read-only until its owner restores it (MIP-1693).
         if res := archived_task_response(task_id):
+            return res
+        if res := _refused_comment(request, task_id):
             return res
 
         # `comment_id` is MAX + 1 under a lock on the task row (`next_task_comment_id`), counting
@@ -3162,6 +3174,8 @@ class TaskCommentsView(AuthenticatedAPIView):
         message = _own_comment(request, task_id, comment_id)
         if message is None:
             return Response({"error": "Comment not found."}, status=status.HTTP_404_NOT_FOUND)
+        if res := _refused_comment(request, task_id):
+            return res
 
         # The body is the only thing an edit changes. The whole request
         # used to go to a partial serializer, so an edit could also hand

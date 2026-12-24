@@ -1,0 +1,60 @@
+# The words a message, a comment or a note comment may not have (`content_filter/words.py`).
+#
+# Two kinds only: slurs against people for who they are, and names for sexual content with children.
+# Ordinary swearing and words about sex are not here. A word with a usual second meaning, or that is
+# also a name, is left out, in any language: text is checked against every section.
+#
+# One entry a line: the forms of one word, with commas. A team that allows one form allows the
+# line. Written as `words.fold` leaves them (lower case); accents count, so both forms are listed.
+#
+# A section says how a whole word is told: [words] by the letters around it; [katakana] and [kanji]
+# by the same script around it; [han] is for Chinese, which has no spaces: found anywhere, so an
+# entry must not be part of an ordinary word.
+#
+# Partly from the "List of Dirty, Naughty, Obscene, and Otherwise Bad Words", changed. See NOTICE.md.
+
+[words]
+# English
+nigger, niggers
+faggot, faggots
+wetback, wetbacks
+raghead, ragheads
+towelhead, towelheads
+jiggaboo, jiggaboos
+kiddie porn, kiddy porn
+jailbait, jail bait
+# Spanish
+maricón, maricon, maricones
+sudaca, sudacas
+negrata, negratas
+# French
+bougnoule, bougnoules, bougnoul, bougnouls
+youpin, youpins, youpine, youpines
+négresse, négresses
+tarlouze, tarlouzes
+# Arabic, with and without the article
+زنجي, الزنجي, زنجية, الزنجية
+لوطي, اللوطي, لوطية, اللوطية
+# Hindi
+कटुआ, कटुए, कटुवा, कटुवे
+हिजड़ा, हिजड़े, हिजड़ों
+
+[katakana]
+ニガー
+クロンボ
+チャンコロ
+
+[kanji]
+土人
+鮮人
+毛唐
+穢多
+
+[han]
+支那人
+支那猪, 支那豬
+黑鬼
+台巴子
+死基佬
+高丽棒子, 高麗棒子
+印度阿三

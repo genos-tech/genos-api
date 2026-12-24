@@ -309,7 +309,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         if new_status != task.status:
             # MIP-1997: a status change should say why; a given reason is posted as a comment
             # below, a missing one is only suggested in the reply. Too long is refused.
-            if message := status_reason_error(task.status, new_status, args.get("reason")):
+            if message := status_reason_error(
+                task.status, new_status, args.get("reason"), team_id=ctx.team_id
+            ):
                 raise ToolError(message)
             status_change = (task.status, new_status)
             task.status = new_status
