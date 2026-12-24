@@ -58,6 +58,8 @@ SIGNATURE_HEADER = "X-Genos-Signature"
 # A write path waits for this on commit, so keep it short: sockets is on the
 # private network and answers in milliseconds, or it is down.
 TIMEOUT_SECONDS = 2
+# How old a signature of genos-sockets may be (`signed_by_sockets`), as sockets has it for ours.
+MAX_SKEW_SECONDS = 60
 
 CREATED = "created"
 EDITED = "edited"
@@ -643,6 +645,31 @@ def announced_by_sockets(request) -> bool:
     sends no such header and its chat IS announced.
     """
     return request.headers.get(RELAY_HEADER) == RELAY_VALUE
+
+
+def signed_by_sockets(request) -> bool:
+    """True when `request` was sent by genos-sockets: it carries a fresh signature over the
+    caller's own token, made with the secret the two services share.
+
+    Unlike `announced_by_sockets` this is a credential. It says that a private key in the answer
+    (`_v3_activities`) stays inside the service, which strips it before a client sees anything.
+    """
+    secret = settings.SOCKETS_INTERNAL_SECRET
+    sent_at = request.headers.get(TIMESTAMP_HEADER) or ""
+    signature = request.headers.get(SIGNATURE_HEADER) or ""
+    if not secret or not sent_at.isascii() or not sent_at.isdigit():
+        return False
+    if abs(time.time() - int(sent_at)) > MAX_SKEW_SECONDS:
+        return False
+    token = (request.headers.get("Authorization") or "").removeprefix("Bearer ")
+    expected = _sign(secret, sent_at, relay_body(token))
+    return hmac.compare_digest(expected.encode(), signature.encode())
+
+
+def relay_body(token: str) -> bytes:
+    """What genos-sockets signs on a call made with a person's `token`. Must match
+    genos-sockets `utils/internal_auth`."""
+    return b"relay:" + token.encode("utf-8")
 
 
 def push_channel_appeared(*, user_ids, team_id, channel_id, kind) -> None:

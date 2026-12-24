@@ -1,7 +1,8 @@
 """One person blocks another (MIP-3627). For the whole account, not per team.
 
 Only the person who blocked ever learns of a block. No answer to anybody else may depend on this
-table in a way they can see: not a status, a field, a count or an error.
+table in a way they can see: not a status, a field, a count or an error. What a block changes is in
+`block_effects`.
 """
 
 from __future__ import annotations
@@ -10,6 +11,9 @@ from django.db import transaction
 
 from origin.models.common.content_report_models import UserBlock
 from origin.models.common.user_models import CustomUser
+from origin.services import block_effects
+from origin.services.email_enqueue import erase_queued_message_emails_from
+from origin.services.realtime_push import push_inbox_changed
 from origin.services.report_and_block import Refused, visible_person
 
 MAX_BLOCKS = 1000
@@ -43,9 +47,19 @@ def block(user, person_id) -> tuple[UserBlock, bool]:
             raise Refused(
                 f"You can block at most {MAX_BLOCKS:,} people.", status=409, code="block_limit"
             )
-        return UserBlock.objects.create(blocker=user, blocked=person), True
+        row = UserBlock.objects.create(blocker=user, blocked=person)
+        erase_queued_message_emails_from(user.pk, person.pk)
+        _sync_inbox(user, person.pk)
+        return row, True
 
 
 def unblock(user, person_id) -> None:
     """Undo a block. No block is no error."""
-    UserBlock.objects.filter(blocker_id=user.pk, blocked_id=person_id).delete()
+    removed, _ = UserBlock.objects.filter(blocker_id=user.pk, blocked_id=person_id).delete()
+    if removed:
+        _sync_inbox(user, person_id)
+
+
+def _sync_inbox(user, person_id) -> None:
+    if block_effects.touch_inbox(user.pk, person_id):
+        push_inbox_changed(user.pk)

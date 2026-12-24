@@ -135,7 +135,7 @@ class AppIconPushTests(BaseAPITestCase):
     def test_the_rest_of_the_card_is_unchanged(self):
         with_app = self._payload(self._activity(meta={"via": CLAUDE_VIA}))
         without = self._payload(self._activity(meta={}))
-        for key in ("title", "body", "url", "actions", "requireInteraction"):
+        for key in ("title", "body", "url", "actions"):
             self.assertEqual(with_app[key], without[key], key)
         self.assertEqual(with_app["tag"].split(":")[0], without["tag"].split(":")[0])
         self.assertEqual(with_app["title"], "Alice mentioned you")

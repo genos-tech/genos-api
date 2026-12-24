@@ -118,19 +118,27 @@ def _team_users(team_id, user_ids) -> set:
     return {str(u) for u in members} | {str(u) for u in owners}
 
 
-def hand_over_activities(activities, *, actor_id, team_id, body) -> bool:
-    """True when `actor_id`'s response must not carry the activity rows of this write.
+def hand_over_activities(activities, *, request, team_id, body) -> bool:
+    """True when the response to `request` must not carry the activity rows of this write.
 
     The recipients of `_v3_activities` include a mentioned group's members, so a caller who
     is not a member of `team_id` would read them there. Their rows go to genos-sockets over
     the internal push instead (each serialised for its recipient), and the response's list
     is left empty. Anyone else keeps getting them in the response. Where the internal push
     is not configured, the rows are stored and show at the recipient's next sync.
+
+    With blocking on, the rows go only to a verified genos-sockets: who was told is not the
+    caller's to read.
     """
+    from origin.services import block_effects
     from origin.services.realtime_push import push_activities
     from origin.views.utils.scope_guards import is_team_member
 
-    if not activities or not extract_mention_group_ids(body) or is_team_member(team_id, actor_id):
+    if not activities:
+        return False
+    if not block_effects.rows_for_response(request, activities):
+        return True
+    if not extract_mention_group_ids(body) or is_team_member(team_id, request.user.id):
         return False
     push_activities(activities)
     return True
