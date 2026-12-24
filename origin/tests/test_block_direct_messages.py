@@ -2,6 +2,7 @@
 everywhere, A never sees anything, also not after unblocking."""
 
 import json
+import re
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from origin.models.chat.unified_models import (
     Activity,
@@ -483,6 +485,194 @@ class RoomKeyTests(DirectMessageCase):
             self.assertEqual(data.get("_only_to"), told)
 
 
+class ChangeTimeTests(DirectMessageCase):
+    """Nothing kept from the other person moves a change time they are shown (MIP-3687): their
+    answers are the same before and after, and the sender's own devices still learn of it."""
+
+    def setUp(self):
+        super().setUp()
+        self.theirs = self.send("root", client=self.as_anna)["id"]
+        self.mine = self.send("first words")["id"]
+        self.block()
+        self.since = timezone.now().isoformat()
+
+    def changed(self, client, since=None):
+        response = client.get("/api/v3/channels/changed/", {"since": since or self.since})
+        return response.json()["channel_ids"]
+
+    def annas_answers(self):
+        """Every read of the chat API as anna, times included."""
+        text = self.everything(self.as_anna, [self.theirs, self.mine])
+        chat = f"/api/v3/channels/{self.dm.id}"
+        for url in (self.url, f"{chat}/threads/"):
+            text += self.as_anna.get(url, {"since": self.since}).content.decode()
+        text += json.dumps(self.changed(self.as_anna))
+        # These three are counted back from the time of the call.
+        return re.sub(r'"(server_time|cutoff|since)":"[^"]*"', "", text)
+
+    def bobs_sync(self, since):
+        rows = self.as_bob.get(self.url, {"since": since}).json()["data"]["messages"]
+        return {row["id"]: row for row in rows}
+
+    def kept(self, message_id, act):
+        """Run `act`, which changes `message_id` for bob alone; bob's row of it as synced."""
+        before, since = self.annas_answers(), timezone.now().isoformat()
+        stored = Message.objects.get(pk=message_id).ts_updated_at
+        self.assertEqual(self.changed(self.as_bob, since), [])
+        act()
+        self.assertEqual(self.annas_answers(), before)
+        self.assertEqual(Message.objects.get(pk=message_id).ts_updated_at, stored)
+        self.assertEqual(self.changed(self.as_bob, since), [str(self.dm.id)])
+        row = self.bobs_sync(since)[message_id]
+        self.assertGreater(parse_datetime(row["tsUpdated"]), parse_datetime(since))
+        self.assertEqual(self.as_bob.get(f"/api/v3/messages/{message_id}/").json(), row)
+        return row
+
+    def test_a_reply_and_taking_it_back(self):
+        lost = []
+        row = self.kept(self.theirs, lambda: lost.append(self.send(parent_id=self.theirs)["id"]))
+        self.assertEqual(row["replyCount"], 1)
+        row = self.kept(self.theirs, lambda: self.as_bob.delete(f"/api/v3/messages/{lost[0]}/"))
+        self.assertEqual(row["replyCount"], 0)
+
+    def test_an_edit(self):
+        for words in ("changed words", "changed again"):
+            row = self.kept(self.mine, lambda words=words: self.edit(self.mine, words))
+            self.assertEqual(row["bodyText"], words)
+
+    def test_a_file(self):
+        def upload():
+            response = self.as_bob.post(
+                f"/api/v3/messages/{self.mine}/attachments/",
+                {"file": SimpleUploadedFile("plan.txt", b"text")},
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 201, response.content[:200])
+
+        self.assertEqual(len(self.kept(self.mine, upload)["attachments"]), 1)
+
+    def test_the_senders_activity_rows_follow_their_edit(self):
+        self.unblock()
+        url = f"/api/v3/messages/{self.mine}/reactions/"
+        self.assertEqual(self.as_anna.post(url, {"emoji": "x"}, format="json").status_code, 201)
+        self.block()
+        query = {"team_id": self.team.team_id, "since": timezone.now().isoformat()}
+        query["read_state"] = "1"
+
+        def activities(client):
+            return client.get("/api/v3/activities/", query).content.decode()
+
+        self.assertNotIn("first words", activities(self.as_bob))
+        self.edit(self.mine, "changed words")
+        self.assertIn("changed words", activities(self.as_bob))
+        self.assertNotIn(self.mine, activities(self.as_anna))
+
+    def test_a_delivered_edit_still_moves_the_time_for_both(self):
+        self.unblock()
+        self.edit(self.mine, "for both")
+        self.assertEqual(self.changed(self.as_anna), [str(self.dm.id)])
+
+    def test_the_search_index_reads_the_chat_again(self):
+        since = timezone.now()
+        self.edit(self.mine, "changed words")
+
+        def read(user):
+            return " ".join(
+                chunk.search_text
+                for entity in chat_chunker.iter_dm_chunks(since=since, team_id=self.team.team_id)
+                for chunk in entity.chunks
+                if str(user.id) in chunk.acl_user_ids
+            )
+
+        self.assertIn("changed words", read(self.bob))
+        self.assertNotIn("changed words", read(self.anna))
+
+    def test_a_file_on_a_reply_leaves_the_two_one_summary(self):
+        self.unblock()
+        reply = self.send("a reply", parent_id=self.theirs)["id"]
+        self.block()
+
+        def summary(user):
+            return thread_summary.get_or_generate_thread_summary(
+                chat_type=ChannelKind.DM,
+                chat_id=str(self.dm.id),
+                thread_id=self.theirs,
+                team_id=str(self.team.team_id),
+                user_id=str(user.id),
+            )
+
+        with patch.object(thread_summary, "summarise_thread", return_value=("s", "m")) as asked:
+            first = summary(self.anna)
+            response = self.as_bob.post(
+                f"/api/v3/messages/{reply}/attachments/",
+                {"file": SimpleUploadedFile("plan.txt", b"text")},
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 201, response.content[:200])
+            for user in (self.bob, self.anna):
+                again = summary(user)
+                self.assertFalse(again.generated)
+                self.assertEqual(again.fingerprint, first.fingerprint)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_withheld_reply_edited_and_deleted_leaves_the_others_summary(self):
+        self.unblock()
+        self.send("a reply", parent_id=self.theirs)
+        self.block()
+
+        def summary():
+            return thread_summary.get_or_generate_thread_summary(
+                chat_type=ChannelKind.DM,
+                chat_id=str(self.dm.id),
+                thread_id=self.theirs,
+                team_id=str(self.team.team_id),
+                user_id=str(self.anna.id),
+            )
+
+        with patch.object(thread_summary, "summarise_thread", return_value=("s", "m")):
+            summary()
+            lost = self.send("never delivered", parent_id=self.theirs)["id"]
+            self.edit(lost, "edited")
+            self.assertFalse(summary().generated)
+            self.as_bob.delete(f"/api/v3/messages/{lost}/")
+            self.assertFalse(summary().generated)
+
+    def test_an_erased_account_leaves_no_change_time(self):
+        def upload():
+            return self.as_bob.post(
+                f"/api/v3/messages/{self.mine}/attachments/",
+                {"file": SimpleUploadedFile("plan.txt", b"text")},
+                format="multipart",
+            )
+
+        self.assertEqual(upload().status_code, 201)
+        undelivered.erase_for_account(self.bob.id)
+        self.assertIsNone(Message.objects.get(pk=self.mine).undelivered)
+
+    def test_the_senders_summary_follows_their_next_edit(self):
+        self.unblock()
+        reply = self.send("a reply", parent_id=self.theirs)["id"]
+        self.block()
+
+        def summary():
+            return thread_summary.get_or_generate_thread_summary(
+                chat_type=ChannelKind.DM,
+                chat_id=str(self.dm.id),
+                thread_id=self.theirs,
+                team_id=str(self.team.team_id),
+                user_id=str(self.bob.id),
+            ).summary
+
+        with patch.object(
+            thread_summary,
+            "summarise_thread",
+            side_effect=lambda ms, **_: (" ".join(m.text for m in ms), "m"),
+        ):
+            for words in ("changed words", "changed again"):
+                self.edit(reply, words)
+                self.assertIn(words, summary())
+
+
 class AssistantAndSearchTests(DirectMessageCase):
     def ctx(self, user):
         return ToolContext(team_id=str(self.team.team_id), user_id=str(user.id))
@@ -526,7 +716,7 @@ class AssistantAndSearchTests(DirectMessageCase):
         self.send()
         root = self.send("next", client=self.as_anna)["id"]
         self.send("hidden reply", parent_id=root)
-        for since in (None, first["tsSent"]):
+        for since in (None, parse_datetime(first["tsSent"])):
             anna, bob = (self.chunks(u, since) for u in (self.anna, self.bob))
             self.assertFalse(set(anna) & set(bob))
             self.assertNotIn(SECRET, " ".join(anna.values()))

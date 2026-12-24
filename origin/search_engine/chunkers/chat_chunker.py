@@ -139,6 +139,7 @@ def _iter_kind_chunks(
                 "channel_id", flat=True
             )
         )
+        dirty_channel_ids |= _chats_changed_for_one_person(kind_code, since)
         if dirty and dirty.acl_channel_ids:
             dirty_channel_ids |= set(
                 Channel.objects.filter(kind=kind_code, id__in=dirty.acl_channel_ids).values_list(
@@ -236,6 +237,20 @@ def _iter_kind_chunks(
             summarized=summarized,
             scope=scope,
         )
+
+
+def _chats_changed_for_one_person(kind_code: int, since: datetime) -> set:
+    """The direct messages where what only one person reads changed at or after `since`: that
+    moves no `ts_updated_at` (`services/undelivered.py`)."""
+    if kind_code != CHAT_TYPE_DM:
+        return set()
+    from origin.services.undelivered import kept_since_q  # noqa: PLC0415
+
+    return set(
+        Message.all_rows.filter(kept_since_q(since), channel__kind=kind_code).values_list(
+            "channel_id", flat=True
+        )
+    )
 
 
 def _chats_that_differ_by_reader(kind_code: int, channel_ids: list) -> set:
