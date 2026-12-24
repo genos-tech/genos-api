@@ -518,6 +518,47 @@ OPENAPI = {
                 },
             }
         },
+        "/api/public/v1/mcp/html-upload": {
+            "post": {
+                "tags": ["mcp"],
+                "summary": "Send an HTML note's page as a file",
+                "description": (
+                    "The second step of the MCP tool `upload_html_note`, which answers with "
+                    "this URL and a one-time token. The request body is the page's file, as it "
+                    "is (`curl --data-binary @page.html`), sent with `Authorization: Upload "
+                    "<token>`. The token works once, for 10 minutes, for the note it was made "
+                    "for. Available only where the tool is."
+                ),
+                "security": [],
+                "parameters": [
+                    {
+                        "name": "Authorization",
+                        "in": "header",
+                        "required": True,
+                        "schema": {"type": "string"},
+                        "description": "`Upload <token>`.",
+                    }
+                ],
+                "requestBody": {
+                    "required": True,
+                    "content": {"text/html": {"schema": {"type": "string"}}},
+                },
+                "responses": {
+                    "200": {
+                        "description": "The saved note and its warnings, as text.",
+                        "content": {"text/plain": {"schema": {"type": "string"}}},
+                    },
+                    "400": {"description": "Not saved; the text says why."},
+                    "401": {"description": "The token is unknown, used or expired."},
+                    "403": {"description": "Plan or team access, or a disallowed Origin."},
+                    "404": {"description": "File upload is not available."},
+                    "411": {"description": "No Content-Length."},
+                    "413": {"description": "Larger than any plan's page size."},
+                    "415": {"description": "Sent as a form instead of as the body."},
+                    "429": {"description": "Too many requests."},
+                },
+            }
+        },
     },
 }
 

@@ -80,6 +80,8 @@ EXEMPT = {
     "origin.views.common.file_purge_views.FilePurgeTriggerView": "reads no body",
     # JSON-RPC answers in its own words (-32600).
     "origin.views.public.mcp.views.McpView": "JSON-RPC error",
+    # MIP-3440: the body is an HTML page's own bytes, never parsed as JSON; the token is checked first.
+    "origin.views.public.mcp.html_upload.HtmlUploadView": "raw file body",
 }
 
 # Not DRF views at all, so there is no `initial()` to guard: django-anymail's inbound and

@@ -638,6 +638,9 @@ class EveryWriteToolIsDecidedTests(NoticeBase):
     SILENT = {
         # MIP-3285: the answer is a short comment the tool posts itself, which already notifies.
         "record_question_answer",
+        # MIP-3440: hands out an upload address and changes nothing. The upload runs
+        # `save_html_note`, whose rule tells the member.
+        "upload_html_note",
         # MIP-2941: a role in a mention group or its members policy; the app's feed has no wording for it
         # yet, so it is silent like the other group-admin changes.
         "manage_group_access",
