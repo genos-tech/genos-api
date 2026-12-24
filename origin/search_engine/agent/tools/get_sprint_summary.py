@@ -60,7 +60,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if in_deleted_project(sprint):
         # MIP-1621 (flag `AGENT_PARITY_FOLLOWUPS`): a sprint of a soft-deleted project reads as a missing one.
         raise ToolError(not_found)
-    if sprint.project_id not in member_or_owned_project_ids(ctx):
+    if sprint.project_id not in member_or_owned_project_ids(ctx, with_deleted=True):
         raise ToolForbidden(not_found)
 
     today = today_for_user_id(ctx.user_id)
