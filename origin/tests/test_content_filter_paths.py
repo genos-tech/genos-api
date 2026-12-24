@@ -279,15 +279,14 @@ class SwitchedOn(Base):
 
     def test_an_ordinary_comment_costs_no_query_more(self):
         def queries():
-            with CaptureQueriesContext(
-                connection,
-            ) as seen:
+            with CaptureQueriesContext(connection) as seen:
                 self.assertIsNone(self.comment_send(CLEAN))
                 self.assertIsNone(self.chat_send(CLEAN))
             return len(seen)
 
         queries()  # fills the caches
-        with override_settings(REPORT_AND_BLOCK_ENABLED=False):
+        # Only this check off: the switch turns on blocking too, which has queries of its own.
+        with mock.patch.object(content_filter, "enabled", return_value=False):
             off = queries()
         self.assertEqual(queries(), off)
 
