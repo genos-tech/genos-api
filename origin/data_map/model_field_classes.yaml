@@ -1902,3 +1902,33 @@ origin.HuddleUsage:
   team: none
   month: none
   seconds: none
+origin.ContentReport:
+  id: none
+  team: none
+  reporter: none
+  reported_user: none
+  kind: none
+  item_key: none
+  reason: none
+  audience: none
+  escalated_at: none
+  status: none
+  outcome: none
+  answered_by: none
+  answered_at: none
+  created_at: none
+origin.ContentReportText:
+  report: none
+  note: content
+  item_copy: content
+origin.UserBlock:
+  id: none
+  blocker: none
+  blocked: none
+  created_at: none
+origin.TeamAllowedWord:
+  id: none
+  team: none
+  word: content
+  added_by: none
+  created_at: none

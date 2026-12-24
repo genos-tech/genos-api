@@ -135,6 +135,10 @@ class SecurityAction(models.TextChoices):
     OPS_COMMAND = "ops.command", "Operator: command run"
     OPS_SHELL_OPENED = "ops.shell_opened", "Operator: shell opened"
     OPS_SHELL_CLOSED = "ops.shell_closed", "Operator: shell closed"
+    # A report of content or a person (MIP-3627). The report's id only: who and what it is about is on
+    # the report. Written with no team, so a team's log does not list it.
+    REPORT_SENT = "report.sent", "Report sent"
+    REPORT_ANSWERED = "report.answered", "Report answered"
     ALERT_OPS_COMMAND_UNLISTED = "alert.ops_command_unlisted", "Alert: unlisted operator command"
 
 

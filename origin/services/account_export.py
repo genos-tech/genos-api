@@ -64,6 +64,10 @@ ROW_LIMITS = {
     "skills": 1000,
     # Their skill tag catalog (MIP-2211): a skill takes at most 5, a member may keep a few dozen.
     "skill_tags": 1000,
+    # Reports they sent and people they blocked (MIP-3627).
+    "content_reports": 5000,
+    "blocked_people": 2000,
+    "allowed_words": 5000,
 }
 
 # Task-history fields whose old/new values are the person's own plain words or enum values. Any other
@@ -353,6 +357,46 @@ def _more_data(user) -> dict:
         },
     )
 
+    # Their own reports and blocks (MIP-3627), and the words they allowed. Nothing here, in a set or
+    # in a count, says that somebody else reported or blocked them.
+    from origin.models.common.content_report_models import (  # noqa: PLC0415
+        ContentReport,
+        TeamAllowedWord,
+        UserBlock,
+    )
+
+    content_reports = _capped(
+        "content_reports",
+        ContentReport.objects.filter(reporter=user)
+        .select_related("text")
+        .order_by("-created_at", "-id"),
+        limits,
+        lambda r: {
+            "report_id": str(r.id),
+            "team_id": str(r.team_id) if r.team_id else None,
+            "kind": r.kind,
+            "item": r.item_key,
+            "reason": r.reason,
+            # Their own words, until they are removed. The copy of the item is somebody else's.
+            "note": r.text.note if hasattr(r, "text") else None,
+            "status": r.status,
+            "created_at": _iso(r.created_at),
+            "answered_at": _iso(r.answered_at),
+        },
+    )
+    blocked_people = _capped(
+        "blocked_people",
+        UserBlock.objects.filter(blocker=user).order_by("-created_at", "-id"),
+        limits,
+        lambda b: {"user_id": str(b.blocked_id), "blocked_at": _iso(b.created_at)},
+    )
+    allowed_words = _capped(
+        "allowed_words",
+        TeamAllowedWord.objects.filter(added_by=user).order_by("-created_at", "-id"),
+        limits,
+        lambda w: {"team_id": str(w.team_id), "word": w.word, "created_at": _iso(w.created_at)},
+    )
+
     data = {
         "ai_questions": ai_questions,
         "ai_feedback": ai_feedback,
@@ -369,6 +413,9 @@ def _more_data(user) -> dict:
         "skills": skills,
         "skill_tags": skill_tags,
         "huddles": huddles,
+        "content_reports": content_reports,
+        "blocked_people": blocked_people,
+        "allowed_words": allowed_words,
     }
     data["more_counts"] = {k: len(v) for k, v in data.items()}
     data["export_limits"] = limits

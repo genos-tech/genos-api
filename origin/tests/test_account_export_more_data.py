@@ -85,6 +85,9 @@ NEW_KEYS = [
     "skills",  # MIP-2040
     "skill_tags",  # MIP-2211
     "huddles",  # MIP-3530
+    "content_reports",  # MIP-3627
+    "blocked_people",
+    "allowed_words",
     "more_counts",
     "export_limits",
 ]
