@@ -301,6 +301,15 @@ class ClosingTeamEndsGuestChatMembershipsTests(_Base):
         self.assertIsNone(Channel.objects.get(pk=chat.pk).owner_id)
         self.assertEqual(ChannelMember.objects.get(channel=chat, user=self.guest).role, "member")
 
+    def test_a_chat_the_guest_owned_has_no_owner_after_an_account_deletion_closes_the_team(self):
+        chat = self._chat(self.team, ChannelKind.MDM, self.guest, self.user)
+        remove_team_member(self.team.team_id, self.user2.id)
+
+        delete_account(self.user)
+
+        self.assertTrue(self._closed())
+        self.assertIsNone(Channel.objects.get(pk=chat.pk).owner_id)
+
     def test_the_guests_roles_on_the_chats_notes_end(self):
         note = ChatNoteMaster.objects.create(
             team=self.team,

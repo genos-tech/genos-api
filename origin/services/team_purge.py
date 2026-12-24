@@ -165,13 +165,12 @@ def remove_guest_chats(team_id) -> int:
 
     A guest is the same person as in `remove_guest_seats`. Each membership ends as a removal from
     the chat does: the row is soft-deleted, the roles it wrote on the chat's notes and the waiting
-    draft go, a chat the guest owned is handed on (ownerless when nobody on the team is in it),
-    and after commit the guest's open sockets leave the rooms and the guest is put out of those
-    calls. Returns the number of memberships ended.
+    draft go, a chat the guest owned is left without an owner (a closing team has nobody to hand
+    it to), and after commit the guest's open sockets leave the rooms and the guest is put out of
+    those calls. Returns the number of memberships ended.
     """
     from origin.models.chat.unified_models import ChannelKind, ChannelMember
     from origin.services.chat_note_access import revoke_membership_roles
-    from origin.services.deleted_account_channel_owners import reassign_owner_after_leave
 
     memberships = (
         ChannelMember.objects.filter(
@@ -188,9 +187,11 @@ def remove_guest_chats(team_id) -> int:
         for member in list(memberships):
             # `save`, not a queryset update: the search ACL and change feed receivers run.
             member.is_deleted = True
-            member.save(update_fields=["is_deleted", "ts_updated_at"])
             if member.channel.owner_id == member.user_id:
-                reassign_owner_after_leave(member.channel, member.user_id)
+                member.channel.owner = None
+                member.channel.save(update_fields=["owner", "ts_updated_at"])
+                member.role = "member"
+            member.save(update_fields=["is_deleted", "role", "ts_updated_at"])
             revoke_membership_roles(
                 user_id=member.user_id,
                 channel_id=member.channel_id,
