@@ -269,6 +269,24 @@ class RawTests(_Case):
                         self.assertTrue(strip_image_metadata(f))
                 self.assertNotIn(struct.pack("<6I", *_DEGREES), _read(f))
 
+    def test_a_text_that_lies_past_the_end_leaves_the_rest_clean(self):
+        for name, tag in (("XMP", 0x02BC), ("IPTC", 0x83BB), ("Photoshop", 0x8649)):
+            # Its offset is past the end, or it starts over the position and runs past it.
+            for case, offset, count in (("outside", 100_000, 8), ("running out", 8, 100_000)):
+                with self.subTest((name, case)):
+                    tiff = Tiff()
+                    first = tiff.ifd((tag, _UNDEFINED, b"x" * 8), (0x8825, _LONG, [position(tiff)]))
+                    # The first entry's count and offset.
+                    tiff.data[first + 6 : first + 14] = struct.pack("<II", count, offset)
+                    data = tiff.done(first)
+                    with self.assertLogs(_PREVIEW_LOGGER, level="WARNING"):
+                        f = _file(data)
+                        self.assertTrue(strip_image_metadata(f))
+                    out = _read(f)
+                    self.assertEqual(len(out), len(data))
+                    self.assertNotIn(struct.pack("<6I", *_DEGREES), out)
+                    self.assertNotIn(_DATE, out)
+
     def test_a_tiff_looks_the_same(self):
         data = raw_file()
         with Image.open(io.BytesIO(data)) as im:
@@ -356,6 +374,18 @@ class Cr3Tests(_Case):
         out = _read(f)
         self.assertIn(broken, out)
         self.assertNotIn(b"35,41.37N", out)
+
+    def test_a_box_that_cannot_be_read_in_canons_leaves_the_rest_clean(self):
+        preview = jpeg_preview()
+        for name, size in (("shorter than its header", 4), ("longer than what holds it", 1000)):
+            with self.subTest(name):
+                bad = struct.pack(">I4s", size, b"CMT2")
+                data = cr3_file(box(b"CMT1", cmt1()), box(b"CMT4", cmt4()), bad, preview=preview)
+                with self.assertLogs("origin.views.utils.video_location", level="WARNING"):
+                    out = self._strip(data)
+                self.assertEqual(list(_gps_of_block(out[out.index(b"CMT4") + 4 :])), [0])
+                at = out.index(b"\xff\xd8\xff")
+                self.assertEqual(list(_gps_of(out[at : at + len(preview)])), [0])
 
     def test_the_blocks_are_read_within_one_budget(self):
         data = cr3_file(*[box(b"CMT1", shared_text_block())] * 8)

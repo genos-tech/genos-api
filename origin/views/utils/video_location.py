@@ -165,8 +165,16 @@ class _Walk:
         elif owner == _CANON_UUID:
             self.canon_box(content + 16, end)
 
+    def readable_children(self, content: int, end: int) -> Iterator[tuple]:
+        """The boxes of `children` up to the first that can't be read, which does not
+        stop the rest of the file."""
+        try:
+            yield from self.children(content, end)
+        except DoesNotParse:
+            logger.warning("location not removed from a block that does not parse")
+
     def canon_box(self, content: int, end: int) -> None:
-        for kind, _, start, stop in self.children(content, end):
+        for kind, _, start, stop in self.readable_children(content, end):
             blank = _CANON_BLOCKS.get(kind)
             if blank is None:
                 continue
