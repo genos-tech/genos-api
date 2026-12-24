@@ -2789,6 +2789,23 @@ class GetProjectTasksView(AuthenticatedAPIView):
         )
 
 
+def _ids_reading_as(wanted: frozenset[str], tasks) -> list[int]:
+    """The ids of the live rows of `tasks` that read as one of `wanted`, in two queries."""
+    rows = list(tasks.filter(is_deleted=False).values_list("task_id", "project_id", "status"))
+    verdicts = task_ancestry.ancestor_verdicts(
+        TaskMaster.objects.filter(
+            project_id__in={project_id for _, project_id, _ in rows if project_id is not None},
+            is_deleted=False,
+            is_init_task=False,
+        ).values_list(*task_ancestry.COLUMNS)
+    )
+    return [
+        task_id
+        for task_id, _, own in rows
+        if task_ancestry.effective(own, verdicts.get(task_id)).status in wanted
+    ]
+
+
 class GetMyAssignedTasksView(AuthenticatedAPIView):
     """Tasks assigned to the CALLER in one team.
 
@@ -2796,9 +2813,14 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
     `assignee=`, so any authenticated user could read another member's
     assigned tasks. "My" is now enforced rather than assumed.
 
-    No frontend code calls this route, so there is no client relying on
-    passing somebody else's id; the dashboard's Member's Tasks tab reads
-    the team-wide list and filters client-side.
+    The web app does not call this route (the dashboard's Member's Tasks tab
+    reads the team-wide list and filters client-side); the phone app does.
+
+    `statuses=Open,WIP,...` answers only the tasks that READ as one of these:
+    a task under a finished parent or milestone reads as finished, the rule of
+    every list (`services/task_ancestry`). This list has no parents to apply it
+    to, so it is applied here. Without `statuses` every task comes with its own
+    status, as before.
     """
 
     def get(self, request):
@@ -2817,14 +2839,20 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        task_with_tags = (
-            TaskMaster.objects.filter(
-                _team_task_scope(request.user.id, team_id),
-                assignee=user_id,
-                is_init_task=False,
-            )
-            .select_related("assignee", "team", "project")
-            .prefetch_related("task_tags")
+        try:
+            wanted = parse_statuses(request.GET.get("statuses"))
+        except BadStatuses as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        mine = TaskMaster.objects.filter(
+            _team_task_scope(request.user.id, team_id),
+            assignee=user_id,
+            is_init_task=False,
+        )
+        if wanted is not None:
+            mine = TaskMaster.objects.filter(task_id__in=_ids_reading_as(wanted, mine))
+        task_with_tags = mine.select_related("assignee", "team", "project").prefetch_related(
+            "task_tags"
         )
         response_data = []
         for t in task_with_tags:
@@ -2853,8 +2881,12 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                     "rootTaskId": t.root_task_id,
                     "threadId": t.thread_id,
                     "tags": t.tags or [],
-                    "teamId": t.team.team_id,
-                    "projectId": t.project.project_id,
+                    # Both are SET_NULL: a task outlives its project.
+                    "teamId": t.team_id,
+                    "projectId": t.project_id,
+                    "projectName": t.project.project_name if t.project else None,
+                    "isMilestone": t.is_milestone,
+                    "milestoneId": t.milestone_id,
                 },
             )
 
