@@ -17,7 +17,9 @@ name: scam-links
 
 on:
   schedule:
-    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+    # Mondays 04:37 UTC. The source publishes a file up to half an hour before its checksum, in the
+    # even hours: this leaves room for a late start of the job before the next one.
+    - cron: "37 4 * * 1"
   workflow_dispatch:
   # A change of the job is tried before it merges: `make` runs, `propose` never does.
   pull_request:

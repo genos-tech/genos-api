@@ -165,7 +165,7 @@ class WorkflowTests(TestCase):
         self.make, self.propose = self.text.split("\njobs:\n")[1].split("\n  propose:\n")
 
     def test_it_runs_weekly_and_by_hand(self):
-        self.assertIn('- cron: "17 3 * * 1"', self.text)
+        self.assertIn('- cron: "37 4 * * 1"', self.text)
         self.assertIn("\n  workflow_dispatch:\n", self.text)
 
     def test_only_the_job_that_opens_the_pull_request_may_write(self):

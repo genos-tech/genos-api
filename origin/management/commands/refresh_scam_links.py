@@ -121,7 +121,10 @@ class Command(BaseCommand):
         if name.startswith("phishing-"):
             published = self._get(CHECKSUMS.format(name)).split()[:1]
             if published != [hashlib.sha256(raw).hexdigest().encode()]:
-                raise CommandError(f"{name} does not match its published checksum. Try again.")
+                raise CommandError(
+                    f"{name} does not match its published checksum. The checksum can follow the "
+                    "file by half an hour: try again later."
+                )
         return raw.decode("utf-8")
 
     @staticmethod
