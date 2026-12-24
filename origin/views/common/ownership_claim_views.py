@@ -42,11 +42,12 @@ def _team_or_none(team_id):
     return TeamMaster.objects.filter(team_id=team_id).first()
 
 
-def _notify(recipient_id, title, team_id=None):
+def _notify(recipient_id, title, team_id=None, tag=None):
     """Best-effort push. There is no email channel yet, so in-app + push is
     the only warning any of these steps can give — see
     PRODUCT_READINESS_PLAN §3.1. `team_id` is the team whose ownership it
-    is about, which the icon badge is counted for."""
+    is about, which the icon badge is counted for. `tag` names the Inbox item
+    it is about, if there is one."""
     from origin.services.webpush_dispatch import schedule_push_to_user
 
     schedule_push_to_user(
@@ -55,6 +56,7 @@ def _notify(recipient_id, title, team_id=None):
         title=title,
         url="/workspace/inbox",
         team_id=team_id,
+        tag=tag,
     )
 
 
@@ -144,6 +146,7 @@ class TeamOwnershipClaimRequestView(AuthenticatedAPIView):
             f"{request.user.username or 'A team editor'} is requesting ownership of "
             f"{team.team_name}",
             team.team_id,
+            tag=f"inbox:{item.item_id}",
         )
         return Response(
             {

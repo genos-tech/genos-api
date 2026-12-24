@@ -14,11 +14,11 @@ import re
 from datetime import timedelta
 from urllib.parse import unquote
 
-from django.db.models import TextField
-from django.db.models.functions import Cast
+from django.db.models import Q
 
 from origin.models.chat.unified_models import Message, MessageMovedAway
 from origin.services.channel_scope import is_chat_member
+from origin.services.deleted_message_files import KEPT, messages_showing, still_shown_to
 
 _INLINE_URL = re.compile(r"chats/([0-9a-fA-F-]{36})/inline/([^\"'\\?#\s)<>]+)")
 # Only names the uploader generates (`upload_validation._generated_name`) are carried: one that
@@ -72,13 +72,21 @@ def record_moved_away(source_id, messages) -> None:
     )
 
 
+def moved_since(since):
+    """The records a sync from `since` looks at. Not those of words that stay with their sender:
+    nothing moved, and the other person must not learn that there is a message (MIP-3628)."""
+    return MessageMovedAway.objects.filter(moved_at__gt=since - _COMMIT_OVERLAP).exclude(
+        inline_files__contains=[KEPT]
+    )
+
+
 def deleted_ids_since(channel, since, *, is_thread_reply) -> list[str]:
     """Ids for the delta's `deletes`: what left `channel` after `since` and is not back."""
-    gone = MessageMovedAway.objects.filter(
-        channel=channel,
-        is_thread_reply=is_thread_reply,
-        moved_at__gt=since - _COMMIT_OVERLAP,
-    ).values("message_id")
+    gone = (
+        moved_since(since)
+        .filter(channel=channel, is_thread_reply=is_thread_reply)
+        .values("message_id")
+    )
     back = Message.objects.filter(channel=channel, id__in=gone).values_list("id", flat=True)
     return sorted({str(row["message_id"]) for row in gone} - {str(pk) for pk in back})
 
@@ -86,30 +94,36 @@ def deleted_ids_since(channel, since, *, is_thread_reply) -> list[str]:
 def may_read_moved_file(path: str, channel_id: str, user_id) -> bool | None:
     """May `user_id` open the inline upload `path`, stored under the chat `channel_id`?
 
-    None for a file no message ever took elsewhere: the chat in the path decides. Otherwise they
-    are in a chat one of those messages is in now, or in a chat the file was stored under or left
-    where a message still shows it.
+    None for a file no message ever took elsewhere, of no deleted message and in no words that stay
+    with their sender: the chat in the path decides. Otherwise they are in a chat one of those
+    messages is in now, or in a chat the file was stored under or left where a message still shows
+    it. Once one of those messages is deleted, anything else they can open that still shows it
+    counts too (MIP-3671). Words that stay with their sender count for the sender alone (MIP-3628).
     """
-    moved = list(
+    records = list(
         MessageMovedAway.objects.filter(inline_files__contains=[path]).values_list(
-            "message_id", "channel_id"
+            "message_id", "channel_id", "inline_files"
         )
     )
-    if not moved:
+    if not records:
         return None
-    current = Message.objects.filter(id__in=[m for m, _ in moved]).values_list(
-        "channel_id", flat=True
+    counted = {m for m, _, files in records if KEPT not in files}
+    kept = {m for m, _, files in records} - counted
+    rows = list(
+        Message.all_rows.filter(
+            Q(id__in=counted, withheld=False) | Q(id__in=kept, sender_id=user_id)
+        ).values_list("id", "channel_id", "deleted_at")
     )
+    counted |= {m for m, _, _ in rows}
+    current = [chat for _, chat, deleted_at in rows if deleted_at is None]
     if any(is_chat_member(chat, user_id) for chat in set(current)):
         return True
     # Last, and only for their own chats: the text search over the chat's messages.
-    left = {str(channel_id), *(str(c) for _, c in moved)}
+    left = {str(channel_id), *(str(c) for _, c, _ in records)}
     mine = [chat for chat in left if is_chat_member(chat, user_id)]
     if not mine:
         return False
-    return (
-        Message.objects.filter(channel_id__in=mine, deleted_at__isnull=True)
-        .annotate(body_json=Cast("body", TextField()))
-        .filter(body_json__contains=path.rsplit("/", 1)[-1])
-        .exists()
-    )
+    # Its own chats first, also for a deleted message: the search of everything costs more.
+    if messages_showing(user_id, mine, path).exists():
+        return True
+    return len(current) < len(counted) and still_shown_to(user_id, path)

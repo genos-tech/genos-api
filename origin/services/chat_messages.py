@@ -36,6 +36,7 @@ from origin.models.chat.unified_models import (
 )
 from origin.services import (
     chat_drafts,
+    deleted_message_files,
     message_tombstone,
     message_via,
     thread_summary_cleanup,
@@ -228,6 +229,7 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
                 metadata=message_via.stamped(undelivered.current_metadata(message)),
                 mentioned_ids=_valid_mention_user_ids(message.channel, body),
             )
+            deleted_message_files.remember_files(message, kept_body=body)
             return message
         current_metadata = undelivered.current_metadata(message)
         undelivered.drop_text(message)
@@ -242,6 +244,8 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
             message.metadata = metadata
             update_fields.append("metadata")
         message.save(update_fields=update_fields)
+        if message.withheld:
+            deleted_message_files.remember_files(message)
         # The old text must not outlive the edit in the thread's cached digest (MIP-1819).
         thread_summary_cleanup.forget_edited_message(
             message, old_body=old_body, old_body_text=old_body_text
