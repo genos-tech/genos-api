@@ -22,7 +22,7 @@ from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.task.task_models import TaskComments, TaskMaster
-from origin.services import chat_messages, collab_push
+from origin.services import chat_messages, collab_push, direct_chat_host
 from origin.services.html_note_limits import BODY_FORMAT_HTML
 from origin.services.report_and_block import NotFound, Refused, visible_person
 from origin.views.utils.note_role import (
@@ -143,7 +143,7 @@ def _message(user, ids) -> ReportedItem:
     return ReportedItem(
         ReportKind.MESSAGE,
         _key(message.pk),
-        message.channel.team_id,
+        direct_chat_host.message_report_team(message, user.pk),
         message.sender_id,
         {
             **_text(message.body, message.body_text),
@@ -314,7 +314,7 @@ def _person(user, ids) -> ReportedItem:
     return ReportedItem(
         ReportKind.PERSON,
         _key(team_id, person.pk),
-        team_id,
+        direct_chat_host.person_report_team(team_id, user.pk, person.pk),
         person.pk,
         {
             "name": person.username,

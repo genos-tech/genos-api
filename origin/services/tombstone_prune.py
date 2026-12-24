@@ -37,7 +37,7 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import Activity, Message, MessageAttachment, ReadCursor
 from origin.search_engine.models import AgentRun
-from origin.services import message_tombstone
+from origin.services import direct_chat_host, message_tombstone
 from origin.services.deleted_task_purge import erase_notification_traces
 from origin.views.utils.incremental import MAX_DELTA_AGE_DAYS
 
@@ -69,6 +69,8 @@ def _candidates(cutoff: datetime):
     return (
         Message.all_rows.filter(deleted_at__lt=cutoff, ts_updated_at__lt=cutoff)
         .exclude(message_tombstone.has_text_q())
+        # A direct chat's record of when its team was left (`direct_chat_host`).
+        .exclude(metadata__has_key=direct_chat_host.AWAY_KEY)
         .filter(Exists(newer_seq))
         .exclude(Exists(MessageAttachment.all_rows.filter(message=OuterRef("pk"))))
         .exclude(Exists(ReadCursor.objects.filter(last_read_message=OuterRef("pk"))))
