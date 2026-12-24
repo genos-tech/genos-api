@@ -54,6 +54,10 @@ def join_url(channel_id) -> str:
     return f"/api/v3/channels/{channel_id}/huddle/join/"
 
 
+def stay_url(huddle_id) -> str:
+    return f"/api/v3/huddles/{huddle_id}/stay/"
+
+
 def signed(body: bytes, *, key=KEY, secret=SECRET, drop=(), **claims) -> str:
     """The `Authorization` value LiveKit sends for `body`."""
     now = int(time.time())

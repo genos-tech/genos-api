@@ -101,6 +101,7 @@ REGISTRY = {
     "origin.views.chat.huddle_views.LiveHuddlesView": self_only(
         "only huddles of chats the caller is a member of (`chat_member_q` on request.user)"
     ),
+    "origin.views.chat.huddle_views.HuddleStayView": checked("with_allowed"),
     "origin.views.chat.huddle_views.HuddleWebhookView": public(
         "LiveKit's signature over the raw body, verified with the API secret; an event writes "
         "only to the huddle its room is named after"

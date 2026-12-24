@@ -445,6 +445,27 @@ def join(channel, user) -> Joined:
     raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
 
 
+# --- Staying ---------------------------------------------------------------------------------
+
+
+@transaction.atomic
+def stay(huddle_id, user_id) -> bool:
+    """ "Stay", from somebody who is alone: the time until `huddle_repair` ends the call for that
+    starts again (MIP-3704). False when they are not in this call. Only `alone_since` moves: how long
+    a call may run and the month's minutes are counted as before."""
+    huddle = _locked(huddle_id)
+    if huddle is None or not team_has_huddles(huddle.team_id):
+        return False
+    mine = huddle.participants.filter(user_id=user_id, present=True)
+    if not with_allowed(mine).filter(allowed=True).exists():
+        return False
+    # Only when we count one person as in: a time written on a call of several would end it later.
+    if huddle.alone_since:
+        huddle.alone_since = timezone.now()
+        huddle.save(update_fields=["alone_since"])
+    return True
+
+
 # --- What LiveKit tells us -------------------------------------------------------------------
 
 

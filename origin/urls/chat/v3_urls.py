@@ -24,6 +24,7 @@ URL shape (see plan §2):
   Huddles (calls in a chat; 404 while HUDDLES_ENABLED is off)
     POST   /api/v3/channels/{id}/huddle/join/             start or join: a LiveKit token
     GET    /api/v3/huddles/live/                          the huddles running in my chats
+    POST   /api/v3/huddles/{id}/stay/                     alone in a call: keep it open
     POST   /api/v3/huddles/webhook/                       LiveKit's events (signed, not a person)
 
   Messages
@@ -92,7 +93,12 @@ from origin.views.chat.channel_views import (
 )
 from origin.views.chat.channels_changed_views import ChannelsChangedView
 from origin.views.chat.draft_views import ChatDraftListView, ChatDraftView
-from origin.views.chat.huddle_views import HuddleJoinView, HuddleWebhookView, LiveHuddlesView
+from origin.views.chat.huddle_views import (
+    HuddleJoinView,
+    HuddleStayView,
+    HuddleWebhookView,
+    LiveHuddlesView,
+)
 from origin.views.chat.message_pin_views import ChannelMessagePinListView, MessagePinView
 from origin.views.chat.message_views import (
     MessageAttachmentsView,
@@ -211,6 +217,11 @@ urlpatterns = [
         name="v3_huddle_join",
     ),
     path("api/v3/huddles/live/", LiveHuddlesView.as_view(), name="v3_huddles_live"),
+    path(
+        "api/v3/huddles/<uuid:huddle_id>/stay/",
+        HuddleStayView.as_view(),
+        name="v3_huddle_stay",
+    ),
     path("api/v3/huddles/webhook/", HuddleWebhookView.as_view(), name="v3_huddle_webhook"),
     path(
         "api/v3/channels/<uuid:channel_id>/profile/image/",

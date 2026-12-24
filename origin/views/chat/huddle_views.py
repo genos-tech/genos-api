@@ -2,13 +2,15 @@
 
     POST /api/v3/channels/{id}/huddle/join/   a token for the chat's huddle; starts one if none runs
     GET  /api/v3/huddles/live/                the huddles running in my chats
+    POST /api/v3/huddles/{id}/stay/           "Stay": alone in a call, the time until it ends restarts
     POST /api/v3/huddles/webhook/             LiveKit tells who came, who left, and what ended
 
-All three answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
+All four answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
 
-While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), the first two also answer 404 to
-whoever is not a member of one of them (the web app then shows no headset), join answers 404 in a
-chat of another team, and live lists only the calls of those teams. The webhook is not limited.
+While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), the first three also answer 404
+to whoever is not a member of one of them (the web app then shows no headset), join and stay answer
+404 in a chat of another team, and live lists only the calls of those teams. The webhook is not
+limited.
 
 Everybody in the chat may start and join, guests and people with a View only share too: a call
 changes nothing in the chat. Somebody who is not in the chat gets the answer of a chat that does not
@@ -97,6 +99,15 @@ class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
         if not huddles.has_huddles(request.user.id):
             raise Http404
         return Response({"huddles": huddles.live_huddles(request.user.id)})
+
+
+class HuddleStayView(_HuddleSwitch, AuthenticatedAPIView):
+    """204 for somebody who is in the call. Anyone else gets the answer of huddles that are off."""
+
+    def post(self, request, huddle_id):
+        if not (huddles.has_huddles(request.user.id) and huddles.stay(huddle_id, request.user.id)):
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class HuddleWebhookThrottle(McpAnonymousThrottle):
