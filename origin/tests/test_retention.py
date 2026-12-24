@@ -536,6 +536,7 @@ class CommandTests(BaseAPITestCase):
                 "workspace_changes": 365,
                 "security_events_high_volume": 90,
                 "security_event_network": 90,
+                "huddles": 90,
             },
         )
 
