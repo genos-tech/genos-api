@@ -73,6 +73,7 @@ from origin.search_engine.agent import (
     approval_notes,
     approval_reason,
     content_length,
+    step_lines,
     tool_cache,
     undo,
 )
@@ -2728,6 +2729,15 @@ def _chat_refusal_code(tool_name: str, error: Exception | None = None) -> dict[s
     return {"error_code": code} if code else {}
 
 
+def _no_card_code(tool_name: str, error: str) -> dict[str, str]:
+    """`{"refusal_code": ...}` for the event of a write that was refused before its card: the app
+    words it in the person's language. Not `error_code`, whose words say a shown card is out of
+    date."""
+    from origin.search_engine.agent import chat_write  # noqa: PLC0415 (import cycle)
+
+    return {"refusal_code": chat_write.refusal_code(tool_name, error)}
+
+
 def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) -> str | None:
     """The shared archive refusal when an approved write would change an archived project's data
     (MIP-1917). These tools write straight to the database, so the services' guard cannot reach
@@ -2992,6 +3002,7 @@ def resume_agent(
                 "step": step_index,
                 "tool_name": call_name,
                 "error": err,
+                "refusal_code": "rejected",
             }
         )
         try:
@@ -3066,7 +3077,7 @@ def resume_agent(
                         "type": "tool_call_error",
                         "step": step_index,
                         "tool_name": call_name,
-                        "error": str(e),
+                        "error": step_lines.step_error(str(e)),
                         "duration_ms": dur_ms,
                         **_chat_refusal_code(call_name, e),
                     }
@@ -3117,7 +3128,7 @@ def resume_agent(
                     "type": "tool_call_result",
                     "step": step_index,
                     "tool_name": call_name,
-                    "summary": summary,
+                    "summary": step_lines.step_line(call_name, summary, result, ctx),
                     "duration_ms": dur_ms,
                 }
                 # Stored BEFORE the event goes out, so `undo` is only ever promised
@@ -4382,7 +4393,13 @@ def _drive_loop(
                         "type": "tool_call_error",
                         "step": step,
                         "tool_name": call_name,
-                        "error": err,
+                        "error": step_lines.step_error(err),
+                        **(
+                            _no_card_code(call_name, err)
+                            if getattr(tool, "requires_approval", False)
+                            and call_name in declared_tool_names
+                            else {}
+                        ),
                     }
                 )
                 _persist_step(
@@ -4461,7 +4478,7 @@ def _drive_loop(
                     "type": "tool_call_error",
                     "step": step,
                     "tool_name": call_name,
-                    "error": err,
+                    "error": step_lines.step_error(err),
                 }
                 if call_idx in tool_durations:
                     error_event["duration_ms"] = tool_durations[call_idx]
@@ -4493,7 +4510,7 @@ def _drive_loop(
                 "type": "tool_call_result",
                 "step": step,
                 "tool_name": call_name,
-                "summary": summary,
+                "summary": step_lines.step_line(call_name, summary, result, ctx),
             }
             if call_idx in tool_durations:
                 # Server-measured execution time, mirrored from the
