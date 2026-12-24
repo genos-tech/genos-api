@@ -100,7 +100,7 @@ class MessageReactionsView(AuthenticatedAPIView):
         # The row embeds the message with its sender's view of the mentions (MIP-2809).
         if message_mention_view.hand_over_activities(
             activities,
-            actor_id=request.user.id,
+            request=request,
             team_id=message.channel.team_id,
             body=message.body,
         ):

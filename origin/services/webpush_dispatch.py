@@ -26,7 +26,7 @@ from django.db import transaction
 from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
 from origin.models.common.notification_models import PushSubscription
-from origin.services import after_save, presence
+from origin.services import after_save, block_effects, presence
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     minimal_title,
@@ -631,7 +631,7 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
 def schedule_push_for_inbox_item(item, *, title: str | None = None) -> None:
     """Defer the inbox notification fan-out (push + email enqueue) until
     the current transaction commits."""
-    if item is None:
+    if item is None or block_effects.inbox_item_is_quiet(item):
         return
 
     def _run():

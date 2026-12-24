@@ -23,6 +23,8 @@ body are a copy of what the message said. A plain message's row names no message
 takes it from the outbox (`email_enqueue.erase_queued_message_emails`), and a row no longer
 there when this asks is not sent.
 
+Nor is a row about something a person they block did (`block_effects`).
+
 A fixed number of queries for one person, however many rows.
 """
 
@@ -33,6 +35,7 @@ from typing import Any
 from origin.models.chat.unified_models import ActivityType, Channel
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.task.task_models import TaskMaster
+from origin.services import block_effects
 from origin.services.activity_minimal_card import (
     is_comment_row,
     minimal_title,
@@ -146,6 +149,12 @@ def unopenable_row_ids(user_id, rows: list[EmailNotificationEvent]) -> set:
         and row.activity.message.deleted_at is not None
     }
     # A delete takes a plain message's row out of the outbox, also after the tick loaded it.
+    blocked = block_effects.blocked_ids(user_id)
+    if blocked:
+        closed |= {r.id for r in rows if r.activity is not None and r.activity.actor_id in blocked}
+        items = {r.inbox_item_id: r.id for r in rows if r.inbox_item is not None}
+        quiet = block_effects.quiet_inbox_ids(r.inbox_item for r in rows)
+        closed |= {items[item_id] for item_id in quiet}
     plain = {
         row.id
         for row in rows

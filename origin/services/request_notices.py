@@ -8,7 +8,7 @@ the same words (MIP-3617).
 from __future__ import annotations
 
 from origin.models.common.inbox_models import InboxItems
-from origin.services import inbox_via
+from origin.services import block_effects, inbox_via
 from origin.views.utils.inbox_approval import (
     JOIN_GM_REQUEST,
     JOIN_PROJECT_REQUEST,
@@ -53,7 +53,7 @@ def _write(item: InboxItems, answered_by, first: dict, optionals: dict | None) -
         item_type=0,
         # A connected app's write also says which app (kind + official family only, MIP-1569),
         # for the requester's card to draw its icon; anyone else's write adds nothing.
-        item_optionals=inbox_via.stamped(optionals),
+        item_optionals=block_effects.as_answer(inbox_via.stamped(optionals)),
         is_read=False,
     )
     schedule_push_for_inbox_item(notice)

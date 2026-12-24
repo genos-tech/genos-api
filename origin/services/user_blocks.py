@@ -1,7 +1,8 @@
 """One person blocks another (MIP-3627). For the whole account, not per team.
 
 Only the person who blocked ever learns of a block. No answer to anybody else may depend on this
-table in a way they can see: not a status, a field, a count or an error.
+table in a way they can see: not a status, a field, a count or an error. What a block changes is in
+`block_effects`.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from django.db import transaction
 
 from origin.models.common.content_report_models import UserBlock
 from origin.models.common.user_models import CustomUser
+from origin.services.email_enqueue import erase_queued_message_emails_from
 from origin.services.report_and_block import Refused, visible_person
 
 MAX_BLOCKS = 1000
@@ -43,7 +45,9 @@ def block(user, person_id) -> tuple[UserBlock, bool]:
             raise Refused(
                 f"You can block at most {MAX_BLOCKS:,} people.", status=409, code="block_limit"
             )
-        return UserBlock.objects.create(blocker=user, blocked=person), True
+        row = UserBlock.objects.create(blocker=user, blocked=person)
+        erase_queued_message_emails_from(user.pk, person.pk)
+        return row, True
 
 
 def unblock(user, person_id) -> None:

@@ -3110,7 +3110,7 @@ class TaskCommentsView(AuthenticatedAPIView):
             activities = fanout.activities
             if message_mention_view.hand_over_activities(
                 activities,
-                actor_id=request.user.id,
+                request=request,
                 team_id=task_team_id(task_id),
                 body=comment_obj.comment_body,
             ):

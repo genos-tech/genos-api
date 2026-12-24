@@ -10,7 +10,7 @@ from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxIt
 from origin.models.common.team_models import *
 from origin.models.project.prj_models import *
 from origin.serializers.common.inbox_serializers import *
-from origin.services import inbox_ai, inbox_via, realtime_push
+from origin.services import block_effects, inbox_ai, inbox_via, realtime_push
 from origin.services.deleted_account_channel_owners import join_request_receiver
 from origin.services.external_grants import (
     active_grants_for_object,
@@ -250,6 +250,7 @@ class InboxItemView(AuthenticatedAPIView):
                         "itemOptionals": row.get("item_optionals", None),
                     },
                     "receiver": row.get("receiver", None),
+                    **block_effects.quiet_mark(request, existing or item),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -381,6 +382,7 @@ class InboxItemView(AuthenticatedAPIView):
         # Paging is opt-in: with neither `cursor` nor `limit` this is the whole
         # inbox, as it has always been (MIP-806). Ordered by the primary key so
         # a page boundary is exact.
+        qs = block_effects.shown_inbox(qs, request.user.id)
         paged = "cursor" in request.GET or "limit" in request.GET
         after = _inbox_cursor(request.GET.get("cursor"))
         page_size = _inbox_page_size(request)
@@ -545,6 +547,7 @@ class InboxItemForJoinTeamRequestView(AuthenticatedAPIView):
                         **echo_sender_keys(request.user, serializer.data.get("receiver")),
                     },
                     "receiver": serializer.data.get("receiver", None),
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -625,6 +628,7 @@ class InboxItemForJoinProjectRequestView(AuthenticatedAPIView):
                         **echo_sender_keys(request.user, serializer.data.get("receiver")),
                     },
                     "receiver": serializer.data.get("receiver", None),
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -884,6 +888,7 @@ class InboxItemForJoinGMRequestView(AuthenticatedAPIView):
                         **echo_sender_keys(request.user, serializer.data.get("receiver")),
                     },
                     "receiver": serializer.data.get("receiver", None),
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -1104,6 +1109,7 @@ class InboxItemForNoteAccessRequestView(AuthenticatedAPIView):
                     },
                     "receiver": serializer.data.get("receiver", None),
                     "noteTitle": note_title,
+                    **block_effects.quiet_mark(request, InboxItems(**serializer.validated_data)),
                 },
                 status=status.HTTP_201_CREATED,
             )

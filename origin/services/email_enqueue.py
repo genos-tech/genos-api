@@ -257,3 +257,32 @@ def erase_queued_message_emails(message) -> int:
     if not own:
         return 0
     return EmailNotificationEvent.objects.filter(id__in=own).delete()[0]
+
+
+def erase_queued_message_emails_from(reader_id, sender_id) -> int:
+    """Take the waiting plain-message rows of `sender_id`'s messages out of `reader_id`'s outbox
+    (they have just blocked the sender). Every other row names what it is about, and is checked
+    when it is sent (`email_send_access`)."""
+    waiting = dict(
+        EmailNotificationEvent.objects.filter(
+            user_id=reader_id,
+            status__in=(
+                EmailNotificationEvent.STATUS_PENDING,
+                EmailNotificationEvent.STATUS_SENDING,
+            ),
+            category="chats",
+        ).values_list("id", "ts_created_at")
+    )
+    if not waiting:
+        return 0
+    sent = Message.objects.filter(
+        sender_id=sender_id,
+        ts_sent_at__range=(
+            min(waiting.values()) - _ROWS_WRITTEN_WITHIN,
+            max(waiting.values()),
+        ),
+    ).values_list("id", flat=True)
+    theirs = {_message_row_id(message_id, reader_id) for message_id in sent} & set(waiting)
+    if not theirs:
+        return 0
+    return EmailNotificationEvent.objects.filter(id__in=theirs).delete()[0]
