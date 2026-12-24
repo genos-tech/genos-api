@@ -149,14 +149,14 @@ def _is_form(term: str, word: str, folded: str) -> bool:
             return term.startswith(stem) and bool(inflected)
         # A noun differs at most by its last character (a long vowel mark).
         return len(term) >= max(2, len(word) - 1) and word.startswith(term)
-    short, long = sorted((re.sub(r"ie[sd]$", "y", w) for w in (term, word)), key=len)
-    if short == long:
-        return True
-    bases = [short, short[:-1]] if short.endswith("e") else [short]
-    return any(
-        len(base) >= 2 and long.startswith(base) and _ENDINGS.fullmatch(long[len(base) :])
-        for base in bases
-    )
+    return bool(_stems(term) & _stems(word))
+
+
+def _stems(word: str) -> set[str]:
+    """What an English word can be a form of, itself among them."""
+    word = re.sub(r"ie[sd]$", "y", word)
+    stems = {word} | {word[:i] for i in range(2, len(word)) if _ENDINGS.fullmatch(word[i:])}
+    return stems | {stem[:-1] for stem in stems if len(stem) > 2 and stem.endswith("e")}
 
 
 def _matched(text: str, words: list[str], terms: list[str]) -> list[str] | None:

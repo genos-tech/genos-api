@@ -428,6 +428,7 @@ class MatchingTests(BaseAPITestCase):
         for text, query, term in (
             ("two studies", "study", "studies"),
             ("we deploy now", "deployed", "deploy"),
+            ("we deployed now", "deploying", "deployed"),
             ("he tries again", "try x", "tries"),
             ("they are making it", "make it", "making"),
             ("stopping here", "stop here", "stopping"),
