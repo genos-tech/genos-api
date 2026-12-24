@@ -5,7 +5,11 @@ tasks they can open, due date first then oldest, at most 50. Answer shape:
 
     {"questions": [{"task_id", "display_id", "task_title", "project_id", "comment_id", "question",
                     "options": [..], "recommendation", "due_date", "asked_by": {"id", "name"},
-                    "asked_at", "path"}], "count"}
+                    "asked_at", "asked_via", "path"}], "count"}
+
+`asked_via` names the app that asked (MIP-3618), as `get_task` does, or is `null` when that is not
+known: `{"kind": "oauth" | "api_key", "app"?: "claude" | "chatgpt"}`, and for the asker's own app
+also what was stored about the connection (`client_name`) or key (`key_name`), by `via_for_viewer`.
 
 With `include_answered=1` the answer also carries `"answered": [...]`: the caller's questions answered
 in the last 14 days, wherever (card, terminal, a reply comment, another app), newest answer first, at
@@ -53,6 +57,7 @@ from origin.services.task_questions import (
     recently_answered_for_decider,
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.public.mcp.via_privacy import via_for_viewer
 from origin.views.utils.request_validators import as_uuid
 from origin.views.utils.scope_guards import is_team_member
 
@@ -65,10 +70,12 @@ class OpenTaskQuestionsView(AuthenticatedAPIView):
         if not getattr(settings, "AGENT_QUESTIONS", False):
             return Response({"questions": [], "count": 0}, status=status.HTTP_200_OK)
         ctx = ToolContext(team_id=str(team), user_id=str(request.user.id))
-        out = [_row(q) for q in open_for_decider(ctx)]
+        out = [_row(q, ctx.user_id) for q in open_for_decider(ctx)]
         body: dict = {"questions": out, "count": len(out)}
         if request.GET.get("include_answered") == "1":
-            body["answered"] = [_row(q, answered=True) for q in recently_answered_for_decider(ctx)]
+            body["answered"] = [
+                _row(q, ctx.user_id, answered=True) for q in recently_answered_for_decider(ctx)
+            ]
         return Response(body, status=status.HTTP_200_OK)
 
 
@@ -82,7 +89,7 @@ def _answer(q) -> dict:
     }
 
 
-def _row(q, answered: bool = False) -> dict:
+def _row(q, viewer_id: str, answered: bool = False) -> dict:
     row = {
         "task_id": q.task_id,
         "display_id": q.task.display_id,
@@ -97,6 +104,7 @@ def _row(q, answered: bool = False) -> dict:
             {"id": str(q.asked_by_id), "name": q.asked_by.username} if q.asked_by else None
         ),
         "asked_at": q.created_at.isoformat(),
+        "asked_via": via_for_viewer(q.ask_via, q.asked_by_id, viewer_id) if q.ask_via else None,
         "path": f"/workspace/tasks/project/{q.task.project_id}/task/{q.task_id}",
     }
     if answered and not q.answered_at:
