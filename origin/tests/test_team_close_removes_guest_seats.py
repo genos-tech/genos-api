@@ -1,26 +1,32 @@
-"""Closing a team also removes its guests' project seats (MIP-3697).
+"""Closing a team also removes its guests' project seats and group chat memberships (MIP-3697).
 
 A guest holds a `ProjectMembers` row and is not on the team. One test per way a team can close,
-and one per kind of seat that stays.
+and one per kind of seat or membership that stays.
 """
 
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
-from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
+from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.note.chat_note_models import ChatNoteMaster
+from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.services.account_deletion import delete_account
+from origin.services.chat_note_access import NOTE_TYPE_CHAT
 from origin.services.member_roles import GUEST
 from origin.services.team_membership import remove_team_member
-from origin.services.team_purge import close_team_if_empty
+from origin.services.team_purge import close_team_if_empty, remove_guest_chats
 from origin.tests.test_base import BaseAPITestCase
+from origin.views.utils.note_role import get_effective_role
 
 User = get_user_model()
 PUSH = "origin.services.team_purge.push_memberships_removed"
 CALLS = "origin.services.huddles.after_access_lost"
+BODY = [{"type": "paragraph", "content": [{"type": "text", "text": "hi"}]}]
 
 
 class _Base(BaseAPITestCase):
@@ -170,3 +176,174 @@ class ClosingTeamRemovesGuestSeatsTests(_Base):
                 }
             ]
         )
+
+
+class ClosingTeamEndsGuestChatMembershipsTests(_Base):
+    def setUp(self):
+        super().setUp()
+        self.group = self._chat(self.team, ChannelKind.GM, self.user, self.guest)
+
+    def _chat(self, team, kind, owner, *others):
+        chat = Channel.objects.create(team=team, kind=kind, title="Room", owner=owner)
+        ChannelMember.objects.create(channel=chat, user=owner, role="owner")
+        for user in others:
+            ChannelMember.objects.create(channel=chat, user=user)
+        return chat
+
+    def _in(self, chat, user=None) -> bool:
+        return ChannelMember.objects.filter(
+            channel=chat, user=user or self.guest, is_deleted=False
+        ).exists()
+
+    def _read(self, chat):
+        self.authenticate(self.guest)
+        return self.client.get(f"/api/v3/channels/{chat.id}/messages/")
+
+    def _post(self, chat):
+        self.authenticate(self.guest)
+        return self.client.post(
+            f"/api/v3/channels/{chat.id}/messages/",
+            {"body": BODY, "body_text": "hi"},
+            format="json",
+        )
+
+    def test_the_guest_of_a_live_team_can_read_and_post_in_the_group_chat(self):
+        remove_team_member(self.team.team_id, self.user2.id)
+
+        self.assertFalse(self._closed())
+        self.assertTrue(self._in(self.group))
+        self.assertEqual(self._read(self.group).status_code, 200)
+        self.assertEqual(self._post(self.group).status_code, 201)
+
+    def test_last_member_removed_ends_the_group_chat_membership(self):
+        self._remove_everyone()
+
+        self.assertFalse(self._in(self.group))
+        self.assertEqual(self._read(self.group).status_code, 404)
+        self.assertEqual(self._post(self.group).status_code, 404)
+        self.assertFalse(Message.objects.filter(channel=self.group).exists())
+
+    def test_account_deletion_of_the_last_member_ends_the_group_chat_membership(self):
+        remove_team_member(self.team.team_id, self.user2.id)
+
+        delete_account(self.user)
+
+        self.assertTrue(self._closed())
+        self.assertFalse(self._in(self.group))
+        self.assertEqual(self._read(self.group).status_code, 404)
+
+    def test_account_deletion_of_a_member_who_does_not_own_the_team_ends_it_too(self):
+        TeamMaster.objects.filter(pk=self.team.pk).update(owner=None)
+        remove_team_member(self.team.team_id, self.user.id)
+
+        delete_account(self.user2)
+
+        self.assertTrue(self._closed())
+        self.assertFalse(self._in(self.group))
+
+    def test_a_multi_person_dm_membership_ends_too(self):
+        chat = self._chat(self.team, ChannelKind.MDM, self.user, self.user2, self.guest)
+
+        self._remove_everyone()
+
+        self.assertFalse(self._in(chat))
+        self.assertEqual(self._read(chat).status_code, 404)
+
+    def test_a_guest_with_no_project_seat_left_is_still_a_guest(self):
+        ProjectMembers.objects.filter(attendee=self.guest).delete()
+
+        self._remove_everyone()
+
+        self.assertFalse(self._in(self.group))
+
+    def test_archived_and_deleted_group_chats_are_covered(self):
+        archived = self._chat(self.team, ChannelKind.GM, self.user, self.guest)
+        Channel.objects.filter(pk=archived.pk).update(archived_at=timezone.now())
+        deleted = self._chat(self.team, ChannelKind.GM, self.user, self.guest)
+        Channel.objects.filter(pk=deleted.pk).update(is_deleted=True)
+
+        self._remove_everyone()
+
+        self.assertFalse(self._in(archived))
+        self.assertFalse(self._in(deleted))
+
+    def test_chats_of_other_teams_stay(self):
+        other = TeamMaster.objects.create(
+            team_name="Other Team", team_email="other-team@example.com", owner=self.user
+        )
+        TeamMembers.objects.create(team=other, attendee=self.user)
+        elsewhere = self._chat(other, ChannelKind.GM, self.user, self.guest)
+
+        self._remove_everyone()
+
+        self.assertTrue(self._in(elsewhere))
+        self.assertEqual(self._read(elsewhere).status_code, 200)
+
+    def test_the_owner_and_system_users_keep_their_membership(self):
+        """An owner is on the team with or without a membership row."""
+        system = self._user("system")
+        User.objects.filter(pk=system.pk).update(is_system_user=True)
+        ChannelMember.objects.create(channel=self.group, user=system)
+        TeamMembers.objects.filter(team=self.team, attendee=self.user).delete()
+
+        remove_team_member(self.team.team_id, self.user2.id)
+
+        self.assertTrue(self._closed())
+        self.assertTrue(self._in(self.group, self.user))
+        self.assertTrue(self._in(self.group, system))
+        self.assertFalse(self._in(self.group))
+
+    def test_a_group_chat_the_guest_owned_has_no_owner_afterwards(self):
+        chat = self._chat(self.team, ChannelKind.GM, self.guest, self.user)
+
+        self._remove_everyone()
+
+        self.assertIsNone(Channel.objects.get(pk=chat.pk).owner_id)
+        self.assertEqual(ChannelMember.objects.get(channel=chat, user=self.guest).role, "member")
+
+    def test_the_guests_roles_on_the_chats_notes_end(self):
+        note = ChatNoteMaster.objects.create(
+            team=self.team,
+            owner=self.user,
+            chat_type=ChannelKind.GM,
+            channel=self.group,
+            is_thread=False,
+        )
+        NotePermissionMaster.objects.create(
+            note_type=NOTE_TYPE_CHAT, note_id=note.note_id, user=self.guest, role_id=2
+        )
+
+        self._remove_everyone()
+
+        self.assertIsNone(get_effective_role(self.guest.id, NOTE_TYPE_CHAT, note.note_id))
+
+    def test_the_guest_leaves_the_chat_rooms_and_calls(self):
+        ProjectMembers.objects.filter(attendee=self.guest).delete()
+
+        with mock.patch(PUSH) as push, mock.patch(CALLS) as calls:
+            self._remove_everyone()
+
+        self.assertIn(mock.call([self.guest.id]), calls.call_args_list)
+        push.assert_called_once_with(
+            [
+                {
+                    "user_id": self.guest.id,
+                    "team_id": self.team.team_id,
+                    "scope": "channel",
+                    "channels": [(int(ChannelKind.GM), str(self.group.id))],
+                }
+            ]
+        )
+
+    def test_a_second_close_changes_nothing(self):
+        self._remove_everyone()
+        before = ChannelMember.objects.get(channel=self.group, user=self.guest).ts_updated_at
+
+        with mock.patch(PUSH) as push:
+            self.assertFalse(close_team_if_empty(self.team.team_id))
+            self.assertEqual(remove_guest_chats(self.team.team_id), 0)
+
+        push.assert_not_called()
+        row = ChannelMember.objects.get(channel=self.group, user=self.guest)
+        self.assertTrue(row.is_deleted)
+        self.assertEqual(row.ts_updated_at, before)

@@ -552,12 +552,17 @@ def delete_account(user) -> dict:
                 is_deleted=True, ts_updated_at=timezone.now()
             )
             # Their shares to other teams end with the team (MIP-2713), and so do their guests'
-            # project seats (MIP-3697).
-            from origin.services.team_purge import remove_guest_seats, revoke_owned_grants
+            # project seats and group chat memberships (MIP-3697).
+            from origin.services.team_purge import (
+                remove_guest_chats,
+                remove_guest_seats,
+                revoke_owned_grants,
+            )
 
             for team_id in solo_team_ids:
                 revoke_owned_grants(team_id)
                 remove_guest_seats(team_id)
+                remove_guest_chats(team_id)
             huddles.end_after_commit(team_id__in=list(solo_team_ids))
 
         # Memberships end, so the person stops appearing in member

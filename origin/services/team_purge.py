@@ -11,7 +11,8 @@ How it runs, with NO new table and NO migration:
     team, and has no live member (`has_live_member`). `close_team_if_empty` closes a team the moment
     its last live member goes (`delete_account`, `remove_team_member`); closing is one row in the
     request's own transaction, so it survives a worker restart. The team's shares to other teams
-    (`revoke_owned_grants`) and its guests' project seats (`remove_guest_seats`) end with it.
+    (`revoke_owned_grants`), its guests' project seats (`remove_guest_seats`) and their group chat
+    memberships (`remove_guest_chats`) end with it.
   * The purge itself is NOT in the request. The daily cron `closed-team-purge` runs
     `manage.py purge_closed_teams --apply --yes`, which calls `purge_team` for each pending team.
     The same command, run by hand, is the one-off for teams closed before this change.
@@ -158,6 +159,57 @@ def remove_guest_seats(team_id) -> int:
     return sum(len(project_ids) for project_ids in lost.values())
 
 
+def remove_guest_chats(team_id) -> int:
+    """End the memberships of the team's guests in its group chats and multi-person DMs, for a
+    team that is closing.
+
+    A guest is the same person as in `remove_guest_seats`. Each membership ends as a removal from
+    the chat does: the row is soft-deleted, the roles it wrote on the chat's notes and the waiting
+    draft go, a chat the guest owned is handed on (ownerless when nobody on the team is in it),
+    and after commit the guest's open sockets leave the rooms and the guest is put out of those
+    calls. Returns the number of memberships ended.
+    """
+    from origin.models.chat.unified_models import ChannelKind, ChannelMember
+    from origin.services.chat_note_access import revoke_membership_roles
+    from origin.services.deleted_account_channel_owners import reassign_owner_after_leave
+
+    memberships = (
+        ChannelMember.objects.filter(
+            channel__team_id=team_id,
+            channel__kind__in=[ChannelKind.GM, ChannelKind.MDM],
+            is_deleted=False,
+            user__is_system_user=False,
+        )
+        .exclude(on_team_q(team_id, OuterRef("user_id")))
+        .select_related("channel")
+    )
+    with transaction.atomic():
+        lost: dict = {}  # guest -> the chats they lose
+        for member in list(memberships):
+            # `save`, not a queryset update: the search ACL and change feed receivers run.
+            member.is_deleted = True
+            member.save(update_fields=["is_deleted", "ts_updated_at"])
+            if member.channel.owner_id == member.user_id:
+                reassign_owner_after_leave(member.channel, member.user_id)
+            revoke_membership_roles(
+                user_id=member.user_id,
+                channel_id=member.channel_id,
+                joined_at=member.ts_joined_at,
+            )
+            chat = (int(member.channel.kind), str(member.channel_id))
+            lost.setdefault(member.user_id, []).append(chat)
+        if not lost:
+            return 0
+        huddles.after_access_lost(list(lost))
+        push_memberships_removed(
+            [
+                {"user_id": user_id, "team_id": team_id, "scope": "channel", "channels": chats}
+                for user_id, chats in lost.items()
+            ]
+        )
+    return sum(len(chats) for chats in lost.values())
+
+
 def close_team_if_empty(team_id) -> bool:
     """Close the team when no live member is left. True when it was closed by this call.
 
@@ -187,6 +239,7 @@ def close_team_if_empty(team_id) -> bool:
         if updated:
             revoke_owned_grants(team_id)
             remove_guest_seats(team_id)
+            remove_guest_chats(team_id)
             huddles.end_after_commit(team_id=team_id)
         return bool(updated)
 
