@@ -1,0 +1,114 @@
+"""Blank the position in a block of XMP text, keeping the block's length.
+
+The position is what an attribute or an element named for it holds (`exif:GPSLatitude`,
+`drone-dji:GpsLongtitude`, `...Altitude`), and the values inside a group named for GPS.
+Everything else is left as it is. Works on UTF-8 and UTF-16.
+"""
+
+from __future__ import annotations
+
+import re
+
+from origin.views.utils.in_place import DoesNotParse
+
+# The most of one XMP block that is read, far above what a camera or an editor writes.
+MAX_XMP_BYTES = 4 * 1024 * 1024
+_MAX_DEPTH = 1000
+
+_POSITION = re.compile(rb"gps|latitude|longitude|longtitude|altitude", re.IGNORECASE)
+_NAME = re.compile(rb"[^\s/>]*")
+# Starts only where a name starts, so a long run of letters is looked at once.
+_ATTRIBUTE = re.compile(rb"""(?<![\w.:-])([\w.:-]+)\s*=\s*("[^"]*"|'[^']*')""")
+
+
+def _local(name: bytes) -> bytes:
+    return name.rsplit(b":", 1)[-1]
+
+
+def _position_spans(text: bytes) -> list[tuple[int, int]]:
+    """Where in `text` a position is written, as `(start, end)`."""
+    spans: list[tuple[int, int]] = []
+    open_elements: list[tuple[bytes, bool]] = []
+    inside = 0  # how many of the open elements are named for a position
+    pos = 0
+    while pos < len(text):
+        start = text.find(b"<", pos)
+        end = len(text) if start < 0 else start
+        if inside and text[pos:end].strip():
+            spans.append((pos, end))
+        if start < 0:
+            break
+        if text.startswith(b"<!--", start):
+            close = text.find(b"-->", start + 4)
+            if close < 0:
+                break
+            pos = close + 3
+            continue
+        if text.startswith(b"<![CDATA[", start):
+            close = text.find(b"]]>", start + 9)
+            if close < 0:
+                break
+            if inside:
+                spans.append((start + 9, close))
+            pos = close + 3
+            continue
+        close = text.find(b">", start + 1)
+        if close < 0:
+            break
+        tag = text[start + 1 : close]
+        pos = close + 1
+        if tag[:1] in (b"?", b"!"):
+            continue
+        if tag[:1] == b"/":
+            if open_elements and open_elements[-1][0] == tag[1:].strip():
+                inside -= open_elements.pop()[1]
+            continue
+        name = _NAME.match(tag).group()
+        attributes = list(_ATTRIBUTE.finditer(tag))
+        named = bool(_POSITION.search(_local(name))) or any(
+            found[1] == b"name" and b"gps" in found[2].lower() for found in attributes
+        )
+        for found in attributes:
+            attribute = found[1]
+            if attribute.startswith(b"xmlns"):
+                continue
+            if _POSITION.search(_local(attribute)) or (
+                (inside or named) and _local(attribute) == b"value"
+            ):
+                # Between the quotes.
+                spans.append((start + 2 + found.start(2), start + found.end(2)))
+        if not tag.endswith(b"/"):
+            if len(open_elements) >= _MAX_DEPTH:
+                raise DoesNotParse
+            open_elements.append((name, named))
+            inside += named
+    return spans
+
+
+def blank_xmp_position(data: bytes) -> bytes:
+    """`data` with any position in it written over with spaces, as long as before."""
+    # The offset of the first letter and the bytes a letter takes.
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        first, width, little = 2, 2, data[0] == 0xFF
+    elif data[:2] in (b"<\x00", b"\x00<"):
+        first, width, little = 0, 2, data[0] == 0x3C
+    else:
+        first, width, little = 0, 1, True
+    text = data
+    if width == 2:
+        # One byte a letter: the low ones, with a `?` for any letter outside Latin-1.
+        count = (len(data) - first) // 2
+        low = data[first + (0 if little else 1) :: 2][:count]
+        high = data[first + (1 if little else 0) :: 2][:count]
+        letters = bytearray(low)
+        for other in re.finditer(rb"[^\x00]+", high):
+            letters[other.start() : other.end()] = b"?" * (other.end() - other.start())
+        text = bytes(letters)
+    spans = _position_spans(text)
+    if not spans:
+        return data
+    space = b" " if width == 1 else (b" \x00" if little else b"\x00 ")
+    out = bytearray(data)
+    for start, end in spans:
+        out[first + start * width : first + end * width] = space * (end - start)
+    return bytes(out)

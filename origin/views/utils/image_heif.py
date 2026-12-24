@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from origin.views.utils.image_chunks import _MAX_CHUNKS, _orientation_only
+from origin.views.utils.in_place import DoesNotParse as _DoesNotParse
 
 _METADATA_ITEMS = frozenset((b"Exif", b"mime", b"uri "))
 # Boxes that belong to a still picture. Any other is blanked.
@@ -26,10 +27,6 @@ _META_KEEP = frozenset(
 _BLANK_PROPERTIES = frozenset((b"udes", b"uuid"))
 # A TIFF block with no tags.
 _EMPTY_TIFF = b"MM\x00*\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00"
-
-
-class _DoesNotParse(Exception):
-    pass
 
 
 def _number(data: bytes, at: int, size: int) -> int:
