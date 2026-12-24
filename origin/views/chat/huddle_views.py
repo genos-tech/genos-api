@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 from django.conf import settings
 from django.http import Http404
@@ -30,6 +31,7 @@ from origin.services.archive import archived_chat_response
 from origin.services.channel_scope import is_chat_member
 from origin.services.throttles import HuddleJoinThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.public.anonymous_throttle import McpAnonymousThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -88,12 +90,34 @@ class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
         return Response({"huddles": huddles.live_huddles(request.user.id)})
 
 
+class HuddleWebhookThrottle(McpAnonymousThrottle):
+    """Requests to the webhook that LiveKit did not sign, per address (MIP-3661). Counted where they
+    are refused, as for MCP, and not in `throttle_classes`: a signed event is never counted and never
+    refused, however many come at once and wherever they come from."""
+
+    scope = "huddle_webhook"
+    rate = "60/min"
+
+
 class HuddleWebhookView(_HuddleSwitch, APIView):
     """Called by LiveKit. 200 for everything it need not send again, also what we ignore; 500 only
-    when writing failed, and then nothing was written, so sending it again does the whole of it."""
+    when writing failed, and then nothing was written, so sending it again does the whole of it.
+    Too many requests without a valid signature are answered 429 (`HuddleWebhookThrottle`)."""
 
     permission_classes = [permissions.AllowAny]
     authentication_classes: list = []
+
+    def _refuse(self, request, detail: str, code: int) -> Response:
+        throttle = HuddleWebhookThrottle()
+        if not throttle.allow_request(request, self):
+            wait = max(1, math.ceil(throttle.wait() or 60))
+            return Response(
+                {"detail": "too_many_requests"},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={"Retry-After": str(wait)},
+            )
+        logger.warning("LiveKit webhook: %s", detail)
+        return Response({"detail": detail}, status=code)
 
     def post(self, request):
         try:
@@ -101,13 +125,10 @@ class HuddleWebhookView(_HuddleSwitch, APIView):
         except ValueError:
             size = 0
         if size > MAX_WEBHOOK_BYTES or len(request.body) > MAX_WEBHOOK_BYTES:
-            return Response(
-                {"detail": "too_large"}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
-            )
+            return self._refuse(request, "too_large", status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         # The signature covers the raw bytes, so it is checked before anything is parsed.
         if not livekit.verify_webhook(request.body, request.META.get("HTTP_AUTHORIZATION", "")):
-            logger.warning("LiveKit webhook: bad or missing signature")
-            return Response({"detail": "invalid_signature"}, status=status.HTTP_401_UNAUTHORIZED)
+            return self._refuse(request, "invalid_signature", status.HTTP_401_UNAUTHORIZED)
         try:
             event = json.loads(request.body)
         except (ValueError, RecursionError):
