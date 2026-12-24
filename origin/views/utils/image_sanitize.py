@@ -10,11 +10,20 @@ upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
 
+Files with several frames or pictures (MIP-3612):
+
+- A JPEG with several pictures inside (MPO) is stored as one plain JPEG,
+  its first, main picture.
+- Animated PNG and WebP are not written anew: their metadata chunks are
+  taken out (`image_chunks`), so they move as before.
+- HEIC with several pictures: each one is written again, the primary one
+  stays primary. What groups them (a left and right eye) is not kept.
+
 What is left alone, on purpose, and logged where it is a surprise:
 
 - Other types (GIF, SVG, documents, archives): not in scope.
-- Animated images (APNG, animated WebP, multi-frame HEIC): a re-encode
-  through Pillow would drop frames.
+- An animation whose chunks do not parse, or a HEIC with more or larger
+  pictures than the limits below.
 - Anything Pillow cannot decode or encode: the existing validation
   already accepted it, so it is stored as it came rather than rejected.
 
@@ -27,7 +36,9 @@ from __future__ import annotations
 import io
 import logging
 
-from PIL import Image, ImageOps
+from PIL import Image
+
+from origin.views.utils.image_chunks import strip_animated_png, strip_animated_webp
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +59,24 @@ _LOSSY_QUALITY = 92
 
 _SNIFF_BYTES = 32
 
+# Every picture of a multi-picture HEIC is decoded and held at once. Phones
+# write two or three.
+_MAX_HEIF_PICTURES = 8
+
+_CHUNK_STRIPPERS = {"PNG": strip_animated_png, "WEBP": strip_animated_webp}
+
+_ORIENTATION = 0x0112
+# What the EXIF orientation tag asks to be done to the pixels.
+_TURNS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
 
 def detect_format(head: bytes) -> str | None:
     """`JPEG`, `PNG`, `WEBP`, `HEIF`, or None."""
@@ -62,18 +91,80 @@ def detect_format(head: bytes) -> str | None:
     return None
 
 
+def _upright(im: Image.Image) -> Image.Image:
+    """A copy of the current picture, turned as its orientation tag says.
+
+    Only the orientation is read. `ImageOps.exif_transpose` would also write the
+    rest of the EXIF block again, and the whole block is thrown away here.
+    """
+    im.load()
+    try:
+        turn = _TURNS.get(im.getexif().get(_ORIENTATION))
+    except Exception:  # noqa: BLE001 - an unreadable block turns nothing
+        turn = None
+    return im.copy() if turn is None else im.transpose(turn)
+
+
+def _clean_heif_picture(im: Image.Image) -> Image.Image:
+    """The current picture, upright, with nothing for the encoder to write back."""
+    clean = _upright(im)
+    # pillow-heif rejects an empty `exif=`, and writes `info["exif"]`, `info["xmp"]` and
+    # `info["metadata"]` (other metadata blocks) back: so drop them from the image instead.
+    for key in ("exif", "xmp", "XML:com.adobe.xmp", "iptc", "metadata"):
+        clean.info.pop(key, None)
+    return clean
+
+
+def _reencode_heif(im: Image.Image) -> bytes | None:
+    """Every picture of the file written again, or None when there are too many."""
+    count = getattr(im, "n_frames", 1)
+    primary = im.tell()  # pillow-heif opens at the primary picture
+    pictures: list[Image.Image] = []
+    pixels = 0
+    for index in range(count):
+        im.seek(index)
+        pixels += im.width * im.height
+        # Together no larger than the largest single picture Pillow decodes.
+        if count > 1 and (count > _MAX_HEIF_PICTURES or pixels > 2 * Image.MAX_IMAGE_PIXELS):
+            logger.warning(
+                "image metadata not stripped: HEIF with %d pictures is over the limit", count
+            )
+            return None
+        pictures.append(_clean_heif_picture(im))
+    out = io.BytesIO()
+    first, *rest = pictures
+    first.save(
+        out,
+        "HEIF",
+        quality=_LOSSY_QUALITY,
+        save_all=True,
+        append_images=rest,
+        primary_index=primary,
+    )
+    return out.getvalue()
+
+
 def reencode(data: bytes, fmt: str) -> bytes | None:
-    """The image in `data` written again without metadata, or None when it
-    must stay as it is (animated, undecodable)."""
+    """The image in `data` without metadata, or None when it must stay as it is."""
+    # An animation is not written anew: its metadata chunks are taken out.
+    if strip_chunks := _CHUNK_STRIPPERS.get(fmt):
+        stripped = strip_chunks(data)
+        if stripped is not None:
+            return None if stripped == data else stripped
     with Image.open(io.BytesIO(data)) as im:
-        if getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) > 1:
-            logger.info("image metadata not stripped: animated %s kept as uploaded", fmt)
+        if fmt == "HEIF":
+            return _reencode_heif(im)
+        # A JPEG with several pictures (Pillow calls it MPO) does not move:
+        # its first, main picture is written alone.
+        if fmt != "JPEG" and (getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) > 1):
+            logger.warning(
+                "image metadata not stripped: animated %s does not parse, kept as uploaded", fmt
+            )
             return None
         im.load()
         icc = im.info.get("icc_profile")
-        # Orientation first: the tag is about to be dropped. This also
-        # returns a copy that carries no EXIF of its own.
-        clean = ImageOps.exif_transpose(im)
+        # Orientation first: the tag is about to be dropped.
+        clean = _upright(im)
         out = io.BytesIO()
         kwargs: dict = {}
         if icc:
@@ -81,6 +172,7 @@ def reencode(data: bytes, fmt: str) -> bytes | None:
         if fmt == "JPEG":
             if clean.mode not in ("RGB", "L", "CMYK"):
                 clean = clean.convert("RGB")
+            clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
             clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=True, **kwargs)
         elif fmt == "PNG":
             clean.save(out, "PNG", optimize=True, **kwargs)
@@ -88,12 +180,6 @@ def reencode(data: bytes, fmt: str) -> bytes | None:
             # `exif=b""` and `xmp=b""` so no block is written even if
             # a future Pillow copies them from the source by default.
             clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
-        elif fmt == "HEIF":
-            # pillow-heif rejects an empty `exif=`, and copies `info["exif"]`/`info["xmp"]`
-            # when none is passed: so drop them from the image instead.
-            for key in ("exif", "xmp", "XML:com.adobe.xmp", "iptc"):
-                clean.info.pop(key, None)
-            clean.save(out, "HEIF", quality=_LOSSY_QUALITY)
         else:  # pragma: no cover - detect_format returns only the above
             return None
         return out.getvalue()
