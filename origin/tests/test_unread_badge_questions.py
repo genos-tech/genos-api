@@ -20,7 +20,7 @@ from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.tools import ToolContext, ToolError
 from origin.services import task_questions, webpush_dispatch
-from origin.tests.test_unread_badge import JOIN_TEAM, LOCMEM, _Fixture
+from origin.tests.test_unread_badge import JOIN_TEAM, LOCMEM, _Fixture, _plans
 from origin.views.public.mcp import tools as mcp_tools
 
 
@@ -108,6 +108,7 @@ class QuestionTermTests(_Questions):
         )
         self.assertEqual(resp.data["count"], self.badge())
 
+    @_plans(None)  # the reader's plan is asked once and then cached
     def test_queries_do_not_grow_with_the_questions(self):
         def queries():
             with CaptureQueriesContext(connection) as ctx:
