@@ -253,6 +253,7 @@ def search(
     exclude_lanes: Optional[frozenset[str]] = None,
     exclude_project_ids: Optional[list[str]] = None,
     note_tags: Optional[list[str]] = None,
+    chat_ids: Optional[list[str]] = None,
 ) -> dict:
     """Run a hybrid search and return entity-grouped results.
 
@@ -343,6 +344,8 @@ def search(
             from the agent tool's LLM-visible `person_id` arg; the ACL
             filter still applies on top, so a bogus id just matches
             nothing.
+        chat_ids: hard filter — keep only chunks of these chats. The caller checks that the
+            user may read them.
         exclude_lanes: entity types excluded UNCONDITIONALLY — unlike
             the default exclusions, an explicit `entity_types` request
             cannot tunnel under this. Set per ENTRY POINT only (the
@@ -435,6 +438,7 @@ def search(
         exclude_lanes=exclude_lanes,
         exclude_project_ids=exclude_project_ids,
         note_tags=note_tags,
+        chat_ids=chat_ids,
     )
 
     # --- Phase 10: query rewriting (optional) ---
@@ -1220,6 +1224,7 @@ def _build_filter(
     exclude_lanes: Optional[frozenset[str]] = None,
     exclude_project_ids: Optional[list[str]] = None,
     note_tags: Optional[list[str]] = None,
+    chat_ids: Optional[list[str]] = None,
 ) -> list[dict]:
     # `acl_user_ids` holds user ids plus, for content readable by the
     # whole team (a public Team Notes folder), a `team:<team_id>`
@@ -1314,6 +1319,9 @@ def _build_filter(
         # field, so this keeps notes and nothing else; it composes with the ACL filter above,
         # so a tag never reaches a note the viewer cannot read.
         filt.append({"terms": {"note_tags": folded_tags}})
+    if chat_ids:
+        # One chat's content (MIP-3747). The ACL filter above still applies.
+        filt.append({"terms": {"chat_id": [str(c) for c in chat_ids]}})
     if milestone_ids:
         # Milestone scoping (MIP-797): the tasks filed under it (and their
         # comments: `task_milestone_id` is on every task chunk, the milestone's
