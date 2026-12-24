@@ -34,6 +34,7 @@ from origin.models.chat.unified_models import (
     ReadCursor,
 )
 from origin.services import (
+    direct_chat_host,
     inbox_via,
     message_mention_view,
     message_tombstone,
@@ -301,6 +302,8 @@ class MessageSerializer(serializers.ModelSerializer):
         meta = data.get("metadata")
         if isinstance(meta, dict) and message_via.KEY in meta:
             meta = data["metadata"] = message_via.for_wire(meta)
+        if isinstance(meta, dict) and direct_chat_host.AWAY_KEY in meta:
+            data["metadata"] = {k: v for k, v in meta.items() if k != direct_chat_host.AWAY_KEY}
         if instance.deleted_at is not None:
             # A deleted message is a tombstone with no text (MIP-1784). The delete clears the
             # stored text; this is the second defence, for a row deleted before that did and

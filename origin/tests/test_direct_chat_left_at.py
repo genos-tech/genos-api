@@ -20,6 +20,7 @@ from origin.services.account_deletion import delete_account
 from origin.services.team_membership import add_project_guest, remove_team_member
 from origin.services.team_purge import purge_team
 from origin.tests.test_direct_chat_host_team import LEAVE_PROJECT, REPORTS, _HostBase
+from origin.tests.test_kept_direct_chats import CHANNELS
 
 
 def _backfill():
@@ -292,7 +293,7 @@ class BackfillTests(_LeftAtBase):
 
         self.assertEqual(set(self._exported()), {"still a member"})
 
-    def test_a_time_only_a_mark_holds_is_taken_over_and_the_mark_removed(self):
+    def test_a_time_only_a_mark_holds_is_taken_over(self):
         self._say(self.writer, self.dm, "before")
         marked = self._say(self.writer, self.dm, "marked")
         since = timezone.now() - timedelta(minutes=5)
@@ -304,10 +305,39 @@ class BackfillTests(_LeftAtBase):
 
         self.assertEqual(self._left_at(), since)
         row = Message.all_rows.get(pk=marked)
-        self.assertEqual(row.metadata, {"taskId": 7})
+        self.assertEqual(row.metadata, {"hostAway": mark, "taskId": 7})
         self.assertEqual(row.ts_updated_at, stamped)
 
-    def test_a_mark_for_another_team_is_removed_without_a_time(self):
+    def test_a_stored_mark_is_not_part_of_what_the_chat_answers(self):
+        marked = self._say(self.writer, self.dm, "marked")
+        mark = {"team": str(self.host.team_id), "since": timezone.now().isoformat()}
+        Message.all_rows.filter(pk=marked).update(metadata={"hostAway": mark})
+
+        self.authenticate(self.reader)
+        res = self.client.get(f"{CHANNELS}{self.dm}/messages/")
+
+        self.assertEqual(res.status_code, 200, res.content[:300])
+        self.assertNotIn(b"hostAway", res.content)
+
+    def test_a_sender_cannot_write_a_mark(self):
+        self.authenticate(self.writer)
+        forged = {"hostAway": {"team": str(self.host.team_id), "since": "2000-01-01T00:00:00Z"}}
+        res = self.client.post(
+            f"{CHANNELS}{self.dm}/messages/",
+            {
+                "body": [{"type": "paragraph", "content": "hi"}],
+                "body_text": "hi",
+                "metadata": forged,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.content[:300])
+
+        _backfill()
+
+        self.assertIsNone(self._left_at())
+
+    def test_a_mark_for_another_team_gives_no_time(self):
         marked = self._say(self.writer, self.dm, "marked")
         mark = {"team": str(self.second.team_id), "since": "2000-01-01T00:00:00+00:00"}
         Message.all_rows.filter(pk=marked).update(metadata={"hostAway": mark})
@@ -315,7 +345,6 @@ class BackfillTests(_LeftAtBase):
         _backfill()
 
         self.assertIsNone(self._left_at())
-        self.assertEqual(Message.all_rows.get(pk=marked).metadata, {})
 
     def test_it_can_run_again(self):
         self._leave(self.writer, self.host)

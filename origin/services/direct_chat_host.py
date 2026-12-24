@@ -13,6 +13,9 @@ return does not bring it back.
   * the security log's `member.removed` rows, which also cover a guest's project seats and
     somebody who has since come back, for as long as the log is kept.
 
+A message's `metadata` can hold a departure too (`AWAY_KEY`). `fill_left_at` reads it into the
+column; nothing else reads or writes it, and no API answer carries it.
+
 Somebody who is off the team with no recorded time closes the whole chat to it, unless nothing
 says they were ever on it and their team is one this team shares with (`_outsiders`).
 """
@@ -23,8 +26,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Exists, F, Func, JSONField, Min, OuterRef, Q, TextField, Value
-from django.db.models.functions import Cast, Lower
+from django.db.models import Exists, Min, OuterRef, Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -41,6 +44,10 @@ from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.services.direct_chat_membership import locked_pairs_of
 from origin.views.utils.scope_guards import on_team_q
+
+#: `Message.metadata` key: `{"team": <host team id>, "since": <ISO time>}`. Only the server writes
+#: it (`signals/direct_chat_signals` takes it off a new message) and no API answer carries it.
+AWAY_KEY = "hostAway"
 
 
 @dataclass
@@ -327,21 +334,22 @@ def record_seat_ended(project_id, user_id) -> None:
     )
     if not open_chats:
         return
-    team_id = open_chats[0][1]
-    if not _on_team(team_id, [user_id]) and not _is_system_user(user_id):
-        _close_for(user_id, [channel for channel, _ in open_chats], timezone.now())
+    if _on_team(open_chats[0][1], [user_id]) or _is_system_user(user_id):
+        return
+    channels = [channel for channel, _ in open_chats]
+    ended_at = timezone.now()
+    # Written after commit: seats of several people can end in one transaction, and their rows
+    # must not all stay locked until it does.
+    transaction.on_commit(lambda: _close_for(user_id, channels, ended_at), robust=True)
 
 
 # -- the chats that existed before `host_left_at` (migration 0342) -------------------------------
 
-#: `Message.metadata` key that holds a departure: `{"team": <host team id>, "since": <ISO time>}`.
-_MARK_KEY = "hostAway"
-
 
 def fill_left_at() -> None:
     """Store on every direct chat what is recorded today about one of the two having left its
-    team: ended membership rows, the security log, and the `hostAway` metadata of messages, which
-    is then taken off them. It writes one chat at a time and running it again changes nothing."""
+    team: ended membership rows, the security log, and the `AWAY_KEY` metadata of messages. It
+    writes only `host_left_at`, one chat at a time, and running it again changes nothing."""
     teams = Channel._base_manager.filter(kind=ChannelKind.DM, team_id__isnull=False)
     for team_id in list(teams.values_list("team_id", flat=True).order_by().distinct()):
         _fill_team(team_id)
@@ -404,22 +412,12 @@ def _fill_team(team_id) -> None:
         if times:
             _close_from([channel], min(times))
 
-    Message.all_rows.filter(channel_id__in=channel_ids, metadata__has_key=_MARK_KEY).update(
-        metadata=Func(
-            F("metadata"),
-            Cast(Value(_MARK_KEY), TextField()),
-            template="%(expressions)s",
-            arg_joiner=" - ",
-            output_field=JSONField(),
-        )
-    )
-
 
 def _marked(team_id, channel_ids) -> dict:
     """`{channel id: the earliest time the metadata of its messages names for the team}`."""
     rows = (
-        Message.all_rows.filter(channel_id__in=channel_ids, metadata__has_key=_MARK_KEY)
-        .values_list("channel_id", f"metadata__{_MARK_KEY}")
+        Message.all_rows.filter(channel_id__in=channel_ids, metadata__has_key=AWAY_KEY)
+        .values_list("channel_id", f"metadata__{AWAY_KEY}")
         .order_by()
         .distinct()
     )

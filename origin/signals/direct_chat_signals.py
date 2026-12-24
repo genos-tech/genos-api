@@ -13,6 +13,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
+from origin.models.chat.unified_models import Message
 from origin.models.common.team_models import TeamMembers
 from origin.models.project.prj_models import ProjectMembers
 
@@ -78,6 +79,16 @@ def _seat_coming(sender, instance, raw=False, **kwargs):
     left = seat_coming(team_id, instance.attendee_id)
     if str(instance.team_id) == str(team_id):
         instance._left_the_team_once = left
+
+
+@receiver(pre_save, sender=Message)
+def _new_message(sender, instance, **kwargs):
+    from origin.services.direct_chat_host import AWAY_KEY
+
+    # The mark is the server's to write: one a client sends with a new message is dropped.
+    metadata = instance.metadata
+    if instance._state.adding and isinstance(metadata, dict) and AWAY_KEY in metadata:
+        instance.metadata = {k: v for k, v in metadata.items() if k != AWAY_KEY}
 
 
 @receiver(post_save, sender=ProjectMembers)
