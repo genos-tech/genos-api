@@ -28,6 +28,7 @@ from origin.services.todo_schedule_claims import (
 from origin.services.user_time import user_today, user_zone
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_int, body_object, validate_request_data
+from origin.views.utils.scope_guards import require_team_participant_or_response
 
 # Default look-back when no `from` is supplied — matches the prior 365-day
 # window the old GET /todo/ used.
@@ -376,6 +377,8 @@ class ToDoItemListView(AuthenticatedAPIView):
             {"team_id": team_id, "local_date": local_date, "title": title}
         ):
             return res
+        if res := require_team_participant_or_response(request.user, team_id):
+            return res
         if res := _refuse_long_title(title, _ITEM_TITLE_MAX):
             return res
 
@@ -666,6 +669,8 @@ class ToDoCategoryListView(AuthenticatedAPIView):
         name = (request.data.get("name") or "").strip()
         if res := validate_request_data({"team_id": team_id, "name": name}):
             return res
+        if res := require_team_participant_or_response(request.user, team_id):
+            return res
 
         if len(name) > _CATEGORY_NAME_MAX:
             return Response(
@@ -774,6 +779,8 @@ class ToDoScheduleListView(AuthenticatedAPIView):
         if res := validate_request_data(
             {"team_id": team_id, "title": title, "rrule": rrule, "start_date": start_date}
         ):
+            return res
+        if res := require_team_participant_or_response(request.user, team_id):
             return res
         if res := _refuse_long_title(title, _SCHEDULE_TITLE_MAX):
             return res
@@ -907,6 +914,9 @@ class ToDoScheduleClaimView(AuthenticatedAPIView):
 
         create_item = request.data.get("create_item") is True
         if create_item:
+            # The to-do goes into the schedule's team.
+            if res := require_team_participant_or_response(request.user, schedule.team_id):
+                return res
             claimed, item = claim_day_and_create_item(schedule.schedule_id, request.user.id, day)
         else:
             claimed = claim_day(schedule.schedule_id, request.user.id, day)
