@@ -347,7 +347,7 @@ def delete_item(user, report_id, *, tell_author: Any = True) -> ContentReport:
         if not deleted:
             details = {"item": "already_gone"}
         elif report.reported_user_id is None:
-            # Our records do not say who wrote it, such as a comment inside a note.
+            # Our records do not say who wrote it, such as an unconfirmed comment in a note.
             details = {"author": "not_known"}
         elif tell_author and report_notices.tell_author(report, by_support=not in_the_team):
             details = {"author": "told"}

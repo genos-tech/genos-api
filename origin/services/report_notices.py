@@ -8,8 +8,8 @@
 * THE DELETION, for the author of what was deleted (`tell_author`): a notice of type 0 with what it
   was, why, and how to object. It does not say that there was a report, so it has no report id
   either. It is the only thing the reported person ever gets. Only somebody our own records name as
-  the author is told: of a comment inside a note or a task's text only the document says who wrote
-  it, so nobody is. Its time is part of the stored text, so it is in the author's time zone as it
+  the author is told: of a comment inside a note or a task's text, only where genos-collab's record
+  confirms who wrote it (MIP-3644); else only the document says so, and nobody is. Its time is part of the stored text, so it is in the author's time zone as it
   was when the item was deleted.
 
 All of them go out as push and email too, with the title only, and no title says who reported, who
@@ -283,14 +283,15 @@ def _written_at(copy: dict, author, language: str) -> str:
     """When the item was written, as its author's own app shows it: in the zone their browser
     reported (`timezone`), which is what stamps their messages, else the one they picked in their
     profile. With neither, UTC, and it says so."""
-    try:
-        when = datetime.fromisoformat(copy.get("sentAt") or "")
-    except (TypeError, ValueError):
-        return ""
     zone = next(
         (z for z in (author.timezone, author.current_location) if is_valid_timezone(z)), None
     )
-    local = when.astimezone(ZoneInfo(zone) if zone else UTC)
+    try:
+        when = datetime.fromisoformat(copy.get("sentAt") or "")
+        local = when.astimezone(ZoneInfo(zone) if zone else UTC)
+    except (TypeError, ValueError, OverflowError):
+        # Not a time, or one no calendar here can show in that zone.
+        return ""
     if language == "ja":
         stamp = f"{local:%Y/%m/%d %H:%M}"
         return stamp if zone else f"{stamp}（UTC）"

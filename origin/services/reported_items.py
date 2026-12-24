@@ -18,6 +18,7 @@ from django.http import Http404
 
 from origin.models.common.content_report_models import ReportKind
 from origin.models.common.team_models import TeamMaster
+from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
@@ -193,9 +194,21 @@ def comment_key(comment_id: str) -> str:
     return f"sha256-{hashlib.sha256(comment_id.encode()).hexdigest()}"
 
 
-def _document_comment(threads, ids) -> tuple[str, dict[str, Any]]:
-    """`(comment key, copy)` of one live comment in a document's threads. Who wrote it is only in the
-    copy: the document says so, and the server has no record of its own to decide by."""
+def _confirmed_author(comment: dict) -> Any:
+    """Who wrote a document's comment, when the server's own record confirms it: genos-collab keeps
+    who sent each one and marks `confirmed` those where that and the document agree (MIP-3644).
+    None for every other, which only the document names."""
+    if comment.get("confirmed") is not True:
+        return None
+    author = as_uuid(comment.get("userId"))
+    if author is None or not CustomUser.objects.filter(pk=author).exists():
+        return None
+    return author
+
+
+def _document_comment(threads, ids) -> tuple[str, Any, dict[str, Any]]:
+    """`(comment key, author, copy)` of one live comment in a document's threads. The author is None
+    unless confirmed (`_confirmed_author`); the copy says what the document says."""
     if threads is None:
         raise Refused(
             "The comment could not be read just now. Try again in a moment.",
@@ -212,6 +225,7 @@ def _document_comment(threads, ids) -> tuple[str, dict[str, Any]]:
                 created = comment.get("createdAt")
                 return (
                     comment_key(wanted),
+                    _confirmed_author(comment),
                     {
                         **_text(comment.get("body")),
                         "commentId": wanted[:MAX_ADDRESS_CHARS],
@@ -224,8 +238,8 @@ def _document_comment(threads, ids) -> tuple[str, dict[str, Any]]:
 
 def _task_body_comment(user, ids) -> ReportedItem:
     task_id, team_id = _readable_task(user, ids)
-    comment, copy = _document_comment(collab_push.read_task_body_threads(task_id), ids)
-    return ReportedItem(ReportKind.TASK_BODY_COMMENT, _key(task_id, comment), team_id, None, copy)
+    comment, author, copy = _document_comment(collab_push.read_task_body_threads(task_id), ids)
+    return ReportedItem(ReportKind.TASK_BODY_COMMENT, _key(task_id, comment), team_id, author, copy)
 
 
 def _readable_note(user, ids):
@@ -298,12 +312,13 @@ def _note(user, ids) -> ReportedItem:
 
 def _note_comment(user, ids) -> ReportedItem:
     note_type, family, note = _readable_note(user, ids)
-    comment, copy = _document_comment(collab_push.read_note_threads(family, note.note_id), ids)
+    threads = collab_push.read_note_threads(family, note.note_id)
+    comment, author, copy = _document_comment(threads, ids)
     return ReportedItem(
         ReportKind.NOTE_COMMENT,
         _key(note_type, note.note_id, comment),
         note.team_id,
-        None,
+        author,
         copy,
     )
 

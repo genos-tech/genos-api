@@ -175,6 +175,13 @@ class WrittenAtTests(SimpleTestCase):
             at = f"2026-{month}-15T12:00:00+00:00"
             self.assertEqual(self.written(at, timezone="America/New_York"), shown)
 
+    def test_a_time_at_the_edge_of_the_calendar_is_left_out(self):
+        for at, zone in (
+            ("0001-01-01T00:00:00+00:00", "America/New_York"),
+            ("9999-12-31T23:59:59+00:00", "Asia/Tokyo"),
+        ):
+            self.assertEqual(self.written(at, timezone=zone), "")
+
     def test_which_zone(self):
         at = "2026-12-24T12:00:00+00:00"
         # The browser's zone, which stamps their messages, before the one in their profile.
