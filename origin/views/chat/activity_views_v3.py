@@ -66,6 +66,7 @@ from origin.services.v3_activity import (
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.incremental import capture_server_time
+from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER, get_effective_role
 from origin.views.utils.request_validators import (
     as_int,
     as_uuid,
@@ -76,6 +77,8 @@ from origin.views.utils.scope_guards import is_team_member
 
 _DEFAULT_SINCE_DAYS = 30
 _MAX_ROWS = 200
+# The most comments one delete may name: a thread's worth, with room to spare.
+_MAX_DELETED_COMMENTS = 200
 # The most ids one response lists as tombstones (newest first). Ids only, so this is ~80 KB; a
 # member with more rows than this in chats they lost gets the rest on the next full reload.
 _MAX_TOMBSTONES = 2000
@@ -866,3 +869,64 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
             {"activities": activities_wire(rows)},
             status=status.HTTP_201_CREATED,
         )
+
+    def delete(self, request):
+        """Comments were deleted: the rows that announced them, and their words, go.
+
+        Body:
+          surface_type:  5|6|7|8
+          team_id:       uuid
+          meta:          {taskId} for surface 5, else {noteId}
+          comment_ids:   [str]  — the deleted comments
+
+        The caller must be able to open the task or note. Everyone who can may clear the rows of
+        their own comments; an editor or the owner of a note, and anyone who can open a task, may
+        clear any comment's, as in the editor. Answers 204 whether or not a row matched.
+        """
+        from origin.services import v3_activity
+
+        data = body_object(request)
+        surface_type = as_int(data.get("surface_type"))
+        if surface_type not in CLIENT_SURFACES:
+            return _surface_refusal()
+        team_id = as_uuid(data.get("team_id"))
+        comment_ids = data.get("comment_ids")
+        if (
+            team_id is None
+            or not isinstance(comment_ids, list)
+            or not 0 < len(comment_ids) <= _MAX_DELETED_COMMENTS
+            or not all(isinstance(c, str) and c for c in comment_ids)
+        ):
+            return Response(
+                {"error": "team_id and comment_ids are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not is_team_member(team_id, request.user.id):
+            return Response(
+                {"error": "Not a member of this team."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        if surface_type == SURFACE_TASK_BODY:
+            from origin.views.utils.scope_guards import can_name_task
+
+            object_id = as_int(meta.get("taskId"))
+            if object_id is None or not can_name_task(object_id, request.user.id, team_id):
+                return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+            any_author = True
+        else:
+            if refusal := _unreadable_note(request.user, team_id, surface_type, meta):
+                return refusal
+            object_id = as_int(meta.get("noteId"))
+            role = get_effective_role(
+                request.user.id, _SURFACE_NOTE_TYPE[surface_type], object_id, team_id
+            )
+            any_author = role in (ROLE_OWNER, ROLE_EDITOR)
+        v3_activity.delete_surface_comment_activities(
+            team_id=team_id,
+            surface_type=surface_type,
+            object_id=object_id,
+            comment_ids=comment_ids,
+            author_id=None if any_author else request.user.id,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)

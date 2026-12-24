@@ -240,6 +240,50 @@ def _delete_removed_mentions(*, team_id, actor, ids) -> None:
     Activity.objects.filter(id__in=[i for i, _, _ in rows if i not in unreadable]).delete()
 
 
+def delete_surface_comment_activities(
+    *,
+    team_id,
+    surface_type: int,
+    object_id: int,
+    comment_ids: Iterable[str],
+    author_id=None,
+) -> int:
+    """Delete the rows that announced `comment_ids` on one task body or note: the participant
+    rows and the comment's mention rows, which hold its first line. `author_id` keeps it to the
+    comments that person wrote. Returns how many rows went.
+
+    A row does not store its comment's id, but its primary key is derived from it, so each row
+    of the object is matched against the keys its recipient could have for those comments."""
+    name = "taskId" if surface_type == SURFACE_TASK_BODY else "noteId"
+    rows = Activity.objects.filter(
+        Q(**{f"meta__{name}": object_id}) | Q(**{f"meta__{name}": str(object_id)}),
+        team_id=team_id,
+        surface_type=surface_type,
+    )
+    if author_id is not None:
+        rows = rows.filter(actor_id=author_id)
+    keys = [
+        f"{kind}:{comment_id}"
+        for comment_id in set(comment_ids)
+        for kind in ("comment", "comment-participant")
+    ]
+    ids_of: dict = {}
+    gone = []
+    for row_id, recipient_id in rows.values_list("id", "recipient_id"):
+        if recipient_id not in ids_of:
+            ids_of[recipient_id] = {
+                surface_activity_id(
+                    surface_type=surface_type, entity_key=key, recipient_id=str(recipient_id)
+                )
+                for key in keys
+            }
+        if row_id in ids_of[recipient_id]:
+            gone.append(row_id)
+    if gone:
+        Activity.objects.filter(id__in=gone).delete()
+    return len(gone)
+
+
 def create_surface_mention_activities(
     *,
     team_id,
