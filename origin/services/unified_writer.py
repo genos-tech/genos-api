@@ -673,23 +673,27 @@ def update_task_comment_thread_reply(
     from django.utils import timezone
 
     try:
-        msg = Message.objects.filter(
-            id=task_comment_message_uuid(task_id, comment_id), deleted_at__isnull=True
-        ).first()
-        if msg is None:
-            return None
-        old_body, old_body_text = msg.body, msg.body_text
-        msg.body = body or []
-        msg.body_text = _body_text_from_body(body)
-        msg.edited_at = timezone.now()
-        update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
-        # The stamp says who wrote the text that is there now (MIP-1570): this edit's writer
-        # replaces the old one's, and a person's edit leaves none.
-        metadata = message_via.stamped(msg.metadata)
-        if metadata != (msg.metadata or {}):
-            msg.metadata = metadata
-            update_fields.append("metadata")
         with transaction.atomic():
+            # Locked from the read to the save, so a delete waits for this edit, or this edit
+            # for it and then finds no live row (MIP-3637).
+            msg = (
+                Message.objects.select_for_update(no_key=True)
+                .filter(id=task_comment_message_uuid(task_id, comment_id), deleted_at__isnull=True)
+                .first()
+            )
+            if msg is None:
+                return None
+            old_body, old_body_text = msg.body, msg.body_text
+            msg.body = body or []
+            msg.body_text = _body_text_from_body(body)
+            msg.edited_at = timezone.now()
+            update_fields = ["body", "body_text", "edited_at", "ts_updated_at"]
+            # The stamp says who wrote the text that is there now (MIP-1570): this edit's writer
+            # replaces the old one's, and a person's edit leaves none.
+            metadata = message_via.stamped(msg.metadata)
+            if metadata != (msg.metadata or {}):
+                msg.metadata = metadata
+                update_fields.append("metadata")
             msg.save(update_fields=update_fields)
             thread_summary_cleanup.forget_edited_message(
                 msg, old_body=old_body, old_body_text=old_body_text
