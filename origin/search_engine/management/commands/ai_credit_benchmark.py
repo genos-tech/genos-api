@@ -293,9 +293,7 @@ class Command(BaseCommand):
                     "cost_usd_micro": usd,
                     # micro-USD / (USD per credit) -> milli-credits. USD,
                     # not yen: the credit unit carries no exchange rate.
-                    "credits_milli": int(
-                        round(usd / (settings.CREDIT_POLICY.credit_usd * 1_000))
-                    ),
+                    "credits_milli": int(round(usd / (settings.CREDIT_POLICY.credit_usd * 1_000))),
                 }
             )
         return cells
@@ -335,21 +333,16 @@ class Command(BaseCommand):
             )
             self.stdout.write(
                 self.style.SUCCESS(
-                    f"Baseline written: {len(totals)} case(s), {grand:,} tokens "
-                    f"({BASELINE_PATH})"
+                    f"Baseline written: {len(totals)} case(s), {grand:,} tokens ({BASELINE_PATH})"
                 )
             )
             return
 
         if not BASELINE_PATH.exists():
-            raise CommandError(
-                f"No baseline at {BASELINE_PATH} — run --write-baseline first."
-            )
+            raise CommandError(f"No baseline at {BASELINE_PATH} — run --write-baseline first.")
         baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
         base_total = int(baseline.get("total_tokens") or 0)
-        threshold_pct = float(
-            settings.SEARCH_ENGINE.get("AI_BENCHMARK_REGRESSION_PCT", 25) or 25
-        )
+        threshold_pct = float(settings.SEARCH_ENGINE.get("AI_BENCHMARK_REGRESSION_PCT", 25) or 25)
         delta_pct = 100 * (grand - base_total) / base_total if base_total else 0.0
         self.stdout.write(
             f"tokens: baseline {base_total:,} → now {grand:,} ({delta_pct:+.0f}%), "

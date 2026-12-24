@@ -41,9 +41,7 @@ class WriteRolesOnOpenPlacesTests(LinkBase):
         res = self.add_member(self.a, self.a)
         self.assertEqual(res.status_code, 403)
         self.assertEqual(res.data["error_code"], "locked")
-        self.assertFalse(
-            ProjectMembers.objects.filter(project=project, attendee=self.a).exists()
-        )
+        self.assertFalse(ProjectMembers.objects.filter(project=project, attendee=self.a).exists())
 
     def test_link_with_read_role_to_an_open_project_does_not_lock(self):
         project = self.open_project()

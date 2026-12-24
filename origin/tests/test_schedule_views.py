@@ -277,8 +277,10 @@ class TestListAndCreate(ScheduleViewBase):
         The clock is pinned, so the test does not depend on when it runs (MIP-3393: it failed
         at 03:00 JST, the time the form happened to send)."""
         hour, minute = (int(part) for part in local_clock.split(":"))
-        pinned = timezone.now().astimezone(user_zone(self.user)).replace(
-            hour=hour, minute=minute, second=0, microsecond=0
+        pinned = (
+            timezone.now()
+            .astimezone(user_zone(self.user))
+            .replace(hour=hour, minute=minute, second=0, microsecond=0)
         )
         with mock.patch.object(schedules, "timezone", mock.Mock(now=lambda: pinned)):
             res = self.client.post(

@@ -19,9 +19,7 @@ CHANNELS = "/api/v3/channels/"
 @override_settings(MENTION_GROUP_LINKS_ENABLED=True)
 class LeftPeopleStayOutTests(LinkBase):
     def remove_from_project(self, user):
-        project_manage.remove_member(
-            self.project, user.id, actor_id=self.owner.id, unassign=False
-        )
+        project_manage.remove_member(self.project, user.id, actor_id=self.owner.id, unassign=False)
 
     def second_group(self):
         g2 = MentionGroupMaster.objects.create(
@@ -38,7 +36,9 @@ class LeftPeopleStayOutTests(LinkBase):
         ChannelMember.objects.create(channel=chat, user=self.a, role="member")
         self.assertEqual(self.link(target_type="channel", target_id=chat.id).status_code, 201)
         self.authenticate(self.owner)
-        self.assertEqual(self.client.delete(f"{CHANNELS}{chat.id}/members/{self.a.id}/").status_code, 204)
+        self.assertEqual(
+            self.client.delete(f"{CHANNELS}{chat.id}/members/{self.a.id}/").status_code, 204
+        )
         self.assertEqual(self.add_member(self.owner, self.a).status_code, 201)
         self.assertTrue(ChannelMember.objects.get(channel=chat, user=self.a).is_deleted)
 
@@ -59,7 +59,9 @@ class LeftPeopleStayOutTests(LinkBase):
         link = MentionGroupLink.objects.get(group=self.group)
         self.authenticate(self.owner)
         self.assertEqual(
-            self.client.delete(LINKS, {"link_id": link.pk, "keep_people": True}, format="json").status_code,
+            self.client.delete(
+                LINKS, {"link_id": link.pk, "keep_people": True}, format="json"
+            ).status_code,
             200,
         )
         self.assertEqual(self.add_member(self.owner, self.a, group=g2).status_code, 201)

@@ -174,9 +174,7 @@ class PersonalNoteMentionTests(BaseAPITestCase):
             str(self.user2.id),
             reachable_mentions([self.user2.id], personal_note_id=self.note.note_id),
         )
-        self.assertIsNone(
-            non_member_mentions([self.user2.id], personal_note_id=self.note.note_id)
-        )
+        self.assertIsNone(non_member_mentions([self.user2.id], personal_note_id=self.note.note_id))
 
 
 class TeamNoteMentionNotifyTests(BaseAPITestCase):
@@ -237,6 +235,4 @@ class TeamNoteMentionNotifyTests(BaseAPITestCase):
             team=self.team, owner=self.user, title="Diary", body=[]
         )
         self.assertFalse(is_team_folder(loose.folder_id))
-        self.assertEqual(
-            reachable_mentions([self.user2.id], personal_note_id=loose.note_id), set()
-        )
+        self.assertEqual(reachable_mentions([self.user2.id], personal_note_id=loose.note_id), set())

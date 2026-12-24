@@ -367,7 +367,9 @@ class WhenToCallIsInTheTools(SimpleTestCase):
                     properties = mcp_tools.input_schema(tool)["properties"]
                 self.assertEqual("custom_status" in properties, on)
                 if on:
-                    self.assertIn("'Ready', where listed", properties["custom_status"]["description"])
+                    self.assertIn(
+                        "'Ready', where listed", properties["custom_status"]["description"]
+                    )
 
     def test_create_note_is_where_a_decision_is_written(self):
         text = self.description("create_note")

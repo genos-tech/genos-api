@@ -338,9 +338,12 @@ class TestTTLs(FleetBase):
             self.pulls(self.client_a)
             advance(61)
             self.pulls(self.client_a)
-            with patch.object(
-                BaseDatabaseWrapper, "cursor", side_effect=AssertionError("query in the thread")
-            ), self.assertNoLogs(LOG, "WARNING"):
+            with (
+                patch.object(
+                    BaseDatabaseWrapper, "cursor", side_effect=AssertionError("query in the thread")
+                ),
+                self.assertNoLogs(LOG, "WARNING"),
+            ):
                 self.run_refreshes()
             self.assertEqual(self.calls(), 2)
 
@@ -352,13 +355,12 @@ class TestTTLs(FleetBase):
             asked.append([params["state"] for _, _, params in calls])
             return real(calls)
 
-        with patch.object(github_views, "_PULLS_PER_REPO", 1), patch.object(
-            github_views, "_get_all_for", record
+        with (
+            patch.object(github_views, "_PULLS_PER_REPO", 1),
+            patch.object(github_views, "_get_all_for", record),
         ):
             self.pulls(self.client_a)
-            self.client_a.get(
-                f"/api/v2/github/pulls/for-task/?task_id={self.task.task_id}&fresh=1"
-            )
+            self.client_a.get(f"/api/v2/github/pulls/for-task/?task_id={self.task.task_id}&fresh=1")
         self.assertEqual(asked, [["all"], ["open"], ["all", "open"]])
 
 

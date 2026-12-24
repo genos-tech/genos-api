@@ -55,7 +55,7 @@ def _rollup(
     plan="free",
     surface="ask",
     result=AiRequestCost.RESULT_SUCCESS,
-    computed=100_000,   # micro-USD: $0.10 == 1 credit
+    computed=100_000,  # micro-USD: $0.10 == 1 credit
     eligible=None,
     credits_milli=None,
     blocked=False,
@@ -246,9 +246,7 @@ class PruneTests(TestCase):
 
         fresh_rid = uuid.uuid4()
         self._event(request_id=fresh_rid, age_days=1)
-        AiRequestCost.objects.create(
-            request_id=fresh_rid, surface="ask", started_at=timezone.now()
-        )
+        AiRequestCost.objects.create(request_id=fresh_rid, surface="ask", started_at=timezone.now())
 
         out = StringIO()
         call_command("ai_cost_prune", days=90, stdout=out)

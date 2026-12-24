@@ -248,9 +248,7 @@ class AgentHistoryErasureTests(BaseAPITestCase):
         delete_account(self.user2)
 
         self.assertEqual(AgentRun.objects.filter(user_id=user_id).count(), 0)
-        self.assertEqual(
-            AgentRun.objects.filter(user_id=user_id, session__isnull=True).count(), 0
-        )
+        self.assertEqual(AgentRun.objects.filter(user_id=user_id, session__isnull=True).count(), 0)
         # And the raw question text is gone from the table entirely.
         self.assertFalse(AgentRun.objects.filter(query="MY PRIVATE QUESTION").exists())
 

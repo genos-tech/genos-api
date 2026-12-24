@@ -133,7 +133,9 @@ class ExpiredCardContextTests(HistoryBase):
 
     def test_an_expired_card_loses_its_context_and_still_reads_as_expired(self):
         session = self.session()
-        run, token = self.paused_with_context(timedelta(days=7, hours=1, minutes=1), session=session)
+        run, token = self.paused_with_context(
+            timedelta(days=7, hours=1, minutes=1), session=session
+        )
 
         self.assertIn("Cleared the saved context of 1 expired", self.reap())
 

@@ -23,7 +23,10 @@ from origin.search_engine.opensearch_client import with_query_timeout
 class DatabaseTimeoutOptionsTests(SimpleTestCase):
     def web(self, base=None, **kw):
         return db_timeout_options(
-            base, under_gunicorn=True, connect_s=kw.get("connect_s", 5), statement_ms=kw.get("ms", 30000)
+            base,
+            under_gunicorn=True,
+            connect_s=kw.get("connect_s", 5),
+            statement_ms=kw.get("ms", 30000),
         )
 
     def test_the_web_process_gets_both_limits(self):
@@ -60,20 +63,22 @@ class OpenSearchQueryTimeoutTests(SimpleTestCase):
 
     def test_typeahead_and_agent_get_their_own_limit(self):
         real = self.real_client()
-        with override_settings(
-            SEARCH_ENGINE={"OPENSEARCH_QUERY_TIMEOUT_S": 3, "OPENSEARCH_AGENT_TIMEOUT_S": 8}
-        ), mock.patch.object(real, "search", return_value={}) as search:
+        with (
+            override_settings(
+                SEARCH_ENGINE={"OPENSEARCH_QUERY_TIMEOUT_S": 3, "OPENSEARCH_AGENT_TIMEOUT_S": 8}
+            ),
+            mock.patch.object(real, "search", return_value={}) as search,
+        ):
             with_query_timeout(real, for_agent=False).search(index="i", body={})
             with_query_timeout(real, for_agent=True).search(index="i", body={})
-        self.assertEqual(
-            [c.kwargs["request_timeout"] for c in search.call_args_list], [3, 8]
-        )
+        self.assertEqual([c.kwargs["request_timeout"] for c in search.call_args_list], [3, 8])
 
     def test_a_limit_the_caller_sets_wins(self):
         real = self.real_client()
-        with override_settings(SEARCH_ENGINE={"OPENSEARCH_QUERY_TIMEOUT_S": 3}), mock.patch.object(
-            real, "search", return_value={}
-        ) as search:
+        with (
+            override_settings(SEARCH_ENGINE={"OPENSEARCH_QUERY_TIMEOUT_S": 3}),
+            mock.patch.object(real, "search", return_value={}) as search,
+        ):
             with_query_timeout(real, for_agent=False).search(index="i", body={}, request_timeout=1)
         self.assertEqual(search.call_args.kwargs["request_timeout"], 1)
 
@@ -126,9 +131,11 @@ class QueryEmbeddingTests(SimpleTestCase):
             "EMBEDDING_BATCH_SIZE": 100,
             **settings_,
         }
-        with override_settings(SEARCH_ENGINE=cfg), mock.patch.object(
-            vertex_embedder, "_embed_with_retry", side_effect=fake_retry
-        ), mock.patch.object(vertex_embedder, "_get_client", return_value=object()):
+        with (
+            override_settings(SEARCH_ENGINE=cfg),
+            mock.patch.object(vertex_embedder, "_embed_with_retry", side_effect=fake_retry),
+            mock.patch.object(vertex_embedder, "_get_client", return_value=object()),
+        ):
             vertex_embedder.VertexEmbedder().embed(["hello"], task_type)
         return calls[0]
 
@@ -150,8 +157,9 @@ class QueryEmbeddingTests(SimpleTestCase):
     def test_a_single_attempt_does_not_sleep(self):
         client = mock.Mock()
         client.models.embed_content.side_effect = RuntimeError("429")
-        with mock.patch.object(vertex_embedder.time, "sleep") as sleep, self.assertRaises(
-            RuntimeError
+        with (
+            mock.patch.object(vertex_embedder.time, "sleep") as sleep,
+            self.assertRaises(RuntimeError),
         ):
             vertex_embedder._embed_with_retry(client, ["x"], "m", object(), 1)
         sleep.assert_not_called()
@@ -173,13 +181,16 @@ ENTITIES = [{"entity_id": f"e{i}", "title": f"t{i}", "snippet": "s"} for i in ra
 
 class RerankDeadlineTests(SimpleTestCase):
     def run_rerank(self, model, timeout):
-        with override_settings(
-            SEARCH_ENGINE={"RAG_RERANK_TIMEOUT_S": timeout, "RAG_RERANK_FUSION": False}
-        ), mock.patch.object(reranker, "get_model_client", return_value=model), mock.patch.object(
-            reranker, "get_llm_choice", return_value=None
-        ), mock.patch.object(reranker, "subprocess_model_override", return_value=None), mock.patch.object(
-            reranker, "subprocess_params", return_value=None
-        ), mock.patch.object(reranker.db.connections, "close_all"):
+        with (
+            override_settings(
+                SEARCH_ENGINE={"RAG_RERANK_TIMEOUT_S": timeout, "RAG_RERANK_FUSION": False}
+            ),
+            mock.patch.object(reranker, "get_model_client", return_value=model),
+            mock.patch.object(reranker, "get_llm_choice", return_value=None),
+            mock.patch.object(reranker, "subprocess_model_override", return_value=None),
+            mock.patch.object(reranker, "subprocess_params", return_value=None),
+            mock.patch.object(reranker.db.connections, "close_all"),
+        ):
             started = time.monotonic()
             out = reranker._rerank_llm(query="q", entities=ENTITIES, input_k=3, output_k=3)
             return out, time.monotonic() - started
@@ -236,25 +247,28 @@ class SearchUsesTheDeadlineTests(SimpleTestCase):
             seen.append(kwargs.get("request_timeout"))
             return {"hits": {"hits": []}}
 
-        with override_settings(
-            SEARCH_ENGINE={
-                **settings.SEARCH_ENGINE,
-                "OPENSEARCH_QUERY_TIMEOUT_S": 3,
-                "OPENSEARCH_AGENT_TIMEOUT_S": 8,
-                "OPENSEARCH_QUERY_DEADLINE_S": 2.5,
-                "OPENSEARCH_AGENT_DEADLINE_S": 8,
-                "RAG_USE_RERANKER": False,
-                "RAG_GRAPH_EXPANSION": False,
-            }
-        ), mock.patch.object(real, "search", side_effect=fake_search), mock.patch.object(
-            S, "get_client", return_value=real
-        ), mock.patch.object(S, "get_index_alias", return_value="rag"), mock.patch.object(
-            S, "get_message_retention_days", return_value=None
-        ), mock.patch.object(S, "get_agent_history_retention_days", return_value=None), mock.patch.object(
-            S, "embed_one", return_value=[0.1]
-        ), mock.patch.object(S, "_run_vector", return_value=[]), mock.patch.object(
-            S, "resolve_milestone_mirrors", side_effect=lambda rows: rows
-        ), mock.patch("origin.search_engine.friendly_titles.apply_friendly_titles"):
+        with (
+            override_settings(
+                SEARCH_ENGINE={
+                    **settings.SEARCH_ENGINE,
+                    "OPENSEARCH_QUERY_TIMEOUT_S": 3,
+                    "OPENSEARCH_AGENT_TIMEOUT_S": 8,
+                    "OPENSEARCH_QUERY_DEADLINE_S": 2.5,
+                    "OPENSEARCH_AGENT_DEADLINE_S": 8,
+                    "RAG_USE_RERANKER": False,
+                    "RAG_GRAPH_EXPANSION": False,
+                }
+            ),
+            mock.patch.object(real, "search", side_effect=fake_search),
+            mock.patch.object(S, "get_client", return_value=real),
+            mock.patch.object(S, "get_index_alias", return_value="rag"),
+            mock.patch.object(S, "get_message_retention_days", return_value=None),
+            mock.patch.object(S, "get_agent_history_retention_days", return_value=None),
+            mock.patch.object(S, "embed_one", return_value=[0.1]),
+            mock.patch.object(S, "_run_vector", return_value=[]),
+            mock.patch.object(S, "resolve_milestone_mirrors", side_effect=lambda rows: rows),
+            mock.patch("origin.search_engine.friendly_titles.apply_friendly_titles"),
+        ):
             S.search(query="invoice export", team_id="t", user_id="u", use_vector=False, **kw)
         return seen
 

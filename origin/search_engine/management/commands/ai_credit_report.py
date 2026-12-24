@@ -190,9 +190,7 @@ class Command(BaseCommand):
         current one silently.
         """
         versions = sorted(
-            v
-            for v in requests.values_list("credit_policy_version", flat=True).distinct()
-            if v
+            v for v in requests.values_list("credit_policy_version", flat=True).distinct() if v
         )
         if len(versions) <= 1:
             return
@@ -247,7 +245,9 @@ class Command(BaseCommand):
         for row in requests.filter(would_have_blocked=True).values("plan").annotate(n=Count("id")):
             blocked_by_plan[row["plan"] or "free"] += int(row["n"] or 0)
 
-        plans: dict[str, dict] = defaultdict(lambda: {"users": 0, "charged": 0, 50: 0, 80: 0, 100: 0})
+        plans: dict[str, dict] = defaultdict(
+            lambda: {"users": 0, "charged": 0, 50: 0, 80: 0, 100: 0}
+        )
         exhausted_when: list[str] = []
         for user_id, charged in charges_by_user.items():
             plan = plan_by_user.get(user_id, "free")
@@ -260,9 +260,7 @@ class Command(BaseCommand):
                     if charged >= entitlement * m / 100:
                         bucket[m] += 1
                 if charged >= entitlement:
-                    exhausted_when.append(
-                        self._exhaustion_line(user_id, plan, entitlement, period)
-                    )
+                    exhausted_when.append(self._exhaustion_line(user_id, plan, entitlement, period))
 
         for plan in ("free", "core", "pro", "max", "enterprise"):
             if plan not in plans:
@@ -286,11 +284,9 @@ class Command(BaseCommand):
         — 'a customer hitting a wall in week three' made visible before
         any customer can (V1 §6.4's warning, answered with data)."""
         running = 0
-        for entry in (
-            AiCreditEntry.objects.filter(
-                user_id=user_id, period=period, entry_type=AiCreditEntry.ENTRY_CHARGE
-            ).order_by("created_at")
-        ):
+        for entry in AiCreditEntry.objects.filter(
+            user_id=user_id, period=period, entry_type=AiCreditEntry.ENTRY_CHARGE
+        ).order_by("created_at"):
             running += -entry.credits_milli
             if running >= entitlement:
                 return f"user {user_id} ({plan}): day {entry.created_at.day}"
@@ -299,9 +295,7 @@ class Command(BaseCommand):
     def _request_shape_section(self, requests) -> None:
         """Percentiles of the billable request — the V2 §8.3 shape
         metrics, and the input the eventual per-class quote needs."""
-        billable = requests.filter(
-            result=AiRequestCost.RESULT_SUCCESS, shadow_credits_milli__gt=0
-        )
+        billable = requests.filter(result=AiRequestCost.RESULT_SUCCESS, shadow_credits_milli__gt=0)
         credits_list = list(billable.values_list("shadow_credits_milli", flat=True))
         self.stdout.write("\n-- Billable request shape --")
         if not credits_list:
@@ -315,8 +309,7 @@ class Command(BaseCommand):
         )
         total_credits = sum(credits_list)
         self.stdout.write(
-            f"  requests per 100 credits: "
-            f"{100_000 * len(credits_list) / total_credits:,.0f}"
+            f"  requests per 100 credits: {100_000 * len(credits_list) / total_credits:,.0f}"
             if total_credits
             else "  requests per 100 credits: –"
         )
@@ -360,9 +353,7 @@ class Command(BaseCommand):
         except CreditPolicyError as e:
             raise CommandError(str(e))
 
-        self.stdout.write(
-            f"\n-- Dual calculation: posted vs candidate {candidate.version} --"
-        )
+        self.stdout.write(f"\n-- Dual calculation: posted vs candidate {candidate.version} --")
         rows = list(
             requests.values(
                 "result", "surface", "computed_usd_micro", "shadow_credits_milli", "plan"

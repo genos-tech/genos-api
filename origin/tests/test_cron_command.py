@@ -158,9 +158,10 @@ class TestDrainPasses(SimpleTestCase):
 
     def _run(self, clock, work_seconds=0.0, **drain_opts):
         command = _Drains(clock, work_seconds=work_seconds)
-        with clock.patch(), mock.patch(
-            "origin.management.cron_command.close_old_connections"
-        ) as closer:
+        with (
+            clock.patch(),
+            mock.patch("origin.management.cron_command.close_old_connections") as closer,
+        ):
             command.execute(**_EXEC_OPTS, **drain_opts)
         return command, closer
 

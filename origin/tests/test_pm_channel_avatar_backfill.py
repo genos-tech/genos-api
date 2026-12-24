@@ -40,17 +40,13 @@ class BackfillPmChannelAvatarTests(TestCase):
             project_system_user=self.user,
         )
         # Signal creates the PM channel on project save — with no avatar.
-        self.channel = Channel.objects.get(
-            project_id=self.project.project_id, kind=ChannelKind.PM
-        )
+        self.channel = Channel.objects.get(project_id=self.project.project_id, kind=ChannelKind.PM)
         self.assertEqual(self.channel.profile_image_url, "")
 
     def _set_project_image_bypassing_signal(self, image: str) -> None:
         # `.update()` skips post_save, so the channel stays stale — exactly
         # the pre-mirror data state the backfill must repair.
-        ProjectMaster.objects.filter(pk=self.project.pk).update(
-            profile_image_file_name=image
-        )
+        ProjectMaster.objects.filter(pk=self.project.pk).update(profile_image_file_name=image)
 
     def _channel_image(self) -> str:
         return Channel.objects.get(pk=self.channel.pk).profile_image_url

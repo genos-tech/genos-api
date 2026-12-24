@@ -67,9 +67,7 @@ class PersonalNoteFolderViewTests(BaseAPITestCase):
         self.assertEqual(res2.data["parentFolderId"], root_id)
 
     def test_create_rejects_empty_name_and_foreign_parent(self):
-        res = self.client.post(
-            FOLDER_URL, {**self._get_params(), "name": "   "}, format="json"
-        )
+        res = self.client.post(FOLDER_URL, {**self._get_params(), "name": "   "}, format="json")
         self.assertEqual(res.status_code, 400)
 
         other_folder = self._create_folder("theirs", user=self.user2)
@@ -206,17 +204,11 @@ class PersonalNoteFolderViewTests(BaseAPITestCase):
         self.assertEqual(set(res.data["deletedFolderIds"]), {b.folder_id, c.folder_id})
 
         self.assertFalse(
-            PersonalNoteFolder.objects.filter(
-                folder_id__in=[b.folder_id, c.folder_id]
-            ).exists()
+            PersonalNoteFolder.objects.filter(folder_id__in=[b.folder_id, c.folder_id]).exists()
         )
+        self.assertFalse(PersonalNoteMaster.objects.filter(note_id__in=destroyed_notes).exists())
         self.assertFalse(
-            PersonalNoteMaster.objects.filter(note_id__in=destroyed_notes).exists()
-        )
-        self.assertFalse(
-            NotePermissionMaster.objects.filter(
-                note_type=1, note_id=note_b.note_id
-            ).exists()
+            NotePermissionMaster.objects.filter(note_type=1, note_id=note_b.note_id).exists()
         )
         self.assertFalse(
             NoteVersionMaster.objects.filter(note_type=1, note_id=note_b.note_id).exists()
@@ -241,6 +233,4 @@ class PersonalNoteFolderViewTests(BaseAPITestCase):
             f"{FOLDER_URL}?{urlencode({**self._get_params(), 'folder_id': theirs.folder_id})}"
         )
         self.assertEqual(res.status_code, 404)
-        self.assertTrue(
-            PersonalNoteFolder.objects.filter(folder_id=theirs.folder_id).exists()
-        )
+        self.assertTrue(PersonalNoteFolder.objects.filter(folder_id=theirs.folder_id).exists())

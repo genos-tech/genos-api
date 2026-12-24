@@ -125,9 +125,7 @@ class MentionGroupLinkView(AuthenticatedAPIView):
         manager = adapter.can_manage(place, request.user.id)
         return Response(
             {
-                "links": [
-                    _link_payload(ln, names[ln.pk], with_suspension=manager) for ln in links
-                ],
+                "links": [_link_payload(ln, names[ln.pk], with_suspension=manager) for ln in links],
                 "members": members,
             },
             status=status.HTTP_200_OK,

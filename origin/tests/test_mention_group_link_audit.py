@@ -25,9 +25,7 @@ class AuditTests(LinkBase):
         self.assertEqual(created.count(), 1)
         self.assertEqual(created.first().metadata["group_id"], self.group.group_id)
         link = MentionGroupLink.objects.get()
-        self.client.delete(
-            LINKS, {"link_id": link.pk, "keep_people": False}, format="json"
-        )
+        self.client.delete(LINKS, {"link_id": link.pk, "keep_people": False}, format="json")
         self.assertEqual(
             self.events()
             .filter(action=SecurityAction.MEMBER_REMOVED, metadata__via="group_link_removed")

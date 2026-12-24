@@ -85,9 +85,7 @@ class TaskVelocityViewTests(BaseAPITestCase):
     def test_counts_each_category_per_day(self):
         d = date(2026, 5, 4)
         self._activity(self.task_a, TaskActivityActionType.CREATED, on=d)
-        self._activity(
-            self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP"
-        )
+        self._activity(self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP")
         self._activity(self.task_b, TaskActivityActionType.CLOSED, on=d)
 
         res = self._get(start="2026-05-04", end="2026-05-04", granularity="day")
@@ -116,12 +114,8 @@ class TaskVelocityViewTests(BaseAPITestCase):
     def test_started_distinct_per_bucket_on_repeat_wip(self):
         d = date(2026, 5, 4)
         # Two WIP transitions same day (Open→WIP, back, →WIP) ⇒ started 1.
-        self._activity(
-            self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP"
-        )
-        self._activity(
-            self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP"
-        )
+        self._activity(self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP")
+        self._activity(self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP")
         res = self._get(start="2026-05-04", end="2026-05-04")
         row = self._by_date(res.data["velocity"])["2026-05-04"]
         self.assertEqual(row["started"], 1)
@@ -129,9 +123,7 @@ class TaskVelocityViewTests(BaseAPITestCase):
     def test_closed_via_status_change_and_closed_action(self):
         d = date(2026, 5, 4)
         # task_a closed via a STATUS→Closed row; task_b via a CLOSED row.
-        self._activity(
-            self.task_a, TaskActivityActionType.STATUS, on=d, new_value="Closed"
-        )
+        self._activity(self.task_a, TaskActivityActionType.STATUS, on=d, new_value="Closed")
         self._activity(self.task_b, TaskActivityActionType.CLOSED, on=d)
         res = self._get(start="2026-05-04", end="2026-05-04")
         row = self._by_date(res.data["velocity"])["2026-05-04"]
@@ -206,7 +198,9 @@ class TaskVelocityViewTests(BaseAPITestCase):
     # validation
     # ------------------------------------------------------------------
     def test_missing_team_id_400(self):
-        res = self.client.get(self.url, {"task_ids": "1", "start": "2026-05-04", "end": "2026-05-04"})
+        res = self.client.get(
+            self.url, {"task_ids": "1", "start": "2026-05-04", "end": "2026-05-04"}
+        )
         self.assertEqual(res.status_code, 400)
 
     def test_bad_task_ids_400(self):

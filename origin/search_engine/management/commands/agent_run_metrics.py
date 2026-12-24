@@ -207,8 +207,7 @@ class Command(BaseCommand):
             self.stdout.write("  (none)")
             return
         self.stdout.write(
-            f"  {'model':<28} {'n':>5} {'lat p50/p95':>13} "
-            f"{'in/cache/out ktok':>20} {'~$':>8}"
+            f"  {'model':<28} {'n':>5} {'lat p50/p95':>13} {'in/cache/out ktok':>20} {'~$':>8}"
         )
         for r in rows:
             model = r["model"] or "(unknown)"
@@ -240,8 +239,7 @@ class Command(BaseCommand):
             purpose = r["purpose"] or "(unset)"
             lat = list(calls.filter(purpose=r["purpose"]).values_list("latency_ms", flat=True))
             self.stdout.write(
-                f"  {purpose:<12} n={r['n']:<6} "
-                f"lat p50={_pct(lat, 50)}ms p95={_pct(lat, 95)}ms"
+                f"  {purpose:<12} n={r['n']:<6} lat p50={_pct(lat, 50)}ms p95={_pct(lat, 95)}ms"
             )
 
     def _tool_section(self, tool_steps, top: int) -> None:

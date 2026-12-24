@@ -483,9 +483,7 @@ def note_api_key_used(request, key) -> None:
     hour = int(time.time() // _KEY_USE_WINDOW)
     if not _first_in_window(f"seckeyuse:{key.id}:{ip}:{hour}", _KEY_USE_WINDOW * 2):
         return
-    _check_new_address(
-        request, SecurityAction.API_KEY_USED, key, key.user_id, ip, f"key:{key.id}"
-    )
+    _check_new_address(request, SecurityAction.API_KEY_USED, key, key.user_id, ip, f"key:{key.id}")
     record_security_event(
         SecurityAction.API_KEY_USED,
         request=request,

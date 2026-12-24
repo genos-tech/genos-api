@@ -232,7 +232,6 @@ class AiCreditReportTests(_TwoAccounts):
         self.assertIn("(n=1)", text)
         self.assertIn("actual cost $0.10   eligible", text)
 
-
     def test_only_internal_data_does_not_blame_the_switch(self):
         AiCreditEntry.objects.filter(user_id=self.member).delete()
         AiRequestCost.objects.filter(user_id=self.member).delete()

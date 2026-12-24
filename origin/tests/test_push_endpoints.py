@@ -78,8 +78,9 @@ class PushEndpointAccessTests(BaseAPITestCase):
         row = PushSubscription.objects.create(
             user=self.user, endpoint=endpoint, p256dh="p", auth="a"
         )
-        with mock.patch("pywebpush.webpush") as send, mock.patch.object(
-            webpush_sender, "close_old_connections"
+        with (
+            mock.patch("pywebpush.webpush") as send,
+            mock.patch.object(webpush_sender, "close_old_connections"),
         ):
             webpush_sender.send_web_push(
                 subscription_id=row.pk, endpoint=endpoint, p256dh="p", auth="a", payload={}

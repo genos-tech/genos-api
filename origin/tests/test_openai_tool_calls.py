@@ -62,9 +62,7 @@ class OpenAIToolCallTests(SimpleTestCase):
         client.chat.completions.create.return_value = iter(())
         with (
             override_settings(SEARCH_ENGINE=_se(OPENAI_MODEL="gpt-5.6-terra")),
-            patch(
-                "origin.search_engine.llm.openai_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.openai_client._get_client", return_value=client),
         ):
             list(OpenAIClient().generate_step([], tools, "sys"))
         return client.chat.completions.create.call_args.kwargs

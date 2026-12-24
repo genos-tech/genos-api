@@ -99,9 +99,7 @@ class TaskPutForgedFieldTests(BaseAPITestCase):
         )
         self.assertEqual(res.status_code, 200, res.data)
         task = TaskMaster.objects.get(task_id=self.task.task_id)
-        self.assertEqual(
-            (task.title, task.status, task.priority), ("Renamed", "WIP", "High")
-        )
+        self.assertEqual((task.title, task.status, task.priority), ("Renamed", "WIP", "High"))
         self.assertEqual(task.assignee_id, self.user2.id)
         self.assertFalse(task.is_deleted)
         self.assertEqual(task.project_task_number, self.task.project_task_number)

@@ -170,9 +170,7 @@ class TeamNoteFolderTests(BaseAPITestCase):
 
     def test_subfolder_can_narrow_against_a_public_parent(self):
         parent = self._make_folder("Handbook", visibility="public")
-        child = self._make_folder(
-            "Comp", parent_folder_id=parent.folder_id, visibility="private"
-        )
+        child = self._make_folder("Comp", parent_folder_id=parent.folder_id, visibility="private")
 
         self.authenticate(self.user2)
         res = self.client.get(f"{TEAM_FOLDER_URL}?{urlencode(self._params(self.user2))}")
@@ -199,9 +197,7 @@ class TeamNoteFolderTests(BaseAPITestCase):
         # The owner still reaches both.
         self.authenticate(self.user)
         res2 = self.client.get(f"{TEAM_FOLDER_URL}?{urlencode(self._params())}")
-        self.assertEqual(
-            {f["folderId"] for f in res2.data}, {parent.folder_id, child.folder_id}
-        )
+        self.assertEqual({f["folderId"] for f in res2.data}, {parent.folder_id, child.folder_id})
 
     # ------------------------------------------------------------------
     # The gate the collab server uses
@@ -260,9 +256,7 @@ class TeamNoteFolderTests(BaseAPITestCase):
     # ------------------------------------------------------------------
 
     def test_root_folder_requires_explicit_visibility(self):
-        res = self.client.post(
-            TEAM_FOLDER_URL, {**self._params(), "name": "Loose"}, format="json"
-        )
+        res = self.client.post(TEAM_FOLDER_URL, {**self._params(), "name": "Loose"}, format="json")
         self.assertEqual(res.status_code, 400)
 
     def test_create_writes_the_creator_owner_grant(self):
@@ -325,9 +319,7 @@ class TeamNoteFolderTests(BaseAPITestCase):
         )
         self.assertEqual(res.status_code, 409)
         self.assertEqual(res.data["foreignNoteCount"], 1)
-        self.assertTrue(
-            PersonalNoteFolder.objects.filter(folder_id=folder.folder_id).exists()
-        )
+        self.assertTrue(PersonalNoteFolder.objects.filter(folder_id=folder.folder_id).exists())
         self.assertTrue(PersonalNoteMaster.objects.filter(title="Theirs").exists())
 
     def test_delete_refuses_when_it_holds_another_users_subfolder(self):

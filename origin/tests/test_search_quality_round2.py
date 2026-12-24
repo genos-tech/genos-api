@@ -80,9 +80,7 @@ class IndexMappingDriftTests(SimpleTestCase):
         }
         client = MagicMock()
         client.indices.get_mapping.return_value = live
-        with patch(
-            "origin.search_engine.opensearch_client.get_client", return_value=client
-        ):
+        with patch("origin.search_engine.opensearch_client.get_client", return_value=client):
             return Command()._index_mapping_drift()
 
     def test_missing_subfields_reported(self):
@@ -102,7 +100,5 @@ class IndexMappingDriftTests(SimpleTestCase):
     def test_connectivity_error_is_not_drift(self):
         client = MagicMock()
         client.indices.get_mapping.side_effect = ConnectionError("opensearch down")
-        with patch(
-            "origin.search_engine.opensearch_client.get_client", return_value=client
-        ):
+        with patch("origin.search_engine.opensearch_client.get_client", return_value=client):
             self.assertEqual(Command()._index_mapping_drift(), [])

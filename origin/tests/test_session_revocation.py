@@ -64,9 +64,7 @@ class RevocationTestMixin:
         return str(refresh), str(refresh.access_token)
 
     def _get_me(self, access):
-        return self.client.get(
-            reverse(PROTECTED_URL_NAME), HTTP_AUTHORIZATION=f"Bearer {access}"
-        )
+        return self.client.get(reverse(PROTECTED_URL_NAME), HTTP_AUTHORIZATION=f"Bearer {access}")
 
     def _set_password(self, user, raw):
         user.set_password(raw)

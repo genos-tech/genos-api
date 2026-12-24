@@ -114,9 +114,7 @@ class StepCapWrapupTests(SimpleTestCase):
     def test_wrapup_answers_from_gathered_data(self):
         # Two tool-only steps burn the whole budget; the third call is
         # the wrap-up, which answers in text.
-        client = _RecordingClient(
-            [_TOOL_STEP, _TOOL_STEP, [("Based on what I found: 42.", None)]]
-        )
+        client = _RecordingClient([_TOOL_STEP, _TOOL_STEP, [("Based on what I found: 42.", None)]])
         events, pause = _run_capped_loop(client)
 
         self.assertIsNone(pause)

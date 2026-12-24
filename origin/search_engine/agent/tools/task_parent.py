@@ -26,6 +26,4 @@ def require_readable_parent(parent_task_id: int, ctx: ToolContext) -> None:
     if ctx.user_id not in task_acl_user_ids(
         parent.project_id, parent.assignee_id, parent.reporter_id
     ):
-        raise unreadable(
-            parent, ctx, f"Not authorized to file a task under task {parent_task_id}."
-        )
+        raise unreadable(parent, ctx, f"Not authorized to file a task under task {parent_task_id}.")

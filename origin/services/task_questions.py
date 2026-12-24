@@ -355,9 +355,7 @@ def _row(
         "decider_id": str(q.decider_id),
         "asked_by": str(q.asked_by_id) if q.asked_by_id else None,
         "asked_at": q.created_at.isoformat(),
-        "status": (
-            "answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"
-        ),
+        "status": ("answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"),
     }
     if q.recommendation:
         out["recommendation"] = wrap_workspace_content(q.recommendation)

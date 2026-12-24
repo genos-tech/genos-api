@@ -63,6 +63,7 @@ class ListMilestonesStatusFilterTests(BaseAPITestCase):
         with self.assertRaises(ToolError):
             self._titles(statuses=["Stuck"])
 
+
 class ListMyMilestonesStatusFilterTests(BaseAPITestCase):
     """The "me" tool takes the same statuses (MIP-2528)."""
 

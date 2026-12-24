@@ -38,5 +38,6 @@ def with_instruction(instructions: str) -> str:
         return instructions
     return f"{instructions}\n\n{INSTRUCTION}"
 
+
 for _tool in SKILL_TOOLS:
     register_tool(_tool)

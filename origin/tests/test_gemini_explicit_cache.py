@@ -62,13 +62,9 @@ class ExplicitCacheAdapterTests(SimpleTestCase):
         client = client or _fake_client()
         with (
             override_settings(
-                SEARCH_ENGINE=_se(
-                    GEMINI_MODEL="gemini-3.6-flash", GEMINI_EXPLICIT_CACHE=flag
-                )
+                SEARCH_ENGINE=_se(GEMINI_MODEL="gemini-3.6-flash", GEMINI_EXPLICIT_CACHE=flag)
             ),
-            patch(
-                "origin.search_engine.llm.gemini_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.gemini_client._get_client", return_value=client),
         ):
             list(GeminiClient().generate_step([], tools, _SYSTEM))
         return client, client.models.generate_content_stream.call_args.kwargs["config"]
@@ -97,13 +93,9 @@ class ExplicitCacheAdapterTests(SimpleTestCase):
 
         with (
             override_settings(
-                SEARCH_ENGINE=_se(
-                    GEMINI_MODEL="gemini-3.6-flash", GEMINI_EXPLICIT_CACHE=True
-                )
+                SEARCH_ENGINE=_se(GEMINI_MODEL="gemini-3.6-flash", GEMINI_EXPLICIT_CACHE=True)
             ),
-            patch(
-                "origin.search_engine.llm.gemini_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.gemini_client._get_client", return_value=client),
         ):
             list(GeminiClient().generate_step([], _TOOLS, _SYSTEM))
         self.assertEqual(client.caches.create.call_count, 1)
@@ -135,13 +127,9 @@ class ExplicitCacheAdapterTests(SimpleTestCase):
 
         with (
             override_settings(
-                SEARCH_ENGINE=_se(
-                    GEMINI_MODEL="gemini-3.6-flash", GEMINI_EXPLICIT_CACHE=True
-                )
+                SEARCH_ENGINE=_se(GEMINI_MODEL="gemini-3.6-flash", GEMINI_EXPLICIT_CACHE=True)
             ),
-            patch(
-                "origin.search_engine.llm.gemini_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.gemini_client._get_client", return_value=client),
         ):
             with self.assertRaises(RuntimeError):
                 list(GeminiClient().generate_step([], _TOOLS, _SYSTEM))
