@@ -7,7 +7,9 @@
 * THE RESULT, for the person who reported (`tell_reporter`): a notice of type 0.
 * THE DELETION, for the author of what was deleted (`tell_author`): a notice of type 0 with what it
   was, why, and how to object. It does not say that there was a report, so it has no report id
-  either. It is the only thing the reported person ever gets.
+  either. It is the only thing the reported person ever gets. Only somebody our own records name as
+  the author is told: of a comment inside a note or a task's text only the document says who wrote
+  it, so nobody is.
 
 All of them go out as push and email too, with the title only, and no title says who reported, who
 was reported, or a word of the item. None has a sender: a row's sender is shown, and a block hides
@@ -94,7 +96,9 @@ _DELETED = {
         "titles": {
             ReportKind.MESSAGE: "Your message was deleted",
             ReportKind.TASK_COMMENT: "Your comment was deleted",
+            ReportKind.TASK_BODY_COMMENT: "Your comment was deleted",
             ReportKind.NOTE: "Your note was deleted",
+            ReportKind.NOTE_COMMENT: "Your comment was deleted",
         },
         "named": "Its title was “{title}”.",
         "when": "You wrote it on {when} UTC.",
@@ -108,7 +112,9 @@ _DELETED = {
         "titles": {
             ReportKind.MESSAGE: "あなたのメッセージは削除されました",
             ReportKind.TASK_COMMENT: "あなたのコメントは削除されました",
+            ReportKind.TASK_BODY_COMMENT: "あなたのコメントは削除されました",
             ReportKind.NOTE: "あなたのノートは削除されました",
+            ReportKind.NOTE_COMMENT: "あなたのコメントは削除されました",
         },
         "named": "タイトル：「{title}」",
         "when": "{when}（UTC）に書かれたものです。",
