@@ -147,6 +147,12 @@ def is_team_member(team_id, user_id) -> bool:
     return team_standing(team_id, user_id)[1]
 
 
+def is_live_team_member(team_id, user_id) -> bool:
+    """`is_team_member`, in a team that is not deleted: the check for a team's own writes."""
+    live, member = team_standing(team_id, user_id)
+    return live and member
+
+
 def on_team_q(team, user_id) -> Q:
     """`is_team_member` as a filter: `user_id` is on `team` (a live `TeamMembers` row, or the
     team's owner). `team` is an id, or an `OuterRef` to one."""

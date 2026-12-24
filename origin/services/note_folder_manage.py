@@ -24,9 +24,10 @@ from django.db import transaction
 from origin.models.note.common_note_models import NoteFolderPermission
 from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.views.utils.note_acl_resync import resync_folder_subtree
-from origin.views.utils.note_folder_role import get_folder_role, is_team_member
+from origin.views.utils.note_folder_role import get_folder_role
 from origin.views.utils.note_role import ROLE_EDITOR, ROLE_OWNER
 from origin.views.utils.request_validators import as_int
+from origin.views.utils.scope_guards import is_live_team_member, team_standing
 
 NAME_MAX = 255
 VALID_VISIBILITIES = {
@@ -130,7 +131,9 @@ def create_team_folder(
     # Team membership gates a ROOT folder only. A subfolder is authorized by the role
     # on its parent, which is what lets an editor admitted through a share organize
     # the work inside it.
-    is_host_member = is_team_member(owning_team_id, user_id)
+    live, is_host_member = team_standing(owning_team_id, user_id)
+    if not live:
+        raise FolderRefused("You are not a member of this team.", 403)
     if parent_folder_id is None:
         if not is_host_member:
             raise FolderRefused("You are not a member of this team.", 403)
@@ -182,7 +185,7 @@ def rename_team_folder(*, team_id, user_id, folder_id, name) -> PersonalNoteFold
         raise FolderRefused("Folder not found.", 404)
     if not _can_write(get_folder_role(user_id, folder.folder_id, team_id)):
         raise FolderRefused("You do not have permission to modify this folder.", 403)
-    if not is_team_member(team_id, user_id):
+    if not is_live_team_member(team_id, user_id):
         raise FolderRefused("Only members of the owning team can manage this folder.", 403)
     folder.name = clean_name(name)
     folder.save(update_fields=["name", "ts_updated_at"])
@@ -316,7 +319,7 @@ def move_team_folder(
             raise FolderRefused("Only the folder's Owner may move it.", 403)
     elif not _can_write(role):
         raise FolderRefused("You do not have permission to modify this folder.", 403)
-    if not is_team_member(team_id, user_id):
+    if not is_live_team_member(team_id, user_id):
         raise FolderRefused("Only members of the owning team can manage this folder.", 403)
     check_team_move(
         user_id=user_id, folder=folder, owning_team_id=team_id, target_parent_id=target_parent_id
