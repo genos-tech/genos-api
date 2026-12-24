@@ -16,7 +16,7 @@ from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.skills.skill_models import Skill
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskComments
-from origin.services import content_reports, unified_writer
+from origin.services import content_reports, task_card_post, unified_writer
 from origin.services.unified_writer import task_comment_message_uuid
 from origin.tests.test_report_and_block import REPORTS, Base, paragraph
 
@@ -242,15 +242,45 @@ class WhatIsDeletedTests(DeleteBase):
         self.assertEqual(self.delete(self.support, report).status_code, 200)
         self.assertFalse(PersonalNoteMaster.objects.filter(pk=note.pk).exists())
 
+    def in_the_project_chat(self, body):
+        """A message of Viktor's in the project's chat that names the task."""
+        chat = Channel.objects.get(kind=ChannelKind.PM, legacy_chat_id=self.task.project_id)
+        message = self.message(channel=chat)
+        Message.objects.filter(pk=message.pk).update(task=self.task, body=body)
+        return ContentReport.objects.create(
+            team=self.team,
+            reporter=self.mika,
+            reported_user=self.viktor,
+            kind="message",
+            item_key=str(message.pk),
+            reason="spam",
+            audience="team",
+        )
+
+    def can_delete(self, report):
+        return self.call(self.editor, "get", f"{REPORTS}{report.pk}/").data["report"][
+            "canDeleteItem"
+        ]
+
     def test_a_tasks_card_is_not_deleted_without_its_task(self):
-        card = self.message()
-        Message.objects.filter(pk=card.pk).update(task=self.task)
-        report = self.report_message(message=card)
-        page = self.call(self.editor, "get", f"{REPORTS}{report.pk}/").data["report"]
-        self.assertIs(page["canDeleteItem"], False)
+        parts = task_card_post.header_parts(self.task.task_id, language_of=self.viktor.pk)
+        report = self.in_the_project_chat(parts[0])
+        self.assertIs(self.can_delete(report), False)
         res = self.delete(self.editor, report)
         self.assertEqual((res.status_code, res.data["code"]), (409, "cannot_delete"))
-        self.assertFalse(self.gone(card))
+        self.assertIsNone(Message.objects.get(pk=report.item_key).deleted_at)
+
+    def test_a_message_that_only_names_a_task_is_no_card(self):
+        elsewhere = self.message()
+        parts = task_card_post.header_parts(self.task.task_id, language_of=self.viktor.pk)
+        Message.objects.filter(pk=elsewhere.pk).update(task=self.task, body=parts[0])
+        for report in (
+            self.in_the_project_chat(paragraph("Idiot")),
+            self.report_message(message=elsewhere),
+        ):
+            self.assertIs(self.can_delete(report), True)
+            self.assertEqual(self.delete(self.editor, report).status_code, 200)
+            self.assertIsNotNone(Message.objects.get(pk=report.item_key).deleted_at)
 
     def test_the_text_of_a_skill_is_refused_and_the_report_stays_open(self):
         note = self.note()
