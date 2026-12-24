@@ -606,13 +606,15 @@ def _add_member_copy(response_data, message, request, request_body) -> None:
         response_data["_member_mentions"] = copy
 
 
-def _prefetched_messages(qs):
+def _prefetched_messages(qs, *, every_file=False):
     """Apply the prefetch set every messages serializer needs.
 
     Centralized so the delta endpoint and the single-message endpoint
     produce identical wire shapes — the legacy code's serialize divergence
     between `*SingleMessageView` and `*MessagesDeltaView` is exactly the
     class of bug this rewrite eliminates.
+
+    `every_file`: with the files only their uploader reads, for a caller that takes them out.
     """
     qs = qs.select_related(
         "sender",
@@ -626,7 +628,7 @@ def _prefetched_messages(qs):
     ).prefetch_related(
         "reactions__user",
         "mentions",
-        attachments_prefetch(reader_id=getattr(qs, "_reader_id", None)),
+        attachments_prefetch(reader_id=getattr(qs, "_reader_id", None), every_file=every_file),
     )
     # PM bubble "N comments" chip: the authoritative live comment count,
     # so it matches the thread's Comments tab instead of `reply_count`
@@ -800,7 +802,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         else:
             response_data["_v3_activities"] = activity_rows
         _add_member_copy(response_data, msg, request, body)
-        response_data.update(undelivered.room_keys(request, msg, words=True))
+        response_data.update(undelivered.answer_keys(request, msg, response_data))
         # Mentions of people outside the channel are dropped above and
         # never reach anyone — report them so the sender can offer to
         # add the person instead of the mention silently going nowhere.
@@ -998,7 +1000,7 @@ class MessageDetailView(AuthenticatedAPIView):
         ).first()
         response_data = MessageSerializer(message).data
         _add_member_copy(response_data, message, request, data)
-        response_data.update(undelivered.room_keys(request, message, words=True))
+        response_data.update(undelivered.answer_keys(request, message, response_data))
         return Response(response_data)
 
     def delete(self, request, message_id):

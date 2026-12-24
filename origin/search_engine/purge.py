@@ -176,6 +176,27 @@ def purge_chat(channel_id, kind) -> None:
         log.exception("Best-effort purge failed for chat %s", channel_id)
 
 
+def purge_own_chat_copies(user_id: str, channel_ids) -> None:
+    """The copies of these direct messages that only `user_id` finds (`own_chunk_id`), with their
+    threads: the account is gone."""
+    try:
+        from origin.models.chat.unified_models import ChannelKind
+        from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL, own_chunk_id
+
+        label = CHAT_TYPE_LABEL[ChannelKind.DM]
+        ids: list[str] = []
+        for channel_id in channel_ids:
+            ids += RagChunk.objects.filter(
+                entity_type="chat",
+                entity_id__startswith=f"{label}:{channel_id}",
+                chunk_id__startswith=own_chunk_id(user_id, ""),
+            ).values_list("chunk_id", flat=True)
+        if ids:
+            purge_chunks(ids)
+    except Exception:  # noqa: BLE001
+        log.exception("Best-effort purge of a deleted account's own chat copies failed")
+
+
 def purge_thread_summaries(triples) -> None:
     """Thread summaries deleted (MIP-1802): drop their `thread_summary:<kind>:<chat>:<thread>` chunk.
 

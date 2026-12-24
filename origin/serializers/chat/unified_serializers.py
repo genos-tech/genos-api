@@ -98,7 +98,9 @@ class MessageMentionSerializer(serializers.ModelSerializer):
         fields = ["id", "mentionedUserId", "viaGroupId", "tsCreated"]
 
 
-def attachments_prefetch(lookup: str = "attachments", reader_id=None) -> Prefetch:
+def attachments_prefetch(
+    lookup: str = "attachments", reader_id=None, *, every_file=False
+) -> Prefetch:
     """What every read path that serializes messages prefetches for their attachments (MIP-2729).
 
     `MessageAttachmentSerializer` reads each attachment's uploader, so a bare `"attachments"` prefetch left
@@ -111,7 +113,9 @@ def attachments_prefetch(lookup: str = "attachments", reader_id=None) -> Prefetc
     that is not loaded is one query per attachment again (`test_chat_attachment_uploader_queries` fails).
     """
     rows = MessageAttachment.objects.all()
-    if reader_id is not None:
+    if every_file:
+        rows = MessageAttachment.all_rows.all()
+    elif reader_id is not None:
         rows = MessageAttachment.all_rows.filter(Q(withheld=False) | Q(uploader_id=reader_id))
     return Prefetch(
         lookup,
@@ -123,6 +127,7 @@ def attachments_prefetch(lookup: str = "attachments", reader_id=None) -> Prefetc
             "original_name",
             "mime",
             "size_bytes",
+            "withheld",
             "ts_created_at",
             "uploader__id",
             "uploader__username",
