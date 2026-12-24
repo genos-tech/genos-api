@@ -1,8 +1,8 @@
-"""An edit that overlaps a delete leaves the deleted message with no text (MIP-3637).
+"""An edit that overlaps a delete leaves the deleted message with no text (MIP-3637), and two
+edits of one task comment leave it and its thread copy with the same text (MIP-3656).
 
-Every test runs the edit and the delete on two database connections with real commits. The delete
-starts while the edit is under way: after the edit has read the row, or before the delete's own
-commit.
+Every test runs the two writes on two database connections with real commits. The second starts
+while the first is under way.
 """
 
 import threading
@@ -141,7 +141,7 @@ class MessageEditBesideDeleteTests(EditBesideDeleteBase):
         self.assert_no_text(message.id)
 
 
-class CommentEditBesideDeleteTests(EditBesideDeleteBase):
+class CommentWithMirrorBase(EditBesideDeleteBase):
     def setUp(self):
         super().setUp()
         project = ProjectMaster.objects.create(
@@ -190,6 +190,8 @@ class CommentEditBesideDeleteTests(EditBesideDeleteBase):
             format="json",
         )
 
+
+class CommentEditBesideDeleteTests(CommentWithMirrorBase):
     def test_the_page_edit_when_the_delete_lands_after_it_read_the_comment(self):
         with self.delete_after(task_views, "_own_comment", self.delete):
             response = self.put()
@@ -219,3 +221,64 @@ class CommentEditBesideDeleteTests(EditBesideDeleteBase):
                 task_id=TASK_ID, comment_id=COMMENT_ID, body=NEW
             )
         self.assert_deleted_with_no_text()
+
+
+def _text(words):
+    return [{"type": "paragraph", "content": [{"type": "text", "text": words}]}]
+
+
+class CommentEditBesideEditTests(CommentWithMirrorBase):
+    """Two edits of one comment that overlap leave it and its thread copy with the same text
+    (MIP-3656)."""
+
+    def put_text(self, words):
+        client = APIClient()
+        client.force_authenticate(self.sender)
+        response = client.put(
+            "/api/v2/task/comment/",
+            {"task_id": TASK_ID, "comment_id": COMMENT_ID, "comment_body": _text(words)},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def tool_edit(self, words):
+        read = TaskComments.objects.get(pk=self.comment.pk)
+        self.assertIsNotNone(task_comment_manage.edit_comment(read, _text(words)))
+
+    def overlap(self, first, second):
+        """`second` starts on another connection when `first` has saved the comment and not yet
+        its thread copy. `first` goes on once `second` has finished, or after a moment if
+        `second` waits for it."""
+        real = unified_writer.update_task_comment_thread_reply
+        threads, errors = [], []
+
+        def second_first(**kwargs):
+            if not threads:
+                threads.append(None)  # `second` comes through here too
+                threads[0] = self.run_on_another_connection(lambda: second("second"), errors)
+                threads[0].join(2)
+            return real(**kwargs)
+
+        with mock.patch.object(unified_writer, "update_task_comment_thread_reply", second_first):
+            first("first")
+        self.assertTrue(threads, "the first edit never reached the thread copy")
+        threads[0].join(30)
+        self.assertFalse(threads[0].is_alive())
+        self.assertEqual(errors, [])
+
+    def assert_both_hold(self, words):
+        self.assertEqual(TaskComments.objects.get(pk=self.comment.pk).comment_body, _text(words))
+        mirror = Message.objects.get(pk=self.mirror.pk)
+        self.assertEqual((mirror.body, mirror.body_text), (_text(words), words))
+
+    def test_two_page_edits(self):
+        self.overlap(self.put_text, self.put_text)
+        self.assert_both_hold("second")
+
+    def test_a_page_edit_during_a_tool_edit(self):
+        self.overlap(self.tool_edit, self.put_text)
+        self.assert_both_hold("second")
+
+    def test_a_tool_edit_during_a_page_edit(self):
+        self.overlap(self.put_text, self.tool_edit)
+        self.assert_both_hold("second")

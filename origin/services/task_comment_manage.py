@@ -84,7 +84,8 @@ def soft_delete_comment(comment: TaskComments) -> int:
 
 def lock_live_comment(comment: TaskComments) -> TaskComments | None:
     """`comment`'s row, read again and locked until the transaction ends; None when it has been
-    deleted. An edit saves what this returns, so that it and a delete take turns (MIP-3637)."""
+    deleted. An edit saves what this returns, so that it and a delete take turns (MIP-3637), and
+    updates the thread's copy before it commits, so that two edits do too (MIP-3656)."""
     return (
         TaskComments.objects.select_for_update(no_key=True)
         .filter(pk=comment.pk, is_deleted=False)
@@ -109,11 +110,11 @@ def edit_comment(comment: TaskComments, body: list[dict[str, Any]]) -> list[str]
         before = mentioned_ids(comment.comment_body, team_id)
         comment.comment_body = body
         comment.save(update_fields=["comment_body", "ts_updated_at"])
+        mirror = unified_writer.update_task_comment_thread_reply(
+            task_id=int(comment.task_id), comment_id=int(comment.comment_id), body=body
+        )
     realtime_push.push_task_comment(comment.task_id, comment.comment_id, realtime_push.EDITED)
 
-    mirror = unified_writer.update_task_comment_thread_reply(
-        task_id=int(comment.task_id), comment_id=int(comment.comment_id), body=body
-    )
     added = sorted(mentioned_ids(body, team_id) - before)
     if not added or mirror is None or mirror.sender is None:
         return []
