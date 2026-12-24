@@ -1,0 +1,7 @@
+# MIP-3518 / MIP-3522 (flag AGENT_CHAT_WRITE_TOOLS, default off): the in-app `send_chat_message` and
+# `edit_chat_message` are declared and runnable, each behind its approval card.
+# On its own, this arm runs what the assistant does with the delete switch still off (t3522-chat-delete-off.yaml).
+arm: t3522-write
+overrides:
+    AGENT_CHAT_WRITE_TOOLS: true
+requires: []
