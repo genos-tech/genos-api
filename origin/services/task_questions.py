@@ -228,9 +228,7 @@ def record_answer(
     reply_comment_id: Any = None,
 ) -> dict[str, Any]:
     """`record_question_answer`: the answer, wherever the person gave it."""
-    from origin.search_engine.agent.tools.add_comment import (  # noqa: PLC0415
-        _run as add_comment,
-    )
+    from origin.search_engine.agent.tools.add_comment import _run as add_comment  # noqa: PLC0415
     from origin.search_engine.agent.tools.add_comment import _wrap_blocknote  # noqa: PLC0415
 
     task = _readable_task(task_id, ctx)
@@ -357,7 +355,9 @@ def _row(
         "decider_id": str(q.decider_id),
         "asked_by": str(q.asked_by_id) if q.asked_by_id else None,
         "asked_at": q.created_at.isoformat(),
-        "status": ("answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"),
+        "status": (
+            "answered" if q.answered_at else STATE_CLOSED_WITH_TASK if closed else "open"
+        ),
     }
     if q.recommendation:
         out["recommendation"] = wrap_workspace_content(q.recommendation)

@@ -23,10 +23,10 @@ _SAME_SCRIPT = {
     "kanji": r"[\u3005\u3400-\u4dbf\u4e00-\u9fff]",
     "han": None,
 }
-# Characters that are not seen (joiners, direction marks), Arabic short vowels and the stretching
-# line: a word is the same word with or without them.
 # Between the words of one entry: not a new line, which starts another block.
 _SPACE = r"[^\S\n]+"
+# Characters that are not seen (joiners, direction marks), Arabic short vowels and the stretching
+# line: a word is the same word with or without them.
 _UNSEEN = re.compile(
     r"[\u00ad\u061c\u0640\u064b-\u0652\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]"
 )
