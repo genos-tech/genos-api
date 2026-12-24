@@ -123,6 +123,10 @@ NOT_READ_BY_A_JOB = {
         HUDDLES_TOTAL_MONTHLY_MINUTES HUDDLES_WARN_AT_PERCENT
         LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL THROTTLE_HUDDLE_JOIN
     """),
+    "huddles' limit to some teams (MIP-3703): read only by the web service's huddle routes; the "
+    "check on reminder-tick counts and ends the calls of every team": _names("""
+        HUDDLES_ONLY_TEAMS
+    """),
     "Run now: the web server starts, times and limits its own child process (MIP-2457)": _names("""
         SCHEDULE_RUN_NOW_MAX_PROCS SCHEDULE_RUN_NOW_MODE SCHEDULE_RUN_NOW_TIMEOUT_S
         SCHEDULE_RUN_NOW_PER_HOUR PUBLIC_API_DAILY_RATE
