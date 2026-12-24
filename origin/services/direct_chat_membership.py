@@ -35,7 +35,7 @@ from origin.services.channel_scope import departures
 from origin.services.realtime_push import push_memberships_removed
 
 
-def _locked_pairs_of(user_id):
+def locked_pairs_of(user_id):
     """`user_id`'s direct-chat pairs, row-locked in a fixed order until the transaction ends.
 
     Two departures that bear on the same chat then run one after the other, and the second reads
@@ -72,7 +72,7 @@ def _live_teams(user_ids) -> dict[str, set[str]]:
 def kept_on_leaving(team_id, user_id) -> set:
     """The ids of the direct chats started in `team_id` that stay with `user_id` when they leave
     it: the two people share another live team. Call inside the departure's transaction."""
-    pairs = _locked_pairs_of(user_id)
+    pairs = locked_pairs_of(user_id)
     hosted = set(
         Channel.objects.filter(id__in=[p.channel_id for p in pairs], team_id=team_id).values_list(
             "id", flat=True
@@ -97,7 +97,7 @@ def end_unshared(user_id, *, account_deleted: bool = False) -> int:
     """
     from origin.services.chat_note_access import revoke_membership_roles
 
-    pairs = {p.channel_id: p for p in _locked_pairs_of(user_id)}
+    pairs = {p.channel_id: p for p in locked_pairs_of(user_id)}
     if not pairs:
         return 0
     rows = list(
@@ -173,6 +173,8 @@ def rehome_before_purge(team_id) -> int:
         # search ACL mark below makes the next reindex write their chunks again.
         Channel.objects.filter(id__in=channel_ids).update(team_id=target)
         Activity.objects.filter(channel_id__in=channel_ids).update(team_id=target)
+        # The stored time is about the team the chat was in.
+        ChannelDirectPair.objects.filter(channel_id__in=channel_ids).update(host_left_at=None)
         mark_channels_dirty(channel_ids)
         transaction.on_commit(lambda t=target: change_feed.bump_team(t), robust=True)
     return sum(len(ids) for ids in moves.values())

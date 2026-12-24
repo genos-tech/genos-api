@@ -582,6 +582,11 @@ def delete_account(user) -> dict:
         TeamMembers.objects.filter(attendee=user, is_deleted=False).update(
             is_deleted=True, ts_updated_at=timezone.now()
         )
+        # A queryset update sends no signal, so their direct chats are told here (MIP-3741).
+        from origin.services.direct_chat_host import record_departure
+
+        for team_id in left_team_ids:
+            record_departure(team_id, user.pk)
         # On no team now, so a direct chat stays with the other person only if they are on the
         # team it was started in, or never were (MIP-3736).
         from origin.services.direct_chat_membership import end_unshared

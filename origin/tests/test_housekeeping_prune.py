@@ -250,8 +250,9 @@ class TestPushAndOps(Base):
 class TestCommand(Base):
     def test_default_is_dry_run_and_prints_counts_only(self):
         text = self.run_cmd()
-        for name in hp.BY_NAME:
-            self.assertIn(f"{name}: would delete 0", text)
+        for s in hp.SETS:
+            verb = "delete" if s.blank is None else "clear"
+            self.assertIn(f"{s.name}: would {verb} 0", text)
 
     def test_only_and_unknown(self):
         from django.core.management.base import CommandError
