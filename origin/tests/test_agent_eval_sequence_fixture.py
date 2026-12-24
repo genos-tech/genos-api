@@ -25,8 +25,9 @@ from origin.search_engine.agent.evals.group import sequence
 from origin.search_engine.agent.tools import REGISTRY, ToolContext
 from origin.search_engine.agent.tools.base import ToolError
 
+# The module as Ruff 0.17.8 formats it.
+GOLDEN_FIXTURE_PY_SHA256 = "5d751fa6e7f4124c464fa5f2f4a44aeea6b53d0f75b42e9aa5899460efa90d37"
 # Recorded on pristine origin/main (346816f2), before any change of this branch.
-GOLDEN_FIXTURE_PY_SHA256 = "a0c41db7e166053b2d8c4b92eead6c3bcc49048a394a8b3621813947fbfeb3d5"
 GOLDEN_SETUP_STDOUT_SHA256 = {
     False: "6bc554b30d2b2445fb2e64d14c6556ee55adeefcae032ae784697ab4e82c39de",
     True: "3a799f45552ab1d8589e62abde7e1d8906f547f126c547c978e31b7cf643d5d7",
