@@ -19,6 +19,7 @@ from origin.serializers.chat.todo_serializers import (
     ToDoWindowGroupSerializer,
 )
 from origin.services import todo_items, todo_reminders
+from origin.services.create_correlation import KIND_TODO, create_once
 from origin.services.todo_schedule_claims import (
     claim_day,
     claim_day_and_create_item,
@@ -340,6 +341,16 @@ class ToDoGroupListView(AuthenticatedAPIView):
         )
 
 
+def _replay_item(request, item_id):
+    """The to-do an earlier create with this id made, if it is still the caller's."""
+    item = ToDoItem.objects.filter(item_id=item_id, group__user_id=request.user.id).first()
+    if item is None:
+        return None
+    return Response(
+        ToDoItemSerializer(item, context=_viewer(request)).data, status=status.HTTP_201_CREATED
+    )
+
+
 class ToDoItemListView(AuthenticatedAPIView):
     """POST /api/v2/todo/items/  → create an item (creates the group lazily).
 
@@ -349,9 +360,15 @@ class ToDoItemListView(AuthenticatedAPIView):
       * Parent must itself be a top-level item (no grandchildren).
       * Child inherits the parent's category — any `category_id` in the
         request body is ignored when `parent_item_id` is set.
+
+    With `correlation_id` (a UUID) the same request can be sent again: the answer is the item the
+    first one made (`services/create_correlation`).
     """
 
     def post(self, request):
+        return create_once(request, KIND_TODO, replay=_replay_item, create=self._create)
+
+    def _create(self, request, correlation):
         team_id = request.data.get("team_id")
         local_date = _parse_date(request.data.get("local_date"))
         title = (request.data.get("title") or "").strip()
@@ -374,6 +391,7 @@ class ToDoItemListView(AuthenticatedAPIView):
             return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            correlation.take()
             group = _get_or_create_group(team_id, request.user.id, local_date)
 
             parent_item = None
@@ -404,6 +422,7 @@ class ToDoItemListView(AuthenticatedAPIView):
                 sort_order=sort_order,
             )
             _recompute_group_completion(group.group_id)
+            correlation.done(item.item_id, group.team_id)
 
         return Response(
             ToDoItemSerializer(item, context=_viewer(request)).data, status=status.HTTP_201_CREATED

@@ -275,8 +275,10 @@ def delete_message(actor, message_id) -> Message:
             # Decrement the parent's reply_count via an F-expression so
             # the read-modify-write happens atomically in SQL. The
             # `gt=0` filter floors at 0 so a double-delete (e.g. via
-            # two clients) can't underflow.
+            # two clients) can't underflow. `.update()` skips `auto_now`, and the
+            # `?since=` delta finds the parent's new count by `ts_updated_at`.
             Message.objects.filter(pk=message.parent_id, reply_count__gt=0).update(
-                reply_count=F("reply_count") - 1
+                reply_count=F("reply_count") - 1,
+                ts_updated_at=timezone.now(),
             )
     return message

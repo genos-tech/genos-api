@@ -9,6 +9,7 @@ from apis.request_id import describe_exception, error_response
 from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
+from origin.services.create_correlation import KIND_NOTE, Taken, create_once
 from origin.services.note_delete import DeleteRefused, delete_note
 from origin.services.note_spaces import team_space_ids_among
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -186,8 +187,39 @@ def _may_nest_under(user_id, parent: dict) -> bool:
     return not team_space_ids_among([node], parent["team_id"])
 
 
+def _created_note(data):
+    """The create answer, from the note's serialized fields."""
+    return {
+        "teamId": data["team"],
+        "ownerId": data["owner"],
+        "noteType": NOTE_TYPE,
+        "noteId": data["note_id"],
+        "parentNoteId": data["parent_note_id"],
+        "folderId": data["folder_id"],
+        "title": data["title"],
+        "body": data["body"],
+        "tsCreated": data["ts_created_at"],
+        "tsUpdated": data["ts_updated_at"],
+    }
+
+
+def _replay_note(request, note_id):
+    """The note an earlier create with this id made, if the caller can still read it."""
+    if require_read_role(request.user.id, NOTE_TYPE, note_id):
+        return None
+    note = PersonalNoteMaster.objects.get(note_id=note_id)
+    return Response(
+        _created_note(PersonalNoteMasterSerializer(note).data), status=status.HTTP_201_CREATED
+    )
+
+
 class PersonalNoteMasterView(AuthenticatedAPIView):
     def post(self, request, *args, **kwargs):
+        """Create a note. With `correlation_id` (a UUID) the same request can be sent again: the
+        answer is the note the first one made (`services/create_correlation`)."""
+        return create_once(request, KIND_NOTE, replay=_replay_note, create=self._create)
+
+    def _create(self, request, correlation):
         request_user_id = request.user.id
 
         data = {
@@ -311,22 +343,13 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
             try:
                 # Wrap the database operations in a transaction
                 with transaction.atomic():
+                    correlation.take()
+
                     # First, create the main note
                     # The serializer's save() method will call its .create() method
                     serializer.save()
 
-                    note = {
-                        "teamId": serializer.data["team"],
-                        "ownerId": serializer.data["owner"],
-                        "noteType": NOTE_TYPE,
-                        "noteId": serializer.data["note_id"],
-                        "parentNoteId": serializer.data["parent_note_id"],
-                        "folderId": serializer.data["folder_id"],
-                        "title": serializer.data["title"],
-                        "body": serializer.data["body"],
-                        "tsCreated": serializer.data["ts_created_at"],
-                        "tsUpdated": serializer.data["ts_updated_at"],
-                    }
+                    note = _created_note(serializer.data)
 
                     # Second, create the associated role for that note
                     team_obj = TeamMaster.objects.get(team_id=data["team"])
@@ -348,6 +371,10 @@ class PersonalNoteMasterView(AuthenticatedAPIView):
                         body=note["body"],
                     )
 
+                    correlation.done(note["noteId"], data["team"])
+
+            except Taken:
+                raise
             except Exception as e:
                 # The cause goes to the log, not to the client (MIP-622).
                 return error_response(

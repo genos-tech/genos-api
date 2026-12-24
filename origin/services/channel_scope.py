@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db.models import F, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.team_models import ExternalGrant
@@ -172,6 +172,26 @@ def chat_member_rows(channel: Channel):
             ).values("attendee_id")
         )
     return rows
+
+
+def chat_member_counts(channel_ids) -> dict:
+    """`{channel_id: how many rows chat_member_rows(channel) holds}`, in one query for all of them.
+    A chat with none is left out. The same rule as `chat_member_rows`: change the two together."""
+    on_project = ProjectMembers.objects.filter(
+        project_id=OuterRef("channel__project_id"), attendee_id=OuterRef("user_id")
+    )
+    return dict(
+        ChannelMember.objects.filter(
+            ~Q(channel__kind=ChannelKind.PM) | Exists(on_project),
+            channel_id__in=channel_ids,
+            is_deleted=False,
+            user__is_deleted=False,
+        )
+        .values("channel_id")
+        .annotate(n=Count("id"))
+        .order_by()
+        .values_list("channel_id", "n")
+    )
 
 
 def _readable_chats(user_id, in_team: Q):
