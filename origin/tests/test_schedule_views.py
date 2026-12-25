@@ -605,7 +605,7 @@ class TestRunNow(ScheduleViewBase):
         self.assertEqual(res.data["status"], "failed")
         self.assertNotIn("secret detail", str(res.data))
         row = self.client.get(LIST + self.q).data["schedules"][0]
-        self.assertEqual(row["lastError"], "RuntimeError")
+        self.assertEqual(row["lastError"], schedules.RUN_ERROR_SENTENCE)
         self.assertNotIn("secret detail", str(row))
 
     def test_a_schedule_whose_job_was_removed_says_so(self):

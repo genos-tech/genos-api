@@ -813,7 +813,7 @@ class RunDueTests(ScheduleBase):
         sched.refresh_from_db()
         self.assertEqual((summary.failed, summary.ran), (1, 0))
         self.assertEqual(sched.last_status, "failed")
-        self.assertEqual(sched.last_error, "RuntimeError")
+        self.assertEqual(sched.last_error, schedules.RUN_ERROR_SENTENCE)
         self.assertEqual(sched.consecutive_failures, 1)
         self.assertTrue(sched.enabled)
         self.assertEqual(sched.next_run_at, utc(2026, 11, 10))
@@ -878,7 +878,9 @@ class RunDueTests(ScheduleBase):
         good.refresh_from_db()
         self.assertEqual((summary.failed, summary.ran), (1, 1))
         self.assertEqual(good.last_status, "ok")
-        self.assertEqual(MemberSchedule.objects.get(name="sql").last_error, "DataError")
+        self.assertEqual(
+            MemberSchedule.objects.get(name="sql").last_error, schedules.RUN_ERROR_SENTENCE
+        )
 
     def test_an_unknown_job_key_is_a_failed_run_not_a_crash(self):
         sched = self.make(due_at=SCHEDULED)
@@ -902,7 +904,9 @@ class RunDueTests(ScheduleBase):
         with mock.patch.object(schedule_delivery, "deliver", side_effect=ValueError("inbox down")):
             schedules.run_due(NOW)
         sched.refresh_from_db()
-        self.assertEqual((sched.last_status, sched.last_error), ("failed", "ValueError"))
+        self.assertEqual(
+            (sched.last_status, sched.last_error), ("failed", schedules.RUN_ERROR_SENTENCE)
+        )
 
     def test_a_bookkeeping_fault_logs_an_error_and_the_tick_goes_on(self):
         self.make(name="a", due_at=SCHEDULED)
@@ -1001,7 +1005,9 @@ class RunNowTests(ScheduleBase):
         with self.assertLogs("origin.schedules", level="WARNING"):
             result = schedules.run_now(self.ctx, sched.pk)
         sched.refresh_from_db()
-        self.assertEqual((result["status"], result["error"]), ("failed", "RuntimeError"))
+        self.assertEqual(
+            (result["status"], result["error"]), ("failed", schedules.RUN_ERROR_SENTENCE)
+        )
         self.assertEqual(sched.consecutive_failures, 2)
         self.assertTrue(sched.enabled)
         self.assertEqual(sched.last_status, "failed")
@@ -1136,7 +1142,7 @@ class RunRightAwayTests(ScheduleBase):
         with self.assertLogs("origin.schedules", level="WARNING"):
             with self.assertRaises(schedules.ScheduleError) as caught:
                 self.go(job="boom")
-        self.assertEqual(str(caught.exception), "RuntimeError")
+        self.assertEqual(str(caught.exception), schedules.RUN_ERROR_SENTENCE)
         self.assertEqual(MemberSchedule.objects.count(), 0)
 
     def test_a_refused_parameter_runs_nothing_and_saves_nothing(self):
