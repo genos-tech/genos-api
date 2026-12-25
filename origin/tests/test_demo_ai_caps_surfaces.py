@@ -24,7 +24,7 @@ from rest_framework.test import APIClient, APIRequestFactory
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.search_engine.quota import resolve_effective_tier
-from origin.services import demo_ai_limits
+from origin.services import demo_ai_limits, schedule_strings
 from origin.services.report_ai import llm
 from origin.services.schedule_jobs import run_skill
 from origin.tests.spend_limit_support import over_the_monthly_budget, over_the_team_ceiling
@@ -105,7 +105,7 @@ class ReportAndSkillTests(_Base):
                 run_skill._skip_code(str(self.demo.id), settings_ok), llm.SKIP_DEMO_LIMIT
             )
             self.assertEqual(run_skill._skip_code(str(self.pro.id), settings_ok), "")
-        self.assertIn("free account", run_skill._SKIPPED["demo_limit"])
+        self.assertIn("free account", schedule_strings.words("en")["demo_limit"])
 
     def test_a_demo_user_within_the_cap_runs(self):
         with (
