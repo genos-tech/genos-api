@@ -31,6 +31,7 @@ from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
 from origin.search_engine.team_reindex import mark_indexing
 from origin.services import (
+    daily_totals,
     demo_v2,
     mfa,
     passkeys,
@@ -51,7 +52,7 @@ from origin.services.demo_seeder import (
 from origin.services.security_events import record_security_event, typed_address_label
 from origin.services.session_auth import SessionJWTAuthentication, session_is_current
 from origin.services.session_tokens import SessionRefreshToken
-from origin.services.throttles import AuthThrottle, WindowRateThrottle
+from origin.services.throttles import AuthThrottle, WindowRateThrottle, count_use
 from origin.views.utils.request_validators import body_object
 
 from .base_auth_api_view import AuthenticatedAPIView
@@ -294,12 +295,14 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
             password_hash = make_password(serializer.validated_data["password"])
             if existing.is_deleted or existing.is_system_user:
                 pass  # no inbox to tell; the answer is still the same
-            elif raw := _sign_up_again(
-                existing, serializer.validated_data["username"], password_hash
+            elif not _awaits_verification(existing):
+                _send_existing_account_notice(existing)
+            elif _may_mail_verification(existing) and (
+                raw := _sign_up_again(
+                    existing, serializer.validated_data["username"], password_hash
+                )
             ):
                 _send_verification_email_after_response(existing, raw)
-            else:
-                _send_existing_account_notice(existing)
             return Response(
                 {
                     "message": "verification_email_sent",
@@ -607,6 +610,7 @@ class DemoSignInView(APIView):
     throttle_classes = [DemoSignInThrottle]
 
     def post(self, request: Request):
+        daily_totals.spend("demo_signins", settings.DEMO_SIGNINS_PER_DAY, "Demo sign-ins")
         short = uuid.uuid4().hex[:8]
         email = f"demo+{short}@genos.app"
         lang = _demo_language(request)
@@ -1389,6 +1393,18 @@ def _issue_verification_token(user) -> str:
     return raw
 
 
+def _awaits_verification(user) -> bool:
+    return (
+        user.primary_auth_provider == "email" and not user.is_email_verified and not user.is_deleted
+    )
+
+
+def _may_mail_verification(user) -> bool:
+    """Five verification mails an hour to one account, whoever asks for them. A caller over it is
+    told nothing: the answer stays the same, and the last mail's link stays good."""
+    return count_use("verification_mail", str(user.pk), "5/hour") <= 0
+
+
 def _sign_up_again(user, username: str, password_hash: str) -> str | None:
     """A sign-up for an account whose address nobody has verified yet: the newest sign-up counts,
     so its password, name and accepted terms replace the earlier ones. Returns the token for its
@@ -1399,7 +1415,7 @@ def _sign_up_again(user, username: str, password_hash: str) -> str | None:
     """
     with transaction.atomic():
         fresh = User.objects.select_for_update().get(pk=user.pk)
-        if fresh.primary_auth_provider != "email" or fresh.is_email_verified or fresh.is_deleted:
+        if not _awaits_verification(fresh):
             return None
         fresh.username = username
         fresh.password = password_hash
@@ -1529,11 +1545,7 @@ class ResendVerificationView(APIView):
         email = serializer.validated_data["email"]
 
         user = User.objects.with_email(email).filter(is_deleted=False).first()
-        if (
-            user is not None
-            and user.primary_auth_provider == "email"
-            and not user.is_email_verified
-        ):
+        if user is not None and _awaits_verification(user) and _may_mail_verification(user):
             raw = _issue_verification_token(user)
             _send_verification_email_after_response(user, raw)
         return Response(status=status.HTTP_200_OK)

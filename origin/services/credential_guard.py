@@ -29,7 +29,7 @@ Two detectors feed one reaction.
 
 A suspension is reversible and is not a revocation: nothing about the credential is deleted, and a
 revoked one is never touched. Only a key or a connected app is paused; a person's own browser session
-is not (the sign-in throttles and the alerts cover it).
+is not (the sign-in throttles cover it, and `session_read_volume` alerts on what it reads).
 
 Every function here never raises: a detector must not turn a request into a 500. With the throttle
 cache down nothing is counted.
@@ -598,11 +598,19 @@ def _refusal_category(response) -> str | None:
         return None
 
 
+def _size(response) -> int:
+    if not getattr(response, "streaming", False):
+        return len(response.content)
+    length = response.get("Content-Length", "")
+    return int(length) if length.isdecimal() else 0
+
+
 class ReadVolumeMiddleware:
     """Counts what a key or connected app reads: every successful GET of the public API, and every
     MCP request. The size is the response body's length in characters' worth of bytes; a streamed
     response has none and counts as a call only. A 429 is not a read; it is counted apart
-    (`note_limit_refusal`)."""
+    (`note_limit_refusal`). Every other successful answer to a signed-in person is counted by
+    `session_read_volume`."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -627,6 +635,10 @@ class ReadVolumeMiddleware:
                 if credential is not None:
                     size = 0 if getattr(response, "streaming", False) else len(response.content)
                     note_read(request, credential, size)
+            elif 200 <= response.status_code < 300:
+                from origin.services import session_read_volume  # noqa: PLC0415
+
+                session_read_volume.note(request, _size(response))
         except Exception:
             logger.exception("security.read_volume middleware failed")
         return response

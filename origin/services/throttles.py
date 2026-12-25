@@ -237,6 +237,41 @@ def parse_rate(rate: str) -> tuple[int, int]:
     return int(num), _PERIODS[period.strip()[0]]
 
 
+def _count(cache, key: str, cost: int, duration: int) -> int:
+    """Add `cost` to the window `key` and return its count."""
+    # The key almost always exists (every request but the first of a window), so ask for the INCR
+    # first: one Redis round trip, not the add-then-incr pair this used to cost on every request
+    # (MIP-2727: two throttles on every request, two trips each).
+    try:
+        return cache.incr(key, cost)
+    except ValueError:
+        pass  # no such key: the first request of this window
+    # A second past the window so a request at its last instant
+    # can't find the key gone before its own INCR lands.
+    if cache.add(key, cost, duration + 1):
+        return cost
+    try:
+        return cache.incr(key, cost)
+    except ValueError:
+        # Expired between the add and the incr: this is the first
+        # request of what's left of the window.
+        cache.set(key, cost, duration + 1)
+        return cost
+
+
+def count_use(scope: str, who: str, rate: str) -> int:
+    """How many times over `rate` this use of `scope` by `who` is: 0 or less is within it. For a
+    limit that a view checks itself, after its throttles have let the request in. Counts as spent
+    while the cache is down, like the other limits on what a stranger can start."""
+    allowed, duration = parse_rate(rate)
+    try:
+        key = f"throttle:{scope}:{who}:{int(time.time() // duration)}"
+        return _count(throttle_cache(breaker=False), key, 1, duration) - allowed
+    except CACHE_ERRORS:
+        logger.warning("throttle.cache_unavailable scope=%s action=refuse", scope)
+        return 2
+
+
 class WindowRateThrottle(BaseThrottle):
     """Per-user count in fixed windows; anonymous requests pass (they are
     the per-IP throttles' job). Fail open unless `fail_closed`.
@@ -304,25 +339,7 @@ class WindowRateThrottle(BaseThrottle):
         return f"throttle:{self.scope}:{user.pk}:{window}"
 
     def _hit(self, key, cost: int) -> int:
-        cache = self.cache
-        # The key almost always exists (every request but the first of a window), so ask for the INCR
-        # first: one Redis round trip, not the add-then-incr pair this used to cost on every request
-        # (MIP-2727: two throttles on every request, two trips each).
-        try:
-            return cache.incr(key, cost)
-        except ValueError:
-            pass  # no such key: the first request of this window
-        # A second past the window so a request at its last instant
-        # can't find the key gone before its own INCR lands.
-        if cache.add(key, cost, self.duration + 1):
-            return cost
-        try:
-            return cache.incr(key, cost)
-        except ValueError:
-            # Expired between the add and the incr: this is the first
-            # request of what's left of the window.
-            cache.set(key, cost, self.duration + 1)
-            return cost
+        return _count(self.cache, key, cost, self.duration)
 
     def wait(self):
         if self._cache_was_down:

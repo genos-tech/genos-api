@@ -3014,6 +3014,17 @@ SECURITY_READ_CHARS_PER_DAY = int(os.environ.get("SECURITY_READ_CHARS_PER_DAY", 
 # Refusals (429) of one key or app within an hour that raise an alert. Hitting the daily plan limit
 # alerts at once.
 SECURITY_READ_REFUSALS_PER_HOUR = int(os.environ.get("SECURITY_READ_REFUSALS_PER_HOUR", "30"))
+
+# What a signed-in person's own apps read in an hour and a day before the operator is told
+# (MIP-3813, `origin/services/session_read_volume`). Alert only; 0 is off.
+SECURITY_SESSION_CALLS_PER_HOUR = int(os.environ.get("SECURITY_SESSION_CALLS_PER_HOUR", "15000"))
+SECURITY_SESSION_CALLS_PER_DAY = int(os.environ.get("SECURITY_SESSION_CALLS_PER_DAY", "100000"))
+SECURITY_SESSION_MB_PER_HOUR = int(os.environ.get("SECURITY_SESSION_MB_PER_HOUR", "1000"))
+SECURITY_SESSION_MB_PER_DAY = int(os.environ.get("SECURITY_SESSION_MB_PER_DAY", "5000"))
+
+# All callers together, a UTC day (MIP-3826, `origin/services/daily_totals`). 0 is off.
+DEMO_SIGNINS_PER_DAY = int(os.environ.get("DEMO_SIGNINS_PER_DAY", "500"))
+CONTACT_MAILS_PER_DAY = int(os.environ.get("CONTACT_MAILS_PER_DAY", "200"))
 # Log, without alerting, when a key or app is used from an address not seen for it in 30 days, so
 # the noise can be counted before an alert is built.
 SECURITY_NEW_ADDRESS_SHADOW = (

@@ -305,6 +305,15 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
         self.assertEqual(same[-1], 429)
         self.assertNotIn(429, same[:-1] + apart + mapped)
 
+    def test_a_count_a_view_makes_itself(self):
+        over = [throttles.count_use("x", "a", "2/hour") for _ in range(4)]
+        self.assertEqual(over, [-1, 0, 1, 2])
+        self.assertEqual(throttles.count_use("x", "b", "2/hour"), -1)
+        self.now += 3600
+        self.assertEqual(throttles.count_use("x", "a", "2/hour"), -1)
+        with self.dead_cache():
+            self.assertGreater(throttles.count_use("x", "a", "2/hour"), 0)
+
     def test_sign_in_still_counts_when_the_cache_is_up(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with mock.patch.object(SignInBurstThrottle, "rate", "1/min"):
