@@ -44,12 +44,15 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs
 
+from django.db.models import Q
+
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools.base import ToolError
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
 from origin.services.task_number_alias import with_display_id
+from origin.views.utils.scope_guards import shared_projects_open_from
 
 # `/workspace/tasks/project/5/task/42`, with or without a trailing
 # `/comment/3`. Anchored on `/task/` so the project id can't be mistaken
@@ -77,7 +80,25 @@ def _checked_text(ref) -> str:
     return text
 
 
-def resolve_task_ref(ref, team_id: str, user_id: str | None = None) -> int:
+def _shared_task_ids(code: str, number: int, team_id: str, user_id: str) -> set[int]:
+    """The tasks `code-number` names in the projects shared with the team that `user_id` can
+    open there."""
+    found: set[int] = set()
+    for owner_team_id, project_ids in shared_projects_open_from(user_id, team_id).items():
+        found.update(
+            with_display_id(TaskMaster.objects, code, number)
+            .filter(
+                live_tasks_q(),
+                team_id=owner_team_id,
+                project_id__in=project_ids,
+                is_deleted=False,
+            )
+            .values_list("task_id", flat=True)
+        )
+    return found
+
+
+def resolve_task_ref(ref, team_id: str, user_id: str | None = None, *, shared: bool = False) -> int:
     """`ref` -> a task id, or `ToolError` naming what we tried.
 
     The error text is written for a model to act on, not a human to
@@ -87,6 +108,9 @@ def resolve_task_ref(ref, team_id: str, user_id: str | None = None) -> int:
     With `user_id`, a display id whose task that user cannot open answers exactly like a code
     nobody has (MIP-1957): the tool it is passed to would otherwise say "Not authorized ... task
     12345", which confirms a hidden project's code and hands over a task id.
+
+    `shared` is for a tool that only reads: a display id the team has no task for is then looked
+    up in the projects other teams shared with it.
     """
     if isinstance(ref, int):
         return ref
@@ -129,6 +153,14 @@ def resolve_task_ref(ref, team_id: str, user_id: str | None = None) -> int:
             task_id = row[0]
             if user_id is not None and str(user_id) not in task_acl_user_ids(*row[1:]):
                 task_id = None
+        if task_id is None and shared and user_id is not None:
+            found = _shared_task_ids(code, number, team_id, str(user_id))
+            if len(found) > 1:
+                raise ToolError(
+                    f"{text} names more than one task in the projects shared with this team. "
+                    "Pass the task's URL or numeric id."
+                )
+            task_id = next(iter(found), None)
         if task_id is None:
             raise ToolError(
                 f"No task {text} in this team. Check the project code, or find "
@@ -149,12 +181,13 @@ def resolve_task_ref(ref, team_id: str, user_id: str | None = None) -> int:
 NO_SUCH_MILESTONE_ID = 2**31 - 1
 
 
-def resolve_milestone_ref(ref, team_id: str, *, quiet: bool = False):
+def resolve_milestone_ref(ref, team_id: str, *, quiet: bool = False, reader_id: str | None = None):
     """`ref` -> a milestone id (int), or `''` when `ref` is `''`.
 
     A milestone is also a task, and people name it by that task's display id
     (`MIP-617`) or URL, neither of which is the milestone id the tools take.
-    Those two resolve to the backing task, then to its milestone, team-scoped.
+    Those two resolve to the backing task, then to its milestone, team-scoped. With `reader_id`
+    (a tool that only reads), a shared project's milestone resolves too.
 
     Rules that keep existing callers unchanged:
     * a bare number (`98`, `#98`) is a MILESTONE id, never a backing task id;
@@ -191,9 +224,18 @@ def resolve_milestone_ref(ref, team_id: str, *, quiet: bool = False):
     try:
         task_id = resolve_task_ref(text, team_id)
     except ToolError as exc:
-        return _fail(str(exc))
+        if reader_id is None:
+            return _fail(str(exc))
+        try:
+            task_id = resolve_task_ref(text, team_id, reader_id, shared=True)
+        except ToolError:
+            return _fail(str(exc))
+    in_reach = Q(team_id=team_id)
+    if reader_id is not None:
+        for owner_team_id, project_ids in shared_projects_open_from(reader_id, team_id).items():
+            in_reach |= Q(team_id=owner_team_id, project_id__in=project_ids)
     milestone_id = (
-        MilestoneMaster.objects.filter(task_id=task_id, team_id=team_id, is_deleted=False)
+        MilestoneMaster.objects.filter(in_reach, task_id=task_id, is_deleted=False)
         .values_list("milestone_id", flat=True)
         .first()
     )

@@ -25,6 +25,7 @@ from origin.views.utils.note_role import (
     ROLE_EDITOR,
     get_effective_role,
 )
+from origin.views.utils.scope_guards import shared_task_notes_q
 
 _MODELS = {"personal": PersonalNoteMaster, "task": TaskNoteMaster, "chat": ChatNoteMaster}
 _CODES = {"personal": NOTE_TYPE_PERSONAL, "task": NOTE_TYPE_TASK, "chat": NOTE_TYPE_CHAT}
@@ -47,14 +48,26 @@ def note_not_found(note_id: int, *, exists: bool = False) -> ToolError:
     return ToolForbidden(message) if exists else ToolError(message)
 
 
-def load_readable_note(args: dict[str, Any], ctx: ToolContext) -> NoteRef:
+def _shared_task_note(family: str, note_id: int, ctx: ToolContext) -> bool:
+    """A task note of a project shared with the team, as the team's Notes list shows it."""
+    if family != "task":
+        return False
+    shared = shared_task_notes_q(ctx.user_id, ctx.team_id)
+    return shared is not None and TaskNoteMaster.objects.filter(shared, note_id=note_id).exists()
+
+
+def load_readable_note(args: dict[str, Any], ctx: ToolContext, *, reading: bool = False) -> NoteRef:
+    """`reading`: for a tool that changes nothing, which also opens a shared project's task note."""
     note_type = normalize_note_type(args.get("note_type"))
     family = "personal" if note_type in PERSONAL_FAMILY else note_type
     note_id = as_int(args.get("note_id"), "note_id")
     note = _MODELS[family].objects.filter(note_id=note_id).first()
     if (
         note is None
-        or str(getattr(note, "team_id", "") or "") != ctx.team_id
+        or (
+            str(getattr(note, "team_id", "") or "") != ctx.team_id
+            and not (reading and _shared_task_note(family, note_id, ctx))
+        )
         or not may_read_note(
             user_id=ctx.user_id,
             note_type_code=_CODES[family],

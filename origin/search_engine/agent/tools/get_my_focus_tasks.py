@@ -41,7 +41,7 @@ from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliverySt
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
@@ -69,7 +69,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if delivery is not None and delivery not in _DELIVERY_FILTERS:
         raise ToolError(f"`delivery` must be one of {list(_DELIVERY_FILTERS)} (got {delivery!r}).")
 
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     today = today_for_user_id(ctx.user_id)
 
@@ -79,7 +80,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # rows out of view before the sort runs.
     pool_cap = min(max(limit * 5, 50), 100)
     qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        reach.rows(),
         assignee_id=ctx.user_id,
         project_id__in=member_project_ids,
         is_deleted=False,
@@ -87,7 +88,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ).select_related("project")
     if ancestor_rule.enabled():
         # MIP-1413: a task under a Closed or Deleted ancestor reads as Closed: not focus work.
-        rule = ancestor_rule.rule_for_projects(member_project_ids, ctx.team_id)
+        rule = reach.ancestor_rule(member_project_ids)
         qs = ancestor_rule.with_effective_status(qs, rule).exclude(
             eff_status__in=_INACTIVE_STATUSES
         )

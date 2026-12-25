@@ -3209,11 +3209,13 @@ def resolve_references(
     Raises `ToolError` for a reference that names nothing. `args` is untouched.
     """
     args = dict(args)
+    # A tool that only reads also resolves what a shared project holds.
+    reader_id = None if tool.write else user_id
     for arg in (*tool.task_ref_args, *(tool.parity_task_ref_args if parity_on() else ())):
         if arg in args and args[arg] is not None:
             if args[arg] == "" and arg in tool.clearable_task_ref_args:
                 continue
-            args[arg] = resolve_task_ref(args[arg], team_id, user_id)
+            args[arg] = resolve_task_ref(args[arg], team_id, user_id, shared=reader_id is not None)
     for arg in tool.note_ref_args:
         if arg in args and args[arg] is not None:
             note_id, note_type = resolve_note_ref(args[arg], team_id)
@@ -3239,7 +3241,9 @@ def resolve_references(
                 args["note_type"] = note_type
     for arg in tool.milestone_ref_args:
         if arg in args and args[arg] is not None:
-            args[arg] = resolve_milestone_ref(args[arg], team_id, quiet=tool.quiet_milestone_refs)
+            args[arg] = resolve_milestone_ref(
+                args[arg], team_id, quiet=tool.quiet_milestone_refs, reader_id=reader_id
+            )
     for list_arg, item_key in tool.nested_milestone_ref_args:
         entries = args.get(list_arg)
         if isinstance(entries, list):

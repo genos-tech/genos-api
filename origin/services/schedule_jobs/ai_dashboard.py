@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -301,7 +302,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         if kind == "milestone":
             if params.get("milestone_id") is None:
                 raise _public("This dashboard needs a milestone: choose one in the schedule.")
-            summary = GET_MILESTONE_SUMMARY.run({"milestone_id": params["milestone_id"]}, ctx)
+            summary = GET_MILESTONE_SUMMARY.run(
+                {"milestone_id": params["milestone_id"]}, replace(ctx, own_team_only=True)
+            )
             milestone = MilestoneMaster.objects.get(milestone_id=params["milestone_id"])
             work = TaskMaster.objects.filter(milestone_work_q(milestone)).values("task_id")
             name = summary.get("title") or "Milestone"
@@ -333,7 +336,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         elif kind == "project":
             if params.get("project_id") is None:
                 raise _public("This dashboard needs a project: choose one in the schedule.")
-            summary = GET_PROJECT_SUMMARY.run({"project_id": params["project_id"]}, ctx)
+            summary = GET_PROJECT_SUMMARY.run(
+                {"project_id": params["project_id"]}, replace(ctx, own_team_only=True)
+            )
             work = TaskMaster.objects.filter(
                 live_tasks_q(),
                 team_id=ctx.team_id,

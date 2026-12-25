@@ -43,6 +43,7 @@ import uuid
 from typing import Any
 
 from django.conf import settings
+from django.db.models import Q
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message
 from origin.models.note.task_note_models import TaskNoteMaster
@@ -51,6 +52,7 @@ from origin.search_engine.agent.acl import may_read_note, task_note_acl_user_ids
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.chunkers.base import NOTE_TYPE_TASK
 from origin.services.channel_scope import can_read_chat
+from origin.views.utils.scope_guards import shared_task_notes_q
 
 FLAG = "AGENT_FETCH_TASK_ANCHORS"
 
@@ -118,12 +120,15 @@ def _chat_anchor(task: TaskMaster, ctx: ToolContext) -> dict[str, str] | None:
 
 def _note_anchors(task: TaskMaster, ctx: ToolContext) -> list[dict[str, str]]:
     out = []
-    notes = TaskNoteMaster.objects.filter(task_id=task.task_id, team_id=ctx.team_id).order_by(
-        "note_id"
-    )
+    # On a task of a shared project, the notes the team's Notes list shows for it.
+    if str(task.team_id or "") == str(ctx.team_id):
+        in_team = Q(team_id=ctx.team_id)
+    else:
+        in_team = shared_task_notes_q(ctx.user_id, ctx.team_id)
+        if in_team is None:
+            return out
+    notes = TaskNoteMaster.objects.filter(in_team, task_id=task.task_id).order_by("note_id")
     for note in notes:
-        if str(note.team_id or "") != str(ctx.team_id):
-            continue
         # What `fetch_note` opens ...
         allowed = task_note_acl_user_ids(
             owner_id=note.owner_id, project_id=note.project_id, note_id=note.note_id

@@ -24,6 +24,7 @@ backing rows are left out: a milestone is not a task of the work.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -81,7 +82,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if project_id is None:
         raise _public("This report needs a project: choose one in the schedule.")
     try:
-        summary = GET_PROJECT_SUMMARY.run({"project_id": project_id}, ctx)
+        summary = GET_PROJECT_SUMMARY.run(
+            {"project_id": project_id}, replace(ctx, own_team_only=True)
+        )
     except ToolError as exc:
         # The tool's sentences name no content ("not found", "not a member of that project").
         raise _public(str(exc)[:200]) from None

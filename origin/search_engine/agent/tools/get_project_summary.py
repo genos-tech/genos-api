@@ -20,7 +20,7 @@ from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import open_from_here, read_reach
 from origin.services.hidden_scope import project_hidden_from
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import today_for_user_id
@@ -41,7 +41,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except ProjectMaster.DoesNotExist:
         raise ToolError(f"Project {project_id} not found.")
 
-    if str(getattr(project, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, project.team_id, project.project_id):
         # The words of a missing one, so a guessed id does not say which projects exist in
         # other teams (MIP-1519). Only the class differs: it counts toward the MCP refusal
         # alarm. Same pattern as `milestone_access.load_project`.
@@ -52,14 +52,14 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # counts toward the refusal alarm.
         raise ToolForbidden(f"Project {project_id} not found.")
 
-    if project_id not in member_or_owned_project_ids(ctx):
+    if project_id not in read_reach(ctx).project_ids:
         raise ToolForbidden(
             f"Not authorized to access project {project_id}. You are not a member of that project."
         )
 
     # --- Aggregate counts. ---
     qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        team_id=project.team_id,
         project_id=project_id,
         is_deleted=False,
         is_init_task=False,
@@ -68,7 +68,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # MIP-1478: with the flag, each task is read by its effective status (see `ancestor_rule`). Off:
     # `rule is None`, the code path is what it was.
     rule = (
-        ancestor_rule.rule_for_projects({project_id}, ctx.team_id)
+        ancestor_rule.rule_for_projects({project_id}, project.team_id)
         if ancestor_rule.enabled()
         else None
     )

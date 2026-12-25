@@ -31,7 +31,7 @@ from django.utils import timezone
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.services.task_status_values import FINISHED_STATUSES
 
@@ -55,7 +55,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         limit = _DEFAULT_LIMIT
     limit = max(1, min(limit, _MAX_LIMIT))
 
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     raw_project_id = args.get("project_id")
     scoped_project_id: int | None = None
@@ -77,7 +78,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     cutoff = now - timedelta(days=stale_days)
 
     stale_qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        reach.rows(),
         project_id__in=scoped_project_ids,
         is_deleted=False,
         is_init_task=False,
@@ -85,7 +86,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ).filter(Q(last_progress_at__isnull=True) | Q(last_progress_at__lt=cutoff))
     if ancestor_rule.enabled():
         # MIP-1478: a task under a Closed or Deleted ancestor reads as Closed: not stale work.
-        rule = ancestor_rule.rule_for_projects(scoped_project_ids, ctx.team_id)
+        rule = reach.ancestor_rule(scoped_project_ids)
         stale_qs = ancestor_rule.with_effective_status(stale_qs, rule).exclude(
             eff_status__in=FINISHED_STATUSES
         )

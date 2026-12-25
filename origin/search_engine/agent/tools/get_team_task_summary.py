@@ -30,7 +30,7 @@ from django.db.models import Count, Q
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext
-from origin.search_engine.agent.tools.project_scope import member_or_owned_projects
+from origin.search_engine.agent.tools.project_scope import read_reach, readable_projects
 from origin.services.user_time import today_for_user_id
 
 _STATUS_LABELS = ["Open", "WIP", "Blocked", "Pending", "Closed", "Rejected", "Deleted"]
@@ -43,12 +43,13 @@ _PER_PROJECT_LIMIT = 10
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_projects = list(member_or_owned_projects(ctx).values_list("project_id", "project_name"))
+    reach = read_reach(ctx)
+    member_projects = list(readable_projects(reach).values_list("project_id", "project_name"))
     member_project_ids = {pid for pid, _ in member_projects}
     project_name_by_id: dict[int, str | None] = {pid: name for pid, name in member_projects}
 
     base_qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        reach.rows(),
         project_id__in=member_project_ids,
         is_deleted=False,
         is_init_task=False,
@@ -58,7 +59,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # reads as Deleted is counted in `Deleted`, where a task whose own status is Deleted already is.
     sf = "status"
     if ancestor_rule.enabled():
-        rule = ancestor_rule.rule_for_projects(member_project_ids, ctx.team_id)
+        rule = reach.ancestor_rule(member_project_ids)
         base_qs, sf = ancestor_rule.with_effective_status(base_qs, rule), "eff_status"
 
     today = today_for_user_id(ctx.user_id)
