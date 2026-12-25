@@ -67,14 +67,14 @@ class TaskActivityActionType(models.TextChoices):
     MILESTONE_ASSIGNEE_ADDED = "milestone_assignee_added", "Milestone assignee added"
     MILESTONE_ASSIGNEE_REMOVED = "milestone_assignee_removed", "Milestone assignee removed"
     # GitHub PR comment surfaced on the auto-linked task (branch name
-    # contains the task's display_id). Populated by `GithubWebhookView`
+    # contains the task's display_id). Populated by the GitHub webhook
     # on `issue_comment` / `pull_request_review_comment` create events.
     # actor=None — GitHub commenters are not Genos users; the GitHub
     # login + avatar URL are stored in metadata.
     PR_COMMENT_ADDED = "pr_comment_added", "PR comment added"
     # GitHub PR auto-linked to the task because its head branch name
     # contains the task's display_id (e.g. branch `feature/GEN-42-x`
-    # links PR → task GEN-42). Populated by `GithubWebhookView` on
+    # links PR → task GEN-42). Populated by the GitHub webhook on
     # `pull_request` opened / reopened events; PRs whose branch does NOT
     # contain a task's display_id are ignored. actor=None — the PR opener
     # may not be a Genos user; the PR url / number / branch / title are

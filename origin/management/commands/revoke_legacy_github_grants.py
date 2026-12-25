@@ -8,16 +8,9 @@ migration in the design MIP-2057, section 6; the runbook is
 
 A legacy grant is the never-expiring `repo` token Connect GitHub used to store on the person's
 `github` row (the sign-in row, which is the same row). It is eligible once the person has moved to
-the App (they hold a `github_app` connection). By default the command leaves alone:
-
-  * people with no App connection (`--include-unmoved` includes them: they lose Genos' GitHub
-    access until they connect the App);
-  * people whose token a legacy hook registration still needs (`registered_by` of a registration
-    whose hook is still live, or whose repo the GitHub App does not cover): the reconcile cron and
-    `rekey_github_webhooks` use that token. A registrar whose every hook was migrated
-    (`migrate_github_hooks_to_app`) and whose repos the App covers is NOT held back: the cron and
-    the PR scans read those repos with the App's credentials (MIP-2194). Otherwise deal with the
-    hooks first, or pass `--include-registrars`.
+the App (they hold a `github_app` connection). By default the command leaves alone people with no
+App connection (`--include-unmoved` includes them: they lose Genos' GitHub access until they connect
+the App).
 
 `--apply` asks GitHub to delete the OAuth App's grant for each person (which also removes the app
 from their "Authorized OAuth Apps": at their next sign-in with GitHub they see the consent screen
@@ -37,7 +30,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from origin.services import crypto
-from origin.services.github_app_migration import (
+from origin.services.github_legacy_grants import (
     plan_grant_revocation,
     revoke_legacy_grant,
     summarize,
@@ -65,11 +58,6 @@ class Command(BaseCommand):
             action="store_true",
             help="Also people with no GitHub App connection.",
         )
-        parser.add_argument(
-            "--include-registrars",
-            action="store_true",
-            help="Also people who still administer a legacy hook.",
-        )
 
     def handle(self, *args, **options):
         apply: bool = options["apply"]
@@ -77,22 +65,17 @@ class Command(BaseCommand):
         if limit is not None and limit < 1:
             raise CommandError("--limit must be at least 1.")
 
-        plan = plan_grant_revocation(
-            include_unmoved=options["include_unmoved"],
-            include_registrars=options["include_registrars"],
-        )
+        plan = plan_grant_revocation(include_unmoved=options["include_unmoved"])
         batch = plan.eligible[:limit] if limit else plan.eligible
         self.stdout.write(
             f"{len(plan.eligible)} legacy grant(s) eligible"
             + (f", {len(batch)} in this run (--limit)" if len(batch) != len(plan.eligible) else "")
-            + f"; {len(plan.registrars)} held back (a legacy hook or an uncovered repo still needs their token); "
-            f"{plan.unmoved} with no GitHub App connection"
+            + f"; {plan.unmoved} with no GitHub App connection"
             + (" (included)" if options["include_unmoved"] else " (not touched)")
         )
         log.info(
-            "[github-grant-revoke] report eligible=%d registrars=%d unmoved=%d",
+            "[github-grant-revoke] report eligible=%d unmoved=%d",
             len(plan.eligible),
-            len(plan.registrars),
             plan.unmoved,
         )
         if not apply:

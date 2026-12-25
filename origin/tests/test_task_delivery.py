@@ -12,12 +12,11 @@ What has to hold, in the order the task's acceptance criteria put it:
 * Writing the same link twice never makes a second row.
 
 And the boundary everything here sits on: the webhook is authenticated
-by a repo signature, not a session, so it may only touch rows in the
-teams of the user who registered the repo (`_repo_team_ids`).
+by a signature, not a session, so it may only touch rows in the teams
+the GitHub App's installation is linked to.
 """
 
 import importlib
-import json
 from datetime import datetime, timezone
 from unittest import mock
 
@@ -25,7 +24,6 @@ from django.apps import apps as django_apps
 from django.test import override_settings
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_delivery_models import (
@@ -43,8 +41,8 @@ from origin.search_engine.agent.tools.get_task_history import GET_TASK_HISTORY
 from origin.search_engine.agent.tools.remove_task_delivery import REMOVE_TASK_DELIVERY
 from origin.services.task_delivery import record_delivery, sync_pull_request
 
+from .github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 from .test_base import BaseAPITestCase, User
-from .test_github_webhook import WEBHOOK_SECRET, _sign
 from .test_mcp_endpoint import McpBase
 
 PR = "https://github.com/genos-tech/genos-api/pull/7"
@@ -123,25 +121,16 @@ def _pr_event(
     }
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class WebhookDeliveryTests(DeliveryBase):
     PR42 = "https://github.com/owner/repo/pull/42"
 
     def setUp(self):
         super().setUp()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
 
     def _post(self, payload):
-        body = json.dumps(payload).encode()
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
+        return post_app_event(self.client, "pull_request", payload)
 
     def test_a_pr_on_a_task_branch_is_recorded_as_open(self):
         res = self._post(_pr_event("opened"))
@@ -175,7 +164,7 @@ class WebhookDeliveryTests(DeliveryBase):
         self.assertEqual(self.task.status, "Open")
 
     def test_a_merge_with_no_prior_open_event_still_records_the_link(self):
-        # A hook registered after the PR opened sees only the merge.
+        # The App installed after the PR opened sees only the merge.
         self._post(
             _pr_event("closed", state="closed", merged=True, merged_at="2026-10-17T09:30:00Z")
         )
@@ -232,8 +221,8 @@ class WebhookDeliveryTests(DeliveryBase):
         self.assertEqual((rows[0].pr_url, rows[0].state), (self.PR42, "open"))
 
     def test_another_tenants_rows_are_not_touched(self):
-        """Same project code, same PR url, different team: the registrar is
-        not a member there, so nothing in it may be written."""
+        """Same project code, same PR url, different team: the installation
+        is not linked to it, so nothing in it may be written."""
         stranger = User.objects.create_user(username="s", email="s@x.com", password="pw")
         other_team = TeamMaster.objects.create(
             team_name="Other", team_email="o@x.com", owner=stranger
@@ -257,7 +246,7 @@ class WebhookDeliveryTests(DeliveryBase):
         self.assertEqual(TaskDelivery.objects.filter(task=other_task).count(), 1)
         self.assertEqual(TaskDelivery.objects.get(task=self.task).state, "merged")
 
-    def test_an_unregistered_repo_records_nothing(self):
+    def test_a_repo_the_app_is_not_installed_on_records_nothing(self):
         self._post(_pr_event("opened", owner="stranger", repo="elsewhere"))
         self.assertFalse(TaskDelivery.objects.exists())
 

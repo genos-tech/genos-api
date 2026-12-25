@@ -56,9 +56,6 @@ class ParityUpdateBase(BaseAPITestCase):
         patcher = mock.patch.dict(settings.SEARCH_ENGINE, PARITY)
         patcher.start()
         self.addCleanup(patcher.stop)
-        hook = mock.patch("origin.search_engine.agent.tools.task_links.ensure_webhooks_for_links")
-        self.hook = hook.start()
-        self.addCleanup(hook.stop)
 
         self.project = ProjectMaster.objects.create(
             team=self.team,
@@ -225,23 +222,6 @@ class LinksTests(ParityUpdateBase):
         self.refused_and_unchanged(
             task, links=[{"url": "javascript:1"}], reporter_id=str(self.user2.id)
         )
-
-    def test_a_pr_link_asks_for_the_repos_webhook_as_the_task_save_does(self):
-        task = self.task()
-
-        with self.captureOnCommitCallbacks(execute=True):
-            self.set(task, links=[{"url": PR["url"]}])
-
-        self.hook.assert_called_once()
-        self.assertEqual(self.hook.call_args.args[0].id, self.user.id)
-
-    def test_a_no_op_or_a_clear_registers_nothing(self):
-        task = self.task(links=[SPEC])
-
-        self.set(task, links=[{"url": SPEC["url"]}])
-        self.set(task, links=[])
-
-        self.hook.assert_not_called()
 
     def test_a_milestones_links_reach_its_milestone_and_its_backing_task(self):
         milestone = MilestoneMaster.objects.create(

@@ -69,7 +69,6 @@ from origin.search_engine.agent.tools.task_custom_fields import (
 from origin.search_engine.agent.tools.task_links import (
     LINKS_SCHEMA,
     plan_links,
-    register_pr_webhooks,
 )
 from origin.search_engine.agent.tools.task_parent import require_readable_parent
 from origin.search_engine.agent.tools.task_people import canonical_user_id, plan_collaborators
@@ -399,7 +398,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # only when it changes. The reporter is judged against the project the task is in NOW, so it
     # does not ride along with a project move (as `collaborators` and `custom_fields` do not); the
     # links are the task's own and move with it.
-    new_links: list[dict[str, Any]] | None = None
     if args.get("reporter_id") is not None and args.get("project_id") is not None:
         raise ToolError(
             "`reporter_id` is judged against the project the task is in: move the task with "
@@ -414,7 +412,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if args.get("links") is not None:
         planned_links = plan_links(args["links"], task.links)
         if planned_links != (task.links if isinstance(task.links, list) else []):
-            new_links = planned_links
             task.links = planned_links
             update_fields.append("links")
             changed.append("links" if planned_links else "links(cleared)")
@@ -682,10 +679,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # next keystroke saved the old body back (MIP-694). After the save, and
     # from the re-read row, so a milestone pushes what sync_backing_task
     # actually stored.
-    if new_links:
-        # As the app's save does: a GitHub PR link gets the repo's webhook, best effort.
-        register_pr_webhooks(ctx.user_id, new_links, team_id=task.team_id)
-
     if "content" in update_fields:
         push_task_body(task.task_id, task.content or [])
         # `@` chips ping their people, diffed against the stored set so

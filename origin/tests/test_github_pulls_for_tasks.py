@@ -15,21 +15,20 @@ from unittest.mock import MagicMock, patch
 import requests
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubWebhookRegistration,
-)
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo
 from origin.tests.github_pull_fakes import pull, pulls_response
 
 User = get_user_model()
 
 
+@override_settings(**APP_SETTINGS)
 class TestPullsForTasksView(TestCase):
     def setUp(self):
         # Redis is a real backend; clear between tests so a cached
@@ -86,9 +85,7 @@ class TestPullsForTasksView(TestCase):
             scopes=["repo", "read:user", "user:email"],
             access_token_encrypted="placeholder",
         )
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="rocket", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/rocket", linked_by=self.user)
         self.client.force_authenticate(user=self.user)
 
     def tearDown(self):
@@ -135,9 +132,7 @@ class TestPullsForTasksView(TestCase):
     def test_pulls_fetched_once_per_repo_regardless_of_task_count(self, mock_get):
         # The whole point of the batch: N tasks must not mean N walks.
         # One pulls call per registered repo per request.
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="other", hook_id=2, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/other", linked_by=self.user)
 
         def side_effect(_account, path, params=None):
             if path.endswith("/pulls"):
@@ -317,9 +312,7 @@ class TestPullsForTasksView(TestCase):
     def test_a_repo_whose_pulls_list_failed_makes_every_task_incomplete(self, mock_get):
         # The PR we could not read may be the one that carries a task's PR, so
         # no task can be called complete. The repo that did answer still counts.
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="other", hook_id=2, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/other", linked_by=self.user)
         self._github(mock_get, repos={"other": self._failure(503)})
         body = self._body()
         self.assertEqual(body["incomplete"], self._both())
@@ -327,9 +320,7 @@ class TestPullsForTasksView(TestCase):
 
     @patch("origin.views.common.github_views._github_get")
     def test_a_repo_that_refuses_us_is_not_incomplete(self, mock_get):
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="other", hook_id=2, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/other", linked_by=self.user)
         self._github(mock_get, repos={"other": self._failure(404)})
         self.assertEqual(self._body()["incomplete"], [])
 

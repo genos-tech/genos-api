@@ -4,16 +4,18 @@ in all (MIP-2989)."""
 from unittest.mock import patch
 
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from origin.models.common.team_models import TeamMembers
 from origin.models.task.task_models import TaskMaster
 from origin.tests import test_github_pulls_for_task as _single
+from origin.tests.github_app_support import APP_SETTINGS
 from origin.tests.github_pull_fakes import pulls_response
 from origin.views.common import github_views
 
 
+@override_settings(**APP_SETTINGS)
 class TestGithubLinkQueries(TestCase):
     setUp = _single.TestPullsForTaskView.setUp
     tearDown = _single.TestPullsForTaskView.tearDown
@@ -25,10 +27,11 @@ class TestGithubLinkQueries(TestCase):
         return len(ctx)
 
     def test_one_task(self):
-        # The task (access checked in the same query), the accounts, the hook registrations.
-        self.assertEqual(self.queries(self.url), 3)
+        # The task (access checked in the same query), the accounts, the person's teams, the
+        # repositories the App lists for them.
+        self.assertEqual(self.queries(self.url), 4)
         self.assertEqual(
-            self.queries(f"/api/v2/github/branches/for-task/?task_id={self.task.task_id}"), 3
+            self.queries(f"/api/v2/github/branches/for-task/?task_id={self.task.task_id}"), 4
         )
 
     def test_a_batch_does_not_grow_with_the_number_of_tasks(self):
@@ -48,7 +51,7 @@ class TestGithubLinkQueries(TestCase):
         ]
         url = f"/api/v2/github/pulls/for-tasks/?task_ids={','.join(map(str, ids))}"
         # As above, and one for all the tasks' recorded PRs (MIP-3544).
-        self.assertEqual(self.queries(url), 4)
+        self.assertEqual(self.queries(url), 5)
 
     def test_the_calls_of_one_request_share_one_wait(self):
         credentials = github_views._CredentialSet(self.user)

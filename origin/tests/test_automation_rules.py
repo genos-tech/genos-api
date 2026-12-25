@@ -20,7 +20,6 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.project.prj_models import (
     ProjectCustomField,
     ProjectMaster,
@@ -35,8 +34,9 @@ from origin.services import automation_engine, automation_rules, housekeeping_pr
 from origin.services.milestone_service import create_milestone
 from origin.services.project_statuses import create_status
 from origin.services.task_card_post import post_task_created_card
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 from origin.tests.test_base import BaseAPITestCase
-from origin.tests.test_github_webhook import WEBHOOK_SECRET, _pr_payload, _sign
+from origin.tests.test_github_webhook import _pr_payload
 
 User = get_user_model()
 
@@ -494,27 +494,17 @@ class RulesEngineTests(AutomationTestBase):
         task.save(update_fields=["title"])
         self.assertFalse(AutomationRun.objects.exists())
 
-    @override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+    @override_settings(**APP_SETTINGS)
     def test_a_merged_pr_close_sets_off_a_rule(self):
         self.user.auto_close_on_pr_merge = True
         self.user.is_email_verified = True
         self.user.save()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
         self.rule(trigger_value={"status": "Closed"}, set_status="")
         task = self.task()
-        body = json.dumps(
-            _pr_payload(action="closed", merged=True, head_ref=f"x/{task.display_id}-y")
-        ).encode()
+        payload = _pr_payload(action="closed", merged=True, head_ref=f"x/{task.display_id}-y")
         self.unauthenticate()
-        response = self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
+        response = post_app_event(self.client, "pull_request", payload)
         self.assertEqual(response.status_code, 200, response.data)
         task = self.fresh(task)
         self.assertEqual((task.project_id, task.status), (self.x.project_id, "Closed"))

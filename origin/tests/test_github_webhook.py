@@ -9,8 +9,6 @@ Behavior under test:
   the single source of truth for "what PR belongs to what task."
 """
 
-import hashlib
-import hmac
 import json
 
 from django.contrib.auth import get_user_model
@@ -19,7 +17,6 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectStatus
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
@@ -27,15 +24,9 @@ from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services.milestone_manage import update_milestone
 from origin.services.milestone_service import create_milestone
 from origin.services.project_statuses import ensure_project_statuses
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 
 User = get_user_model()
-
-WEBHOOK_SECRET = "test-secret-1234567890"
-
-
-def _sign(payload_bytes: bytes, secret: str = WEBHOOK_SECRET) -> str:
-    sig = hmac.new(secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
-    return f"sha256={sig}"
 
 
 def _pr_payload(
@@ -62,7 +53,7 @@ def _pr_payload(
     }
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class TestGithubWebhook(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -88,14 +79,9 @@ class TestGithubWebhook(TestCase):
             code="HK",
         )
         ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user)
-        # Every hook Genos creates writes this row in the same breath
-        # (`github_webhooks.register_repo_webhook`), so a delivering repo
-        # always has one in production — all five live registrations do.
-        # It is what tells an unauthenticated webhook which tenant it may
-        # write into; without it the payload matched tasks install-wide.
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        # The installation's team link is what tells an unauthenticated webhook
+        # which team it may write into.
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
 
     def _create_task(
         self,
@@ -122,50 +108,10 @@ class TestGithubWebhook(TestCase):
         payload: dict,
         *,
         event: str = "pull_request",
-        secret: str = WEBHOOK_SECRET,
     ):
-        body = json.dumps(payload).encode("utf-8")
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body, secret),
-            HTTP_X_GITHUB_EVENT=event,
-        )
+        return post_app_event(self.client, event, payload)
 
     # ── Signature verification ────────────────────────────────────
-
-    def test_missing_signature_returns_401(self):
-        payload = _pr_payload(action="closed", merged=True)
-        response = self.client.post(
-            "/api/v2/github/webhook/",
-            data=json.dumps(payload),
-            content_type="application/json",
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
-        self.assertEqual(response.status_code, 401)
-
-    def test_wrong_signature_returns_401(self):
-        body = json.dumps(_pr_payload(action="closed", merged=True)).encode()
-        response = self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256="sha256=deadbeef",
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
-        self.assertEqual(response.status_code, 401)
-
-    def test_signed_with_different_secret_returns_401(self):
-        body = json.dumps(_pr_payload(action="closed", merged=True)).encode()
-        response = self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body, "different-secret"),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
-        self.assertEqual(response.status_code, 401)
 
     # ── Event routing ─────────────────────────────────────────────
 
@@ -509,7 +455,7 @@ class TestGithubWebhook(TestCase):
         self.assertEqual(self._linked_rows(task).count(), 1)
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class TestPullRequestWebhookInvalidatesCaches(TestCase):
     """When a `pull_request` event arrives, our Redis-cached lookups for
     that PR / its head branch must be dropped so the UI surfaces the new
@@ -522,19 +468,16 @@ class TestPullRequestWebhookInvalidatesCaches(TestCase):
     def setUp(self):
         cache.clear()
         self.client = APIClient()
+        owner = User.objects.create_user(username="cacheowner", email="co@test.com", password="pw")
+        team = TeamMaster.objects.create(team_name="C", team_email="c@team.com", owner=owner)
+        for name in ("repo", "other"):
+            link_app_repo(team, f"owner/{name}")
 
     def tearDown(self):
         cache.clear()
 
     def _post(self, payload: dict, *, event: str = "pull_request"):
-        body = json.dumps(payload).encode("utf-8")
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT=event,
-        )
+        return post_app_event(self.client, event, payload)
 
     # The cache key shapes here must stay aligned with the helpers in
     # `github_views.py`. We assert against the exact keys so a silent
@@ -649,117 +592,74 @@ class TestPullRequestWebhookInvalidatesCaches(TestCase):
         # If the PR URL doesn't parse (malformed payload), we silently
         # skip invalidation rather than blow up.
         self._seed_pr_caches("owner", "repo", "feature/abc", 42)
-        self._post(
-            _pr_payload(
-                action="opened",
-                merged=False,
-                head_ref="feature/abc",
-                html_url="not-a-real-url",
-            )
+        payload = _pr_payload(
+            action="opened", merged=False, head_ref="feature/abc", html_url="not-a-real-url"
         )
+        payload["repository"]["full_name"] = "owner/repo"
+        res = self._post(payload)
+        self.assertEqual((res.status_code, res.data["detail"]), (200, "ok"))
         self.assertEqual(len(self._cached_keys_present("owner", "repo", "feature/abc", 42)), 4)
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET="")
-class TestGithubWebhookSecretUnset(TestCase):
-    """With no secret configured, the endpoint must refuse all requests
-    — otherwise it would silently trust any sender."""
-
-    def test_empty_secret_rejects_all(self):
-        client = APIClient()
-        body = json.dumps(_pr_payload(action="closed", merged=True)).encode()
-        response = client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body, "anything"),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
-        self.assertEqual(response.status_code, 401)
-
-
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class TestGithubWebhookTenantScope(TestCase):
-    """A webhook may only write into the tenant that registered its repo.
+    """A webhook may only write into the teams the App's installation is linked to.
 
-    Every task-resolution helper here used to scan `TaskMaster` across the
-    whole install. Branch names carry a project's display id (`code` +
-    number) and project codes are short, guessable strings, so a branch
-    named after ANOTHER customer's task closed or annotated that
-    customer's task.
-
-    The trigger is not a Genos account. One shared
-    `GITHUB_WEBHOOK_SECRET` signs every registered repo's payloads, so
-    push access to any connected repo produced a valid signature — the
-    attacker never authenticates to Genos at all.
-
-    `victim` is a second tenant sharing the project code `HK` with the
-    repo's own tenant. Sharing a code is the whole point: it is what
-    makes one branch name match in two tenants.
+    `other` is a second team with the project code `HK`, which the repo's own
+    team uses too: the shared code is what makes one branch name match in both.
     """
 
     def setUp(self):
         self.client = APIClient()
-        self.attacker = User.objects.create_user(
-            username="gwtattacker", email="gwtattacker@test.com", password="pw"
+        self.owner = User.objects.create_user(
+            username="gwtowner", email="gwtowner@test.com", password="pw"
         )
-        self.attacker_team = TeamMaster.objects.create(
-            team_name="Attacker", team_email="gwtattacker@team.com", owner=self.attacker
+        self.own_team = TeamMaster.objects.create(
+            team_name="Own", team_email="gwtowner@team.com", owner=self.owner
         )
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.attacker
-        )
+        link_app_repo(self.own_team, "owner/repo", linked_by=self.owner)
 
         # A different customer entirely, with the same project code.
-        self.victim = User.objects.create_user(
-            username="gwtvictim",
-            email="gwtvictim@test.com",
+        self.other = User.objects.create_user(
+            username="gwtother",
+            email="gwtother@test.com",
             password="pw",
             auto_close_on_pr_merge=True,
         )
-        self.victim_team = TeamMaster.objects.create(
-            team_name="Victim", team_email="gwtvictim@team.com", owner=self.victim
+        self.other_team = TeamMaster.objects.create(
+            team_name="Other", team_email="gwtother@team.com", owner=self.other
         )
-        self.victim_project = ProjectMaster.objects.create(
-            team=self.victim_team,
-            project_name="Victim Project",
-            owner=self.victim,
-            project_system_user=self.victim,
+        self.other_project = ProjectMaster.objects.create(
+            team=self.other_team,
+            project_name="Other Project",
+            owner=self.other,
+            project_system_user=self.other,
             code="HK",
         )
         ProjectMembers.objects.create(
-            team=self.victim_team, project=self.victim_project, attendee=self.victim
+            team=self.other_team, project=self.other_project, attendee=self.other
         )
-        self.victim_task = TaskMaster.objects.create(
-            team=self.victim_team,
-            project=self.victim_project,
-            assignee=self.victim,
-            reporter=self.victim,
+        self.other_task = TaskMaster.objects.create(
+            team=self.other_team,
+            project=self.other_project,
+            assignee=self.other,
+            reporter=self.other,
             title="Another customer's task",
             status="Open",
             project_task_number=42,
         )
 
     def _post(self, payload, event="pull_request"):
-        body = json.dumps(payload).encode("utf-8")
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT=event,
-        )
+        return post_app_event(self.client, event, payload)
 
-    def test_a_merged_pr_cannot_close_another_tenants_task(self):
+    def test_a_merged_pr_cannot_close_another_teams_task(self):
         res = self._post(_pr_payload(action="closed", merged=True, head_ref="feature/HK-42-fix"))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["updated"], 0)
-        self.victim_task.refresh_from_db()
-        self.assertEqual(self.victim_task.status, "Open")
+        self.other_task.refresh_from_db()
+        self.assertEqual(self.other_task.status, "Open")
 
     def test_a_pr_open_cannot_write_activity_into_another_tenant(self):
-        """The row carries an attacker-controlled `pr_title` into the
-        victim's audit feed, rendered as if it were their own history."""
         res = self._post(_pr_payload(action="opened", merged=False, head_ref="feature/HK-42-fix"))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["linked"], 0)
@@ -768,13 +668,13 @@ class TestGithubWebhookTenantScope(TestCase):
         # vacuously against nothing and fails against the real fixture.
         self.assertFalse(
             TaskActivity.objects.filter(
-                task=self.victim_task, action_type=TaskActivityActionType.PR_LINKED
+                task=self.other_task, action_type=TaskActivityActionType.PR_LINKED
             ).exists()
         )
 
-    def test_an_unregistered_repo_writes_nothing(self):
-        """Fail closed. A payload for a repo Genos never registered has
-        no tenant to attribute to, so it gets none."""
+    def test_a_repo_the_app_is_not_installed_on_writes_nothing(self):
+        """A payload for a repo no installation covers has no team to
+        attribute to, so it gets none."""
         res = self._post(
             _pr_payload(
                 action="closed",
@@ -784,30 +684,28 @@ class TestGithubWebhookTenantScope(TestCase):
             )
         )
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data["updated"], 0)
-        self.victim_task.refresh_from_db()
-        self.assertEqual(self.victim_task.status, "Open")
+        self.assertEqual(res.data["detail"], "unknown_installation")
+        self.other_task.refresh_from_db()
+        self.assertEqual(self.other_task.status, "Open")
 
-    def test_the_registering_tenants_own_task_still_closes(self):
+    def test_the_linked_teams_own_task_still_closes(self):
         """The scope must not be so tight that the feature stops working
-        for the customer who connected the repo."""
+        for the team the repo's installation is linked to."""
         project = ProjectMaster.objects.create(
-            team=self.attacker_team,
+            team=self.own_team,
             project_name="Own Project",
-            owner=self.attacker,
-            project_system_user=self.attacker,
+            owner=self.owner,
+            project_system_user=self.owner,
             code="OWN",
         )
-        ProjectMembers.objects.create(
-            team=self.attacker_team, project=project, attendee=self.attacker
-        )
-        self.attacker.auto_close_on_pr_merge = True
-        self.attacker.save(update_fields=["auto_close_on_pr_merge"])
+        ProjectMembers.objects.create(team=self.own_team, project=project, attendee=self.owner)
+        self.owner.auto_close_on_pr_merge = True
+        self.owner.save(update_fields=["auto_close_on_pr_merge"])
         mine = TaskMaster.objects.create(
-            team=self.attacker_team,
+            team=self.own_team,
             project=project,
-            assignee=self.attacker,
-            reporter=self.attacker,
+            assignee=self.owner,
+            reporter=self.owner,
             title="Mine",
             status="Open",
             project_task_number=7,
@@ -822,22 +720,20 @@ class TestGithubWebhookTenantScope(TestCase):
         lookup would return "no tenant" and quietly disable auto-close
         rather than fail loudly."""
         project = ProjectMaster.objects.create(
-            team=self.attacker_team,
+            team=self.own_team,
             project_name="Cased",
-            owner=self.attacker,
-            project_system_user=self.attacker,
+            owner=self.owner,
+            project_system_user=self.owner,
             code="CAS",
         )
-        ProjectMembers.objects.create(
-            team=self.attacker_team, project=project, attendee=self.attacker
-        )
-        self.attacker.auto_close_on_pr_merge = True
-        self.attacker.save(update_fields=["auto_close_on_pr_merge"])
+        ProjectMembers.objects.create(team=self.own_team, project=project, attendee=self.owner)
+        self.owner.auto_close_on_pr_merge = True
+        self.owner.save(update_fields=["auto_close_on_pr_merge"])
         task = TaskMaster.objects.create(
-            team=self.attacker_team,
+            team=self.own_team,
             project=project,
-            assignee=self.attacker,
-            reporter=self.attacker,
+            assignee=self.owner,
+            reporter=self.owner,
             title="Cased",
             status="Open",
             project_task_number=3,

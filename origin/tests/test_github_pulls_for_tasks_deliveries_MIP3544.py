@@ -10,17 +10,18 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_delivery_models import TaskDelivery
 from origin.models.task.task_models import TaskMaster
 from origin.services.task_delivery import sync_pull_request
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo
 from origin.tests.github_pull_fakes import pull, pulls_response
 from origin.views.common.github_views import _tasks_for_pr
 
@@ -29,6 +30,7 @@ User = get_user_model()
 GET = "origin.views.common.github_views._github_get"
 
 
+@override_settings(**APP_SETTINGS)
 class PullsForTasksDeliveriesTest(TestCase):
     def setUp(self):
         cache.clear()
@@ -61,9 +63,7 @@ class PullsForTasksDeliveriesTest(TestCase):
             scopes=["repo"],
             access_token_encrypted="placeholder",
         )
-        GithubWebhookRegistration.objects.create(
-            owner="Acme", repo="Rocket", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/rocket", linked_by=self.user)
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 

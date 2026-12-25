@@ -6,7 +6,7 @@ item, no Today row, no push, no mail.
 
 WHAT IT READS. For one open PR: the PR itself (draft, `mergeable_state`, `updated_at`), its reviews and
 the head commit's CI (combined status + check runs). `assess` is pure; `fetch_readiness` makes the
-three GitHub calls through a `get(path)` the caller supplies (the cron has the registrar's token, the
+three GitHub calls through a `get(path)` the caller supplies (the cron has an installation token, the
 MCP tool the user's), and returns None when any answer is missing, so a GitHub hiccup never posts.
 
 STATES (`assess()["state"]`): `draft`, `conflicts`, `changes_requested`, `ci_failed`, `ready`

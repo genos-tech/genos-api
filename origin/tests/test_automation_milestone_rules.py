@@ -5,7 +5,6 @@ Driven through the app's milestone PATCH, so capture from `MilestoneMaster` and 
 flush are exercised.
 """
 
-import json
 from unittest import mock
 
 from django.db import connection
@@ -14,7 +13,6 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from origin.models.chat.unified_models import Channel, ChannelKind, Message
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.automation_models import AutomationRule, AutomationRun
@@ -25,8 +23,9 @@ from origin.services import automation_engine, automation_milestones, automation
 from origin.services.milestone_service import create_milestone
 from origin.services.project_statuses import create_status
 from origin.services.task_milestone_conversion import convert_task_to_milestone
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 from origin.tests.test_automation_rules import APPLIED, REFUSED, AutomationTestBase
-from origin.tests.test_github_webhook import WEBHOOK_SECRET, _pr_payload, _sign
+from origin.tests.test_github_webhook import _pr_payload
 
 
 class MilestoneRuleBase(AutomationTestBase):
@@ -262,26 +261,18 @@ class MilestoneRuleMoveTests(MilestoneRuleBase):
 
 
 class MilestoneRuleTriggerTests(MilestoneRuleBase):
-    @override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+    @override_settings(**APP_SETTINGS)
     def test_a_merged_pr_close_sets_off_a_milestone_rule(self):
         self.user.auto_close_on_pr_merge = True
         self.user.is_email_verified = True
         self.user.save()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
         self.mrule(trigger_value={"status": "Closed"}, set_status="")
         row = self.milestone()
         branch = f"x/{self.backing(row).display_id}-y"
-        body = json.dumps(_pr_payload(action="closed", merged=True, head_ref=branch)).encode()
+        payload = _pr_payload(action="closed", merged=True, head_ref=branch)
         self.unauthenticate()
-        response = self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
+        response = post_app_event(self.client, "pull_request", payload)
         self.assertEqual(response.status_code, 200, response.data)
         row = self.fresh(row)
         self.assertEqual((row.project_id, row.status), (self.x.project_id, "Closed"))
