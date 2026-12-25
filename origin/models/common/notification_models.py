@@ -102,8 +102,9 @@ class PushSubscription(models.Model):
     encrypted with the `p256dh` / `auth` keys the browser generated. A
     user can have several (one per browser/device); `endpoint` is globally
     unique. Rows are deleted when the push service reports the endpoint
-    gone (HTTP 404/410), and marked inactive when the push service says
-    they were made with another key — see `webpush_sender`.
+    gone (HTTP 404/410) or the sign-in they were made in ends, and marked
+    inactive when the push service says they were made with another key —
+    see `webpush_sender`.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -130,6 +131,10 @@ class PushSubscription(models.Model):
     # any-visible-tab behavior until the client re-registers (which it
     # does on every app load).
     device_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    # The sign-in this browser registered in (the `fam` claim of its tokens): the row goes when
+    # that sign-in ends (`services/push_registrations`). Blank on rows from before the column,
+    # until the client registers again on its next load.
+    session_family = models.CharField(max_length=64, blank=True, default="", db_default="")
     is_active = models.BooleanField(default=True)
     ts_created_at = models.DateTimeField(auto_now_add=True)
     ts_updated_at = models.DateTimeField(auto_now=True)

@@ -332,12 +332,15 @@ def raise_security_alert(event) -> None:
         summary = f"{summary}: {meta['rows']} items in {meta.get('window_seconds', '?')} s"
     if meta.get("command"):
         summary = f"{summary}: {meta['command']}"
-    check = _plan_read_check(meta) if event.action == "alert.read_volume" else ""
+    session = event.action == "alert.read_volume" and meta.get("session")
+    if session:
+        summary = f"{summary}, {meta.get('mb', '?')} MB, by a signed-in session"
+    check = _plan_read_check(meta) if event.action == "alert.read_volume" and not session else ""
     now = timezone.now()
     key = (
         f"security:{event.action}:{who}:{meta['command']}"
         if meta.get("command")
-        else f"security:{event.action}:{who}"
+        else f"security:{event.action}{'.session' if session else ''}:{who}"
     )
     raise_alert(
         OpsAlertKind.SECURITY,

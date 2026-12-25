@@ -47,6 +47,8 @@ PAGE_ARGS = ("limit", "max_results")
 # call that names no `limit` is given the plan's, so the cap holds for the default too. Only while
 # the published schema HAS a `limit` for the tool (while `MCP_RESULT_LIMITS` is on), because an
 # argument a tool does not declare is refused.
+# The page `list_milestones` gives a `folder` call that names no `limit` (the tool's largest).
+WHOLE_FOLDER_LIMIT = 100
 # Chat reads whose window is an argument.
 HISTORY_SINCE_TOOLS = frozenset({"list_my_mentions", "get_timeline"})
 
@@ -182,12 +184,22 @@ def _page_refusal_and_arguments(tool, arguments, ctx):
                     "page on for the rest.",
                     hit,
                 )
-    if tool.name in list_paging.SPECS and "limit" not in arguments:
+    default = None
+    if tool.name in list_paging.SPECS:
+        default = list_paging.DEFAULT_LIMIT
+    elif _whole_folder(tool, arguments):
+        default = WHOLE_FOLDER_LIMIT
+    if default is not None and "limit" not in arguments:
         cap = limits.page_cap(ctx.user_id)
-        if cap is not None and cap < list_paging.DEFAULT_LIMIT:
+        if cap is not None and cap < default:
             if "limit" in (tools.input_schema(tool).get("properties") or {}):
                 return {**arguments, "limit": cap}, None
     return arguments, None
+
+
+def _whole_folder(tool, arguments: dict[str, Any]) -> bool:
+    """`list_milestones` for one folder, whose default page is the largest one."""
+    return tool.name == "list_milestones" and bool(arguments.get("folder"))
 
 
 def _floor_to_day(moment: datetime) -> datetime:
@@ -272,6 +284,7 @@ def _could_be_limited(tool, arguments: dict[str, Any]) -> bool:
         tool.name in BULK_TOOLS
         or tool.name in list_paging.SPECS
         or tool.name in HISTORY_SINCE_TOOLS
+        or _whole_folder(tool, arguments)
         or any(arg in arguments for arg in PAGE_ARGS)
     )
 

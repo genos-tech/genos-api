@@ -7,12 +7,14 @@ failing closed like the sign-in throttles.
 
 import logging
 
+from django.conf import settings
 from django.utils.crypto import salted_hmac
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apis.request_id import current_request_id, describe_exception
+from origin.services import daily_totals
 from origin.services.contact_form import (
     ContactValidationError,
     send_contact_email,
@@ -79,6 +81,7 @@ class ContactView(APIView):
         except ContactValidationError as exc:
             return Response({"errors": exc.errors}, status=status.HTTP_400_BAD_REQUEST)
 
+        daily_totals.spend("contact_mails", settings.CONTACT_MAILS_PER_DAY, "Contact form mails")
         try:
             send_contact_email(submission)
         except Exception as exc:

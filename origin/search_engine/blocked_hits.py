@@ -34,6 +34,12 @@ def without_context(highlight: dict | None) -> dict | None:
     return None if cut == {k: highlight[k] for k in cut} else cut
 
 
+def comment_of(chunk_id: str | None) -> tuple[int, int] | None:
+    """The `(task id, comment number)` of a task comment's chunk, None for any other chunk."""
+    match = _COMMENT_ID_RE.match(chunk_id or "")
+    return (int(match[1]), int(match[2])) if match else None
+
+
 def written_by(chunk: dict) -> dict | None:
     """What `mark_hits` needs to know of the chunk whose text a row shows. None for a text that is
     not one a person said in a chat or a comment."""
@@ -46,8 +52,8 @@ def written_by(chunk: dict) -> dict | None:
         return by
     if kind == "chat_thread_window":
         return {"thread": as_uuid(src.get("thread_id"))}
-    if kind == "task_comment" and (match := _COMMENT_ID_RE.match(chunk["chunk_id"] or "")):
-        return {"comment": (int(match[1]), int(match[2]))}
+    if kind == "task_comment" and (comment := comment_of(chunk["chunk_id"])):
+        return {"comment": comment}
     return None
 
 

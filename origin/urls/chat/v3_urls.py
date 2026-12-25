@@ -33,6 +33,8 @@ URL shape (see plan §2):
     GET    /api/v3/channels/{id}/messages/older/?before=  the page before a message
     GET    /api/v3/channels/{id}/messages/older/?thread_root_id=&before=
                                                           one thread's replies, newest page first
+    GET    /api/v3/channels/{id}/messages/around/?message_id=|seq=|task_id=
+                                                          one message with those around it
     GET    /api/v3/channels/{id}/threads/?since=ISO       thread-reply delta
     GET    /api/v3/messages/{id}/                         single message detail
     PATCH  /api/v3/messages/{id}/                         edit
@@ -103,6 +105,7 @@ from origin.views.chat.message_pin_views import ChannelMessagePinListView, Messa
 from origin.views.chat.message_views import (
     MessageAttachmentsView,
     MessageDetailView,
+    MessagesAroundView,
     MessagesDeltaView,
     OlderMessagesView,
     ThreadMessagesDeltaView,
@@ -314,6 +317,11 @@ urlpatterns = [
         "api/v3/channels/<uuid:channel_id>/messages/older/",
         OlderMessagesView.as_view(),
         name="v3_channel_messages_older",
+    ),
+    path(
+        "api/v3/channels/<uuid:channel_id>/messages/around/",
+        MessagesAroundView.as_view(),
+        name="v3_channel_messages_around",
     ),
     # The facts the project chat's filter reads for each task card (MIP-3053)
     path(

@@ -76,6 +76,14 @@ class ThreadMessageRecord:
     own_only: bool = False
 
 
+class ThreadMessages(list[ThreadMessageRecord]):
+    """A thread's messages as one person reads them."""
+
+    # A reply with no text for this person alone is not listed, and still sets their reading
+    # of the thread apart from the others'.
+    emptied_for_reader = False
+
+
 @dataclass(frozen=True)
 class ThreadSummaryResult:
     summary: str
@@ -158,7 +166,7 @@ def fetch_thread_messages_for_agent(
     chat_id: str,
     thread_id: str,
     user_id: str,
-) -> list[ThreadMessageRecord]:
+) -> ThreadMessages:
     """Load every non-deleted message in `(chat_type, chat_id, thread_id)`.
 
     `chat_id` is the `Channel.id` UUID; `thread_id` is the thread-root
@@ -178,9 +186,9 @@ def fetch_thread_messages_for_agent(
     try:
         channel = Channel.objects.filter(id=chat_id, kind=chat_type, is_deleted=False).first()
     except (ValidationError, ValueError, TypeError):
-        return []
+        return ThreadMessages()
     if channel is None:
-        return []
+        return ThreadMessages()
     try:
         root_exists = (
             Message.seen_by(user_id)
@@ -188,9 +196,9 @@ def fetch_thread_messages_for_agent(
             .exists()
         )
     except (ValidationError, ValueError, TypeError):
-        return []
+        return ThreadMessages()
     if not root_exists:
-        return []
+        return ThreadMessages()
 
     qs = (
         Message.seen_by(user_id)
@@ -205,7 +213,7 @@ def fetch_thread_messages_for_agent(
 
     rows = list(qs)
     if not rows:
-        return []
+        return ThreadMessages()
 
     # Batch-resolve sender display names so the LLM prompt reads as
     # "Alice: ..." rather than UUIDs.
@@ -215,13 +223,18 @@ def fetch_thread_messages_for_agent(
         for u in CustomUser.objects.filter(id__in=sender_ids).only("id", "username"):
             names_by_id[str(u.id)] = u.username or ""
 
-    out: list[ThreadMessageRecord] = []
+    out = ThreadMessages()
     for r in rows:
         text = extract_text(r.body)
+        # A version of the reply that only its sender has (`services/undelivered.py`).
+        own_version = bool((r.undelivered or {}).get("text"))
         if not text:
+            # A withheld reply with no text reads the same to everyone: there is none.
+            if own_version and not r.withheld:
+                out.emptied_for_reader = True
             continue
         sid = str(r.sender_id) if r.sender_id else ""
-        own_only = r.withheld or bool((r.undelivered or {}).get("text"))
+        own_only = r.withheld or own_version
         out.append(
             ThreadMessageRecord(
                 thread_message_id=r.seq,
@@ -354,7 +367,7 @@ _READER_SECONDS = 24 * 60 * 60
 
 
 def _for_reader_only(messages: list[ThreadMessageRecord]) -> bool:
-    return any(m.own_only for m in messages)
+    return getattr(messages, "emptied_for_reader", False) or any(m.own_only for m in messages)
 
 
 def _reader_key(user_id: str, thread_id: str) -> str:
