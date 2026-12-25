@@ -261,12 +261,8 @@ def _full_push_spec(act) -> dict | None:
         # Task comments group (`enable_task_comments`) still switches it off with the rest.
         if channel is None and (act.meta or {}).get("taskClosed"):
             meta = act.meta or {}
-            if act.actor_id:
-                title = f"{actor_name} closed a task"
-            elif meta.get("closedByPrMerge"):
-                title = "A merged pull request closed a task"
-            else:
-                title = "A task was closed"
+            # No person behind it (a merged pull request, another automation): Genos (MIP-3901).
+            title = f"{actor_name if act.actor_id else 'Genos'} closed a task"
             label = " ".join(
                 str(part) for part in (meta.get("displayId"), meta.get("firstLineContent")) if part
             )
