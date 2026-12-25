@@ -6,8 +6,8 @@
 
 A breach notice needs "what was read". This gathers what Genos recorded about ONE credential:
 
-* the agent call log (`AgentCall`, MCP only): counts by hour, by tool and outcome and by kind of
-  item, and the distinct item ids the calls named;
+* the agent call log (`AgentCall`: MCP tool calls, and an API key's reads over REST): counts by
+  hour, by tool and outcome and by kind of item, and the distinct item ids the calls named;
 * the security log (`SecurityEvent`): counts by hour and action, and the addresses.
 
 **Ids and counts only**: no title, text, query, email or key material is read or printed, because
@@ -44,13 +44,16 @@ _IDS_MAX = 500
 _ADDRESSES_MAX = 50
 
 NOT_COVERED = (
-    "REST v1 reads (/api/public/v1/ GETs) leave no per-request record: only the security log's "
-    "'api_key.used' (once per key, address and hour).",
+    "REST reads (the tools named rest_*) are recorded since the release of MIP-3102 (December "
+    "2026); an earlier one left only the security log's 'api_key.used' (once per key, address and "
+    "hour).",
     "A tool call records at most 10 item ids, and a list or search call records no ids for what "
     "it returned. Search text, arguments and results are never stored.",
-    "Reading the same item again within 10 minutes is one row: `rows` is not a count of calls.",
-    "The agent call log holds MCP calls only, from the day AGENT_CALL_LOG was switched on, for "
-    "90 days; a write that failed is missing; a deleted account's rows are gone.",
+    "Reading the same item again within 10 minutes is one row, and over REST so is the same list: "
+    "`rows` is not a count of calls.",
+    "The agent call log goes back to the day AGENT_CALL_LOG was switched on, at most 90 days; a row "
+    "that could not be written is missing; a change made over REST is not in it (it is in the "
+    "item's own history); a deleted account's rows are gone.",
     "A refused or rate-limited request over REST, and a request that never authenticated, are not "
     "calls here.",
     "So: unless these rows show otherwise, assume everything the credential's owner could see.",
@@ -156,7 +159,7 @@ class Command(BaseCommand):
 
     def _calls(self, calls: list[dict]) -> None:
         say = self.stdout.write
-        say("\nAgent call log (MCP tool calls)")
+        say("\nAgent call log (MCP tool calls, and REST reads as rest_*)")
         if not agent_calls.enabled():
             say("  note: AGENT_CALL_LOG is off here now, so calls are not being recorded.")
         if not calls:
@@ -170,9 +173,12 @@ class Command(BaseCommand):
             # `count` on a collapsed read is how often it was read; elsewhere items or hits.
             repeats = (
                 call["count"]
-                if call["op"] == OP_READ
-                and call["outcome"] == OUTCOME_OK
-                and len(call["targets"]) == 1
+                if call["tool"] in agent_calls.REST_TOOLS
+                or (
+                    call["op"] == OP_READ
+                    and call["outcome"] == OUTCOME_OK
+                    and len(call["targets"]) == 1
+                )
                 else 1
             )
             hour = by_hour[_hour(call["ts"])]

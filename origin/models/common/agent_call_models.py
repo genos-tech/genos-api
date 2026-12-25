@@ -9,7 +9,8 @@ refused or failed, which run they came from, how long they took.
 user agent, and none may be added: the landing page promises "it does not store the full text of
 your conversations", and a search query can hold personal data. `targets` holds only `{type, id}`
 pairs (the ids the call named, after references were resolved), `error_code` is a short word the
-server chose, and `tool` is a registered tool's name or `unknown`. A test pins that a search query
+server chose, and `tool` is a registered tool's name, one of `agent_calls.REST_TOOLS` (an API key's
+read over REST, MIP-3102) or `unknown`. A test pins that a search query
 never reaches the table (D5).
 
 **Private to the person** (D3): every read filters on `user`; no teammate, admin or team owner reads

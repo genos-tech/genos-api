@@ -55,6 +55,7 @@ from origin.models.common.agent_call_models import (
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
 from origin.services import agent_sessions
+from origin.services.agent_calls import REST_TOOLS
 from origin.services.agent_work import _visible_tasks
 
 A = TaskActivityActionType
@@ -330,7 +331,11 @@ def _score(
 
 
 def _calls(viewer_id: Any, team_id: str, since: datetime, row, agent: str | None) -> None:
-    calls = AgentCall.objects.filter(user_id=viewer_id, team_id=team_id, ts__gte=since)
+    # Reads over REST are left out: they are only recorded when they succeed, so they would make the
+    # share of refused calls look smaller.
+    calls = AgentCall.objects.filter(user_id=viewer_id, team_id=team_id, ts__gte=since).exclude(
+        tool__in=REST_TOOLS
+    )
     totals = calls.values("credential_kind", "app_family").annotate(
         n=Count("pk"), refused=Count("pk", filter=Q(outcome__in=agent_sessions.REFUSED))
     )
