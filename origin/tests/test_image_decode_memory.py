@@ -11,6 +11,7 @@ from unittest import mock
 from django.test import SimpleTestCase
 from PIL import Image
 
+from origin.picture_decode import process
 from origin.views.utils import image_sanitize
 from origin.views.utils.heif_rebuild import PictureShownInPart, av1_pixels, coded_pixels
 from origin.views.utils.image_chunks import strip_jpeg
@@ -57,9 +58,7 @@ class DecodeLimitTests(SimpleTestCase):
                 data = _flat((4032, 3024), fmt)
                 with (
                     _not_all_known(),
-                    mock.patch.object(
-                        image_sanitize, "_upright", wraps=image_sanitize._upright
-                    ) as decoded,
+                    mock.patch.object(process, "decode", wraps=process.decode) as decoded,
                 ):
                     self._strip(name, data)
                 decoded.assert_called_once()
@@ -67,28 +66,18 @@ class DecodeLimitTests(SimpleTestCase):
     def test_the_transparency_of_a_heic_counts_too(self):
         # 6.5 million pixels, and as many of transparency.
         data = _save(Image.new("RGBA", (2560, 2560), (200, 30, 30, 90)), "HEIF", quality=50)
-        with (
-            _not_all_known(),
-            mock.patch.object(
-                image_sanitize, "_upright", side_effect=AssertionError("decoded")
-            ) as decoded,
-        ):
+        with _not_all_known(), self.assertLogs(image_sanitize.logger, level="INFO") as said:
             out = self._strip("a.heic", data)
-        decoded.assert_not_called()
+        self.assertIn("TooLarge", said.output[0])
         self.assertIn(_content(data, b"mdat")[:64], out)
 
     def test_a_larger_heic_or_avif_is_built_again_without_decoding(self):
         for fmt, name in _NAMES.items():
             with self.subTest(fmt):
                 data = _flat((4100, 3100), fmt)
-                with (
-                    _not_all_known(),
-                    mock.patch.object(
-                        image_sanitize, "_upright", side_effect=AssertionError("decoded")
-                    ) as decoded,
-                ):
+                with _not_all_known(), self.assertLogs(image_sanitize.logger, level="INFO") as said:
                     out = self._strip(name, data)
-                decoded.assert_not_called()
+                self.assertIn("TooLarge", said.output[0])
                 self.assertIn(_content(data, b"mdat"), out)
 
     def test_a_small_grid_of_large_tiles_is_not_decoded(self):
@@ -105,9 +94,7 @@ class DecodeLimitTests(SimpleTestCase):
         )
         with Image.open(io.BytesIO(data)) as im:
             self.assertEqual(im.size, (5000, 5000), "the fixture")
-        with mock.patch.object(
-            image_sanitize, "_reencode_heif", side_effect=AssertionError("decoded")
-        ) as decoded:
+        with mock.patch.object(process, "decode", side_effect=AssertionError("decoded")) as decoded:
             out = self._strip("a.heic", data)
         decoded.assert_not_called()
         self.assertIn(coded, out)
@@ -181,9 +168,7 @@ class DecodeLimitTests(SimpleTestCase):
         with Image.open(io.BytesIO(data)) as im:
             self.assertEqual(im.size, (64, 64), "the fixture")
         with (
-            mock.patch.object(
-                image_sanitize, "_reencode_heif", side_effect=AssertionError("decoded")
-            ) as decoded,
+            mock.patch.object(process, "decode", side_effect=AssertionError("decoded")) as decoded,
             self.assertRaises(PictureShownInPart),  # the grid shows a part of the overlay
         ):
             strip_image_metadata(_file("a.heic", data))
@@ -208,9 +193,7 @@ class DecodeLimitTests(SimpleTestCase):
         with (
             _not_all_known(),
             mock.patch.object(image_sanitize, "_MAX_DECODED_BOXED_PIXELS", 128 * 96 - 1),
-            mock.patch.object(
-                image_sanitize, "_upright", side_effect=AssertionError("decoded")
-            ) as decoded,
+            mock.patch.object(process, "decode", side_effect=AssertionError("decoded")) as decoded,
         ):
             self._strip("a.avif", data)
         decoded.assert_not_called()

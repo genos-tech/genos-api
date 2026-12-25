@@ -11,6 +11,7 @@ from unittest import mock
 from django.test import SimpleTestCase
 from PIL import Image, ImageFile
 
+from origin.picture_decode import process
 from origin.views.utils import image_sanitize
 from origin.views.utils.image_heif import _boxes, blank_heif_metadata
 from origin.views.utils.image_sanitize import strip_image_metadata
@@ -59,7 +60,7 @@ def _heic(
     numbers: tuple[int, ...] = (),
     hidden: tuple[int, ...] = (),
     tiles: tuple[int, ...] = (),
-    references: tuple[tuple[bytes, int, int], ...] = (),
+    references: tuple[tuple[bytes, int, int | tuple[int, ...]], ...] = (),
     held: dict[int, bytes] | None = None,
     has: dict[int, tuple[int, ...]] | None = None,
     coding: bytes = _coding(),
@@ -108,7 +109,10 @@ def _heic(
             _box(kind, struct.pack(f">HH{len(to)}H", item, len(to), *to))
             for kind, item, to in (
                 *([(b"dimg", numbers[0], tiles)] if tiles else []),
-                *((kind, item, (to,)) for kind, item, to in references),
+                *(
+                    (kind, item, to if isinstance(to, tuple) else (to,))
+                    for kind, item, to in references
+                ),
             )
         )
         iref = _box(b"iref", bytes(4) + listed) if listed else b""
@@ -142,9 +146,7 @@ class HeicInPlaceTests(SimpleTestCase):
         f = _file("a.heic", data)
         with (
             mock.patch.object(ImageFile.ImageFile, "load", side_effect=AssertionError("decoded")),
-            mock.patch.object(
-                image_sanitize, "_reencode_heif", side_effect=AssertionError("written anew")
-            ),
+            mock.patch.object(process, "decode", side_effect=AssertionError("written anew")),
             self.assertNoLogs(_LOGGER, level="INFO"),
         ):
             self.assertTrue(strip_image_metadata(f))
@@ -418,9 +420,7 @@ class HeicInPlaceTests(SimpleTestCase):
         f = _file("a.heic", data)
         with (
             mock.patch.object(image_sanitize, "blank_heif_metadata", return_value=None),
-            mock.patch.object(
-                image_sanitize, "_reencode_heif", wraps=image_sanitize._reencode_heif
-            ) as anew,
+            mock.patch.object(process, "decode", wraps=process.decode) as anew,
         ):
             self.assertTrue(strip_image_metadata(f))
         anew.assert_called_once()
