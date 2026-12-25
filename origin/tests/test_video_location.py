@@ -18,6 +18,7 @@ from django.test import SimpleTestCase, override_settings
 from PIL import Image
 
 from origin.models.task.task_models import TaskAttachments
+from origin.views.utils import in_place
 from origin.views.utils.image_sanitize import strip_image_metadata
 from origin.views.utils.in_place import DoesNotParse, Patches
 from origin.views.utils.location_tiff import _MAX_ALL_TEXT, blank_tiff_position
@@ -318,8 +319,38 @@ class XmpTests(_Case):
             b'<a b="' + b"<" * 1_000_000,
         ):
             start = time.perf_counter()
-            self.assertEqual(blank_xmp_position(data), data)
+            with contextlib.suppress(DoesNotParse):  # more marks than any editor writes
+                self.assertEqual(blank_xmp_position(data), data)
             self.assertLess(time.perf_counter() - start, 3, data[:12])
+
+    def test_what_is_looked_at_counts_for_the_whole_file(self):
+        """However many blocks there are, and whatever they hold, one file has one budget."""
+        for name, entry, text in (
+            ("XMP", 0x02BC, _PACKET),
+            ("IPTC", 0x83BB, b"\x1c\x02\x5a\x00\x05Tokyo" * 40),
+            ("resources", 0x8649, (b"8BIM\x00\x01\x00\x00" + bytes(4)) * 40),
+        ):
+            start = struct.pack("<I", 8 + len(text)) + text + struct.pack("<H", 50)
+            entries = struct.pack("<HHII", entry, 1, len(text), 8) * 50 + bytes(4)
+            tiff = b"II*\x00" + start + entries
+            spent = []
+            with (
+                self.subTest(name),
+                mock.patch.object(in_place, "MAX_STEPS", 100),
+                self.assertLogs("origin.views.utils.location_tiff", level="WARNING"),
+            ):
+                with in_place.one_file():
+                    blank_tiff_position(Patches(io.BytesIO(tiff)), 0, len(tiff))
+                    spent.append(in_place._steps_left.get())
+                self.assertGreaterEqual(spent[0], 0)
+                self.assertLess(spent[0], 100)
+            self.assertIsNone(in_place._steps_left.get())
+
+    def test_a_small_block_is_read_after_one_that_asks_too_much(self):
+        with mock.patch.object(in_place, "MAX_STEPS", len(_PACKET)), in_place.one_file():
+            with self.assertRaises(DoesNotParse):
+                blank_xmp_position(b"<" * (len(_PACKET) + 1))
+            self.assertNotEqual(blank_xmp_position(_PACKET), _PACKET)
 
 
 def _exif_with_gps() -> bytes:

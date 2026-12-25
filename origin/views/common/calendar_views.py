@@ -34,6 +34,7 @@ from urllib.parse import quote
 
 import requests
 from rest_framework import permissions, status
+from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -66,6 +67,13 @@ def _cal(calendar_id: str) -> str:
     calendar is selectable.
     """
     return quote(calendar_id, safe="")
+
+
+def _event(event_id: str) -> str:
+    """The same for an event id. One of dots only would be read as a step up the path."""
+    if event_id.strip(".") == "":
+        raise NotFound
+    return quote(event_id, safe="")
 
 
 #: Recurrence properties Google accepts on an event. Anything else is
@@ -649,7 +657,9 @@ class CalendarEventDetailView(ObjectBodyMixin, APIView):
         if _err is not None:
             return _err
         calendar_id = request.GET.get("calendar_id", "primary")
-        resp = _google_request(account, "GET", f"/calendars/{_cal(calendar_id)}/events/{event_id}")
+        resp = _google_request(
+            account, "GET", f"/calendars/{_cal(calendar_id)}/events/{_event(event_id)}"
+        )
         if resp.status_code == 404:
             # Event was deleted upstream (or the ID never existed). The
             # frontend surfaces this as a distinct state so the user can
@@ -740,7 +750,7 @@ class CalendarEventDetailView(ObjectBodyMixin, APIView):
         resp = _google_request(
             account,
             "PATCH",
-            f"/calendars/{_cal(calendar_id)}/events/{event_id}",
+            f"/calendars/{_cal(calendar_id)}/events/{_event(event_id)}",
             json=body,
             params=params or None,
         )
@@ -758,7 +768,7 @@ class CalendarEventDetailView(ObjectBodyMixin, APIView):
             return _err
         calendar_id = request.GET.get("calendar_id", "primary")
         resp = _google_request(
-            account, "DELETE", f"/calendars/{_cal(calendar_id)}/events/{event_id}"
+            account, "DELETE", f"/calendars/{_cal(calendar_id)}/events/{_event(event_id)}"
         )
         if not resp.ok and resp.status_code != 404:
             logger.warning("Calendar event delete failed: %s", describe_upstream(resp))

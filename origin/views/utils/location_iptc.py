@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from origin.views.utils.in_place import DoesNotParse
+from origin.views.utils.in_place import DoesNotParse, spend
 from origin.views.utils.location_xmp import blank_xmp_position
 
 # The datasets of record 2 that name a place: the location shown (code and name), city,
@@ -29,6 +29,7 @@ def blank_iptc_places(data: bytes, *, cut_off: bool = False) -> bytes:
     `cut_off`: `data` is the start of a block that stops short, and is read as far as it goes."""
     out, pos = bytearray(data), 0
     while pos < len(data):
+        spend(1)
         if data[pos] != 0x1C:
             if cut_off or data[pos:].count(0) == len(data) - pos:  # padded to a length
                 break
@@ -67,6 +68,7 @@ def blank_resource_places(
     as it goes."""
     out, pos = bytearray(data), 0
     while pos < len(data):
+        spend(1)
         if not data.startswith(_RESOURCE_SIGNS, pos):
             if cut_off or data[pos:].count(0) == len(data) - pos:
                 break

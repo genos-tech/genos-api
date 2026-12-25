@@ -212,6 +212,8 @@ def renew(token) -> Tokens:
             .first()
         )
         outcome = _renew_locked(session, token)
+    if isinstance(outcome, SessionOver) and outcome.person is not None:
+        _remember_signed_out(session_id.hex)  # two hold it: neither goes on
     if isinstance(outcome, Exception):
         raise outcome
     return outcome
@@ -291,6 +293,7 @@ def end(token):
         if session is None or not (_is(token, session.held_hash) or _made_here(token)):
             return None
         session.delete()
+    _remember_signed_out(session_id.hex)
     return session.user
 
 
@@ -341,7 +344,7 @@ def _remember_signed_out(family: str) -> None:
 
 
 def was_signed_out(access_token) -> bool:
-    """Whether this app was signed out in Settings. Without the cache it is no, and the app finds
+    """Whether this app signed out, was signed out in Settings, or two held its session. Without the cache it is no, and the app finds
     out when it renews. Only asked for the tokens of an app."""
     try:
         return bool(throttles.throttle_cache().get(_signed_out_key(access_token.get(FAMILY_CLAIM))))
