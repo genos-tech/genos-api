@@ -14,6 +14,7 @@ from origin.models.task.sprint_models import Sprint
 from origin.services import automation_engine, mention_extractor
 from origin.services.archive import archived_project_response
 from origin.services.custom_fields import sanitize_custom_field_values
+from origin.services.member_removal import active_team_member_ids
 from origin.services.milestone_manage import (
     FOLDER_NAME_MAX,
     PATCHABLE_FIELDS,
@@ -81,6 +82,15 @@ def _deny_not_found(kind: str):
     integers, so a 403 would turn this endpoint into an existence oracle
     for the whole install. Mirrors the `channel_views` convention."""
     return Response({"error": f"{kind} not found."}, status=status.HTTP_404_NOT_FOUND)
+
+
+def _assigned_on_team(m: MilestoneMaster, user_id) -> bool:
+    """Is `user_id` an assignee of `m` who is on its team (the project's, else its own)?
+
+    Reads the assignee rows `m` was loaded with."""
+    if all(str(a.user_id) != str(user_id) for a in m.milestone_assignees.all()):
+        return False
+    return bool(active_team_member_ids(m.project.team_id or m.team_id, [user_id]))
 
 
 def _converted_or_not_found(request, milestone_id: int):
@@ -414,12 +424,14 @@ class MilestoneView(AuthenticatedAPIView):
             )
         except MilestoneMaster.DoesNotExist:
             return _converted_or_not_found(request, milestone_id)
-        # The project's members, and whoever may open the milestone's own task (its assignee
-        # and reporter while on the team, MIP-3621). This read only: the writes, the list and
-        # the folders are for the project's members.
+        # The project's members, whoever may open the milestone's own task (its assignee and
+        # reporter while on the team, MIP-3621), and any other assignee of the milestone while
+        # on the team (MIP-3725). This read only: the writes, the list and the folders are for
+        # the project's members.
         if not (
             is_project_member(m.project_id, request.user.id)
             or can_access_task(m.task_id, request.user.id)
+            or _assigned_on_team(m, request.user.id)
         ):
             return _deny_not_found("Milestone")
         # Lazy-create the backing task for legacy milestones so the
