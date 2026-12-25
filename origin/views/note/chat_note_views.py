@@ -11,7 +11,11 @@ from origin.models.common.user_models import CustomUser
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
 from origin.services.archive import archived_channel_response, archived_chat_note_response
-from origin.services.channel_scope import chat_member_q, chat_note_member_q
+from origin.services.channel_scope import (
+    chat_member_q,
+    chat_note_member_q,
+    team_direct_chat_ids,
+)
 from origin.services.chat_note_access import rederive_on_move
 from origin.services.note_delete import DeleteRefused, delete_note
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -72,11 +76,13 @@ def _chat_membership_filters(team_id, user_id):
 
     The rule is `channel_scope.chat_note_member_q` (MIP-1474), the one `get_effective_role`
     answers a single note with: a project chat is read by the people on the project (its
-    channel-member row only mirrors that), any other chat by its live members. Narrowed to the
-    channels of this team, as the list always was. The sidebar must not list a note the person
-    is then refused on opening.
+    channel-member row only mirrors it), any other chat by its live members. Narrowed to the
+    chats this team lists: its own channels, and the direct chats whose two people are both on
+    it (`team_direct_chat_ids`). The sidebar must not list a note the person is then refused on
+    opening.
     """
-    return chat_note_member_q(user_id) & Q(channel__team_id=team_id)
+    listed = Q(channel__team_id=team_id) | Q(channel_id__in=team_direct_chat_ids(team_id, user_id))
+    return chat_note_member_q(user_id) & listed
 
 
 def _accessible_chat_note_ids(team_id, user_id):

@@ -17,6 +17,7 @@ from typing import Any
 from django.conf import settings
 
 from origin.search_engine.agent.mentions import mention_search_params
+from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
@@ -116,6 +117,26 @@ def _own_ids(entity: dict[str, Any]) -> dict[str, Any]:
             folder_id = int(m.group(1)) if m else None
         return {"folder_id": folder_id} if folder_id is not None else {}
     return {}
+
+
+def _add_task_status(matches: list[dict[str, Any]], ctx: ToolContext) -> None:
+    """`status` on each task hit (`AGENT_SEARCH_TASK_STATUS`, the in-app agent only), with the
+    project's own status name and the ancestor's effect where those are on, as `fetch_task` tells
+    it. Read from the database, for the tasks the caller may read; other hits gain nothing."""
+    # Imported here: `label_acl` imports `tools.base`, which runs this package's `__init__`.
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+
+    hits = [(m, _as_int(m.get("task_id"))) for m in matches if m.get("entity_type") == "task"]
+    tasks = LabelAccess(ctx).tasks(task_id for _, task_id in hits)
+    if not tasks:
+        return
+    rows = {i: {"task_id": i, "status": task.status} for i, task in tasks.items()}
+    custom_status.add_to_tasks(list(rows.values()))
+    effective = ancestor_rule.row_fields(list(rows), ctx) if ancestor_rule.enabled() else {}
+    for match, task_id in hits:
+        if task_id in rows:
+            match.update({k: v for k, v in rows[task_id].items() if k != "task_id"})
+            match.update(effective.get(task_id, {}))
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -274,6 +295,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     matches = window.apply(matches)
     # MIP-1852: archived items stay found and ranked as before; the hit says it is archived.
     mark_archived_hits(matches)
+    if ctx.surface != "mcp" and settings.SEARCH_ENGINE.get("AGENT_SEARCH_TASK_STATUS"):
+        _add_task_status(matches, ctx)
 
     summary = f"Searched knowledge base — {len(matches)} matches"
     if plain:
