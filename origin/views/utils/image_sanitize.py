@@ -4,11 +4,15 @@ A phone photo carries EXIF (GPS position, device, time), XMP and IPTC
 blocks. Nobody asked us to keep them, and avatars are served without
 auth, so a photo used as an avatar could publish where it was taken.
 
-`strip_image_metadata` decodes JPEG, PNG and HEIC/HEIF uploads,
+`strip_image_metadata` decodes JPEG and PNG uploads,
 applies the EXIF orientation to the pixels (so the picture still looks
 upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
+
+A HEIC/HEIF is not decoded either: decoding and encoding one takes many seconds of
+processor time, so its blocks are blanked where they are (`image_heif`). It is written
+anew, like a JPEG, only when not every part of the file is known.
 
 A WebP takes far more memory to decode than the other formats, so it is not
 decoded: the blocks are taken out of the file (`image_chunks`). Browsers do not
@@ -16,14 +20,14 @@ apply the orientation tag of a WebP, so a turned one of up to
 `_MAX_DECODED_WEBP_PIXELS` is written anew, upright.
 
 A picture of more than `_MAX_DECODED_PIXELS` is never decoded. A picture that
-is not decoded (more than that, or a decode or encode that fails) has the same blocks taken out of the file
-itself (`image_chunks`, `image_heif`). The picture data is not touched and
+is not decoded (more than that, or a decode or encode that fails) has the same blocks
+taken out of the file itself (`image_chunks`); a HEIC or AVIF is built again from its
+coded pictures alone (`heif_rebuild`). The picture data is not touched and
 the orientation tag alone is kept, so the memory used follows the size of
 the file, not the number of pixels. When one over the limit has a structure
 that does not parse, it is stored as it came and logged.
 
-An AVIF still picture is never decoded: its blocks are blanked where they are,
-the same way.
+An AVIF still picture is cleaned like a HEIC.
 
 A video (MP4, MOV, animated AVIF) keeps everything but the place it was filmed
 (`video_location`), and a TIFF or camera raw file everything but the place it was
@@ -37,9 +41,10 @@ Files with several frames or pictures (MIP-3612):
   its first, main picture.
 - Animated PNG and WebP are not written anew: their metadata chunks are
   taken out (`image_chunks`), so they move as before.
-- HEIC with several pictures: each one is written again, the primary one
-  stays primary. What groups them (a left and right eye) is not kept. Above
-  the limits below, the blocks are taken out of the file instead.
+- HEIC with several pictures: all stay as they are, grouped as before. One that
+  has to be written again loses the grouping (a left and right eye), and above
+  the limits below is built again from its coded pictures instead. An AVIF that has
+  to be written again keeps its main picture.
 
 What is left alone, on purpose, and logged where it is a surprise:
 
@@ -59,6 +64,12 @@ import logging
 
 from PIL import Image
 
+from origin.views.utils.heif_rebuild import (
+    is_as_large_as_said,
+    main_colours,
+    rebuild_still,
+    shown_part,
+)
 from origin.views.utils.image_chunks import (
     is_turned_still_webp,
     strip_animated_png,
@@ -107,12 +118,19 @@ _MAX_DECODED_WEBP_PIXELS = 12_600_000
 # write two or three.
 _MAX_HEIF_PICTURES = 8
 
+
+def _without_decoding_boxes(data: bytes) -> bytes | None:
+    """A HEIC or AVIF built again from its pictures. One that this cannot read has its
+    metadata blanked."""
+    return rebuild_still(data) or blank_heif_metadata(data)
+
+
 # For a picture that is not decoded.
 _WITHOUT_DECODING = {
     "JPEG": strip_jpeg,
     "PNG": strip_png,
-    "HEIF": blank_heif_metadata,
-    "AVIF": blank_heif_metadata,
+    "HEIF": _without_decoding_boxes,
+    "AVIF": _without_decoding_boxes,
 }
 
 _ORIENTATION = 0x0112
@@ -154,8 +172,9 @@ def detect_format(head: bytes) -> str | None:
     return None
 
 
-def _upright(im: Image.Image) -> Image.Image:
-    """A copy of the current picture, turned as its orientation tag says.
+def _upright(im: Image.Image, shown: tuple[int, int, int, int] | None = None) -> Image.Image:
+    """A copy of the current picture, or of the `shown` part of it, turned as its
+    orientation tag says.
 
     Only the orientation is read. `ImageOps.exif_transpose` would also write the
     rest of the EXIF block again, and the whole block is thrown away here.
@@ -165,7 +184,8 @@ def _upright(im: Image.Image) -> Image.Image:
         turn = _TURNS.get(im.getexif().get(_ORIENTATION))
     except Exception:  # noqa: BLE001 - an unreadable block turns nothing
         turn = None
-    return im.copy() if turn is None else im.transpose(turn)
+    part = im.copy() if shown is None else im.crop(shown)
+    return part if turn is None else part.transpose(turn)
 
 
 def _clean_heif_picture(im: Image.Image) -> Image.Image:
@@ -210,20 +230,17 @@ def _reencode_heif(im: Image.Image, most_pixels: int) -> bytes:
 def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
     """The image in `data` without metadata, or None when it must stay as it is.
     Raises `_TooLargeToDecode` for a picture of more than `most_pixels`."""
-    if fmt == "AVIF":
-        blanked = blank_heif_metadata(data)
-        if blanked is None:
-            logger.warning(
-                "image metadata not stripped: AVIF is not a still picture that parses, "
-                "kept as uploaded"
-            )
-            return None
-        return None if blanked == data else blanked
     # An animation is not written anew: its metadata chunks are taken out.
     if fmt == "PNG":
         stripped = strip_animated_png(data)
         if stripped is not None:
             return None if stripped == data else stripped
+    shown = colours = None
+    if fmt == "AVIF":
+        if not is_as_large_as_said(data):
+            raise _TooLargeToDecode("more pixels than the file says")
+        shown, colours = shown_part(data), main_colours(data)
+        data = data[:8] + b"avif" + data[12:]  # Pillow chooses the decoder by this brand
     with Image.open(io.BytesIO(data)) as im:
         if fmt == "HEIF":
             return _reencode_heif(im, most_pixels)
@@ -239,7 +256,8 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
         im.load()
         icc = im.info.get("icc_profile")
         # Orientation first: the tag is about to be dropped.
-        clean = _upright(im)
+        # Pillow shows all of an AVIF, also when only a part is meant to be shown.
+        clean = _upright(im, shown)
         out = io.BytesIO()
         kwargs: dict = {}
         if icc:
@@ -257,9 +275,21 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             # `exif=b""` and `xmp=b""` so no block is written even if
             # a future Pillow copies them from the source by default.
             clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
+        elif fmt == "AVIF":
+            # The quickest way: the others take many seconds for a photo.
+            clean.save(out, "AVIF", quality=_LOSSY_QUALITY, speed=10, exif=b"", xmp=b"", **kwargs)
         else:  # pragma: no cover - detect_format returns only the above
             return None
+        if fmt == "AVIF" and colours and not icc:
+            return _with_colours(out.getvalue(), colours)
         return out.getvalue()
+
+
+def _with_colours(data: bytes, colours: bytes) -> bytes:
+    """An AVIF that Pillow wrote, with the numbers of its colours and brightness curve set
+    to `colours`: Pillow keeps the values of the pixels and says sRGB."""
+    at = data.find(b"colrnclx", 0, data.find(b"mdat"))
+    return data if at < 0 else data[: at + 8] + colours + data[at + 12 :]
 
 
 def _clean_webp(data: bytes) -> bytes | None:
@@ -277,9 +307,14 @@ def _clean_webp(data: bytes) -> bytes | None:
 
 
 def _clean(data: bytes, fmt: str) -> bytes | None:
-    """`reencode`, or where the picture can't be decoded, the blocks taken out of the file."""
+    """`reencode`, or where the picture can't be decoded, the blocks taken out of the file.
+    A HEIC or AVIF is written anew only when not every part of it is known."""
     if fmt == "WEBP":
         return _clean_webp(data)
+    if fmt in ("HEIF", "AVIF"):
+        blanked = blank_heif_metadata(data, known_only=True)
+        if blanked is not None:
+            return None if blanked == data else blanked
     try:
         return reencode(data, fmt, _MAX_DECODED_PIXELS)
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit
