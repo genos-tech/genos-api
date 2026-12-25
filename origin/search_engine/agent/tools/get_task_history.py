@@ -57,6 +57,7 @@ from origin.search_engine.agent.tools.base import (
     wrap_workspace_content,
 )
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
+from origin.search_engine.agent.tools.project_scope import open_from_here
 from origin.search_engine.agent.tools.task_enums import (
     VALID_EFFORTS,
     VALID_PRIORITIES,
@@ -428,7 +429,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except TaskMaster.DoesNotExist:
         raise ToolError(f"Task {task_id} not found.")
     # Tenant guard first — never leak data across teams.
-    if str(getattr(task, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, task.team_id, task.project_id):
         # The words of a missing one, so a guessed id does not say which tasks exist in other
         # teams (MIP-1531); the class still counts toward the MCP refusal alarm.
         raise ToolForbidden(f"Task {task_id} not found.")

@@ -22,7 +22,7 @@ from origin.models.task.milestone_models import MilestoneAssignees, MilestoneFol
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.template_prompts import has_written_body
 from origin.services.task_status_values import UNCOUNTED_STATUSES
@@ -136,7 +136,8 @@ def _rollups(milestones: list[MilestoneMaster], rule: Any, today: Any) -> dict[i
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     raw_project_id = args.get("project_id")
     scoped_project_ids: set[int] = member_project_ids
@@ -224,7 +225,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             )
         )
         .filter(
-            team_id=ctx.team_id,
+            reach.rows(),
             project_id__in=scoped_project_ids,
             is_deleted=False,
         )
@@ -252,7 +253,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     more = len(qs) > limit
     qs = qs[:limit]
     if ancestor_rule.enabled():  # MIP-1413: read the tasks by their effective status
-        rule = ancestor_rule.rule_for_projects({m.project_id for m in qs}, ctx.team_id)
+        rule = reach.ancestor_rule({m.project_id for m in qs})
     today = today_for_user_id(ctx.user_id)
     rollups = _rollups(qs, rule, today)
     milestones: list[dict[str, Any]] = []

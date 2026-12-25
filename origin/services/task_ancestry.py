@@ -265,6 +265,7 @@ def effective_fields(task_ids: Iterable[Any], ctx: "ToolContext") -> dict[int, d
     # Imported here: `label_acl` imports `tools.base`, which runs the tools package's `__init__`,
     # which imports `ancestor_rule`, which imports this module.
     from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+    from origin.views.utils.scope_guards import shared_projects_open_from  # noqa: PLC0415
 
     ids = []
     for raw in task_ids:
@@ -273,8 +274,23 @@ def effective_fields(task_ids: Iterable[Any], ctx: "ToolContext") -> dict[int, d
         except (TypeError, ValueError):
             continue
     found = effective_statuses(ids, ctx.team_id)
+    # Rows the team does not hold: tasks of the projects shared with it, read as their own team's.
+    shared = shared_projects_open_from(ctx.user_id, ctx.team_id) if set(ids) - set(found) else {}
+    for owner_team_id, project_ids in shared.items():
+        theirs = TaskMaster.objects.filter(
+            task_id__in=set(ids) - set(found), team_id=owner_team_id, project_id__in=project_ids
+        ).values_list("task_id", flat=True)
+        found.update(effective_statuses(theirs, owner_team_id))
     ancestors = {e.closed_by_ancestor_id for e in found.values() if e.closed_by_ancestor_id}
     readable = LabelAccess(ctx).tasks(ancestors) if ancestors else {}
+    for owner_team_id, project_ids in shared.items():
+        for ancestor in TaskMaster.objects.select_related("project").filter(
+            task_id__in=ancestors,
+            team_id=owner_team_id,
+            project_id__in=project_ids,
+            is_deleted=False,
+        ):
+            readable[ancestor.task_id] = ancestor
     out: dict[int, dict[str, Any]] = {}
     for task_id, e in found.items():
         fields: dict[str, Any] = {"effective_status": e.status}

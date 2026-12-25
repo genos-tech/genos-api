@@ -53,6 +53,9 @@ class ToolContext:
     # an external client (cap a long chunk, send one copy of a body); the
     # empty default keeps every in-app call byte-identical to before.
     surface: str = ""
+    # Set by the scheduled reports, which post what they read: the read tools then answer for the
+    # team's own projects only, not for those shared with it.
+    own_team_only: bool = False
     # Set ONLY by the in-app approve path (`resume_agent`) for the one approved
     # write it runs: the tool then also returns a pre-image under `__undo__`
     # (popped by the controller and stored on `AgentStep.undo_json`, never shown

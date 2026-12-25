@@ -23,7 +23,7 @@ from origin.models.project.prj_models import (
     working_days_field,
 )
 from origin.search_engine.agent.tools.base import Tool, ToolContext
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -31,13 +31,13 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Double-scope: user must be a member AND the project must be in
     # the requesting team.  This prevents a user from seeing projects
     # they joined in a different team by guessing numeric ids.
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     if not member_project_ids:
         return {"projects": [], "__summary__": "No accessible projects found."}
 
     qs = ProjectMaster.objects.filter(
-        team_id=ctx.team_id,
         is_deleted=False,
         project_id__in=member_project_ids,
     )
@@ -59,6 +59,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 "member_count": member_count,
                 # MIP-1852: only when true. An archived project is read-only: no new work in it.
                 **({"archived": True} if p.archived_at else {}),
+                # Only when true: another team's project, readable here and changed there.
+                **({"shared_from_another_team": True} if str(p.team_id) != ctx.team_id else {}),
                 **working_days_field(p),
             }
         )

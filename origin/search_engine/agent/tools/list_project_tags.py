@@ -45,7 +45,7 @@ from origin.search_engine.agent.tools.base import (
     wrap_workspace_content,
 )
 from origin.search_engine.agent.tools.project_field_rules import rules_block, templates_block
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import open_from_here, read_reach
 from origin.search_engine.agent.tools.task_custom_fields import field_definitions, project_fields
 from origin.search_engine.agent.tools.task_enums import VALID_EFFORTS, VALID_PRIORITIES
 from origin.search_engine.agent.tools.task_tags import project_tag_catalogue
@@ -164,7 +164,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except ProjectMaster.DoesNotExist:
         raise ToolError(f"Project {project_id} not found.")
 
-    if str(getattr(project, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, project.team_id, project.project_id):
         # The words of a missing one, so a guessed id does not say which projects exist in
         # other teams (MIP-1519). Only the class differs: it counts toward the MCP refusal
         # alarm. Same pattern as `milestone_access.load_project`.
@@ -175,7 +175,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # counts toward the refusal alarm.
         raise ToolForbidden(f"Project {project_id} not found.")
 
-    if project_id not in member_or_owned_project_ids(ctx):
+    if project_id not in read_reach(ctx).project_ids:
         raise ToolForbidden(
             f"Not authorized to access project {project_id}. You are not a member of that project."
         )
@@ -195,7 +195,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ]
     custom_fields = field_definitions(project_fields(project_id))
     filters = saved_filters(project_id, ctx.team_id, {tag["tagName"] for tag in catalogue})
-    labels = _team_labels(project)
+    # Labels are the owning team's vocabulary: the app lists only the viewing team's own.
+    labels = _team_labels(project) if str(project.team_id) == ctx.team_id else []
     result = {
         "project_id": project_id,
         "project_name": project.project_name,

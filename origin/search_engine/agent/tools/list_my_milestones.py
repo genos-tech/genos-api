@@ -24,7 +24,7 @@ from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.user_time import today_for_user_id
@@ -35,7 +35,8 @@ _CLOSED_STATUSES = ["Closed", "Rejected", "Deleted"]
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     raw_statuses = args.get("status")
     statuses_filter: list[str] | None = None
@@ -59,7 +60,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     qs = (
         MilestoneMaster.objects.select_related("project", "task", "folder")
         .filter(
-            team_id=ctx.team_id,
+            reach.rows(),
             project_id__in=member_project_ids,
             is_deleted=False,
             milestone_assignees__user_id=ctx.user_id,
@@ -74,7 +75,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     rule = None
     if ancestor_rule.enabled():  # MIP-1413: read the tasks by their effective status
         qs = list(qs)
-        rule = ancestor_rule.rule_for_projects({m.project_id for m in qs}, ctx.team_id)
+        rule = reach.ancestor_rule({m.project_id for m in qs})
     today = today_for_user_id(ctx.user_id)
     milestones: list[dict[str, Any]] = []
     for m in qs:

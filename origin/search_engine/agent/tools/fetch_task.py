@@ -33,6 +33,7 @@ from origin.search_engine.agent.tools.base import (
 )
 from origin.search_engine.agent.tools.blocknote_render import blocks_to_markdown
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
+from origin.search_engine.agent.tools.project_scope import open_from_here
 from origin.search_engine.agent.tools.task_anchors import enabled as anchors_enabled
 from origin.search_engine.agent.tools.task_anchors import task_anchors
 from origin.search_engine.agent.tools.task_attachments import attachment_fields
@@ -47,7 +48,6 @@ from origin.search_engine.agent.tools.template_prompts import without_untouched_
 from origin.search_engine.text_extraction import extract_text
 from origin.services.task_delivery import delivery_as_dict
 from origin.views.utils.request_validators import SAFE_LINK_SCHEMES, link_scheme
-from origin.views.utils.scope_guards import is_open_from_team
 
 _COMMENTS_CAP = 20
 
@@ -76,7 +76,7 @@ def _hierarchy(task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
         )
         if (
             parent is not None
-            and str(parent.team_id or "") == ctx.team_id
+            and open_from_here(ctx, parent.team_id, parent.project_id)
             and not in_deleted_project(parent)
             and ctx.user_id
             in task_acl_user_ids(parent.project_id, parent.assignee_id, parent.reporter_id)
@@ -105,7 +105,7 @@ def _sprint(task: TaskMaster, ctx: ToolContext, is_member: bool) -> dict[str, An
     sprint = Sprint.objects.filter(sprint_id=task.sprint_id, is_deleted=False).first()
     if sprint is None:
         return None
-    named = is_member and str(sprint.team_id or "") == ctx.team_id
+    named = is_member and open_from_here(ctx, sprint.team_id, sprint.project_id)
     return {
         "id": sprint.sprint_id,
         "name": wrap_workspace_content(sprint.name) if named else None,
@@ -135,6 +135,25 @@ def _links(task: TaskMaster) -> list[dict[str, Any]]:
     return out
 
 
+def _usernames(task: TaskMaster, ctx: ToolContext, user_ids: Any) -> dict[str, str]:
+    """`LabelAccess.usernames`, and on a task of a shared project also the project's members,
+    whom the app names to everyone on the project."""
+    # Imported here: `label_acl` imports `tools.base`, which runs this package's
+    # `__init__`, which imports this module.
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+
+    wanted = set(user_ids)
+    names = LabelAccess(ctx).usernames(wanted)
+    if str(task.team_id or "") != ctx.team_id and (missing := wanted - set(names)):
+        names.update(
+            (str(uid), name)
+            for uid, name in ProjectMembers.objects.filter(
+                project_id=task.project_id, attendee_id__in=missing, attendee__is_deleted=False
+            ).values_list("attendee_id", "attendee__username")
+        )
+    return names
+
+
 def _details(task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
     """Collaborators and custom fields, with the people named.
 
@@ -145,10 +164,6 @@ def _details(task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
     gets collaborators but no `custom_fields` key (absent, not empty: empty would
     say the project has none).
     """
-    # Imported here: `label_acl` imports `tools.base`, which runs this package's
-    # `__init__`, which imports this module.
-    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
-
     is_member = ProjectMembers.objects.filter(
         project_id=task.project_id, attendee_id=ctx.user_id
     ).exists()
@@ -157,7 +172,7 @@ def _details(task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
     wanted = {str(c.id) for c in collaborators} | stored_member_ids(
         task.custom_field_values, fields
     )
-    names = LabelAccess(ctx).usernames(wanted) if wanted else {}
+    names = _usernames(task, ctx, wanted) if wanted else {}
     out: dict[str, Any] = {
         "start_date": task.start_date.isoformat() if task.start_date else None,
         "sprint": _sprint(task, ctx, is_member),
@@ -180,16 +195,13 @@ def _details(task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
     return out
 
 
-def _with_names(result: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+def _with_names(result: dict[str, Any], task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
     """The result with `assignee_name` and `reporter_name` right after their ids, and
     `sender_name` on each comment (`AGENT_FETCH_TASK_NAMES`, the in-app agent only). The read rule
     is `_details`'s: a person `get_team_members` would not list to this caller gets null. One query."""
-    # Imported here for the reason given in `_details`.
-    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
-
     ids = [result["assignee_id"], result["reporter_id"]]
     ids += [comment["sender_id"] for comment in result["comments"]]
-    names = LabelAccess(ctx).usernames(filter(None, ids))
+    names = _usernames(task, ctx, filter(None, ids))
 
     def named(user_id: str | None) -> str | None:
         name = names.get(user_id)
@@ -223,9 +235,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Tenant guard first — never leak data across teams even if the
     # within-team ACL check would let the user through. It also comes before the "deleted"
     # answer, so a task deleted in another team reads like a missing one.
-    if str(getattr(task, "team_id", "") or "") != ctx.team_id and not is_open_from_team(
-        ctx.user_id, ctx.team_id, task.team_id, task.project_id
-    ):
+    if not open_from_here(ctx, task.team_id, task.project_id):
         # The words of a missing one, so a guessed id does not say which tasks exist in other
         # teams (MIP-1531); the class still counts toward the MCP refusal alarm.
         raise ToolForbidden(f"Task {task_id} not found.")
@@ -348,7 +358,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     }
     custom_status.add_to_tasks([result])
     if ctx.surface != "mcp" and settings.SEARCH_ENGINE.get("AGENT_FETCH_TASK_NAMES"):
-        return _with_names(result, ctx)
+        return _with_names(result, task, ctx)
     return result
 
 

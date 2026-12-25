@@ -43,7 +43,7 @@ from origin.search_engine.agent.tools.base import (
     ToolForbidden,
 )
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import Reach, open_from_here, read_reach
 
 
 def _hydrate_ref(dep_id: int, other: TaskMaster) -> dict[str, Any]:
@@ -61,6 +61,14 @@ def _hydrate_ref(dep_id: int, other: TaskMaster) -> dict[str, Any]:
     }
 
 
+def _redacted(other: TaskMaster, reach: Reach) -> bool:
+    """An edge end outside what the caller reads from this team: a project they are not in, or a
+    task of another team that no shared project holds."""
+    if other.project_id:
+        return other.project_id not in reach.project_ids
+    return str(other.team_id or "") != reach.team_id
+
+
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     raw_task_id = args.get("task_id")
     try:
@@ -73,7 +81,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except TaskMaster.DoesNotExist:
         raise ToolError(f"Task {task_id} not found.")
 
-    if str(getattr(target, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, target.team_id, target.project_id):
         # The words of a missing one, so a guessed id does not say which tasks exist in other
         # teams (MIP-1531); the class still counts toward the MCP refusal alarm.
         raise ToolForbidden(f"Task {task_id} not found.")
@@ -91,15 +99,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Per-edge ACL set: projects the caller can see at all. The OTHER
     # endpoint of each dependency must live in one of these projects;
     # cross-project edges to a project the caller isn't in are redacted.
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     # None = flag off. Only the projects the caller is in: an edge into any other project is redacted
     # (and counted) whatever the task there reads as, so the rule never tells what a hidden task is.
-    rule = (
-        ancestor_rule.rule_for_projects(member_project_ids, ctx.team_id)
-        if ancestor_rule.enabled()
-        else None
-    )
+    rule = reach.ancestor_rule(member_project_ids) if ancestor_rule.enabled() else None
     not_open = rule.not_open if rule is not None else frozenset()
 
     # blocking[] = rows where target IS the blocker; "other" is blocked.
@@ -125,7 +130,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         other = dep.blocked_task
         if other is None:
             continue
-        if other.project_id and other.project_id not in member_project_ids:
+        if _redacted(other, reach):
             redacted_count += 1
             continue
         if other.task_id in not_open:
@@ -136,7 +141,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         other = dep.blocker_task
         if other is None:
             continue
-        if other.project_id and other.project_id not in member_project_ids:
+        if _redacted(other, reach):
             redacted_count += 1
             continue
         if other.task_id in not_open:

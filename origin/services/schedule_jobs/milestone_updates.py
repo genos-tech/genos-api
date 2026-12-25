@@ -9,6 +9,7 @@ window, by anyone, on tasks the member may open. No model, no cost, nothing writ
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -65,7 +66,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if milestone_id is None:
         raise _public("This report needs a milestone: choose one in the schedule.")
     try:
-        summary = GET_MILESTONE_SUMMARY.run({"milestone_id": milestone_id}, ctx)
+        summary = GET_MILESTONE_SUMMARY.run(
+            {"milestone_id": milestone_id}, replace(ctx, own_team_only=True)
+        )
     except ToolError as exc:
         # The tool's sentences name no content ("not found", "not a member of that project").
         raise _public(str(exc)[:200]) from None

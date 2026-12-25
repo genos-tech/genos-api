@@ -75,13 +75,21 @@ class Rule(NamedTuple):
         return self.closed | self.deleted | self.rejected
 
 
-def rule_for_projects(project_ids, team_id) -> Rule:
+def rule_for_projects(project_ids, team_id, *, shared=None) -> Rule:
     """The rule over whole projects: ONE query (five narrow columns of every live task of the
     projects, ancestors included), walked in Python."""
     ids = {p for p in project_ids if p is not None}
     if not ids:
         return Rule(frozenset(), frozenset())
-    rows = task_ancestry.project_rows(ids, team_id, own_team_only=True)
+    # `shared` (`{owner team: project ids}`): those projects' rows are their own team's.
+    groups = {team: ids & set(pids) for team, pids in (shared or {}).items()}
+    groups[team_id] = ids.difference(*groups.values())
+    rows = [
+        row
+        for team, pids in groups.items()
+        if pids
+        for row in task_ancestry.project_rows(pids, team, own_team_only=True)
+    ]
     verdicts = task_ancestry.ancestor_verdicts(rows)
     own = {r[0]: r[4] for r in rows}
     closed: set[int] = set()
