@@ -470,8 +470,10 @@ class MultiPictureHeicTests(SimpleTestCase):
                 self.assertEqual(im.size, size)
                 self.assertEqual(im.info.get("icc_profile"), _ICC)
                 self.assertEqual(dict(im.getexif()), {})
-                self.assertFalse(im.info.get("xmp"))
-                self.assertFalse(im.info.get("metadata"))
+                # The blocks keep their length and hold nothing.
+                self.assertFalse((im.info.get("xmp") or b"").strip())
+                blocks = im.info.get("metadata", [])
+                self.assertFalse([m for m in blocks if m["data"].strip(b"\x00 ")])
 
     def test_one_picture_loses_its_other_metadata_blocks(self):
         f = _file("a.heic", make_heic(1, primary=0))
@@ -479,12 +481,10 @@ class MultiPictureHeicTests(SimpleTestCase):
         for secret in _SECRETS:
             self.assertNotIn(secret, _read(f))
 
-    def test_too_many_pictures_to_write_again_are_cleaned_in_place(self):
+    def test_many_pictures_are_cleaned_in_place(self):
         data = make_heic(9, primary=0)
         f = _file("a.heic", data)
-        with self.assertLogs(_LOGGER, level="INFO") as logs:
-            self.assertTrue(strip_image_metadata(f))
-        self.assertIn("9 pictures", logs.output[0])
+        self.assertTrue(strip_image_metadata(f))
         out = _read(f)
         for secret in _SECRETS:
             self.assertNotIn(secret, out)

@@ -281,7 +281,7 @@ class LargeHeicTests(_Case):
         for secret in _SECRETS:
             self.assertIn(secret, data, "the fixture")
         with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-            out = self._strip(data, "a.heic")
+            out = self._strip(data, "a.heic", logged=False)
         # Nothing moved, so every offset in the file still points where it did.
         self.assertEqual(len(out), len(data))
         with Image.open(io.BytesIO(data)) as im:
@@ -303,7 +303,7 @@ class LargeHeicTests(_Case):
             shown = im.size
         self.assertEqual(shown, (32, 64), "the fixture")
         with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-            out = self._strip(data, "a.heic")
+            out = self._strip(data, "a.heic", logged=False)
         with Image.open(io.BytesIO(out)) as im:
             self.assertEqual(im.size, shown)
             self.assertNotIn(_MAKE, im.getexif())
@@ -313,7 +313,7 @@ class LargeHeicTests(_Case):
         note = b"SecretNote SecretPlace"
         box = struct.pack(">I", len(note) + 8) + b"mpvd" + note
         with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-            out = self._strip(data + box + b"SecretPhone trailer", "a.heic")
+            out = self._strip(data + box + b"SecretPhone trailer", "a.heic", logged=False)
         self.assertEqual(len(out), len(data) + len(box))
         self.assertEqual(out[len(data) + 4 : len(data) + 8], b"free")
         self.assertEqual(self._pictures(out)[1][0][0], (64, 32))
@@ -530,8 +530,7 @@ class AboveTheDecodingSizeTests(_Case):
                 "origin.views.utils.image_sanitize._clean_heif_picture",
                 side_effect=AssertionError("decoded"),
             ):
-                with self.assertLogs(_LOGGER, level="INFO"):
-                    self.assertTrue(strip_image_metadata(f))
+                self.assertTrue(strip_image_metadata(f))
             self.assertEqual(len(_read(f)), len(heic))
 
     def test_a_picture_of_that_size_exactly_is_written_again(self):
@@ -558,7 +557,10 @@ class AboveTheDecodingSizeTests(_Case):
 
     def test_a_heic_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
         data = make_heic(1, primary=0)
-        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 1):
+        with (
+            mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 1),
+            mock.patch("origin.views.utils.image_sanitize.blank_heif_metadata", return_value=None),
+        ):
             with mock.patch.dict(
                 "origin.views.utils.image_sanitize._WITHOUT_DECODING",
                 {"HEIF": mock.Mock(return_value=None)},
