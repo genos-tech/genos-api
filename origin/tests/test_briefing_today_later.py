@@ -21,6 +21,7 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.services import briefing
 from origin.tests.test_importance import Base
+from origin.tests.test_item_lines import JST
 
 URL = "/api/v2/briefing/today/"
 NEXT = "/api/v2/briefing/today/next/"
@@ -31,9 +32,13 @@ class _Page(Base):
         super().setUp()
         self.client.credentials()
         self.client.force_authenticate(user=self.user)
-        self.user.timezone = "UTC"
+        # The zone the shared fixtures are dated in: any other one moves days at some hours.
+        self.user.timezone = "Asia/Tokyo"
         self.user.save(update_fields=["timezone"])
         self.since = (timezone.now() - timedelta(days=2)).isoformat()
+
+    def today(self):
+        return timezone.now().astimezone(JST).date()
 
     def get(self, url=URL, **params):
         params.setdefault("team_id", str(self.team.team_id))
@@ -61,7 +66,7 @@ class _Page(Base):
 
 class TheTwoRequestsAreTheOne(_Page):
     def test_with_the_plain_ranking(self):
-        today = timezone.now().date()
+        today = self.today()
         late = self.make_task("Late", due_date=today - timedelta(days=2), priority="High")
         due = self.make_task("Due", due_date=today)
         self.comment(due, self.user2, self.day_minutes(3, 30))
@@ -117,7 +122,7 @@ class TheFirstRequest(_Page):
         self.assertIs(body["suggestedNextLater"], False)
 
     def test_an_app_that_sends_no_parameter_gets_the_whole_answer(self):
-        task = self.make_task("Due", due_date=timezone.now().date())
+        task = self.make_task("Due", due_date=self.today())
         for params in ({}, {"suggested": "no such thing"}):
             body = self.ok(**params)
             self.assertNotIn("suggestedNextLater", body)
@@ -148,7 +153,7 @@ class TheSecondRequest(_Page):
         self.make_task(
             "Secret",
             project=private,
-            due_date=timezone.now().date() - timedelta(days=1),
+            due_date=self.today() - timedelta(days=1),
         )
         self.assertEqual(self.ok(NEXT)["suggestedNext"], [])
         self.assertEqual(self.get(NEXT, project_id=private.project_id).status_code, 400)
