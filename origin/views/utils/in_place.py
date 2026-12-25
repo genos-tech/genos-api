@@ -8,12 +8,42 @@ a file that turns out not to parse is left exactly as it was.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 # The most written at once when a range is filled.
 _FILL_AT_ONCE = 64 * 1024
 
 
+# How many small parts (the marks of a text, the fields of a block) are looked at for one file, in
+# all its blocks. Each one is a round of a Python loop, and other requests wait meanwhile. A camera
+# or an editor writes thousands.
+MAX_STEPS = 500_000
+_steps_left: ContextVar[int | None] = ContextVar("steps_left", default=None)
+
+
 class DoesNotParse(Exception):
     """The file's structure is not what it says it is."""
+
+
+@contextmanager
+def one_file():
+    """What is read inside counts together, as one file."""
+    token = _steps_left.set(MAX_STEPS)
+    try:
+        yield
+    finally:
+        _steps_left.reset(token)
+
+
+def spend(steps: int) -> None:
+    """Count `steps` before they are taken. Raises `DoesNotParse` for a block that asks for more
+    than the file has left; a smaller one after it is still read."""
+    left = _steps_left.get()
+    if steps > (MAX_STEPS if left is None else left):
+        raise DoesNotParse
+    if left is not None:
+        _steps_left.set(left - steps)
 
 
 class Patches:
