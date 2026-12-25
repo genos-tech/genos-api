@@ -4,11 +4,15 @@ A phone photo carries EXIF (GPS position, device, time), XMP and IPTC
 blocks. Nobody asked us to keep them, and avatars are served without
 auth, so a photo used as an avatar could publish where it was taken.
 
-`strip_image_metadata` decodes JPEG, PNG and HEIC/HEIF uploads,
+`strip_image_metadata` decodes JPEG and PNG uploads,
 applies the EXIF orientation to the pixels (so the picture still looks
 upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
+
+A HEIC/HEIF is not decoded either: decoding and encoding one takes many seconds of
+processor time, so its blocks are blanked where they are (`image_heif`). It is written
+anew, like a JPEG, only when not every part of the file is known.
 
 A WebP takes far more memory to decode than the other formats, so it is not
 decoded: the blocks are taken out of the file (`image_chunks`). Browsers do not
@@ -37,9 +41,9 @@ Files with several frames or pictures (MIP-3612):
   its first, main picture.
 - Animated PNG and WebP are not written anew: their metadata chunks are
   taken out (`image_chunks`), so they move as before.
-- HEIC with several pictures: each one is written again, the primary one
-  stays primary. What groups them (a left and right eye) is not kept. Above
-  the limits below, the blocks are taken out of the file instead.
+- HEIC with several pictures: all stay as they are, grouped as before. One that
+  has to be written again loses the grouping (a left and right eye), and above
+  the limits below has its blocks taken out of the file instead.
 
 What is left alone, on purpose, and logged where it is a surprise:
 
@@ -277,9 +281,14 @@ def _clean_webp(data: bytes) -> bytes | None:
 
 
 def _clean(data: bytes, fmt: str) -> bytes | None:
-    """`reencode`, or where the picture can't be decoded, the blocks taken out of the file."""
+    """`reencode`, or where the picture can't be decoded, the blocks taken out of the file.
+    A HEIC is written anew only when not every part of it is known."""
     if fmt == "WEBP":
         return _clean_webp(data)
+    if fmt == "HEIF":
+        blanked = blank_heif_metadata(data, known_only=True)
+        if blanked is not None:
+            return None if blanked == data else blanked
     try:
         return reencode(data, fmt, _MAX_DECODED_PIXELS)
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit
