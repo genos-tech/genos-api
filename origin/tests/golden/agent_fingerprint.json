@@ -2,7 +2,7 @@
   "about": "sha256 of every surface the in-app agent's model is shown. Re-record with `python manage.py record_agent_goldens` when a change is MEANT to move one, in the same PR, and say so in the PR body.",
   "states": {
     "flags_off": {
-      "all": "481ce5dc68ccb16c0da843cc2a85d4d7f72e7df84f48a662b4ec60f40a754c4e",
+      "all": "df1392f8d6e6e3f66a1ddd733a273eeaf9a6b6ddddc10d9e496d0c5604946f18",
       "surfaces": {
         "prompt.level.act": {
           "bytes": 27488,
@@ -153,41 +153,41 @@
           "sha256": "deed7095a5f946277261de9695683e2dda795f9398a1b162bbfd5e89f7d39659"
         },
         "tools.claude.full": {
-          "bytes": 126879,
-          "sha256": "ba09da6769d8537b00ec24fe60fb14377d7c4596c3dcccc0dc32b8e7cb515a80"
+          "bytes": 127133,
+          "sha256": "ef45d7e14d31c03b818ff26f499a103c2d0107388411371fdf92fa40abd0501c"
         },
         "tools.claude.read": {
-          "bytes": 57923,
-          "sha256": "dadde7b980bafc8e50a0d98424465455f5b26679bc966f781e976fbe1d839202"
+          "bytes": 58177,
+          "sha256": "d90dd431081bc2a32342ebb2c5d0f3b6c418e99498eab79ce8a83771f17cc3c7"
         },
         "tools.gemini.full": {
-          "bytes": 135174,
-          "sha256": "58ee2e4634cedafa25098594b1184dcfe3ea0d40d54ede8718b617f037316a1c"
+          "bytes": 135452,
+          "sha256": "d61f3acdfad72a2901386734cd045732e193902c4045a4f7c21d394ec7288082"
         },
         "tools.gemini.read": {
-          "bytes": 61357,
-          "sha256": "e54efd85aaa7526aa57ba20674277ad3b624e8deca893aaaf19becf8b6bbccc6"
+          "bytes": 61635,
+          "sha256": "b09aa8e7b7318f090f1079c6691fb518a7f4bc8d5f9a1416724d861e682edf0d"
         },
         "tools.neutral.full": {
-          "bytes": 123241,
-          "sha256": "0e27a9552b6f2538b90c01de8e49aecc7217d4d9f4bb0a87f29079394cc54139"
+          "bytes": 123487,
+          "sha256": "7aff832c8a5ca6fe87f620fddbfb3ccd2821af9fcf39812bb46a356972f16f54"
         },
         "tools.neutral.read": {
-          "bytes": 56152,
-          "sha256": "eaafd5c59c342b19fae34baa4d94d42530919534d15c7cb224579c61ff612d44"
+          "bytes": 56398,
+          "sha256": "c4c93287e4cf87514f1185dce3ad67eaf901acecd1ecd6d45a30a05d87b71870"
         },
         "tools.openai.full": {
-          "bytes": 133305,
-          "sha256": "ca3b1081ca9d35ca989cec6a6b842ae695a076f7dcba6e044c68839e61d38f99"
+          "bytes": 133567,
+          "sha256": "52699ff71174f0d9a9691b680efb6e7a8a7d675e0b43d074532579456bd01450"
         },
         "tools.openai.read": {
-          "bytes": 61187,
-          "sha256": "a614612339e3e28b1636be5f485800c77a076f27917824af9a143acaaa48a100"
+          "bytes": 61449,
+          "sha256": "c4e3aaf83c8df434a914880680af646779345031133c365847a515249fdb8d17"
         }
       }
     },
     "production": {
-      "all": "96bc860d85847605d9ee26dd56c9d21801c273359c8ce12d658d33766914eac8",
+      "all": "57703a676d98334ef0e8b9703def061c1794fb2f3326ef69851b64625c40cee8",
       "surfaces": {
         "prompt.level.act": {
           "bytes": 28206,
@@ -338,36 +338,36 @@
           "sha256": "0f91563de066d29a0bad81904b1a05efe0a8a1637549055ebb210e6b9de27d7c"
         },
         "tools.claude.full": {
-          "bytes": 143443,
-          "sha256": "f604a6599923b7fec8d2f2c653ec26bec0f58d88e9167e710aba0f1d81177d29"
+          "bytes": 143697,
+          "sha256": "709b5a0b839f52ce67e93f43c8e9e28809e3f6bf062580bae9199f360bfcb896"
         },
         "tools.claude.read": {
-          "bytes": 65999,
-          "sha256": "4d7d1a4d2a665da75a7ba3435d5d29f3e7e828dcf728bd90f9ac24749cefb4db"
+          "bytes": 66253,
+          "sha256": "f74197afbc1c55f498e9fe2d9f809ba8375e7a6adcffb7e4d3018bc2ca659293"
         },
         "tools.gemini.full": {
-          "bytes": 152628,
-          "sha256": "ab70ccb4f296fa2f90bdffc45ec2aae6be39e4e9801f08664943db42c5c9aa4c"
+          "bytes": 152906,
+          "sha256": "5a2d1c143b26c299ebe4c68e9dbead917926e6017e2a2201f8fd64722d86dc2a"
         },
         "tools.gemini.read": {
-          "bytes": 69751,
-          "sha256": "3fb1e5c7655e0128d29dcfe07577b52a5401f917ed9e05e5abb3b095aa4ffd63"
+          "bytes": 70029,
+          "sha256": "f76567cb84f3728d4d7b7dc87f166b9b70ac5536024cc23e65c0ebec3c8b1d69"
         },
         "tools.neutral.full": {
-          "bytes": 139475,
-          "sha256": "013a179d734497e23c9bae0d8d989ac5d819f8a147b983e2d5f197d7b3160364"
+          "bytes": 139721,
+          "sha256": "48ad744baa52bc5509324aa346afe45e4ae36254d77af7d1ccda6c2926c1f0c0"
         },
         "tools.neutral.read": {
-          "bytes": 64102,
-          "sha256": "38888e2f62ce2db85ab7136e4c674f992bc7e8aa2158b0e2c0b5f5433ae7a162"
+          "bytes": 64348,
+          "sha256": "c60fae25d094e56350e5a38477ec02832257b0a08507d0e8a0fc1dfb0fa86f28"
         },
         "tools.openai.full": {
-          "bytes": 150374,
-          "sha256": "4a0dd2ed2d4df9e98444f8df0070460f0a637ba91508accb884838bde120beef"
+          "bytes": 150636,
+          "sha256": "2282e58bda2643688ecd3f8694f4a2b6c5fa3e1a7b645c491753d369f88928c9"
         },
         "tools.openai.read": {
-          "bytes": 69494,
-          "sha256": "f92f78a1b5c30b670753557036c60cd6729558ef515635f7818c2e1943eea217"
+          "bytes": 69756,
+          "sha256": "7279a91a75d2b63d023ee2da827c715914aa7bbbdb454e4f554920116e5f0559"
         }
       }
     }
