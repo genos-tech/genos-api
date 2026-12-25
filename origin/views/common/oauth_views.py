@@ -57,6 +57,7 @@ from origin.services import (
     github_app_link,
     mfa,
     recent_auth,
+    signin_notice,
     signup_consent,
     start_here_note,
 )
@@ -572,6 +573,7 @@ class OAuthCallbackView(APIView):
         token_response, profile = exchanged
 
         return self._handle_login(
+            request=request,
             provider_name=provider_name,
             profile=profile,
             token_response=token_response,
@@ -757,6 +759,7 @@ class OAuthCallbackView(APIView):
     def _handle_login(
         self,
         *,
+        request,
         provider_name: str,
         profile: ProviderProfile,
         token_response: TokenResponse,
@@ -781,7 +784,9 @@ class OAuthCallbackView(APIView):
             actor=user,
             metadata={"method": provider_name},
         )
-        return self._redirect_with_session(refresh_jwt=refresh_jwt, next_path=next_path)
+        response = self._redirect_with_session(refresh_jwt=refresh_jwt, next_path=next_path)
+        signin_notice.after_signin(request, response, user)
+        return response
 
     def _login_user(
         self,

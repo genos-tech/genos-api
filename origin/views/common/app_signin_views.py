@@ -43,6 +43,7 @@ from origin.services import (
     github_app_link,
     mfa,
     recent_auth,
+    signin_notice,
     signup_consent,
 )
 from origin.services.oauth.registry import get_provider, supported_provider_names
@@ -398,6 +399,8 @@ class AppSignInExchangeView(AnonymousAppSignInView):
             actor=user,
             metadata={"method": grant.provider, "app": grant.client_id},
         )
+        if isinstance(maker, WebCookieSession):
+            signin_notice.after_signin(request, response, user)
         return response
 
 

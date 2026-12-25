@@ -72,6 +72,7 @@ from origin.models.common.create_correlation_models import CreateCorrelation
 from origin.models.common.erasure_models import ErasureObjectType
 from origin.models.common.invite_models import TeamInvite
 from origin.models.common.item_activity_models import purge_for_user as purge_item_activity
+from origin.models.common.known_browser_models import KnownBrowser
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.member_importance_models import (
     purge_for_user as purge_importance,
@@ -291,6 +292,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     AppSignInGrant.objects.filter(user=user).delete()
     # Signed-in phones (MIP-3484).
     AppSession.objects.filter(user=user).delete()
+    # The browsers they signed in from (MIP-3834).
+    KnownBrowser.objects.filter(user=user).delete()
     # The ids their create requests carried (MIP-3600).
     CreateCorrelation.objects.filter(user=user).delete()
     # OAuth grants hold live third-party refresh tokens. With OAUTH_REVOKE_ON_DISCONNECT on they are

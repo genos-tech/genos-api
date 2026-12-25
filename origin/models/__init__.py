@@ -17,6 +17,7 @@ from .common.github_app_models import *
 from .common.inbox_models import *
 from .common.invite_models import *
 from .common.item_activity_models import *
+from .common.known_browser_models import *
 from .common.mcp_connection_models import *
 from .common.member_event_models import *
 from .common.member_importance_models import *

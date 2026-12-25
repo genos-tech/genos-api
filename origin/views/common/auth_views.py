@@ -37,6 +37,7 @@ from origin.services import (
     passkeys,
     push_registrations,
     signin_backoff,
+    signin_notice,
     turnstile,
 )
 from origin.services.credential_revocation import end_all_credentials, recent_webhooks
@@ -353,6 +354,7 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
                 status=status.HTTP_201_CREATED,
             )
             _set_refresh_cookie(response, str(refresh))
+            signin_notice.after_signin(request, response, user)
             return response
 
         if user.primary_auth_provider == "email":
@@ -512,10 +514,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
     def signed_in(self, request, data) -> JsonResponse:
         """The answer once the password is right. The phone app has its own (`app_session_views`)."""
+        user = User.objects.filter(pk=data["user"]["id"]).first()
         record_security_event(
             SecurityAction.SIGNIN_SUCCEEDED,
             request=request,
-            actor=User.objects.filter(pk=data["user"]["id"]).first(),
+            actor=user,
             metadata={"method": "password"},
         )
 
@@ -528,6 +531,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         # host) and `SameSite=Lax; Secure=False` in local dev (where
         # plain-HTTP localhost can't send Secure cookies).
         _set_refresh_cookie(response, data["refresh"])
+        signin_notice.after_signin(request, response, user)
 
         return response
 

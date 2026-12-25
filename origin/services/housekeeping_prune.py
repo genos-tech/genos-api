@@ -215,6 +215,14 @@ def app_sessions(now) -> QuerySet:
     return AppSession.objects.filter(expires_at__lt=now)
 
 
+def known_browsers(now) -> QuerySet:
+    """Browsers whose cookie has run out by now (MIP-3834)."""
+    from origin.models.common.known_browser_models import KnownBrowser  # noqa: PLC0415
+    from origin.services.signin_notice import KEEP_DAYS  # noqa: PLC0415
+
+    return KnownBrowser.objects.filter(ts_last_seen_at__lt=now - _days(KEEP_DAYS))
+
+
 def content_report_texts(now) -> QuerySet:
     from origin.models.common.content_report_models import ContentReportText  # noqa: PLC0415
 
@@ -261,6 +269,7 @@ SETS: tuple[PruneSet, ...] = (
     PruneSet("api_keys", api_keys),
     PruneSet("team_invites", team_invites),
     PruneSet("push_subscriptions", push_subscriptions),
+    PruneSet("known_browsers", known_browsers),
     PruneSet("ops_alerts", ops_alerts),
     PruneSet("erasure_events", erasure_events),
     PruneSet("automation_runs", automation_runs),

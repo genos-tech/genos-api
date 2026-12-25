@@ -22,7 +22,7 @@ from origin.serializers.common.user_serializers import (
     CustomTokenObtainPairSerializer,
     UserSerializer,
 )
-from origin.services import mfa
+from origin.services import mfa, signin_notice
 from origin.services.security_events import record_security_event
 from origin.services.session_tokens import end_other_sessions, family_of
 from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_defaults
@@ -250,4 +250,5 @@ class SignInMfaView(ObjectBodyMixin, APIView):
             _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
         )
         _set_refresh_cookie(response, str(refresh))
+        signin_notice.after_signin(request, response, user)
         return response

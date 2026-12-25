@@ -984,7 +984,7 @@ class AccountDeletionView(AuthenticatedAPIView):
 
 
 class AccountExportView(AuthenticatedAPIView):
-    """GET the calling user's own data as a JSON download (GDPR Art. 15/20).
+    """POST: the calling user's own data as a JSON download (GDPR Art. 15/20).
 
     Scoped to `request.user` — no user id is accepted, so this can never
     be pointed at somebody else. See `services/account_export.py` for
@@ -992,13 +992,19 @@ class AccountExportView(AuthenticatedAPIView):
     authored by other people.
     """
 
+    parser_classes = TEXT_PARSERS
     throttle_classes = with_defaults(ExportThrottle)
 
-    def get(self, request):
+    def post(self, request):
+        """The password (or passkey) again first, as for an API key: this is everything at once.
+        A POST because the proof travels in the body."""
         from django.http import JsonResponse
 
+        from origin.services import signin_notice
         from origin.services.account_export import build_export
 
+        if refused := recent_auth.sensitive_refusal(request):
+            return refused
         document = build_export(request.user)
         response = JsonResponse(document, json_dumps_params={"indent": 2, "ensure_ascii": False})
         stamp = timezone.now().strftime("%Y%m%d")
@@ -1015,4 +1021,5 @@ class AccountExportView(AuthenticatedAPIView):
             target_label=request.user.email,
             metadata={"counts": document["counts"]},
         )
+        signin_notice.data_downloaded(request)
         return response

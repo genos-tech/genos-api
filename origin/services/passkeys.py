@@ -175,9 +175,12 @@ _DEVICES = (
 
 
 def default_label(user_agent: str | None) -> str:
-    """ "iPhone · Safari", "Mac · Chrome". Built from the User-Agent; falls back to "Passkey"."""
+    return device_name(user_agent) or "Passkey"
+
+
+def device_name(user_agent: str | None) -> str:
+    """ "iPhone · Safari", "Mac · Chrome", built from the User-Agent; "" when it says nothing."""
     ua = (user_agent or "")[:512]
     device = next((name for rx, name in _DEVICES if rx.search(ua)), "")
     browser = next((name for rx, name in _BROWSERS if rx.search(ua)), "")
-    label = " · ".join(part for part in (device, browser) if part)
-    return label or "Passkey"
+    return " · ".join(part for part in (device, browser) if part)
