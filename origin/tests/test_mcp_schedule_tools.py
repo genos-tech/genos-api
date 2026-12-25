@@ -444,7 +444,7 @@ class TestRunNow(ScheduleToolBase):
         self.assertEqual(out["status"], "failed")
         self.assertNotIn("secret detail", json.dumps(out))
         row = self.ok("list_my_schedules")["schedules"][0]
-        self.assertEqual(row["last_error"], "RuntimeError")
+        self.assertEqual(row["last_error"], schedules.RUN_ERROR_SENTENCE)
         self.assertNotIn("secret detail", json.dumps(row))
 
 

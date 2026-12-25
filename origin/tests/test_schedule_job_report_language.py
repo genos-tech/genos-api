@@ -212,7 +212,7 @@ class TestTheTables(JobBase):
             "`/notes` no está instalada, así que no se ejecutó. Instálala y volverá a ejecutarse "
             "a su próxima hora.",
         )
-        self.assertEqual(translate("ja", "ValueError"), "ValueError")
+        self.assertEqual(translate("ja", "A skill's own words."), "A skill's own words.")
 
 
 class TestPersonalReports(Speaks, JobBase):

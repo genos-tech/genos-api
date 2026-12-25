@@ -14,6 +14,9 @@ is right for any number.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from origin.services import schedule_strings
 
 LOCALES = ("en", "ja", "es", "fr", "zh", "ar", "hi")
@@ -377,3 +380,29 @@ class Words:
 def owner(user_id: object) -> Words:
     """The words of a schedule owner's language."""
     return Words(schedule_strings.owner_locale(user_id))
+
+
+def dashboard_head(dashboard: Mapping[str, Any], words: Words) -> tuple[str, str]:
+    """A dashboard's title and date line. A built-in page's are said from what it holds; a skill's
+    page has its own, kept as the skill wrote them."""
+    title, subtitle = dashboard["title"], dashboard["subtitle"]
+    if words.english:
+        return title, subtitle
+    kind, today = dashboard.get("kind"), dashboard.get("today")
+    if kind == "skill":
+        if subtitle == f"As of {today}":
+            subtitle = words("as_of", date=today)
+        return title, subtitle
+    if kind == "mine":
+        title = words("dash_mine")
+    elif kind in ("milestone", "project") and dashboard.get("name"):
+        title = words(f"dash_{kind}", name=dashboard["name"])
+    return title, words("dash_days", n=dashboard.get("days"), date=today)
+
+
+def dashboard_stat(dashboard: Mapping[str, Any], stat: Mapping[str, str], words: Words) -> str:
+    """One of a dashboard's numbers with its name. A skill names its own numbers."""
+    key = f"st_{stat['label']}"
+    if not words.english and dashboard.get("kind") != "skill" and words.has(key):
+        return words("number", value=stat["value"], label=words(key))
+    return f"{stat['value']} {stat['label']}"
