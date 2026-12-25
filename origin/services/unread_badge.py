@@ -159,10 +159,12 @@ def _unread_chats(user_id, team_id) -> int:
     a chat whose last word is yours as read even when the cursor lags
     (`channelToLegacyChat`'s `latestIsSelfSent`). A thread reply makes a chat
     new only when it was also sent to the chat (MIP-2486). Only messages inside
-    the reader's history window count, as in the list (MIP-3638).
+    the reader's history window count, as in the list (MIP-3638). A chat the
+    user marked unread by hand is new too, whoever wrote last, as long as it
+    has such a message to show.
 
-    One query, no loop over chats: both conditions are correlated
-    subqueries on the channel's messages.
+    One query, no loop over chats: every condition is a correlated
+    subquery.
     """
     # Imported here: a view module, which this service must not load on import.
     from origin.views.chat.channel_views import _history_cutoff, _inside_window  # noqa: PLC0415
@@ -188,14 +190,21 @@ def _unread_chats(user_id, team_id) -> int:
     chats = user_channels_qs(user_id).filter(kind__in=_COUNTED_CHAT_KINDS)
     if team_id:
         chats = chats.filter(team_scope_q(team_id, user_id))
+    marked = ReadCursor.objects.filter(
+        user_id=user_id,
+        channel=OuterRef("pk"),
+        thread_root__isnull=True,
+        marked_unread_at__isnull=False,
+    )
     # A sender who has since been deleted is nobody's own message.
     not_mine = Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user_id)
     # The sender test sits in the aggregate, not the WHERE clause, so the newest
     # message is looked up only for the chats that have something new: in a chat
     # with nothing inside the window that lookup would read its whole history.
     return (
-        chats.filter(Exists(beyond_cursor))
+        chats.annotate(_marked=Exists(marked))
+        .filter(Exists(beyond_cursor) | (Q(_marked=True) & Q(Exists(top_level))))
         .annotate(_newest_sender=Subquery(newest_sender))
         .order_by()
-        .aggregate(total=Count("pk", filter=not_mine))["total"]
+        .aggregate(total=Count("pk", filter=Q(_marked=True) | not_mine))["total"]
     )
