@@ -33,7 +33,7 @@ from origin.views.utils.note_role import (
     readable_note_ref,
 )
 from origin.views.utils.request_validators import as_int, as_uuid
-from origin.views.utils.scope_guards import can_access_task
+from origin.views.utils.scope_guards import can_access_task, is_team_member
 
 MAX_COPY_CHARS = 20_000
 MAX_FILES = 50
@@ -341,15 +341,31 @@ def _person(user, ids) -> ReportedItem:
     )
 
 
+def _shared_with(user, run) -> bool:
+    """Whether search shows this person the run's answer, as a teammate's collected answer: the
+    rule the search result itself goes through."""
+    # Local import: `search` imports the OpenSearch client, which a report does not need at start.
+    from origin.search_engine.shared_answers import LANE, readable_hits
+
+    team_id = as_uuid(run.team_id)
+    if team_id is None or not is_team_member(team_id, user.pk):
+        return False
+    hit = {"entity_type": LANE, "entity_id": f"{LANE}:{run.run_id}"}
+    return bool(readable_hits([hit], team_id=str(team_id), user_id=str(user.pk)))
+
+
 def _assistant_answer(user, ids) -> ReportedItem:
+    """An answer the person asked for, or a teammate's that search shows them."""
     from origin.search_engine.models import AgentRun
 
     run = (
-        AgentRun.objects.filter(run_id=_uuid(ids, "runId"), user_id=str(user.pk))
-        .only("run_id", "team_id", "query", "final_answer_text", "started_at")
+        AgentRun.objects.filter(run_id=_uuid(ids, "runId"))
+        .only("run_id", "user_id", "team_id", "query", "final_answer_text", "started_at")
         .first()
     )
     if run is None or not run.final_answer_text:
+        raise NotFound
+    if run.user_id != str(user.pk) and not _shared_with(user, run):
         raise NotFound
     copy = {**_cut(run.final_answer_text), "sentAt": _iso(run.started_at)}
     # The question is the person's own words: only when they agree to send it.
