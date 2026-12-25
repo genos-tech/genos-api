@@ -8,8 +8,8 @@ are the names of the items, so nothing moves and every offset in the file still
 points where it did. The pictures, their turn (`irot`, `imir`) and their colour
 profile are not touched.
 
-With `known_only`, a file is blanked only when everything in its `meta` box is known
-(`_all_known`): then the bytes that no item uses are emptied too.
+With `known_only`, a file is blanked only when it is made of known parts, those of a
+phone photo (`_all_known`): then the bytes that no item uses are emptied too.
 """
 
 from __future__ import annotations
@@ -20,20 +20,30 @@ from origin.views.utils.image_chunks import _MAX_CHUNKS, _orientation_only
 from origin.views.utils.in_place import DoesNotParse as _DoesNotParse
 
 _METADATA_ITEMS = frozenset((b"Exif", b"mime", b"uri "))
-# Items that are a picture, or how one is made of others.
-_PICTURE_ITEMS = frozenset(
-    (b"hvc1", b"hev1", b"lhv1", b"avc1", b"av01", b"jpeg", b"unci")
-    + (b"grid", b"iden", b"iovl", b"tmap")
-)
-# Those of them that may have no bytes of their own.
-_DERIVED_ITEMS = frozenset((b"iden",))
-# Properties that say how a picture is coded or shown, and those that are emptied.
-_KNOWN_PROPERTIES = frozenset(
-    (b"ispe", b"pixi", b"colr", b"hvcC", b"lhvC", b"av1C", b"avcC", b"jpgC", b"uncC", b"cmpd")
-    + (b"irot", b"imir", b"clap", b"pasp", b"rloc", b"lsel", b"auxC", b"a1op", b"a1lx")
-    + (b"clli", b"mdcv", b"cclv", b"amve")
-    + (b"udes", b"altt", b"crtt", b"mdft", b"uuid", b"free", b"skip")
-)
+# Known items that are a picture, or how one is made of others.
+_PICTURE_ITEMS = frozenset((b"hvc1", b"grid", b"tmap"))
+# The most bytes a `tmap` item has: one tone map for each of three colours.
+_TONE_MAP = 142
+# Known properties with a fixed length, version and flags included.
+_PROPERTY_LENGTHS = {
+    b"ispe": 12,
+    b"irot": 1,
+    b"imir": 1,
+    b"pasp": 8,
+    b"clli": 4,
+    b"mdcv": 24,
+    b"amve": 8,
+    b"clap": 32,
+}
+# HEVC: the last type of a unit that is a part of the picture, and the parameter sets.
+_LAST_SLICE = 21
+_PARAMETER_SETS = (32, 33, 34)
+# The most properties in a file, lists of parameter sets in a property and sets in a
+# list: far above what a photo has.
+_MOST_PROPERTIES = 1000
+_MOST_SETS = 8, 64
+# An encoder makes a side at least this long, and even, and says how much of it to show.
+_SHORTEST_SIDE = 64
 # The `dinf` box of a file that holds its own data, with no address written.
 _OWN_DATA = (
     b"\x00\x00\x00\x1cdref\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0curl \x00\x00\x00\x01"
@@ -96,10 +106,13 @@ def _item_types(
     return types
 
 
-def _item_places(data: bytes, pos: int, idat: int | None) -> dict[int, list[tuple[int, int]]]:
+def _item_places(
+    data: bytes, pos: int, idat: int | None, stop: int | None = None
+) -> dict[int, list[tuple[int, int]]]:
     """The `iloc` box: where in the file each item's bytes are, as `(start, end)`.
 
-    An item whose bytes are not plain ranges of this file gets an empty list.
+    An item whose bytes are not plain ranges of this file gets an empty list. With
+    `stop`, the places must end there and have no index.
     """
     version = _number(data, pos, 1)
     sizes = _number(data, pos + 4, 2)
@@ -139,6 +152,8 @@ def _item_places(data: bytes, pos: int, idat: int | None) -> dict[int, list[tupl
             ranges.append((start, start + length))
         usable = not outside and (method == 0 or (method == 1 and idat is not None))
         places[item] = ranges if usable and all(end > start for start, end in ranges) else []
+    if stop is not None and (pos != stop or index_size):
+        raise _DoesNotParse
     return places
 
 
@@ -257,77 +272,273 @@ def _filled(data: bytes, pos: int, end: int) -> list[tuple[bytes, int, int, int]
 
 
 def _all_known(data: bytes) -> bool:
-    """Whether everything in the `meta` box is known: every item is a picture or
-    metadata, listed once, with a fixed place and no other text than XMP's type;
-    every property is one of `_KNOWN_PROPERTIES`; and no hidden picture is left
-    that nothing uses."""
-    metas = [(c + 4, e) for kind, _, c, e in _boxes(data, 0, len(data)) if kind == b"meta"]
-    if len(metas) != 1:
+    """Whether the file has nothing but known parts, each with nothing beside what it
+    is for: pictures and metadata items, listed once and with a fixed place, the
+    properties `_known_property` takes, and no picture that is not shown, or shown
+    only in part (`_all_shown`)."""
+    top = list(_boxes(data, 0, len(data)))
+    metas = [(content + 4, end) for kind, _, content, end in top if kind == b"meta"]
+    if len(metas) != 1 or sum(kind == b"ftyp" for kind, *_ in top) != 1:
         return False
     boxes = [box for box in _filled(data, *metas[0]) if box[0] in _META_KEEP]
     got = {kind: (content, end) for kind, _, content, end in boxes}
-    if len(got) != len(boxes) or b"ipro" in got or not {b"pitm", b"iinf", b"iloc"} <= got.keys():
+    if len(got) != len(boxes) or b"ipro" in got:
+        return False
+    if not {b"pitm", b"iinf", b"iloc", b"iprp"} <= got.keys():
         return False
     if b"dinf" in got and data[slice(*got[b"dinf"])] != _OWN_DATA:
         return False
-    if b"iprp" in got:
-        for kind, _, content, end in _filled(data, *got[b"iprp"]):
-            if kind == b"ipco":
-                if any(box[0] not in _KNOWN_PROPERTIES for box in _filled(data, content, end)):
-                    return False
-            elif kind != b"ipma":
+    if b"grpl" in got:
+        for _, _, content, end in _filled(data, *got[b"grpl"]):
+            # Version and flags, the group's id, and the ids in it.
+            if end - content != 12 + 4 * _number(data, content + 8, 4):
                 return False
+    listed = _known_items(data, *got[b"iinf"])
+    if listed is None:
+        return False
+    types, hidden = listed
 
-    pos, end = got[b"iinf"]
+    pos, end = got[b"iloc"]
+    places = _item_places(data, pos, got[b"idat"][0] if b"idat" in got else None, end)
+    count = _number(data, pos + 6, 2 if _number(data, pos, 1) < 2 else 4)
+    if count != len(places) or places.keys() != types.keys() or not all(places.values()):
+        return False
+
+    pos, end = got[b"pitm"]
+    id_size = 2 if _number(data, pos, 1) == 0 else 4
+    primary = _number(data, pos + 4, id_size)
+    if pos + 4 + id_size != end or types.get(primary) not in _PICTURE_ITEMS:
+        return False
+    properties = _known_properties(data, *got[b"iprp"])
+    if properties is None:
+        return False
+    references = _references(data, *got[b"iref"]) if b"iref" in got else []
+
+    pictures = {item: kind for item, kind in types.items() if kind in _PICTURE_ITEMS}
+    sizes = {}
+    units = 0
+    for item, kind in pictures.items():
+        (start, end), *more = places[item]
+        held = properties.get(item, {})
+        if more or end > len(data) or len(held.get(b"ispe", ())) != 1:
+            return False
+        at = held[b"ispe"][0][0]
+        sizes[item] = (_number(data, at + 4, 4), _number(data, at + 8, 4))
+        if not all(_only_padding(data, clap, sizes[item]) for clap, _ in held.get(b"clap", ())):
+            return False
+        if kind == b"hvc1":
+            if len(held.get(b"hvcC", ())) != 1:
+                return False
+            length_size = (data[held[b"hvcC"][0][0] + 21] & 3) + 1
+            units = _count_slices(data, start, end, length_size, units)
+        elif kind == b"tmap" and end - start > _TONE_MAP:
+            return False
+    made_of: dict[int, list[int]] = {}
+    for kind, item, to in references:
+        if kind == b"dimg":
+            if item in made_of:
+                return False
+            made_of[item] = to
+    for item, kind in pictures.items():
+        if kind == b"grid" and not _known_grid(
+            data[slice(*places[item][0])],
+            sizes[item],
+            [sizes.get(t) for t in made_of.get(item, [])],
+        ):
+            return False
+    return _all_shown(pictures, hidden, primary, references, sizes)
+
+
+def _only_padding(data: bytes, clap: int, size: tuple[int, int]) -> bool:
+    """Whether the `clap` property at `clap` takes no more off a picture of `size` than
+    what an encoder adds to it."""
+    for at, side in ((clap, size[0]), (clap + 8, size[1])):
+        shown, parts = _number(data, at, 4), _number(data, at + 4, 4)
+        if parts != 1 or (side - shown > 1 and side > _SHORTEST_SIDE):
+            return False
+    return True
+
+
+def _known_grid(held: bytes, size: tuple[int, int], tiles: list[tuple[int, int] | None]) -> bool:
+    """Whether a grid that holds `held` is `size` large and is made of exactly `tiles`,
+    all of one size and each at least partly in it."""
+    if len(held) != (12 if held[1:2] and held[1] & 1 else 8):
+        return False
+    rows, columns = held[2] + 1, held[3] + 1
+    number = (len(held) - 4) // 2
+    said = (int.from_bytes(held[4 : 4 + number], "big"), int.from_bytes(held[4 + number :], "big"))
+    if said != size or len(tiles) != rows * columns or len(set(tiles)) != 1 or tiles[0] is None:
+        return False
+    width, height = tiles[0]
+    return (columns - 1) * width < size[0] <= columns * width and (
+        (rows - 1) * height < size[1] <= rows * height
+    )
+
+
+def _all_shown(
+    pictures: dict[int, bytes],
+    hidden: set[int],
+    primary: int,
+    references: list[tuple[bytes, int, list[int]]],
+    sizes: dict[int, tuple[int, int]],
+) -> bool:
+    """Whether every hidden picture is a part of one that is shown, or is its thumbnail
+    or depth or gain map, and those have the shape of the picture they belong to."""
+    uses: dict[int, list[int]] = {}
+    for kind, item, to in references:
+        if kind == b"dimg" and pictures.get(item) in (b"grid", b"tmap"):
+            uses.setdefault(item, []).extend(to)
+        elif kind in (b"thmb", b"auxl"):
+            for other in to:
+                if item not in sizes or other not in sizes:
+                    return False
+                (width, height), (whole, high) = sizes[item], sizes[other]
+                # Rounding may add or take away a pixel or two.
+                if abs(width * high - height * whole) > 2 * max(whole, high):
+                    return False
+                uses.setdefault(other, []).append(item)
+    seen = {primary, *(item for item in pictures if item not in hidden)}
+    left = list(seen)
+    while left:
+        for item in uses.get(left.pop(), []):
+            if item not in seen:
+                seen.add(item)
+                left.append(item)
+    return pictures.keys() <= seen
+
+
+def _known_items(data: bytes, pos: int, end: int) -> tuple[dict[int, bytes], set[int]] | None:
+    """The type of every item in the `iinf` box and which are hidden, or None when one
+    is not known, is listed twice, or has other text than its name and XMP's type."""
     types: dict[int, bytes] = {}
     hidden = set()
-    for box, _, content, stop in _filled(data, pos + (6 if data[pos] == 0 else 8), end):
+    first = pos + (6 if _number(data, pos, 1) == 0 else 8)
+    for box, _, content, stop in _filled(data, first, end):
         version = _number(data, content, 1)
         if box != b"infe" or version not in (2, 3):
-            return False
+            return None
         id_size = 2 if version == 2 else 4
         item = _number(data, content + 4, id_size)
         at = content + 4 + id_size + 2
         kind = data[at : at + 4]
         if item in types or kind not in _PICTURE_ITEMS | _METADATA_ITEMS:
-            return False
+            return None
         types[item] = kind
         if _number(data, content + 3, 1) & 1:
             hidden.add(item)
         # The name, which is blanked, then nothing but the type XMP says it is.
-        *strings, rest = data[at + 4 : stop].split(b"\x00")
-        after = strings[1:]
-        if kind == b"mime" and after[:1] == [b"application/rdf+xml"]:
-            after = after[1:]
-        if rest or not strings or any(after):
+        _, ended, after = data[at + 4 : stop].partition(b"\x00")
+        if kind == b"mime":
+            after = after.removeprefix(b"application/rdf+xml\x00")
+        if not ended or after.strip(b"\x00"):
+            return None
+    return types, hidden
+
+
+_Properties = dict[bytes, list[tuple[int, int]]]
+
+
+def _known_properties(data: bytes, pos: int, end: int) -> dict[int, _Properties] | None:
+    """The properties each item has in the `iprp` box, by type, as `(start, end)` of
+    their content. None when one is not known."""
+    boxes = _filled(data, pos, end)
+    if [kind for kind, *_ in boxes] != [b"ipco", b"ipma"]:
+        return None
+    listed = _filled(data, *boxes[0][2:])
+    if len(listed) > _MOST_PROPERTIES:
+        return None
+    if not all(_known_property(data, kind, content, stop) for kind, _, content, stop in listed):
+        return None
+    _, _, pos, end = boxes[1]
+    id_size = 2 if _number(data, pos, 1) == 0 else 4
+    index_size = 2 if _number(data, pos + 3, 1) & 1 else 1
+    count = _number(data, pos + 4, 4)
+    pos += 8
+    if count > _MAX_CHUNKS:
+        return None
+    items: dict[int, _Properties] = {}
+    total = 0
+    for _ in range(count):
+        held = items.setdefault(_number(data, pos, id_size), {})
+        many = _number(data, pos + id_size, 1)
+        pos += id_size + 1
+        total += many
+        if total > _MAX_CHUNKS:
+            return None
+        for _ in range(many):
+            # The first bit says whether a reader must know the property.
+            index = _number(data, pos, index_size) & (0x7FFF if index_size == 2 else 0x7F)
+            pos += index_size
+            if index > len(listed):
+                return None
+            if index:
+                kind, _, content, stop = listed[index - 1]
+                held.setdefault(kind, []).append((content, stop))
+    return items if pos == end else None
+
+
+def _known_property(data: bytes, kind: bytes, pos: int, end: int) -> bool:
+    """Whether the property is one that says how a picture is coded or shown, and holds
+    nothing else, or one that is emptied."""
+    if kind in _BLANK_PROPERTIES:
+        return True
+    if kind in _PROPERTY_LENGTHS:
+        return end - pos == _PROPERTY_LENGTHS[kind]
+    if kind == b"pixi":
+        return end - pos == 5 + _number(data, pos + 4, 1)
+    if kind == b"colr":
+        return data[pos : pos + 4] in (b"prof", b"rICC") or (
+            data[pos : pos + 4] == b"nclx" and end - pos == 11
+        )
+    if kind == b"auxC":  # what the picture is for, and nothing after it
+        return data.find(b"\x00", pos + 4, end) == end - 1
+    if kind != b"hvcC" or end - pos < 23:
+        return False
+    arrays = data[pos + 22]
+    pos += 23
+    if arrays > _MOST_SETS[0]:
+        return False
+    for _ in range(arrays):
+        if _number(data, pos, 1) & 0x3F not in _PARAMETER_SETS:
             return False
+        count = _number(data, pos + 1, 2)
+        pos += 3
+        if count > _MOST_SETS[1]:
+            return False
+        for _ in range(count):
+            pos += 2 + _number(data, pos, 2)
+    return pos == end
 
-    pos = got[b"iloc"][0]
-    places = _item_places(data, pos, got[b"idat"][0] if b"idat" in got else None)
-    listed = _number(data, pos + 6, 2 if _number(data, pos, 1) < 2 else 4)
-    if listed != len(places) or not places.keys() <= types.keys():
-        return False
-    if any(
-        not places.get(item) and (item in places or kind not in _DERIVED_ITEMS)
-        for item, kind in types.items()
-    ):
-        return False
 
-    pos = got[b"pitm"][0]
-    used = {_number(data, pos + 4, 2 if _number(data, pos, 1) == 0 else 4)}
-    if b"iref" in got:
-        pos, end = got[b"iref"]
-        id_size = 2 if _number(data, pos, 1) == 0 else 4
-        for kind, _, content, stop in _filled(data, pos + 4, end):
-            count = _number(data, content + id_size, 2)
-            first = content + id_size + 2
-            if first + count * id_size != stop:
-                return False
-            if kind == b"dimg":  # the pictures one is made of
-                used.update(_number(data, at, id_size) for at in range(first, stop, id_size))
-            elif kind in (b"thmb", b"auxl"):  # the thumbnail, the depth or gain map
-                used.add(_number(data, content, id_size))
-    return all(item in used for item in hidden if types[item] in _PICTURE_ITEMS)
+def _count_slices(data: bytes, pos: int, end: int, length_size: int, count: int) -> int:
+    """`count` and the units of the HEVC picture from `pos` to `end`, which must all be
+    parts of the picture itself."""
+    while pos < end:
+        length = _number(data, pos, length_size)
+        pos += length_size
+        count += 1
+        if length < 2 or count > _MAX_CHUNKS or _number(data, pos, 1) >> 1 & 0x3F > _LAST_SLICE:
+            raise _DoesNotParse
+        pos += length
+    if pos != end:
+        raise _DoesNotParse
+    return count
+
+
+def _references(data: bytes, pos: int, end: int) -> list[tuple[bytes, int, list[int]]]:
+    """The `iref` box: the type of each reference, the item it is from and those it is to."""
+    id_size = 2 if _number(data, pos, 1) == 0 else 4
+    found = []
+    total = 0
+    for kind, _, content, stop in _filled(data, pos + 4, end):
+        count = _number(data, content + id_size, 2)
+        first = content + id_size + 2
+        total += count
+        if first + count * id_size != stop or total > _MAX_CHUNKS:
+            raise _DoesNotParse
+        to = [_number(data, at, id_size) for at in range(first, stop, id_size)]
+        found.append((kind, _number(data, content, id_size), to))
+    return found
 
 
 def _empty_unused(
