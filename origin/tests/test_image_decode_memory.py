@@ -12,7 +12,7 @@ from django.test import SimpleTestCase
 from PIL import Image
 
 from origin.views.utils import image_sanitize
-from origin.views.utils.heif_rebuild import av1_pixels, coded_pixels
+from origin.views.utils.heif_rebuild import PictureShownInPart, av1_pixels, coded_pixels
 from origin.views.utils.image_chunks import strip_jpeg
 from origin.views.utils.image_sanitize import strip_image_metadata
 
@@ -180,9 +180,12 @@ class DecodeLimitTests(SimpleTestCase):
         )
         with Image.open(io.BytesIO(data)) as im:
             self.assertEqual(im.size, (64, 64), "the fixture")
-        with mock.patch.object(
-            image_sanitize, "_reencode_heif", side_effect=AssertionError("decoded")
-        ) as decoded:
+        with (
+            mock.patch.object(
+                image_sanitize, "_reencode_heif", side_effect=AssertionError("decoded")
+            ) as decoded,
+            self.assertRaises(PictureShownInPart),  # the grid shows a part of the overlay
+        ):
             strip_image_metadata(_file("a.heic", data))
         decoded.assert_not_called()
 
