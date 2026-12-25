@@ -26,7 +26,8 @@ which is held to a set amount of memory and time, one at a time on the machine.
 
 A picture of more than `_MAX_DECODED_PIXELS` is never decoded, and nor is a HEIC or
 AVIF of more than `_MAX_DECODED_BOXED_PIXELS`, or a progressive or CMYK JPEG of more
-than `_MAX_DECODED_HEAVY_JPEG_PIXELS`. A picture that
+than `_MAX_DECODED_HEAVY_JPEG_PIXELS`. A JPEG, PNG or WebP of more segments or chunks
+than `picture_parts` allows is not opened either. A picture that
 is not decoded (more than that, a decode or encode that fails or takes too much, or no turn) has the same blocks
 taken out of the file itself (`image_chunks`); a HEIC or AVIF is built again from its
 coded pictures alone (`heif_rebuild`). The picture data is not touched and
@@ -95,6 +96,7 @@ from origin.views.utils.image_heif import blank_heif_metadata
 from origin.views.utils.in_place import DoesNotParse, one_file
 from origin.views.utils.location_raf import blank_raf_location, is_raf
 from origin.views.utils.location_tiff import blank_tiff_location, is_tiff
+from origin.views.utils.picture_parts import too_many
 from origin.views.utils.video_location import blank_video_location, has_movie, is_boxed
 
 logger = logging.getLogger(__name__)
@@ -207,6 +209,8 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
         if pixels is None or pixels > 2 * most_pixels:
             raise _TooLargeToDecode("more pictures coded than are decoded")
         return process.decode("heif", data, most_pixels=most_pixels)
+    if too_many(data, fmt):
+        raise _TooLargeToDecode("more parts than are opened")
     # Only the decoder of `fmt` reads the file.
     with Image.open(io.BytesIO(data), formats=[fmt]) as im:
         # A JPEG with several pictures (Pillow calls it MPO) does not move:
