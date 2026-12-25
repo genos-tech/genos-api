@@ -95,6 +95,15 @@ def read_reach(ctx: ToolContext, *, with_deleted: bool = False) -> Reach:
     )
 
 
+def end_is_outside(other: Any, project_ids: Any, access: Any) -> bool:
+    """Is the other end of a dependency edge one the answer counts and does not name? An end in a
+    project: one outside `project_ids`. An end with no project: one the caller may not open
+    (`access`, a `LabelAccess`: its assignee or reporter, in the team of the call)."""
+    if other.project_id:
+        return other.project_id not in project_ids
+    return not access.task_readable(other)
+
+
 def readable_projects(reach: Reach) -> QuerySet[ProjectMaster]:
     """The live projects of `reach`."""
     return ProjectMaster.objects.filter(project_id__in=reach.project_ids, is_deleted=False)

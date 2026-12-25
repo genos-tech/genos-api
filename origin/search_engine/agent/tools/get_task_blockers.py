@@ -16,7 +16,8 @@ ACL contract:
   * Visibility: caller must be in `task_acl_user_ids(target)` (project
     member, assignee, or reporter) — same gate as `fetch_task`.
   * Per-edge filter: dependency rows where the OTHER endpoint lives in
-    a project the caller is NOT a member of are DROPPED, not returned.
+    a project the caller is NOT a member of, or has no project and is not
+    theirs to open (`project_scope.end_is_outside`), are DROPPED, not returned.
     `redacted_count` reports how many were hidden so the LLM can tell
     the user the graph is partial without enumerating inaccessible
     task identities.
@@ -43,7 +44,11 @@ from origin.search_engine.agent.tools.base import (
     ToolForbidden,
 )
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
-from origin.search_engine.agent.tools.project_scope import Reach, open_from_here, read_reach
+from origin.search_engine.agent.tools.project_scope import (
+    end_is_outside,
+    open_from_here,
+    read_reach,
+)
 
 
 def _hydrate_ref(dep_id: int, other: TaskMaster) -> dict[str, Any]:
@@ -61,15 +66,10 @@ def _hydrate_ref(dep_id: int, other: TaskMaster) -> dict[str, Any]:
     }
 
 
-def _redacted(other: TaskMaster, reach: Reach) -> bool:
-    """An edge end outside what the caller reads from this team: a project they are not in, or a
-    task of another team that no shared project holds."""
-    if other.project_id:
-        return other.project_id not in reach.project_ids
-    return str(other.team_id or "") != reach.team_id
-
-
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    # Imported here: `label_acl` imports `tools.base`, which runs this package's `__init__`.
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+
     raw_task_id = args.get("task_id")
     try:
         task_id = int(raw_task_id)
@@ -101,6 +101,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # cross-project edges to a project the caller isn't in are redacted.
     reach = read_reach(ctx)
     member_project_ids = reach.project_ids
+    access = LabelAccess(ctx)
 
     # None = flag off. Only the projects the caller is in: an edge into any other project is redacted
     # (and counted) whatever the task there reads as, so the rule never tells what a hidden task is.
@@ -130,7 +131,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         other = dep.blocked_task
         if other is None:
             continue
-        if _redacted(other, reach):
+        if end_is_outside(other, member_project_ids, access):
             redacted_count += 1
             continue
         if other.task_id in not_open:
@@ -141,7 +142,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         other = dep.blocker_task
         if other is None:
             continue
-        if _redacted(other, reach):
+        if end_is_outside(other, member_project_ids, access):
             redacted_count += 1
             continue
         if other.task_id in not_open:
