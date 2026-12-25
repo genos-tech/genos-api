@@ -38,25 +38,29 @@ class NotDecoded(Exception):
     """The picture was not decoded: it could not be, it took too much, or it had no turn."""
 
 
+class Busy(NotDecoded):
+    """Not tried, or stopped from outside: the same file may be decoded another time."""
+
+
 class TooLarge(NotDecoded):
     """More pixels than are decoded."""
 
 
 @contextmanager
-def _turn() -> Iterator[None]:
+def _turn(wait: float) -> Iterator[None]:
     if not _waiting.acquire(blocking=False):
-        raise NotDecoded("others are waiting")
+        raise Busy("others are waiting")
     try:
         lock = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
-            until = time.monotonic() + WAIT_SECONDS
+            until = time.monotonic() + wait
             while True:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= until:
-                        raise NotDecoded("others are being decoded") from None
+                        raise Busy("others are being decoded") from None
                     time.sleep(0.05)
             yield
         finally:
@@ -73,14 +77,14 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def decode(task: str, data: bytes, **options) -> bytes | None:
-    """What `child` makes of `data` for `task`, or None when the file is to stay as it
-    is. Raises `NotDecoded`."""
+def decode(task: str, data: bytes, *, wait: float | None = None, **options) -> bytes | None:
+    """What `child` makes of `data` for `task`, or None when there is nothing to change
+    or make. Waits `wait` seconds for its turn (`WAIT_SECONDS`). Raises `NotDecoded`."""
     asked = json.dumps(
         {"task": task, "memory": MEMORY_BYTES, "address_space": ADDRESS_SPACE_BYTES, **options}
     )
     command = [sys.executable, "-I", str(Path(child.__file__)), asked]
-    with _turn():
+    with _turn(WAIT_SECONDS if wait is None else wait):
         try:
             run = subprocess.run(  # noqa: S603 - our own program, and no shell
                 command, input=data, capture_output=True, timeout=SECONDS, env=_environment()
@@ -90,7 +94,7 @@ def decode(task: str, data: bytes, **options) -> bytes | None:
             raise NotDecoded("over the time limit") from None
         except OSError as exc:
             logger.warning("picture not decoded: no child process: %s", exc)
-            raise NotDecoded("no child process") from exc
+            raise Busy("no child process") from exc
     if run.returncode == child.DONE:
         return run.stdout
     if run.returncode == child.KEEP:
@@ -101,4 +105,6 @@ def decode(task: str, data: bytes, **options) -> bytes | None:
     if run.returncode < 0:
         said = signal.Signals(-run.returncode).name
     logger.warning("picture not decoded: %s", said)
-    raise NotDecoded(said)
+    # The system ends a process this way when the machine is short of memory: the
+    # process's own limit does not.
+    raise (Busy if run.returncode == -signal.SIGKILL else NotDecoded)(said)
