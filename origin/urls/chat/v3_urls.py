@@ -50,6 +50,8 @@ URL shape (see plan §2):
 
   Read cursor
     PUT    /api/v3/channels/{id}/read_cursor/             advance cursor
+    POST   /api/v3/channels/{id}/unread/                  mark unread (mine only)
+    DELETE /api/v3/channels/{id}/unread/                  take the mark off
 
   Pin / Flag
     POST   /api/v3/channels/{id}/pin/                     pin channel
@@ -128,7 +130,7 @@ from origin.views.chat.pin_flag_views import (
 )
 from origin.views.chat.pm_card_facets_views import PmCardFacetsView
 from origin.views.chat.reaction_views_v3 import MessageReactionsView
-from origin.views.chat.read_cursor_views import ReadCursorView
+from origin.views.chat.read_cursor_views import ChannelUnreadView, ReadCursorView
 from origin.views.chat.search_views_v3 import SearchTeamMembersAndGroupsView
 from origin.views.force_delete_views import (
     MessageForceDeleteView,
@@ -282,6 +284,11 @@ urlpatterns = [
         "api/v3/channels/<uuid:channel_id>/read_cursor/",
         ReadCursorView.as_view(),
         name="v3_read_cursor",
+    ),
+    path(
+        "api/v3/channels/<uuid:channel_id>/unread/",
+        ChannelUnreadView.as_view(),
+        name="v3_channel_unread",
     ),
     # Pin / Flag
     path(

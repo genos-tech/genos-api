@@ -7,10 +7,13 @@ with its original.
 
 import io
 import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
 
+import pillow_heif
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.management import call_command
@@ -19,8 +22,11 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.picture_decode import process
 from origin.services import small_pictures
 from origin.tests.test_base import BaseAPITestCase
+
+pillow_heif.register_heif_opener()  # to make and read the pictures here
 
 _ORIENTATION = 0x0112
 _GPS = 0x8825
@@ -409,6 +415,79 @@ class TestOriginalInstead(SmallPictureBase):
 
         self.assert_original(name)
         self.assertFalse(self.copy_of(name).exists())
+
+
+class TestSmallHeic(SmallPictureBase):
+    """A HEIC is decoded only in the process for it (`picture_decode`)."""
+
+    def heic(self, name="photo.heic", size=(1600, 1200)) -> str:
+        return self.picture(name, _bytes(_noise("RGB", size), "HEIF", quality=95))
+
+    def test_the_server_process_does_not_open_it(self):
+        name = self.heic()
+        with mock.patch.object(small_pictures.Image, "open", side_effect=AssertionError("here")):
+            response = self.get(name, 800)
+            self.assertEqual(response["X-Media-Variant"], "w800")
+
+        self.assertEqual(self.opened(response).size, (800, 600))
+
+    def test_the_server_process_loads_no_heic_decoder(self):
+        code = (
+            "import django; django.setup()\n"
+            "import origin.views.utils.image_sanitize, origin.services.small_pictures\n"
+            "from PIL import Image; Image.init()\n"
+            "print('HEIF' in Image.OPEN)"
+        )
+        run = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=120
+        )
+
+        self.assertEqual(run.stdout.split()[-1:], ["False"], run.stderr[-2000:])
+
+    def test_a_turned_heic_comes_upright(self):
+        exif = Image.Exif()
+        exif[_ORIENTATION] = 6
+        name = self.picture(
+            "turned.heic",
+            _bytes(_noise("RGB", (1600, 1200)), "HEIF", quality=95, exif=exif.tobytes()),
+        )
+
+        self.assertEqual(self.opened(self.get(name, 800)).size, (800, 1067))
+
+    def test_a_narrow_heic_is_looked_at_once(self):
+        name = self.heic(size=(600, 800))
+        with mock.patch.object(process, "decode", wraps=process.decode) as decoded:
+            self.assert_original(name)
+            self.assert_original(name)
+
+        self.assertEqual(decoded.call_count, 1)
+
+    def test_one_that_takes_more_than_the_process_has_is_not_tried_again(self):
+        name = self.heic(size=(4032, 3024))
+        with mock.patch.object(process, "MEMORY_BYTES", 40 * 1024 * 1024):
+            with self.assertLogs(process.logger, level="WARNING"):
+                self.assert_original(name)
+
+        with mock.patch.object(process, "decode") as decoded:
+            self.assert_original(name)
+
+        decoded.assert_not_called()
+        self.assertEqual(self.copy_of(name).stat().st_size, 0)
+
+    def test_one_that_had_no_turn_is_tried_again(self):
+        name = self.heic()
+        with mock.patch.object(process, "decode", side_effect=process.Busy("others")):
+            self.assert_original(name)
+
+        self.assertFalse(self.copy_of(name).exists())
+        self.assertEqual(self.get(name, 800)["X-Media-Variant"], "w800")
+
+    def test_it_waits_no_longer_for_its_turn_than_other_pictures(self):
+        name = self.heic()
+        with mock.patch.object(process, "decode", return_value=None) as decoded:
+            self.assert_original(name)
+
+        self.assertEqual(decoded.call_args.kwargs["wait"], small_pictures._DECODER_WAIT_SECONDS)
 
 
 class TestWhoGetsACopy(SmallPictureBase):

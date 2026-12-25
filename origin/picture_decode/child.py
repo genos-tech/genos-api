@@ -1,5 +1,5 @@
 """The program that decodes one HEIC or AVIF and writes it anew, without metadata: as
-what it was, or a HEIC as a JPEG.
+what it was, or a HEIC as a JPEG or as a smaller copy.
 
 It is run by `process.decode`, never imported into the server. The picture comes on
 standard input, the new file leaves on standard output, and what to do is one argument
@@ -197,7 +197,20 @@ def _jpeg(data: bytes, most_pixels: int) -> bytes:
         return out.getvalue()
 
 
-_TASKS = {"heif": _heif, "avif": _avif, "jpeg": _jpeg}
+def _small(data: bytes, most_pixels: int, width: int) -> bytes | None:
+    """A copy of the main picture `width` pixels wide, or None where it gets none."""
+    from PIL import Image
+
+    from origin.picture_decode import small
+
+    with Image.open(io.BytesIO(data), formats=["HEIF"]) as im:  # opens at the main picture
+        orientation = small.orientation_of(im, "HEIF")
+        if not small.gets_a_copy(im, "HEIF", width, orientation, most_pixels):
+            return None
+        return small.make(im, "HEIF", width, orientation)
+
+
+_TASKS = {"heif": _heif, "avif": _avif, "jpeg": _jpeg, "small": _small}
 
 
 def _prepare() -> None:

@@ -32,6 +32,7 @@ from origin.views.utils.image_heif import (
     _associations,
     _av1_units,
     _boxes,
+    _check_size,
     _hevc_layer,
     _item_places,
     _item_types,
@@ -140,6 +141,7 @@ def one_of_each(data: bytes, fmt: str) -> bytes:
 
 
 def _one_of_each(data: bytes, fmt: str) -> bytes:
+    _check_size(data)
     metas = [box for box in _boxes(data, 0, len(data)) if box[0] == b"meta"]
     inside = [list(_boxes(data, content + 4, end)) for _, _, content, end in metas]
     whole = [n for n, boxes in enumerate(inside) if _NEEDED <= {kind for kind, *_ in boxes}]
@@ -178,6 +180,7 @@ def coded_pixels(data: bytes) -> int | None:
 
 def _coded_pixels(data: bytes) -> int:
     """`coded_pixels`. Raises `DoesNotParse`."""
+    _check_size(data)
     _, _, pos, end = next((box for box in _boxes(data, 0, len(data)) if box[0] == b"meta"), _NONE)
     got = {kind: (content, stop) for kind, _, content, stop in _boxes(data, pos + 4, end)}
     if not _NEEDED <= got.keys():
@@ -296,6 +299,7 @@ class _File:
     """What there is to know of the pictures in a file. Raises `DoesNotParse`."""
 
     def __init__(self, data: bytes, without_movie: bool = False) -> None:
+        _check_size(data)
         self.data = data
         self.read = 0  # how many bytes of items were read
         meta = None

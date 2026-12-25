@@ -120,6 +120,18 @@ class DecodedApartTests(_Case):
         fcntl.flock(lock, fcntl.LOCK_UN)
         self.assertTrue(process.decode("heif", _with_exif("HEIF"), most_pixels=10**7))
 
+    def test_no_turn_is_told_apart_from_a_picture_that_does_not_decode(self):
+        lock = os.open(process.LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with self.assertRaises(process.Busy):
+            process.decode("heif", _with_exif("HEIF"), wait=0.2, most_pixels=10**7)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        with self.assertLogs(process.logger, level="WARNING"):
+            with self.assertRaises(process.NotDecoded) as said:
+                process.decode("heif", b"not a picture", most_pixels=10**7)
+        self.assertNotIsInstance(said.exception, process.Busy)
+
     def test_uploads_beyond_those_waiting_are_not_held(self):
         held = [process._waiting.acquire(blocking=False) for _ in range(4)]
         self.addCleanup(lambda: [process._waiting.release() for one in held if one])

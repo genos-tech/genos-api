@@ -15,6 +15,7 @@ client from rewinding the user's read state.
 """
 
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -26,6 +27,7 @@ from origin.models.chat.unified_models import (
     main_timeline_q,
 )
 from origin.serializers.chat.unified_serializers import ReadCursorSerializer
+from origin.services.realtime_push import push_channel_appeared
 from origin.views.chat.message_views import _verify_member_or_404
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_uuid, body_object
@@ -99,10 +101,26 @@ def _clear_activities_up_to(*, user, channel, target, thread_root_id):
     return cleared_ids
 
 
+def set_marked_unread(*, user, channel, marked: bool) -> bool:
+    """Set or clear `user`'s own "unread" mark on a chat. True when that changed something.
+
+    The read place does not move, so messages and mentions already read stay read. A chat with no
+    cursor gets one that points at no message, which counts the same as having none."""
+    main = ReadCursor.objects.filter(user=user, channel=channel, thread_root__isnull=True)
+    if marked:
+        ReadCursor.objects.get_or_create(user=user, channel=channel, thread_root=None)
+    # `update`, not `save`: `last_read_at` says when the user read, and they did not.
+    changed = main.filter(marked_unread_at__isnull=marked).update(
+        marked_unread_at=timezone.now() if marked else None
+    )
+    return bool(changed)
+
+
 def mark_main_timeline_read(*, user, channel) -> None:
     """Move `user`'s main-timeline cursor to the channel's newest main-timeline message and clear the
     activities that covers (MIP-1991: hiding a chat reads it). Forward-only, like the endpoint; a
     chat with no message makes no cursor row."""
+    set_marked_unread(user=user, channel=channel, marked=False)
     latest = (
         Message.seen_by(user.id)
         .filter(main_timeline_q(), channel=channel)
@@ -230,3 +248,30 @@ class ReadCursorView(AuthenticatedAPIView):
         data = ReadCursorSerializer(cursor).data
         data["readActivityIds"] = read_activity_ids
         return Response(data)
+
+
+class ChannelUnreadView(AuthenticatedAPIView):
+    """POST   /api/v3/channels/{channel_id}/unread/   mark the chat unread
+    DELETE /api/v3/channels/{channel_id}/unread/   take the mark off (the chat was opened)
+
+    The mark is the caller's own: only their row is written, and only their open apps are told to
+    re-read their chat list, which carries it as `markedUnread`. 404 to a non-member, 204
+    otherwise (idempotent).
+    """
+
+    def _set(self, request, channel_id, marked):
+        channel = _verify_member_or_404(channel_id, request.user)
+        if set_marked_unread(user=request.user, channel=channel, marked=marked):
+            push_channel_appeared(
+                user_ids=[request.user.id],
+                team_id=channel.team_id,
+                channel_id=channel.id,
+                kind=channel.kind,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def post(self, request, channel_id):
+        return self._set(request, channel_id, True)
+
+    def delete(self, request, channel_id):
+        return self._set(request, channel_id, False)

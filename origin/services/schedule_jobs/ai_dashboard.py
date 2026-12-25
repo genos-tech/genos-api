@@ -542,7 +542,7 @@ def _run_from_skill(ctx: ToolContext, params: dict[str, Any]) -> Report:
         on_tool_result=lambda name, out: dashboard_links.refs_in_result(name, out, seen),
     )
     if got.skipped:
-        return run_skill.skipped_report(got)
+        return run_skill.skipped_report(got, _locale(ctx.user_id))
     if got.failed:
         raise _public(got.failed)
     try:

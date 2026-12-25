@@ -13,7 +13,8 @@ v3 activity feed endpoints.
   GET    /api/v3/activities/unread/?team_id=       — the raw unread data and its
                                                     stats (MIP-1375), grouped by
                                                     chat / thread / task / note.
-  PUT    /api/v3/activities/{id}/read/             — mark one entry read.
+  PUT    /api/v3/activities/{id}/read/             — mark one entry read, or with
+                                                    `{"is_read": false}` unread again.
   PUT    /api/v3/activities/read-all/              — mark every entry the
                                                     user can see read
                                                     (optionally scoped to
@@ -49,7 +50,7 @@ from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     attachments_prefetch,
 )
-from origin.services import block_effects, undelivered
+from origin.services import block_effects, realtime_push, undelivered
 from origin.services.activity_minimal_card import (
     activities_wire,
     task_links_failing_open,
@@ -711,18 +712,29 @@ class ActivityUnreadView(AuthenticatedAPIView):
 
 
 class ActivityReadView(AuthenticatedAPIView):
-    """Single-row read flip. Scoped to the requesting user so a stray
-    activity id can't be flipped by someone else."""
+    """PUT /api/v3/activities/{id}/read/  [{"is_read": false}]
+
+    Marks one entry done. With `is_read: false` it is not done again (MIP-3926). Scoped to the
+    requesting user, so somebody else's id changes nothing and answers like an unknown one.
+    A change is told to the person's other devices.
+    """
 
     def put(self, request, activity_id):
+        refusal = refuse_non_object_body(request)
+        if refusal:
+            return refusal
+        is_read = body_object(request).get("is_read", True)
+        if not isinstance(is_read, bool):
+            return Response(
+                {"error": "is_read must be true or false."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         updated = Activity.objects.filter(
-            id=activity_id, recipient=request.user, is_read=False
-        ).update(is_read=True)
-        if updated == 0:
-            # Either the row doesn't exist, doesn't belong to us, or
-            # was already read. 200 in all cases — the operation is
-            # idempotent from the caller's perspective.
-            return Response({"updated": 0}, status=status.HTTP_200_OK)
+            id=activity_id, recipient=request.user, is_read=not is_read
+        ).update(is_read=is_read)
+        # 0: no such row of the caller's, or it is so already. 200 either way (idempotent).
+        if updated:
+            realtime_push.push_activity_read(request.user.id, [activity_id], is_read)
         return Response({"updated": updated}, status=status.HTTP_200_OK)
 
 

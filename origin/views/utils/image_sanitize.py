@@ -67,6 +67,7 @@ anything reads the size for accounting.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 
@@ -98,13 +99,9 @@ from origin.views.utils.video_location import blank_video_location, has_movie, i
 
 logger = logging.getLogger(__name__)
 
-try:  # HEIC decode and encode; without the wheel HEIC is stored as it came.
-    import pillow_heif
-
-    pillow_heif.register_heif_opener()
-    _HEIF_AVAILABLE = True
-except Exception:  # pragma: no cover - the wheel is pinned in the Pipfile
-    _HEIF_AVAILABLE = False
+# Whether there is a HEIC decoder: without the wheel HEIC is stored as it came. Only the
+# process that decodes loads it (`picture_decode`).
+_HEIF_AVAILABLE = importlib.util.find_spec("pillow_heif") is not None
 
 # ISO-BMFF `ftyp` brands that mean HEIC/HEIF (not video). A file that lists `avif`
 # among its brands is AVIF, whatever else it lists.
