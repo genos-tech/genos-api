@@ -91,6 +91,10 @@ NOT_READ_BY_A_JOB = {
     "an MCP-only tool's switch, read only by the web service's MCP endpoint (MIP-2834)": _names("""
         AGENT_TRACK_RECORD HTML_NOTE_UPLOAD
     """),
+    "the loader's path: the web service hands it on to the process that decodes an uploaded "
+    "picture (MIP-3919)": _names("""
+        LD_LIBRARY_PATH
+    """),
     "the OpenAI key, set on no service any more (MIP-2701): settings still reads it, empty": _names("""
         OPENAI_API_KEY
     """),
