@@ -34,7 +34,7 @@ from origin.services.security_events import record_security_event
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.webhook_delivery import WebhookUrlError, validate_webhook_url
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_team_member, member_project_ids
 
 
 def _host_label(url: str) -> str:
@@ -96,10 +96,9 @@ def _validate_scope(team, user, events, request_data):
     Two different rules, because the two axes mean different things:
 
     **Projects** are an optional narrowing. Empty is legitimate and means
-    the whole team, which is what the endpoint already did before scoping
-    existed. Ids are checked for team membership so one team cannot
-    subscribe to another's project — the same walkable-integer shape the
-    ACL audit closed everywhere else.
+    every project of the team that the person is a member of. A named one is
+    such a project too: any other, of this team or another, is answered like
+    an id that does not exist.
 
     **Channels are mandatory for chat events, and DMs are never allowed.**
     A chat payload carries what people wrote, and this endpoint is
@@ -147,9 +146,9 @@ def _validate_scope(team, user, events, request_data):
 
     if parsed_projects:
         valid = set(
-            ProjectMaster.objects.filter(team=team, project_id__in=parsed_projects).values_list(
-                "project_id", flat=True
-            )
+            ProjectMaster.objects.filter(
+                team=team, project_id__in=set(member_project_ids(user.pk)) & set(parsed_projects)
+            ).values_list("project_id", flat=True)
         )
         missing = [p for p in parsed_projects if p not in valid]
         if missing:

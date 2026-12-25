@@ -25,7 +25,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, connection, migrations, transaction
 from django.db.models import F
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import AccessToken
 
@@ -425,6 +425,7 @@ class TestLookupsOnceEncrypted(_Keys, BaseAPITestCase):
     @mock.patch("origin.views.common.oauth_views.OAuthCallbackView._issue_jwt")
     def test_oauth_refuses_an_address_already_in_use(self, jwt):
         OAuthCallbackView()._handle_login(
+            request=RequestFactory().get("/"),
             provider_name="google",
             profile=ProviderProfile(
                 provider_user_id="other-sub",

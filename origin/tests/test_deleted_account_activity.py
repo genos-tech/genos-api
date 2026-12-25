@@ -230,7 +230,7 @@ class ExportIsTakenBeforeDeletionTests(ActivityBase):
     def test_the_download_endpoint_lists_the_notices_then_deletion_removes_them(self):
         self.notice()
         self.authenticate(self.user2)
-        body = self.client.get("/api/v2/user/account/export/").json()
+        body = self.download_account(self.user2).json()
         self.assertEqual(body["counts"]["ai_app_notices"], 1)
         delete_account(self.user2)
         self.assertFalse(Activity.objects.filter(recipient=self.user2).exists())

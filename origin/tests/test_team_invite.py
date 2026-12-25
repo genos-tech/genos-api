@@ -7,6 +7,7 @@
 """
 
 import hashlib
+import re
 import secrets
 from datetime import timedelta
 from unittest.mock import patch
@@ -264,6 +265,26 @@ class TestInviteSignup(BaseAPITestCase):
         )
         # No verification email on the invite path.
         self.assertEqual(len(mail.outbox), 0)
+
+    def test_an_invited_sign_up_replaces_an_earlier_one_that_was_never_verified(self):
+        """The same as without an invite: the newest password counts, after its mailed link."""
+        body = {"username": "A", "email": "fresh@example.com", "accepted_terms": True}
+        url = "/api/v2/user/signup/"
+        self.client.post(url, {**body, "password": "first-pass-123"}, format="json")
+        _, raw = _make_invite(self.team, "fresh@example.com", inviter=self.user)
+        mail.outbox = []
+        res = self.client.post(
+            url, {**body, "password": "second-pass-456", "invite_token": raw}, format="json"
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn("access", res.json())
+        token = re.search(r"verify-email\?token=([A-Za-z0-9_-]+)", mail.outbox[-1].body).group(1)
+        self.assertEqual(
+            self.client.get("/api/v2/user/verify-email/", {"token": token}).status_code, 200
+        )
+        user = User.objects.with_email("fresh@example.com").get()
+        self.assertTrue(user.check_password("second-pass-456"))
+        self.assertFalse(user.check_password("first-pass-123"))
 
     def test_signup_token_email_mismatch_rejected(self):
         _, raw = _make_invite(self.team, "intended@example.com", inviter=self.user)

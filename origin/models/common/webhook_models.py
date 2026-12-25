@@ -82,9 +82,8 @@ CHANNEL_SCOPED_EVENTS = frozenset({EVENT_MESSAGE_CREATED})
 
 # Subscribing to chat requires naming the channels explicitly.
 #
-# For project events, "no filter" sensibly means "the whole team" — the
-# subscriber is already trusted with the team's task metadata, and that
-# is the shape every integrator expects. Chat is different in kind: the
+# For project events, "no filter" means every project the maker of the
+# endpoint is a member of (`services/webhook_reach`). Chat is different in kind: the
 # payload carries what people actually wrote, and a webhook is configured
 # by ONE admin on behalf of everyone who talks in those channels. An
 # empty list there would mean "every conversation in the team, including
@@ -129,7 +128,8 @@ class WebhookEndpoint(models.Model):
     events = models.JSONField(default=list)
     # Scope filters, same JSON-list reasoning as `events`.
     #
-    # `project_ids` empty means EVERY project in the team; `channel_ids`
+    # `project_ids` empty means every project of the team that the maker
+    # is a member of (`services/webhook_reach`); `channel_ids`
     # empty means NO channel. That asymmetry is deliberate and is the
     # whole privacy design — see `CHAT_EVENTS_REQUIRE_CHANNELS`. Reading
     # them as one uniform "empty = unfiltered" is the mistake this

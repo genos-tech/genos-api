@@ -90,3 +90,12 @@ class BaseAPITestCase(TestCase):
     def unauthenticate(self):
         """Clear any credentials from self.client."""
         self.client.credentials()
+
+    def download_account(self, user=None, **extra):
+        """The account download, with the proof of a password typed just now."""
+        from origin.services import recent_auth
+
+        proof = recent_auth.issue(user or self.user, by=recent_auth.BY_PASSWORD)
+        return self.client.post(
+            "/api/v2/user/account/export/", {"recent_auth_token": proof}, format="json", **extra
+        )

@@ -624,7 +624,7 @@ class TestSecurityAlertsPage(SecurityEventCase):
     def test_an_export_opens_an_alert(self):
         self.authenticate(self.user)
         with self.assertLogs("origin.services.security_events", "WARNING"):
-            self.client.get("/api/v2/user/account/export/")
+            self.download_account()
         alert = OpsAlert.objects.get(kind=OpsAlertKind.SECURITY)
         self.assertEqual(alert.key, f"security:{SecurityAction.ALERT_EXPORT}:user:{self.user.id}")
         self.assertEqual(alert.detail["action"], SecurityAction.ALERT_EXPORT)
