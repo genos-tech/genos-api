@@ -1,4 +1,6 @@
-"""Fans out Web Push for freshly-created Activity rows.
+"""Fans out push for freshly-created Activity rows: Web Push to browsers, and Apple push to the
+phones with the Genos app (MIP-3487). This module writes a notification's words and gates it; both
+channels carry the same.
 
 Called from every activity-creating path via `schedule_push_for_activities`
 (which wraps `transaction.on_commit`, so a rollback never pushes a row
@@ -19,6 +21,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
@@ -26,13 +29,15 @@ from django.db import transaction
 from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
 from origin.models.common.notification_models import PushSubscription
-from origin.services import after_save, block_effects, linked_app, presence
+from origin.services import after_save, app_push_devices, block_effects, linked_app, presence
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     minimal_title,
     minimal_url,
     task_links_failing_open,
 )
+from origin.services.apns_sender import apns_configured, send_app_push
+from origin.services.app_push_message import compose
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
 from origin.services.v3_activity import (
@@ -52,6 +57,8 @@ logger = logging.getLogger(__name__)
 # the push service. Bounded so a slow push service can't spawn unbounded
 # threads. (Productionization: move to an RQ worker on the existing Redis.)
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="webpush")
+# Apple's one kept connection sends one at a time, so one thread: a slow Apple holds up no browser.
+_app_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apns")
 
 _PREVIEW_MAX = 140
 
@@ -81,6 +88,33 @@ def chat_id_of_url(url: str) -> uuid.UUID | None:
     """The id of the chat a `_chat_url` path opens, else None."""
     head, _, tail = (url or "").rpartition("/")
     return as_uuid(tail) if head.startswith("/workspace/chat/") else None
+
+
+def push_configured() -> bool:
+    """Whether this server can push at all, to browsers or to phones."""
+    return vapid_configured() or apns_configured()
+
+
+def _place(channel) -> str:
+    """Where a chat notification happened, for a phone to show under its title. "" for a chat
+    between two people: the title names the other one."""
+    if channel is None or getattr(channel, "kind", None) == ChannelKind.DM:
+        return ""
+    return str(getattr(channel, "title", "") or "")
+
+
+def _phone_url(url: str, message) -> str:
+    """The address the phone app opens: a reply opens its thread, not only its chat."""
+    root = getattr(message, "thread_root_id", None) if message is not None else None
+    if root and chat_id_of_url(url) is not None:
+        return f"{url}/thread/{root}"
+    return url
+
+
+def _is_iphone_web_push(sub: dict) -> bool:
+    """A web app installed on an iPhone (Apple's push service, an iPhone's browser)."""
+    host = urlsplit(sub["endpoint"]).hostname or ""
+    return host.endswith(".push.apple.com") and "iPhone" in (sub.get("user_agent") or "")
 
 
 def _avatar_url(actor) -> str | None:
@@ -172,6 +206,10 @@ def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> d
     someone who can open the task but not the project chat it sits in (MIP-1598, MIP-1599,
     MIP-1609): the link is the task's, not the chat's."""
     spec = _full_push_spec(act)
+    if spec is not None and getattr(act, "channel", None) is not None:
+        # Not for someone who cannot open that chat or what the row is about: see below.
+        if not (minimal or task_link):
+            spec = {**spec, "place": _place(act.channel)}
     if spec is not None and act.activity_type == ActivityType.MENTION:
         if minimal:
             actor_name = getattr(act.actor, "username", None) or "Someone"
@@ -405,13 +443,21 @@ def _queue_push(
     app_family=None,
     switch=None,
     message_id=None,
+    place="",
+    message=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
-    active-subscription lookup + queue the HTTP send, and the card for the
-    person's running Mac app (`_apps_for_card`). Returns True when at
-    least one send was queued. The single place this gating lives so every
-    push surface (activities, inbox, …) stays consistent — duplicating it
+    active-subscription lookup + queue the HTTP send, the phones with the app,
+    and the card for the person's running Mac app (`_apps_for_card`). Returns
+    True when at least one send was queued. The single place this gating lives so
+    every push surface (activities, inbox, …) stays consistent — duplicating it
     per-path is what produced the original notification gaps.
+
+    A phone with the app is not skipped for being looked at: the app is told
+    what arrives while it is open and shows nothing for what is on its screen,
+    as the web app's own notices do. An iPhone that has both the app and the
+    installed web app gets the app's only. `place` (where it happened) and
+    `message` (for a reply's thread) are for the phones.
 
     `presence_scope` chooses how a tab in use (Genos is the active window there, MIP-3654)
     silences this push:
@@ -455,18 +501,30 @@ def _queue_push(
         return False
     subs = list(
         PushSubscription.objects.filter(user_id=recipient_id, is_active=True).values(
-            "id", "endpoint", "p256dh", "auth", "device_id"
+            "id", "endpoint", "p256dh", "auth", "device_id", "user_agent"
         )
     )
+    phones = app_push_devices.reachable(recipient_id) if apns_configured() else []
     if presence_scope != "ignore":
         visible = {
             s["id"] for s in subs if presence.is_device_visible(recipient_id, s["device_id"])
         }
-        if visible and presence_scope == "user":
+        if presence_scope == "user" and (
+            visible
+            or any(
+                p.device_id and presence.is_device_visible(recipient_id, p.device_id)
+                for p in phones
+            )
+        ):
             return False
+        # The web app on an iPhone is what its owner is looking at: the same phone stays quiet.
+        if any(s["id"] in visible and _is_iphone_web_push(s) for s in subs):
+            phones = []
         subs = [s for s in subs if s["id"] not in visible]
+    if phones:
+        subs = [s for s in subs if not _is_iphone_web_push(s)]
     apps = _apps_for_card(recipient_id, category, presence_scope)
-    if not subs and not apps:
+    if not subs and not apps and not phones:
         return False
     # A browser linked to the Mac app on its computer leaves the card to it while it runs (MIP-3655).
     with_app = linked_app.browsers_with_app(recipient_id, [s["device_id"] for s in subs])
@@ -491,12 +549,24 @@ def _queue_push(
     # An app that shows it for its linked browser is not told twice.
     apps = [app for app in apps if app not in with_app.values()]
     logger.info(
-        "[webpush] queue push user=%s category=%s subs=%d apps=%d",
+        "[webpush] queue push user=%s category=%s subs=%d apps=%d phones=%d",
         recipient_id,
         category,
         len(subs),
         len(apps),
+        len(phones),
     )
+    if phones:
+        _queue_app_pushes(
+            phones,
+            title=title,
+            # Not a second time when the title names the place already.
+            subtitle="" if place and place in title else place,
+            body=body,
+            url=_phone_url(url, message),
+            category=category,
+            tag=tag,
+        )
     held = []
     for sub in subs:
         send = dict(
@@ -527,9 +597,33 @@ def _queue_push(
     return True
 
 
-def _submit(fn, **kwargs) -> None:
+def _queue_app_pushes(phones, **words) -> None:
+    """The same notification for each phone, sealed with that phone's key."""
+    for phone in phones:
+        try:
+            # The number is of the team the app shows, whatever team the push is about.
+            badge = unread_badge_total(phone.user_id, team_id=phone.team_id)
+            payload, collapse_id = compose(
+                key_b64=phone.key, language=phone.language, badge=badge, **words
+            )
+        except Exception as exc:  # noqa: BLE001 — one phone's bad row stops no other push
+            logger.warning("[apns] could not prepare device %s: %s", phone.pk, type(exc).__name__)
+            continue
+        _submit(
+            send_app_push,
+            _pool=_app_executor,
+            device_pk=phone.pk,
+            token=phone.token,
+            environment=phone.environment,
+            topic=phone.topic,
+            payload=payload,
+            collapse_id=collapse_id,
+        )
+
+
+def _submit(fn, *, _pool=None, **kwargs) -> None:
     try:
-        _executor.submit(fn, **kwargs)
+        (_pool or _executor).submit(fn, **kwargs)
     except RuntimeError:
         # The process is exiting and the executor takes no more work: run it here.
         fn(**kwargs)
@@ -583,7 +677,7 @@ def dispatch_push_for_activities(activities) -> None:
     Prefer `schedule_push_for_activities` from view code — it defers this
     to `transaction.on_commit` so a rolled-back request never pushes.
     """
-    if not activities or not vapid_configured():
+    if not activities or not push_configured():
         return
     logger.debug(
         "[webpush] dispatch called: %d activities %s",
@@ -619,6 +713,11 @@ def dispatch_push_for_activities(activities) -> None:
                 # A minimal card (a task or note the recipient cannot open) shows nothing new.
                 app_family=None if act.id in minimal else _app_family(act),
                 message_id=act.message_id if spec["category"] == "thread_replies" else None,
+                place=spec.get("place", ""),
+                # Not turned into the chat's thread for someone who is not given the chat's link.
+                message=None
+                if act.id in links or act.id in minimal
+                else getattr(act, "message", None),
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -639,7 +738,7 @@ def schedule_push_for_activities(activities) -> None:
     never reached dispatch.
 
     The email enqueue lives HERE, not inside the dispatcher: the
-    dispatcher early-returns when VAPID is unconfigured, and email must
+    dispatcher early-returns when no push is configured, and email must
     not depend on push's transport being set up. (Lazy import — see
     `email_enqueue`'s module docstring for the cycle.)
     """
@@ -711,7 +810,7 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
     """Web-push the inbox item's receiver. Never raises. `title` overrides
     the item_type-derived default (used for the GM-join approval notice);
     `body` is the card's second line (empty for every item but a report)."""
-    if item is None or not vapid_configured():
+    if item is None or not push_configured():
         return
     try:
         sender_name = getattr(item.sender, "username", None) or "Someone"
@@ -787,7 +886,7 @@ def schedule_push_for_reminder(
     actor = copy.copy(actor)  # read later, on the pool
 
     def _send():
-        if not vapid_configured():
+        if not push_configured():
             return
         try:
             _queue_push(
@@ -835,7 +934,7 @@ def schedule_push_to_user(
     resolved_tag = tag or f"{category}:{rid}"
 
     def _send():
-        if not vapid_configured():
+        if not push_configured():
             return
         try:
             _queue_push(
@@ -870,7 +969,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
     The push `tag` is the channel id, so a burst of messages in one chat
     collapses into a single (updating) notification rather than N cards.
     """
-    if message is None or not recipient_ids or not vapid_configured():
+    if message is None or not recipient_ids or not push_configured():
         return
     channel = message.channel
     if channel is None:
@@ -898,6 +997,8 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 actor=message.sender,
                 team_id=getattr(channel, "team_id", None),
                 message_id=getattr(message, "id", None),
+                place=_place(channel),
+                message=message,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)
