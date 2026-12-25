@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import chat_drafts
+from origin.services.member_roles import VIEWER
 from origin.services.team_default_chats import join_default_chats
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,8 @@ def join_team(team_id, attendee_id, *, announce: bool = True) -> JoinResult:
     or create one. A person who is already a member is left untouched (nothing is saved).
 
     A previously soft-deleted membership is reactivated rather than re-inserted so the
-    (team, attendee) unique constraint isn't violated; the role and join times it had are kept.
+    (team, attendee) unique constraint isn't violated. Its join times are kept; its role is not:
+    whoever returns starts as a Viewer, like a new member, and is made an Editor on purpose.
     A new row is validated by `TeamMembersSerializer` first and
     `TeamMembershipInvalid` is raised for a team or a person that does not exist, writing
     nothing. Validation is for new rows only: an existing row has already been through it.
@@ -80,7 +82,8 @@ def join_team(team_id, attendee_id, *, announce: bool = True) -> JoinResult:
             if not existing.is_deleted:
                 return JoinResult(existing, joined=False, created=False)
             existing.is_deleted = False
-            existing.save(update_fields=["is_deleted", "ts_updated_at"])
+            existing.member_role = VIEWER
+            existing.save(update_fields=["is_deleted", "member_role", "ts_updated_at"])
             member, created = existing, False
         else:
             from origin.serializers.common.team_serializers import TeamMembersSerializer

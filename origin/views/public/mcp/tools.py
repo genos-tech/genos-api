@@ -163,6 +163,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     html_notes,
     note_blocks,
     note_threads,
+    outside_calendar,
     progress,
     result_limits,
     result_links,
@@ -2018,7 +2019,9 @@ CATALOG: tuple[McpTool, ...] = (
             "`YYYY-MM-DD` for an all-day event — `end_iso` is EXCLUSIVE, so a "
             "single day ends on the next — or a full `YYYY-MM-DDTHH:MM:SS` for "
             "a timed one. Supply `time_zone` whenever you know it rather than "
-            "letting the server guess. Requires a write-scoped API key."
+            "letting the server guess. Requires a write-scoped API key; a guest "
+            "from outside the team, or a calendar other than the caller's main "
+            "one, also needs destructive tools allowed."
         ),
         write=True,
     ),
@@ -2030,7 +2033,10 @@ CATALOG: tuple[McpTool, ...] = (
             "leaving alone. Get `event_id` from `list_calendar_events`. To "
             "move it, send `start_iso` AND `end_iso` together — Google "
             "rejects a half-updated time. `attendees` replaces the whole "
-            "invitee list, so `[]` clears it. Requires a write-scoped API key."
+            "invitee list, so `[]` clears it. Requires a write-scoped API key; "
+            "a guest from outside the team, new or already invited, or a "
+            "calendar other than the caller's main one, also needs destructive "
+            "tools allowed."
         ),
         write=True,
     ),
@@ -3675,6 +3681,19 @@ def _destructive_message(
     )
 
 
+def _outside_message(name: str, credential_kind: str, reach: str) -> str:
+    where = (
+        "this API key under Settings → Developer"
+        if credential_kind == "api_key"
+        else "this connection under Settings → Connected apps"
+    )
+    return (
+        f"`{name}` with {reach} sends the event's text out of the team, and that needs the same "
+        "permission as deleting and changing who has access. Nothing was sent. Ask the user to do "
+        f"it in Google Calendar, or to allow destructive tools for {where}."
+    )
+
+
 def _audit_destructive(
     audit: Callable[[str, str, dict[str, Any], dict[str, Any]], None] | None,
     tool: McpTool,
@@ -3814,6 +3833,10 @@ def call(
         args = resolve_references(tool, args, ctx.team_id, ctx.user_id)
         if tool.prepare is not None:
             args = tool.prepare(args, mcp_args, ctx)
+        if not allow_destructive and (
+            reach := outside_calendar.reaches_outside(tool.registry_name, args, ctx)
+        ):
+            raise ToolForbidden(_outside_message(name, credential_kind, reach))
         if tool.write and tool.name in ARCHIVE_GUARDED_TOOLS:
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.
