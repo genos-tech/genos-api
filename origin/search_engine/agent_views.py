@@ -12,6 +12,9 @@ Phase 7 adds the pause/resume protocol for tools with
 each /ask/ call; the view prepends the last SESSION_MAX_PRIOR_TURNS
 Q&A pairs into the model context.
 
+While a step takes long the stream also carries empty lines
+(`STREAM_KEEPALIVE_SECONDS`), which are not events.
+
 NDJSON event types emitted:
 
     {"type": "tool_call_start",            "step": N, "tool_name": "...", "arguments": {...}}
@@ -2982,6 +2985,11 @@ def _push_run_complete(run, *, failed: bool) -> None:
 # --------------------------------------------------------------------------- #
 
 
+# How long the answer stream may be silent before it says it is alive with one empty
+# line, so that nothing on the way closes it. No event: NDJSON readers skip it.
+STREAM_KEEPALIVE_SECONDS = 15.0
+
+
 def _stream_ndjson(
     worker_target: Callable[[Callable[[dict], None], threading.Event], dict | None],
     *,
@@ -3296,6 +3304,64 @@ def _stream_ndjson(
         except Exception:  # noqa: BLE001
             log.exception("Failed to close AgentRun %s", run.run_id)
 
+    def take(event: dict) -> dict:
+        """Count one event of the worker, and return it as the client is to get it."""
+        nonlocal final_status, final_error
+        event_type = event.get("type")
+        if event_type == "answer_delta":
+            text = event.get("text") or ""
+            if text:
+                answer_parts.append(text)
+                _charge_once()
+        elif event_type in ("tool_call_start", "tool_call_pending_approval"):
+            _charge_once()
+            # A run that pauses sends no `done` until the person decides, so what the ask could not use
+            # rides the card's own event too (MIP-1585): the same field, the same kinds, additive, absent
+            # unless something was dropped. `/decide/` repeats it on the `done` of the resumed leg.
+            if event_type == "tool_call_pending_approval" and dropped_references:
+                event = {**event, "dropped_references": list(dropped_references)}
+        elif event_type == "done":
+            final_status = "done"
+            # Inject session_id so the frontend can thread the next ask.
+            if session_id is not None:
+                event = {**event, "session_id": str(session_id)}
+            # Inject run_id so the frontend can attach 👍/👎 feedback to
+            # this turn (F1 — SPOTLIGHT_QUALITY_ARCHITECTURE.md §Q0). The
+            # run row is persisted with this id; the feedback endpoint keys
+            # on it. (The approval path already exposes run_id via the
+            # pending-approval event.)
+            if run is not None:
+                event = {**event, "run_id": str(run.run_id)}
+            # Surface a quota-driven model downgrade so the client can
+            # note it. Rides `done` (not a new event type) to stay within
+            # the frozen NDJSON event vocabulary — see
+            # test_agent_event_contract. Write-tool asks pause before any
+            # `done`, so those runs won't carry the note even though the
+            # swap + charge already happened correctly.
+            if fallback_note is not None:
+                event = {**event, "model_fallback": fallback_note}
+            # What the ask pointed at and could not use (MIP-1058): kinds only, the same word whether
+            # the thing was missing, deleted, unreadable or malformed. Additive on `done` for the same
+            # reason, and absent unless something was dropped. A run that pauses on a write sends no
+            # `done` and so carries no note, as with `model_fallback`.
+            if dropped_references:
+                event = {**event, "dropped_references": list(dropped_references)}
+            # Total response time for this stream, for the client's
+            # "answered in Xs" display. Additive field on `done` (not
+            # a new event type) for the same contract reason as
+            # `model_fallback` above. On a /decide/ resume it covers
+            # the resumed segment only — the wait for the human
+            # approval is deliberately not "generation time".
+            event = {
+                **event,
+                "elapsed_ms": int((time.monotonic() - stream_started) * 1000),
+            }
+        elif event_type == "error":
+            msg = event.get("message") or ""
+            final_error = msg
+            final_status = "step_cap" if "did not reach a final answer" in msg else "error"
+        return event
+
     # CANCELLATION. A client disconnect raises `GeneratorExit` AT the
     # `yield` below — and `GeneratorExit` is a BaseException, so the old
     # `except Exception` around the close block never saw it. The run row
@@ -3309,72 +3375,34 @@ def _stream_ndjson(
     # damage was wasted spend plus a permanently poisoned denominator for
     # every "cost per completed run" figure.
     cancelled = False
+    # True while the empty line of a silent step is being written.
+    saying_alive = False
     try:
         while True:
-            event = event_q.get()
+            try:
+                event = event_q.get(timeout=STREAM_KEEPALIVE_SECONDS)
+            except queue.Empty:
+                saying_alive = True
+                yield b"\n"
+                saying_alive = False
+                continue
             if event is None:
                 break
-            event_type = event.get("type")
-            if event_type == "answer_delta":
-                text = event.get("text") or ""
-                if text:
-                    answer_parts.append(text)
-                    _charge_once()
-            elif event_type in ("tool_call_start", "tool_call_pending_approval"):
-                _charge_once()
-                # A run that pauses sends no `done` until the person decides, so what the ask could not use
-                # rides the card's own event too (MIP-1585): the same field, the same kinds, additive, absent
-                # unless something was dropped. `/decide/` repeats it on the `done` of the resumed leg.
-                if event_type == "tool_call_pending_approval" and dropped_references:
-                    event = {**event, "dropped_references": list(dropped_references)}
-            elif event_type == "done":
-                final_status = "done"
-                # Inject session_id so the frontend can thread the next ask.
-                if session_id is not None:
-                    event = {**event, "session_id": str(session_id)}
-                # Inject run_id so the frontend can attach 👍/👎 feedback to
-                # this turn (F1 — SPOTLIGHT_QUALITY_ARCHITECTURE.md §Q0). The
-                # run row is persisted with this id; the feedback endpoint keys
-                # on it. (The approval path already exposes run_id via the
-                # pending-approval event.)
-                if run is not None:
-                    event = {**event, "run_id": str(run.run_id)}
-                # Surface a quota-driven model downgrade so the client can
-                # note it. Rides `done` (not a new event type) to stay within
-                # the frozen NDJSON event vocabulary — see
-                # test_agent_event_contract. Write-tool asks pause before any
-                # `done`, so those runs won't carry the note even though the
-                # swap + charge already happened correctly.
-                if fallback_note is not None:
-                    event = {**event, "model_fallback": fallback_note}
-                # What the ask pointed at and could not use (MIP-1058): kinds only, the same word whether
-                # the thing was missing, deleted, unreadable or malformed. Additive on `done` for the same
-                # reason, and absent unless something was dropped. A run that pauses on a write sends no
-                # `done` and so carries no note, as with `model_fallback`.
-                if dropped_references:
-                    event = {**event, "dropped_references": list(dropped_references)}
-                # Total response time for this stream, for the client's
-                # "answered in Xs" display. Additive field on `done` (not
-                # a new event type) for the same contract reason as
-                # `model_fallback` above. On a /decide/ resume it covers
-                # the resumed segment only — the wait for the human
-                # approval is deliberately not "generation time".
-                event = {
-                    **event,
-                    "elapsed_ms": int((time.monotonic() - stream_started) * 1000),
-                }
-            elif event_type == "error":
-                msg = event.get("message") or ""
-                final_error = msg
-                final_status = "step_cap" if "did not reach a final answer" in msg else "error"
-            yield line(event)
+            yield line(take(event))
     except BaseException:
         # GeneratorExit (client gone) or a genuine fault. Either way the
         # consumer is no longer reading, so tell the worker to stop at
         # its next step boundary. Re-raised so Django still tears the
         # response down normally; the `finally` below closes the row.
         cancelled = True
-        cancel_event.set()
+        # Found gone by an empty line, in the middle of a step: act at the next
+        # event, so the step is counted and its spend is recorded before the
+        # request is settled.
+        try:
+            if saying_alive and (event := event_q.get()) is not None:
+                take(event)
+        finally:
+            cancel_event.set()
         raise
     finally:
         _close_run(cancelled)

@@ -9,6 +9,8 @@ session, and the conversation on its screen is forked. The NDJSON events are not
 import uuid
 from unittest.mock import patch
 
+from django.test import override_settings
+
 from origin.search_engine.agent_views import SESSION_HEADER
 from origin.search_engine.models import AgentRun, AgentSession
 
@@ -44,6 +46,18 @@ class SessionHeaderTests(BaseAPITestCase):
         self.assertEqual(response.status_code, 200)
         session = AgentSession.objects.get(user_id=str(self.user.id))
         self.assertEqual(response[SESSION_HEADER], str(session.session_id))
+
+    @override_settings(
+        CORS_ALLOW_ALL_ORIGINS=False, CORS_ALLOWED_ORIGINS=["https://web.example.com"]
+    )
+    def test_the_web_app_may_read_it_from_its_own_origin(self):
+        body = {"query": "What is open?", "team_id": str(self.team.team_id)}
+        allowed = self._post(ASK_URL, body, HTTP_ORIGIN="https://web.example.com")
+        self.assertEqual(allowed["Access-Control-Allow-Origin"], "https://web.example.com")
+        exposed = allowed["Access-Control-Expose-Headers"].lower().split(", ")
+        self.assertIn(SESSION_HEADER.lower(), exposed)
+        other = self._post(ASK_URL, body, HTTP_ORIGIN="https://elsewhere.example.com")
+        self.assertNotIn("Access-Control-Expose-Headers", other.headers)
 
     def test_the_next_question_with_it_stays_in_the_conversation(self):
         first = self._ask(new_conversation=True)[SESSION_HEADER]

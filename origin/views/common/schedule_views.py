@@ -234,7 +234,7 @@ class _Base(AuthenticatedAPIView):
                     "limit_reached": True,
                     "used": exc.used,
                     "limit": exc.limit,
-                    "category": "schedules",
+                    "category": exc.category,
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
