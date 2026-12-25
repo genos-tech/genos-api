@@ -10,6 +10,7 @@ from origin.services import activity_seen
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.note_role import readable_note_ids, readable_note_ref
 from origin.views.utils.request_validators import validate_request_data, validate_request_user
+from origin.views.utils.scope_guards import team_note_rows_q
 
 # How many recent notes the meta endpoint returns (the sidebar shows 8, and a
 # "More" row reveals the rest, MIP-1435).
@@ -142,7 +143,9 @@ class AllRecentNotesMetaView(AuthenticatedAPIView):
             return res
 
         recents = list(
-            NoteRecentMaster.objects.filter(team=data["team_id"], user=data["user_id"])
+            NoteRecentMaster.objects.filter(
+                team_note_rows_q(request_user_id, data["team_id"]), user=data["user_id"]
+            )
             .order_by("-ts_opened_at")
             .values("note_id", "note_type", "ts_opened_at")[:RECENT_NOTES_KEEP]
         )

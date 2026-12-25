@@ -47,6 +47,7 @@ from origin.search_engine.agent.tools.template_prompts import without_untouched_
 from origin.search_engine.text_extraction import extract_text
 from origin.services.task_delivery import delivery_as_dict
 from origin.views.utils.request_validators import SAFE_LINK_SCHEMES, link_scheme
+from origin.views.utils.scope_guards import is_open_from_team
 
 _COMMENTS_CAP = 20
 
@@ -222,7 +223,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Tenant guard first — never leak data across teams even if the
     # within-team ACL check would let the user through. It also comes before the "deleted"
     # answer, so a task deleted in another team reads like a missing one.
-    if str(getattr(task, "team_id", "") or "") != ctx.team_id:
+    if str(getattr(task, "team_id", "") or "") != ctx.team_id and not is_open_from_team(
+        ctx.user_id, ctx.team_id, task.team_id, task.project_id
+    ):
         # The words of a missing one, so a guessed id does not say which tasks exist in other
         # teams (MIP-1531); the class still counts toward the MCP refusal alarm.
         raise ToolForbidden(f"Task {task_id} not found.")
