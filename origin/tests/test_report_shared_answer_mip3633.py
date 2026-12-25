@@ -15,6 +15,8 @@ from origin.models.common.content_report_models import (
 )
 from origin.models.common.user_models import CustomUser
 from origin.search_engine.models import AgentRun
+from origin.services import content_reports
+from origin.services.deleted_account_leftovers import _anonymise_reports
 
 from .test_shared_answers_access import AnswerAccessTestCase
 
@@ -46,7 +48,7 @@ class ReportASharedAnswerTests(AnswerAccessTestCase):
         self.assertEqual(res.status_code, 201, res.data)
         report = ContentReport.objects.get()
         self.assertEqual(report.audience, ReportAudience.SUPPORT)
-        self.assertIsNone(report.reported_user_id)
+        self.assertEqual(report.reported_user_id, self.user.pk)
         self.assertEqual(self.copy(res)["text"], run.final_answer_text)
         self.assertNotIn("question", self.copy(res))
 
@@ -76,3 +78,29 @@ class ReportASharedAnswerTests(AnswerAccessTestCase):
         self.client2.force_authenticate(user=outsider)
 
         self.assertEqual(self.report(run).status_code, 404)
+
+    def test_the_asker_never_reads_a_report_of_their_answer_also_as_support(self):
+        self.assertEqual(self.report(self.collect_task_answer()).status_code, 201)
+        CustomUser.objects.filter(pk=self.user.pk).update(is_staff=True)
+        self.user.refresh_from_db()
+
+        self.assertFalse(content_reports.readable_reports(self.user).exists())
+
+    def test_the_copy_goes_with_the_askers_account_and_not_with_the_reporters(self):
+        res = self.report(self.collect_task_answer())
+
+        _anonymise_reports([str(self.user2.pk)])
+        self.assertIn("text", self.copy(res))
+
+        _anonymise_reports([str(self.user.pk)])
+        words = ContentReportText.objects.get(report=res.data["report"]["id"])
+        self.assertEqual(words.item_copy, "")
+
+    def test_the_question_can_be_added_by_reporting_again(self):
+        run = self.collect_task_answer()
+        first = self.report(run)
+
+        again = self.report(run, includeQuestion=True)
+
+        self.assertEqual(again.data["report"]["id"], first.data["report"]["id"])
+        self.assertEqual(self.copy(again)["question"], run.query)

@@ -368,13 +368,17 @@ def _assistant_answer(user, ids) -> ReportedItem:
     if run.user_id != str(user.pk) and not _shared_with(user, run):
         raise NotFound
     copy = {**_cut(run.final_answer_text), "sentAt": _iso(run.started_at)}
-    # The question is the person's own words: only when they agree to send it.
+    # The question goes only when the reporter agrees to send it: their own, or for a teammate's
+    # answer the one search shows with it.
     if ids.get("includeQuestion") is True:
         copy["question"] = run.query[:MAX_COPY_CHARS]
     team_id = as_uuid(run.team_id)
     if team_id and not TeamMaster.objects.filter(team_id=team_id).exists():
         team_id = None
-    return ReportedItem(ReportKind.ASSISTANT_ANSWER, _key(run.run_id), team_id, None, copy)
+    # A teammate's answer is about whoever asked for it: they never read a report of it, and their
+    # account's deletion takes its copy. An answer of one's own is about nobody.
+    asker = None if run.user_id == str(user.pk) else as_uuid(run.user_id)
+    return ReportedItem(ReportKind.ASSISTANT_ANSWER, _key(run.run_id), team_id, asker, copy)
 
 
 _FINDERS: dict[str, Callable[[Any, dict], ReportedItem]] = {

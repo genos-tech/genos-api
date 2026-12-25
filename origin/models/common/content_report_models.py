@@ -81,7 +81,8 @@ class ContentReport(models.Model):
         related_name="+",
         db_index=False,  # `content_report_mine_idx` starts with it
     )
-    # Who wrote the item, or the reported person. Null for an assistant answer.
+    # Who wrote the item, or the reported person. For an assistant answer: the teammate who asked
+    # for it, and null when the reporter asked.
     reported_user = models.ForeignKey(
         CustomUser, on_delete=models.SET_NULL, null=True, related_name="+"
     )
