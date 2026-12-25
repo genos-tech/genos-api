@@ -32,6 +32,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from django.conf import settings
 from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
@@ -46,6 +47,19 @@ _DEFAULT_LIMIT = 20
 # A name filter is a word or two; the rest is not worth a LIKE over.
 _MAX_QUERY_CHARS = 100
 _LABEL_TO_CODE: dict[str, int] = {v: k for k, v in CHAT_TYPE_LABEL.items()}
+
+# MIP-3522: said in the result, because this is where the assistant picks the chat it writes to.
+# It holds no chat name: names are user-typed and reach the model only under `title`.
+PICK_ONE_NOTE = (
+    "Before you send to a chat the person named: if that name fits more than one of their chats, "
+    "do not pick one, not even the most recent. Ask which one they mean and list those names. "
+    "If it fits only one, use that one."
+)
+
+
+def _can_send_from_here(ctx: ToolContext) -> bool:
+    """The in-app assistant with the chat writes on; a connected app has no send tool."""
+    return ctx.surface != "mcp" and bool(settings.SEARCH_ENGINE.get("AGENT_CHAT_WRITE_TOOLS"))
 
 
 def _encode_cursor(last_at: datetime | None, channel_id: uuid.UUID) -> str:
@@ -180,6 +194,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if has_more:
         result["next_cursor"] = _encode_cursor(rows[-1]._last_at, rows[-1].id)
         summary += " (more available)"
+    if (len(chats) > 1 or has_more) and _can_send_from_here(ctx):
+        result["note"] = PICK_ONE_NOTE
     result["__summary__"] = summary
     return result
 
