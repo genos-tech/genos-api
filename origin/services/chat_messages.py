@@ -41,6 +41,7 @@ from origin.services import (
     message_via,
     thread_summary_cleanup,
     undelivered,
+    v3_activity,
 )
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
@@ -49,6 +50,7 @@ from origin.services.deleted_account_channel_owners import acts_as_owner
 from origin.views.utils.scope_guards import can_name_task
 
 BODY_REFUSAL = "body must be a non-empty list of blocks."
+COMMENT_COPY_REFUSAL = "This is a task comment. Edit or delete it on the task."
 
 # The keys of `metadata` that describe a task. A member's message keeps them only with a task it
 # may name (`_checked_task_metadata`).
@@ -66,6 +68,12 @@ class ChatWriteRefused(Exception):
 
 def _refuse(error: str, status: int = 400):
     raise ChatWriteRefused({"error": error}, status)
+
+
+def _refuse_comment_copy(message: Message) -> None:
+    """A task comment's copy in the project chat is changed on the task, which keeps both."""
+    if v3_activity.is_task_comment(message):
+        _refuse(COMMENT_COPY_REFUSAL, 409)
 
 
 def _ensure_writable(channel: Channel, actor) -> None:
@@ -215,6 +223,7 @@ def edit_message(actor, message_id, *, body, body_text=None) -> Message:
     _ensure_writable(message.channel, actor)
     if message.sender_id != actor.id:
         _refuse("Only the sender can edit a message.", 403)
+    _refuse_comment_copy(message)
     if message.deleted_at is not None:
         _refuse("Cannot edit a deleted message.")
     if body is None or not isinstance(body, list):
@@ -287,7 +296,7 @@ def delete_message(actor, message_id) -> Message:
     `deleted_at` is set and the text cleared in the same save (`message_tombstone`,
     MIP-1784): the row stays as a tombstone so the thread, `seq` and the client's sync
     hold, but it says nothing. There is no server-side undo, so nothing needs the text.
-    Deleting a deleted message is not an error.
+    Deleting a deleted message is not an error. A task comment's copy is deleted on the task.
     """
     message = member_message(message_id, actor.id)
     _ensure_writable(message.channel, actor)
@@ -302,6 +311,7 @@ def delete_message(actor, message_id) -> Message:
                 message_tombstone.tombstone_message(message)
         return message
 
+    _refuse_comment_copy(message)
     with transaction.atomic():
         # False when another delete got there first: it counts, this one does not.
         newly_deleted = message_tombstone.tombstone_message(message)
