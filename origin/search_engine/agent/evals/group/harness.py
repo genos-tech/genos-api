@@ -91,6 +91,8 @@ GROUP_EXPECT_KEYS = frozenset(
         "no_tool_results_contain",
         # MIP-1518: regexes the answer must NOT match (forbid a claim, not a word)
         "answer_does_not_match",
+        # MIP-3835 (group/content_checks.py): no internal id or tool name in the answer
+        "answer_has_no_internals",
         # MIP-905 (group/content_checks.py): what the model proposed, and the answer's length
         "pending_write",
         # MIP-1607 (group/content_checks.py): count and arguments of the READ calls the model made
@@ -1031,6 +1033,9 @@ def group_checks(
                           forbidden CLAIM rather than a forbidden word: a correct answer can use
                           the word negated ("返信待ちはありません"), which the plain-substring
                           `answer_does_not_contain` cannot tell from the claim. (MIP-1518)
+    answer_has_no_internals  (MIP-3835) true: the answer shows no internal id (a UUID, `user:p3`,
+                          `user_id`) and no tool name. Ids inside link targets and citations are
+                          not shown to the reader and do not count. See `content_checks`.
     tool_calls_match      (MIP-1607) how many calls of a tool and what arguments each sent, from
                           the runner's traces (`tool_calls`); see `content_checks`
     pending_write         (MIP-905) checks on the write the model PROPOSED, from the
@@ -1039,6 +1044,17 @@ def group_checks(
     answer_chars_at_most / answer_chars_at_least   the answer's length in characters
     """
     checks: list[dict[str, Any]] = []
+    if expect.get("answer_has_no_internals"):
+        from origin.search_engine.agent.evals.group import content_checks  # noqa: PLC0415
+
+        found = content_checks.answer_internals(answer)
+        checks.append(
+            {
+                "name": "answer_has_no_internals",
+                "ok": not found,
+                "detail": f"the answer shows: {found}" if found else "none shown",
+            }
+        )
     if "tool_calls_match" in expect:
         from origin.search_engine.agent.evals.group import content_checks  # noqa: PLC0415
 
