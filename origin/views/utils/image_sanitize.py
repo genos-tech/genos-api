@@ -153,6 +153,11 @@ _WITHOUT_DECODING = {
 }
 
 
+class PictureNotCleaned(Exception):
+    """The picture can neither be decoded just now nor cleaned where it is: the upload is
+    not to be stored, and may be sent again."""
+
+
 class _TooLargeToDecode(Exception):
     """More pixels than are decoded, where the blocks can be taken out instead."""
 
@@ -260,7 +265,10 @@ def _clean_webp(data: bytes) -> bytes | None:
     whose chunks do not parse, the picture written anew."""
     stripped = strip_webp(data)
     if stripped is None:  # only a decode can tell whether there is a picture in it
-        return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        try:
+            return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        except process.Busy as exc:
+            raise PictureNotCleaned from exc
     if is_turned_still_webp(stripped):
         try:
             return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
@@ -291,6 +299,8 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
         if stripped is None and data is not came:
             stripped = blank_heif_metadata(came)
         if stripped is None:
+            if isinstance(exc, process.Busy):
+                raise PictureNotCleaned from exc
             raise
         if stripped == came:
             return None
@@ -346,8 +356,10 @@ def strip_image_metadata(file) -> bool:
     or raw file. `file` is a Django uploaded file.
 
     Returns True when the file's content was changed. Any failure keeps the upload as
-    it came and is logged. The one exception raised is `PictureShownInPart`, for a
-    cropped picture that cannot be cut: such an upload is not to be stored.
+    it came and is logged. Two exceptions are raised, and such an upload is not to be
+    stored: `PictureShownInPart`, for a cropped picture that cannot be cut, and
+    `PictureNotCleaned`, for one that gets no turn to be decoded and cannot be cleaned
+    without it.
     """
     try:
         file.seek(0)
@@ -367,7 +379,7 @@ def strip_image_metadata(file) -> bool:
         data = file.read()
         file.seek(0)
         stripped = _clean(data, fmt)
-    except PictureShownInPart:
+    except (PictureShownInPart, PictureNotCleaned):
         raise
     except DoesNotParse:
         file.seek(0)

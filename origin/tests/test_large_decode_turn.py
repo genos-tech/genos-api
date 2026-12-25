@@ -98,14 +98,17 @@ class UploadTurnTests(_HeldTurn, SimpleTestCase):
 
     def test_only_some_of_the_requests_of_a_process_wait(self):
         taken = 0
-        while process._waiting_here.acquire(blocking=False):
+        while process._waiting.acquire(blocking=False):
             taken += 1
-        self.addCleanup(lambda: [process._waiting_here.release() for _ in range(taken)])
+        self.addCleanup(lambda: [process._waiting.release() for _ in range(taken)])
         # Fewer than the threads of a server process (8).
         self.assertEqual(taken, 6)
         with self.assertRaises(process.Busy):
             with process.turn_for(10**7):
                 pass
+        # A picture decoded in a process of its own waits in the same line.
+        with self.assertRaisesRegex(process.Busy, "waiting"):
+            process.decode("heif", b"", most_pixels=1)
 
 
 class SmallCopyTurnTests(_HeldTurn, SmallPictureBase):

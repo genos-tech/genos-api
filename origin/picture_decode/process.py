@@ -29,16 +29,14 @@ MEMORY_BYTES = 768 * 1024 * 1024
 # Addresses are also held for code and for memory that is only set aside.
 ADDRESS_SPACE_BYTES = 3 * 1024 * 1024 * 1024
 SECONDS = 30
-# The longest an upload waits for its turn, and the most uploads of one server process
-# that wait or decode: the rest do not hold a request thread.
+# The longest an upload waits for its turn.
 WAIT_SECONDS = 20
-_waiting = threading.BoundedSemaphore(4)
 # A picture of more pixels than this is decoded in a server process only in its turn.
 # One of fewer takes little enough for every thread to decode one at once.
 PIXELS_WITHOUT_A_TURN = 4_000_000
-# The most requests of one server process that wait for or hold such a turn: fewer than
-# its threads.
-_waiting_here = threading.BoundedSemaphore(6)
+# The most requests of one server process that wait for or hold a turn, whichever decodes:
+# fewer than its threads, so the rest of them answer other requests.
+_waiting = threading.BoundedSemaphore(6)
 # One lock for every server process on the machine.
 LOCK_PATH = os.path.join(tempfile.gettempdir(), "genos-picture-decode.lock")
 
@@ -56,8 +54,8 @@ class TooLarge(NotDecoded):
 
 
 @contextmanager
-def _turn(wait: float, line: threading.BoundedSemaphore) -> Iterator[None]:
-    if not line.acquire(blocking=False):
+def _turn(wait: float) -> Iterator[None]:
+    if not _waiting.acquire(blocking=False):
         raise Busy("others are waiting")
     try:
         lock = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -75,7 +73,7 @@ def _turn(wait: float, line: threading.BoundedSemaphore) -> Iterator[None]:
         finally:
             os.close(lock)  # which gives the turn up
     finally:
-        line.release()
+        _waiting.release()
 
 
 @contextmanager
@@ -86,7 +84,7 @@ def turn_for(pixels: int, wait: float | None = None) -> Iterator[None]:
     if pixels <= PIXELS_WITHOUT_A_TURN:
         yield
         return
-    with _turn(WAIT_SECONDS if wait is None else wait, _waiting_here):
+    with _turn(WAIT_SECONDS if wait is None else wait):
         yield
 
 
@@ -105,7 +103,7 @@ def decode(task: str, data: bytes, *, wait: float | None = None, **options) -> b
         {"task": task, "memory": MEMORY_BYTES, "address_space": ADDRESS_SPACE_BYTES, **options}
     )
     command = [sys.executable, "-I", str(Path(child.__file__)), asked]
-    with _turn(WAIT_SECONDS if wait is None else wait, _waiting):
+    with _turn(WAIT_SECONDS if wait is None else wait):
         try:
             run = subprocess.run(  # noqa: S603 - our own program, and no shell
                 command, input=data, capture_output=True, timeout=SECONDS, env=_environment()
