@@ -1091,6 +1091,7 @@ origin.ReadCursor:
   last_read_message: none
   last_read_at: none
   ts_updated_at: none
+  marked_unread_at: none
 origin.SampleDataMarker:
   marker_id: none
   team: none

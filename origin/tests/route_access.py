@@ -224,6 +224,7 @@ REGISTRY = {
     # views.chat.reaction_views_v3
     "origin.views.chat.reaction_views_v3.MessageReactionsView": checked("_verify_message_member"),
     # views.chat.read_cursor_views
+    "origin.views.chat.read_cursor_views.ChannelUnreadView": checked("_verify_member_or_404"),
     "origin.views.chat.read_cursor_views.ReadCursorView": checked("_verify_member_or_404"),
     # views.chat.search_views_v3
     "origin.views.chat.search_views_v3.SearchTeamMembersAndGroupsView": checked(
