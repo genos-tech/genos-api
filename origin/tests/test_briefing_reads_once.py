@@ -70,6 +70,9 @@ class CountingFindsWhatTellingFinds(LineBase):
         self.activity(task, None, 2)
         self.activity(task, self.user, 3, action="description_edited", old=None, new=None)
         self.activity(task, self.user2, 4, action="sprint_changed")
+        self.activity(
+            task, self.user2, 4, action="assignee_changed", old=None, new=str(self.user.id)
+        )
         own = self.comment(task, self.user2, 5, text="hello")
         self.comment(second, self.user, 6, body=body_with(chip(task.task_id)))
         self.comment(hidden, self.user2, 7, body=body_with(chip(task.task_id)))
@@ -132,6 +135,7 @@ class CountingFindsWhatTellingFinds(LineBase):
                         str(e.actor or ""),
                         e.automated,
                         e.via,
+                        e.what,
                         item_activity.classify(e, me) or "",
                     )
                     for e in events
@@ -148,6 +152,7 @@ class CountingFindsWhatTellingFinds(LineBase):
         counted, counted_capped, events = self.read(tasks, False)
         self.assertEqual(counted, told)
         self.assertEqual(counted_capped, told_capped)
+        self.assertIn("assigned_to_you", {row[5] for rows in told.values() for row in rows})
         sources = {row[1] for rows in told.values() for row in rows}
         self.assertEqual(
             sources, {"activity", "comment", "reaction", "delivery", "note", "message"}
@@ -161,6 +166,31 @@ class CountingFindsWhatTellingFinds(LineBase):
         sql = " ".join(q["sql"] for q in captured.captured_queries)
         self.assertNotIn("origin_messagemention", sql)
         self.assertNotIn("origin_taskcommentmentionfact", sql)
+
+
+class AFailedReadIsNotRemembered(LineBase):
+    def setUp(self):
+        super().setUp()
+        self.task = self.make_task()
+
+    def test_tasks_are_asked_again_after_a_failed_read(self):
+        access = LabelAccess(self.ctx, remember_tasks=True)
+        with mock.patch.object(access, "_read_tasks", side_effect=RuntimeError("timeout")):
+            with self.assertRaises(RuntimeError):
+                access.tasks([self.task.task_id], listing=True)
+        found = access.tasks([self.task.task_id], listing=True)
+        self.assertEqual(set(found), {self.task.task_id})
+
+    def test_a_project_is_asked_again_after_a_failed_read(self):
+        def fail(execute, sql, params, many, context):
+            raise RuntimeError("timeout")
+
+        project, team = self.task.project_id, self.team.team_id
+        with read_scope.reading():
+            with connection.execute_wrapper(fail), self.assertRaises(RuntimeError):
+                task_ancestry.project_rows([project], team)
+            rows = task_ancestry.project_rows([project], team)
+        self.assertIn(self.task.task_id, [row[0] for row in rows])
 
 
 class ThePageHalfOfTheBlockers(LineBase):

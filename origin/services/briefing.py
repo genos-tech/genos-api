@@ -1183,6 +1183,10 @@ def _int_or_none(value: Any) -> int | None:
 def _may_read_note(ctx: ToolContext, note_type: int, note: Any) -> bool:
     """Can the caller open this note now? The rule `get_note` applies, per note family.
 
+    No production caller since MIP-3854: the briefing asks `note_scope.readable_note_rows` for
+    all its notes at once. This stays as the per-note rule the tests pin that one against, so a
+    change to who may read a note belongs in `note_role` / `note_scope`, not only here.
+
     Personal and chat notes ask `may_read_note` (the owner, or a role on the note: an explicit
     grant, a Team Notes folder, a chat note's chat by `channel_scope.chat_note_member_q`): one
     rule with the per-note resolver, where the chat branch used to be the index's set of user

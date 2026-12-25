@@ -166,8 +166,10 @@ class LabelAccess:
         if listing and self._listed is not None:
             missing = ids - set(self._listed)
             if missing:
-                self._listed.update(dict.fromkeys(missing))
-                self._listed.update(self._read_tasks(missing, listing=True))
+                # Remembered only once the read has worked: a failed one that a caller survives
+                # must not leave the tasks looking unreadable for the rest of its life.
+                found = self._read_tasks(missing, listing=True)
+                self._listed.update(dict.fromkeys(missing) | found)
             return {i: task for i in ids if (task := self._listed[i]) is not None}
         return self._read_tasks(ids, listing=listing)
 

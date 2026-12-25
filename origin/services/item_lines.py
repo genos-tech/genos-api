@@ -425,8 +425,11 @@ def _read_history(rd: _Reader) -> None:
     )
     if not rd.words:
         columns = ("activity_id", "task_id", "actor_id", "action_type", "ts_created_at")
+        columns += ("new_value",)
         for row in rd.pooled("history", rows.values_list(*columns, named=True)):
             kind = briefing._KIND_OF_ACTION.get(row.action_type, "change")
+            if row.action_type == TaskActivityActionType.ASSIGNEE and str(row.new_value) == rd.me:
+                kind = "assigned_to_you"
             rd.add(
                 row.task_id,
                 Ev(

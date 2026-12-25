@@ -194,8 +194,7 @@ def project_rows(project_ids, team_id, *, own_team_only: bool = False) -> list[t
     held = read_scope.once(("ancestry_rows", str(team_id)), dict)
     missing = ids - set(held)
     if missing:
-        for project_id in missing:
-            held[project_id] = []
+        read: dict[int, list[tuple[bool, tuple]]] = {project_id: [] for project_id in missing}
         # "Is it this team's" is asked of the database: a team id per row is thousands of UUIDs
         # to build and compare (MIP-3854).
         for project_id, mine, *row in (
@@ -203,7 +202,10 @@ def project_rows(project_ids, team_id, *, own_team_only: bool = False) -> list[t
             .annotate(in_team=ExpressionWrapper(Q(team_id=team_id), output_field=BooleanField()))
             .values_list("project_id", "in_team", *COLUMNS)
         ):
-            held[project_id].append((bool(mine), tuple(row)))
+            read[project_id].append((bool(mine), tuple(row)))
+        # Kept only when the whole read worked: a half-read project would look as if nothing
+        # above its tasks were closed.
+        held.update(read)
     return [
         row
         for project_id in sorted(ids)
