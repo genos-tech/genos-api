@@ -98,6 +98,15 @@ class RingTests(NoticeCase):
         # A ring is useless late, and should wake the phone now.
         self.assertEqual((card["ttl"], card["urgency"]), (huddle_notices.RING_SECONDS, "high"))
 
+    def test_the_phone_app_is_not_told_it_has_no_calls(self):
+        with (
+            mock.patch.object(webpush_dispatch, "apns_configured", return_value=True),
+            mock.patch.object(webpush_dispatch.app_push_devices, "reachable") as phones,
+        ):
+            self.start()
+        phones.assert_not_called()
+        self.assertEqual(len(self.to(self.user2)), 1)
+
     def test_the_words_are_in_the_persons_own_language(self):
         self.user2.language = "ja"
         self.user2.save(update_fields=["language"])

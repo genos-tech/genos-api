@@ -1,0 +1,88 @@
+"""What Apple is handed for one notification to one iPhone (MIP-3487).
+
+Apple reads an APNs payload, so who wrote, where and how the message begins are sealed with the
+phone's own key and opened on the phone by the app's notification service extension (genos-mobile,
+`modules/genos-push/`). What Apple can read: a fixed sentence, the number for the app's icon, and
+two digests that group and replace notifications. That sentence is also all a phone shows when it
+cannot open the seal. The sealed text is never in a place where a phone would show it.
+
+The words themselves come from `webpush_dispatch`, the one place that writes a notification.
+
+The format, the same as `PushSeal.swift` in genos-mobile (its test opens a sample made here):
+`genos.sealed` = base64(12-byte nonce, AES-256-GCM ciphertext, 16-byte tag), additional data
+`genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category}`.
+"""
+
+import base64
+import hashlib
+import json
+import os
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+VERSION = 1
+CONTEXT = b"genos.push.v1"
+# Shown when the phone cannot open the seal, in the app's languages.
+FALLBACK_BODY = {"en": "You have a new notification", "ja": "新しい通知があります"}
+FALLBACK_TITLE = "Genos"
+# Apple refuses a payload over 4096 bytes. These keep the longest one well under it.
+_TITLE_MAX = 120
+_BODY_MAX = 180
+_URL_MAX = 300
+
+
+def digest(value) -> str:
+    """32 characters that stand for `value` and tell Apple nothing about it."""
+    return base64.urlsafe_b64encode(hashlib.sha256(str(value).encode()).digest()[:24]).decode()
+
+
+def _cut(text, most: int) -> str:
+    text = str(text or "")
+    return text if len(text) <= most else text[: most - 1].rstrip() + "…"
+
+
+def seal(key_b64: str, content: dict, *, nonce: bytes | None = None) -> str:
+    """`content` sealed with the phone's key. `nonce`: for a test's fixed sample only."""
+    nonce = nonce or os.urandom(12)
+    plain = json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()
+    sealed = AESGCM(base64.b64decode(key_b64)).encrypt(nonce, plain, CONTEXT)
+    return base64.b64encode(nonce + sealed).decode()
+
+
+def compose(
+    *,
+    key_b64: str,
+    language: str,
+    title: str,
+    subtitle: str,
+    body: str,
+    url: str,
+    category: str,
+    tag: str,
+    badge: int | None,
+) -> tuple[bytes, str]:
+    """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
+    as on the web; those of one address are grouped."""
+    content = {
+        "title": _cut(title, _TITLE_MAX),
+        "subtitle": _cut(subtitle, _TITLE_MAX),
+        "body": _cut(body, _BODY_MAX),
+        "url": url if len(url or "") <= _URL_MAX else "",
+        "category": category,
+    }
+    aps = {
+        "alert": {
+            "title": FALLBACK_TITLE,
+            "body": FALLBACK_BODY.get(language, FALLBACK_BODY["en"]),
+        },
+        # Lets the app's extension open the seal and write the words before they are shown.
+        "mutable-content": 1,
+        "sound": "default",
+        "thread-id": digest(url),
+        **({"badge": badge} if badge is not None else {}),
+    }
+    payload = {"aps": aps, "genos": {"v": VERSION, "sealed": seal(key_b64, content)}}
+    return (
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(),
+        digest(tag) if tag else "",
+    )

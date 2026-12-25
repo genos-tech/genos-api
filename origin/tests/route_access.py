@@ -630,6 +630,9 @@ REGISTRY = {
     "origin.views.common.app_session_views.AppSecondStepView": public(
         "second step: the pending token plus that person's own passkey"
     ),
+    "origin.views.common.app_push_views.AppPushView": self_only(
+        "the registration of the caller's own app session (AppSession filtered on user=request.user)"
+    ),
     "origin.views.common.app_session_views.AppSessionRenewView": public(
         "the renewal token is the credential; works once, a used one ends the session"
     ),

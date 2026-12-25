@@ -231,6 +231,8 @@ def _send(
         },
         delivery=delivery,
         skip_device=skip_device,
+        # The phone app has no calls: a ring there could not be joined.
+        phones_too=False,
     )
 
 

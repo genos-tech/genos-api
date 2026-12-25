@@ -352,6 +352,11 @@ export default defineRailway(() => {
       WEBPUSH_VAPID_ADMIN_EMAIL: preserve(),
       WEBPUSH_VAPID_PRIVATE_KEY: preserve(),
       WEBPUSH_VAPID_PUBLIC_KEY: preserve(),
+      // Push to the phone app (MIP-3487): a reminder that fires here reaches the phone too. Empty until
+      // the Apple key is set on backend-django; all three or none.
+      APNS_KEY_ID: "${{backend-django.APNS_KEY_ID}}",
+      APNS_PRIVATE_KEY: "${{backend-django.APNS_PRIVATE_KEY}}",
+      APNS_TEAM_ID: "${{backend-django.APNS_TEAM_ID}}",
       // The check of open huddles against LiveKit (MIP-3531). Off, and all empty, until huddles are
       // switched on; without these a call whose end was not told stays live. HUDDLES_ENABLED and the
       // three LIVEKIT_* all or none: with the switch on and one of them missing, no Django process
@@ -475,6 +480,10 @@ export default defineRailway(() => {
       WEBPUSH_VAPID_ADMIN_EMAIL: "${{backend-django.WEBPUSH_VAPID_ADMIN_EMAIL}}",
       WEBPUSH_VAPID_PRIVATE_KEY: "${{backend-django.WEBPUSH_VAPID_PRIVATE_KEY}}",
       WEBPUSH_VAPID_PUBLIC_KEY: "${{backend-django.WEBPUSH_VAPID_PUBLIC_KEY}}",
+      // The same for the phone app (MIP-3487). Empty until the Apple key is set.
+      APNS_KEY_ID: "${{backend-django.APNS_KEY_ID}}",
+      APNS_PRIVATE_KEY: "${{backend-django.APNS_PRIVATE_KEY}}",
+      APNS_TEAM_ID: "${{backend-django.APNS_TEAM_ID}}",
     },
     deploy: {
       cronSchedule: "*/5 * * * *",
