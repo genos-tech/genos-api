@@ -2116,6 +2116,7 @@ def build_briefing(
     now: datetime | None = None,
     page_only: bool = False,
     structured: bool = False,
+    suggest_later: bool = False,
 ) -> dict[str, Any]:
     """See `_build_briefing`. The only addition is the per-section query count (MIP-2179), kept
     only when `AGENT_CALL_LOG` is on, for the `perf.request` line; the result is the same."""
@@ -2128,7 +2129,69 @@ def build_briefing(
             now=now,
             page_only=page_only,
             structured=structured,
+            suggest_later=suggest_later,
         )
+
+
+def build_suggested_next(
+    ctx: ToolContext,
+    *,
+    window: Any = None,
+    since: Any = None,
+    project_id: Any = None,
+    now: datetime | None = None,
+    structured: bool = False,
+) -> list[dict[str, Any]]:
+    """The `suggested_next` of a page briefing, on its own (MIP-3854): what `build_briefing`
+    with `suggest_later` left out. The same window, the same changed list behind it and the
+    same ranking, so it is the list the one-request briefing would have given. It reads only:
+    the connected app's "since my last briefing" stamp never moves."""
+    with read_scope.reading(), section_perf.collecting():
+        now = now or timezone.now()
+        with section_perf.section("setup"):
+            zone = zone_for_user_id(ctx.user_id)
+            project = _check_project(ctx, project_id)
+            win = resolve_window(ctx, window, since, now, zone)
+            names = _Names(ctx)
+        with section_perf.section("changed_for_me"):
+            items = changed_for_me(ctx, win, project, names, structured)[0]
+        _, week = _week(ctx, now, names.access, section=False)
+        with section_perf.section("ranking"):
+            suggestions, _ = _suggestions(
+                ctx, now, zone, win, items, project, week, structured, names.access, True
+            )
+        return suggestions
+
+
+def _week(ctx: ToolContext, now: datetime, access: LabelAccess, *, section: bool):
+    """The per-day table (MIP-1084): brought up to yesterday and read ONCE, before anything is
+    ranked, so the first briefing ranks with the same week the second one does."""
+    from origin.services import item_activity  # noqa: PLC0415 - it reads item_lines, which reads this module
+
+    with section_perf.section("item_activity"):
+        return item_activity.briefing_data(ctx, now, section=section, access=access)
+
+
+def _suggestions(
+    ctx: ToolContext,
+    now: datetime,
+    zone,
+    win: Window,
+    items: list[dict[str, Any]],
+    project_id: int | None,
+    week: Any,
+    structured: bool,
+    access: LabelAccess,
+    page_only: bool,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """`(suggested_next, importance block)`: the importance ranking, or the plain one for a
+    member without a recorded week."""
+    ranked, block, excluded = important_next(
+        ctx, now, zone, items, project_id, week, structured, access, page_only
+    )
+    if ranked is None:
+        ranked = suggested_next(ctx, now, zone, win, items, project_id, excluded, structured)
+    return ranked, block
 
 
 def _build_briefing(
@@ -2140,6 +2203,7 @@ def _build_briefing(
     now: datetime | None = None,
     page_only: bool = False,
     structured: bool = False,
+    suggest_later: bool = False,
 ) -> dict[str, Any]:
     """`page_only` (the REST page, MIP-1005) skips what a page never shows: the calendar (a live
     Google call), what you did, stale items, chat answers, the me/team lines, and (MIP-3854)
@@ -2149,7 +2213,11 @@ def _build_briefing(
 
     `structured` (the Today page, MIP-1936) adds, beside every English sentence, the same
     facts as data (`events[].data`, `suggested_next[].reason_codes`) so a page can say them in
-    the member's language. Off by default: what the MCP tool returns is unchanged."""
+    the member's language. Off by default: what the MCP tool returns is unchanged.
+
+    `suggest_later` (the page's first request, MIP-3854) leaves the ranking to
+    `build_suggested_next`: `suggested_next` is empty and `suggested_next_later` says whether
+    there is anything to rank."""
     now = now or timezone.now()
     with section_perf.section("setup"):
         zone = zone_for_user_id(ctx.user_id)
@@ -2182,23 +2250,17 @@ def _build_briefing(
         )
     with section_perf.section("waiting_on_others"):
         waiting_others = waiting_on_others(ctx, names, blocking_too=not page_only)
-    # The per-day table (MIP-1084): brought up to yesterday and read ONCE, before anything is
-    # ranked, so the first briefing ranks with the same week the second one does.
-    from origin.services import item_activity  # noqa: PLC0415 - it reads item_lines, which reads this module
-
-    with section_perf.section("item_activity"):
-        activity, week = item_activity.briefing_data(
-            ctx, now, section=not page_only, access=names.access
-        )
-    with section_perf.section("ranking"):
-        ranked, importance_block, excluded = important_next(
-            ctx, now, zone, items, project, week, structured, names.access, page_only
-        )
-        suggestions = (
-            ranked
-            if ranked is not None
-            else suggested_next(ctx, now, zone, win, items, project, excluded, structured)
-        )
+    activity, importance_block, suggestions, later = None, None, [], False
+    if suggest_later:
+        with section_perf.section("ranking"):
+            # Nothing of the member's own open means nothing to rank: no second request.
+            later = _my_active_tasks(ctx, project).exists()
+    else:
+        activity, week = _week(ctx, now, names.access, section=not page_only)
+        with section_perf.section("ranking"):
+            suggestions, importance_block = _suggestions(
+                ctx, now, zone, win, items, project, week, structured, names.access, page_only
+            )
     with section_perf.section("what_you_did"):
         did = {} if page_only else what_you_did(ctx, now, zone, names)
 
@@ -2242,6 +2304,7 @@ def _build_briefing(
         "activity": activity,
         "suggested_next": suggestions,
         "importance": importance_block,
+        **({"suggested_next_later": later} if suggest_later else {}),
     }
     with section_perf.section("names"):
         names.fill()

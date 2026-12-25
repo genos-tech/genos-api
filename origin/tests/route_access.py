@@ -286,6 +286,10 @@ REGISTRY = {
         "the caller's own briefing (a ToolContext built from request.user; the briefing's own "
         "access rules decide what is listed)"
     ),
+    "origin.views.common.briefing_today_views.BriefingTodayNextView": self_only(
+        "the second part of the caller's own briefing (MIP-3854): the same checks and the same "
+        "access rules as BriefingTodayView"
+    ),
     # views.common.memory_views (MIP-1088): the member comes from the token, the team is checked
     # with require_team_member_or_response, and every query in the services filters on the
     # member (and team); no call takes a user id
