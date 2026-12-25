@@ -3377,6 +3377,8 @@ def _stream_ndjson(
     cancelled = False
     # True while the empty line of a silent step is being written.
     saying_alive = False
+    # True once the end marker, the worker's last event, has been read.
+    worker_done = False
     try:
         while True:
             try:
@@ -3387,6 +3389,7 @@ def _stream_ndjson(
                 saying_alive = False
                 continue
             if event is None:
+                worker_done = True
                 break
             yield line(take(event))
     except BaseException:
@@ -3399,14 +3402,23 @@ def _stream_ndjson(
         # event, so the step is counted and its spend is recorded before the
         # request is settled.
         try:
-            if saying_alive and (event := event_q.get()) is not None:
-                take(event)
+            if saying_alive:
+                if (event := event_q.get()) is None:
+                    worker_done = True
+                else:
+                    take(event)
         finally:
             cancel_event.set()
         raise
     finally:
         _close_run(cancelled)
-        _close_spend(cancelled)
+        try:
+            # The request is settled after the worker's last event, so the calls of the step in
+            # hand are on its cost record. What is left is for no reader, and is not counted.
+            while cancelled and not worker_done:
+                worker_done = event_q.get() is None
+        finally:
+            _close_spend(cancelled)
 
 
 # --------------------------------------------------------------------------- #
