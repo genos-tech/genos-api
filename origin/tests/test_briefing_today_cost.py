@@ -116,6 +116,45 @@ class TodayReadsNoBodies(BriefingBase):
             ]
             self.assertEqual(reading, [], f"{column} was read")
 
+    def test_more_edited_notes_ask_no_more_questions(self):
+        late, _given = self.seed()
+        params = {"team_id": str(self.team.team_id), "since": self.ago(hours=1).isoformat()}
+
+        def edited_note(k):
+            note = TaskNoteMaster.objects.create(
+                team=self.team,
+                project=late.project,
+                owner=self.user2,
+                task=late,
+                title=f"Theirs {k}",
+                body=[],
+            )
+            NoteVersionMaster.objects.create(
+                team=self.team,
+                note_type=2,
+                note_id=note.note_id,
+                version_no=1,
+                editor=self.user2,
+                title=note.title,
+                body=[],
+            )
+
+        def ask():
+            with CaptureQueriesContext(connection) as captured:
+                body = self.client.get(URL, params).json()
+            notes = [c for c in body["changed"]["items"] if c["type"] == "note"]
+            return len(captured), notes
+
+        edited_note(0)
+        ask()  # the first request writes what later ones only read
+        few, notes = ask()
+        self.assertTrue(notes)
+        for k in range(1, 11):
+            edited_note(k)
+        many, more = ask()
+        self.assertGreater(len(more), len(notes))
+        self.assertEqual(many, few)
+
     def test_a_history_row_keeps_every_value_but_a_replaced_body(self):
         late, _given = self.seed()
         rows = briefing.history_rows(TaskActivity.objects.filter(task_id__in=[late.task_id]))
