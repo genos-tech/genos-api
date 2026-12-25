@@ -283,7 +283,7 @@ class MessageReminderTickTests(_ReminderMixin, BaseAPITestCase):
         kwargs = push.call_args.kwargs
         self.assertEqual(str(kwargs["recipient_id"]), str(self.user.id))
         self.assertEqual(
-            kwargs["url"], f"/workspace/chat/gm/{self.channel.id}/message/{self.message.seq}"
+            kwargs["url"], f"/workspace/chat/gm/{self.channel.id}/message/{self.message.id}"
         )
         self.assertEqual(kwargs["tag"], f"message_reminder:{self.reminder.id}")
         # The icon badge is counted for the team the reminder's card is in.
@@ -298,7 +298,7 @@ class MessageReminderTickTests(_ReminderMixin, BaseAPITestCase):
         item = InboxItems.objects.get(receiver=self.user)
         self.assertEqual(
             item.item_optionals["href"],
-            f"/workspace/chat/gm/{self.channel.id}/message/{self.message.seq}",
+            f"/workspace/chat/gm/{self.channel.id}/message/{self.message.id}",
         )
 
     def test_thread_reply_links_to_the_thread(self):
@@ -323,7 +323,7 @@ class MessageReminderTickTests(_ReminderMixin, BaseAPITestCase):
         # message segment picks the reply out of it.
         self.assertEqual(
             item.item_optionals["href"],
-            f"/workspace/chat/gm/{self.channel.id}/thread/{root.id}/message/{reply.seq}",
+            f"/workspace/chat/gm/{self.channel.id}/thread/{root.id}/message/{reply.id}",
         )
 
     def test_fires_exactly_once_across_passes(self):
