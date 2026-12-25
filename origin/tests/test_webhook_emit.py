@@ -46,7 +46,10 @@ class WebhookEmitBase(BaseAPITestCase):
         ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user)
 
     def _endpoint(self, events, team=None):
-        e = WebhookEndpoint(team=team or self.team, url="https://example.com/hook", events=events)
+        team = team or self.team
+        e = WebhookEndpoint(
+            team=team, url="https://example.com/hook", events=events, created_by=team.owner
+        )
         e.set_secret(generate_secret())
         e.save()
         return e
