@@ -7,6 +7,11 @@ was indexed, or a chat left since then, is answered as it is now.
 
 A chat message is indexed with the messages before it (`chat_chunker`), so a candidate may hold
 the words only in those. A result therefore needs every word in the message's own text.
+
+In a project chat the threads also show the comments of the project's tasks, each by a copy
+(`unified_writer`). A comment is indexed with its task and its copy is not indexed (`chat_chunker`),
+so a search inside that chat reads the comments too and answers with their copies (MIP-3761). A
+search over all chats does not.
 """
 
 from __future__ import annotations
@@ -17,9 +22,11 @@ from datetime import datetime, timedelta, timezone
 
 from opensearchpy.exceptions import NotFoundError
 
-from origin.models.chat.unified_models import Message
+from origin.models.chat.unified_models import ChannelKind, Message
+from origin.models.task.task_models import TaskComments
 from origin.search_engine import search as engine
-from origin.search_engine.chunkers.base import make_snippet
+from origin.search_engine.blocked_hits import comment_of
+from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL, make_snippet
 from origin.search_engine.friendly_titles import apply_friendly_titles
 from origin.search_engine.opensearch_client import (
     get_client,
@@ -36,6 +43,8 @@ from origin.search_engine.search_budget import (
 from origin.search_engine.text_extraction import extract_text
 from origin.services.block_effects import BlockedMark
 from origin.services.channel_scope import readable_chats_qs
+from origin.services.unified_writer import task_comment_message_uuid
+from origin.views.utils.scope_guards import readable_tasks_q
 
 MAX_LIMIT = 100
 # Candidates are read this many at a time, newest first, more than `MAX_LIMIT` as some hold a
@@ -207,6 +216,61 @@ def _passage(text: str, marks: list[str]) -> str:
     return "… " + line[start:end].strip() + (" …" if end < len(line) else "")
 
 
+def _in_chat(channel, cutoff) -> list[dict]:
+    """The filters for the index rows of `channel`: its messages and, in a project chat, the
+    comments of the project's tasks."""
+    messages = [{"term": {"chunk_type": "chat_message"}}, {"term": {"chat_id": str(channel.id)}}]
+    if not _shows_comments(channel):
+        return messages
+    comments = [
+        {"term": {"chunk_type": "task_comment"}},
+        {"term": {"project_id": str(channel.project_id)}},
+    ]
+    if cutoff is not None:
+        # `_build_filter` applies the history window to the rows of chats only.
+        comments.append({"range": {"created_at": {"gte": cutoff.isoformat()}}})
+    either = [{"bool": {"filter": messages}}, {"bool": {"filter": comments}}]
+    return [{"bool": {"should": either, "minimum_should_match": 1}}]
+
+
+def _shows_comments(channel) -> bool:
+    return channel is not None and channel.kind == ChannelKind.PM and channel.project_id is not None
+
+
+def _copies(hits: list[dict], user_id: str) -> dict:
+    """`{row id: message id}`: the copy in the chat of each task comment among `hits` that is not
+    deleted and whose task the person may open now. At most one query."""
+    named = {hit["_id"]: comment_of(hit["_id"]) for hit in hits}
+    named = {row: comment for row, comment in named.items() if comment}
+    if not named:
+        return {}
+    live = set(
+        TaskComments.objects.filter(
+            readable_tasks_q(user_id, "task__"),
+            task_id__in={task_id for task_id, _ in named.values()},
+            comment_id__in={number for _, number in named.values()},
+            is_deleted=False,
+            task__is_deleted=False,
+        ).values_list("task_id", "comment_id")
+    )
+    return {
+        row: str(task_comment_message_uuid(*comment))
+        for row, comment in named.items()
+        if comment in live
+    }
+
+
+def _copy_source(channel) -> dict:
+    """What `_result` reads of an index row, for a comment's copy: the comment's own row names
+    its task and not the chat."""
+    return {
+        "chat_type": CHAT_TYPE_LABEL[channel.kind],
+        "chat_id": str(channel.id),
+        "project_id": str(channel.project_id),
+        "title": channel.title,
+    }
+
+
 def _messages(ids: list, channel_ids, user_id: str, cutoff) -> dict:
     """The messages among `ids` that the person may read now, by id. One query."""
     rows = Message.seen_by(user_id).filter(
@@ -273,8 +337,9 @@ def search_messages(
     """The newest `limit` messages that have every word of `query`.
 
     `channel` limits it to one chat, which the caller has checked the person may read
-    (`can_read_chat`); `team_id` is then that chat's team, which its index rows carry. Without it
-    the search is over the chats of `team_id` the person may read.
+    (`can_read_chat`); `team_id` is then that chat's team, which its index rows carry. In a project
+    chat the task comments its threads show are searched too. Without it the search is over the
+    chats of `team_id` the person may read, and task comments are not in it.
 
     `has_more`: there may be older messages that fit too.
     """
@@ -288,7 +353,7 @@ def search_messages(
     query_filter = engine._build_filter(
         team_id,
         user_id,
-        ["chat"],
+        ["chat", "task"] if _shows_comments(channel) else ["chat"],
         date_from,
         date_to,
         mode="typeahead",
@@ -297,9 +362,10 @@ def search_messages(
         exclude_project_ids=exclude_project_ids,
     )
     # The other chunk of a chat is a whole thread as one text, which is no message.
-    query_filter.append({"term": {"chunk_type": "chat_message"}})
-    if channel is not None:
-        query_filter.append({"term": {"chat_id": str(channel.id)}})
+    if channel is None:
+        query_filter.append({"term": {"chunk_type": "chat_message"}})
+    else:
+        query_filter.extend(_in_chat(channel, cutoff))
 
     client = BudgetClient(
         with_query_timeout(get_client(), for_agent=False), budget_for(for_agent=False)
@@ -310,10 +376,11 @@ def search_messages(
     blocked = BlockedMark(user_id)
     seen: set[str] = set()
     after = None
-    more = False
     for _page in range(MAX_PAGES):
+        more = False
         hits = _candidates(client, query_filter, words, after)
-        ids = [h["_source"].get("chat_message_id") for h in hits]
+        copies = _copies(hits, user_id) if _shows_comments(channel) else {}
+        ids = [copies.get(h["_id"]) or h["_source"].get("chat_message_id") for h in hits]
         messages = _messages([i for i in ids if i], channel_ids, user_id, cutoff)
         for hit, message_id in zip(hits, ids):
             message = messages.get(str(message_id))
@@ -329,10 +396,11 @@ def search_messages(
             if len(results) == limit:
                 more = True
                 break
-            row = _result(hit["_source"], message, text, marks)
+            source = _copy_source(channel) if hit["_id"] in copies else hit["_source"]
+            row = _result(source, message, text, marks)
             row.update(blocked(message.sender_id))
             results.append(row)
-        # A full page means there are older candidates still.
+        # A full page means there are older candidates still. Only the last page read says so.
         more = more or len(hits) >= POOL
         if len(results) == limit or len(hits) < POOL:
             break
