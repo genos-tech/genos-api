@@ -848,6 +848,7 @@ class TaskNoteAttachmentView(AuthenticatedAPIView):
                 "noteAttachmentUrl": serializer.data["note_attachment_url"],
                 "tsCreated": serializer.data["ts_created_at"],
                 "tsUpdated": serializer.data["ts_updated_at"],
+                **upload.said(),
             }
             return Response(res, status=status.HTTP_200_OK)
 

@@ -10,9 +10,11 @@ upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
 
-A HEIC/HEIF is not decoded either: decoding and encoding one takes many seconds of
-processor time, so its blocks are blanked where they are (`image_heif`). It is written
-anew, like a JPEG, only when not every part of the file is known.
+An uploaded HEIC/HEIF still picture is stored as a JPEG, which every browser shows
+(`heic_to_jpeg`). Where one stays a HEIC (over `_MAX_JPEG_FROM_HEIF_PIXELS`, moving,
+in colours a JPEG cannot show, or not decodable), writing it anew as a HEIC takes many
+seconds of processor time, so its blocks are blanked where they are (`image_heif`). It
+is written anew only when not every part of the file is known.
 
 A WebP takes far more memory to decode than the other formats, so it is not
 decoded: the blocks are taken out of the file (`image_chunks`). Browsers do not
@@ -43,8 +45,9 @@ Files with several frames or pictures (MIP-3612):
   its first, main picture.
 - Animated PNG and WebP are not written anew: their metadata chunks are
   taken out (`image_chunks`), so they move as before.
-- HEIC with several pictures: all stay as they are, grouped as before. One that
-  has to be written again loses the grouping (a left and right eye), and above
+- HEIC with several pictures: the JPEG it is stored as holds the main picture. Where
+  one stays a HEIC, all stay as they are, grouped as before. One that
+  has to be written again as a HEIC loses the grouping (a left and right eye), and above
   the limits below is built again from its coded pictures instead. An AVIF that has
   to be written again keeps its main picture.
 
@@ -63,9 +66,11 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 
 from PIL import Image
 
+from origin.views.utils.display_p3 import DISPLAY_P3
 from origin.views.utils.heif_rebuild import (
     PictureShownInPart,
     av1_pixels,
@@ -127,6 +132,18 @@ _MOST_PIXELS_PACKED_WELL = 12_000_000
 # The limit for a WebP, which is decoded only to turn it upright: a 12 MP camera
 # picture is under it.
 _MAX_DECODED_WEBP_PIXELS = 12_600_000
+
+# The limit for a HEIC written anew as a JPEG, which decodes its main picture once: a
+# 48 MP photo takes about 550 MB, most of the 600 MB that one upload may.
+_MAX_JPEG_FROM_HEIF_PIXELS = 50_000_000
+# Numbers for colours (CICP) that a plain JPEG cannot show: the primaries of BT.2020,
+# and the brightness curves PQ and HLG.
+_P3_PRIMARIES, _BT2020_PRIMARIES = 12, 9
+_HDR_CURVES = (16, 18)
+# One at a time in the process, so that what decoding takes does not add up over uploads
+# that arrive together. One takes a few seconds at most; the next waits this long.
+_decoding_heif = threading.BoundedSemaphore(1)
+_DECODE_WAIT_SECONDS = 20
 
 # Every picture of a multi-picture HEIC is decoded and held at once. Phones
 # write two or three.
@@ -248,6 +265,56 @@ def _reencode_heif(im: Image.Image, most_pixels: int) -> bytes:
     return out.getvalue()
 
 
+def _profile_of(info: dict) -> bytes | None:
+    """The colour profile for a JPEG of the picture that `info` describes. Raises
+    ValueError for colours that a JPEG of 8 bits cannot show."""
+    numbers = info.get("nclx_profile") or {}
+    primaries, curve = numbers.get("color_primaries"), numbers.get("transfer_characteristics")
+    if curve in _HDR_CURVES:
+        raise ValueError("a high dynamic range picture")
+    if icc := info.get("icc_profile"):
+        return icc
+    if primaries == _BT2020_PRIMARIES:
+        raise ValueError("a picture in the colours of BT.2020")
+    return DISPLAY_P3 if primaries == _P3_PRIMARIES else None
+
+
+def _see_through(mode: str) -> bool:
+    return "A" in mode or "a" in mode  # `a`: already multiplied into the colours
+
+
+def _on_white(im: Image.Image) -> Image.Image:
+    """`im` as a JPEG can hold it: what is see-through becomes white."""
+    if _see_through(im.mode):
+        im = im.convert("LA" if im.mode.startswith("L") else "RGBA")
+        white = Image.new(im.mode[:-1], im.size, "white")
+        white.paste(im, mask=im.getchannel("A"))
+        return white
+    return im if im.mode in ("RGB", "L") else im.convert("RGB")
+
+
+def _jpeg_of_heif(data: bytes) -> bytes:
+    """The main picture of a HEIC as a JPEG, upright and cut as the file says, with its
+    colour profile and nothing else of the file. Raises for one that stays a HEIC."""
+    pixels = coded_pixels(data)
+    if pixels is None or pixels > 2 * _MAX_JPEG_FROM_HEIF_PIXELS:
+        raise _TooLargeToDecode("more pictures coded than are decoded")
+    with Image.open(io.BytesIO(data), formats=["HEIF"]) as im:  # opens at the main picture
+        pixels = im.width * im.height * (2 if _see_through(im.mode) else 1)
+        if pixels > _MAX_JPEG_FROM_HEIF_PIXELS:
+            raise _TooLargeToDecode(f"{pixels} pixels")
+        profile = _profile_of(im.info)
+        clean = _on_white(_upright(im, itself=True))
+        clean.info.clear()  # or Pillow writes parts of it into the JPEG
+        if profile is DISPLAY_P3 and clean.mode != "RGB":
+            profile = None  # a profile of three colours does not fit a grey picture
+        out = io.BytesIO()
+        kwargs: dict = {"icc_profile": profile} if profile else {}
+        large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
+        clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=not large, **kwargs)
+        return out.getvalue()
+
+
 def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
     """The image in `data` without metadata, or None when it must stay as it is.
     Raises `_TooLargeToDecode` for a picture of more than `most_pixels`."""
@@ -364,6 +431,50 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
         return stripped
 
 
+def _write_over(file, data: bytes) -> None:
+    file.seek(0)
+    file.truncate(0)
+    file.write(data)
+    file.seek(0)
+    try:
+        file.size = len(data)
+    except AttributeError:  # pragma: no cover - UploadedFile always allows it
+        pass
+
+
+@one_file()
+def heic_to_jpeg(file) -> bool:
+    """Write a HEIC or HEIF still picture anew as a JPEG (`_jpeg_of_heif`). `file` is a
+    Django uploaded file.
+
+    Returns True when `file` now holds a JPEG. Any other file is left as it came, and so
+    is a moving one, one that cannot be decoded, one over the limit, and one whose colours
+    a JPEG cannot show, and one that waited too long for its turn: `strip_image_metadata`
+    cleans those.
+    """
+    file.seek(0)
+    head = file.read(_SNIFF_BYTES)
+    file.seek(0)
+    try:
+        if detect_format(head) != "HEIF" or has_movie(file):
+            return False
+        if not _decoding_heif.acquire(timeout=_DECODE_WAIT_SECONDS):
+            logger.warning("HEIC not stored as a JPEG: others are being decoded")
+            return False
+        try:
+            file.seek(0)
+            jpeg = _jpeg_of_heif(one_of_each(file.read(), "HEIF"))
+        finally:
+            _decoding_heif.release()
+    except Exception as exc:  # noqa: BLE001 - too large, damaged, or not for a JPEG
+        logger.info("HEIC not stored as a JPEG: %s: %s", type(exc).__name__, exc)
+        return False
+    finally:
+        file.seek(0)
+    _write_over(file, jpeg)
+    return True
+
+
 @one_file()
 def strip_image_metadata(file) -> bool:
     """Take EXIF, XMP and IPTC out of a picture, and the location out of a video, TIFF
@@ -403,12 +514,5 @@ def strip_image_metadata(file) -> bool:
         return False
     if stripped is None:
         return False
-    file.seek(0)
-    file.truncate(0)
-    file.write(stripped)
-    file.seek(0)
-    try:
-        file.size = len(stripped)
-    except AttributeError:  # pragma: no cover - UploadedFile always allows it
-        pass
+    _write_over(file, stripped)
     return True
