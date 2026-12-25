@@ -587,6 +587,7 @@ def recent(
     until: datetime,
     limit: int = 60,
     kinds: tuple[str, ...] | None = MCP_KINDS,
+    columns: tuple[str, ...] | None = None,
 ):
     """The member's own rows in `[since, until)` for one team, newest first, never older
     than the retention. ALWAYS filtered by the member: nothing here can return another's.
@@ -601,7 +602,11 @@ def recent(
     )
     if kinds is not None:
         rows = rows.filter(kind__in=kinds)
-    return list(rows.order_by("-ts", "-event_id")[:limit])
+    rows = rows.order_by("-ts", "-event_id")
+    if columns:
+        # Named tuples of these columns alone, for a caller that reads hundreds of them.
+        rows = rows.values_list(*columns, named=True)
+    return list(rows[:limit])
 
 
 def purge(user_id: str) -> int:

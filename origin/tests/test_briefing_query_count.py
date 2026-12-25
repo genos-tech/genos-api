@@ -91,7 +91,9 @@ class QueryCountFlat(BriefingShape):
         small = queries_of(briefing.build_briefing, self.ctx, now=self.now)
         self.add_rest()
         large = queries_of(briefing.build_briefing, self.ctx, now=self.now)
-        self.assertLessEqual(abs(large - small), SLACK, (small, large))
+        # One way only: the quiet day here is also the member's first briefing, which writes the
+        # state row the second one only reads (MIP-3854).
+        self.assertLessEqual(large - small, SLACK, (small, large))
         self.assertLessEqual(large, MAX_BRIEFING)
 
     def test_the_busy_day_is_still_told(self):

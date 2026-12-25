@@ -702,6 +702,7 @@ def people_counts(
             now - timedelta(days=7),
             now,
             frozenset({"deliveries", "markers"}),
+            words=False,
         )
     except Exception:  # noqa: BLE001 - a count is never a reason to fail
         log.warning("People on items not counted for importance", exc_info=True)

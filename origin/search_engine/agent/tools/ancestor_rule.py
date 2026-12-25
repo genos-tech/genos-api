@@ -35,7 +35,6 @@ from typing import Any, NamedTuple
 from django.conf import settings
 from django.db.models import Case, CharField, F, QuerySet, Value, When
 
-from origin.models.task.task_models import TaskMaster
 from origin.services import task_ancestry
 from origin.services.task_status_values import UNCOUNTED_STATUSES
 
@@ -82,11 +81,7 @@ def rule_for_projects(project_ids, team_id) -> Rule:
     ids = {p for p in project_ids if p is not None}
     if not ids:
         return Rule(frozenset(), frozenset())
-    rows = list(
-        TaskMaster.objects.filter(
-            project_id__in=ids, team_id=team_id, is_deleted=False, is_init_task=False
-        ).values_list(*task_ancestry.COLUMNS)
-    )
+    rows = task_ancestry.project_rows(ids, team_id, own_team_only=True)
     verdicts = task_ancestry.ancestor_verdicts(rows)
     own = {r[0]: r[4] for r in rows}
     closed: set[int] = set()

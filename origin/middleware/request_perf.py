@@ -257,12 +257,14 @@ def _bytes(response) -> str:
 
 
 def _tool(request) -> str:
-    """` tool=<name> result_chars=<n>` for an MCP call that ran a tool, else nothing, so every
-    other line keeps its shape. `mcp_tool` is only ever set from a registered tool's name."""
+    """` tool=<name> result_chars=<n>` for an MCP call that ran a tool; for any other request the
+    `sections=` it collected (the Today page builds the briefing too, MIP-3854), else nothing,
+    so every other line keeps its shape. `mcp_tool` is only ever set from a registered tool's
+    name."""
     name = getattr(request, "mcp_tool", None)
     chars = getattr(request, "mcp_result_chars", None)
     if not isinstance(name, str) or not isinstance(chars, int):
-        return ""
+        return section_perf.take()
     return f" tool={name} result_chars={chars}{section_perf.take()}"
 
 

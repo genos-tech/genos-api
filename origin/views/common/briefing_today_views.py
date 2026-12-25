@@ -36,7 +36,7 @@ from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
-from origin.services import briefing
+from origin.services import briefing, read_scope
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.services.user_time import zone_for_user_id
@@ -231,6 +231,11 @@ class BriefingTodayView(AuthenticatedAPIView):
         if (refused := require_team_member_or_response(request.user, str(team))) is not None:
             return refused
         ctx = ToolContext(team_id=str(team), user_id=str(request.user.id))
+        # The whole answer only reads, so what it asks twice is read once (MIP-3854).
+        with read_scope.reading():
+            return self._today(request, ctx)
+
+    def _today(self, request, ctx: ToolContext) -> Response:
         since = request.query_params.get("since") or None
         try:
             data = briefing.build_briefing(

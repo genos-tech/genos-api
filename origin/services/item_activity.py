@@ -194,7 +194,14 @@ def _own_traces(
         note(task_id, at)
 
     markers = member_events.recent(
-        me, team, since, until, ROW_CAP, kinds=(*MCP_KINDS, *ACTIVITY_KINDS)
+        me,
+        team,
+        since,
+        until,
+        ROW_CAP,
+        kinds=(*MCP_KINDS, *ACTIVITY_KINDS),
+        # `event_id` keeps two rows that say the same thing apart as keys below.
+        columns=("event_id", "kind", "object_type", "object_id", "ts", "count"),
     )
     capped |= len(markers) >= ROW_CAP
     for marker, task_id in item_lines._resolve_markers(team, markers).items():
@@ -274,7 +281,7 @@ def compute(
     for day in days:
         start, end = day_bounds(day, zone)
         tasks = {t: rows[t] for t in ranked[day][:CANDIDATE_MAX] if t in rows}
-        events, capped = item_lines.read_events(ctx, access, tasks, start, end, skip)
+        events, capped = item_lines.read_events(ctx, access, tasks, start, end, skip, words=False)
         flag = capped or role_capped or traces_capped or len(ranked[day]) > CANDIDATE_MAX
         for task_id, found in events.items():
             counts = Counter(classify(e, me) for e in found)
@@ -433,7 +440,9 @@ class WeekSeries:
     daily: dict[int, list[dict[str, int]]] = field(default_factory=dict)
 
 
-def week_series(ctx: ToolContext, now: datetime | None = None) -> WeekSeries | None:
+def week_series(
+    ctx: ToolContext, now: datetime | None = None, access: LabelAccess | None = None
+) -> WeekSeries | None:
     """The week's rows summed per task; None when there are no rows (nothing built yet, or
     recording is off). Only tasks the member can open now: the rest are dropped before anything
     is summed."""
@@ -441,34 +450,39 @@ def week_series(ctx: ToolContext, now: datetime | None = None) -> WeekSeries | N
     me, team = str(ctx.user_id), str(ctx.team_id)
     today = now.astimezone(zone_for_user_id(me)).date()
     days = [today - timedelta(days=WEEK_DAYS - i) for i in range(WEEK_DAYS)]
+    # Tuples, not model rows: a busy member has thousands of them (MIP-3854).
     rows = list(
-        MemberItemDay.objects.filter(
-            user_id=me, team_id=team, day__gte=days[0], day__lte=days[-1]
-        ).order_by("task_id", "day")
+        MemberItemDay.objects.filter(user_id=me, team_id=team, day__gte=days[0], day__lte=days[-1])
+        .order_by("task_id", "day")
+        .values_list("task_id", "day", "capped", *COUNT_FIELDS)
     )
     if not rows:
         return None
-    access = LabelAccess(ctx)
-    readable = access.tasks({r.task_id for r in rows}, listing=True)
+    access = access or LabelAccess(ctx)
+    readable = access.tasks({r[0] for r in rows}, listing=True)
+    day_at = {day: i for i, day in enumerate(days)}
     series: dict[int, list[int]] = {}
     kinds: dict[int, Counter] = {}
     daily: dict[int, list[dict[str, int]]] = {}
     capped: set[int] = set()
-    for r in rows:
-        if r.task_id not in readable:
+    for task_id, day, was_capped, *counts in rows:
+        if task_id not in readable:
             continue
-        total = series.setdefault(r.task_id, [0] * WEEK_DAYS)
-        by_kind = kinds.setdefault(r.task_id, Counter())
-        per_day = daily.setdefault(r.task_id, [{} for _ in range(WEEK_DAYS)])[days.index(r.day)]
-        for name in COUNT_FIELDS:
-            n = getattr(r, name)
-            total[days.index(r.day)] += n
-            by_kind[name] += n
+        total = series.get(task_id)
+        if total is None:
+            total = series[task_id] = [0] * WEEK_DAYS
+            kinds[task_id] = Counter(dict.fromkeys(COUNT_FIELDS, 0))
+            daily[task_id] = [{} for _ in range(WEEK_DAYS)]
+        by_kind, at = kinds[task_id], day_at[day]
+        per_day = daily[task_id][at]
+        for name, n in zip(COUNT_FIELDS, counts):
             if n:
+                total[at] += n
+                by_kind[name] += n
                 per_day[name] = n
-        if r.capped:
-            capped.add(r.task_id)
-    complete = any(r.day <= days[1] for r in rows)
+        if was_capped:
+            capped.add(task_id)
+    complete = any(row[1] <= days[1] for row in rows)
     return WeekSeries(days, readable, series, kinds, capped, complete, daily)
 
 
@@ -562,7 +576,11 @@ def _safely(call):
 
 
 def briefing_data(
-    ctx: ToolContext, now: datetime | None = None
+    ctx: ToolContext,
+    now: datetime | None = None,
+    *,
+    section: bool = True,
+    access: LabelAccess | None = None,
 ) -> tuple[dict[str, Any] | None, WeekSeries | None]:
     """What the briefing carries, and the week it was made from: bring the table up to
     yesterday, then read the week ONCE. The section is None when recording is off or nothing
@@ -574,8 +592,8 @@ def briefing_data(
     except Exception:  # noqa: BLE001 - a rollup is never a reason for a briefing to fail
         log.warning("Item activity rollups not filled for the briefing", exc_info=True)
     try:
-        data = _safely(lambda: week_series(ctx, now))
-        return shape_week(ctx, data), data
+        data = _safely(lambda: week_series(ctx, now, access))
+        return (shape_week(ctx, data) if section else None), data
     except Exception:  # noqa: BLE001 - a rollup is never a reason for a briefing to fail
         log.warning("Item activity rollups not read for the briefing", exc_info=True)
         return None, None
