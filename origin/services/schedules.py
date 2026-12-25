@@ -169,12 +169,13 @@ class SchedulePlanRequired(ScheduleError):
 class ScheduleLimitReached(ScheduleError):
     """The member already has as many schedules as their plan allows (MIP-1960). Only a NEW
     schedule is refused; the ones that exist keep running. The message is a sentence to show;
-    the REST layer adds `code: plan_limit` and the two numbers."""
+    the REST layer adds `code: plan_limit`, the two numbers and `category` (which count)."""
 
-    def __init__(self, message: str, *, limit: int, used: int) -> None:
+    def __init__(self, message: str, *, limit: int, used: int, category: str = "schedules") -> None:
         super().__init__(message)
         self.limit = limit
         self.used = used
+        self.category = category
 
 
 class ScheduleNotFound(ScheduleError):
