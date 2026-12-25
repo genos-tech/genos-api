@@ -328,6 +328,17 @@ class OnlyCommentsThePersonMayReadTests(ProjectChatBase):
                 rows = self.rows("turbopump", index=index)
                 self.assertEqual([r["message_id"] for r in rows], [str(new.id)])
 
+    def test_has_more_does_not_count_comments_before_the_history_window(self):
+        quota.invalidate_effective_tier([self.user.id])
+        self.addCleanup(quota.invalidate_effective_tier, [self.user.id])
+        with (
+            override_settings(SEARCH_ENGINE=_search_engine_with_quotas(TEST_QUOTAS)),
+            mock.patch.object(message_search, "POOL", 1),
+            mock.patch.object(message_search, "MAX_PAGES", 1),
+        ):
+            self.comment("turbopump", days_ago=120)
+            self.assert_nothing(WithTasks())
+
     def test_what_is_left_out_is_not_in_has_more(self):
         _, shown = self.comment("turbopump shown")
         gone, _ = self.comment("turbopump gone")
