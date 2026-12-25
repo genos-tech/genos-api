@@ -390,24 +390,6 @@ origin.GithubAppWebhookDelivery:
   delivery_id: none
   event: none
   ts_received_at: none
-origin.GithubUnregisteredDelivery:
-  id: none
-  repo_key: none
-  owner: none
-  repo: none
-  event_count: none
-  last_event: none
-  ts_first_seen_at: none
-  ts_last_seen_at: none
-origin.GithubWebhookRegistration:
-  id: none
-  owner: none
-  repo: none
-  hook_id: none
-  registered_by: none
-  ts_created_at: none
-  secret: none
-  accepts_shared_secret: none
 origin.InboxItems:
   team: none
   sender: none
