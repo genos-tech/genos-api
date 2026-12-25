@@ -37,6 +37,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.services import content_filter
+from origin.views.utils.heif_rebuild import PictureShownInPart
 from origin.views.utils.image_sanitize import strip_image_metadata
 from origin.views.utils.upload_limits import check_upload_size
 
@@ -80,6 +81,16 @@ RASTER_MIME = {
 }
 
 AVATAR_FORMATS_LABEL = "PNG, JPEG, GIF or WebP"
+
+# The answer for a cropped photo that cannot be cut to what it shows. The clients
+# show their own sentence for the code.
+_CROPPED_PICTURE = {
+    "error": (
+        "This cropped photo can't be processed, so it was not added. "
+        "Save it as a JPEG and add it again."
+    ),
+    "code": "picture_cropped",
+}
 
 # Control characters, zero-width marks and bidi controls. A right-to-left
 # override is how `invoice\u202egpj.exe` displays as `invoiceexe.jpg`.
@@ -188,7 +199,7 @@ def check_attachment_upload(
 
     Returns `(upload, None)` with `file` renamed in place, or
     `(None, response)` (413 over the size limit, 422 for a file that can start a
-    program). `fallback_bytes` is the
+    program or a cropped photo that cannot be processed). `fallback_bytes` is the
     endpoint's own cap, as in `check_upload_size`.
     """
     if res := check_upload_size(user, file, fallback_bytes=fallback_bytes):
@@ -199,7 +210,10 @@ def check_attachment_upload(
         return None, Response(refusal.payload, status=content_filter.REFUSED_STATUS)
     mime = _attachment_mime(read_head(file), ext)
     file.name = _generated_name(ext)
-    strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    try:
+        strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    except PictureShownInPart:
+        return None, Response(_CROPPED_PICTURE, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
     return CheckedUpload(
         file=file, display_name=original, mime=mime, size_bytes=upload_size(file)
     ), None

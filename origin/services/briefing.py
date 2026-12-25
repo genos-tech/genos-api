@@ -315,6 +315,12 @@ def _snippet(text: str) -> str:
     return text if len(text) <= SNIPPET_CHARS else text[: SNIPPET_CHARS - 1] + "…"
 
 
+def _words_later(read: Callable[[Any], str], source: Any) -> Callable[[], str]:
+    """An event's words, read when it is shown: `_finish_items` keeps a few events of many, and
+    reading a rich body costs processor time (MIP-3854)."""
+    return lambda: _snippet(read(source))
+
+
 # --------------------------------------------------------------------------- #
 # What others changed on my things                                             #
 # --------------------------------------------------------------------------- #
@@ -576,7 +582,7 @@ def _changed_tasks(
                     "_actor": c.sender_id,
                     "summary": "commented",
                     "_data": {"code": "comment"},
-                    "_text": _snippet(body_text(c.comment_body)),
+                    "_text": _words_later(body_text, c.comment_body),
                 }
             )
     items = []
@@ -660,7 +666,7 @@ def _changed_threads(ctx: ToolContext, win: Window, names: _Names) -> list[dict[
                 "_actor": m.sender_id,
                 "summary": "replied",
                 "_data": {"code": "reply"},
-                "_text": _snippet(message_text(m)),
+                "_text": _words_later(message_text, m),
             }
         )
     for thread in threads.values():
@@ -903,8 +909,8 @@ def _finish_items(
             }
             if structured and e.get("_data"):
                 event["data"] = e["_data"]
-            if e.get("_text"):
-                event["text"] = wrap_workspace_content(e["_text"])
+            if "_text" in e and (text := e["_text"]()):
+                event["text"] = wrap_workspace_content(text)
             if e.get("automated"):
                 event["automated"] = True
             if e.get("_label"):
@@ -987,16 +993,14 @@ def _my_active_tasks(ctx: ToolContext, project_id: int | None = None):
         .defer(*TASK_BODY_FIELDS)
     )
     qs = qs.filter(project_id=project_id) if project_id is not None else qs
-    from origin.services.task_ancestry import effective_statuses  # noqa: PLC0415
+    from origin.services.task_ancestry import effective_statuses_of  # noqa: PLC0415
 
     # Asked three times by one briefing (the agenda, the suggestions): worked out once.
     closed_above = read_scope.once(
         ("closed_above", str(ctx.team_id), str(ctx.user_id), project_id),
         lambda: [
             task_id
-            for task_id, found in effective_statuses(
-                list(qs.values_list("task_id", flat=True)), ctx.team_id
-            ).items()
+            for task_id, found in effective_statuses_of(qs, ctx.team_id).items()
             if found.closed_by_ancestor_id is not None
         ],
     )
@@ -1440,17 +1444,10 @@ def _delegated(ctx: ToolContext, names: _Names) -> tuple[list[dict[str, Any]], i
         .exclude(status__in=_ACTIVE_TASK_EXCLUDE)
         .order_by("ts_updated_at", "task_id")
     )
-    pool = list(qs.values_list("task_id", flat=True)[:DELEGATED_POOL])
-    if not pool:
-        return [], 0
-    from origin.services.task_ancestry import effective_statuses  # noqa: PLC0415
+    from origin.services.task_ancestry import effective_statuses_of  # noqa: PLC0415
 
-    effective = effective_statuses(pool, ctx.team_id)
-    open_ids = [
-        task_id
-        for task_id in pool
-        if task_id in effective and effective[task_id].closed_by_ancestor_id is None
-    ]
+    pool = effective_statuses_of(qs[:DELEGATED_POOL], ctx.team_id)
+    open_ids = [task_id for task_id, found in pool.items() if found.closed_by_ancestor_id is None]
     # Whole rows only for the ones that are told: the pool is up to 200 (MIP-3854).
     shown = (
         TaskMaster.objects.filter(task_id__in=open_ids[:MAX_LIST])

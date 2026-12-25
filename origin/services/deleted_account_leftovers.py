@@ -240,17 +240,21 @@ def _anonymise_reports(user_ids: list[str], *, apply: bool = True) -> int:
     """The reports these accounts sent, or that are about them (MIP-3627). Returns how many they sent.
 
     Sent by them: the link to them and their note go. The copy of what somebody else wrote stays for
-    whoever answers; the copy of an assistant answer goes too, because it is their own conversation.
+    whoever answers; the copy of an answer of their own goes too, because it is their conversation.
     About them: the report stays, linked to the account that now reads "Deleted user", and the copy
-    of their profile goes. The copy of a message or note they wrote stays like the message does.
+    of their profile or of an answer they asked for goes. The copy of a message or note they wrote
+    stays like the message does.
     A skill report they sent loses the link and the note the same way."""
     sent = ContentReport.objects.filter(reporter_id__in=user_ids)
     skill_sent = SkillReport.objects.filter(reporter_id__in=user_ids)
     if not apply:
         return sent.count() + skill_sent.count()
     ContentReportText.objects.filter(
-        Q(report__in=sent.filter(kind=ReportKind.ASSISTANT_ANSWER))
-        | Q(report__reported_user_id__in=user_ids, report__kind=ReportKind.PERSON)
+        Q(report__in=sent.filter(kind=ReportKind.ASSISTANT_ANSWER, reported_user__isnull=True))
+        | Q(
+            report__reported_user_id__in=user_ids,
+            report__kind__in=(ReportKind.PERSON, ReportKind.ASSISTANT_ANSWER),
+        )
     ).update(item_copy="")
     ContentReportText.objects.filter(report__in=sent).update(note="")
     return sent.update(reporter=None) + skill_sent.update(reporter=None, text="")

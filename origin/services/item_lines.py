@@ -90,7 +90,8 @@ from functools import reduce
 from operator import or_
 from typing import Any
 
-from django.db.models import CharField, Exists, Max, OuterRef, Q, Value
+from django.db.models import CharField, Exists, JSONField, Max, OuterRef, Q, Value
+from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Concat
 from django.utils import timezone
 
@@ -185,6 +186,20 @@ _RANK = {
 # so both spellings are passed. A chip that carries no `taskId` never matches.
 _CHIP_PATH = '$.** ? (@.type == "hashTask" && ($ids[*] == @.props.taskId))'
 
+# "This body holds some chip": the predicate of the partial indexes of migration 0347, which
+# keep only such rows. A test pins the two to the same expression; if they drift, the indexes
+# are no longer used and every body of a window is walked again.
+HAS_CHIP_SQL = """jsonb_path_exists({column}, '$.** ? (@.type == "hashTask")'::jsonpath)"""
+_CHIP_INDEXED = {
+    ("origin_taskcomments", "comment_body"),
+    ("origin_noteversionmaster", "body"),
+    ("origin_message", "body"),
+}
+# Every chip node of a body, and nothing else of it.
+_CHIP_NODES_SQL = (
+    """jsonb_path_query_array("{table}"."{column}", '$.** ? (@.type == "hashTask")')"""
+)
+
 
 # --------------------------------------------------------------------------- #
 # The window                                                                   #
@@ -271,10 +286,18 @@ def _chip_filter(qs, column: str, task_ids, table: str | None = None) -> Any:
     for i in sorted(task_ids):
         values += [i, str(i)]
     table = table or qs.model._meta.db_table
-    return qs.extra(
-        where=[f'jsonb_path_exists("{table}"."{column}", %s::jsonpath, %s::jsonb)'],
-        params=[_CHIP_PATH, json.dumps({"ids": values})],
-    )
+    where = [f'jsonb_path_exists("{table}"."{column}", %s::jsonpath, %s::jsonb)']
+    if (table, column) in _CHIP_INDEXED:
+        where.insert(0, HAS_CHIP_SQL.format(column=f'"{table}"."{column}"'))
+    return qs.extra(where=where, params=[_CHIP_PATH, json.dumps({"ids": values})])
+
+
+def _chips_only(qs, column: str) -> Any:
+    """`qs` without the body in `column`, with its chip nodes as `chip_nodes` instead: for a
+    reader that only asks which tasks a body points at (`chip_task_ids` answers the same for
+    the nodes as for the whole body). A note version can be a very large body."""
+    sql = _CHIP_NODES_SQL.format(table=qs.model._meta.db_table, column=column)
+    return qs.defer(column).annotate(chip_nodes=RawSQL(sql, [], output_field=JSONField()))
 
 
 def _uuid_text(value: Any) -> str | None:
@@ -483,19 +506,19 @@ def _read_comments(rd: _Reader) -> None:
     # The container of a referencing comment is the task it sits on: the member must open it.
     # That is part of the query, so the pool is cut after it and a comment on a task they
     # cannot open can neither take a slot nor tip the flag (MIP-1195).
-    chip_comments = rd.pooled(
-        "comment_chips",
-        _chip_filter(
-            TaskComments.objects.filter(
-                readable_task_q(rd.ctx, "task__"),
-                is_deleted=False,
-                ts_sent_at__gte=rd.since,
-                ts_sent_at__lt=rd.until,
-            ),
-            "comment_body",
-            ids,
-        ).order_by("-ts_sent_at", "-pk"),
+    pointing = _chip_filter(
+        TaskComments.objects.filter(
+            readable_task_q(rd.ctx, "task__"),
+            is_deleted=False,
+            ts_sent_at__gte=rd.since,
+            ts_sent_at__lt=rd.until,
+        ),
+        "comment_body",
+        ids,
     )
+    if not rd.words:
+        pointing = _chips_only(pointing, "comment_body")
+    chip_comments = rd.pooled("comment_chips", pointing.order_by("-ts_sent_at", "-pk"))
     source_tasks = rd.access.tasks({c.task_id for c in chip_comments}, listing=True)
     # The filter above is the rule of `access`; this keeps the two from ever disagreeing in
     # what is shown.
@@ -534,7 +557,7 @@ def _read_comments(rd: _Reader) -> None:
             ),
         )
     for c in chip_comments:
-        for target in chip_task_ids(c.comment_body) & set(ids):
+        for target in chip_task_ids(c.comment_body if rd.words else c.chip_nodes) & set(ids):
             rd.add(
                 target,
                 Ev(
@@ -661,10 +684,12 @@ def _read_task_notes(rd: _Reader) -> None:
                 of_tasks = of_tasks.defer("body")
             for v in rd.pooled("note_versions", of_tasks.order_by("-ts_updated_at", "-pk")):
                 versions.append((v, "note_task", {task_notes[v.note_id]}))
-        for v in rd.pooled(
-            "note_chips", chip_versions.filter(of_those).order_by("-ts_updated_at", "-pk")
-        ):
-            versions.append((v, "chip", chip_task_ids(v.body) & set(ids)))
+        pointing = chip_versions.filter(of_those)
+        if not rd.words:
+            pointing = _chips_only(pointing, "body")
+        for v in rd.pooled("note_chips", pointing.order_by("-ts_updated_at", "-pk")):
+            found = chip_task_ids(v.body if rd.words else v.chip_nodes)
+            versions.append((v, "chip", found & set(ids)))
     for v, via, targets in sorted(
         versions, key=lambda t: (t[0].ts_updated_at, t[0].pk), reverse=True
     ):

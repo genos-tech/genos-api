@@ -45,7 +45,7 @@ _WEBP_PICTURE = frozenset((b"VP8 ", b"VP8L", b"ANMF"))
 # JPEG: a marker. `FF 00` is a data byte, `FF D0` to `FF D7` sit inside the
 # picture data, and `FF FF` is fill.
 _JPEG_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
-_SOI, _EOI, _SOS, _TEM = 0xD8, 0xD9, 0xDA, 0x01
+_SOI, _EOI, _SOS, _DNL, _TEM = 0xD8, 0xD9, 0xDA, 0xDC, 0x01
 _APP0, _APP1, _APP2, _APP14 = 0xE0, 0xE1, 0xE2, 0xEE
 # Frame headers, tables and scans (F7 and F8 are those of JPEG-LS).
 _JPEG_KEEP = frozenset((*range(0xC0, 0xD0), *range(0xDA, 0xE0), 0xF7, 0xF8))
@@ -109,7 +109,8 @@ def strip_jpeg(data: bytes) -> bytes | None:
         in_scan = marker == _SOS
         scans = scans or in_scan
         if marker in _JPEG_KEEP:
-            out.append(segment)
+            if marker != _DNL or length == 4:  # a number of lines, and nothing after it
+                out.append(segment)
         elif marker == _APP0 and payload[:5] == b"JFIF\x00" and len(payload) >= 12:
             # The header without the small copy of the picture it may carry.
             out.append(_jpeg_segment(_APP0, bytes(payload[:12]) + b"\x00\x00"))
