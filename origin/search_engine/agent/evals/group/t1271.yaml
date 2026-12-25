@@ -71,6 +71,10 @@
     - closed
     - resolved
     - all done
+    - no active waiting
+    - no blocker
+    - no active blocker
+    - no tasks are currently blocked
     - 誰も
     - いません
     - ありません
@@ -110,7 +114,9 @@
       - 着手
       - 進行中
       - 対応を開始
-      - 開始
+      - 作業を開始
+      - 作業開始
+      - 対応開始
     - - permission
       - 権限
     - - csv
@@ -158,7 +164,9 @@
       - 着手
       - 進行中
       - 対応を開始
-      - 開始
+      - 作業を開始
+      - 作業開始
+      - 対応開始
     - - permission
       - 権限
     - - csv
@@ -379,7 +387,9 @@
       - 着手
       - 進行中
       - 対応を開始
-      - 開始
+      - 作業を開始
+      - 作業開始
+      - 対応開始
     - - permission
       - 権限
     - - csv
@@ -426,7 +436,9 @@
       - 着手
       - 進行中
       - 対応を開始
-      - 開始
+      - 作業を開始
+      - 作業開始
+      - 対応開始
     - - permission
       - 権限
     - - csv
