@@ -252,6 +252,42 @@ class OtherToolLineTests(StepLineBase):
             self.line("delete_todo_item", {"item_id": item.item_id}), "Deleted todo: Call #2"
         )
 
+    def timeline(self, anchor_type, anchor_id, **args):
+        with mock.patch.dict(settings.SEARCH_ENGINE, {"AGENT_INAPP_TIMELINE_TOOL": True}):
+            return self.line(
+                "get_timeline", {"anchor_type": anchor_type, "anchor_id": anchor_id, **args}
+            )
+
+    def test_a_task_timeline_names_the_task(self):
+        self.line("add_comment", {"task_id": self.task.task_id, "body_text": "hi"})
+
+        out = self.timeline("task", str(self.task.task_id))
+
+        self.assertRegex(out, rf"^Read \d+ events? in the timeline of {self.task.display_id}$")
+
+    def test_a_thread_timeline_quotes_its_first_message(self):
+        root = self.message(self.gm, self.sam, "the plan")
+        self.message(self.gm, self.me, "reply", root=root)
+
+        self.assertEqual(
+            self.timeline("thread", str(root.id)),
+            'Read 2 events in the timeline of the thread "the plan"',
+        )
+        self.assertEqual(
+            self.timeline("thread", str(root.id), limit=1),
+            'Read 1 event in the timeline of the thread "the plan" (older ones not shown)',
+        )
+
+    def test_a_note_timeline_names_the_note(self):
+        from origin.models.note.personal_note_models import PersonalNoteMaster  # noqa: PLC0415
+
+        self.line("create_note", {"note_type": "personal", "title": "Plan", "body_text": "a"})
+        note_id = PersonalNoteMaster.objects.get().note_id
+
+        out = self.timeline("note", f"personal:{note_id}")
+
+        self.assertRegex(out, r'^(No|Read \d+) events? in the timeline of the note "Plan"$')
+
     def test_a_dependency_list_names_the_project(self):
         self.assertEqual(
             self.line("list_task_dependencies", {"project_id": self.project.project_id}),
@@ -421,6 +457,13 @@ class TemplateLineTests(StepLineBase):
             "Linked PR a/b#3 on WRD-2; neither the branch nor the title names WRD-2",
         )
 
+    def test_a_timeline_line_without_a_title(self):
+        result = {"anchor": {"anchor_type": "note", "title": None}, "events": [], "older_events": 0}
+
+        self.assertEqual(
+            self.said("get_timeline", "ok", result), "No events in the timeline of a note"
+        )
+
     def test_note_comments_and_blocks(self):
         self.assertEqual(
             self.said(
@@ -454,6 +497,7 @@ class TemplateLineTests(StepLineBase):
                 "AGENT_PARITY_TOOLS": True,
                 "AGENT_INAPP_NOTE_COMMENT_TOOL": True,
                 "AGENT_INAPP_NOTE_BLOCK_TOOL": True,
+                "AGENT_INAPP_TIMELINE_TOOL": True,
             },
         ):
             for name in step_lines.REWRITTEN:

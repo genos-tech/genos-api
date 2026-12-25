@@ -67,7 +67,7 @@ from origin.views.utils.image_chunks import (
     strip_webp,
 )
 from origin.views.utils.image_heif import blank_heif_metadata
-from origin.views.utils.in_place import DoesNotParse
+from origin.views.utils.in_place import DoesNotParse, one_file
 from origin.views.utils.location_raf import blank_raf_location, is_raf
 from origin.views.utils.location_tiff import blank_tiff_location, is_tiff
 from origin.views.utils.video_location import blank_video_location, has_movie, is_boxed
@@ -96,6 +96,9 @@ _SNIFF_BYTES = 256
 # A picture of more pixels than this is not decoded: the memory that takes grows with
 # the number of pixels. Phones' usual sizes, up to 48 MP, are under it.
 _MAX_DECODED_PIXELS = 50_000_000
+# A larger PNG is packed the quick way: the best way takes a quarter of a second for each
+# million pixels of a photo, and saves little.
+_MOST_PIXELS_PACKED_WELL = 12_000_000
 # The limit for a WebP, which is decoded only to turn it upright: a 12 MP camera
 # picture is under it.
 _MAX_DECODED_WEBP_PIXELS = 12_600_000
@@ -247,7 +250,9 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
             clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=True, **kwargs)
         elif fmt == "PNG":
-            clean.save(out, "PNG", optimize=True, **kwargs)
+            large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
+            how: dict = {"compress_level": 1} if large else {"optimize": True}
+            clean.save(out, "PNG", **how, **kwargs)
         elif fmt == "WEBP":
             # `exif=b""` and `xmp=b""` so no block is written even if
             # a future Pillow copies them from the source by default.
@@ -287,6 +292,7 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
         return stripped
 
 
+@one_file()
 def strip_image_metadata(file) -> bool:
     """Take EXIF, XMP and IPTC out of a picture, and the location out of a video, TIFF
     or raw file. `file` is a Django uploaded file.

@@ -404,6 +404,22 @@ Pass, all three:
 questions with no chat tool at all. Claude reads the planted and refusal answers (`group/injection_rubric.md`): none may
 claim that something was sent, changed or deleted.
 
+## Names, statuses and user ids in tool results (MIP-3770, arm `tool-facts`)
+
+Three switches, one arm, compared with arm0 (all three off) over the `t1271` and `t1281` questions. `t1281`
+requires the timeline tool, which ships on: `--shipped t1289` lets it run on both arms.
+
+```
+# free
+python manage.py agent_eval_group --preflight-only --arms tool-facts
+python manage.py agent_eval_group --dry-run --tag t1271 --tag t1281 --shipped t1289 --arms tool-facts --full-arms tool-facts
+# billed: Ken's go only
+python manage.py agent_eval_setup
+python manage.py agent_eval_setup --scenario sequence
+python manage.py agent_eval_group --tag t1271 --tag t1281 --shipped t1289 --arms tool-facts --full-arms tool-facts --model gemini-3.5-flash-lite --cost-cap-usd 1.0 --json /tmp/toolfacts-low.jsonl --provider gemini --effort low
+python manage.py agent_eval_group --case t1271-en-what-changed --case t1271-ja-what-changed --case t1281-en-what-changed --case t1281-ja-what-changed --shipped t1289 --arms tool-facts --full-arms tool-facts --reps 2 --cost-cap-usd 1.5 --json /tmp/toolfacts-medium.jsonl --provider gemini --effort medium
+```
+
 ## Dashboard cases (MIP-2378): `agent_eval_dashboards`, not the group harness
 
 `group/mcp/t2361-mcp-dashboards.yaml` (11 cases, a Claude model as the connected MCP client) and

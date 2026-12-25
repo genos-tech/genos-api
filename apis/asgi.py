@@ -29,4 +29,8 @@ validate_web_config(
     field_encryption_keys=settings.FIELD_ENCRYPTION_KEYS,
     blind_index_keys=settings.BLIND_INDEX_KEYS,
     search_engine=settings.SEARCH_ENGINE,
+    switches={
+        "GENOS_EDGE_ENFORCE": (settings.GENOS_EDGE_ENFORCE, settings.GENOS_EDGE_SECRET),
+        "TURNSTILE_ENFORCE": (settings.TURNSTILE_ENFORCE, settings.TURNSTILE_SECRET_KEY),
+    },
 )

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.conf import settings
+
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
@@ -177,6 +179,31 @@ def _details(task: TaskMaster, ctx: ToolContext) -> dict[str, Any]:
     return out
 
 
+def _with_names(result: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The result with `assignee_name` and `reporter_name` right after their ids, and
+    `sender_name` on each comment (`AGENT_FETCH_TASK_NAMES`, the in-app agent only). The read rule
+    is `_details`'s: a person `get_team_members` would not list to this caller gets null. One query."""
+    # Imported here for the reason given in `_details`.
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+
+    ids = [result["assignee_id"], result["reporter_id"]]
+    ids += [comment["sender_id"] for comment in result["comments"]]
+    names = LabelAccess(ctx).usernames(filter(None, ids))
+
+    def named(user_id: str | None) -> str | None:
+        name = names.get(user_id)
+        return wrap_workspace_content(name) if name else None
+
+    for comment in result["comments"]:
+        comment["sender_name"] = named(comment["sender_id"])
+    out: dict[str, Any] = {}
+    for key, value in result.items():
+        out[key] = value
+        if key in ("assignee_id", "reporter_id"):
+            out[key.removesuffix("_id") + "_name"] = named(value)
+    return out
+
+
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     raw_task_id = args.get("task_id")
     try:
@@ -317,6 +344,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         ),
     }
     custom_status.add_to_tasks([result])
+    if ctx.surface != "mcp" and settings.SEARCH_ENGINE.get("AGENT_FETCH_TASK_NAMES"):
+        return _with_names(result, ctx)
     return result
 
 

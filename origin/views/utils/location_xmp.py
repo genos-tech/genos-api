@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import re
 
-from origin.views.utils.in_place import DoesNotParse
+from origin.views.utils.in_place import DoesNotParse, spend
 
 # The most of one XMP block that is read, far above what a camera or an editor writes.
 MAX_XMP_BYTES = 4 * 1024 * 1024
 _MAX_DEPTH = 1000
+# What the loops below stop at.
+_MARKS = (b"<", b"=", b'"', b"'")
+# 0 stays 0, anything else becomes 255.
+_NOT_ZERO = bytes(1) + b"\xff" * 255
 
 _POSITION = re.compile(rb"gps|latitude|longitude|longtitude|altitude", re.IGNORECASE)
 # A place written out, as Photoshop, IPTC Core and Extension and video editors name it.
@@ -150,10 +154,12 @@ def blank_xmp_position(data: bytes, *, cut_off: bool = False) -> bytes:
         count = (len(data) - first) // 2
         low = data[first + (0 if little else 1) :: 2][:count]
         high = data[first + (1 if little else 0) :: 2][:count]
-        letters = bytearray(low)
-        for other in re.finditer(rb"[^\x00]+", high):
-            letters[other.start() : other.end()] = b"?" * (other.end() - other.start())
-        text = bytes(letters)
+        other = int.from_bytes(high.translate(_NOT_ZERO), "big")
+        letters = (int.from_bytes(low, "big") & ~other) | (
+            int.from_bytes(b"?" * count, "big") & other
+        )
+        text = letters.to_bytes(count, "big")
+    spend(sum(text.count(mark) for mark in _MARKS))
     spans = _location_spans(text, cut_off)
     if not spans:
         return data

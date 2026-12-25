@@ -711,8 +711,9 @@ def _validate_prod_secrets(
     jwt_signing_key: str,
     database_url: str | None,
     secret_key_fallbacks: list[str] | None = None,
+    on_railway: bool = False,
 ) -> None:
-    """Refuse to boot a production process on the known dev fallbacks.
+    """Refuse to boot a production process on the known dev fallbacks, or in debug mode.
 
     Runs in EVERY process — web, crons, `manage.py` — so it only asks for
     what every one of them needs. The web server's extra requirements are
@@ -731,10 +732,14 @@ def _validate_prod_secrets(
     Extracted as a function so tests can exercise it without re-importing
     the settings module.
     """
-    if debug:
-        return
     from django.core.exceptions import ImproperlyConfigured
 
+    if debug and on_railway:
+        raise ImproperlyConfigured(
+            "DJANGO_DEBUG is on in a deployed service. Remove it: it opens CORS and shows errors."
+        )
+    if debug:
+        return
     if not secret_key or secret_key.startswith("django-insecure-"):
         raise ImproperlyConfigured(
             "DJANGO_SECRET_KEY is unset (or the public dev fallback) with "
@@ -762,6 +767,7 @@ _validate_prod_secrets(
     jwt_signing_key=SIMPLE_JWT["SIGNING_KEY"],
     database_url=DATABASE_URL,
     secret_key_fallbacks=SECRET_KEY_FALLBACKS,
+    on_railway=bool(_private_domain),
 )
 
 
@@ -874,6 +880,7 @@ def validate_web_config(
     field_encryption_keys: list[str],
     blind_index_keys: list[str],
     search_engine: dict,
+    switches: dict[str, tuple[bool, str]] | None = None,
 ) -> None:
     """What the HTTP server additionally needs before it takes traffic.
 
@@ -905,11 +912,16 @@ def validate_web_config(
       || echo`, so without this the server would start and fail every
       search instead of failing the deploy. The crons hit the client's own
       check when they first connect.
+    - switches: a check that is switched on (`GENOS_EDGE_ENFORCE`,
+      `TURNSTILE_ENFORCE`) and has no secret would check nothing, silently.
     """
     if debug:
         return
     from django.core.exceptions import ImproperlyConfigured
 
+    for switch, (on, secret) in (switches or {}).items():
+        if on and not secret:
+            raise ImproperlyConfigured(f"{switch} is on and its secret is unset.")
     hosts = [h for h in allowed_hosts if h != "healthcheck.railway.app"]
     if not hosts or hosts == ["localhost"]:
         raise ImproperlyConfigured(
@@ -2136,6 +2148,24 @@ SEARCH_ENGINE["AGENT_CHEATSHEET_FROM_REGISTRY"] = (
 SEARCH_ENGINE["AGENT_INAPP_TIMELINE_TOOL"] = (
     os.environ.get("AGENT_INAPP_TIMELINE_TOOL", "true").lower() == "true"
 )
+
+# MIP-3770 / MIP-3835 (model-visible, default OFF): three facts added to tool results of the in-app agent. MCP is not
+# changed. Each is read at call time; off, the result is byte-identical. The first three are measured together by the
+# eval arm `tool-facts`.
+# Rollback: unset or `false`.
+#   AGENT_FETCH_TASK_NAMES: `fetch_task` carries `assignee_name`, `reporter_name` and each comment's `sender_name`, for
+#     the people `get_team_members` would list to the caller.
+#   AGENT_SEARCH_TASK_STATUS: a task hit of `search_knowledge_base` carries `status`, for a task the caller may read.
+#   AGENT_TIMELINE_USER_IDS: each named person of `get_timeline` carries `user_id`, which a mention link takes.
+#   AGENT_LOCAL_TIMES (its own arm, `local-times`): the times the in-app model reads are in the asking person's own
+#     time zone, with the offset (`agent/local_times.py`).
+for _flag in (
+    "AGENT_FETCH_TASK_NAMES",
+    "AGENT_SEARCH_TASK_STATUS",
+    "AGENT_TIMELINE_USER_IDS",
+    "AGENT_LOCAL_TIMES",
+):
+    SEARCH_ENGINE[_flag] = os.environ.get(_flag, "false").lower() == "true"
 
 # MIP-1671 (model-visible, dark-shipped OFF, NOT yet evaluated): publish `comment_on_note` to the in-app agent, the
 # twin of the MCP tool of MIP-1644. ON = one more tool declaration (a write: the member answers an approval card

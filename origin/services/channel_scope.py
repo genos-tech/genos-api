@@ -122,6 +122,24 @@ def team_direct_chat_ids(team_id, user_id):
     ).values("channel_id")
 
 
+def direct_chats_filed_elsewhere(team_id, user_id) -> list[str]:
+    """The ids of `user_id`'s live direct chats that `team_id` lists while they are filed under
+    another team (`team_direct_chat_ids`). What is kept by team, such as the search index, names
+    these chats apart. Only chats the person is a member of (`chat_member_q`).
+    """
+    ids = (
+        Channel.objects.filter(
+            chat_member_q(user_id),
+            kind=ChannelKind.DM,
+            id__in=team_direct_chat_ids(team_id, user_id),
+            is_deleted=False,
+        )
+        .exclude(team_id=team_id)
+        .values_list("id", flat=True)
+    )
+    return [str(pk) for pk in ids]
+
+
 def team_activity_q(team_id, user_id) -> Q:
     """The `Activity` rows of `user_id`'s that belong in `team_id`'s feed: the team's own, and
     those of the direct chats it lists (`team_direct_chat_ids`), whose rows are filed under the

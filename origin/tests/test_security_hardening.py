@@ -77,6 +77,16 @@ class TestProdSecretGuard(BaseAPITestCase):
                     debug=False, secret_key="k", jwt_signing_key="k", database_url=url
                 )
 
+    def test_a_deployed_service_is_never_in_debug_mode(self):
+        kwargs = {
+            "secret_key": "a-real-50-char-secret",
+            "jwt_signing_key": "a-real-jwt-key",
+            "database_url": _DB,
+        }
+        with self.assertRaises(ImproperlyConfigured):
+            _validate_prod_secrets(debug=True, on_railway=True, **kwargs)
+        _validate_prod_secrets(debug=False, on_railway=True, **kwargs)
+
     def test_prod_accepts_real_keys(self):
         _validate_prod_secrets(
             debug=False,
