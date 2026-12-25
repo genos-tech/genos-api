@@ -237,6 +237,29 @@ def _folder_change(summary: str, result: dict[str, Any], _ctx: ToolContext) -> s
 
 
 # --------------------------------------------------------------------------- #
+# Timelines                                                                   #
+# --------------------------------------------------------------------------- #
+
+
+def _timeline(_summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
+    """`get_timeline` writes no sentence of its own: the line is made from its result."""
+    anchor = result["anchor"]
+    kind = anchor["anchor_type"]
+    title = str(anchor.get("title") or "")
+    inner = unwrap(title)
+    title = " ".join((title if inner is None else inner).split())
+    if len(title) > _NAME_CHARS:
+        title = f"{title[:_NAME_CHARS]}…"
+    where = _task_label(anchor["anchor_id"], ctx) if kind == "task" else ""
+    if not where:
+        where = f'the {kind} "{title}"' if title else f"a {kind}"
+    count = len(result["events"])
+    events = f"Read {count} event{'' if count == 1 else 's'}" if count else "No events"
+    older = " (older ones not shown)" if result.get("older_events") else ""
+    return f"{events} in the timeline of {where}{older}"
+
+
+# --------------------------------------------------------------------------- #
 # Calendar                                                                    #
 # --------------------------------------------------------------------------- #
 
@@ -282,6 +305,7 @@ _REWRITES: dict[str, Rewrite] = {
     "delete_todo_item": _todo,
     "restore_task_body": _restored_body,
     "get_task_history": _history,
+    "get_timeline": _timeline,
     "add_task_delivery": _delivery,
     "list_task_dependencies": _dependencies,
     "manage_milestone": _milestone,
@@ -300,5 +324,5 @@ _REWRITES: dict[str, Rewrite] = {
     "list_calendar_events": _on_calendar,
 }
 
-#: The tools whose sentence is rewritten.
+#: The tools whose sentence is written here.
 REWRITTEN = tuple(_REWRITES)
