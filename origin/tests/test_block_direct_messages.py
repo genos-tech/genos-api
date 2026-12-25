@@ -32,7 +32,7 @@ from origin.search_engine.agent.tools.list_my_chats import LIST_MY_CHATS
 from origin.search_engine.agent.tools.list_my_mentions import LIST_MY_MENTIONS
 from origin.search_engine.chunkers import chat_chunker
 from origin.search_engine.chunkers.base import own_chunk_id, shown_chunk_id
-from origin.search_engine.models import RagChunk, SearchAclDirty
+from origin.search_engine.models import RagChunk, SearchAclDirty, ThreadSummary
 from origin.services import realtime_push, tombstone_prune, undelivered
 from origin.services.account_deletion import delete_account
 from origin.services.account_export import build_export
@@ -762,6 +762,34 @@ class AssistantAndSearchTests(DirectMessageCase):
             self.assertFalse(bob.generated)
         source = [{"entity_type": "chat", "chat_id": str(self.dm.id), "thread_id": root}]
         self.assertTrue(removed_since(source, bob.last_updated))
+
+    def test_a_reply_emptied_for_one_keeps_their_summary_apart(self):
+        root = self.send("root", client=self.as_anna)["id"]
+        self.send("open reply", parent_id=root)
+        reply = self.send("to be emptied", parent_id=root)["id"]
+        self.block()
+        self.edit(reply, "")
+
+        def ask(user):
+            return thread_summary.get_or_generate_thread_summary(
+                chat_type=ChannelKind.DM,
+                chat_id=str(self.dm.id),
+                thread_id=root,
+                team_id=str(self.team.team_id),
+                user_id=str(user.id),
+            )
+
+        with patch.object(
+            thread_summary,
+            "summarise_thread",
+            side_effect=lambda ms, **_: (" ".join(m.text for m in ms), "m"),
+        ) as asked:
+            self.assertNotIn("to be emptied", ask(self.bob).summary)
+            self.assertFalse(ThreadSummary.objects.filter(thread_id=root).exists())
+            self.assertIn("to be emptied", ask(self.anna).summary)
+            for user in (self.bob, self.anna):
+                self.assertFalse(ask(user).generated)
+        self.assertEqual(asked.call_count, 2)
 
 
 class RestTests(DirectMessageCase):

@@ -15,11 +15,12 @@ decoded: the blocks are taken out of the file (`image_chunks`). Browsers do not
 apply the orientation tag of a WebP, so a turned one of up to
 `_MAX_DECODED_WEBP_PIXELS` is written anew, upright.
 
-A picture that is not decoded (more than `_MAX_DECODED_PIXELS`, or a
-decode or encode that fails) has the same blocks taken out of the file
+A picture of more than `_MAX_DECODED_PIXELS` is never decoded. A picture that
+is not decoded (more than that, or a decode or encode that fails) has the same blocks taken out of the file
 itself (`image_chunks`, `image_heif`). The picture data is not touched and
 the orientation tag alone is kept, so the memory used follows the size of
-the file, not the number of pixels.
+the file, not the number of pixels. When one over the limit has a structure
+that does not parse, it is stored as it came and logged.
 
 An AVIF still picture is never decoded: its blocks are blanked where they are,
 the same way.
@@ -174,7 +175,7 @@ def _clean_heif_picture(im: Image.Image) -> Image.Image:
     return clean
 
 
-def _reencode_heif(im: Image.Image, most_pixels: int | None) -> bytes:
+def _reencode_heif(im: Image.Image, most_pixels: int) -> bytes:
     """Every picture of the file written again. Raises ValueError when there are too
     many, and `_TooLargeToDecode` when together they are over `most_pixels`."""
     count = getattr(im, "n_frames", 1)
@@ -187,7 +188,7 @@ def _reencode_heif(im: Image.Image, most_pixels: int | None) -> bytes:
         # Together no larger than the largest single picture Pillow decodes.
         if count > 1 and (count > _MAX_HEIF_PICTURES or pixels > 2 * Image.MAX_IMAGE_PIXELS):
             raise ValueError(f"HEIF with {count} pictures is over the limit")
-        if most_pixels is not None and pixels > most_pixels:
+        if pixels > most_pixels:
             raise _TooLargeToDecode(f"{pixels} pixels")
         pictures.append(_clean_heif_picture(im))
     out = io.BytesIO()
@@ -203,7 +204,7 @@ def _reencode_heif(im: Image.Image, most_pixels: int | None) -> bytes:
     return out.getvalue()
 
 
-def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | None:
+def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
     """The image in `data` without metadata, or None when it must stay as it is.
     Raises `_TooLargeToDecode` for a picture of more than `most_pixels`."""
     if fmt == "AVIF":
@@ -230,7 +231,7 @@ def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | N
                 "image metadata not stripped: animated %s does not parse, kept as uploaded", fmt
             )
             return None
-        if most_pixels is not None and im.width * im.height > most_pixels:
+        if im.width * im.height > most_pixels:
             raise _TooLargeToDecode(f"{im.width * im.height} pixels")
         im.load()
         icc = im.info.get("icc_profile")
@@ -279,8 +280,6 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit
         stripped = _WITHOUT_DECODING[fmt](data)
         if stripped is None:
-            if isinstance(exc, _TooLargeToDecode):  # only Pillow reads this one
-                return reencode(data, fmt)
             raise
         if stripped == data:
             return None

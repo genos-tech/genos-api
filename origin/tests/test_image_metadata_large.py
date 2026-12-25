@@ -542,21 +542,45 @@ class AboveTheDecodingSizeTests(_Case):
         with Image.open(io.BytesIO(_read(f))) as im:
             self.assertEqual(im.size, (48, 64))  # the pixels are turned
 
-    def test_one_whose_blocks_cannot_be_taken_out_is_written_again(self):
-        data = make_jpeg()
+    def test_one_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
+        flood = b"\xff\xfe\x00\x02" * image_chunks._MAX_CHUNKS
+        jpeg = make_jpeg()
+        side = 10_400
+        for label, name, data in (
+            # More segments than are read.
+            ("JPEG", "a.jpg", claim_jpeg_size(jpeg[:2] + flood + jpeg[2:], side=side)),
+            # No end chunk.
+            ("PNG", "a.png", claim_png_size(make_png(), side=side)[:-12]),
+        ):
+            with self.subTest(label):
+                self.assertIsNone(image_sanitize._WITHOUT_DECODING[label](data))
+                self._kept_without_decoding(data, name)
+
+    def test_a_heic_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
+        data = make_heic(1, primary=0)
         with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 1):
             with mock.patch.dict(
                 "origin.views.utils.image_sanitize._WITHOUT_DECODING",
-                {"JPEG": mock.Mock(return_value=None)},
+                {"HEIF": mock.Mock(return_value=None)},
             ):
-                out = self._strip_quietly(data)
-        for secret in _SECRETS:
-            self.assertNotIn(secret, out)
+                with mock.patch(
+                    "origin.views.utils.image_sanitize._clean_heif_picture",
+                    side_effect=AssertionError("decoded"),
+                ) as decode:
+                    self._kept_without_decoding(data, "a.heic")
+        decode.assert_not_called()
 
-    def _strip_quietly(self, data: bytes) -> bytes:
-        f = _file("a.jpg", data)
-        self.assertTrue(strip_image_metadata(f))
-        return _read(f)
+    def _kept_without_decoding(self, data: bytes, name: str) -> None:
+        f = _file(name, data)
+        load = ImageFile.ImageFile.load
+        with mock.patch.object(
+            ImageFile.ImageFile, "load", autospec=True, side_effect=load
+        ) as seen:
+            with self.assertLogs(_LOGGER, level="WARNING") as said:
+                self.assertFalse(strip_image_metadata(f))
+        seen.assert_not_called()
+        self.assertIn("_TooLargeToDecode", said.output[0])
+        self.assertEqual(_read(f), data)
 
 
 def _two_colours(orientation: int | None = None, **kwargs) -> bytes:
