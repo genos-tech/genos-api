@@ -35,9 +35,10 @@ from django.utils import timezone
 from origin.models.common.mfa_models import MFARecoveryCode, UserMFA, hash_recovery_code
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.user_models import ConnectedAccount, CustomUser
-from origin.services import crypto, mfa, signup_consent, totp
+from origin.services import crypto, mfa, signup_consent, throttles, totp
 from origin.services.oauth.base import ProviderProfile, TokenResponse
 from origin.services.session_tokens import SessionRefreshToken
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.common.oauth_views import OAuthCallbackView
 
@@ -657,7 +658,11 @@ class RecoveryCodeTests(MfaBase):
         )
 
 
-class DisableTests(MfaBase):
+class DisableTests(MidMinute, MfaBase):
+    # The limit counts per minute of its module's clock: pinned, so guesses cannot split over two
+    # counts (MIP-3950).
+    clock_modules = (throttles,)
+
     def test_disabling_needs_the_password(self):
         self.turn_on()
         self.authenticate()
