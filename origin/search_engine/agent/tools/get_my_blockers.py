@@ -71,7 +71,13 @@ def _serialize_edge(dep_id: int, other: TaskMaster) -> dict[str, Any]:
     }
 
 
-def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG001
+def blocked_on_me(ctx: ToolContext) -> list[dict[str, Any]]:
+    """The `blocked_on_me` half alone, without reading the edges where I am the blocker: for a
+    page that draws only what blocks the caller (MIP-3854). Same rules, same rows."""
+    return _run({}, ctx, blocking=False)["blocked_on_me"]
+
+
+def _run(args: dict[str, Any], ctx: ToolContext, *, blocking: bool = True) -> dict[str, Any]:  # noqa: ARG001
     member_project_ids = member_or_owned_project_ids(ctx)
 
     # None = flag off: every filter below is the old one.
@@ -82,22 +88,18 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
     )
     not_open = rule.not_open if rule is not None else frozenset()
 
-    my_open_tasks = list(
-        TaskMaster.objects.filter(
-            team_id=ctx.team_id,
-            assignee_id=ctx.user_id,
-            project_id__in=member_project_ids,
-            is_deleted=False,
-            is_init_task=False,
-        )
-        .exclude(status__in=_INACTIVE_STATUSES)
-        .select_related("project")
-        .defer(*TASK_BODY_FIELDS)
-    )
-    if not_open:
-        my_open_tasks = [t for t in my_open_tasks if t.task_id not in not_open]
+    mine = TaskMaster.objects.filter(
+        team_id=ctx.team_id,
+        assignee_id=ctx.user_id,
+        project_id__in=member_project_ids,
+        is_deleted=False,
+        is_init_task=False,
+    ).exclude(status__in=_INACTIVE_STATUSES)
+    # Ids only: whole rows are read further down, for the few that have an edge to show. A busy
+    # member has hundreds of open tasks (MIP-3854).
+    my_task_ids = [t for t in mine.values_list("task_id", flat=True) if t not in not_open]
 
-    if not my_open_tasks:
+    if not my_task_ids:
         return {
             "blocked_on_me_count": 0,
             "blocking_others_count": 0,
@@ -106,9 +108,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
             "redacted_count": 0,
             "__summary__": "No open tasks assigned to you.",
         }
-
-    my_task_ids = [t.task_id for t in my_open_tasks]
-    task_by_id = {t.task_id: t for t in my_open_tasks}
 
     # Edges where one of MY tasks is BLOCKED → the OTHER side is the
     # blocker (something I'm waiting on).
@@ -121,7 +120,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
     # Edges where one of MY tasks is BLOCKING → the OTHER side is the
     # blocked task (someone waiting on me).
     blocking_rows = (
-        TaskDependency.objects.filter(blocker_task_id__in=my_task_ids)
+        TaskDependency.objects.filter(blocker_task_id__in=my_task_ids if blocking else [])
         .select_related("blocked_task", "blocked_task__project")
         .defer(*(f"blocked_task__{name}" for name in TASK_BODY_FIELDS))
         .exclude(blocked_task__is_deleted=True)
@@ -162,6 +161,13 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
         blocking_others_by_task.setdefault(dep.blocker_task_id, []).append(
             _serialize_edge(dep.id, blocked)
         )
+
+    task_by_id = (
+        TaskMaster.objects.filter(task_id__in={*blocked_on_me_by_task, *blocking_others_by_task})
+        .select_related("project")
+        .defer(*TASK_BODY_FIELDS)
+        .in_bulk()
+    )
 
     blocked_on_me: list[dict[str, Any]] = []
     for task_id, edges in blocked_on_me_by_task.items():
