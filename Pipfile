@@ -36,6 +36,8 @@ oauthlib = "==4.0.1"
 # --- email / push (from Dockerfile pip installs) ---
 "django-anymail" = {extras = ["resend"], version = "==15.3"}
 pywebpush = "==2.5.0"
+# Apple push for the phone app (MIP-3487): APNs speaks HTTP/2 only.
+httpx = {extras = ["http2"], version = "==0.29.0"}
 # --- Genos / Spotlight (LLM + search) ---
 opensearch-py = "==3.2.0"
 openai = "==2.54.0"

@@ -1,0 +1,166 @@
+"""Sends one notification to one iPhone, straight to Apple (MIP-3487): APNs over HTTP/2 with a
+token key (`settings.APNS_*`). No push service of anybody else is in between.
+
+What happens to a device after a refusal:
+
+* 410 (`Unregistered`, `ExpiredToken`): the app is gone from the phone. The row is deleted.
+* 400 `BadDeviceToken` or `DeviceTokenNotForTopic`: the token cannot be reached as it was
+  registered. The row is kept and marked inactive; the app registering again turns it back on.
+* Anything else: kept as it is. It may be temporary, or ours to fix.
+
+Safe to call from a worker thread: it takes plain fields and only touches the DB to retire a token.
+The log never holds a token or anything of the notification.
+"""
+
+import json
+import logging
+import re
+import threading
+import time
+
+import httpx
+import jwt
+from django.conf import settings
+from django.db import close_old_connections
+
+from apis.request_id import describe_exception
+from origin.models.common.notification_models import AppPushDevice
+
+logger = logging.getLogger(__name__)
+
+# How long Apple holds a notification for a phone that is off or offline: as long as Web Push.
+TTL_SECONDS = 24 * 60 * 60
+# Apple refuses a provider token older than an hour, and a new one more often than every 20 minutes.
+_TOKEN_LIFETIME_SECONDS = 40 * 60
+_TIMEOUT_SECONDS = 10
+
+
+class _KeepTokensOutOfLogs(logging.Filter):
+    """httpx logs every request's address at INFO, and Apple's address holds the device token."""
+
+    def filter(self, record):
+        return "/3/device/" not in record.getMessage()
+
+
+logging.getLogger("httpx").addFilter(_KeepTokensOutOfLogs())
+
+_DEAD = frozenset({"Unregistered", "ExpiredToken"})
+_UNREACHABLE = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
+
+# One request at a time on the one connection: the volume is small, and the HTTP/2 client is not
+# safe to share between threads.
+_lock = threading.Lock()
+_client: httpx.Client | None = None
+# ((key id, team id, key), token, when it was made)
+_token: tuple[tuple[str, str, str], str, float] | None = None
+
+
+def apns_configured() -> bool:
+    return bool(
+        getattr(settings, "APNS_PRIVATE_KEY", "")
+        and getattr(settings, "APNS_KEY_ID", "")
+        and getattr(settings, "APNS_TEAM_ID", "")
+    )
+
+
+def _new_client() -> httpx.Client:
+    # An idle connection is kept: Apple asks for one that stays open, not one per notification.
+    return httpx.Client(
+        http2=True,
+        timeout=_TIMEOUT_SECONDS,
+        limits=httpx.Limits(max_connections=2, keepalive_expiry=600),
+    )
+
+
+def _http() -> httpx.Client:
+    global _client
+    if _client is None:  # made on first use, so after a gunicorn fork
+        _client = _new_client()
+    return _client
+
+
+def reset() -> None:
+    """Forget the connection and the provider token (tests)."""
+    global _client, _token
+    with _lock:
+        if _client is not None:
+            _client.close()
+        _client, _token = None, None
+
+
+def _provider_token() -> str:
+    global _token
+    made_from = (settings.APNS_KEY_ID, settings.APNS_TEAM_ID, settings.APNS_PRIVATE_KEY)
+    now = time.time()
+    if _token and _token[0] == made_from and now - _token[2] < _TOKEN_LIFETIME_SECONDS:
+        return _token[1]
+    token = jwt.encode(
+        {"iss": settings.APNS_TEAM_ID, "iat": int(now)},
+        settings.APNS_PRIVATE_KEY,
+        algorithm="ES256",
+        headers={"kid": settings.APNS_KEY_ID},
+    )
+    _token = (made_from, token, now)
+    return token
+
+
+def _reason(response: httpx.Response) -> str:
+    """Apple's code for a refusal (`{"reason": "..."}`), safe to log."""
+    try:
+        reason = json.loads(response.content).get("reason")
+    except (ValueError, AttributeError):
+        return "-"
+    return reason if isinstance(reason, str) and re.fullmatch(r"[A-Za-z]{1,40}", reason) else "-"
+
+
+def _post(url: str, headers: dict, payload: bytes) -> httpx.Response:
+    headers = {**headers, "authorization": f"bearer {_provider_token()}"}
+    try:
+        return _http().post(url, content=payload, headers=headers)
+    except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):
+        # A kept connection that Apple closed meanwhile. Once more on a new one.
+        return _http().post(url, content=payload, headers=headers)
+
+
+def send_app_push(
+    *, device_pk, token: str, environment: str, topic: str, payload: bytes, collapse_id: str
+) -> None:
+    """Best-effort single notification. Never raises."""
+    global _token
+    if not apns_configured():
+        return
+    host = settings.APNS_HOSTS.get(environment)
+    if not host:
+        return
+    headers = {
+        "apns-topic": topic,
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        "apns-expiration": str(int(time.time()) + TTL_SECONDS),
+        **({"apns-collapse-id": collapse_id} if collapse_id else {}),
+    }
+    close_old_connections()
+    try:
+        url = f"{host}/3/device/{token}"
+        with _lock:
+            response = _post(url, headers, payload)
+            if response.status_code == 403 and _reason(response) == "ExpiredProviderToken":
+                _token = None
+                response = _post(url, headers, payload)
+        if response.status_code == 200:
+            return
+        reason = _reason(response)
+        # Only the row that still holds this token: the app may have registered a new one since.
+        rows = AppPushDevice.objects.filter(pk=device_pk, token=token)
+        if response.status_code == 410 or reason in _DEAD:
+            rows.delete()
+            logger.info("[apns] removed device %s (%s %s)", device_pk, response.status_code, reason)
+        elif response.status_code == 400 and reason in _UNREACHABLE:
+            rows.update(is_active=False)
+            logger.info("[apns] deactivated device %s (%s)", device_pk, reason)
+        else:
+            logger.warning("[apns] send failed (%s) reason=%s", response.status_code, reason)
+    except Exception as exc:  # noqa: BLE001 — a push must never break the caller
+        logger.warning("[apns] unexpected send error: %s", describe_exception(exc))
+    finally:
+        close_old_connections()

@@ -1,6 +1,11 @@
+import base64
+import binascii
+
+from django.conf import settings
 from rest_framework import serializers
 
 from origin.models.common.notification_models import (
+    AppPushDevice,
     NotificationPreference,
     PushSubscription,
 )
@@ -233,4 +238,33 @@ class PushSubscriptionSerializer(serializers.ModelSerializer):
     def validate_auth(self, value):
         if not isinstance(value, str) or not value:
             raise serializers.ValidationError("auth is required.")
+        return value
+
+
+class AppPushDeviceSerializer(serializers.Serializer):
+    """What the phone app says about itself to get Apple push (MIP-3487).
+
+    `key` is the phone's own key for the preview: 32 random bytes, base64.
+    """
+
+    token = serializers.RegexField(r"^[0-9a-f]{32,200}$")
+    environment = serializers.ChoiceField(choices=AppPushDevice.ENVIRONMENTS)
+    bundle_id = serializers.CharField(max_length=128)
+    key = serializers.CharField(max_length=64)
+    device_id = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    language = serializers.CharField(max_length=8, required=False, default="en")
+    team_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+    def validate_bundle_id(self, value):
+        if value not in settings.APNS_TOPICS:
+            raise serializers.ValidationError("Unknown app.")
+        return value
+
+    def validate_key(self, value):
+        try:
+            raw = base64.b64decode(value, validate=True)
+        except (binascii.Error, ValueError):
+            raw = b""
+        if len(raw) != 32:
+            raise serializers.ValidationError("key must be 32 bytes in base64.")
         return value

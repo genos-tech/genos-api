@@ -529,6 +529,21 @@ WEBPUSH_ALLOWED_HOSTS = [
 # "http://localhost:8890/media". When unset, push cards use the app icon.
 WEBPUSH_MEDIA_BASE_URL = os.environ.get("WEBPUSH_MEDIA_BASE_URL", "")
 
+# Push for the Genos iPhone app (MIP-3487), sent to Apple directly (APNs) with a token key.
+# Off until all three are set: no phone is offered notifications and nothing is sent.
+# APNS_PRIVATE_KEY is the text of the `.p8` file Apple lets you download once (a secret; line
+# breaks may be written as `\n`), APNS_KEY_ID that key's 10-character id, APNS_TEAM_ID the
+# Apple developer team's.
+APNS_PRIVATE_KEY = os.environ.get("APNS_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+APNS_KEY_ID = os.environ.get("APNS_KEY_ID", "").strip()
+APNS_TEAM_ID = os.environ.get("APNS_TEAM_ID", "").strip()
+# The bundle ids of the app (`app.config.ts` in genos-mobile): the release and the local build.
+APNS_TOPICS = ("dev.genosai.app", "dev.genosai.app.dev")
+APNS_HOSTS = {
+    "production": "https://api.push.apple.com",
+    "sandbox": "https://api.sandbox.push.apple.com",
+}
+
 # GIF search (the chat composers' GIF picker) via the GIPHY API.
 # Create an app at https://developers.giphy.com to get a key.
 # Set GIPHY_API_KEY in .env (local) and Railway env vars (production);
