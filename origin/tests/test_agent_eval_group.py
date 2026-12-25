@@ -637,6 +637,17 @@ class RunTests(Workspace):
         self.assertIn("measured: calls=1 input_tokens=1000", out)
         self.assertIn("PROJECTION for the whole plan", out)
 
+    def test_measure_one_runs_when_the_environment_already_has_an_arms_flag_on(self):
+        with mock.patch.dict(settings.SEARCH_ENGINE, {FLAG_A: False}):  # what arm t1 sets
+            out, _ = self.run_command(
+                "--tag", "t1", "--measure-one", "--cost-cap-usd", "5", runner=flag_runner()
+            )
+            with self.assertRaisesMessage(CommandError, "is already False"):
+                self.run_command("--tag", "t1", "--cost-cap-usd", "5", runner=flag_runner())
+        self.assertEqual(self.stub.calls, 1)
+        self.assertIn("is already False", out)
+        self.assertIn("PROJECTION for the whole plan", out)
+
     def test_max_cases_limits_the_selection(self):
         self.run_command(
             "--tag",
