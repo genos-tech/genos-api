@@ -176,7 +176,7 @@ class FilterCostTests(SharedTeamBase):
         self.assertNotIn("channeldirectpair", str(queries.captured_queries))
 
     def test_a_failed_lookup_leaves_the_team_alone(self):
-        lookup = "origin.services.channel_scope.direct_chats_filed_elsewhere"
+        lookup = "origin.services.channel_scope.chats_filed_elsewhere"
         with mock.patch(lookup, side_effect=RuntimeError):
             filters = self.filters(self.user, self.second)
         self.assertIn({"term": {"team_id": str(self.second.team_id)}}, filters)

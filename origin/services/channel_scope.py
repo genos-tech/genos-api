@@ -44,6 +44,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMembers
 from origin.services.external_grants import external_objects_by_type
+from origin.services.live_projects import not_in_gone_project
 from origin.views.utils.scope_guards import on_team_q
 
 
@@ -122,18 +123,15 @@ def team_direct_chat_ids(team_id, user_id):
     ).values("channel_id")
 
 
-def direct_chats_filed_elsewhere(team_id, user_id) -> list[str]:
-    """The ids of `user_id`'s live direct chats that `team_id` lists while they are filed under
-    another team (`team_direct_chat_ids`). What is kept by team, such as the search index, names
-    these chats apart. Only chats the person is a member of (`chat_member_q`).
+def chats_filed_elsewhere(team_id, user_id) -> list[str]:
+    """The ids of the chats `user_id` may read in `team_id` (`readable_chats_qs`) while they are
+    filed under another team: the chats and project chats another team shared with it, and the
+    direct chats it lists. What is kept by team, such as the search index, names these chats
+    apart. A deleted project's chat is left out, as `gone_project_ids` leaves out the team's own.
     """
     ids = (
-        Channel.objects.filter(
-            chat_member_q(user_id),
-            kind=ChannelKind.DM,
-            id__in=team_direct_chat_ids(team_id, user_id),
-            is_deleted=False,
-        )
+        readable_chats_qs(team_id, user_id)
+        .filter(not_in_gone_project())
         .exclude(team_id=team_id)
         .values_list("id", flat=True)
     )
