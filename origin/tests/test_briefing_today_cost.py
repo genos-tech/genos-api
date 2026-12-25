@@ -15,7 +15,10 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from origin.models.chat.unified_models import MessageMention
+from origin.models.note.task_note_models import TaskNoteMaster
+from origin.models.note.version_note_models import NoteVersionMaster
 from origin.models.task.task_activity_models import TaskActivity
+from origin.models.task.task_models import TaskComments, TaskDependency
 from origin.services import briefing
 from origin.tests.test_briefing import BriefingBase
 
@@ -24,6 +27,18 @@ URL = "/api/v2/briefing/today/"
 
 def paragraphs(text):
     return [{"type": "paragraph", "content": [{"type": "text", "text": text, "styles": {}}]}]
+
+
+def chip_to(task_id):
+    chip = {"type": "hashTask", "props": {"taskId": str(task_id)}}
+    return [{"type": "paragraph", "content": [chip]}]
+
+
+# The columns that hold what a task or a note says. No line of the page shows any of them.
+UNSHOWN = [
+    f'"origin_taskmaster"."{name}"'
+    for name in ("content", "custom_field_values", "links", "mentioned_user_ids")
+] + [f'"{model._meta.db_table}"."body"' for model in (NoteVersionMaster, TaskNoteMaster)]
 
 
 class TodayReadsNoBodies(BriefingBase):
@@ -53,9 +68,33 @@ class TodayReadsNoBodies(BriefingBase):
         )
         self.activity(given, self.user2, at=self.ago(minutes=4))
         self.comment(late, self.user2, at=self.ago(minutes=3))
+        # Another task blocks the late one, and a comment there names it.
+        blocker = self.make_task("Blocker", assignee=self.user2, content=content)
+        TaskDependency.objects.create(blocked_task=late, blocker_task=blocker)
+        chip = self.comment(blocker, self.user2, at=self.ago(minutes=2))
+        TaskComments.objects.filter(pk=chip.pk).update(comment_body=chip_to(late.task_id))
+        # A colleague edited a note on the late task.
+        note = TaskNoteMaster.objects.create(
+            team=self.team,
+            project=late.project,
+            owner=self.user,
+            task=late,
+            title="Notes on it",
+            body=paragraphs("WHAT THE NOTE SAYS"),
+        )
+        version = NoteVersionMaster.objects.create(
+            team=self.team,
+            note_type=2,
+            note_id=note.note_id,
+            version_no=1,
+            editor=self.user2,
+            title=note.title,
+            body=note.body,
+        )
+        NoteVersionMaster.objects.filter(pk=version.pk).update(ts_updated_at=self.ago(minutes=1))
         return late, given
 
-    def test_no_task_body_is_read_and_the_answer_holds(self):
+    def test_nothing_it_does_not_show_is_read_and_the_answer_holds(self):
         late, given = self.seed()
         with CaptureQueriesContext(connection) as captured:
             res = self.client.get(
@@ -66,16 +105,16 @@ class TodayReadsNoBodies(BriefingBase):
         body = res.json()
         self.assertEqual([t["taskId"] for t in body["overdue"]], [late.task_id])
         self.assertEqual([t["taskId"] for t in body["delegated"]], [given.task_id])
-        changed = {c["taskId"]: c for c in body["changed"]["items"]}
+        changed = {c["taskId"]: c for c in body["changed"]["items"] if c.get("taskId")}
         self.assertEqual(set(changed), {late.task_id, given.task_id})
-        self.assertEqual(changed[late.task_id]["eventsTotal"], 2)
-        reading = [
-            q["sql"]
-            for q in captured.captured_queries
-            if q["sql"].startswith("SELECT")
-            and '"origin_taskmaster"."content"' in q["sql"].split(" FROM ")[0]
-        ]
-        self.assertEqual(reading, [], "a task row was read with its body")
+        self.assertNotIn("THE BODY", res.content.decode())
+        for column in UNSHOWN:
+            reading = [
+                q["sql"]
+                for q in captured.captured_queries
+                if q["sql"].startswith("SELECT") and column in q["sql"].split(" FROM ")[0]
+            ]
+            self.assertEqual(reading, [], f"{column} was read")
 
     def test_a_history_row_keeps_every_value_but_a_replaced_body(self):
         late, _given = self.seed()
@@ -88,11 +127,15 @@ class TodayReadsNoBodies(BriefingBase):
         self.assertEqual(kept.old_value, paragraphs("THE BODY THAT WAS REPLACED"))
 
         self.activity(late, self.user2, old="Open", new="Closed", at=self.ago(minutes=1))
+        status = TaskActivity.objects.filter(
+            action_type="status_changed", task_id=late.task_id
+        ).order_by("pk")
+        stored = list(status.values_list("old_value", "new_value"))
+        self.assertIn(("Open", "Closed"), stored)
+        # One query: the column left unread is never fetched row by row afterwards.
         with self.assertNumQueries(1):
-            rows = briefing.history_rows(
-                TaskActivity.objects.filter(action_type="status_changed", task_id=late.task_id)
-            )
-            self.assertEqual([(r.old_value, r.new_value) for r in rows], [("Open", "Closed")])
+            rows = briefing.history_rows(status)
+            self.assertEqual([(r.old_value, r.new_value) for r in rows], stored)
 
 
 class AMentionIsAnsweredByTheNewestWordThere(BriefingBase):

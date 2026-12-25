@@ -470,7 +470,7 @@ def _read_comments(rd: _Reader) -> None:
             ids,
         ).order_by("-ts_sent_at", "-pk"),
     )
-    source_tasks = rd.access.tasks({c.task_id for c in chip_comments})
+    source_tasks = rd.access.tasks({c.task_id for c in chip_comments}, listing=True)
     # The filter above is the rule of `access`; this keeps the two from ever disagreeing in
     # what is shown.
     chip_comments = [c for c in chip_comments if c.task_id in source_tasks]

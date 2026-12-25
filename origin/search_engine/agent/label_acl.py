@@ -153,14 +153,14 @@ class LabelAccess:
         one query. Junk and unreadable ids are left out.
 
         `listing` is for a caller that reads many tasks and shows none of `TASK_BODY_FIELDS`:
-        those columns are not read, and each project is loaded once for all its tasks (two
-        queries) instead of once per row. Who may read what is the same."""
+        those columns are not read, and neither is the milestone row. Who may read what is the
+        same."""
         ids = {i for i in map(_as_int, raw_ids) if i is not None}
         if not ids or not self.usable:
             return {}
         rows = TaskMaster.objects.filter(task_id__in=ids)
         if listing:
-            rows = rows.defer(*TASK_BODY_FIELDS).prefetch_related("project")
+            rows = rows.select_related("project").defer(*TASK_BODY_FIELDS)
         else:
             rows = rows.select_related("project", "milestone")
         return {t.task_id: t for t in rows if self.task_readable(t)}
