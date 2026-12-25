@@ -8,7 +8,7 @@ items, thumbnails, names, groups or boxes of another kind.
 
 A coded item holds one picture: what follows it, or is of another layer, is left out.
 A picture that is shown only in part cannot be cut without decoding it. It is left out,
-or when it is the main picture, stored empty.
+or when it is the main picture, `PictureShownInPart` is raised.
 """
 
 from __future__ import annotations
@@ -60,6 +60,9 @@ _PADDING = 15
 # The most pixels of its last tiles that a grid leaves out: less than a large tile.
 _LARGE_TILE_PADDING = 2047
 _MOST_ITEMS = 0xFFFF
+# The boxes without which a file has no picture.
+_NEEDED = frozenset((b"pitm", b"iinf", b"iloc", b"iprp"))
+_NONE = (b"", 0, 0, 0)
 # AVC: the units of a picture that is coded on its own, with its parameter sets.
 _AVC_SLICES = (1, 5)
 _AVC_UNITS = (*_AVC_SLICES, 7, 8)
@@ -68,14 +71,20 @@ _AVC_HIGH = (100, 110, 122, 144)
 _NOTHING = bytes(16)
 
 
+class PictureShownInPart(Exception):
+    """The main picture is shown only in part, and cannot be cut without decoding it."""
+
+
 def _box(kind: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", len(payload) + 8) + kind + payload
 
 
-def rebuild_still(data: bytes) -> bytes | None:
-    """The file built again from what is shown of it, or None when it does not parse."""
+def rebuild_still(data: bytes, *, without_movie: bool = False) -> bytes | None:
+    """The file built again from what is shown of it, or None when it does not parse. A
+    file that moves gives None, or with `without_movie` its still pictures. Raises
+    `PictureShownInPart`."""
     try:
-        return _File(data).build()
+        return _File(data, without_movie).build()
     except DoesNotParse:
         return None
 
@@ -120,10 +129,103 @@ def main_colours(data: bytes) -> bytes | None:
     return None
 
 
-def is_as_large_as_said(data: bytes) -> bool:
-    """Whether no AV1 picture in the file is coded with more pixels than its size says."""
+def one_of_each(data: bytes, fmt: str) -> bytes:
+    """`data` with every box of a picture's description there once, so that each reader of
+    the file reads the same one: any other is made a `free` box, and stays where it is.
+    `fmt` says which one its decoder reads."""
+    try:
+        return _one_of_each(data, fmt)
+    except DoesNotParse:
+        return data
+
+
+def _one_of_each(data: bytes, fmt: str) -> bytes:
+    metas = [box for box in _boxes(data, 0, len(data)) if box[0] == b"meta"]
+    inside = [list(_boxes(data, content + 4, end)) for _, _, content, end in metas]
+    whole = [n for n, boxes in enumerate(inside) if _NEEDED <= {kind for kind, *_ in boxes}]
+    if not whole:
+        return data
+    read = whole[-1 if fmt == "HEIF" else 0]
+    others = [start for n, (_, start, *_) in enumerate(metas) if n != read]
+
+    def keep_first(boxes: list[tuple[bytes, int, int, int]], kinds: frozenset[bytes]) -> None:
+        seen = set()
+        for kind, start, _, _ in boxes:
+            if kind in kinds and kind in seen:
+                others.append(start)
+            seen.add(kind)
+
+    keep_first(inside[read], _NEEDED | {b"iref", b"idat"})
+    iprp = next(box for box in inside[read] if box[0] == b"iprp")
+    keep_first(list(_boxes(data, *iprp[2:])), frozenset((b"ipco",)))
+    if not others:
+        return data
+    out = bytearray(data)
+    for start in others:
+        out[start + 4 : start + 8] = b"free"
+    return bytes(out)
+
+
+def coded_pixels(data: bytes) -> int | None:
+    """The pixels that decoding the pictures in the file can take: of every coded one, by
+    the sizes it says, shown or not, and of every one made of others, for what it is
+    larger than the coded ones it is made of. None when they cannot be counted."""
+    try:
+        return _coded_pixels(data)
+    except DoesNotParse:
+        return None
+
+
+def _coded_pixels(data: bytes) -> int:
+    """`coded_pixels`. Raises `DoesNotParse`."""
+    _, _, pos, end = next((box for box in _boxes(data, 0, len(data)) if box[0] == b"meta"), _NONE)
+    got = {kind: (content, stop) for kind, _, content, stop in _boxes(data, pos + 4, end)}
+    if not _NEEDED <= got.keys():
+        raise DoesNotParse
+    sizes: list[int] = []
+    held: dict[int, int] = {}
+    boxes = list(_boxes(data, *got[b"iprp"]))
+    for _, _, content, stop in (box for box in boxes if box[0] == b"ipco"):
+        sizes += [
+            _number(data, at + 4, 4) * _number(data, at + 8, 4) if kind == b"ispe" else 0
+            for kind, _, at, _ in _boxes(data, content, stop)
+        ]
+    for _, _, content, stop in (box for box in boxes if box[0] == b"ipma"):
+        for item, indexes in _associations(data, content, stop)[0].items():
+            for index, _ in indexes:
+                if 0 < index <= len(sizes):
+                    held[item] = max(held.get(item, 0), sizes[index - 1])
+    types = _item_types(data, *got[b"iinf"], known_only=False)
+    coded = {item: held.get(item, 0) for item, kind in types.items() if kind not in _MADE}
+    if not all(coded[item] for item, kind in types.items() if kind in _CODED):
+        raise DoesNotParse
+    canvases = [item for item, kind in types.items() if kind in (b"grid", b"iovl")]
+    if not canvases:
+        return sum(coded.values())
+    idat = got[b"idat"][0] if b"idat" in got else None
+    places = _item_places(data, got[b"iloc"][0], idat)
+    made_of: dict[int, set[int]] = {}
+    for kind, item, to in _references(data, *got[b"iref"], exact=False) if b"iref" in got else []:
+        if kind == b"dimg":
+            made_of.setdefault(item, set()).update(to)
+    total = sum(coded.values())
+    for item in canvases:
+        content = b"".join(
+            data[start : min(end, start + 18)] for start, end in places.get(item, [])
+        )
+        number = 4 if _number(content, 1, 1) & 1 else 2
+        at = 4 if types[item] == b"grid" else 10
+        canvas = _number(content, at, number) * _number(content, at + number, number)
+        total += max(0, canvas - sum(coded.get(part, 0) for part in made_of.get(item, ())))
+    return total
+
+
+def av1_pixels(data: bytes) -> int | None:
+    """The pixels of every AV1 picture in the file, as it is coded. None when one is coded
+    with more than its size says."""
     file = _File(data)
     seen = {}
+    total = 0
     for item, kind in file.types.items():
         places = tuple(file.places.get(item, []))
         if kind != b"av01" or not places:
@@ -132,8 +234,9 @@ def is_as_large_as_said(data: bytes) -> bool:
             seen[places] = coded_size(file._held(item))
         said, coded = file.sizes.get(item), seen[places]
         if said is None or coded is None or coded[0] * coded[1] > said[0] * said[1]:
-            return False
-    return True
+            return None
+        total += coded[0] * coded[1]
+    return total
 
 
 def coded_size(held: bytes) -> tuple[int, int] | None:
@@ -192,22 +295,22 @@ def _av1_size(settings: bytes) -> tuple[int, int] | None:
 class _File:
     """What there is to know of the pictures in a file. Raises `DoesNotParse`."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, without_movie: bool = False) -> None:
         self.data = data
         self.read = 0  # how many bytes of items were read
         meta = None
         for kind, _, content, end in _boxes(data, 0, len(data)):
-            if kind == b"moov":
+            if kind == b"moov" and not without_movie:
                 raise DoesNotParse
             if kind == b"meta":
                 meta = (content + 4, end)
         if meta is None:
             raise DoesNotParse
         got = {kind: (content, end) for kind, _, content, end in _boxes(data, *meta)}
-        if not {b"pitm", b"iinf", b"iloc", b"iprp"} <= got.keys():
+        if not _NEEDED <= got.keys():
             raise DoesNotParse
         self.hidden: set[int] = set()
-        self.types = _item_types(data, *got[b"iinf"], hidden=self.hidden)
+        self.types = _item_types(data, *got[b"iinf"], hidden=self.hidden, known_only=False)
         idat = got[b"idat"][0] if b"idat" in got else None
         # A file that is cut off keeps what there is of its pictures.
         self.places = {
@@ -373,7 +476,7 @@ class _File:
             raise DoesNotParse
         kept = self._kept()
         if self.primary in self.cut:
-            logger.warning("a picture that is shown only in part is stored empty")
+            raise PictureShownInPart
         coded = _Coded(self)
         parts = {part for _, made in kept.values() for part in made}
         items: list[tuple[int, bytes, bytes]] = []  # the number, type and content of each
@@ -386,9 +489,6 @@ class _File:
                     continue
                 content = _NOTHING  # the others keep their places
             items.append((item, self.types[item], content))
-        if self.primary not in kept:
-            kind = self.types[self.primary]
-            items.append((self.primary, kind if kind in _CODED else b"hvc1", _NOTHING))
         if len(items) > _MOST_ITEMS:
             raise DoesNotParse
         numbers = {item: number for number, (item, *_) in enumerate(items, 1)}

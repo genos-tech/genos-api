@@ -100,13 +100,18 @@ def _item_types(
     end: int,
     names: list[tuple[int, int]] | None = None,
     hidden: set[int] | None = None,
+    *,
+    known_only: bool = True,
 ) -> dict[int, bytes]:
     """The `iinf` box: the type of every item. Where their names are is added to `names`,
-    and the items that are not shown to `hidden`."""
+    and the items that are not shown to `hidden`. An entry that gives its item no type is
+    left out, or with `known_only` the box does not parse."""
     pos += 6 if _number(data, pos, 1) == 0 else 8  # version, flags, entry count
     types = {}
     for kind, _, content, stop in _boxes(data, pos, end):
-        version = _number(data, content, 1)
+        version = _number(data, content, 1) if stop > content else 0
+        if not known_only and (kind != b"infe" or version < 2):
+            continue
         if kind != b"infe" or version not in (2, 3):
             raise _DoesNotParse
         id_size = 2 if version == 2 else 4
@@ -147,7 +152,7 @@ def _item_places(
         if version:
             method = _number(data, pos, 2) & 0xF
             pos += 2
-        outside = _number(data, pos, 2)  # data reference: 0 is this file
+        # The data reference is not looked at, as the decoders do not: it is this file.
         base = _number(data, pos + 2, base_size)
         pos += 2 + base_size
         extents = _number(data, pos, 2)
@@ -165,7 +170,7 @@ def _item_places(
             length = _number(data, pos + offset_size, length_size)
             pos += offset_size + length_size
             ranges.append((start, start + length))
-        usable = not outside and (method == 0 or (method == 1 and idat is not None))
+        usable = method == 0 or (method == 1 and idat is not None)
         places[item] = ranges if usable and all(end > start for start, end in ranges) else []
     if stop is not None and (pos != stop or index_size):
         raise _DoesNotParse
