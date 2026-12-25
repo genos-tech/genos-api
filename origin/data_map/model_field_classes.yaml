@@ -120,6 +120,12 @@ origin.CreateCorrelation:
   kind: none
   item_id: none
   ts_created_at: none
+origin.KnownBrowser:
+  id: none
+  user: none
+  token_hash: none
+  ts_first_seen_at: none
+  ts_last_seen_at: none
 origin.TaskQuestion:
   id: none
   team: none

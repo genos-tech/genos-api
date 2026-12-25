@@ -28,7 +28,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -765,6 +765,7 @@ class BypassTests(MfaBase):
         )
         with override_settings(FRONTEND_BASE_URL="https://app.test"):
             return OAuthCallbackView()._handle_login(
+                request=RequestFactory().get("/"),
                 **consent,
                 provider_name="google",
                 profile=ProviderProfile(

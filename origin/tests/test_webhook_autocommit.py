@@ -45,7 +45,9 @@ class _Base(CheapFlushTransactionTestCase):
             team=self.team, project_name="Hooked", owner=self.user
         )
         ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user)
-        endpoint = WebhookEndpoint(team=self.team, url="https://example.com/h", events=ALL_EVENTS)
+        endpoint = WebhookEndpoint(
+            team=self.team, url="https://example.com/h", events=ALL_EVENTS, created_by=self.user
+        )
         endpoint.set_secret(generate_secret())
         endpoint.save()
         self.client = APIClient()

@@ -29,7 +29,7 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.serializers.common.team_serializers import TeamMasterSerializer, TeamMembersSerializer
-from origin.services import blind_index, huddles
+from origin.services import blind_index, huddles, webhook_reach
 from origin.services.email import send_templated_email
 from origin.services.external_grants import host_team_ids_for_user
 from origin.services.first_workspace import Refused, start_first_workspace
@@ -286,6 +286,7 @@ class TeamMasterView(AuthenticatedAPIView):
             team.save(update_fields=update_fields)
             if "owner" in update_fields:
                 keep_outgoing_owner(team.team_id, previous_owner_id)
+                webhook_reach.pause_if_not_managing(team.team_id, previous_owner_id)
         if "owner" in update_fields:
             record_security_event(
                 SecurityAction.OWNER_TRANSFERRED,
@@ -2094,6 +2095,7 @@ class TeamMemberRoleView(AuthenticatedAPIView):
             from origin.services import group_links
 
             group_links.creator_rights_changed(team.team_id, user_id)
+            webhook_reach.pause_if_not_managing(team.team_id, user_id)
             record_security_event(
                 SecurityAction.ROLE_CHANGED,
                 request=request,

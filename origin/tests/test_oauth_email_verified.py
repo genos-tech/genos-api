@@ -10,7 +10,7 @@ as an identity for a sign-in.
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
@@ -107,6 +107,7 @@ class LoginWithUnverifiedEmailTests(TestCase):
             else {}
         )
         return OAuthCallbackView()._handle_login(
+            request=RequestFactory().get("/"),
             **consent,
             provider_name="google",
             profile=ProviderProfile(

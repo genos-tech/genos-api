@@ -7,7 +7,9 @@ workspace (which would be the actual privacy incident).
 """
 
 import json
+from unittest import mock
 
+from django.core import mail
 from rest_framework import status
 
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup, ToDoItem
@@ -15,6 +17,7 @@ from origin.models.chat.unified_models import Activity, ActivityType
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskComments, TaskMaster
+from origin.services import credential_alert, recent_auth
 from origin.services.account_export import EXPORT_FORMAT_VERSION, build_export
 from origin.services.v3_activity import SURFACE_AI_APP
 from origin.tests.test_base import BaseAPITestCase
@@ -164,7 +167,7 @@ class AiAppNoticeExportTests(BaseAPITestCase):
         self.notice(self.user, "mine")
         self.notice(self.user2, "theirs")
         self.authenticate()
-        resp = self.client.get(URL)
+        resp = self.download_account()
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         body = json.loads(resp.content)
         self.assertEqual(self.titles(body), ["mine"])
@@ -172,12 +175,35 @@ class AiAppNoticeExportTests(BaseAPITestCase):
 
 
 class ExportEndpointTests(BaseAPITestCase):
+    recent_auth_gate = True
+
     def test_unauthenticated_is_rejected(self):
-        self.assertEqual(self.client.get(URL).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.client.post(URL).status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_the_password_is_asked_for_first(self):
+        self.authenticate()
+        theirs = recent_auth.issue(self.user2, by=recent_auth.BY_PASSWORD)
+        for body in ({}, {"recent_auth_token": "x"}, {"recent_auth_token": theirs}):
+            with self.subTest(body=body):
+                res = self.client.post(URL, body, format="json")
+                self.assertEqual(res.status_code, 403)
+                self.assertEqual(res.json()["code"], recent_auth.CODE)
+        self.assertEqual(self.client.get(URL).status_code, 405)
+
+    def test_the_person_is_mailed(self):
+        with (
+            mock.patch.object(credential_alert, "_spawn", lambda job: job()),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.authenticate()
+            self.assertEqual(self.download_account().status_code, 200)
+        (sent,) = mail.outbox
+        self.assertEqual(sent.to, [self.user.email])
+        self.assertIn("downloaded", sent.subject)
 
     def test_download_headers_and_payload(self):
         self.authenticate()
-        resp = self.client.get(URL)
+        resp = self.download_account()
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertIn("attachment;", resp["Content-Disposition"])
         self.assertIn("genos-export-", resp["Content-Disposition"])
@@ -187,5 +213,5 @@ class ExportEndpointTests(BaseAPITestCase):
     def test_each_user_gets_only_their_own(self):
         # No user id is accepted, so a token can only ever export itself.
         self.authenticate(self.user2)
-        payload = json.loads(self.client.get(URL).content)
+        payload = json.loads(self.download_account(self.user2).content)
         self.assertEqual(payload["account"]["user_id"], str(self.user2.id))

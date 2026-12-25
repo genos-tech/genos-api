@@ -25,7 +25,7 @@ import requests
 from django.apps import apps as django_apps
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from rest_framework.test import APIClient
 
 from origin.models.common.user_models import ConnectedAccount
@@ -783,6 +783,7 @@ class LoginRouteIsolationTests(TestCase):
         view = OAuthCallbackView()
 
         resp = view._handle_login(
+            request=RequestFactory().get("/"),
             provider_name="google",
             profile=ProviderProfile(
                 provider_user_id=personal.provider_user_id,
@@ -810,6 +811,7 @@ class LoginRouteIsolationTests(TestCase):
         view = OAuthCallbackView()
 
         resp = view._handle_login(
+            request=RequestFactory().get("/"),
             provider_name="google",
             profile=ProviderProfile(
                 provider_user_id=personal.provider_user_id,
@@ -845,6 +847,7 @@ class LoginRouteIsolationTests(TestCase):
         view = OAuthCallbackView()
 
         resp = view._handle_login(
+            request=RequestFactory().get("/"),
             provider_name="google",
             profile=ProviderProfile(
                 provider_user_id="cb-sub",

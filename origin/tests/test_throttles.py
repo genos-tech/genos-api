@@ -489,8 +489,8 @@ class TestScopedThrottles(_ThrottleCase):
     def test_export_is_throttled(self):
         self.authenticate()
         with mock.patch.object(throttles.ExportThrottle, "rate", "1/hour"):
-            first = self.client.get("/api/v2/user/account/export/")
-            second = self.client.get("/api/v2/user/account/export/")
+            first = self.download_account()
+            second = self.download_account()
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 429)
 
