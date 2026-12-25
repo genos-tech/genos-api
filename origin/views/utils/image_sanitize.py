@@ -23,6 +23,8 @@ apply the orientation tag of a WebP, so a turned one of up to
 
 A HEIC or AVIF is decoded only in a process of its own (`origin.picture_decode`),
 which is held to a set amount of memory and time, one at a time on the machine.
+A large JPEG, PNG or WebP decoded here takes the same turn (`process.turn_for`); one
+that gets no turn is not decoded.
 
 A picture of more than `_MAX_DECODED_PIXELS` is never decoded, and nor is a HEIC or
 AVIF of more than `_MAX_DECODED_BOXED_PIXELS`, or a progressive or CMYK JPEG of more
@@ -153,6 +155,11 @@ _WITHOUT_DECODING = {
 }
 
 
+class PictureNotCleaned(Exception):
+    """The picture can neither be decoded just now nor cleaned where it is: the upload is
+    not to be stored, and may be sent again."""
+
+
 class _TooLargeToDecode(Exception):
     """More pixels than are decoded, where the blocks can be taken out instead."""
 
@@ -224,30 +231,37 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             most_pixels = min(most_pixels, _MAX_DECODED_HEAVY_JPEG_PIXELS)
         if im.width * im.height > most_pixels:
             raise _TooLargeToDecode(f"{im.width * im.height} pixels")
-        im.load()
-        icc = im.info.get("icc_profile")
-        # Orientation first: the tag is about to be dropped.
-        clean = _upright(im, itself=True)
-        out = io.BytesIO()
-        kwargs: dict = {}
-        if icc:
-            kwargs["icc_profile"] = icc
-        large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
-        if fmt == "JPEG":
-            if clean.mode not in ("RGB", "L", "CMYK"):
-                clean = clean.convert("RGB")
-            clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
-            clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=not large, **kwargs)
-        elif fmt == "PNG":
-            how: dict = {"compress_level": 1} if large else {"optimize": True}
-            clean.save(out, "PNG", **how, **kwargs)
-        elif fmt == "WEBP":
-            # `exif=b""` and `xmp=b""` so no block is written even if
-            # a future Pillow copies them from the source by default.
-            clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
-        else:  # pragma: no cover - detect_format returns only the above
-            return None
-        return out.getvalue()
+        # A WebP takes about four times the memory of the others.
+        with process.turn_for(im.width * im.height * (4 if fmt == "WEBP" else 1)):
+            return _written_anew(im, fmt)
+
+
+def _written_anew(im: Image.Image, fmt: str) -> bytes | None:
+    """`im` decoded, turned upright and written again as `fmt`, with its colour profile."""
+    im.load()
+    icc = im.info.get("icc_profile")
+    # Orientation first: the tag is about to be dropped.
+    clean = _upright(im, itself=True)
+    out = io.BytesIO()
+    kwargs: dict = {}
+    if icc:
+        kwargs["icc_profile"] = icc
+    large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
+    if fmt == "JPEG":
+        if clean.mode not in ("RGB", "L", "CMYK"):
+            clean = clean.convert("RGB")
+        clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
+        clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=not large, **kwargs)
+    elif fmt == "PNG":
+        how: dict = {"compress_level": 1} if large else {"optimize": True}
+        clean.save(out, "PNG", **how, **kwargs)
+    elif fmt == "WEBP":
+        # `exif=b""` and `xmp=b""` so no block is written even if
+        # a future Pillow copies them from the source by default.
+        clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
+    else:  # pragma: no cover - detect_format returns only the above
+        return None
+    return out.getvalue()
 
 
 def _clean_webp(data: bytes) -> bytes | None:
@@ -255,7 +269,10 @@ def _clean_webp(data: bytes) -> bytes | None:
     whose chunks do not parse, the picture written anew."""
     stripped = strip_webp(data)
     if stripped is None:  # only a decode can tell whether there is a picture in it
-        return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        try:
+            return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        except process.Busy as exc:
+            raise PictureNotCleaned from exc
     if is_turned_still_webp(stripped):
         try:
             return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
@@ -286,6 +303,8 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
         if stripped is None and data is not came:
             stripped = blank_heif_metadata(came)
         if stripped is None:
+            if isinstance(exc, process.Busy):
+                raise PictureNotCleaned from exc
             raise
         if stripped == came:
             return None
@@ -341,8 +360,10 @@ def strip_image_metadata(file) -> bool:
     or raw file. `file` is a Django uploaded file.
 
     Returns True when the file's content was changed. Any failure keeps the upload as
-    it came and is logged. The one exception raised is `PictureShownInPart`, for a
-    cropped picture that cannot be cut: such an upload is not to be stored.
+    it came and is logged. Two exceptions are raised, and such an upload is not to be
+    stored: `PictureShownInPart`, for a cropped picture that cannot be cut, and
+    `PictureNotCleaned`, for one that gets no turn to be decoded and cannot be cleaned
+    without it.
     """
     try:
         file.seek(0)
@@ -362,7 +383,7 @@ def strip_image_metadata(file) -> bool:
         data = file.read()
         file.seek(0)
         stripped = _clean(data, fmt)
-    except PictureShownInPart:
+    except (PictureShownInPart, PictureNotCleaned):
         raise
     except DoesNotParse:
         file.seek(0)

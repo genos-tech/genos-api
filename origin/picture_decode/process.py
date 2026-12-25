@@ -1,4 +1,7 @@
-"""Run `child` for one picture: one at a time on the machine, held in memory and time."""
+"""Run `child` for one picture: one at a time on the machine, held in memory and time.
+
+The server processes take the same turn for a large picture that they decode themselves
+(`turn_for`)."""
 
 from __future__ import annotations
 
@@ -26,10 +29,14 @@ MEMORY_BYTES = 768 * 1024 * 1024
 # Addresses are also held for code and for memory that is only set aside.
 ADDRESS_SPACE_BYTES = 3 * 1024 * 1024 * 1024
 SECONDS = 30
-# The longest an upload waits for its turn, and the most uploads of one server process
-# that wait or decode: the rest do not hold a request thread.
+# The longest an upload waits for its turn.
 WAIT_SECONDS = 20
-_waiting = threading.BoundedSemaphore(4)
+# A picture of more pixels than this is decoded in a server process only in its turn.
+# One of fewer takes little enough for every thread to decode one at once.
+PIXELS_WITHOUT_A_TURN = 4_000_000
+# The most requests of one server process that wait for or hold a turn, whichever decodes:
+# fewer than its threads, so the rest of them answer other requests.
+_waiting = threading.BoundedSemaphore(6)
 # One lock for every server process on the machine.
 LOCK_PATH = os.path.join(tempfile.gettempdir(), "genos-picture-decode.lock")
 
@@ -67,6 +74,18 @@ def _turn(wait: float) -> Iterator[None]:
             os.close(lock)  # which gives the turn up
     finally:
         _waiting.release()
+
+
+@contextmanager
+def turn_for(pixels: int, wait: float | None = None) -> Iterator[None]:
+    """The turn a server process holds while it decodes a picture of `pixels`, where one
+    is needed: one large picture is decoded at a time on the machine. Waits as `decode`
+    does. Raises `Busy`."""
+    if pixels <= PIXELS_WITHOUT_A_TURN:
+        yield
+        return
+    with _turn(WAIT_SECONDS if wait is None else wait):
+        yield
 
 
 def _environment() -> dict[str, str]:

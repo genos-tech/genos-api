@@ -133,7 +133,7 @@ class DecodedApartTests(_Case):
         self.assertNotIsInstance(said.exception, process.Busy)
 
     def test_uploads_beyond_those_waiting_are_not_held(self):
-        held = [process._waiting.acquire(blocking=False) for _ in range(4)]
+        held = [process._waiting.acquire(blocking=False) for _ in range(6)]
         self.addCleanup(lambda: [process._waiting.release() for one in held if one])
         with self.assertRaisesRegex(process.NotDecoded, "waiting"):
             process.decode("heif", b"", most_pixels=1)

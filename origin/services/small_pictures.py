@@ -122,9 +122,14 @@ def _make_and_keep(root: str, name: str, width: int, original: os.stat_result) -
         most_pixels = _MAX_WEBP_PIXELS if fmt == "WEBP" else _MAX_DECODED_PIXELS
         if not _gets_a_copy(im, fmt, width, orientation, most_pixels):
             return b""
-        return _in_turn(
-            root, name, width, original, lambda: _made_or_nothing(im, fmt, width, orientation)
-        )
+        # A large picture also takes the turn that uploads take.
+        pixels = im.width * im.height * (4 if fmt == "WEBP" else 1)
+
+        def make() -> bytes:
+            with process.turn_for(pixels, _DECODER_WAIT_SECONDS):
+                return _made_or_nothing(im, fmt, width, orientation)
+
+        return _in_turn(root, name, width, original, make)
 
 
 def _in_turn(
