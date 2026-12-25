@@ -195,6 +195,7 @@ def check_params(ctx: ToolContext, params: dict[str, Any], schedule_id: Any) -> 
                 "Delete one or upgrade your plan.",
                 limit=limit,
                 used=used,
+                category="skill_schedules",
             )
     return out
 
