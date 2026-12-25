@@ -84,6 +84,7 @@ from origin.tests.test_eval_group_resume_runner import PROMPT_CHECKS, RunnerBase
 # MIP-3522: the arms `t3522-write` and `t3522-delete` put `send_chat_message`, `edit_chat_message` and `delete_chat_message`
 # into the union: +~2,400 characters. 149,993 all-on, 151,448 with a Long member's block, so 151,500 (52 left).
 # Production does not send them while the two switches are off. Not measured by a paid eval yet.
+# MIP-3522: the paid eval saw the edit used as a delete, so `edit_chat_message` says it is not one: +~120 characters.
 # MIP-3802: `list_milestones` takes `folder` and `offset`, and a folder says how many milestones it
 # holds (+~200, unflagged). 150,199 all-on, 151,654 with a Long member's block, so 152,000
 # (346 left). Not measured by a paid eval.
@@ -452,6 +453,8 @@ class AllOnFingerprintTests(TestCase):
                 "result.b.list_my_inbox",
                 "result.b.list_my_milestones",
                 "result.b.list_tasks",
+                # MIP-3522: with the chat writes on, a list of several chats says to ask which one
+                "result.list_my_chats",
             },
         )
         # and these do NOT move: the closed-ancestor rule does not reach them (MIP-1478: a decision is open for

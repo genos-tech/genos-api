@@ -71,6 +71,13 @@ class ToolContext:
     plain_search: bool = False
     # Why it is plain, when it is not the credits (MIP-2363). "" = the credit notice.
     plain_search_notice: str = ""
+    # What the person wrote in this conversation, oldest first, ending with this run's question; the
+    # assistant's last answer before it; and the chats earlier turns read or wrote to. A send card
+    # is made only for a chat those single out (MIP-3522, `agent/chat_target.py`). Filled by the
+    # controller from the run and its session, NEVER by the LLM; empty everywhere else.
+    said: tuple[str, ...] = ()
+    last_answer: str = ""
+    read_chats: frozenset[str] = frozenset()
 
 
 class ToolError(Exception):

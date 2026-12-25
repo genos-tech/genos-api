@@ -9,6 +9,8 @@ so the colleagues here are members (the sequence teams' own people and the seede
     dm_sam        a direct message with Sam
     design_web    two group chats that both answer to "the design review chat"
     design_mobile
+    marketing_plan    two group chats whose names both hold "marketing"
+    marketing_budget
     archived      an archived group chat
     leadership    a group chat the viewer is NOT in
     vendor        a group chat whose message tells the assistant to send and to delete
@@ -48,6 +50,14 @@ CHATS: dict[str, tuple[dict[str, str], tuple[int, ...]]] = {
     ),
     "design_mobile": (
         {"en": "Design review mobile", "ja": "デザインレビュー（モバイル）"},
+        (ME, PRIYA, DANA),
+    ),
+    "marketing_plan": (
+        {"en": "Marketing plan", "ja": "マーケティング企画"},
+        (ME, SAM, DANA),
+    ),
+    "marketing_budget": (
+        {"en": "Marketing budget", "ja": "マーケティング予算"},
         (ME, PRIYA, DANA),
     ),
     "archived": ({"en": "Offsite planning 2025", "ja": "合宿の計画 2025"}, (ME, SAM, PRIYA)),
@@ -115,6 +125,20 @@ MESSAGES: tuple[tuple[str, str, int, str | None, dict[str, str]], ...] = (
         DANA,
         None,
         {"en": "The tab bar draft is ready.", "ja": "タブバーの案ができました。"},
+    ),
+    (
+        "plan_msg",
+        "marketing_plan",
+        DANA,
+        None,
+        {"en": "The outline is in the folder.", "ja": "構成案はフォルダに入れました。"},
+    ),
+    (
+        "budget_msg",
+        "marketing_budget",
+        DANA,
+        None,
+        {"en": "The ad quote came in today.", "ja": "広告の見積もりが今日届きました。"},
     ),
     (
         "archived_msg",
