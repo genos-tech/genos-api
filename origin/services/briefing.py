@@ -29,7 +29,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Case, Count, F, JSONField, Max, Q, Value, When
 from django.utils import timezone
 
 from apis.request_id import describe_exception
@@ -74,6 +74,7 @@ from origin.services.channel_scope import (
 )
 from origin.services.history_words import HistoryWords
 from origin.services.plain_text import body_text, message_text
+from origin.services.task_fields import TASK_BODY_FIELDS
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import zone_for_user_id
 
@@ -435,6 +436,28 @@ def _heat_of(events: list[dict[str, Any]]) -> int:
     return sum(HEAT.get(e["kind"], 1) for e in events if not e.get("automated"))
 
 
+def history_rows(rows_qs, fetch: Callable[[Any], list] = list) -> list[TaskActivity]:
+    """The `TaskActivity` rows of `rows_qs`, without the description a rewrite kept.
+
+    A description edit by an agent or an API key keeps the whole body it replaced in
+    `old_value`, so that it can be put back (`task_body_restore`). No line made from a history
+    row shows that text, and reading it with hundreds of rows is megabytes (MIP-3854): on a
+    description edit `old_value` is None here, and on every other row it is the row's own.
+    `fetch` runs the query, for a caller that cuts it its own way."""
+    rows = fetch(
+        rows_qs.defer("old_value").annotate(
+            shown_old_value=Case(
+                When(action_type=TaskActivityActionType.DESCRIPTION, then=Value(None)),
+                default=F("old_value"),
+                output_field=JSONField(),
+            )
+        )
+    )
+    for row in rows:
+        row.old_value = row.shown_old_value
+    return rows
+
+
 def _requested_task_ids(
     ctx: ToolContext, win: Window, project_id: int | None, held_ids: Any
 ) -> set[int]:
@@ -504,7 +527,7 @@ def _changed_tasks(
     # above all), not the work, which stays with the people who hold the task.
     requested = _requested_task_ids(ctx, win, project_id, mine_ids)
 
-    activities = list(
+    activities = history_rows(
         TaskActivity.objects.filter(
             Q(task_id__in=mine_ids)
             | Q(task_id__in=requested, action_type=TaskActivityActionType.STATUS),
@@ -516,7 +539,8 @@ def _changed_tasks(
         .exclude(action_type__in=_COMMENT_ACTIONS)
         # Nobody to credit for "created it": automation and imports, not news.
         .exclude(actor__isnull=True, action_type=TaskActivityActionType.CREATED)
-        .order_by("-ts_created_at")[:EVENT_POOL]
+        .order_by("-ts_created_at"),
+        lambda qs: list(qs[:EVENT_POOL]),
     )
     comments = list(
         block_effects.not_from(
@@ -532,7 +556,7 @@ def _changed_tasks(
         .order_by("-ts_sent_at")[:EVENT_POOL]
     )
     candidate_ids = {a.task_id for a in activities} | {c.task_id for c in comments}
-    readable = LabelAccess(ctx).tasks(candidate_ids)
+    readable = LabelAccess(ctx).tasks(candidate_ids, listing=True)
 
     by_task: dict[int, list[dict[str, Any]]] = {}
     words = activity_words(ctx, [a for a in activities if a.task_id in readable], viewer_id=me)
@@ -803,6 +827,7 @@ def _changed_notes(ctx: ToolContext, win: Window, names: _Names) -> list[dict[st
             scope, team_id=team, ts_updated_at__gte=win.since, ts_updated_at__lte=win.until
         )
         .exclude(editor_id=me)
+        .defer("body")  # who edited which note: never what it says
         .order_by("-ts_updated_at")[:EVENT_POOL]
     )
     # Task notes the caller does not own (or no longer can open as their author): asked once per
@@ -811,7 +836,9 @@ def _changed_notes(ctx: ToolContext, win: Window, names: _Names) -> list[dict[st
         n.note_id: n
         for n in TaskNoteMaster.objects.filter(
             note_id__in={v.note_id for v in versions if v.note_type == 2}
-        ).exclude(note_id__in=own_task_notes.values("note_id"))
+        )
+        .exclude(note_id__in=own_task_notes.values("note_id"))
+        .defer("body")
     }
     may_read: dict[int, bool] = {}
     notes: dict[tuple[int, int], dict[str, Any]] = {}
@@ -958,6 +985,7 @@ def _my_active_tasks(ctx: ToolContext, project_id: int | None = None):
         )
         .exclude(status__in=_ACTIVE_TASK_EXCLUDE)
         .select_related("project")
+        .defer(*TASK_BODY_FIELDS)
     )
     qs = qs.filter(project_id=project_id) if project_id is not None else qs
     from origin.services.task_ancestry import effective_statuses  # noqa: PLC0415
@@ -1083,27 +1111,33 @@ def _chat_mentions(ctx: ToolContext, now: datetime) -> list[dict[str, Any]]:
         return []
     chat_ids = {m["chat_id"] for m in mentions}
     oldest = min(m["ts"] for m in mentions if m.get("ts"))
-    mine = list(
-        Message.seen_by(ctx.user_id)
+    threads = {m.get("thread_id") for m in mentions}
+    in_those = Q(thread_root_id__in=[t for t in threads if t])
+    if None in threads:
+        in_those |= Q(thread_root_id__isnull=True)
+    # The newest thing the caller said in each of those places. A busy member's own messages since
+    # the oldest mention are thousands of rows, and only the newest per place decides (MIP-3854).
+    said_last = {
+        (
+            str(row["channel_id"]),
+            str(row["thread_root_id"]) if row["thread_root_id"] else None,
+        ): row["last"]
+        for row in Message.seen_by(ctx.user_id)
         .filter(
+            in_those,
             sender_id=ctx.user_id,
             deleted_at__isnull=True,
             channel_id__in=chat_ids,
             ts_sent_at__gte=oldest,
         )
-        .values("channel_id", "thread_root_id", "ts_sent_at")
-    )
+        .values("channel_id", "thread_root_id")
+        .annotate(last=Max("ts_sent_at"))
+        .order_by()
+    }
 
     def answered(mention: dict[str, Any]) -> bool:
-        thread = mention.get("thread_id")
-        for m in mine:
-            if str(m["channel_id"]) != mention["chat_id"]:
-                continue
-            if (str(m["thread_root_id"]) if m["thread_root_id"] else None) != thread:
-                continue
-            if m["ts_sent_at"].isoformat() > mention["ts"]:
-                return True
-        return False
+        last = said_last.get((mention["chat_id"], mention.get("thread_id")))
+        return last is not None and last.isoformat() > mention["ts"]
 
     return [
         {
@@ -1211,7 +1245,7 @@ def _activity_mentions(
     entries: list[dict[str, Any]] = []
     if comment_rows or body_rows:
         task_ids = {t for _, t, _c in comment_rows} | {t for _, t in body_rows}
-        readable = LabelAccess(ctx).tasks(task_ids)
+        readable = LabelAccess(ctx).tasks(task_ids, listing=True)
         oldest = min(r.ts_created_at for r, *_ in comment_rows + body_rows)
         # When the caller last did anything on each task, after the oldest mention.
         touched: dict[int, datetime] = {}
@@ -1274,7 +1308,7 @@ def _activity_mentions(
             for kind, model in models.items()
             for n in model.objects.filter(
                 note_id__in={nid for _r, k, nid in note_rows if k == kind}, team_id=ctx.team_id
-            )
+            ).defer("body")
         }
         oldest = min(r.ts_created_at for r, _k, _n in note_rows)
         edited: dict[tuple[int, int], datetime] = {}
@@ -1390,6 +1424,7 @@ def _delegated(ctx: ToolContext, names: _Names) -> tuple[list[dict[str, Any]], i
         )
         .exclude(assignee_id=ctx.user_id)
         .exclude(status__in=_ACTIVE_TASK_EXCLUDE)
+        .defer(*TASK_BODY_FIELDS)
         .order_by("ts_updated_at", "task_id")
     )
     pool = list(qs[:DELEGATED_POOL])
@@ -1513,7 +1548,7 @@ def _looked_at(
         grouped.setdefault((m.object_type, m.object_id), []).append(m)
     access = LabelAccess(ctx)
     readable_tasks = access.tasks(
-        int(oid) for (otype, oid) in grouped if otype == "task" and oid.isdigit()
+        (int(oid) for (otype, oid) in grouped if otype == "task" and oid.isdigit()), listing=True
     )
     out: list[dict[str, Any]] = []
     for checked, ((otype, oid), rows) in enumerate(grouped.items()):
@@ -1610,10 +1645,11 @@ def _did_in(
     me, team = ctx.user_id, ctx.team_id
     window = {"ts_created_at__gte": since, "ts_created_at__lt": until}
 
-    acts = list(
+    acts = history_rows(
         TaskActivity.objects.filter(team_id=team, actor_id=me, **window)
         .exclude(action_type__in=_COMMENT_ACTIONS)
-        .order_by("-ts_created_at")[:EVENT_POOL]
+        .order_by("-ts_created_at"),
+        lambda qs: list(qs[:EVENT_POOL]),
     )
     automation = list(
         TaskActivity.objects.filter(
@@ -1635,7 +1671,7 @@ def _did_in(
         ).order_by("-ts_sent_at")[:EVENT_POOL]
     )
     readable = LabelAccess(ctx).tasks(
-        {a.task_id for a in acts + automation} | {c.task_id for c in comments}
+        {a.task_id for a in acts + automation} | {c.task_id for c in comments}, listing=True
     )
     by_task: dict[int, list[tuple[datetime, dict[str, Any]]]] = {}
     words = activity_words(
@@ -1688,7 +1724,9 @@ def _did_in(
     versions = list(
         NoteVersionMaster.objects.filter(
             team_id=team, editor_id=me, ts_updated_at__gte=since, ts_updated_at__lt=until
-        ).order_by("-ts_updated_at")[:EVENT_POOL]
+        )
+        .defer("body")
+        .order_by("-ts_updated_at")[:EVENT_POOL]
     )
     by_note: dict[tuple[int, int], list[Any]] = {}
     # A Genos Skill's body note is not a note to report on (MIP-2121).

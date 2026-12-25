@@ -592,7 +592,7 @@ def rank(
     live = today_counts(ctx, now, zone, access)
     extra = {t for t in live if t not in candidates}
     if extra:
-        for task_id, task in access.tasks(extra).items():
+        for task_id, task in access.tasks(extra, listing=True).items():
             if task.status in _DONE or task.is_init_task:
                 continue
             if project_id is not None and task.project_id != project_id:
