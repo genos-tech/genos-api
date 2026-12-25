@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from origin.search_engine.agent.fence import unwrap
@@ -37,16 +38,16 @@ Rewrite = Callable[[str, dict[str, Any], ToolContext], str]
 def step_line(tool_name: str, summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
     """What the step list shows for a finished call. `summary` is the tool's `__summary__`.
 
-    "" when the line cannot be written: the app then shows the tool's name in the person's
-    language, never the sentence this replaces."""
+    "" when there is no line to show (the tool wrote none, or it cannot be written): the app then
+    shows the tool's name in the person's language, never the sentence this replaces."""
     rewrite = _REWRITES.get(tool_name)
-    if rewrite is None:
-        return summary
     try:
-        return rewrite(summary, result, ctx)
+        said = summary if rewrite is None else rewrite(summary, result, ctx)
     except Exception:  # noqa: BLE001 - a line never breaks the loop
         log.exception("Could not write the step line of %s", tool_name)
         return ""
+    # "ok" is what the loop holds for a result with no `__summary__`.
+    return "" if said == "ok" else said
 
 
 def step_error(error: str) -> str:
@@ -72,22 +73,27 @@ def _task_label(task_id: Any, ctx: ToolContext) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _chat_read(_summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
+def _chat_name(channel_id: Any, ctx: ToolContext) -> str:
+    """How the person knows a chat: its name in quotes, or whom it is with; "a chat" when it has
+    none to show."""
     from origin.models.chat.unified_models import Channel, ChannelKind  # noqa: PLC0415
     from origin.services.channel_scope import can_read_chat, channel_titles  # noqa: PLC0415
 
-    channel = Channel.objects.filter(id=result["chat_id"]).first()
+    channel = Channel.objects.filter(id=channel_id).first()
     name = ""
     if channel is not None and can_read_chat(channel, ctx.team_id, ctx.user_id):
         name = channel_titles([channel], str(ctx.user_id)).get(channel.id, "")
     if len(name) > _NAME_CHARS:
         name = f"{name[:_NAME_CHARS]}…"
     if not name:
-        where = "a chat"
-    elif channel.kind in (ChannelKind.DM, ChannelKind.MDM):
-        where = f"the chat with {name}"
-    else:
-        where = f'"{name}"'
+        return "a chat"
+    if channel.kind in (ChannelKind.DM, ChannelKind.MDM):
+        return f"the chat with {name}"
+    return f'"{name}"'
+
+
+def _chat_read(_summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
+    where = _chat_name(result["chat_id"], ctx)
     in_thread = bool(result.get("thread_id"))
     if in_thread:
         where = f"a thread in {where}"
@@ -99,6 +105,146 @@ def _chat_read(_summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
     if more:
         line += " (not every reply)" if in_thread else " (older messages exist)"
     return line
+
+
+def _members(_summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
+    where = _chat_name(result["channel_id"], ctx)
+    return f"{len(result['members'])} member(s) in {where}"
+
+
+_CHAT_KINDS = {
+    "dm": "a direct message",
+    "gm": "a group chat",
+    "pm": "a project chat",
+    "mdm": "a group message",
+}
+
+
+def _mentions(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    if not result["mentions"]:
+        return summary
+    kind = result["mentions"][0]["chat_type_label"]
+    return summary.replace(f"latest in a {kind} chat.", f"latest in {_CHAT_KINDS[kind]}.")
+
+
+# --------------------------------------------------------------------------- #
+# Field names                                                                 #
+# --------------------------------------------------------------------------- #
+
+# The fields a change names by their column, in words. One that is not here reads as it is.
+_FIELD_WORDS = {
+    "content": "description",
+    "custom_status": "status",
+    "effort_level": "effort",
+    "start_date": "start date",
+    "due_date": "due date",
+    "custom_fields": "custom fields",
+}
+_EVENT_FIELD_WORDS = {
+    "summary": "title",
+    "start": "start time",
+    "end": "end time",
+    "attendees": "guests",
+    "conferenceData": "video link",
+}
+
+
+def _field_words(fields: list[str], words: dict[str, str]) -> str:
+    said = []
+    for field in fields:
+        name, cleared, _ = field.partition("(cleared)")
+        said.append(words.get(name, name) + (" cleared" if cleared else ""))
+    return ", ".join(dict.fromkeys(said))
+
+
+def _with_field_words(summary: str, fields: list[str]) -> str:
+    """`summary` with its list of column names said in words. A milestone that moved lists the
+    fields after the first."""
+    for listed in (fields, fields[1:]):
+        if not listed:
+            continue
+        head, found, tail = summary.partition(f": {', '.join(listed)}")
+        # The list ends the sentence or is followed by another clause, never by more of a name.
+        if found and tail[:1] in ("", ";", " "):
+            return f"{head}: {_field_words(listed, _FIELD_WORDS)}{tail}"
+    return summary
+
+
+def _updated_task(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    return _with_field_words(summary, result.get("changed_fields") or [])
+
+
+def _updated_tasks(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    counts: dict[str, int] = {}
+    for row in result["updated"]:
+        for field in row["changed_fields"]:
+            name = field.removesuffix("(cleared)")
+            counts[name] = counts.get(name, 0) + 1
+    listed = ", ".join(f"{n} {name}" for name, n in sorted(counts.items())) or "no-op"
+    said: dict[str, int] = {}
+    for name, n in sorted(counts.items()):
+        word = _FIELD_WORDS.get(name, name)
+        said[word] = said.get(word, 0) + n
+    words = ", ".join(f"{n} {word}" for word, n in said.items()) or "no changes"
+    return summary.replace(f": {listed}", f": {words}", 1)
+
+
+# --------------------------------------------------------------------------- #
+# Lists                                                                       #
+# --------------------------------------------------------------------------- #
+
+
+def _milestone_list(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    if result.get("folder_not_found"):
+        summary = summary.replace(" `folders` lists the folders that exist.", "")
+    more = " More follow: pass `next_offset` as `offset`."
+    if summary.endswith(more):
+        summary = summary.removesuffix(more) + " (more not shown)"
+    return summary
+
+
+_RANKED_BY = {
+    "task_count": "number of tasks",
+    "open_task_count": "number of open tasks",
+    "note_count": "number of notes",
+}
+
+
+def _ranking(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    metric = result["metric"]
+    return summary.replace(f" by {metric}:", f" by {_RANKED_BY[metric]}:", 1).replace(
+        f"with {metric} data", "to rank", 1
+    )
+
+
+def _schedule(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    status = result.get("calendar_status")
+    words = {"not_connected": "calendar not connected", "error": "calendar could not be read"}
+    if status not in words:
+        return summary
+    return summary.replace(f"calendar: {status}", words[status])
+
+
+def _blockers(summary: str, _result: dict[str, Any], _ctx: ToolContext) -> str:
+    return re.sub(r"(\d+) (?:edge\(s\) )?redacted$", r"\1 you can't see", summary)
+
+
+def _no_linked_task(summary: str, _result: dict[str, Any], _ctx: ToolContext) -> str:
+    return summary.replace(
+        "carries no display id of a task you can see.", "has no task id you can see."
+    )
+
+
+def _reminder(summary: str, result: dict[str, Any]) -> str:
+    """The reminder's time as a person writes it, in the time zone it is already in."""
+    if not (at := result.get("reminder_at")):
+        return summary
+    said = datetime.fromisoformat(at).strftime("%Y-%m-%d %H:%M")
+    return summary.replace(f"reminder set for {at}", f"reminder set for {said}", 1)
+
+
+def _new_todo(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    return _reminder(summary, result)
 
 
 # --------------------------------------------------------------------------- #
@@ -123,7 +269,7 @@ def _assigned(summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
 
 
 def _todo(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
-    return summary.replace(f"todo {result['item_id']}:", "todo:", 1)
+    return _reminder(summary.replace(f"todo {result['item_id']}:", "todo:", 1), result)
 
 
 def _restored_body(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
@@ -162,6 +308,12 @@ def _dependencies(summary: str, _result: dict[str, Any], ctx: ToolContext) -> st
 
 
 def _milestone(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
+    summary = _with_field_words(summary, result.get("changed_fields") or [])
+    summary = summary.replace(
+        "new display ids, sprint, folder and tags cleared",
+        "tasks got new ids, and their sprint, folder and tags were cleared",
+        1,
+    )
     if retired := result.get("converted_milestone_id"):
         return summary.replace(f"milestone {retired} ", "milestone ", 1)
     if not (mid := result.get("milestone_id")):
@@ -183,6 +335,8 @@ def _milestone(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
 
 
 def _created_note(summary: str, result: dict[str, Any], ctx: ToolContext) -> str:
+    if why := result.get("tags_error"):
+        summary = summary.replace(f"were not added: {why}", "were not added")
     summary = summary.replace(f" #{result['note_id']}", "", 1)
     if folder_id := result.get("folder_id"):
         summary = summary.replace(f'" in folder #{folder_id}', '"', 1)
@@ -279,6 +433,10 @@ def _read_event(_summary: str, result: dict[str, Any], _ctx: ToolContext) -> str
 def _updated_event(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str:
     # A change carries the event's own `id`; a call that changed nothing carries `event_id`.
     event_id = result.get("event_id") or result["id"]
+    if fields := result.get("changed_fields"):
+        summary = summary.replace(
+            f": {', '.join(fields)}.", f": {_field_words(fields, _EVENT_FIELD_WORDS)}.", 1
+        )
     return summary.replace(f"event {event_id}", _event_name(result), 1)
 
 
@@ -297,6 +455,17 @@ def _on_calendar(summary: str, result: dict[str, Any], _ctx: ToolContext) -> str
 
 _REWRITES: dict[str, Rewrite] = {
     "fetch_chat_thread": _chat_read,
+    "list_channel_members": _members,
+    "list_my_mentions": _mentions,
+    "update_task": _updated_task,
+    "update_tasks_bulk": _updated_tasks,
+    "list_milestones": _milestone_list,
+    "get_project_activity_ranking": _ranking,
+    "get_my_schedule": _schedule,
+    "get_my_blockers": _blockers,
+    "get_task_blockers": _blockers,
+    "find_task_by_delivery": _no_linked_task,
+    "create_todo_item": _new_todo,
     "add_comment": _added_comment,
     "update_comment": _added_comment,
     "delete_comment": _deleted_comment,

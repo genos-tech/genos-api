@@ -58,6 +58,18 @@ class SignInNoticeTests(MfaBase):
         row = KnownBrowser.objects.get()
         self.assertNotIn(cookie.value, (row.token_hash, str(row.pk)))
 
+    def test_an_account_older_than_the_list_is_told_of_its_next_sign_in(self):
+        self.sign_in()
+        KnownBrowser.objects.all().delete()
+        self.sign_in(agent=FIREFOX, address="198.51.100.7")
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_a_cache_that_is_down_costs_no_mail(self):
+        self.sign_in()
+        with mock.patch.object(signin_notice.cache, "add", return_value=None):
+            self.sign_in(agent=FIREFOX, address="198.51.100.7")
+        self.assertEqual(len(mail.outbox), 1)
+
     def test_another_browser_is_told_once(self):
         self.sign_in()
         other, _res = self.sign_in(agent=FIREFOX, address="198.51.100.7")
@@ -121,7 +133,7 @@ class SignInNoticeTests(MfaBase):
 
     def test_a_sign_in_goes_through_when_the_notice_fails(self):
         with (
-            mock.patch.object(signin_notice, "_is_new", side_effect=RuntimeError),
+            mock.patch.object(signin_notice, "_see", side_effect=RuntimeError),
             self.assertLogs("origin.services.signin_notice", "ERROR"),
         ):
             self.sign_in()

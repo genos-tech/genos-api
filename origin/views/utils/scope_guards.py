@@ -924,9 +924,7 @@ def team_ids_for_user(user_id) -> list:
 
     The team-level counterpart of `member_project_ids`. Used where a
     request arrives with no team context at all and one has to be
-    derived from a user — the GitHub webhook being the case that forced
-    it, since it is authenticated by a repo signature rather than by a
-    session.
+    derived from a user.
     """
     if user_id is None:
         return []

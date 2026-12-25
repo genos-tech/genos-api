@@ -1,11 +1,8 @@
 """MIP-2054: a `pull_request` delivery with `review_requested` reaches the reviewer through
 existing surfaces only: an Inbox item of kind 0, one comment on the linked task, and the
 briefing's `waiting_on_me.pr_reviews`. Reviews and CI reach the PR's author only through the GitHub
-App webhook (MIP-2062, `test_pr_signals`); `test_hook_events_do_not_include_reviews_or_checks` pins
-that the legacy per-repo hook still does not subscribe to them."""
+App webhook's own review and CI events (MIP-2062, `test_pr_signals`)."""
 
-import hashlib
-import hmac
 import json
 
 from django.contrib.auth import get_user_model
@@ -15,17 +12,13 @@ from rest_framework.test import APIClient
 
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
-from origin.services import github_webhooks, pr_needs_you
+from origin.services import pr_needs_you
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 
 User = get_user_model()
-SECRET = "test-secret-1234567890"
-
-
-def _sign(body: bytes) -> str:
-    return "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
 
 
 def _payload(*, reviewer_id=777, head_ref="feature/RV-7-foo", draft=False, team=False) -> dict:
@@ -51,7 +44,7 @@ def _payload(*, reviewer_id=777, head_ref="feature/RV-7-foo", draft=False, team=
     return payload
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=SECRET)
+@override_settings(**APP_SETTINGS)
 class TestReviewRequestedSignal(TestCase):
     def setUp(self):
         cache.clear()
@@ -107,22 +100,13 @@ class TestReviewRequestedSignal(TestCase):
             scopes=["repo"],
             access_token_encrypted="placeholder",
         )
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.author
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.author)
 
     def tearDown(self):
         cache.clear()
 
     def _post(self, payload):
-        body = json.dumps(payload).encode()
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
+        return post_app_event(self.client, "pull_request", payload)
 
     def _items(self, user):
         return InboxItems.objects.filter(
@@ -193,10 +177,3 @@ class TestReviewRequestedSignal(TestCase):
         self.assertEqual(pr_needs_you.pending_review_rows(self.author.id, self.team.team_id), [])
         self._items(self.reviewer).update(is_read=True)
         self.assertEqual(pr_needs_you.pending_review_rows(self.reviewer.id, self.team.team_id), [])
-
-    def test_hook_events_do_not_include_reviews_or_checks(self):
-        # Changes requested / approved (`pull_request_review`) and CI (`check_suite`, `status`) are
-        # not delivered by the legacy hook; the App webhook delivers them (MIP-2062).
-        for event in ("pull_request_review", "check_suite", "status"):
-            self.assertNotIn(event, github_webhooks._HOOK_EVENTS)
-        self.assertIn("pull_request", github_webhooks._HOOK_EVENTS)

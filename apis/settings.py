@@ -3136,17 +3136,6 @@ GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GITHUB_OAUTH_CLIENT_ID = os.environ.get("GITHUB_OAUTH_CLIENT_ID", "")
 GITHUB_OAUTH_CLIENT_SECRET = os.environ.get("GITHUB_OAUTH_CLIENT_SECRET", "")
 
-# Legacy shared secret for GitHub repo webhook payload verification.
-# Each repo's hook now signs with a secret of its own, generated when it
-# is registered and stored encrypted on its `GithubWebhookRegistration`
-# (MIP-618). This one only verifies hooks registered before that, until
-# each is given its own (`manage.py rekey_github_webhooks`, or the next
-# save linking the repo); once that command reports none left, it can
-# be unset. A hook made by hand in GitHub's settings page writes nothing
-# until Genos adopts it (a repo admin links one of its PRs), and
-# adopting it gives it its own secret too.
-GITHUB_WEBHOOK_SECRET = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
-
 # --- GitHub App (MIP-2057 design, MIP-2086 PR 1) ---
 # Repository access through a GitHub App (read-only, per-repository installs) replaces the
 # `repo` OAuth scope; the OAuth App above stays for sign-in. Ships DARK: off by default, and

@@ -101,7 +101,7 @@ class PhonePasswordNoticeTests(_Mail, test_app_session._Base):
 
     def test_the_sign_in_goes_through_when_the_notice_fails(self):
         with (
-            mock.patch.object(signin_notice, "_is_new", side_effect=RuntimeError),
+            mock.patch.object(signin_notice, "_see", side_effect=RuntimeError),
             self.assertLogs("origin.services.signin_notice", "ERROR"),
         ):
             self.phone_sign_in()

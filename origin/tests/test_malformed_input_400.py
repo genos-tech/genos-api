@@ -3,9 +3,6 @@
 One test per route. The client does not re-raise server errors, so a 500 shows as a status.
 """
 
-import json
-
-from django.test import override_settings
 from rest_framework.test import APIClient
 
 from origin.models.chat.todo_models import ToDoCategory
@@ -31,17 +28,6 @@ class MalformedInputTests(BaseAPITestCase):
     def _below_500(self, response):
         self.assertLess(response.status_code, 500, getattr(response, "data", response.content))
         self.assertGreaterEqual(response.status_code, 400)
-
-    @override_settings(GITHUB_WEBHOOK_SECRET="s" * 24)
-    def test_github_webhook_repository_that_is_not_an_object(self):
-        for repository in ("x", ["x"], 5, True):
-            with self.subTest(repository=repository):
-                response = APIClient(raise_request_exception=False).post(
-                    "/api/v2/github/webhook/",
-                    data=json.dumps({"repository": repository}),
-                    content_type="application/json",
-                )
-                self.assertEqual(response.status_code, 401)
 
     def test_payload_repo_ignores_a_repository_that_is_not_an_object(self):
         from origin.views.common.github_views import _payload_repo

@@ -79,7 +79,6 @@ from origin.search_engine.agent.tools.task_enums import VALID_STATUSES
 from origin.search_engine.agent.tools.task_links import (
     LINKS_SCHEMA,
     plan_links,
-    register_pr_webhooks,
 )
 from origin.search_engine.agent.tools.task_parent import require_readable_parent
 from origin.search_engine.agent.tools.task_people import canonical_user_id, plan_collaborators
@@ -397,11 +396,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # No browser is here to post the "task created" card, so its assignee is told and the
     # task reaches the project chat from the server (MIP-1450).
     post_task_created_card(task, actor_id=ctx.user_id)
-    if links:
-        # As the app's save does: a GitHub PR link gets the repo's webhook, best effort (it
-        # needs the writer's own GitHub connection, and most writers have none). Queued after
-        # the card (MIP-3642).
-        register_pr_webhooks(ctx.user_id, links, team_id=task.team_id)
 
     summary = f"Created task {task.display_id}: {task.title}"
     if milestone is not None:

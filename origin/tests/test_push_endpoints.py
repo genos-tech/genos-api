@@ -121,6 +121,17 @@ class PushEndsWithTheSignInTests(MfaBase):
         self.here.sign_out()
         self.assertEqual(self.left(), {"there", "theirs"})
 
+    def test_no_browser_is_added_to_a_sign_in_that_has_ended(self):
+        self.here.sign_out()
+        self.here.act()  # its access token still has some minutes
+        res = self.client.post(
+            URL,
+            {"endpoint": "https://web.push.apple.com/late", "p256dh": "p", "auth": "a"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.left(), {"there", "theirs"})
+
     def test_a_sign_out_after_a_renewal_ends_them_too(self):
         self.assertEqual(self.here.renew(), 200)
         self.here.sign_out()
