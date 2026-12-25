@@ -2893,20 +2893,18 @@ class TaskAttachmentsView(AuthenticatedAPIView):
                 # caches learn of the new file as they do of a delete (MIP-1595).
                 instance = add_attachment(serializer)
 
-                # Echo the bytes back through the FileField's storage API.
-                # The previous `open("." + url.replace("/media/", "/uploads/"))`
-                # only worked when MEDIA_ROOT happened to be `<cwd>/uploads`;
-                # on Railway the volume is mounted elsewhere (DJANGO_MEDIA_ROOT)
-                # so the hand-built path didn't exist and every upload 500'd
-                # AFTER the row + file were already persisted.
-                with instance.attached_file.open("rb") as f:
-                    encoded_file = base64.b64encode(f.read()).decode("utf-8")
-
+                # The file's address, never its bytes: the shape `attachments=meta` reads
+                # (`file`, `file_url`, `name`, `type`). `attached_file` is absolute, so a
+                # page can use it as the file's `src` as it is.
+                path = instance.attached_file.name
                 return Response(
                     {
                         **serializer.data,
-                        "file_base64": encoded_file,
-                        "name": original_name or os.path.basename(instance.attached_file.name),
+                        "attached_file": request.build_absolute_uri(instance.attached_file.url),
+                        "file": path,
+                        "file_url": settings.MEDIA_URL + path,
+                        "name": original_name or os.path.basename(path),
+                        "type": instance.attached_type,
                     },
                     status=status.HTTP_201_CREATED,
                 )

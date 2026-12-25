@@ -9,7 +9,8 @@ points where it did. The pictures, their turn (`irot`, `imir`) and their colour
 profile are not touched.
 
 With `known_only`, a file is blanked only when it is made of known parts, those of a
-phone photo (`_all_known`): then the bytes that no item uses are emptied too.
+phone photo or of a plain AVIF (`_all_known`): then the bytes that no item uses are
+emptied too. Any other is written anew, or built again from its pictures (`heif_rebuild`).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from origin.views.utils.in_place import DoesNotParse as _DoesNotParse
 
 _METADATA_ITEMS = frozenset((b"Exif", b"mime", b"uri "))
 # Known items that are a picture, or how one is made of others.
-_PICTURE_ITEMS = frozenset((b"hvc1", b"grid", b"tmap"))
+_PICTURE_ITEMS = frozenset((b"hvc1", b"av01", b"grid", b"tmap"))
 # The most bytes a `tmap` item has: one tone map for each of three colours.
 _TONE_MAP = 142
 # Known properties with a fixed length, version and flags included.
@@ -38,12 +39,18 @@ _PROPERTY_LENGTHS = {
 # HEVC: the last type of a unit that is a part of the picture, and the parameter sets.
 _LAST_SLICE = 21
 _PARAMETER_SETS = (32, 33, 34)
+# AV1: the types of unit that make up a picture: its settings, an empty mark, the head of
+# a picture, its tiles, and the two together.
+_AV1_SETTINGS, _AV1_MARK, _AV1_HEAD, _AV1_WHOLE = 1, 2, 3, 6
+_AV1_PICTURE = (_AV1_SETTINGS, _AV1_MARK, _AV1_HEAD, 4, _AV1_WHOLE)
 # The most properties in a file, lists of parameter sets in a property and sets in a
 # list: far above what a photo has.
 _MOST_PROPERTIES = 1000
 _MOST_SETS = 8, 64
-# An encoder makes a side at least this long, and even, and says how much of it to show.
+# A HEVC encoder makes a side at least this long, and even, and says how much of it to show.
 _SHORTEST_SIDE = 64
+# The most pixels of its last tiles that a grid leaves out: less than a phone's tile.
+_TILE_PADDING = 511
 # The `dinf` box of a file that holds its own data, with no address written.
 _OWN_DATA = (
     b"\x00\x00\x00\x1cdref\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0curl \x00\x00\x00\x01"
@@ -88,18 +95,31 @@ def _boxes(data: bytes, pos: int, end: int) -> Iterator[tuple[bytes, int, int, i
 
 
 def _item_types(
-    data: bytes, pos: int, end: int, names: list[tuple[int, int]] | None = None
+    data: bytes,
+    pos: int,
+    end: int,
+    names: list[tuple[int, int]] | None = None,
+    hidden: set[int] | None = None,
+    *,
+    known_only: bool = True,
 ) -> dict[int, bytes]:
-    """The `iinf` box: the type of every item. Where their names are is added to `names`."""
+    """The `iinf` box: the type of every item. Where their names are is added to `names`,
+    and the items that are not shown to `hidden`. An entry that gives its item no type is
+    left out, or with `known_only` the box does not parse."""
     pos += 6 if _number(data, pos, 1) == 0 else 8  # version, flags, entry count
     types = {}
     for kind, _, content, stop in _boxes(data, pos, end):
-        version = _number(data, content, 1)
+        version = _number(data, content, 1) if stop > content else 0
+        if not known_only and (kind != b"infe" or version < 2):
+            continue
         if kind != b"infe" or version not in (2, 3):
             raise _DoesNotParse
         id_size = 2 if version == 2 else 4
         at = content + 4 + id_size + 2  # version and flags, id, protection index
-        types[_number(data, content + 4, id_size)] = data[at : at + 4]
+        item = _number(data, content + 4, id_size)
+        types[item] = data[at : at + 4]
+        if hidden is not None and _number(data, content + 3, 1) & 1:
+            hidden.add(item)
         ends = data.find(b"\x00", at + 4, stop)
         if names is not None and ends > at + 4:
             names.append((at + 4, ends))
@@ -132,7 +152,7 @@ def _item_places(
         if version:
             method = _number(data, pos, 2) & 0xF
             pos += 2
-        outside = _number(data, pos, 2)  # data reference: 0 is this file
+        # The data reference is not looked at, as the decoders do not: it is this file.
         base = _number(data, pos + 2, base_size)
         pos += 2 + base_size
         extents = _number(data, pos, 2)
@@ -150,7 +170,7 @@ def _item_places(
             length = _number(data, pos + offset_size, length_size)
             pos += offset_size + length_size
             ranges.append((start, start + length))
-        usable = not outside and (method == 0 or (method == 1 and idat is not None))
+        usable = method == 0 or (method == 1 and idat is not None)
         places[item] = ranges if usable and all(end > start for start, end in ranges) else []
     if stop is not None and (pos != stop or index_size):
         raise _DoesNotParse
@@ -315,6 +335,7 @@ def _all_known(data: bytes) -> bool:
     references = _references(data, *got[b"iref"]) if b"iref" in got else []
 
     pictures = {item: kind for item, kind in types.items() if kind in _PICTURE_ITEMS}
+    shortest = _shortest_side(types)
     sizes = {}
     units = 0
     for item, kind in pictures.items():
@@ -324,13 +345,18 @@ def _all_known(data: bytes) -> bool:
             return False
         at = held[b"ispe"][0][0]
         sizes[item] = (_number(data, at + 4, 4), _number(data, at + 8, 4))
-        if not all(_only_padding(data, clap, sizes[item]) for clap, _ in held.get(b"clap", ())):
+        if not all(
+            _only_padding(data, clap, sizes[item], shortest) for clap, _ in held.get(b"clap", ())
+        ):
             return False
         if kind == b"hvc1":
             if len(held.get(b"hvcC", ())) != 1:
                 return False
             length_size = (data[held[b"hvcC"][0][0] + 21] & 3) + 1
             units = _count_slices(data, start, end, length_size, units)
+        elif kind == b"av01":
+            if len(held.get(b"av1C", ())) != 1 or not _one_av1_picture(data, start, end):
+                return False
         elif kind == b"tmap" and end - start > _TONE_MAP:
             return False
     made_of: dict[int, list[int]] = {}
@@ -349,12 +375,19 @@ def _all_known(data: bytes) -> bool:
     return _all_shown(pictures, hidden, primary, references, sizes)
 
 
-def _only_padding(data: bytes, clap: int, size: tuple[int, int]) -> bool:
+def _shortest_side(types: dict[int, bytes]) -> int:
+    """The shortest side an encoder makes for these items. AV1 has none."""
+    return 0 if b"av01" in types.values() else _SHORTEST_SIDE
+
+
+def _only_padding(
+    data: bytes, clap: int, size: tuple[int, int], shortest: int, most: int = 1
+) -> bool:
     """Whether the `clap` property at `clap` takes no more off a picture of `size` than
-    what an encoder adds to it."""
+    what an encoder adds to it: `most` pixels, or more on a side up to `shortest`."""
     for at, side in ((clap, size[0]), (clap + 8, size[1])):
         shown, parts = _number(data, at, 4), _number(data, at + 4, 4)
-        if parts != 1 or (side - shown > 1 and side > _SHORTEST_SIDE):
+        if parts != 1 or (side - shown > most and side > shortest):
             return False
     return True
 
@@ -370,8 +403,9 @@ def _known_grid(held: bytes, size: tuple[int, int], tiles: list[tuple[int, int] 
     if said != size or len(tiles) != rows * columns or len(set(tiles)) != 1 or tiles[0] is None:
         return False
     width, height = tiles[0]
-    return (columns - 1) * width < size[0] <= columns * width and (
-        (rows - 1) * height < size[1] <= rows * height
+    return all(
+        0 <= count * side - whole < min(side, _TILE_PADDING + 1)
+        for count, side, whole in ((columns, width, size[0]), (rows, height, size[1]))
     )
 
 
@@ -390,11 +424,7 @@ def _all_shown(
             uses.setdefault(item, []).extend(to)
         elif kind in (b"thmb", b"auxl"):
             for other in to:
-                if item not in sizes or other not in sizes:
-                    return False
-                (width, height), (whole, high) = sizes[item], sizes[other]
-                # Rounding may add or take away a pixel or two.
-                if abs(width * high - height * whole) > 2 * max(whole, high):
+                if not _same_shape(sizes.get(item), sizes.get(other)):
                     return False
                 uses.setdefault(other, []).append(item)
     seen = {primary, *(item for item in pictures if item not in hidden)}
@@ -405,6 +435,15 @@ def _all_shown(
                 seen.add(item)
                 left.append(item)
     return pictures.keys() <= seen
+
+
+def _same_shape(first: tuple[int, int] | None, second: tuple[int, int] | None) -> bool:
+    """Whether one picture is as wide for its height as the other, whatever their size."""
+    if first is None or second is None:
+        return False
+    (width, height), (whole, high) = first, second
+    # Rounding may add or take away a pixel or two.
+    return abs(width * high - height * whole) <= 2 * max(whole, high)
 
 
 def _known_items(data: bytes, pos: int, end: int) -> tuple[dict[int, bytes], set[int]] | None:
@@ -450,31 +489,46 @@ def _known_properties(data: bytes, pos: int, end: int) -> dict[int, _Properties]
     if not all(_known_property(data, kind, content, stop) for kind, _, content, stop in listed):
         return None
     _, _, pos, end = boxes[1]
-    id_size = 2 if _number(data, pos, 1) == 0 else 4
-    index_size = 2 if _number(data, pos + 3, 1) & 1 else 1
-    count = _number(data, pos + 4, 4)
-    pos += 8
-    if count > _MAX_CHUNKS:
+    found, after = _associations(data, pos, end)
+    if after != end:
         return None
     items: dict[int, _Properties] = {}
-    total = 0
-    for _ in range(count):
-        held = items.setdefault(_number(data, pos, id_size), {})
-        many = _number(data, pos + id_size, 1)
-        pos += id_size + 1
-        total += many
-        if total > _MAX_CHUNKS:
-            return None
-        for _ in range(many):
-            # The first bit says whether a reader must know the property.
-            index = _number(data, pos, index_size) & (0x7FFF if index_size == 2 else 0x7F)
-            pos += index_size
+    for item, indexes in found.items():
+        held = items.setdefault(item, {})
+        for index, _ in indexes:
             if index > len(listed):
                 return None
             if index:
                 kind, _, content, stop = listed[index - 1]
                 held.setdefault(kind, []).append((content, stop))
-    return items if pos == end else None
+    return items
+
+
+def _associations(data: bytes, pos: int, end: int) -> tuple[dict[int, list[tuple[int, int]]], int]:
+    """The `ipma` box: for each item, the place in the list of each of its properties and
+    whether a reader must know it. And where the box's content ends."""
+    id_size = 2 if _number(data, pos, 1) == 0 else 4
+    index_size = 2 if _number(data, pos + 3, 1) & 1 else 1
+    count = _number(data, pos + 4, 4)
+    pos += 8
+    if count > _MAX_CHUNKS:
+        raise _DoesNotParse
+    items: dict[int, list[tuple[int, int]]] = {}
+    total = 0
+    for _ in range(count):
+        held = items.setdefault(_number(data, pos, id_size), [])
+        many = _number(data, pos + id_size, 1)
+        pos += id_size + 1
+        total += many
+        if total > _MAX_CHUNKS:
+            raise _DoesNotParse
+        for _ in range(many):
+            needed, index = divmod(_number(data, pos, index_size), 1 << (8 * index_size - 1))
+            held.append((index, needed))
+            pos += index_size
+    if pos > end:
+        raise _DoesNotParse
+    return items, pos
 
 
 def _known_property(data: bytes, kind: bytes, pos: int, end: int) -> bool:
@@ -492,6 +546,10 @@ def _known_property(data: bytes, kind: bytes, pos: int, end: int) -> bool:
         )
     if kind == b"auxC":  # what the picture is for, and nothing after it
         return data.find(b"\x00", pos + 4, end) == end - 1
+    if kind == b"av1C":  # four bytes, and the settings of the picture
+        return end - pos >= 4 and all(
+            unit == _AV1_SETTINGS for unit, *_ in _av1_units(data, pos + 4, end)
+        )
     if kind != b"hvcC" or end - pos < 23:
         return False
     arrays = data[pos + 22]
@@ -499,13 +557,16 @@ def _known_property(data: bytes, kind: bytes, pos: int, end: int) -> bool:
     if arrays > _MOST_SETS[0]:
         return False
     for _ in range(arrays):
-        if _number(data, pos, 1) & 0x3F not in _PARAMETER_SETS:
+        unit = _number(data, pos, 1) & 0x3F
+        if unit not in _PARAMETER_SETS:
             return False
         count = _number(data, pos + 1, 2)
         pos += 3
         if count > _MOST_SETS[1]:
             return False
         for _ in range(count):
+            if _number(data, pos + 2, 1) >> 1 & 0x3F != unit:  # each says its type too
+                return False
             pos += 2 + _number(data, pos, 2)
     return pos == end
 
@@ -513,11 +574,15 @@ def _known_property(data: bytes, kind: bytes, pos: int, end: int) -> bool:
 def _count_slices(data: bytes, pos: int, end: int, length_size: int, count: int) -> int:
     """`count` and the units of the HEVC picture from `pos` to `end`, which must all be
     parts of the picture itself."""
+    first = pos
     while pos < end:
         length = _number(data, pos, length_size)
         pos += length_size
         count += 1
         if length < 2 or count > _MAX_CHUNKS or _number(data, pos, 1) >> 1 & 0x3F > _LAST_SLICE:
+            raise _DoesNotParse
+        head = data[pos : pos + 3]
+        if _hevc_layer(head) or (pos - length_size > first and _starts_picture(head[2:])):
             raise _DoesNotParse
         pos += length
     if pos != end:
@@ -525,18 +590,73 @@ def _count_slices(data: bytes, pos: int, end: int, length_size: int, count: int)
     return count
 
 
-def _references(data: bytes, pos: int, end: int) -> list[tuple[bytes, int, list[int]]]:
-    """The `iref` box: the type of each reference, the item it is from and those it is to."""
+def _hevc_layer(unit: bytes) -> int:
+    """The layer a HEVC unit is of: 0 for the picture itself."""
+    return (unit[0] & 1) << 5 | unit[1] >> 3
+
+
+def _starts_picture(slice_head: bytes) -> bool:
+    """Whether a HEVC or AVC slice, given from after the head of its unit, is the first
+    of a picture."""
+    return slice_head[:1] >= b"\x80"
+
+
+def _av1_units(data: bytes, pos: int, end: int) -> Iterator[tuple[int, int, int, int]]:
+    """`(type, start, start of the content, end)` of each AV1 unit from `pos` to `end`,
+    which they must fill."""
+    for _ in range(_MAX_CHUNKS):
+        if pos == end:
+            return
+        start = pos
+        first = _number(data, pos, 1)
+        pos += 2 if first & 4 else 1  # with a byte that says which layer it is of
+        if first & 2:
+            size = 0
+            for shift in range(0, 56, 7):
+                part = _number(data, pos, 1)
+                pos += 1
+                size |= (part & 0x7F) << shift
+                if part < 0x80:
+                    break
+            stop = pos + size
+        else:  # to the end
+            stop = end
+        if first & 0x81 or not pos <= stop <= end:
+            raise _DoesNotParse
+        yield first >> 3 & 0xF, start, pos, stop
+        pos = stop
+    raise _DoesNotParse
+
+
+def _one_av1_picture(data: bytes, pos: int, end: int) -> bool:
+    """Whether there is exactly one coded AV1 picture from `pos` to `end`, and nothing
+    beside it."""
+    units = list(_av1_units(data, pos, end))
+    kinds = [kind for kind, *_ in units]
+    return (
+        all(kind in _AV1_PICTURE for kind in kinds)
+        and all(start == stop for kind, _, start, stop in units if kind == _AV1_MARK)
+        and kinds.count(_AV1_HEAD) + kinds.count(_AV1_WHOLE) == 1
+        and kinds.count(_AV1_SETTINGS) <= 1
+    )
+
+
+def _references(
+    data: bytes, pos: int, end: int, *, exact: bool = True
+) -> list[tuple[bytes, int, list[int]]]:
+    """The `iref` box: the type of each reference, the item it is from and those it is to.
+    With `exact`, there must be nothing beside them."""
     id_size = 2 if _number(data, pos, 1) == 0 else 4
     found = []
     total = 0
-    for kind, _, content, stop in _filled(data, pos + 4, end):
+    for kind, _, content, stop in (_filled if exact else _boxes)(data, pos + 4, end):
         count = _number(data, content + id_size, 2)
         first = content + id_size + 2
         total += count
-        if first + count * id_size != stop or total > _MAX_CHUNKS:
+        last = first + count * id_size
+        if (last != stop if exact else last > stop) or total > _MAX_CHUNKS:
             raise _DoesNotParse
-        to = [_number(data, at, id_size) for at in range(first, stop, id_size)]
+        to = [_number(data, at, id_size) for at in range(first, last, id_size)]
         found.append((kind, _number(data, content, id_size), to))
     return found
 

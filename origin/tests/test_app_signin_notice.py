@@ -17,7 +17,7 @@ from origin.tests import test_app_session, test_app_signin
 from origin.tests.app_signin_client import PHONE, Attempt
 from origin.tests.test_passkey_signin import PasskeySigninBase
 
-PHONE_APP = "Genos app on iPhone"
+PHONE_SENTENCE = "in the Genos app on a phone:"
 
 
 class _Mail:
@@ -45,7 +45,7 @@ class _Mail:
         (sent,) = mail.outbox
         self.assertEqual(sent.to, [self.user.email])
         self.assertIn("New sign-in", sent.subject)
-        self.assertIn(PHONE_APP, sent.body)
+        self.assertIn(PHONE_SENTENCE, sent.body)
 
 
 class PhonePasswordNoticeTests(_Mail, test_app_session._Base):
@@ -92,12 +92,18 @@ class PhonePasswordNoticeTests(_Mail, test_app_session._Base):
         self.phone_sign_in()
         (sent,) = mail.outbox
         self.assertEqual(sent.subject, "Genos アカウントへの新しいサインイン")
-        self.assertIn("iPhone の Genos アプリ", sent.body)
+        self.assertIn("スマートフォンの Genos アプリから", sent.body)
 
-    def test_every_language_names_the_app(self):
+    def test_every_language_names_the_app_and_no_kind_of_phone(self):
         for locale in signin_notice.LOCALES:
-            self.assertIn("iPhone", signin_notice._COPY[locale]["phone_app"])
-            self.assertIn("Genos", signin_notice._COPY[locale]["phone_app"])
+            with self.subTest(locale=locale):
+                self.user.language = locale
+                body = signin_notice.build_message(
+                    self.user, signin_notice.SIGNIN, browser=None, moment=timezone.now()
+                )["context"]["body"]
+                self.assertIn("Genos", body)
+                self.assertNotIn("iPhone", body)
+                self.assertNotIn("{", body)
 
     def test_the_sign_in_goes_through_when_the_notice_fails(self):
         with (

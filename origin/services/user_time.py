@@ -41,6 +41,8 @@ from zoneinfo import ZoneInfo, available_timezones
 from django.conf import settings
 from django.utils import timezone
 
+from origin.services import read_scope
+
 logger = logging.getLogger(__name__)
 
 
@@ -114,7 +116,10 @@ def zone_for_user_id(user_id) -> ZoneInfo:
     # model modules, and a top-level model import would be circular.
     from origin.models.common.user_models import CustomUser
 
-    name = CustomUser.objects.filter(pk=user_id).values_list("timezone", flat=True).first()
+    name = read_scope.once(
+        ("timezone", str(user_id)),
+        lambda: CustomUser.objects.filter(pk=user_id).values_list("timezone", flat=True).first(),
+    )
     return resolve_zone(name)
 
 

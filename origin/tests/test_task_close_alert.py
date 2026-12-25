@@ -562,15 +562,15 @@ class PushWordingTests(Base):
 
         self.assertEqual(self.spec(self.assignee)["category"], "task_closed")
 
-    def test_a_merged_pull_request_is_named_when_nobody_closed_it(self):
+    def test_a_merged_pull_request_close_is_genos(self):
         self.close(actor=None, _pr_merge_close={"prUrl": "https://example.test/pr/1"})
 
-        self.assertEqual(self.spec(self.assignee)["title"], "A merged pull request closed a task")
+        self.assertEqual(self.spec(self.assignee)["title"], "Genos closed a task")
 
     def test_a_close_with_no_actor_does_not_say_someone(self):
         self.close(actor=None)
 
-        self.assertEqual(self.spec(self.assignee)["title"], "A task was closed")
+        self.assertEqual(self.spec(self.assignee)["title"], "Genos closed a task")
 
     def test_it_sends_no_email(self):
         """Its category has no email default (so, like "X commented" on a task, it is in the app

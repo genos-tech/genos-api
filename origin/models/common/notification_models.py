@@ -3,6 +3,7 @@ import uuid
 from django.db import models
 
 from origin.models.chat.unified_models import Activity
+from origin.models.common.app_session_models import AppSession
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.user_models import CustomUser
 from origin.services import blind_index, crypto
@@ -141,6 +142,48 @@ class PushSubscription(models.Model):
 
     def __str__(self):
         return f"PushSubscription(user={self.user_id}, endpoint={self.endpoint[:32]}…)"
+
+
+class AppPushDevice(models.Model):
+    """A phone with the Genos app, registered for Apple push (MIP-3487). The sender is
+    `services/apns_sender`, the registration `services/app_push_devices`.
+
+    One row per app session: it goes with the session (sign-out, sign-out from Settings, a session
+    found held twice, the pruning of expired ones), so a signed-out phone gets nothing.
+    """
+
+    PRODUCTION = "production"
+    SANDBOX = "sandbox"  # an app signed for development
+    ENVIRONMENTS = (PRODUCTION, SANDBOX)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name="+")
+    session = models.OneToOneField(AppSession, on_delete=models.CASCADE, related_name="+")
+    # Apple's token for this install. It moves to whoever signs in on the phone next.
+    token = models.CharField(max_length=200, unique=True)
+    environment = models.CharField(max_length=16)
+    # The app's bundle id, `apns-topic` (`settings.APNS_TOPICS`).
+    topic = models.CharField(max_length=128)
+    # The phone's key for the preview (base64, AES-256). The phone made it; only it and the
+    # server hold it.
+    key = crypto.EncryptedTextField()
+    # What the app sends with its presence heartbeat.
+    device_id = models.CharField(max_length=64, blank=True, default="")
+    # For the words shown when the phone cannot open the preview.
+    language = models.CharField(max_length=8, default="en")
+    # The team the app is signed in to: the icon's number counts this one.
+    team_id = models.UUIDField(null=True, blank=True)
+    # False when Apple refused the token for this app; registering again turns it back on.
+    is_active = models.BooleanField(default=True)
+    ts_created_at = models.DateTimeField(auto_now_add=True)
+    ts_updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "app_push_device"
+
+    def __str__(self):
+        # The id only: never the token or the key.
+        return f"AppPushDevice({self.id})"
 
 
 class EmailSuppression(blind_index.BlindIndexMixin, models.Model):

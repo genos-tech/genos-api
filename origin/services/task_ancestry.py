@@ -50,7 +50,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from django.db.models import BooleanField, ExpressionWrapper, Q
+
 from origin.models.task.task_models import TaskMaster
+from origin.services import read_scope
 
 if TYPE_CHECKING:
     from origin.search_engine.agent.tools.base import ToolContext
@@ -85,7 +88,7 @@ def _parent_links(row, backing_of: dict[int, int]) -> list[int]:
     return [p for p in parents if p is not None]
 
 
-def ancestor_verdicts(rows) -> dict[int, Verdict]:
+def ancestor_verdicts(rows, only: set[int] | None = None) -> dict[int, Verdict]:
     """`{task_id: Verdict}` for the rows under a Closed, Rejected or Deleted ancestor.
 
     `rows` are `(task_id, milestone_id, parent_task_id, is_milestone, status)` tuples, the
@@ -130,7 +133,8 @@ def ancestor_verdicts(rows) -> dict[int, Verdict]:
             stack.extend((p, depth + 1) for p in reversed(parents_of(ancestor)))
         return closed
 
-    return {task_id: v for task_id in by_id if (v := verdict(task_id)) is not None}
+    wanted = by_id if only is None else [t for t in only if t in by_id]
+    return {task_id: v for task_id in wanted if (v := verdict(task_id)) is not None}
 
 
 def descendant_ids(task_id: int, project_id: int) -> set[int]:
@@ -182,6 +186,34 @@ def effective(own_status: str, found: Verdict | None) -> Effective:
     return Effective(found.status, found.ancestor_id)
 
 
+def project_rows(project_ids, team_id, *, own_team_only: bool = False) -> list[tuple]:
+    """The `COLUMNS` of every live task of the projects, ancestors included; with
+    `own_team_only`, `team_id`'s rows only. Inside `read_scope.reading()` each project is read
+    once, however many times it is asked for."""
+    ids = set(project_ids)
+    held = read_scope.once(("ancestry_rows", str(team_id)), dict)
+    missing = ids - set(held)
+    if missing:
+        read: dict[int, list[tuple[bool, tuple]]] = {project_id: [] for project_id in missing}
+        # "Is it this team's" is asked of the database: a team id per row is thousands of UUIDs
+        # to build and compare (MIP-3854).
+        for project_id, mine, *row in (
+            TaskMaster.objects.filter(project_id__in=missing, is_deleted=False, is_init_task=False)
+            .annotate(in_team=ExpressionWrapper(Q(team_id=team_id), output_field=BooleanField()))
+            .values_list("project_id", "in_team", *COLUMNS)
+        ):
+            read[project_id].append((bool(mine), tuple(row)))
+        # Kept only when the whole read worked: a half-read project would look as if nothing
+        # above its tasks were closed.
+        held.update(read)
+    return [
+        row
+        for project_id in sorted(ids)
+        for mine, row in held[project_id]
+        if mine or not own_team_only
+    ]
+
+
 def effective_statuses(task_ids: Iterable[int], team_id) -> dict[int, Effective]:
     """`{task_id: Effective}` for the given tasks of `team_id`, in two queries.
 
@@ -195,18 +227,24 @@ def effective_statuses(task_ids: Iterable[int], team_id) -> dict[int, Effective]
     ids = {int(i) for i in task_ids if i is not None}
     if not ids:
         return {}
-    asked = list(
+    return effective_statuses_of(
         TaskMaster.objects.filter(
             task_id__in=ids, team_id=team_id, is_deleted=False, is_init_task=False
-        ).values_list("task_id", "project_id", "status")
+        ),
+        team_id,
     )
+
+
+def effective_statuses_of(tasks, team_id) -> dict[int, Effective]:
+    """`effective_statuses` for the tasks of a queryset, in its order: for a caller that already
+    has the query, so their ids are not read first and sent back in the next one (a busy member
+    has thousands, MIP-3854).
+
+    `tasks` must already be `team_id`'s own live rows (`team_id`, not deleted, not a scaffold)."""
+    asked = list(tasks.values_list("task_id", "project_id", "status"))
     project_ids = {p for _, p, _ in asked if p is not None}
     verdicts = (
-        ancestor_verdicts(
-            TaskMaster.objects.filter(
-                project_id__in=project_ids, is_deleted=False, is_init_task=False
-            ).values_list(*COLUMNS)
-        )
+        ancestor_verdicts(project_rows(project_ids, team_id), only={t for t, _, _ in asked})
         if project_ids
         else {}
     )

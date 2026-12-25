@@ -432,4 +432,4 @@ class HeicInPlaceTests(SimpleTestCase):
         f = _file("a.heic", data)
         with self.assertLogs(_LOGGER, level="INFO"):
             self.assertTrue(strip_image_metadata(f))
-        self.assertEqual(_read(f).count(_PICTURE), 2)
+        self.assertEqual(_read(f).count(_PICTURE), 1)
