@@ -28,14 +28,15 @@ that gets no turn is not decoded.
 
 A picture of more than `_MAX_DECODED_PIXELS` is never decoded, and nor is a HEIC or
 AVIF of more than `_MAX_DECODED_BOXED_PIXELS`, or a progressive or CMYK JPEG of more
-than `_MAX_DECODED_HEAVY_JPEG_PIXELS`. A JPEG, PNG or WebP of more segments or chunks
-than `picture_parts` allows is not opened either. A picture that
+than `_MAX_DECODED_HEAVY_JPEG_PIXELS`. A JPEG, PNG or WebP of more segments, chunks or
+scans than `picture_parts` allows is not opened either. A picture that
 is not decoded (more than that, a decode or encode that fails or takes too much, or no turn) has the same blocks
 taken out of the file itself (`image_chunks`); a HEIC or AVIF is built again from its
 coded pictures alone (`heif_rebuild`). The picture data is not touched and
 the orientation tag alone is kept, so the memory used follows the size of
-the file, not the number of pixels. When one over the limit has a structure
-that does not parse, it is stored as it came and logged.
+the file, not the number of pixels. One of more parts than are opened that cannot be
+cleaned that way is not stored (`PictureNotCleaned`). When another one over a limit has
+a structure that does not parse, it is stored as it came and logged.
 
 An AVIF still picture is cleaned like a HEIC.
 
@@ -156,12 +157,16 @@ _WITHOUT_DECODING = {
 
 
 class PictureNotCleaned(Exception):
-    """The picture can neither be decoded just now nor cleaned where it is: the upload is
-    not to be stored, and may be sent again."""
+    """The picture is not decoded, for want of a turn or for its number of parts, and
+    cannot be cleaned where it is: the upload is not to be stored."""
 
 
 class _TooLargeToDecode(Exception):
     """More pixels than are decoded, where the blocks can be taken out instead."""
+
+
+class _TooManyParts(_TooLargeToDecode):
+    """More parts than are opened. One that cannot be cleaned either is not stored."""
 
 
 def _brands(head: bytes) -> set[bytes]:
@@ -217,7 +222,7 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             raise _TooLargeToDecode("more pictures coded than are decoded")
         return process.decode("heif", data, most_pixels=most_pixels)
     if too_many(data, fmt):
-        raise _TooLargeToDecode("more parts than are opened")
+        raise _TooManyParts("more parts than are opened")
     # Only the decoder of `fmt` reads the file.
     with Image.open(io.BytesIO(data), formats=[fmt]) as im:
         # A JPEG with several pictures (Pillow calls it MPO) does not move:
@@ -271,7 +276,7 @@ def _clean_webp(data: bytes) -> bytes | None:
     if stripped is None:  # only a decode can tell whether there is a picture in it
         try:
             return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
-        except process.Busy as exc:
+        except (process.Busy, _TooManyParts) as exc:
             raise PictureNotCleaned from exc
     if is_turned_still_webp(stripped):
         try:
@@ -303,7 +308,7 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
         if stripped is None and data is not came:
             stripped = blank_heif_metadata(came)
         if stripped is None:
-            if isinstance(exc, process.Busy):
+            if isinstance(exc, (process.Busy, _TooManyParts)):
                 raise PictureNotCleaned from exc
             raise
         if stripped == came:
@@ -362,8 +367,8 @@ def strip_image_metadata(file) -> bool:
     Returns True when the file's content was changed. Any failure keeps the upload as
     it came and is logged. Two exceptions are raised, and such an upload is not to be
     stored: `PictureShownInPart`, for a cropped picture that cannot be cut, and
-    `PictureNotCleaned`, for one that gets no turn to be decoded and cannot be cleaned
-    without it.
+    `PictureNotCleaned`, for one that is not decoded (no turn, or too many parts) and
+    cannot be cleaned without it.
     """
     try:
         file.seek(0)

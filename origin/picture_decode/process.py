@@ -53,10 +53,8 @@ class TooLarge(NotDecoded):
     """More pixels than are decoded."""
 
 
-@contextmanager
-def _turn(wait: float) -> Iterator[None]:
-    if not _waiting.acquire(blocking=False):
-        raise Busy("others are waiting")
+def _locked(wait: float) -> int:
+    """The lock file, open and locked. Raises `Busy`, also where it cannot be had."""
     try:
         lock = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -64,11 +62,26 @@ def _turn(wait: float) -> Iterator[None]:
             while True:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
+                    return lock
                 except BlockingIOError:
                     if time.monotonic() >= until:
                         raise Busy("others are being decoded") from None
                     time.sleep(0.05)
+        except BaseException:
+            os.close(lock)
+            raise
+    except OSError as exc:
+        logger.warning("picture not decoded: no turn: %s", exc)
+        raise Busy("no turn: the lock file") from exc
+
+
+@contextmanager
+def _turn(wait: float) -> Iterator[None]:
+    if not _waiting.acquire(blocking=False):
+        raise Busy("others are waiting")
+    try:
+        lock = _locked(wait)
+        try:
             yield
         finally:
             os.close(lock)  # which gives the turn up
