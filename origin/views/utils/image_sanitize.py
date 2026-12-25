@@ -64,7 +64,12 @@ import logging
 
 from PIL import Image
 
-from origin.views.utils.heif_rebuild import rebuild_still, shown_part
+from origin.views.utils.heif_rebuild import (
+    is_as_large_as_said,
+    main_colours,
+    rebuild_still,
+    shown_part,
+)
 from origin.views.utils.image_chunks import (
     is_turned_still_webp,
     strip_animated_png,
@@ -230,9 +235,11 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
         stripped = strip_animated_png(data)
         if stripped is not None:
             return None if stripped == data else stripped
-    shown = None
+    shown = colours = None
     if fmt == "AVIF":
-        shown = shown_part(data)
+        if not is_as_large_as_said(data):
+            raise _TooLargeToDecode("more pixels than the file says")
+        shown, colours = shown_part(data), main_colours(data)
         data = data[:8] + b"avif" + data[12:]  # Pillow chooses the decoder by this brand
     with Image.open(io.BytesIO(data)) as im:
         if fmt == "HEIF":
@@ -273,7 +280,16 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             clean.save(out, "AVIF", quality=_LOSSY_QUALITY, speed=10, exif=b"", xmp=b"", **kwargs)
         else:  # pragma: no cover - detect_format returns only the above
             return None
+        if fmt == "AVIF" and colours and not icc:
+            return _with_colours(out.getvalue(), colours)
         return out.getvalue()
+
+
+def _with_colours(data: bytes, colours: bytes) -> bytes:
+    """An AVIF that Pillow wrote, with the numbers of its colours and brightness curve set
+    to `colours`: Pillow keeps the values of the pixels and says sRGB."""
+    at = data.find(b"colrnclx", 0, data.find(b"mdat"))
+    return data if at < 0 else data[: at + 8] + colours + data[at + 12 :]
 
 
 def _clean_webp(data: bytes) -> bytes | None:

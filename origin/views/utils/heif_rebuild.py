@@ -6,6 +6,7 @@ parts they are made of and their transparency, depth and gain maps, and of these
 what `_property` and `_coded` know how to read. Nothing else is copied: no metadata
 items, thumbnails, names, groups or boxes of another kind.
 
+A coded item holds one picture: what follows it, or is of another layer, is left out.
 A picture that is shown only in part cannot be cut without decoding it. It is left out,
 or when it is the main picture, stored empty.
 """
@@ -19,7 +20,11 @@ from collections.abc import Iterator
 
 from origin.views.utils.image_chunks import _MAX_CHUNKS, strip_jpeg
 from origin.views.utils.image_heif import (
+    _AV1_HEAD,
+    _AV1_MARK,
     _AV1_PICTURE,
+    _AV1_SETTINGS,
+    _AV1_WHOLE,
     _LAST_SLICE,
     _PARAMETER_SETS,
     _PROPERTY_LENGTHS,
@@ -27,6 +32,7 @@ from origin.views.utils.image_heif import (
     _associations,
     _av1_units,
     _boxes,
+    _hevc_layer,
     _item_places,
     _item_types,
     _number,
@@ -34,6 +40,7 @@ from origin.views.utils.image_heif import (
     _references,
     _same_shape,
     _shortest_side,
+    _starts_picture,
 )
 from origin.views.utils.in_place import DoesNotParse
 
@@ -50,9 +57,12 @@ _BRANDS = frozenset(
 _LENGTHS = {**_PROPERTY_LENGTHS, b"a1op": 1, b"lsel": 2}
 # The most pixels at an edge that count as an encoder's padding: less than a block.
 _PADDING = 15
+# The most pixels of its last tiles that a grid leaves out: less than a large tile.
+_LARGE_TILE_PADDING = 2047
 _MOST_ITEMS = 0xFFFF
 # AVC: the units of a picture that is coded on its own, with its parameter sets.
-_AVC_UNITS = (1, 5, 7, 8)
+_AVC_SLICES = (1, 5)
+_AVC_UNITS = (*_AVC_SLICES, 7, 8)
 _AVC_HIGH = (100, 110, 122, 144)
 # In place of a picture that cannot be cut.
 _NOTHING = bytes(16)
@@ -72,15 +82,20 @@ def rebuild_still(data: bytes) -> bytes | None:
 
 def shown_part(data: bytes) -> tuple[int, int, int, int] | None:
     """What the main picture's `clap` property says to show, as `(left, top, right,
-    bottom)` before any turn. None when all of it is shown."""
+    bottom)` before any turn. None when all of it is shown, or when it says nothing that
+    can be shown."""
     file = _File(data)
     size = file.sizes.get(file.primary)
     claps = [held for kind, held, _ in file.properties.get(file.primary, []) if kind == b"clap"]
     if size is None or not claps:
         return None
-    numbers = struct.unpack(">IIIIiIiI", claps[0])
+    return _clap_edges(claps[0], size)
+
+
+def _clap_edges(clap: bytes, size: tuple[int, int]) -> tuple[int, int, int, int] | None:
+    numbers = struct.unpack(">IIIIiIiI", clap)
     if not all(numbers[1::2]):
-        raise DoesNotParse
+        return None
     edges = []
     for side, at in ((size[0], 0), (size[1], 2)):
         shown = numbers[at] / numbers[at + 1]
@@ -88,10 +103,90 @@ def shown_part(data: bytes) -> tuple[int, int, int, int] | None:
         first = max(0, round(middle - shown / 2))
         last = min(side, round(middle + shown / 2))
         if last <= first:
-            raise DoesNotParse
+            return None
         edges.append((first, last))
     (left, right), (top, bottom) = edges
     return left, top, right, bottom
+
+
+def main_colours(data: bytes) -> bytes | None:
+    """The numbers of the colours and of the brightness curve of the main picture, two
+    bytes each. None when the file does not say them."""
+    file = _File(data)
+    for item in (file.primary, *file.made_of.get(file.primary, [])[:1]):
+        for kind, held, _ in file.properties.get(item, []):
+            if kind == b"colr" and held[:4] == b"nclx":
+                return held[4:8]
+    return None
+
+
+def is_as_large_as_said(data: bytes) -> bool:
+    """Whether no AV1 picture in the file is coded with more pixels than its size says."""
+    file = _File(data)
+    seen = {}
+    for item, kind in file.types.items():
+        places = tuple(file.places.get(item, []))
+        if kind != b"av01" or not places:
+            continue
+        if places not in seen:
+            seen[places] = coded_size(file._held(item))
+        said, coded = file.sizes.get(item), seen[places]
+        if said is None or coded is None or coded[0] * coded[1] > said[0] * said[1]:
+            return False
+    return True
+
+
+def coded_size(held: bytes) -> tuple[int, int] | None:
+    """The largest width and height in the settings of an AV1 picture, or None when they
+    cannot be read."""
+    sizes = [
+        _av1_size(held[start:end])
+        for kind, _, start, end in _av1_units(held, 0, len(held))
+        if kind == _AV1_SETTINGS
+    ]
+    known = [size for size in sizes if size]
+    if not known or len(known) < len(sizes):
+        return None
+    return max(width for width, _ in known), max(height for _, height in known)
+
+
+def _av1_size(settings: bytes) -> tuple[int, int] | None:
+    settings = settings[:512]  # the size is near the start
+    bits = int.from_bytes(settings, "big")
+    left = 8 * len(settings)
+
+    def take(count: int) -> int:
+        nonlocal left
+        left -= count
+        if left < 0:
+            raise DoesNotParse
+        return bits >> left & ((1 << count) - 1)
+
+    try:
+        take(4)  # the profile, and whether it is a still picture
+        if take(1):  # a short form for still pictures
+            take(5)
+        else:
+            if take(1):  # timing
+                take(64)
+                if take(1):
+                    zeros = 0
+                    while not take(1):
+                        zeros += 1
+                    take(zeros)
+                if take(1):  # a model of the decoder, which no still picture needs
+                    return None
+            delays = take(1)
+            for _ in range(take(5) + 1):
+                take(12)
+                if take(5) > 7:
+                    take(1)
+                if delays and take(1):
+                    take(4)
+        across, down = take(4) + 1, take(4) + 1
+        return take(across) + 1, take(down) + 1
+    except DoesNotParse:
+        return None
 
 
 class _File:
@@ -149,6 +244,10 @@ class _File:
                     one = listed[index - 1] if 0 < index <= len(listed) else None
                     if one is not None:
                         self.properties.setdefault(item, []).append((*one, needed))
+        for item, kind in self.types.items():
+            held = self.properties.setdefault(item, [])
+            if kind == b"av01" and not any(one == b"ispe" for one, *_ in held):
+                self._add_size(item, held)
         self.sizes = {}
         self.cut = set()
         for item, held in self.properties.items():
@@ -158,11 +257,23 @@ class _File:
         shortest = _shortest_side(self.types)
         for item, held in self.properties.items():
             for kind, one, _ in held:
-                if kind == b"clap" and not (
-                    item in self.sizes
-                    and _only_padding(one, 0, self.sizes[item], shortest, _PADDING)
+                size = self.sizes.get(item)
+                if kind == b"clap" and (
+                    size is None
+                    or _clap_edges(one, size)
+                    and not _only_padding(one, 0, size, shortest, _PADDING)
                 ):
                     self.cut.add(item)
+
+    def _add_size(self, item: int, properties: list[tuple[bytes, bytes, int]]) -> None:
+        """Gives an AV1 picture that has no size, as some encoders write the transparency,
+        the one in its own settings."""
+        try:
+            size = coded_size(self._held(item))
+        except DoesNotParse:
+            return
+        if size:
+            properties.insert(0, (b"ispe", bytes(4) + struct.pack(">II", *size), 0))
 
     def _tiles(self, item: int) -> tuple[bytes, list[int]]:
         """The content of a grid and its tiles, without rows and columns outside it."""
@@ -178,13 +289,36 @@ class _File:
             raise DoesNotParse
         across = min(columns, max(1, -(-_number(held, 4, number) // width)))
         down = min(rows, max(1, -(-_number(held, 4 + number, number) // height)))
+        if (
+            max(
+                across * width - _number(held, 4, number),
+                down * height - _number(held, 4 + number, number),
+            )
+            > _LARGE_TILE_PADDING
+        ):
+            self.cut.add(item)
         shown = [tiles[row * columns + column] for row in range(down) for column in range(across)]
         return held[:2] + bytes((down - 1, across - 1)) + held[4:], shown
+
+    def _covers(self, held: bytes, parts: list[int]) -> bool:
+        """Whether an overlay that holds `held` shows all of each of its `parts`."""
+        number = 4 if held[1] & 1 else 2
+        numbers = [
+            int.from_bytes(held[at : at + number], "big", signed=at >= 10 + 2 * number)
+            for at in range(10, len(held), number)
+        ]
+        across, down, *offsets = numbers
+        for part, left, top in zip(parts, offsets[::2], offsets[1::2]):
+            width, height = self.sizes.get(part, (across + 1, down + 1))
+            if left < 0 or top < 0 or left + width > across or top + height > down:
+                return False
+        return True
 
     def _held(self, item: int) -> bytes:
         ranges = self.places.get(item, [])
         self.read += sum(end - start for start, end in ranges)
-        if self.read > len(self.data):  # ranges that lie over each other
+        # An item is read at most twice. More means ranges that lie over each other.
+        if self.read > 2 * len(self.data):
             raise DoesNotParse
         return b"".join(self.data[start:end] for start, end in ranges)
 
@@ -220,12 +354,14 @@ class _File:
                 elif kind in _MADE:
                     made = self.made_of.get(item, [])
                     held = _made(kind, self._held(item), len(made))
+                    if kind == b"iovl" and not self._covers(held, made):
+                        self.cut.add(item)
             except DoesNotParse:
                 if item == self.primary:
                     raise
                 continue
             # A picture made of one that is left out is left out with it.
-            if any(part in self.cut or part not in self.types for part in made):
+            if item in self.cut or any(part in self.cut or part not in self.types for part in made):
                 self.cut.add(item)
                 continue
             kept[item] = held, made
@@ -368,15 +504,17 @@ class _Coded:
 
 
 def _coded(kind: bytes, held: bytes, length_size: int) -> bytes:
-    """The units of a coded picture that are parts of the picture itself."""
+    """The units of a coded picture that are parts of the picture itself, up to where
+    another one starts."""
     if kind == b"jpeg":
         return strip_jpeg(held) or b"" if held[:2] == b"\xff\xd8" else b""
     if kind == b"av01":
-        return _av1(held, _AV1_PICTURE)
+        return _av1(held, _AV1_PICTURE, one=True)
     if not length_size:
         return b""
     out = []
     pos = 0
+    started = False
     for _ in range(_MAX_CHUNKS):
         first = pos + length_size
         length = int.from_bytes(held[pos:first], "big")
@@ -385,20 +523,33 @@ def _coded(kind: bytes, held: bytes, length_size: int) -> bytes:
             return b"".join(out)
         if kind == b"hvc1":
             unit_type = unit[0] >> 1 & 0x3F
-            known = unit_type <= _LAST_SLICE or unit_type in _PARAMETER_SETS
+            is_slice = unit_type <= _LAST_SLICE
+            known = is_slice or unit_type in _PARAMETER_SETS
+            known = known and len(unit) > 1 and not _hevc_layer(unit)
+            head = unit[2:3]
         else:
+            is_slice = unit[0] & 0x1F in _AVC_SLICES
             known = unit[0] & 0x1F in _AVC_UNITS
+            head = unit[1:2]
+        if known and is_slice:
+            if started and _starts_picture(head):
+                return b"".join(out)
+            started = True
         if known:
             out += (len(unit).to_bytes(length_size, "big"), unit)
         pos = first + length
     raise DoesNotParse
 
 
-def _av1(held: bytes, kinds: tuple[int, ...]) -> bytes:
-    """The units of those kinds."""
+def _av1(held: bytes, kinds: tuple[int, ...], *, one: bool = False) -> bytes:
+    """The units of those kinds, with `one` up to the mark after the first picture."""
     out = []
+    started = False
     try:
         for kind, start, _, end in _av1_units(held, 0, len(held)):
+            if one and started and kind == _AV1_MARK:
+                break
+            started = started or kind in (_AV1_HEAD, _AV1_WHOLE)
             if kind in kinds:
                 out.append(held[start:end])
     except DoesNotParse:  # what is before the damage stays

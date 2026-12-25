@@ -49,6 +49,8 @@ _MOST_PROPERTIES = 1000
 _MOST_SETS = 8, 64
 # A HEVC encoder makes a side at least this long, and even, and says how much of it to show.
 _SHORTEST_SIDE = 64
+# The most pixels of its last tiles that a grid leaves out: less than a phone's tile.
+_TILE_PADDING = 511
 # The `dinf` box of a file that holds its own data, with no address written.
 _OWN_DATA = (
     b"\x00\x00\x00\x1cdref\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0curl \x00\x00\x00\x01"
@@ -396,8 +398,9 @@ def _known_grid(held: bytes, size: tuple[int, int], tiles: list[tuple[int, int] 
     if said != size or len(tiles) != rows * columns or len(set(tiles)) != 1 or tiles[0] is None:
         return False
     width, height = tiles[0]
-    return (columns - 1) * width < size[0] <= columns * width and (
-        (rows - 1) * height < size[1] <= rows * height
+    return all(
+        0 <= count * side - whole < min(side, _TILE_PADDING + 1)
+        for count, side, whole in ((columns, width, size[0]), (rows, height, size[1]))
     )
 
 
@@ -566,16 +569,31 @@ def _known_property(data: bytes, kind: bytes, pos: int, end: int) -> bool:
 def _count_slices(data: bytes, pos: int, end: int, length_size: int, count: int) -> int:
     """`count` and the units of the HEVC picture from `pos` to `end`, which must all be
     parts of the picture itself."""
+    first = pos
     while pos < end:
         length = _number(data, pos, length_size)
         pos += length_size
         count += 1
         if length < 2 or count > _MAX_CHUNKS or _number(data, pos, 1) >> 1 & 0x3F > _LAST_SLICE:
             raise _DoesNotParse
+        head = data[pos : pos + 3]
+        if _hevc_layer(head) or (pos - length_size > first and _starts_picture(head[2:])):
+            raise _DoesNotParse
         pos += length
     if pos != end:
         raise _DoesNotParse
     return count
+
+
+def _hevc_layer(unit: bytes) -> int:
+    """The layer a HEVC unit is of: 0 for the picture itself."""
+    return (unit[0] & 1) << 5 | unit[1] >> 3
+
+
+def _starts_picture(slice_head: bytes) -> bool:
+    """Whether a HEVC or AVC slice, given from after the head of its unit, is the first
+    of a picture."""
+    return slice_head[:1] >= b"\x80"
 
 
 def _av1_units(data: bytes, pos: int, end: int) -> Iterator[tuple[int, int, int, int]]:

@@ -14,8 +14,8 @@ from django.test import SimpleTestCase
 from PIL import Image
 
 from origin.views.utils import image_sanitize
-from origin.views.utils.heif_rebuild import _File, rebuild_still, shown_part
-from origin.views.utils.image_heif import blank_heif_metadata
+from origin.views.utils.heif_rebuild import _File, coded_size, rebuild_still, shown_part
+from origin.views.utils.image_heif import _boxes, blank_heif_metadata
 from origin.views.utils.image_sanitize import detect_format, strip_image_metadata
 
 from .test_image_metadata_frames import _file, _read, _save
@@ -238,6 +238,69 @@ class ShownPicturesOnlyTests(SimpleTestCase):
             # Everything in it is known now.
             self.assertIsNotNone(blank_heif_metadata(out, known_only=True))
 
+    def test_an_item_holds_one_picture(self):
+        """The first one, without those after it or of another layer."""
+        first, other = b"\0\0\0\x06\x28\x01\x80PIC", b"\x80Secret"
+        layers = b"\0\0\0\x09\x28\x09" + other
+        for label, kind, picture, more in (
+            ("another", "HEIF", first, b"\0\0\0\x09\x28\x01" + other),
+            ("a layer", "HEIF", first, layers),
+            ("another", "AVIF", _AV1, b"\x12\0" + _SETTINGS + b"\x32\x06Secret"),
+        ):
+            with self.subTest(label, kind=kind):
+                data = _still(kind, picture=picture + more)
+                self.assertIsNone(blank_heif_metadata(data, known_only=True))
+                self.assertIn(picture, self._clean(kind, data))
+        slices = first + b"\0\0\0\x05\x28\x01\x01PI"
+        data = _still("HEIF", picture=slices)
+        self.assertIsNotNone(blank_heif_metadata(data, known_only=True))
+        self.assertIn(slices, rebuild_still(data))
+        coding = _box(b"avcC", b"\x01\x42\0\x28\xff\xe1\0\x02\x67S\x01\0\x02\x68P")
+        picture = b"\0\0\0\x04\x65\x80PI"
+        data = _heic(b"avc1", coding=coding, held={1: picture + b"\0\0\0\x08\x65" + other})
+        out = rebuild_still(data)
+        self.assertIn(picture, out)
+        self.assertNotIn(b"Secret", out)
+
+    def test_an_overlay_that_shows_a_part_of_a_picture_is_stored_empty(self):
+        for left, shown in ((0, True), (-32, False), (32, False)):
+            with self.subTest(left):
+                overlay = bytes(10) + struct.pack(">HHhh", 64, 64, left, 0)
+                data = _heic(b"iovl", b"hvc1", held={1: overlay}, hidden=(2,), tiles=(2,))
+                self.assertEqual(_PICTURE in rebuild_still(data), shown)
+
+    def test_a_grid_much_smaller_than_its_tiles(self):
+        for kind, _ in self._each(("one tile", None)):
+            for side, known, shown in (
+                (500, True, True),
+                (1000, False, True),
+                (4000, False, False),
+            ):
+                with self.subTest(side=side):
+                    data = _heic(
+                        b"grid",
+                        _coded(kind),
+                        coding=_coding() if kind == "HEIF" else _av1_coding(),
+                        properties=_ispe(side, 64),
+                        has={2: (3, 2)},
+                        hidden=(2,),
+                        tiles=(2,),
+                        held={2: _bytes(kind)},
+                    )
+                    self.assertEqual(blank_heif_metadata(data, known_only=True) is not None, known)
+                    self.assertEqual(_bytes(kind) in rebuild_still(data), shown)
+
+    def test_a_crop_that_says_nothing_is_no_crop(self):
+        for clap in ((64, 1, 64, 1, 0, 0, 0, 1), (0, 1, 64, 1, 0, 1, 0, 1)):
+            data = _with_property(
+                _save(_two_halves(), "AVIF"), _box(b"clap", struct.pack(">IIIIiIiI", *clap))
+            )
+            f = _file("a.avif", data)
+            self.assertTrue(strip_image_metadata(f))
+            with Image.open(io.BytesIO(_read(f))) as im:
+                self.assertEqual(im.size, (128, 96))
+                self.assertGreater(im.convert("RGB").getpixel((120, 10))[2], 150)
+
     def test_an_avc_picture_stays_without_its_messages(self):
         sets = b"\x01\x64\0\x28\xff\xe1\0\x02\x67S\x01\0\x02\x68P"
         coding = _box(b"avcC", sets + b"\xfd\xf8\xf8\0")
@@ -402,3 +465,60 @@ class RealPictureTests(SimpleTestCase):
                 out = _read(f)
                 self.assertNotIn(b"abcd", out)
                 self.assertEqual(self._open(out).tobytes(), before.tobytes())
+
+    def test_transparency_without_a_size_stays(self):
+        alpha = _two_halves().convert("RGBA")
+        alpha.putalpha(Image.linear_gradient("L").resize(alpha.size))
+        data = _save(alpha, "AVIF")
+        # The size of the second picture gets a type that nobody knows.
+        size = _ispe(128, 96)
+        start = data.index(b"ipma") + 12
+        count = data[start + 2]
+        second = start + 3 + count  # its number, then how many properties it has
+        listed = data[data.index(b"ipco") + 4 : data.index(b"ipma") - 4]
+        kinds = [kind for kind, *_ in _boxes(listed, 0, len(listed))]
+        data = bytearray(data)
+        for at in range(second + 3, second + 3 + data[second + 2]):
+            if data[at] & 0x7F == kinds.index(b"ispe") + 1:
+                data[at] = 0
+        self.assertIn(size, data)
+        f = _file("a.avif", bytes(data))
+        self.assertTrue(strip_image_metadata(f))
+        after = self._open(_read(f))
+        self.assertEqual(after.mode, "RGBA")
+        self.assertEqual(after.tobytes(), self._open(_save(alpha, "AVIF")).tobytes())
+
+    def test_an_avif_written_anew_says_the_same_colours(self):
+        data = _save(_two_halves(), "AVIF")
+        at = data.index(b"colrnclx") + 8
+        wide = data[:at] + struct.pack(">HH", 9, 16) + data[at + 4 :]  # BT.2020, PQ
+        f = _file("a.avif", _with_property(wide, _box(b"abcd", b"SecretNote"), needed=False))
+        self.assertTrue(strip_image_metadata(f))
+        out = _read(f)
+        self.assertNotIn(b"Secret", out)
+        self.assertIn(b"colrnclx" + struct.pack(">HH", 9, 16), out)
+        with Image.open(io.BytesIO(wide)) as before:
+            for x in (10, 120):
+                for a, b in zip(before.getpixel((x, 10)), self._open(out).getpixel((x, 10))):
+                    self.assertAlmostEqual(a, b, delta=6)
+
+    def test_an_avif_larger_than_it_says_is_not_decoded(self):
+        data = _save(Image.new("RGB", (640, 480), (90, 90, 90)), "AVIF")
+        at = data.index(b"ispe") + 8
+        data = data[:at] + struct.pack(">II", 64, 48) + data[at + 8 :]
+        f = _file("a.avif", _with_property(data, _box(b"abcd", b"SecretNote"), needed=False))
+        with mock.patch.object(Image, "open", side_effect=AssertionError("decoded")):
+            self.assertTrue(strip_image_metadata(f))
+        self.assertNotIn(b"Secret", _read(f))
+
+    def test_the_size_in_the_settings_of_an_av1_picture(self):
+        for size in ((1, 1), (128, 96), (333, 77), (4000, 40)):
+            data = _save(Image.new("RGB", size, (90, 90, 90)), "AVIF")
+            file = _File(data)
+            self.assertEqual(coded_size(file._held(file.primary)), size)
+        # With timing, two operating points and a display delay, then 640 by 480.
+        bits = "000001" + "0" * 31 + "1" + "0" * 31 + "110100100001"
+        bits += ("0" * 12 + "01000" + "0" + "1" + "0001") + ("0" * 12 + "00001" + "0")
+        bits += "10011001" + f"{639:010b}{479:010b}"
+        held = int(bits.ljust(-(-len(bits) // 8) * 8, "0"), 2).to_bytes(-(-len(bits) // 8), "big")
+        self.assertEqual(coded_size(b"\x0a" + bytes((len(held),)) + held), (640, 480))
