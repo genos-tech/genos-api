@@ -1,17 +1,14 @@
 """MIP-2055: "Closes MIP-n" / "Part of MIP-n" in a PR title or description links the task.
 
 Parser cases first (pure), then the webhook: links, closes on merge like a branch id, never closes
-for "Part of", stays inside the registrar's teams, and the merge comment names the rule.
+for "Part of", stays inside the teams the GitHub App serves, and the merge comment names the rule.
 """
 
 from __future__ import annotations
 
-import json
-
 from django.test import SimpleTestCase, override_settings
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.task.task_delivery_models import (
     TaskDelivery,
     TaskDeliverySource,
@@ -20,7 +17,7 @@ from origin.models.task.task_delivery_models import (
 from origin.models.task.task_models import TaskComments
 from origin.services.pr_references import CLOSES, PART_OF, parse_pr_references
 from origin.services.task_delivery import record_delivery
-from origin.tests.test_github_webhook import WEBHOOK_SECRET, _sign
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 from origin.tests.test_pr_merge_comment import _text
 from origin.tests.test_task_delivery import DeliveryBase, _pr_event
 
@@ -191,25 +188,16 @@ class ParsePrReferencesTests(SimpleTestCase):
         self.assertEqual(parse_pr_references("", "x" * 70_000 + " Closes HK-1"), {})
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class PrReferenceWebhookTests(DeliveryBase):
     def setUp(self):
         super().setUp()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
         self.user.auto_close_on_pr_merge = True
         self.user.save(update_fields=["auto_close_on_pr_merge"])
 
     def _post(self, payload):
-        body = json.dumps(payload).encode()
-        res = self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
+        res = post_app_event(self.client, "pull_request", payload)
         self.assertEqual(res.status_code, 200, res.content)
         return res
 

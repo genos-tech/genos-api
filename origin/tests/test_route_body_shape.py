@@ -71,7 +71,6 @@ EXEMPT = {
     "origin.views.common.auth_views.ResendVerificationView": "serializer 400",
     # Authenticated by a signature over the RAW body; the sender is answered, not judged.
     "origin.views.common.billing_views.StripeWebhookView": "Stripe signature",
-    "origin.views.common.github_views.GithubWebhookView": "GitHub signature",
     "origin.views.common.github_app_webhook_views.GithubAppWebhookView": "GitHub signature",
     "origin.views.chat.huddle_views.HuddleWebhookView": "LiveKit signature",
     # MIP-2271: GitHub secret scanning; signature over the raw body, a signed non-array is a 400.

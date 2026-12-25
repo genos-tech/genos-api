@@ -56,8 +56,7 @@ class GithubAppInstallationTeam(models.Model):
 
     One installation can serve several teams (a person in two teams links it twice), and a team
     can hold several installations (a personal account and an organization). The pair is unique.
-    `linked_by` is informational, like `GithubWebhookRegistration.registered_by`: the link belongs
-    to the team, so it stays when that person leaves.
+    `linked_by` is informational: the link belongs to the team, so it stays when that person leaves.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

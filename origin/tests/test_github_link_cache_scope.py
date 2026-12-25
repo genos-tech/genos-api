@@ -28,11 +28,12 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
-from origin.tests.test_github_webhook import WEBHOOK_SECRET, _pr_payload, _sign
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
+from origin.tests.test_github_webhook import _pr_payload
 from origin.views.common import github_views
 from origin.views.common.github_views import (
     _CredentialSet,
@@ -133,6 +134,7 @@ class World:
         )
 
 
+@override_settings(**APP_SETTINGS)
 class GithubLinkCacheBase(TestCase):
     def setUp(self):
         cache.clear()
@@ -165,6 +167,7 @@ class GithubLinkCacheBase(TestCase):
             code="GEN",
         )
         for u in (self.user_a, self.user_b):
+            TeamMembers.objects.get_or_create(team=self.team, attendee=u)
             ProjectMembers.objects.create(team=self.team, project=self.project, attendee=u)
         self.task = TaskMaster.objects.create(
             team=self.team,
@@ -189,9 +192,7 @@ class GithubLinkCacheBase(TestCase):
             scopes=["repo"],
             access_token_encrypted="x",
         )
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="rocket", hook_id=1, registered_by=self.user_a
-        )
+        link_app_repo(self.team, "acme/rocket", linked_by=self.user_a)
         self.client_a = APIClient()
         self.client_a.force_authenticate(user=self.user_a)
         self.client_b = APIClient()
@@ -222,15 +223,7 @@ class GithubLinkCacheBase(TestCase):
 
     def post_webhook(self, action="opened", url=PR_URL, head=BRANCH):
         payload = _pr_payload(action=action, merged=False, html_url=url, head_ref=head)
-        body = json.dumps(payload).encode()
-        with override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET):
-            return APIClient().post(
-                "/api/v2/github/webhook/",
-                data=body,
-                content_type="application/json",
-                HTTP_X_HUB_SIGNATURE_256=_sign(body),
-                HTTP_X_GITHUB_EVENT="pull_request",
-            )
+        return post_app_event(APIClient(), "pull_request", payload)
 
     @contextmanager
     def clock(self):
@@ -633,9 +626,7 @@ class TestWebhookEventsDropTheCaches(GithubLinkCacheBase):
         self.assertEqual(self.pulls(self.client_a)[0]["state"], "closed")
 
     def test_an_event_for_another_repo_leaves_these_entries(self):
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="other", hook_id=2, registered_by=self.user_a
-        )
+        link_app_repo(self.team, "acme/other", linked_by=self.user_a)
         self.pulls(self.client_a)
         self.assertEqual(self.world.calls_by(TOK_A, "pulls", "/acme/rocket/"), 1)
         self.post_webhook("opened", url="https://github.com/acme/other/pull/3", head="x")

@@ -102,9 +102,9 @@ NOT_READ_BY_A_JOB = {
         EMAIL_NOTIFICATIONS_ENABLED EMAIL_NOTIFY_AWAY_MINUTES EMAIL_NOTIFY_COOLDOWN_MINUTES
         RESEND_API_KEY
     """),
-    "connecting GitHub and its webhooks (a job only uses a connection that exists)": _names("""
+    "connecting GitHub (a job only uses a connection that exists)": _names("""
         BACKEND_BASE_URL GITHUB_CONNECT_REPO_SCOPE_REMOVED GITHUB_OAUTH_CLIENT_ID
-        GITHUB_OAUTH_CLIENT_SECRET GITHUB_WEBHOOK_SECRET
+        GITHUB_OAUTH_CLIENT_SECRET
     """),
     "the GitHub App, off on the tick (2026-11-27): a scheduled skill's pull request tools use the "
     "member's GitHub OAuth connection": _names("""
