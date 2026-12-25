@@ -67,6 +67,7 @@ import logging
 from PIL import Image
 
 from origin.views.utils.heif_rebuild import (
+    PictureShownInPart,
     coded_pixels,
     is_as_large_as_said,
     main_colours,
@@ -362,8 +363,9 @@ def strip_image_metadata(file) -> bool:
     """Take EXIF, XMP and IPTC out of a picture, and the location out of a video, TIFF
     or raw file. `file` is a Django uploaded file.
 
-    Returns True when the file's content was changed. Never raises: any
-    failure keeps the upload as it came and is logged.
+    Returns True when the file's content was changed. Any failure keeps the upload as
+    it came and is logged. The one exception raised is `PictureShownInPart`, for a
+    cropped picture that cannot be cut: such an upload is not to be stored.
     """
     try:
         file.seek(0)
@@ -383,6 +385,8 @@ def strip_image_metadata(file) -> bool:
         data = file.read()
         file.seek(0)
         stripped = _clean(data, fmt)
+    except PictureShownInPart:
+        raise
     except DoesNotParse:
         file.seek(0)
         logger.warning("location not removed: the file does not parse, kept as uploaded")

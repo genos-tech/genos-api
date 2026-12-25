@@ -8,7 +8,7 @@ items, thumbnails, names, groups or boxes of another kind.
 
 A coded item holds one picture: what follows it, or is of another layer, is left out.
 A picture that is shown only in part cannot be cut without decoding it. It is left out,
-or when it is the main picture, stored empty.
+or when it is the main picture, `PictureShownInPart` is raised.
 """
 
 from __future__ import annotations
@@ -68,13 +68,18 @@ _AVC_HIGH = (100, 110, 122, 144)
 _NOTHING = bytes(16)
 
 
+class PictureShownInPart(Exception):
+    """The main picture is shown only in part, and cannot be cut without decoding it."""
+
+
 def _box(kind: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", len(payload) + 8) + kind + payload
 
 
 def rebuild_still(data: bytes, *, without_movie: bool = False) -> bytes | None:
     """The file built again from what is shown of it, or None when it does not parse. A
-    file that moves gives None, or with `without_movie` its still pictures."""
+    file that moves gives None, or with `without_movie` its still pictures. Raises
+    `PictureShownInPart`."""
     try:
         return _File(data, without_movie).build()
     except DoesNotParse:
@@ -417,7 +422,7 @@ class _File:
             raise DoesNotParse
         kept = self._kept()
         if self.primary in self.cut:
-            logger.warning("a picture that is shown only in part is stored empty")
+            raise PictureShownInPart
         coded = _Coded(self)
         parts = {part for _, made in kept.values() for part in made}
         items: list[tuple[int, bytes, bytes]] = []  # the number, type and content of each
@@ -430,9 +435,6 @@ class _File:
                     continue
                 content = _NOTHING  # the others keep their places
             items.append((item, self.types[item], content))
-        if self.primary not in kept:
-            kind = self.types[self.primary]
-            items.append((self.primary, kind if kind in _CODED else b"hvc1", _NOTHING))
         if len(items) > _MOST_ITEMS:
             raise DoesNotParse
         numbers = {item: number for number, (item, *_) in enumerate(items, 1)}

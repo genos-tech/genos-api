@@ -14,7 +14,13 @@ from django.test import SimpleTestCase
 from PIL import Image
 
 from origin.views.utils import image_sanitize
-from origin.views.utils.heif_rebuild import _File, coded_size, rebuild_still, shown_part
+from origin.views.utils.heif_rebuild import (
+    PictureShownInPart,
+    _File,
+    coded_size,
+    rebuild_still,
+    shown_part,
+)
 from origin.views.utils.image_heif import _boxes, blank_heif_metadata
 from origin.views.utils.image_sanitize import detect_format, strip_image_metadata
 
@@ -90,12 +96,12 @@ class ShownPicturesOnlyTests(SimpleTestCase):
         self.assertNotIn(b"Secret", out)
         self.assertIn(_scan(_JPEG), out)
 
-    def test_a_picture_shown_in_part_is_stored_empty(self):
+    def test_a_picture_shown_in_part_is_refused(self):
         for kind, _ in self._each(("half", None)):
             data = _still(kind, properties=_ispe(128, 64) + _HALF, has={1: (3, 2, 4)})
-            with self.assertLogs("origin.views.utils.heif_rebuild", level="WARNING"):
-                out = self._clean(kind, data)
-            self.assertNotIn(_bytes(kind), out)
+            f = _file("a.heic" if kind == "HEIF" else "a.avif", data)
+            with self.assertRaises(PictureShownInPart):
+                strip_image_metadata(f)
 
     def test_the_parts_of_a_picture_shown_in_part_are_left_out(self):
         for kind, _ in self._each(("tiles", None)):
@@ -111,8 +117,8 @@ class ShownPicturesOnlyTests(SimpleTestCase):
                     properties=_ispe(128, 64) + _HALF,
                     has={1: (3, 4), 2: (3, 2)},
                 )
-                self.assertIn(_bytes(kind), data)
-                self.assertNotIn(_bytes(kind), rebuild_still(data))
+                with self.assertRaises(PictureShownInPart):
+                    rebuild_still(data)
 
     def test_a_few_pixels_that_an_encoder_adds_are_no_crop(self):
         clap = _box(b"clap", struct.pack(">IIIIiIiI", 124, 1, 120, 1, -2, 1, -4, 1))
@@ -262,12 +268,16 @@ class ShownPicturesOnlyTests(SimpleTestCase):
         self.assertIn(picture, out)
         self.assertNotIn(b"Secret", out)
 
-    def test_an_overlay_that_shows_a_part_of_a_picture_is_stored_empty(self):
+    def test_an_overlay_that_shows_a_part_of_a_picture_is_refused(self):
         for left, shown in ((0, True), (-32, False), (32, False)):
             with self.subTest(left):
                 overlay = bytes(10) + struct.pack(">HHhh", 64, 64, left, 0)
                 data = _heic(b"iovl", b"hvc1", held={1: overlay}, hidden=(2,), tiles=(2,))
-                self.assertEqual(_PICTURE in rebuild_still(data), shown)
+                if shown:
+                    self.assertIn(_PICTURE, rebuild_still(data))
+                else:
+                    with self.assertRaises(PictureShownInPart):
+                        rebuild_still(data)
 
     def test_a_grid_much_smaller_than_its_tiles(self):
         for kind, _ in self._each(("one tile", None)):
@@ -288,7 +298,11 @@ class ShownPicturesOnlyTests(SimpleTestCase):
                         held={2: _bytes(kind)},
                     )
                     self.assertEqual(blank_heif_metadata(data, known_only=True) is not None, known)
-                    self.assertEqual(_bytes(kind) in rebuild_still(data), shown)
+                    if shown:
+                        self.assertIn(_bytes(kind), rebuild_still(data))
+                    else:
+                        with self.assertRaises(PictureShownInPart):
+                            rebuild_still(data)
 
     def test_a_crop_that_says_nothing_is_no_crop(self):
         for clap in ((64, 1, 64, 1, 0, 0, 0, 1), (0, 1, 64, 1, 0, 1, 0, 1)):
