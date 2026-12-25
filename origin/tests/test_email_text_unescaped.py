@@ -51,6 +51,10 @@ CASES = {
         {"user_name": NASTY, "verify_url": LINK, "expiry_hours": 24},
         [NASTY, LINK],
     ),
+    "signup_choose_password": (
+        {"user_name": NASTY, "choose_url": LINK, "expiry_hours": 24},
+        [NASTY, LINK],
+    ),
     "ai_cost_report": ({"window": NASTY, "body": NASTY}, [NASTY]),
     "credential_created": (
         {

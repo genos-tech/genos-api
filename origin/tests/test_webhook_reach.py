@@ -73,6 +73,19 @@ class WhatIsSentTests(ReachBase):
                 self.assertEqual(self.send(event, project_id=self.closed.project_id), 0)
                 self.assertEqual(self.send(event, project_id=None), 0)
 
+    def test_an_account_that_is_cut_off_sends_nothing(self):
+        for maker in (self.user2, self.user):  # an editor, and the owner of the team
+            with self.subTest(maker=maker.username):
+                hook = self.endpoint(EVENT_TASK_CREATED, maker=maker)
+                ProjectMembers.objects.get_or_create(
+                    team=self.team, project=self.open, attendee=maker
+                )
+                self.assertEqual(self.send(EVENT_TASK_CREATED, project_id=self.open.project_id), 1)
+                CustomUser.objects.filter(pk=maker.pk).update(is_active=False)
+                self.assertEqual(self.send(EVENT_TASK_CREATED, project_id=self.open.project_id), 0)
+                hook.refresh_from_db()
+                self.assertFalse(hook.is_active)
+
     def test_a_named_project_ends_when_the_maker_leaves_it(self):
         self.endpoint(EVENT_TASK_CREATED, project_ids=[self.open.project_id])
         self.assertEqual(self.send(EVENT_TASK_CREATED, project_id=self.open.project_id), 1)
