@@ -38,7 +38,8 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 
 from origin.search_engine.agent.tools.base import ToolContext
-from origin.services import briefing, report_ai, report_memory
+from origin.services import briefing, report_ai, report_memory, report_words
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import (
     AI_EFFORT_KEY,
     Job,
@@ -50,8 +51,10 @@ from origin.services.schedule_jobs.report_kit import (
     Links,
     ai_sentences_on,
     arrange,
+    by_words,
     clip,
     dedupe_tasks,
+    event_words,
     in_order,
     item,
     more,
@@ -65,22 +68,11 @@ DEFAULT_CHANGED_HOURS = 24
 EFFORT_DEFAULT = "low"
 
 
-# What each section is, for the card (MIP-1208). "Changed in the last N hours" carries N.
-_SECTION_KEYS = {
-    "Start with": "start_with",
-    "Overdue": "overdue",
-    "Due today": "due_today",
-    "To-dos for today": "todos_today",
-    "To-dos left over from earlier": "todos_earlier",
-    "On your calendar": "calendar",
-    "Waiting on you": "waiting_on_you",
-    "You are waiting on others": "waiting_on_others",
-    "Gone quiet": "gone_quiet",
-}
-
+# What each section is, for the card (MIP-1208): its heading is the words of `h_<key>`
+# (`report_words`), in the owner's language.
 
 # Sections whose order is the content: not grouped by project.
-_KEEP_ORDER = ("Start with",)
+_KEEP_ORDER = ("start_with",)
 
 # A task is listed once (MIP-1417): the first of these sections that holds it keeps the row. The
 # briefing's sections overlap (an overdue task that someone commented on is in "Start with",
@@ -99,28 +91,66 @@ _ONE_LINE_PER_TASK = (
 # (the days late, the due date and the priority are chips on the card): saying them again under the
 # row is noise.
 _SHOWN_AS_CHIPS = ("overdue by ", "due today", "due tomorrow", "priority ")
+_CHIP_CODES = ("overdue", "due_today", "due_tomorrow", "priority")
 
 
-def _extra_reasons(reasons: list[str]) -> list[str]:
-    return [r for r in reasons if not r.startswith(_SHOWN_AS_CHIPS)]
+def _extra_reasons(words: Words, row: dict[str, Any]) -> list[str]:
+    reasons = row.get("reasons") or []
+    if words.english:
+        return [r for r in reasons if not r.startswith(_SHOWN_AS_CHIPS)]
+    codes = row.get("reason_codes") or []
+    return [_reason_words(words, c) for c in codes if c["code"] not in _CHIP_CODES]
 
 
-def _task_text(row: dict[str, Any]) -> str:
-    text = f"{row.get('display_id') or 'Task'} · {plain(row.get('title')) or 'untitled'}"
+def _reason_words(words: Words, code: dict[str, Any]) -> str:
+    """One of the briefing's `reason_codes` in words."""
+    kind = code["code"]
+    if kind == "people":
+        return words("r_people", n=code["count"])
+    if kind == "activity":
+        parts = [words(f"r_{key}", n=code[key]) for key in ("comments", "changes") if code.get(key)]
+        since = datetime.fromisoformat(code["since"]).astimezone(code["zone"])
+        return words(
+            "r_activity", parts=words("r_and").join(parts), time=since.strftime("%m-%d %H:%M")
+        )
+    if kind == "importance":
+        parts = [
+            words(key, n=code[field])
+            for field, key in (
+                ("others", "r_from_others"),
+                ("mine", "r_mine"),
+                ("chat", "r_chat"),
+                ("notes", "r_notes"),
+                ("prs", "r_prs"),
+            )
+            if code.get(field)
+        ]
+        parts.append(words("r_days", n=code["days"]))
+        if code.get("trend"):
+            parts.append(words(f"r_{code['trend']}"))
+        return words("list_join").join(parts)
+    return words(f"r_{kind}") if words.has(f"r_{kind}") else str(kind)
+
+
+def _task_text(words: Words, row: dict[str, Any]) -> str:
+    text = (
+        f"{row.get('display_id') or words('task_word')} · "
+        f"{plain(row.get('title')) or words('untitled')}"
+    )
     details = []
     days = row.get("days_until_due")
     if isinstance(days, int):
         if days < 0:
-            details.append(f"{-days} day{'s' if days != -1 else ''} late")
+            details.append(words("days_late", n=-days))
         elif days == 0:
-            details.append("due today")
+            details.append(words("r_due_today"))
         else:
-            details.append(f"due in {days} day{'s' if days != 1 else ''}")
+            details.append(words("due_in", n=days))
     if row.get("priority"):
-        details.append(str(row["priority"]))
+        details.append(str(words.value("priority", row["priority"])))
     if row.get("status"):
-        details.append(str(row["status"]))
-    return f"{text} ({', '.join(details)})" if details else text
+        details.append(str(words.value("status", row["status"])))
+    return f"{text} ({words('list_join').join(details)})" if details else text
 
 
 def _clock(value: Any, zone: ZoneInfo) -> str:
@@ -134,11 +164,11 @@ def _clock(value: Any, zone: ZoneInfo) -> str:
         return ""
 
 
-def _calendar_items(calendar: dict[str, Any], zone: ZoneInfo) -> list[dict[str, Any]]:
+def _calendar_items(words: Words, calendar: dict[str, Any], zone: ZoneInfo) -> list[dict[str, Any]]:
     out = []
     for event in calendar.get("events") or []:
-        title = plain(event.get("summary")) or "Busy"
-        when = "All day" if event.get("all_day") else _clock(event.get("start"), zone)
+        title = plain(event.get("summary")) or words("busy")
+        when = words("all_day") if event.get("all_day") else _clock(event.get("start"), zone)
         link = event.get("html_link")
         out.append(
             item(
@@ -150,61 +180,77 @@ def _calendar_items(calendar: dict[str, Any], zone: ZoneInfo) -> list[dict[str, 
     return out
 
 
-def _mention_item(entry: dict[str, Any], links: Links) -> dict[str, Any]:
-    who = plain(entry.get("from")) or "someone"
+def _mention_item(words: Words, entry: dict[str, Any], links: Links) -> dict[str, Any]:
+    who = plain(entry.get("from")) or words("someone")
     snippet = plain(entry.get("text"))
     source = entry.get("source")
+
+    def quoted(line: str) -> str:
+        return words("with_quote", line=line, text=snippet) if snippet else line
+
     if source == "chat":
-        where = plain(entry.get("chat_title")) or "a chat"
+        where = plain(entry.get("chat_title")) or words("a_chat")
         link = links.chat(entry.get("chat_type"), entry.get("chat_id"), entry.get("thread_id"))
     elif source in ("task", "task_comment"):
-        where = f"{entry.get('display_id') or 'a task'} {plain(entry.get('title'))}".strip()
-        text = f"{who} mentioned you in {where}"
+        where = f"{entry.get('display_id') or words('a_task')} {plain(entry.get('title'))}".strip()
         return links.task_item(
-            f"{text}: {snippet}" if snippet else text,
+            quoted(words("mentioned_in", who=who, where=where)),
             entry.get("task_id"),
-            f"{who} mentioned you: {snippet}" if snippet else f"{who} mentioned you",
+            quoted(words("mentioned", who=who)),
         )
     elif source == "note":
-        where = plain(entry.get("title")) or "a note"
+        where = plain(entry.get("title")) or words("a_note")
         link = links.note(entry.get("note_type"), entry.get("note_id"))
     else:
         where, link = "Genos", None
-    text = f"{who} mentioned you in {where}"
-    return item(f"{text}: {snippet}" if snippet else text, link, "mention")
+    return item(quoted(words("mentioned_in", who=who, where=where)), link, "mention")
 
 
-def _changed_item(row: dict[str, Any], links: Links) -> dict[str, Any]:
+def _changed_item(words: Words, row: dict[str, Any], links: Links) -> dict[str, Any]:
     kind = row.get("type")
-    title = plain(row.get("title")) or "untitled"
+    title = plain(row.get("title")) or words("untitled")
     if kind == "task":
-        label, link = f"{row.get('display_id') or 'Task'} · {title}", None
+        label, link = f"{row.get('display_id') or words('task_word')} · {title}", None
     elif kind == "note":
-        label, link = f"Note · {title}", links.note(row.get("note_type"), row.get("note_id"))
+        label = words("change_note", title=title)
+        link = links.note(row.get("note_type"), row.get("note_id"))
     else:
-        label = f"Thread in {title}"
+        label = words("change_thread", title=title)
         link = links.chat(row.get("chat_type"), row.get("chat_id"), row.get("thread_id"))
     events = row.get("events") or []
     latest = events[-1] if events else {}
-    by = plain(latest.get("by")) or "someone"
-    what = latest.get("summary") or latest.get("what") or "changed"
-    said = f"{what} by {by}"
+    said = by_words(words, event_words(words, latest), plain(latest.get("by")) or "someone")
     if (row.get("events_total") or 0) > 1:
-        said += f" (+{row['events_total'] - 1} more)"
+        said = words("more_times", said=said, n=row["events_total"] - 1)
     text = f"{label}: {said}"
     if kind == "task":
         return links.task_item(text, row.get("task_id"), said)
     return item(text, link, "note" if kind == "note" else "chat")
 
 
+def _request_text(words: Words, request: dict[str, Any]) -> str:
+    kind = request.get("type")
+    named = f"req_{kind}"
+    if not kind:
+        kind = words("request")
+    elif not words.english and words.has(named):
+        kind = words(named)
+    text = words("request_from", kind=kind, who=plain(request.get("from")) or words("someone"))
+    if request.get("text"):
+        return words("with_quote", line=text, text=plain(request.get("text")))
+    return text
+
+
 def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     now = timezone.now()
     hours = int(params.get("changed_hours", DEFAULT_CHANGED_HOURS))
+    words = report_words.owner(ctx.user_id)
     data = briefing.build_briefing(
         ctx,
         since=(now - timedelta(hours=hours)).isoformat(),
         project_id=params.get("project_id"),
         now=now,
+        structured=not words.english,
     )
     zone = ZoneInfo(data["window"]["time_zone"])
     agenda, waiting, others = data["agenda"], data["waiting_on_me"], data["waiting_on_others"]
@@ -260,7 +306,7 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         return len(rows) - len(kept(rows))
 
     def tasks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [links.task_item(_task_text(r), r["task_id"]) for r in kept(rows)]
+        return [links.task_item(_task_text(words, r), r["task_id"]) for r in kept(rows)]
 
     # One sentence of context for the tasks the report lists, in the order the report values them.
     ai = report_ai.Sentences()
@@ -280,7 +326,11 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     sections: list[ReportSection] = []
 
     def add(
-        heading: str, items: list[dict[str, Any]], total: int | None = None, noun: str = ""
+        key: str,
+        items: list[dict[str, Any]],
+        total: int | None = None,
+        noun: str = "",
+        **heading: object,
     ) -> None:
         if not items:
             return
@@ -288,33 +338,34 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         # its order. "Start with" keeps the briefing's rank order instead (MIP-1236): the
         # ranking is the point of that section. The "and N more" line is added after, so it
         # stays last.
-        shown = (in_order if heading in _KEEP_ORDER else arrange)(list(items), today)
+        shown = (in_order if key in _KEEP_ORDER else arrange)(list(items), today)
         if total is not None and total > len(shown):
-            shown.append(more(total - len(shown), noun))
-        section: ReportSection = {"heading": heading, "items": shown}
-        key = _SECTION_KEYS.get(heading) or ("changed" if heading.startswith("Changed in") else "")
-        if key:
-            section["key"] = key
-        sections.append(section)
+            shown.append(more(total - len(shown), noun, words))
+        name = "h_changed_hours" if key == "changed" else f"h_{key}"
+        sections.append({"heading": words(name, **heading), "items": shown, "key": key})
 
+    zoned = [
+        {**t, "reason_codes": [{**c, "zone": zone} for c in t.get("reason_codes") or []]}
+        for t in data["suggested_next"]
+    ]
     start = [
         links.task_item(
-            f"{_task_text(t)}: {'; '.join(extra)}" if extra else _task_text(t),
+            f"{_task_text(words, t)}: {'; '.join(extra)}" if extra else _task_text(words, t),
             t["task_id"],
             "; ".join(extra),
         )
-        for t in kept(data["suggested_next"])
-        for extra in [_extra_reasons(t.get("reasons") or [])]
+        for t in kept(zoned)
+        for extra in [_extra_reasons(words, t)]
     ]
-    add("Start with", start)
+    add("start_with", start)
     add(
-        "Overdue",
+        "overdue",
         tasks(agenda["overdue"]),
         agenda["overdue_count"] - held_in(agenda["overdue"]),
         "overdue tasks",
     )
     add(
-        "Due today",
+        "due_today",
         tasks(agenda["due_today"]),
         agenda["due_today_count"] - held_in(agenda["due_today"]),
         "tasks due today",
@@ -322,10 +373,10 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
 
     todo_date = agenda["local_date"]
     add(
-        "To-dos for today",
+        "todos_today",
         [
             item(
-                plain(t.get("title")) or "untitled",
+                plain(t.get("title")) or words("untitled"),
                 links.todo(todo_date, t.get("item_id")),
                 "todo",
             )
@@ -334,10 +385,14 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         ],
     )
     add(
-        "To-dos left over from earlier",
+        "todos_earlier",
         [
             item(
-                f"{plain(t.get('title')) or 'untitled'} (from {t.get('local_date')})",
+                words(
+                    "from_date",
+                    text=plain(t.get("title")) or words("untitled"),
+                    date=t.get("local_date"),
+                ),
                 links.todo(t.get("local_date"), t.get("item_id")),
                 "todo",
             )
@@ -355,25 +410,22 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         if "is not connected" not in note:
             # Connected but Calendar access was never granted is a state the member can fix, so
             # the line says where; anything else is "could not be read".
-            line = (
-                "Not shown: Calendar access has not been granted (Settings → Integrations)."
-                if "access hasn't been granted" in note
-                else "Not shown: the calendar could not be read right now."
+            line = words(
+                "cal_no_access" if "access hasn't been granted" in note else "cal_unreadable"
             )
-            add("On your calendar", [item(line)])
+            add("calendar", [item(line)])
             notice = sections[-1]
     else:
-        add("On your calendar", _calendar_items(calendar, zone))
+        add("calendar", _calendar_items(words, calendar, zone))
 
     requests = [
         item(
-            f"{r.get('type') or 'Request'} from {plain(r.get('from')) or 'someone'}"
-            + (f": {plain(r.get('text'))}" if r.get("text") else ""),
+            _request_text(words, r),
             kind="request",
         )
         for r in waiting["requests"]
     ]
-    waiting_items = requests + [_mention_item(m, links) for m in waiting["mentions"]]
+    waiting_items = requests + [_mention_item(words, m, links) for m in waiting["mentions"]]
     # The briefing lists at most MAX_LIST of each and does not count the rest, so a full
     # list may be a partial one: say so instead of letting the overflow go unseen.
     waiting_capped = (
@@ -381,41 +433,45 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         or len(waiting["mentions"]) >= briefing.MAX_LIST
     )
     if waiting_capped:
-        waiting_items.append(item("There may be more: open Genos to see them all."))
-    add("Waiting on you", waiting_items)
+        waiting_items.append(item(words("there_may_be_more")))
+    add("waiting_on_you", waiting_items)
 
     add(
-        f"Changed in the last {hours} hours",
-        [_changed_item(c, links) for c in changed["items"]],
+        "changed",
+        [_changed_item(words, c, links) for c in changed["items"]],
         changed["total"],
         "changed items",
+        n=hours,
     )
+
+    def waiting_for(row: dict[str, Any]) -> str:
+        names = words("list_join").join(
+            f"{e['display_id']} ({plain(e.get('assignee')) or words('nobody_yet')})"
+            for e in row.get("waiting_for") or []
+        )
+        return words("waiting_for", names=names)
+
     blocked = [
         links.task_item(
-            f"{t.get('display_id')} · {plain(t.get('title'))}: waiting for "
-            + ", ".join(
-                f"{e['display_id']} ({plain(e.get('assignee')) or 'nobody yet'})"
-                for e in t.get("waiting_for") or []
-            ),
+            f"{t.get('display_id')} · {plain(t.get('title'))}: {waiting_for(t)}",
             t["task_id"],
-            "waiting for "
-            + ", ".join(
-                f"{e['display_id']} ({plain(e.get('assignee')) or 'nobody yet'})"
-                for e in t.get("waiting_for") or []
-            ),
+            waiting_for(t),
         )
         for t in kept(others["blocked_tasks"])
     ]
+
     # Tasks the member made and handed to someone else (MIP-1538): the briefing's `delegated`,
     # capped at `MAX_LIST` and counted past it. The two never overlap: a blocked task is one the
     # member holds, a handed-over one is held by somebody else.
+    def with_person(row: dict[str, Any]) -> str:
+        return words("with_person", name=plain(row.get("assignee")) or words("someone"))
+
     handed_over = [
         links.task_item(
-            f"{t.get('display_id')} · {plain(t.get('title'))}: with "
-            f"{plain(t.get('assignee')) or 'someone'}"
-            + (f" ({t['status']})" if t.get("status") else ""),
+            f"{t.get('display_id')} · {plain(t.get('title'))}: {with_person(t)}"
+            + (f" ({words.value('status', t['status'])})" if t.get("status") else ""),
             t["task_id"],
-            f"with {plain(t.get('assignee')) or 'someone'}",
+            with_person(t),
         )
         for t in kept(others["delegated"])
     ]
@@ -423,49 +479,49 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     # what it counted beyond the rows it listed, less the ones held back as unchanged.
     unlisted = max(0, others["delegated_total"] - len(others["delegated"]))
     add(
-        "You are waiting on others",
+        "waiting_on_others",
         blocked + handed_over,
         len(blocked) + len(handed_over) + unlisted,
         "handed-over tasks",
     )
     add(
-        "Gone quiet",
+        "gone_quiet",
         [
             links.task_item(
-                f"{_task_text(t)}: untouched for {t['days_idle']} days",
+                f"{_task_text(words, t)}: {words('untouched', n=t['days_idle'])}",
                 t["task_id"],
-                f"untouched for {t['days_idle']} days",
+                words("untouched", n=t["days_idle"]),
             )
             for t in kept(data["stale_mine"])
         ],
     )
 
-    counts = [
-        (agenda["overdue_count"], "overdue"),
-        (agenda["due_today_count"], "due today"),
-        (len(waiting["requests"]) + len(waiting["mentions"]), "waiting on you"),
-    ]
+    waiting_n = len(waiting["requests"]) + len(waiting["mentions"])
     said = [
-        f"{n}{'+' if label == 'waiting on you' and waiting_capped else ''} {label}"
-        for n, label in counts
+        words(key, n=f"{n}+" if key == "n_waiting" and waiting_capped else n)
+        for n, key in (
+            (agenda["overdue_count"], "n_overdue"),
+            (agenda["due_today_count"], "n_due_today"),
+            (waiting_n, "n_waiting"),
+        )
         if n
     ]
-    summary = f"{', '.join(said)}." if said else "Nothing is overdue, due today or waiting on you."
+    summary = words("list_join").join(said) + words("full_stop") if said else words("nothing_due")
     if verdict.same:
-        summary += f" {verdict.same} unchanged since your last report."
+        summary += f" {words('unchanged', n=verdict.same)}"
     if verdict.quieted:
-        summary += f" {verdict.quieted} quieted by you."
+        summary += f" {words('quieted', n=verdict.quieted)}"
     if ai_sentences_on(params) and ai.skipped == report_ai.llm.SKIP_NO_CREDITS:
-        summary += " AI notes were left out: you have no AI credits left this month."
+        summary += f" {words('notes_left_credits')}"
     if ai_sentences_on(params) and ai.skipped == report_ai.llm.SKIP_MONTHLY_LIMIT:
-        summary += " AI notes were left out: Genos AI has reached its monthly limit."
+        summary += f" {words('notes_left_limit')}"
     sections = dedupe_tasks(sections, _ONE_LINE_PER_TASK)
     # A headline chip is named by the section it counts (the card reads the name off the section's
     # heading). When every task of a section is already listed under "Start with", the section is
     # gone and its chip would be a bare number, so it goes too: the summary line still says it.
     listed = {s.get("key") for s in sections}
     report: Report = {
-        "title": f"What to do today, {agenda['local_date']}",
+        "title": words("today_title", date=agenda["local_date"]),
         "summary": clip(summary),
         "sections": sections,
         # Nothing to act on: no section, or only the line saying the calendar could not be read.

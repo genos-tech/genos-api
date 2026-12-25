@@ -22,9 +22,10 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember, Message
 from origin.search_engine.agent.tools.base import ToolContext
+from origin.services import report_words
 from origin.services.channel_scope import chat_member_q
 from origin.services.schedule_jobs import AUDIENCE_KEY, Job, Report, register_job
-from origin.services.schedule_jobs.report_kit import Links, counted, item, more, span
+from origin.services.schedule_jobs.report_kit import Links, item, more, span
 
 DEFAULT_HOURS = 24
 MAX_LIST = 8
@@ -116,28 +117,35 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
             .filter(n__gte=MIN_BUSY)
             .order_by("-n", "channel_id")
         )
+    words = report_words.owner(ctx.user_id)
     rows = [
         item(
-            f"{chats[b['channel_id']].title}: {b['n']} messages from {b['people']} "
-            f"{'person' if b['people'] == 1 else 'people'}",
+            words(
+                "chat_row",
+                title=chats[b["channel_id"]].title,
+                n=b["n"],
+                people=words("people", n=b["people"]),
+            ),
             Links.chat("gm", chats[b["channel_id"]].id),
             "chat",
         )
         for b in busy[:MAX_LIST]
     ]
     if len(busy) > len(rows):
-        rows.append(more(len(busy) - len(rows), "chats"))
+        rows.append(more(len(busy) - len(rows), "chats", words))
     return {
-        "title": "Group chat catch-up",
+        "title": words("chats_title"),
         "summary": (
-            f"{counted(len(busy), 'busy group chat')} in the last {span(hours)}."
+            words(
+                "chats_summary",
+                chats=words("busy_chats", n=len(busy)),
+                span=span(hours, words),
+            )
             if busy
-            else f"No group chat was busy in the last {span(hours)}."
+            else words("chats_nothing", span=span(hours, words))
         ),
         # The section's key is the headline chip's key, so the chip is named by the heading.
-        "sections": [{"heading": "Busy group chats", "key": "chats", "items": rows}]
-        if rows
-        else [],
+        "sections": [{"heading": words("h_chats"), "key": "chats", "items": rows}] if rows else [],
         "stats": [{"key": "chats", "count": len(busy)}] if busy else [],
         "quiet": not busy,
     }

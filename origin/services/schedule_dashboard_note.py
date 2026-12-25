@@ -27,7 +27,7 @@ from django.db import transaction
 from origin.models.common.schedule_models import PAUSE_NOTE, MemberSchedule
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.note_access import load_readable_note
-from origin.services import dashboard_page, html_notes
+from origin.services import dashboard_page, html_notes, report_words
 from origin.services.schedule_dashboards import in_team_space
 from origin.services.schedule_delivery import _run_key
 from origin.services.schedule_jobs import Report
@@ -136,10 +136,11 @@ def deliver_note(
             MemberSchedule.objects.filter(pk=sched.pk).update(output=output)
             sched.output = output
     link = note_path(note_id, team=in_team_space(ctx.user_id, ctx.team_id, note_id))
+    words = report_words.owner(sched.user_id)
     head = {
-        "heading": "Dashboard page",
+        "heading": words("dash_page"),
         "key": "items",
-        "items": [{"text": "Open the dashboard page", "link": link, "kind": "note"}],
+        "items": [{"text": words("dash_open"), "link": link, "kind": "note"}],
     }
     # `page_link` makes the Inbox item a pointer to the page (MIP-2419). The sections stay for a
     # chat target, whose notice and item count are built from the whole report.
