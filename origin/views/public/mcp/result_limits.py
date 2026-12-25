@@ -348,7 +348,7 @@ HINTS: dict[str, str] = {
     "list_tasks": "Pass `cursor` (the `next_cursor` of the answer) for the rows after the last one shown, or narrow with project_id, status, assignee_id, milestone_id or due_from/due_to.",
     "list_my_tasks": "Pass a smaller `limit`, or `delivery` to list only tasks with a branch or PR.",
     "list_projects": "Pass `cursor` (the `next_cursor` of the answer) for the next page, or narrow with `name_filter`.",
-    "list_milestones": "Pass a smaller `limit`, or narrow with project_id, status or assignee_id.",
+    "list_milestones": "Pass `offset` (the `next_offset` of the answer), with the same filters, for the rows after the last one shown, or narrow with folder, project_id, status or assignee_id.",
     "get_milestone_summary": "Read the dropped rows with list_tasks and this milestone_id (status Open for ready_now, WIP for in_progress, Pending for pending, Blocked or Open for blocked), following its `next_cursor`.",
     "list_sprints": "Pass a smaller `limit`, or narrow with project_id or status.",
     "get_sprint_summary": "Ask for one sprint at a time with sprint_id.",
@@ -652,6 +652,9 @@ def _drop_items(work: Any, excess: int, tool: str, cuts: Cuts) -> bool:
         work["has_more"] = True
         work["next_cursor"] = items[0]["message_id"]
         cuts.next_cursor = None
+    elif tool == "list_milestones" and path == "milestones":
+        # The tool pages by offset: the next page starts after the last row still shown.
+        work["next_offset"] = work.get("offset", 0) + len(items)
     elif not from_start and isinstance(work, dict) and path in work:
         # The tool's own cursor (`list_tasks`, `list_my_chats`) points past the
         # items it listed, and the ones just dropped came before it: left as it is, a client that
