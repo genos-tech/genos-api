@@ -57,6 +57,8 @@ def _passes(doc, clause):
     should = body.get("should")
     if any(_passes(doc, c) for c in must_not):
         return False
+    if not all(_passes(doc, c) for c in body.get("filter", [])):
+        return False
     return should is None or any(_passes(doc, c) for c in should)
 
 

@@ -26,7 +26,8 @@ answer as an id of nothing.
 With `per_message` (MIP-3747) the answer has one row per message, newest first, with every word of
 the query in that message, plus `sender_id`, `sender_name`, `sent_at`, `is_thread_reply` and a
 top-level `has_more`. It is a search by words only, so `use_vector` and the score thresholds do
-not apply. See `message_search`.
+not apply. Inside a project chat, the task comments its threads show are results too, each as the
+thread message that shows it (MIP-3761). See `message_search`.
 
 The answer carries `"indexing": true` while the team's index is still being built (a new demo
 workspace, MIP-3244): an empty answer then does not mean there is nothing to find.
