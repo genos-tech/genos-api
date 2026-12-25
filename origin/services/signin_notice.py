@@ -10,6 +10,9 @@ It is not a credential: it opens nothing and only says "this browser signed in h
 first browser of an account is taken as known without a mail, so nobody gets one for signing up.
 A browser that keeps no cookies looks new every time: the same kind of browser from the same
 network is told at most once a day.
+
+The phone app has no cookie: every new phone session is a new sign-in and is told, except the
+account's first sign-in (`after_app_signin`). Renewing a session is not a sign-in.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timezone
+from typing import Optional
 
 from django.conf import settings
 from django.core.cache import cache
@@ -26,6 +30,7 @@ from django.db import IntegrityError, transaction
 
 from apis.request_id import describe_exception
 from origin.models.common.known_browser_models import KnownBrowser
+from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.user_models import CustomUser
 from origin.services import credential_alert, passkeys
 from origin.services.contact_form import support_address
@@ -60,6 +65,7 @@ _COPY: dict[str, dict] = {
             "heading": "Your data was downloaded",
             "body": "A copy of your Genos data was downloaded: {browser}, {when} ({zone}).",
         },
+        "phone_app": "Genos app on iPhone",
         "greeting": "Hi {name},",
         "ok": "If this was you, there is nothing to do.",
         "undo": (
@@ -86,6 +92,7 @@ _COPY: dict[str, dict] = {
             "heading": "データがダウンロードされました",
             "body": "Genos のデータのコピーがダウンロードされました: {browser}、{when} ({zone})",
         },
+        "phone_app": "iPhone の Genos アプリ",
         "greeting": "{name} さん",
         "ok": "ご自身の操作であれば、何もする必要はありません。",
         "undo": (
@@ -110,6 +117,7 @@ _COPY: dict[str, dict] = {
             "heading": "您的数据已被下载",
             "body": "您的 Genos 数据副本已被下载：{browser}，{when}（{zone}）。",
         },
+        "phone_app": "iPhone 上的 Genos 应用",
         "greeting": "{name}，您好：",
         "ok": "如果是您本人操作，无需处理。",
         "undo": (
@@ -135,6 +143,7 @@ _COPY: dict[str, dict] = {
             "heading": "Se descargaron tus datos",
             "body": "Se descargó una copia de tus datos de Genos: {browser}, {when} ({zone}).",
         },
+        "phone_app": "app de Genos para iPhone",
         "greeting": "Hola, {name}:",
         "ok": "Si fuiste tú, no tienes que hacer nada.",
         "undo": (
@@ -162,6 +171,7 @@ _COPY: dict[str, dict] = {
             "heading": "Vos données ont été téléchargées",
             "body": "Une copie de vos données Genos a été téléchargée : {browser}, {when} ({zone}).",
         },
+        "phone_app": "application Genos sur iPhone",
         "greeting": "Bonjour {name},",
         "ok": "Si c'était vous, il n'y a rien à faire.",
         "undo": (
@@ -189,6 +199,7 @@ _COPY: dict[str, dict] = {
             "heading": "आपका डेटा डाउनलोड किया गया",
             "body": "आपके Genos डेटा की एक कॉपी डाउनलोड की गई: {browser}, {when} ({zone})।",
         },
+        "phone_app": "iPhone पर Genos ऐप",
         "greeting": "नमस्ते {name},",
         "ok": "अगर यह आपने किया है, तो कुछ करने की ज़रूरत नहीं है।",
         "undo": (
@@ -214,6 +225,7 @@ _COPY: dict[str, dict] = {
             "heading": "تم تنزيل بياناتك",
             "body": "تم تنزيل نسخة من بياناتك في Genos: {browser}، {when} ({zone}).",
         },
+        "phone_app": "تطبيق Genos على iPhone",
         "greeting": "مرحبًا {name}،",
         "ok": "إذا كنت أنت من فعل ذلك، فلا حاجة لأي إجراء.",
         "undo": (
@@ -261,6 +273,24 @@ def after_signin(request, response, user) -> None:
         logger.exception("sign-in notice failed")
 
 
+def after_app_signin(request, user) -> None:
+    """The phone app opened a new session for `user`. Call it before this sign-in is written to
+    the security log, which is read here for an earlier one. Never raises, like `after_signin`."""
+    if user is None or user.is_demo:
+        return
+    try:
+        signed_in_before = SecurityEvent.objects.filter(
+            actor_id=user.pk, action=SecurityAction.SIGNIN_SUCCEEDED
+        ).exists()
+        # The row stands for this sign-in: a browser used afterwards is not the account's first.
+        with transaction.atomic():
+            not_first = _is_new(user.pk, _hash(secrets.token_urlsafe(32)))
+        if not_first or signed_in_before:
+            _notify(user, SIGNIN, request, phone_app=True)
+    except Exception:  # noqa: BLE001 - see the docstring
+        logger.exception("sign-in notice failed")
+
+
 def data_downloaded(request) -> None:
     _notify(request.user, EXPORT, request)
 
@@ -291,22 +321,24 @@ def _browser(request) -> str:
     return passkeys.device_name(request.META.get("HTTP_USER_AGENT"))
 
 
-def _notify(user, kind: str, request) -> None:
-    pk, browser, moment = user.pk, _browser(request), datetime.now(timezone.utc)
+def _notify(user, kind: str, request, *, phone_app: bool = False) -> None:
+    pk, moment = user.pk, datetime.now(timezone.utc)
+    browser = None if phone_app else _browser(request)
     transaction.on_commit(
         lambda: credential_alert._spawn(lambda: _send(pk, kind, browser, moment)), robust=True
     )
 
 
-def build_message(user, kind: str, *, browser: str, moment: datetime) -> dict:
-    """The subject and the template context, in the person's language. Sends nothing."""
+def build_message(user, kind: str, *, browser: Optional[str], moment: datetime) -> dict:
+    """The subject and the template context, in the person's language. Sends nothing.
+    `browser` None is the phone app."""
     lang = (getattr(user, "language", None) or "").strip().lower().split("-")[0]
     lang = lang if lang in _COPY else "en"
     copy = _COPY[lang]
     when, zone = stamp_for(user, moment)
     fields = {
         "name": user.username,
-        "browser": browser or "?",
+        "browser": copy["phone_app"] if browser is None else browser or "?",
         "when": when,
         "zone": zone,
         "url": f"{settings.FRONTEND_BASE_URL}/signin",
@@ -328,7 +360,7 @@ def build_message(user, kind: str, *, browser: str, moment: datetime) -> dict:
     }
 
 
-def _send(user_pk, kind: str, browser: str, moment: datetime) -> None:
+def _send(user_pk, kind: str, browser: Optional[str], moment: datetime) -> None:
     try:
         user = CustomUser.objects.filter(pk=user_pk, is_active=True).first()
         if user is None or not user.email:

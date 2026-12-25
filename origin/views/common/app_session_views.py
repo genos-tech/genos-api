@@ -37,7 +37,7 @@ from rest_framework_simplejwt.settings import api_settings as jwt_api_settings
 
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMembers
-from origin.services import app_sessions
+from origin.services import app_sessions, signin_notice
 from origin.services.app_signin import PHONE
 from origin.services.security_events import record_security_event
 from origin.services.throttles import AuthThrottle
@@ -154,6 +154,7 @@ class _AppSignIn(AppSessionRoute):
         response = app_session_response(user, client_id=PHONE)
         if jwt_api_settings.UPDATE_LAST_LOGIN:
             update_last_login(None, user)
+        signin_notice.after_app_signin(request, user)
         record_security_event(
             SecurityAction.SIGNIN_SUCCEEDED,
             request=request,
