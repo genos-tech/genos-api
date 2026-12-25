@@ -1,7 +1,7 @@
 """A client that leaves while the answer is being written.
 
 The request is settled after the worker's last event, so the model call in hand is on the request's
-cost record. A cancelled request posts no credit charge.
+cost record.
 """
 
 import threading
@@ -31,7 +31,7 @@ def _model_call():
 
 @SHADOW_ONLY
 class LeftDuringTheFinalAnswerCostTests(CheapFlushTransactionTestCase):
-    def test_the_call_in_hand_is_on_the_cost_record_and_nothing_is_charged(self):
+    def test_the_call_in_hand_is_on_the_cost_record(self):
         kwargs = {"surface": "ask", "request_id": str(uuid.uuid4()), "user_id": str(uuid.uuid4())}
         spend_recorder.open_request(spend.SpendContext(**kwargs))
         release = threading.Event()
