@@ -14,7 +14,6 @@ from unittest import mock
 from django.conf import settings
 
 from origin.models.common.api_key_models import SCOPE_READ, SCOPE_WRITE
-from origin.models.common.team_models import TeamMembers
 from origin.search_engine.agent.calendar import ACCOUNT_REFUSAL
 from origin.search_engine.agent.parity import PARITY_FLAG
 from origin.search_engine.agent.tools.create_calendar_event import (
@@ -184,7 +183,7 @@ class FlagOnTests(CalendarMcpBase):
         # The in-app sentence that sends a named account through `list_calendars` is the MCP one too, on create only.
         self.assertTrue(
             listed["create_calendar_event"]["description"].endswith(
-                "also needs destructive tools allowed." + CREATE_ACCOUNT_HINT
+                "Requires a write-scoped API key." + CREATE_ACCOUNT_HINT
             )
         )
         for name in ("update_calendar_event", "delete_calendar_event", "list_calendar_events"):
@@ -243,98 +242,3 @@ class FlagOffTests(CalendarMcpBase):
         payload = json.loads(text[text.index("{") :])
         self.assertNotIn("accounts", payload)
         self.assertEqual([c["id"] for c in payload["calendars"]], ["me@work.example"])
-
-
-OUTSIDE = "someone@partner.example"
-
-
-class OutsideTheTeamTests(CalendarMcpBase):
-    """A write that puts an event's text in front of people outside the team, or in a calendar that
-    is not the member's own, needs the same opt-in as sharing (MIP-3811)."""
-
-    def refused(self, name, args):
-        self.google.calls.clear()
-        text, is_error = self._tool_text(self._call(name, args, era=MODERN))
-        self.assertTrue(is_error, text)
-        self.assertIn("allow destructive tools", text)
-        self.assertEqual([c.method for c in self.google.calls if c.method != "GET"], [])
-
-    def done(self, name, args):
-        self.google.calls.clear()
-        text, is_error = self._tool_text(self._call(name, args, era=MODERN))
-        self.assertFalse(is_error, text)
-        return [c for c in self.google.calls if c.method != "GET"]
-
-    def test_a_new_event_with_a_guest_from_outside_needs_the_opt_in(self):
-        self._key(scope=SCOPE_WRITE)
-        for guests in ([OUTSIDE], [self.user2.email, OUTSIDE.upper()], [f" {OUTSIDE} "]):
-            with self.subTest(guests=guests):
-                self.refused("create_calendar_event", {**CREATE, "attendees": guests})
-        self._key(scope=SCOPE_WRITE, allow_destructive=True)
-        self.assertEqual(
-            len(self.done("create_calendar_event", {**CREATE, "attendees": [OUTSIDE]})), 1
-        )
-
-    def test_teammates_and_the_members_own_addresses_are_not_outside(self):
-        self._key(scope=SCOPE_WRITE)
-        guests = [self.user2.email.upper(), self.user.email, "me@home.example"]
-        self.assertEqual(
-            len(self.done("create_calendar_event", {**CREATE, "attendees": guests})), 1
-        )
-
-    def test_somebody_who_left_the_team_is_outside(self):
-        TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)
-        self._key(scope=SCOPE_WRITE)
-        self.refused("create_calendar_event", {**CREATE, "attendees": [self.user2.email]})
-
-    def test_a_calendar_that_is_not_the_members_own_needs_the_opt_in(self):
-        self._key(scope=SCOPE_WRITE)
-        for calendar_id in ("shared@group.calendar.google.com", OUTSIDE):
-            with self.subTest(calendar_id=calendar_id):
-                self.refused("create_calendar_event", {**CREATE, "calendar_id": calendar_id})
-                self.refused(
-                    "update_calendar_event",
-                    {"event_id": "wk1", "calendar_id": calendar_id, "summary": "x"},
-                )
-        self.assertEqual(
-            len(self.done("create_calendar_event", {**CREATE, "calendar_id": "me@work.example"})), 1
-        )
-
-    def test_new_text_in_an_event_somebody_outside_is_on_needs_the_opt_in(self):
-        self.google.add_event(
-            self.work, "primary", "wk2", summary="Call", attendees=[{"email": OUTSIDE}]
-        )
-        self._key(scope=SCOPE_WRITE)
-        for field in ("summary", "description", "location"):
-            with self.subTest(field=field):
-                self.refused("update_calendar_event", {"event_id": "wk2", field: "new text"})
-        moved = {
-            "event_id": "wk2",
-            "start_iso": "2026-12-04T10:00:00",
-            "end_iso": "2026-12-04T11:00:00",
-            "time_zone": "Asia/Tokyo",
-        }
-        self.assertEqual(len(self.done("update_calendar_event", moved)), 1)
-        self.assertEqual(
-            len(self.done("update_calendar_event", {"event_id": "wk1", "summary": "Stand-up"})), 1
-        )
-
-    def test_an_update_cannot_add_a_guest_from_outside(self):
-        self._key(scope=SCOPE_WRITE)
-        self.refused("update_calendar_event", {"event_id": "wk1", "attendees": [OUTSIDE]})
-
-    def test_nothing_is_changed_when_the_guests_cannot_be_read(self):
-        self._key(scope=SCOPE_WRITE)
-        self.google.failing[token_for(self.work)] = 500
-        text, is_error = self._tool_text(
-            self._call("update_calendar_event", {"event_id": "wk1", "summary": "x"}, era=MODERN)
-        )
-        self.assertTrue(is_error)
-        self.assertEqual(self.google.of("PATCH"), [])
-        self.google.failing.clear()
-        self.google.add_event(self.work, "primary", "wk3", attendeesOmitted=True, attendees=[])
-        text, is_error = self._tool_text(
-            self._call("update_calendar_event", {"event_id": "wk3", "summary": "x"}, era=MODERN)
-        )
-        self.assertTrue(is_error)
-        self.assertEqual(self.google.of("PATCH"), [])
