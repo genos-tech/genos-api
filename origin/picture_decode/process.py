@@ -1,0 +1,104 @@
+"""Run `child` for one picture: one at a time on the machine, held in memory and time."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from origin.picture_decode import child
+
+logger = logging.getLogger(__name__)
+
+# The most data the child holds. The largest picture that is decoded fits; see the
+# measurements in `origin/tests/test_picture_decode.py`.
+MEMORY_BYTES = 768 * 1024 * 1024
+# Addresses are also held for code and for memory that is only set aside.
+ADDRESS_SPACE_BYTES = 3 * 1024 * 1024 * 1024
+SECONDS = 30
+# The longest an upload waits for its turn, and the most uploads of one server process
+# that wait or decode: the rest do not hold a request thread.
+WAIT_SECONDS = 20
+_waiting = threading.BoundedSemaphore(4)
+# One lock for every server process on the machine.
+LOCK_PATH = os.path.join(tempfile.gettempdir(), "genos-picture-decode.lock")
+
+
+class NotDecoded(Exception):
+    """The picture was not decoded: it could not be, it took too much, or it had no turn."""
+
+
+class TooLarge(NotDecoded):
+    """More pixels than are decoded."""
+
+
+@contextmanager
+def _turn() -> Iterator[None]:
+    if not _waiting.acquire(blocking=False):
+        raise NotDecoded("others are waiting")
+    try:
+        lock = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            until = time.monotonic() + WAIT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= until:
+                        raise NotDecoded("others are being decoded") from None
+                    time.sleep(0.05)
+            yield
+        finally:
+            os.close(lock)  # which gives the turn up
+    finally:
+        _waiting.release()
+
+
+def _environment() -> dict[str, str]:
+    """What the child starts with: none of the server's settings or secrets."""
+    env = {"MALLOC_ARENA_MAX": "2", "PATH": os.defpath}
+    if "LD_LIBRARY_PATH" in os.environ:
+        env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+    return env
+
+
+def decode(task: str, data: bytes, **options) -> bytes | None:
+    """What `child` makes of `data` for `task`, or None when the file is to stay as it
+    is. Raises `NotDecoded`."""
+    asked = json.dumps(
+        {"task": task, "memory": MEMORY_BYTES, "address_space": ADDRESS_SPACE_BYTES, **options}
+    )
+    command = [sys.executable, "-I", str(Path(child.__file__)), asked]
+    with _turn():
+        try:
+            run = subprocess.run(  # noqa: S603 - our own program, and no shell
+                command, input=data, capture_output=True, timeout=SECONDS, env=_environment()
+            )
+        except subprocess.TimeoutExpired:  # `run` has killed it
+            logger.warning("picture not decoded: over %s seconds", SECONDS)
+            raise NotDecoded("over the time limit") from None
+        except OSError as exc:
+            logger.warning("picture not decoded: no child process: %s", exc)
+            raise NotDecoded("no child process") from exc
+    if run.returncode == child.DONE:
+        return run.stdout
+    if run.returncode == child.KEEP:
+        return None
+    said = run.stderr.decode(errors="replace")
+    if run.returncode == child.TOO_LARGE:
+        raise TooLarge(said)
+    if run.returncode < 0:
+        said = signal.Signals(-run.returncode).name
+    logger.warning("picture not decoded: %s", said)
+    raise NotDecoded(said)
