@@ -767,7 +767,7 @@ _validate_prod_secrets(
     jwt_signing_key=SIMPLE_JWT["SIGNING_KEY"],
     database_url=DATABASE_URL,
     secret_key_fallbacks=SECRET_KEY_FALLBACKS,
-    on_railway=bool(os.environ.get("RAILWAY_ENVIRONMENT_NAME")),
+    on_railway=bool(_private_domain),
 )
 
 
