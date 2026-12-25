@@ -13,8 +13,8 @@ Pipeline:
     Top-N results
 
 Filters applied at OpenSearch query time:
-  * team_id (mandatory tenant boundary; a direct chat is also in every team both its people
-    are on, `_team_clause`)
+  * team_id (mandatory tenant boundary; the messages of a chat another team shared with it, and
+    of a direct chat, are also searched in it, `_team_clause`)
   * acl_user_ids contains the requesting user_id
   * entity_types subset (optional)
   * updated_at range (optional)
@@ -1215,31 +1215,31 @@ def _viewer_acl_terms(team_id: str, user_id: str) -> list[str]:
 _CHAT_ENTITY_TYPES = ("chat", "thread_summary")
 
 
-def _direct_chats_of_other_teams(team_id, user_id) -> list[str]:
-    """`channel_scope.direct_chats_filed_elsewhere`, for a search: none where an id is no UUID,
+def _chats_of_other_teams(team_id, user_id) -> list[str]:
+    """`channel_scope.chats_filed_elsewhere`, for a search: none where an id is no UUID,
     and none where the lookup fails."""
     try:
         uuid.UUID(str(team_id))
         uuid.UUID(str(user_id))
     except ValueError:
         return []
-    from origin.services.channel_scope import direct_chats_filed_elsewhere  # noqa: PLC0415
+    from origin.services.channel_scope import chats_filed_elsewhere  # noqa: PLC0415
 
     try:
-        return direct_chats_filed_elsewhere(str(team_id), str(user_id))
+        return chats_filed_elsewhere(str(team_id), str(user_id))
     except Exception:  # noqa: BLE001 — the team's own rows are still searched
-        log.warning("direct chat lookup failed for team=%s user=%s", team_id, user_id)
+        log.warning("shared chat lookup failed for team=%s user=%s", team_id, user_id)
         return []
 
 
 def _team_clause(team_id, user_id, entity_types: Optional[list[str]]) -> dict:
     """The rows that are searched in `team_id`: those filed under it, and the messages of the
-    searcher's direct chats it lists that are filed under another team (MIP-3735). The access
-    list is asked of all of them."""
+    chats the searcher may read there that are filed under another team
+    (`channel_scope.chats_filed_elsewhere`). The access list is asked of all of them."""
     own = {"term": {"team_id": team_id}}
     if entity_types and not set(entity_types) & set(_CHAT_ENTITY_TYPES):
         return own
-    chats = _direct_chats_of_other_teams(team_id, user_id)
+    chats = _chats_of_other_teams(team_id, user_id)
     if not chats:
         return own
     theirs = [

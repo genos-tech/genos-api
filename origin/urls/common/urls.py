@@ -10,6 +10,7 @@ from origin.views.common.api_key_views import (
     TeamApiKeyDetailView,
     TeamApiKeyListView,
 )
+from origin.views.common.app_push_views import AppPushView
 from origin.views.common.app_session_views import (
     AppMfaView,
     AppPasskeyOptionsView,
@@ -535,6 +536,8 @@ urlpatterns = [
         NotificationPreferenceView.as_view(),
         name="user_notification_preferences",
     ),
+    # Apple push for the phone app (MIP-3487): for an app session only.
+    path("api/v2/app/push/", AppPushView.as_view(), name="app_push"),
     path(
         "api/v2/user/push-subscriptions/",
         PushSubscriptionView.as_view(),

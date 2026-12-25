@@ -1,18 +1,28 @@
 """An uploaded HEIC or HEIF still picture is stored as a JPEG (MIP-3848).
 
 Every picture here is made up; "SecretPhone" stands for a camera.
+
+Measured in the api image on 2 cores: what the child takes at its largest, and the least
+limit (`process.MEMORY_BYTES`, 768 MB) under which it still finishes.
+
+| HEIC                                  | Time  | Peak   | Least limit |
+| ------------------------------------- | ----- | ------ | ----------- |
+| 12 million pixels                     | 0.6 s | 130 MB | 135 MB      |
+| 24 million pixels                     | 1.1 s | 232 MB | 227 MB      |
+| 48 million pixels                     | 2.1 s | 432 MB | 434 MB      |
+| 48 million, full colour resolution    | 3.2 s | 516 MB | 503 MB      |
+| 25 million pixels with transparency   | 1.7 s | 356 MB | 354 MB      |
 """
 
 import io
 import struct
-import threading
 from unittest import mock
 
 import pillow_heif
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from django.urls import reverse
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageFile
 
 from origin.models.chat.unified_models import (
     Channel,
@@ -27,7 +37,8 @@ from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskAttachments, TaskMaster
-from origin.views.utils import heif_rebuild, image_sanitize, upload_validation
+from origin.picture_decode import process
+from origin.views.utils import image_sanitize, upload_validation
 from origin.views.utils.note_role import ROLE_OWNER
 from origin.views.utils.upload_validation import check_attachment_upload
 
@@ -67,20 +78,6 @@ def _deep(size=(64, 64)) -> bytes:
 def _parts(data: bytes) -> tuple[bytes, bytes]:
     """The settings and the coded picture of a made-up HEIC with one picture."""
     return _content(data, b"meta", b"iprp", b"ipco", b"hvcC"), _content(data, b"mdat")
-
-
-def _sequence_settings(coding: bytes) -> bytes:
-    pos = 23
-    for _ in range(coding[22]):
-        count = int.from_bytes(coding[pos + 1 : pos + 3], "big")
-        pos += 3
-        for _ in range(count):
-            length = int.from_bytes(coding[pos : pos + 2], "big")
-            unit = coding[pos + 2 : pos + 2 + length]
-            if unit[0] >> 1 & 0x3F == 33:
-                return unit
-            pos += 2 + length
-    raise AssertionError("no sequence settings")
 
 
 def _tiled() -> bytes:
@@ -229,26 +226,6 @@ class HeicToJpegTests(SimpleTestCase):
         for width, height in ((4032, 3024), (5712, 4284), (8064, 6048)):
             self.assertLessEqual(width * height, image_sanitize._MAX_JPEG_FROM_HEIF_PIXELS)
 
-    def test_one_photo_at_a_time_is_decoded(self):
-        with (
-            mock.patch.object(image_sanitize, "_DECODE_WAIT_SECONDS", 0.01),
-            image_sanitize._decoding_heif,  # another upload is being decoded
-        ):
-            self._kept(_plain())
-        self._jpeg(_plain())  # the turn is free again
-
-    def test_transparency_counts_with_the_pixels(self):
-        image = mock.MagicMock(mode="RGBa", width=64, height=32)
-        image.__enter__.return_value = image
-        with (
-            mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 64 * 32 * 2 - 1),
-            mock.patch.object(image_sanitize.Image, "open", return_value=image),
-            mock.patch.object(image_sanitize, "coded_pixels", return_value=64 * 32),
-            mock.patch.object(image_sanitize, "usual_picture", return_value=(64 * 32, 64 * 32)),
-            self.assertRaises(image_sanitize._TooLargeToDecode),
-        ):
-            image_sanitize._jpeg_of_heif(b"")
-
     def test_a_grey_picture_gets_no_profile_of_three_colours(self):
         _, _, out = self._jpeg(_plain(mode="L", colour=90, **_numbers(12, 13)))
         self.assertEqual(out.mode, "L")
@@ -257,59 +234,39 @@ class HeicToJpegTests(SimpleTestCase):
     def _converted(self, data: bytes) -> bool:
         return image_sanitize.heic_to_jpeg(_upload(data))
 
-    def test_a_photo_made_of_tiles_is_converted(self):
+    def _converted(self, data: bytes) -> bool:
+        return image_sanitize.heic_to_jpeg(_upload(data))
+
+    def test_transparency_counts_with_the_pixels(self):
+        data = _plain(mode="RGBA", colour=(200, 50, 50, 90))
+        with mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 64 * 32 * 2 - 1):
+            self.assertFalse(self._converted(data))
+        with mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 64 * 32 * 2):
+            self.assertTrue(self._converted(data))
+
+    def test_photos_of_tiles_10_bits_and_full_colour_resolution_are_converted(self):
         _, _, out = self._jpeg(_tiled())
         self.assertEqual(out.size, (128, 64))
-        with mock.patch.object(heif_rebuild, "_MAX_PART_PIXELS", 64 * 64 - 1):
-            self.assertFalse(self._converted(_tiled()))
-
-    def test_10_bits_and_full_colour_resolution_stay_a_heic(self):
-        deep = _deep()
         full = _save(Image.new("RGB", (64, 64), _RED), "HEIF", chroma=444)
-        self.assertEqual(Image.open(io.BytesIO(deep)).info["bit_depth"], 10)
-        self.assertEqual(_parts(full)[0][16] & 3, 3)
-        for name, data in (("10 bits", deep), ("4:4:4", full)):
+        for name, data in (("10 bits", _deep()), ("4:4:4", full)):
             with self.subTest(name):
-                self.assertFalse(self._converted(data))
+                self.assertEqual(self._jpeg(data)[2].size, (64, 64))
 
-    def test_what_the_pictures_own_settings_say_counts(self):
-        data = bytearray(_deep())
-        at = data.index(b"hvcC") + 4
-        data[at + 17] = data[at + 18] = 0xF8  # the summary now says 8 bits
-        self.assertFalse(self._converted(bytes(data)))
+    def test_the_server_process_decodes_nothing(self):
+        data = _plain()
+        with mock.patch.object(ImageFile.ImageFile, "load", side_effect=AssertionError("here")):
+            self.assertTrue(self._converted(data))
 
-    def test_a_photo_with_settings_among_its_data_stays_a_heic(self):
-        coding, picture = _parts(_plain((64, 64)))
-        unit = _sequence_settings(coding)
-        for held, converted in ((picture, True), (struct.pack(">I", len(unit)) + unit, False)):
-            data = _heic(
-                b"hvc1",
-                held={1: held if converted else held + picture},
-                coding=_box(b"hvcC", coding),
-            )
-            self.assertEqual(self._converted(data), converted)
+    def test_a_child_over_its_memory_leaves_the_photo_a_heic(self):
+        data = _plain((4032, 3024))
+        with mock.patch.object(process, "MEMORY_BYTES", 40 * 1024 * 1024):
+            self._kept(data)
 
-    def test_a_cropped_photo_counts_before_its_cut(self):
-        coding, picture = _parts(_save(Image.effect_noise((256, 256), 80).convert("RGB"), "HEIF"))
-        crop = _box(b"clap", struct.pack(">8I", 32, 1, 16, 1, 0, 1, 0, 1))
-        data = _heic(
-            b"hvc1",
-            held={1: picture},
-            coding=_box(b"hvcC", coding),
-            properties=_ispe(256, 256) + crop,
-            has={1: (3, 2, 4)},
-        )
-        with mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 256 * 256 - 1):
-            self.assertFalse(self._converted(data))
-        self.assertTrue(self._converted(data))
-
-    def test_no_more_than_a_few_uploads_wait_for_a_turn(self):
-        places = threading.BoundedSemaphore(1)
-        with mock.patch.object(image_sanitize, "_waiting_heif", places):
-            with places:  # all are taken
-                self.assertFalse(self._converted(_plain()))
-            self.assertTrue(self._converted(_plain()))
-            self.assertTrue(self._converted(_plain()))  # the place is given back
+    def test_no_turn_leaves_the_photo_a_heic_without_its_metadata(self):
+        with mock.patch.object(process, "decode", side_effect=process.NotDecoded("no turn")):
+            out = self._kept(make_heic(1, primary=0))
+        for secret in _SECRETS:
+            self.assertNotIn(secret, out)
 
     def test_a_moving_picture_is_not_made_a_jpeg(self):
         data = _plain() + _box(b"moov", b"")

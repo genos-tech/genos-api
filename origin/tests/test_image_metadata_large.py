@@ -531,7 +531,7 @@ class AboveTheDecodingSizeTests(_Case):
                     self.assertIn(data[start : start + 24], out)
             f = _file("a.heic", heic)
             with mock.patch(
-                "origin.views.utils.image_sanitize._clean_heif_picture",
+                "origin.picture_decode.process.decode",
                 side_effect=AssertionError("decoded"),
             ):
                 self.assertTrue(strip_image_metadata(f))
@@ -570,7 +570,7 @@ class AboveTheDecodingSizeTests(_Case):
                 {"HEIF": mock.Mock(return_value=None)},
             ):
                 with mock.patch(
-                    "origin.views.utils.image_sanitize._clean_heif_picture",
+                    "origin.picture_decode.process.decode",
                     side_effect=AssertionError("decoded"),
                 ) as decode:
                     self._kept_without_decoding(data, "a.heic")
