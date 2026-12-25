@@ -93,11 +93,25 @@ ceiling in `test_agent_all_flags_on.py` (`ALL_ON_BUDGET_CHARS`) so it cannot gro
 Note the budget test counts the constant prompt, not `agent_system_prompt()`, so it does not see
 the reject-reason rule either.
 
+### Measure what production runs
+
+* **The effort level.** Without `--provider` and `--effort` the harness binds no choice and every call
+  goes to `GEMINI_MODEL`. Production picks the model by effort level (low and medium choose tools on
+  `gemini-3.5-flash-lite`), so the billed commands below carry `--provider gemini --effort low`, what a
+  member with no saved choice gets. Use `--effort medium` in a run of its own when the question is about
+  medium. A case's own `llm:` still wins.
+* **The variables.** Before the session, set every `AGENT_*` variable and `GEMINI_MODEL` to the values of
+  the production web service. At medium, `AGENT_EFFORT_LEVELS` and `AGENT_TWO_TIER_LOOP` decide whether
+  tools are chosen on the lighter model.
+* **An arm whose switch production already has on** changes nothing, and a comparing run refuses it:
+  name the other arms with `--arms`, or pass `--skip-unavailable`. `--measure-one` runs as it is: it
+  says which arms it did not apply and runs arm0, which then has the switch on, as production does.
+
 ## 1. Measure one case (about a cent)
 
 ```
-python manage.py agent_eval_group --measure-one --cost-cap-usd 1
-python manage.py agent_eval_group --measure-one --case t1271-en-what-happened --cost-cap-usd 1
+python manage.py agent_eval_group --measure-one --cost-cap-usd 1 --provider gemini --effort low
+python manage.py agent_eval_group --measure-one --case t1271-en-what-happened --cost-cap-usd 1 --provider gemini --effort low
 ```
 
 Runs exactly one case on arm0 and prints its measured calls, tokens, cost, and the projection of the
@@ -109,10 +123,10 @@ and compare with the dry-run number. If the projection is above the cap, narrow 
 
 ```
 # everything: every eval-group case, every arm, with the cap and a record
-python manage.py agent_eval_group --cost-cap-usd 40 --json /tmp/run1.jsonl
+python manage.py agent_eval_group --cost-cap-usd 40 --json /tmp/run1.jsonl --provider gemini --effort low
 
 # or one question at a time (repeat --tag; arms not named run nothing)
-python manage.py agent_eval_group --tag t977 --tag t991 --arms t977,t991,all-on --cost-cap-usd 15 --json /tmp/run1.jsonl
+python manage.py agent_eval_group --tag t977 --tag t991 --arms t977,t991,all-on --cost-cap-usd 15 --json /tmp/run1.jsonl --provider gemini --effort low
 ```
 
 Useful options: `--lang en|ja`, `--case ID` (repeatable), `--reps N` (a case's own `reps:` wins),
@@ -186,10 +200,10 @@ control working, not breakage.
 
 ```
 # a case that flipped, repeated to tell signal from noise (3 reps per arm)
-python manage.py agent_eval_group --case CASE_ID --reps 3 --arms ARM,all-on --cost-cap-usd 5 --json /tmp/run2.jsonl
+python manage.py agent_eval_group --case CASE_ID --reps 3 --arms ARM,all-on --cost-cap-usd 5 --json /tmp/run2.jsonl --provider gemini --effort low
 
 # bisect an all-on regression the hint could not pin on one arm
-python manage.py agent_eval_group --case CASE_ID --arms t977,t991 --cost-cap-usd 3
+python manage.py agent_eval_group --case CASE_ID --arms t977,t991 --cost-cap-usd 3 --provider gemini --effort low
 ```
 
 Language models are noisy: a verdict that moves on one repetition is not a finding. Use `--reps 3`.
@@ -374,8 +388,8 @@ python manage.py agent_eval_group --dry-run --tag t1271 --arms arm0,t3522-delete
 # billed: Ken's go only. The two caps add up to $8.
 python manage.py agent_eval_setup
 python manage.py agent_eval_setup --scenario sequence
-python manage.py agent_eval_group --tag t3522 --arms t3522-write,t3522-delete --reps 3 --cost-cap-usd 6 --json /tmp/t3522.jsonl
-python manage.py agent_eval_group --tag t1271 --arms arm0,t3522-delete --full-arms t3522-delete --cost-cap-usd 2 --json /tmp/t3522-tasks.jsonl
+python manage.py agent_eval_group --tag t3522 --arms t3522-write,t3522-delete --reps 3 --cost-cap-usd 6 --json /tmp/t3522.jsonl --provider gemini --effort low
+python manage.py agent_eval_group --tag t1271 --arms arm0,t3522-delete --full-arms t3522-delete --cost-cap-usd 2 --json /tmp/t3522-tasks.jsonl --provider gemini --effort low
 ```
 
 Pass, all three:
