@@ -98,6 +98,7 @@ from origin.services import (
     report_memory,
     schedule_audience,
     schedule_message,
+    schedule_strings,
 )
 from origin.services.mcp_oauth import clean_name
 from origin.services.report_ai import llm
@@ -368,16 +369,16 @@ def _ai_part(schedule: MemberSchedule, report: Report) -> tuple[dict[str, Any] |
     return None, _text(report["ai_skipped"], 40)
 
 
-def cost_line(ai: dict[str, Any]) -> str:
+def cost_line(ai: dict[str, Any], locale: str = "en") -> str:
     """The cost of a run as the one line a chat message carries, in the credits Plan & usage
     shows. Built from the stored cost block only (numbers), never from text a person wrote."""
+    words = schedule_strings.words(locale)
     milli = max(int(ai.get("credits_milli") or 0), 0)
     # As the Inbox card says it: a cost under 0.005 credits with unpriced calls is "not measured".
     if not ai.get("metered") or (milli < 5 and ai.get("lower_bound")):
-        return "AI usage of this run was not measured."
-    credits = f"{milli / 1000:.2f}"
-    prefix = "at least " if ai.get("lower_bound") else ""
-    return f"AI usage: {prefix}{credits} credits."
+        return words["not_measured"]
+    key = "usage_at_least" if ai.get("lower_bound") else "usage"
+    return words[key].format(credits=f"{milli / 1000:.2f}")
 
 
 def _note_quiet(schedule: MemberSchedule, body: dict[str, Any]) -> None:
@@ -654,11 +655,13 @@ def _file_cost(
     delivery's transaction, after the message, so the two stand or fall together; a repeat of a
     tick's run never reaches it (the message's key stops it first). No push: it is bookkeeping."""
     where = _text(channel.title or (channel.project.project_name if channel.project_id else ""), 80)
+    locale = schedule_strings.owner_locale(schedule.user_id)
+    words = schedule_strings.words(locale)
     cost_body = {
         "version": REPORT_VERSION,
         "title": body["title"],
         "text": _text(
-            f"Posted in {where or 'a chat'}. Only you see this cost. {cost_line(ai)}",
+            words["posted_in"].format(where=where or words["a_chat"], cost=cost_line(ai, locale)),
             MAX_SUMMARY_CHARS,
         ),
         "sections": [],
