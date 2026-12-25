@@ -36,7 +36,7 @@ from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.search_engine.agent.tools.get_project_summary import GET_PROJECT_SUMMARY
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
-from origin.services import briefing
+from origin.services import briefing, report_words
 from origin.services.schedule_jobs import SHARED_KEY, Job, Report, ReportSection, register_job
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
@@ -45,6 +45,8 @@ from origin.services.schedule_jobs.report_kit import (
     add_narrative,
     ai_sentences_on,
     arrange,
+    by_words,
+    change_words,
     clip,
     in_order,
     item,
@@ -86,6 +88,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         # The tool's sentences name no content ("not found", "not a member of that project").
         raise _public(str(exc)[:200]) from None
     project_id = summary["project_id"]
+    words = report_words.owner(ctx.user_id)
     hours = int(params.get("hours", DEFAULT_HOURS))
     now = timezone.now()
     since = now - timedelta(hours=hours)
@@ -156,8 +159,8 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
 
     def who(row: TaskActivity) -> str:
         if row.actor_id:
-            return names.get(str(row.actor_id), "someone")
-        return "system"
+            return names.get(str(row.actor_id), words("someone"))
+        return words("system")
 
     # A task is in ONE section (MIP-1417), the one that matters most: Blocked, then Slipped, then
     # Done, then Moved. A task that went overdue AND was started this week is a slipped task, not
@@ -169,12 +172,12 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     for task_id, row in pushed.items():
         task = readable.get(task_id)
         if task is not None and task.status not in CLOSED_STATUSES and task_id not in not_open:
-            slipped[task_id] = (
-                f"due date moved {_day(row.old_value)} → {_day(row.new_value)} by {who(row)}"
+            slipped[task_id] = words(
+                "due_moved", old=_day(row.old_value), new=_day(row.new_value), who=who(row)
             )
     for task_id in went_late:
         if task_id in readable:
-            slipped.setdefault(task_id, "went overdue")
+            slipped.setdefault(task_id, words("went_overdue"))
     slipped = {i: said for i, said in slipped.items() if i not in blocked_set}
 
     done_rows: list[tuple[Any, TaskActivity]] = []
@@ -221,7 +224,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         ]
     )
 
-    words = briefing.activity_words(
+    names_of_values = briefing.activity_words(
         ctx,
         [r for _, r in done_rows[:MAX_LIST] + moved_rows[:MAX_LIST]],
         viewer_id="" if params.get(SHARED_KEY) else ctx.user_id,
@@ -229,18 +232,19 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
 
     def line(task: Any, said: str):
         return links.task_item(
-            f"{task.display_id} · {task.title or 'untitled'}: {said}", task.task_id, said
+            f"{task.display_id} · {task.title or words('untitled')}: {said}", task.task_id, said
         )
 
     def moved_line(task: Any, row: TaskActivity):
         # In a chat other people read nothing is "you": the owner is one reader of several.
         viewer = "" if params.get(SHARED_KEY) else ctx.user_id
-        said = f"{briefing.activity_event(row, viewer, words)['summary']} by {who(row)}"
-        return line(task, said)
+        event = briefing.activity_event(row, viewer, names_of_values)
+        what = change_words(words, event["_data"], event["summary"])
+        return line(task, by_words(words, what, who(row)))
 
     def capped(items: list, total: int) -> list:
         if total > len(items):
-            items.append(more(total - len(items), "tasks"))
+            items.append(more(total - len(items), "tasks", words))
         return items
 
     # What needs a decision comes first (the card opens its first two sections): Blocked, Slipped,
@@ -252,15 +256,18 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
             names_of = [
                 blockers[b].display_id for b in waits.get(task.task_id, []) if b in blockers
             ]
-            said = (
-                "newly blocked"
+            said = words(
+                "newly_blocked"
                 if task.task_id in last_status and last_status[task.task_id].new_value == "Blocked"
-                else "blocked"
-            ) + (f", waiting on {', '.join(sorted(names_of)[:3])}" if names_of else "")
+                else "blocked_word"
+            )
+            if names_of:
+                waiting = words("list_join").join(sorted(names_of)[:3])
+                said = words("waiting_on", said=said, names=waiting)
             rows.append(line(task, said))
         sections.append(
             {
-                "heading": "Blocked",
+                "heading": words("h_blocked"),
                 "key": "blocked",
                 "items": capped(arrange(rows, today), len(blocked)),
             }
@@ -268,7 +275,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if slipped:
         sections.append(
             {
-                "heading": "Slipped",
+                "heading": words("h_slipped"),
                 "key": "overdue",
                 "items": capped(
                     arrange([line(readable[i], slipped[i]) for i in ranked[:MAX_LIST]], today),
@@ -279,7 +286,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if done_rows:
         sections.append(
             {
-                "heading": "Done",
+                "heading": words("h_done"),
                 "key": "closed",
                 "items": capped(
                     in_order([moved_line(t, r) for t, r in done_rows[:MAX_LIST]], today),
@@ -290,7 +297,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if moved_rows:
         sections.append(
             {
-                "heading": "Moved",
+                "heading": words("h_moved"),
                 "key": "changed",
                 "items": capped(
                     in_order([moved_line(t, r) for t, r in moved_rows[:MAX_LIST]], today),
@@ -299,25 +306,29 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
             }
         )
     news = bool(sections)
-    stands = [item(status_line(summary["total_tasks"], summary["status_breakdown"]))]
+    stands = [item(status_line(summary["total_tasks"], summary["status_breakdown"], words))]
     if summary.get("overdue_count"):
-        stands.append(item(f"{summary['overdue_count']} overdue"))
-    sections.append({"heading": "Where it stands", "key": "where_it_stands", "items": stands})
+        stands.append(item(words("n_overdue", n=summary["overdue_count"])))
+    sections.append({"heading": words("h_stands"), "key": "where_it_stands", "items": stands})
 
     counts = (
-        ("done", len(done_rows)),
-        ("moved", len(moved_rows)),
-        ("slipped", len(slipped)),
-        ("blocked", len(blocked)),
+        ("p_done", len(done_rows)),
+        ("p_moved", len(moved_rows)),
+        ("p_slipped", len(slipped)),
+        ("p_blocked", len(blocked)),
     )
-    said_counts = [f"{n} {label}" for label, n in counts if n]
+    said_counts = [words(key, n=n) for key, n in counts if n]
     line_text = (
-        f"{', '.join(said_counts)} in the last {span(hours)}."
+        words(
+            "project_summary",
+            counts=words("list_join").join(said_counts),
+            span=span(hours, words),
+        )
         if said_counts
-        else f"Nothing moved in the last {span(hours)}."
+        else words("project_nothing", span=span(hours, words))
     )
     return {
-        "title": f"Project: {summary.get('project_name') or 'Project'}",
+        "title": words("project_title", name=summary.get("project_name") or words("project_word")),
         "summary": clip(line_text),
         "sections": sections,
         # Nothing moved, slipped or is blocked: the standing counts alone are not news (MIP-1417).

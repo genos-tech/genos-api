@@ -47,6 +47,7 @@ from origin.services import dashboard_links, dashboard_strings, schedule_audienc
 from origin.services.dashboard_page import Dashboard, DashPoint, DashRow, row_text
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.report_ai.llm import DASHBOARD_PURPOSE
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import AUDIENCE_KEY, Job, Report, dashboard_blocks, register_job
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
@@ -461,29 +462,67 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     return report_of(dashboard)
 
 
+def _report_words_of(dashboard: Dashboard, words: Words) -> tuple[str, str]:
+    """The report's title and date line. A built-in page's are said in the owner's language from
+    what it holds; a skill's page has its own, kept as the skill wrote them."""
+    title, subtitle = dashboard["title"], dashboard["subtitle"]
+    if words.english:
+        return title, subtitle
+    kind, today = dashboard.get("kind"), dashboard.get("today")
+    if kind == "skill":
+        if subtitle == f"As of {today}":
+            subtitle = words("as_of", date=today)
+        return title, subtitle
+    if kind == "mine":
+        title = words("dash_mine")
+    elif kind in ("milestone", "project") and dashboard.get("name"):
+        title = words(f"dash_{kind}", name=dashboard["name"])
+    return title, words("dash_days", n=dashboard.get("days"), date=today)
+
+
 def report_of(dashboard: Dashboard) -> Report:
     """The report the Inbox or the chat shows: a short statement and the same numbers, so a reader
-    that never opens the page still learns where things stand."""
-    title, subtitle, stats = dashboard["title"], dashboard["subtitle"], dashboard["stats"]
-    line = ", ".join(f"{s['value']} {s['label']}" for s in stats[:4])
+    that never opens the page still learns where things stand. Its words are in the language of
+    `dashboard["locale"]`; the page's data is left as it is."""
+    words = Words(dashboard.get("locale"))
+    title, subtitle = _report_words_of(dashboard, words)
+    stats, lists = dashboard["stats"], dashboard.get("lists") or []
+    # A skill names its own numbers and lists: those are its words, not ours.
+    ours = not words.english and dashboard.get("kind") != "skill"
+
+    def said(stat: dict[str, Any]) -> str:
+        key = f"st_{stat['label']}"
+        if ours and words.has(key):
+            return words("number", value=stat["value"], label=words(key))
+        return f"{stat['value']} {stat['label']}"
+
+    def heading(text: str) -> str:
+        key = {
+            "Waiting on blockers": "h_waiting_on_blockers",
+            "Ready to start": "h_ready",
+            "Recently closed": "h_recently_closed",
+        }.get(text)
+        return words(key) if ours and key else text
+
+    line = words("list_join").join(said(s) for s in stats[:4])
     sections = [
         {
-            "heading": "Numbers",
+            "heading": words("h_numbers"),
             "key": "where_it_stands",
-            "items": [item(f"{s['value']} {s['label']}") for s in stats],
+            "items": [item(said(s)) for s in stats],
         }
     ]
-    for block in dashboard.get("lists") or []:
+    for block in lists:
         sections.append(
             {
-                "heading": block["heading"],
+                "heading": heading(block["heading"]),
                 "key": "items",
                 "items": [item(row_text(r)) for r in block["rows"]],
             }
         )
     return {
         "title": title,
-        "summary": clip(f"{subtitle}: {line}."),
+        "summary": clip(words("with_quote", line=subtitle, text=line) + words("full_stop")),
         "sections": sections,
         "stats": [],
         "dashboard": dashboard,

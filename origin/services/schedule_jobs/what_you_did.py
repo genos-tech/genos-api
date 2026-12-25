@@ -14,13 +14,15 @@ from typing import Any
 from django.utils import timezone
 
 from origin.search_engine.agent.tools.base import ToolContext
-from origin.services import briefing
+from origin.services import briefing, report_words
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import Job, Report, ReportSection, register_job
 from origin.services.schedule_jobs.report_kit import (
     Links,
     arrange,
     clip,
     dedupe_tasks,
+    event_words,
     item,
     plain,
 )
@@ -31,26 +33,32 @@ MAX_ITEMS = 15
 MAX_EVENTS = 4
 
 
-def _events_text(events: list[dict[str, Any]], total: int) -> str:
+def _events_text(words: Words, events: list[dict[str, Any]], total: int) -> str:
     parts = []
     for e in events:
-        said = e.get("summary") or e.get("what") or "changed"
-        by = f" ({e['by']})" if e.get("automated") and e.get("by") else ""
-        parts.append(f"{e.get('at', '')} {said}{by}".strip())
+        said = event_words(words, e)
+        by = e.get("by") if e.get("automated") else None
+        if by == "system":
+            by = words("system")
+        parts.append(f"{e.get('at', '')} {said}{f' ({by})' if by else ''}".strip())
     text = "; ".join(parts)
-    return f"{text}; and {total - len(events)} earlier" if total > len(events) else text
+    if total > len(events):
+        return words("and_earlier", text=text, n=total - len(events))
+    return text
 
 
-def _looked_item(entry: dict[str, Any], links: Links):
+def _looked_item(words: Words, entry: dict[str, Any], links: Links):
     """One line: what the member's AI app opened or changed, and which app, with a link."""
     kind = entry["type"]
-    title = plain(entry["title"]) or f"Untitled {kind}"
+    title = plain(entry["title"]) or (
+        words("untitled_note") if kind == "note" else words("untitled_cap")
+    )
     app = plain(entry["app"])
-    app_text = "your AI app" if app == "api_key" else app
-    verb = "changed" if entry["kind"] == "changed" else "opened"
+    app_text = words("your_ai_app") if app == "api_key" else app
+    said = "looked_changed" if entry["kind"] == "changed" else "looked_opened"
     if kind == "task":
         return links.task_item(
-            f"{entry['display_id']} · {title}: {verb} by {app_text} at {entry['at']}",
+            words(said, title=f"{entry['display_id']} · {title}", app=app_text, at=entry["at"]),
             entry["task_id"],
         )
     if kind == "note":
@@ -60,7 +68,7 @@ def _looked_item(entry: dict[str, Any], links: Links):
     else:
         link = links.project(entry["project_id"])
     return item(
-        f"{title}: {verb} by {app_text} at {entry['at']}",
+        words(said, title=title, app=app_text, at=entry["at"]),
         link,
         kind if kind in ("note", "milestone", "project") else None,
     )
@@ -69,8 +77,16 @@ def _looked_item(entry: dict[str, Any], links: Links):
 def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     day = params.get("day", "today")
     zone = zone_for_user_id(ctx.user_id)
+    words = report_words.owner(ctx.user_id)
     did = briefing.did_on_day(
-        ctx, day, timezone.now(), zone, MAX_ITEMS, MAX_EVENTS, briefing.DID_LOOKED
+        ctx,
+        day,
+        timezone.now(),
+        zone,
+        MAX_ITEMS,
+        MAX_EVENTS,
+        briefing.DID_LOOKED,
+        structured=not words.english,
     )
     looked = did.get("looked_at", [])
 
@@ -88,15 +104,15 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if tasks:
         sections.append(
             {
-                "heading": "Tasks",
+                "heading": words("h_tasks"),
                 "key": "tasks",
                 "items": arrange(
                     [
                         links.task_item(
                             f"{t['display_id']} · {plain(t['title'])}: "
-                            f"{_events_text(t['events'], t['events_total'])}",
+                            f"{_events_text(words, t['events'], t['events_total'])}",
                             t["task_id"],
-                            _events_text(t["events"], t["events_total"]),
+                            _events_text(words, t["events"], t["events_total"]),
                         )
                         for t in tasks
                     ],
@@ -108,12 +124,12 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if notes:
         sections.append(
             {
-                "heading": "Notes",
+                "heading": words("h_notes"),
                 "key": "notes",
                 "items": [
                     item(
-                        f"{plain(n['title']) or 'Untitled note'}: "
-                        f"{_events_text(n['events'], n['events_total'])}",
+                        f"{plain(n['title']) or words('untitled_note')}: "
+                        f"{_events_text(words, n['events'], n['events_total'])}",
                         links.note(n["note_type"], n["note_id"]),
                         "note",
                     )
@@ -124,11 +140,11 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if did["todos_done"]:
         sections.append(
             {
-                "heading": "To-dos finished",
+                "heading": words("h_todos_done"),
                 "key": "todos_done",
                 "items": [
                     item(
-                        plain(t["title"]) or "untitled",
+                        plain(t["title"]) or words("untitled"),
                         links.todo(did["local_date"], t["item_id"]),
                         "todo",
                     )
@@ -139,12 +155,15 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if did["chats"]:
         sections.append(
             {
-                "heading": "Messages sent",
+                "heading": words("h_messages"),
                 "key": "messages",
                 "items": [
                     item(
-                        f"{plain(c['title']) or 'a chat'}: {c['messages']} "
-                        f"message{'s' if c['messages'] != 1 else ''}",
+                        words(
+                            "chat_messages",
+                            title=plain(c["title"]) or words("a_chat"),
+                            n=c["messages"],
+                        ),
                         links.chat(c["chat_type"], c["chat_id"]),
                         "chat",
                     )
@@ -156,9 +175,9 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if looked:
         sections.append(
             {
-                "heading": "Looked at with your AI app",
+                "heading": words("h_looked_at"),
                 "key": "looked_at",
-                "items": arrange([_looked_item(i, links) for i in looked], today),
+                "items": arrange([_looked_item(words, i, links) for i in looked], today),
             }
         )
 
@@ -168,16 +187,21 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     looked_n = sum(len(s["items"]) for s in sections if s.get("key") == "looked_at")
     totals = did["totals"]
     facts = [
-        (totals["items"], "item", "items"),
-        (totals["comments"], "comment", "comments"),
-        (totals["todos_done"], "to-do finished", "to-dos finished"),
-        (totals["messages"], "message sent", "messages sent"),
-        (looked_n, "item looked at with your AI app", "items looked at with your AI app"),
+        (totals["items"], "f_items"),
+        (totals["comments"], "f_comments"),
+        (totals["todos_done"], "f_todos_done"),
+        (totals["messages"], "f_messages"),
+        (looked_n, "f_looked"),
     ]
-    said = [f"{n} {one if n == 1 else many}" for n, one, many in facts if n]
-    summary = f"{', '.join(said)}." if said else f"Nothing saved in Genos for {day} yet."
+    said = [words(key, n=n) for n, key in facts if n]
+    day_word = words(f"day_{day}")
+    summary = (
+        words("facts_summary", facts=words("list_join").join(said))
+        if said
+        else words("did_nothing", day=day_word)
+    )
     return {
-        "title": f"What you did {day}, {did['local_date']}",
+        "title": words("did_title", day=day_word, date=did["local_date"]),
         "summary": clip(summary),
         "sections": sections,
         "quiet": not sections,

@@ -25,6 +25,8 @@ from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.fence import unwrap
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
+from origin.services import report_words
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import AI_EFFORT_KEY, Report, ReportItem, ReportSection
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import zone_for_user_id
@@ -112,15 +114,51 @@ def add_narrative(
         report["ai_request_id"] = result.request_id
     else:
         report["ai_skipped"] = result.skipped or "cached"
-    if result.skipped == llm.SKIP_NO_CREDITS:
-        report["summary"] = clip(
-            f"{report['summary']} The AI summary was left out: you have no AI credits left this month."
-        )
-    elif result.skipped == llm.SKIP_MONTHLY_LIMIT:
-        report["summary"] = clip(
-            f"{report['summary']} The AI summary was left out: Genos AI has reached its monthly limit."
-        )
+    left_out = {
+        llm.SKIP_NO_CREDITS: "summary_left_credits",
+        llm.SKIP_MONTHLY_LIMIT: "summary_left_limit",
+    }.get(result.skipped)
+    if left_out:
+        words = report_words.owner(ctx.user_id)
+        report["summary"] = clip(f"{report['summary']} {words(left_out)}")
     return report
+
+
+def change_words(words: Words, data: dict[str, Any] | None, summary: str) -> str:
+    """What happened, in words. English is the briefing's own `summary`; another language says
+    the same facts from `data` (`briefing`'s codes), with no subject, so it fits "by whom"."""
+    if words.english:
+        return summary
+    data = data or {}
+    code = data.get("code")
+    if code in ("field_changed", "field_edited"):
+        field = str(data.get("field") or "")
+        name = words.value("field", field)
+        if code == "field_edited":
+            return words("ev_field_edited", field=name)
+        kind = field if field in ("status", "priority", "effort") else ""
+        old, new = (
+            (words.value(kind, v) if kind else v) if v else "—"
+            for v in (data.get("old"), data.get("new"))
+        )
+        return words("ev_field_changed", field=name, old=old, new=new)
+    if code == "pr_linked" and data.get("title"):
+        return words("ev_pr_linked_title", title=data["title"])
+    key = f"ev_{code}"
+    return words(key) if words.has(key) else words("ev_other")
+
+
+def event_words(words: Words, event: dict[str, Any]) -> str:
+    """`change_words` of one event of a briefing or of "what you did"."""
+    said = str(event.get("summary") or event.get("what") or "")
+    return change_words(words, event.get("data"), said or "changed")
+
+
+def by_words(words: Words, what: str, who: str) -> str:
+    """ "created it by Ana". `who` may be the briefing's "someone" or "system"."""
+    if who in ("someone", "system"):
+        who = words(who)
+    return words("by", what=what, who=who)
 
 
 def item(text: str, link: str | None = None, kind: str | None = None) -> ReportItem:
@@ -211,19 +249,21 @@ def in_order(items: list[ReportItem], today: date) -> list[ReportItem]:
     return items
 
 
-def more(count: int, noun: str) -> ReportItem:
-    """The closing line of a capped list: how many are not shown."""
-    return {"text": f"and {count} more {noun}", "kind": "more"}
+def more(count: int, noun: str, words: Words | None = None) -> ReportItem:
+    """The closing line of a capped list: how many are not shown. `noun` is the English one."""
+    words = words or Words()
+    return {"text": words(f"more_{noun}", n=count), "kind": "more"}
 
 
-def span(hours: int) -> str:
+def span(hours: int, words: Words | None = None) -> str:
     """A look-back window in words: "24 hours", "7 days", "1 hour". Whole days only from two
     days up, so the default day reads "24 hours" and a week "7 days", never "168 hours" or
     "1 day"."""
+    words = words or Words()
     days, rest = divmod(hours, 24)
     if days >= 2 and not rest:
-        return f"{days} days"
-    return "1 hour" if hours == 1 else f"{hours} hours"
+        return words("span_days", n=days)
+    return words("span_hour") if hours == 1 else words("span_hours", n=hours)
 
 
 def counted(count: int, one: str, many: str | None = None) -> str:
@@ -231,15 +271,19 @@ def counted(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else (many or one + 's')}"
 
 
-def status_line(total: int, breakdown: dict[str, int]) -> str:
+def status_line(total: int, breakdown: dict[str, int], words: Words | None = None) -> str:
     """ "17 tasks: 9 open, 5 wip, 1 blocked, 2 closed": the statuses that have a task, none that
     has not ("0 pending" is noise in a short report)."""
-    parts = [
-        f"{breakdown[s]} {s.lower()}"
-        for s in ("Open", "WIP", "Blocked", "Pending", "Closed")
-        if breakdown.get(s)
-    ]
-    return f"{counted(total, 'task')}: {', '.join(parts)}" if parts else counted(total, "task")
+    words = words or Words()
+    parts = []
+    for status in ("Open", "WIP", "Blocked", "Pending", "Closed"):
+        if count := breakdown.get(status):
+            name = words(f"status_{status}")
+            parts.append(
+                words("status_count", n=count, status=name.lower() if words.english else name)
+            )
+    head = words("tasks_total", n=total)
+    return f"{head}: {words('list_join').join(parts)}" if parts else head
 
 
 def dedupe_tasks(

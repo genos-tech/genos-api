@@ -321,7 +321,7 @@ def run_for_answer(
         where = "the Genos Hub" if exc.where == skill_run.WHERE_HUB else "Team skills"
         raise _fail(
             f"`/{exc.slug}` is not installed, so this schedule did not run. Install it from "
-            f"{where} and it runs again at its next time."[:200]
+            f"{where} and it runs again at its next time."
         ) from None
     except service.SkillNeedsConfirmation:
         raise _fail(
