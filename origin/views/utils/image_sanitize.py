@@ -79,6 +79,7 @@ from origin.views.utils.heif_rebuild import (
     one_of_each,
     rebuild_still,
     shown_part,
+    usual_picture,
 )
 from origin.views.utils.image_chunks import (
     is_turned_still_webp,
@@ -144,6 +145,8 @@ _HDR_CURVES = (16, 18)
 # that arrive together. One takes a few seconds at most; the next waits this long.
 _decoding_heif = threading.BoundedSemaphore(1)
 _DECODE_WAIT_SECONDS = 20
+# The most uploads that hold a request thread for a turn, the one being decoded included.
+_waiting_heif = threading.BoundedSemaphore(4)
 
 # Every picture of a multi-picture HEIC is decoded and held at once. Phones
 # write two or three.
@@ -299,8 +302,11 @@ def _jpeg_of_heif(data: bytes) -> bytes:
     pixels = coded_pixels(data)
     if pixels is None or pixels > 2 * _MAX_JPEG_FROM_HEIF_PIXELS:
         raise _TooLargeToDecode("more pictures coded than are decoded")
+    if (found := usual_picture(data)) is None:
+        raise ValueError("not the usual kind of phone photo")
     with Image.open(io.BytesIO(data), formats=["HEIF"]) as im:  # opens at the main picture
-        pixels = im.width * im.height * (2 if _see_through(im.mode) else 1)
+        # As coded: a crop is applied after the whole picture was decoded.
+        pixels = max(*found, im.width * im.height) * (2 if _see_through(im.mode) else 1)
         if pixels > _MAX_JPEG_FROM_HEIF_PIXELS:
             raise _TooLargeToDecode(f"{pixels} pixels")
         profile = _profile_of(im.info)
@@ -458,14 +464,20 @@ def heic_to_jpeg(file) -> bool:
     try:
         if detect_format(head) != "HEIF" or has_movie(file):
             return False
-        if not _decoding_heif.acquire(timeout=_DECODE_WAIT_SECONDS):
-            logger.warning("HEIC not stored as a JPEG: others are being decoded")
+        if not _waiting_heif.acquire(blocking=False):
+            logger.warning("HEIC not stored as a JPEG: others are waiting")
             return False
         try:
-            file.seek(0)
-            jpeg = _jpeg_of_heif(one_of_each(file.read(), "HEIF"))
+            if not _decoding_heif.acquire(timeout=_DECODE_WAIT_SECONDS):
+                logger.warning("HEIC not stored as a JPEG: others are being decoded")
+                return False
+            try:
+                file.seek(0)
+                jpeg = _jpeg_of_heif(one_of_each(file.read(), "HEIF"))
+            finally:
+                _decoding_heif.release()
         finally:
-            _decoding_heif.release()
+            _waiting_heif.release()
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or not for a JPEG
         logger.info("HEIC not stored as a JPEG: %s: %s", type(exc).__name__, exc)
         return False

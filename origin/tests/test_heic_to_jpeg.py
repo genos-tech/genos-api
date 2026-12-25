@@ -5,8 +5,10 @@ Every picture here is made up; "SecretPhone" stands for a camera.
 
 import io
 import struct
+import threading
 from unittest import mock
 
+import pillow_heif
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from django.urls import reverse
@@ -25,13 +27,13 @@ from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskAttachments, TaskMaster
-from origin.views.utils import image_sanitize, upload_validation
+from origin.views.utils import heif_rebuild, image_sanitize, upload_validation
 from origin.views.utils.note_role import ROLE_OWNER
 from origin.views.utils.upload_validation import check_attachment_upload
 
 from .test_base import BaseAPITestCase
 from .test_image_metadata_frames import _SECRETS, _exif, _save, make_heic
-from .test_image_metadata_heic import _box, _content, _heic, _ispe
+from .test_image_metadata_heic import _box, _content, _grid, _heic, _ispe
 
 _PROFILE = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
 _RED = (200, 50, 50)
@@ -53,6 +55,48 @@ def _numbers(primaries: int, curve: int) -> dict:
         "matrix_coefficients": 6,
         "full_range_flag": 1,
     }
+
+
+def _deep(size=(64, 64)) -> bytes:
+    """A made-up photo of 10 bits."""
+    out = io.BytesIO()
+    pillow_heif.from_bytes(mode="RGB;16", size=size, data=bytes(size[0] * size[1] * 6)).save(out)
+    return out.getvalue()
+
+
+def _parts(data: bytes) -> tuple[bytes, bytes]:
+    """The settings and the coded picture of a made-up HEIC with one picture."""
+    return _content(data, b"meta", b"iprp", b"ipco", b"hvcC"), _content(data, b"mdat")
+
+
+def _sequence_settings(coding: bytes) -> bytes:
+    pos = 23
+    for _ in range(coding[22]):
+        count = int.from_bytes(coding[pos + 1 : pos + 3], "big")
+        pos += 3
+        for _ in range(count):
+            length = int.from_bytes(coding[pos : pos + 2], "big")
+            unit = coding[pos + 2 : pos + 2 + length]
+            if unit[0] >> 1 & 0x3F == 33:
+                return unit
+            pos += 2 + length
+    raise AssertionError("no sequence settings")
+
+
+def _tiled() -> bytes:
+    """Two tiles of 64 by 64 side by side, as a phone tiles its photos."""
+    coding, picture = _parts(_plain((64, 64)))
+    return _heic(
+        b"grid",
+        b"hvc1",
+        b"hvc1",
+        tiles=(2, 3),
+        hidden=(2, 3),
+        held={1: _grid(128, 64, 1, 2), 2: picture, 3: picture},
+        coding=_box(b"hvcC", coding),
+        properties=_ispe(128, 64),
+        has={1: (3,), 2: (1, 2), 3: (1, 2)},
+    )
 
 
 class HeicToJpegTests(SimpleTestCase):
@@ -200,6 +244,7 @@ class HeicToJpegTests(SimpleTestCase):
             mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 64 * 32 * 2 - 1),
             mock.patch.object(image_sanitize.Image, "open", return_value=image),
             mock.patch.object(image_sanitize, "coded_pixels", return_value=64 * 32),
+            mock.patch.object(image_sanitize, "usual_picture", return_value=(64 * 32, 64 * 32)),
             self.assertRaises(image_sanitize._TooLargeToDecode),
         ):
             image_sanitize._jpeg_of_heif(b"")
@@ -208,6 +253,63 @@ class HeicToJpegTests(SimpleTestCase):
         _, _, out = self._jpeg(_plain(mode="L", colour=90, **_numbers(12, 13)))
         self.assertEqual(out.mode, "L")
         self.assertNotIn("icc_profile", out.info)
+
+    def _converted(self, data: bytes) -> bool:
+        return image_sanitize.heic_to_jpeg(_upload(data))
+
+    def test_a_photo_made_of_tiles_is_converted(self):
+        _, _, out = self._jpeg(_tiled())
+        self.assertEqual(out.size, (128, 64))
+        with mock.patch.object(heif_rebuild, "_MAX_PART_PIXELS", 64 * 64 - 1):
+            self.assertFalse(self._converted(_tiled()))
+
+    def test_10_bits_and_full_colour_resolution_stay_a_heic(self):
+        deep = _deep()
+        full = _save(Image.new("RGB", (64, 64), _RED), "HEIF", chroma=444)
+        self.assertEqual(Image.open(io.BytesIO(deep)).info["bit_depth"], 10)
+        self.assertEqual(_parts(full)[0][16] & 3, 3)
+        for name, data in (("10 bits", deep), ("4:4:4", full)):
+            with self.subTest(name):
+                self.assertFalse(self._converted(data))
+
+    def test_what_the_pictures_own_settings_say_counts(self):
+        data = bytearray(_deep())
+        at = data.index(b"hvcC") + 4
+        data[at + 17] = data[at + 18] = 0xF8  # the summary now says 8 bits
+        self.assertFalse(self._converted(bytes(data)))
+
+    def test_a_photo_with_settings_among_its_data_stays_a_heic(self):
+        coding, picture = _parts(_plain((64, 64)))
+        unit = _sequence_settings(coding)
+        for held, converted in ((picture, True), (struct.pack(">I", len(unit)) + unit, False)):
+            data = _heic(
+                b"hvc1",
+                held={1: held if converted else held + picture},
+                coding=_box(b"hvcC", coding),
+            )
+            self.assertEqual(self._converted(data), converted)
+
+    def test_a_cropped_photo_counts_before_its_cut(self):
+        coding, picture = _parts(_save(Image.effect_noise((256, 256), 80).convert("RGB"), "HEIF"))
+        crop = _box(b"clap", struct.pack(">8I", 32, 1, 16, 1, 0, 1, 0, 1))
+        data = _heic(
+            b"hvc1",
+            held={1: picture},
+            coding=_box(b"hvcC", coding),
+            properties=_ispe(256, 256) + crop,
+            has={1: (3, 2, 4)},
+        )
+        with mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 256 * 256 - 1):
+            self.assertFalse(self._converted(data))
+        self.assertTrue(self._converted(data))
+
+    def test_no_more_than_a_few_uploads_wait_for_a_turn(self):
+        places = threading.BoundedSemaphore(1)
+        with mock.patch.object(image_sanitize, "_waiting_heif", places):
+            with places:  # all are taken
+                self.assertFalse(self._converted(_plain()))
+            self.assertTrue(self._converted(_plain()))
+            self.assertTrue(self._converted(_plain()))  # the place is given back
 
     def test_a_moving_picture_is_not_made_a_jpeg(self):
         data = _plain() + _box(b"moov", b"")
