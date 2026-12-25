@@ -77,6 +77,7 @@ NOT_A_SHARED_WRITE = {
     "pin_flag_views.ChannelHideView post delete": "own chat list",
     "pin_flag_views.FlagView post patch delete": "own flags",
     "pin_flag_views.MessageReminderView post delete": "own reminders",
+    "read_cursor_views.ChannelUnreadView post delete": "own read state",
     "read_cursor_views.ReadCursorView put": "own read state",
     "todo_views.ToDoItemListView post": "own to-dos",
     "todo_views.ToDoItemDetailView patch delete": "own to-dos",

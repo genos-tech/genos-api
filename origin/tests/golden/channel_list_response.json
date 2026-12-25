@@ -153,7 +153,8 @@
   "archivedAt": null,
   "lastReadSeq": null,
   "unreadMentionSeq": 2,
-  "memberCount": null
+  "memberCount": null,
+  "markedUnread": false
  },
  {
   "id": "<uuid:13>",
@@ -275,7 +276,8 @@
   "archivedAt": null,
   "lastReadSeq": null,
   "unreadMentionSeq": 100,
-  "memberCount": 2
+  "memberCount": 2,
+  "markedUnread": false
  },
  {
   "id": "<uuid:22>",
@@ -397,7 +399,8 @@
   "archivedAt": null,
   "lastReadSeq": null,
   "unreadMentionSeq": 2,
-  "memberCount": 2
+  "memberCount": 2,
+  "markedUnread": false
  },
  {
   "id": "<uuid:29>",
@@ -519,6 +522,7 @@
   "archivedAt": null,
   "lastReadSeq": null,
   "unreadMentionSeq": 100,
-  "memberCount": 1
+  "memberCount": 1,
+  "markedUnread": false
  }
 ]

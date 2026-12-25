@@ -55,6 +55,14 @@ _TILE_PADDING = 511
 _OWN_DATA = (
     b"\x00\x00\x00\x1cdref\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0curl \x00\x00\x00\x01"
 )
+# The most boxes, with the bytes of the property lists, that are read of one file: far
+# above what a photo has.
+_MOST_IN_A_FILE = _MAX_CHUNKS
+# The boxes whose own boxes are read, by the box they are in.
+_READ_INSIDE = frozenset(
+    ((None, b"meta"), (b"meta", b"iprp"), (b"meta", b"iinf"), (b"meta", b"iref"))
+    + ((b"meta", b"grpl"), (b"iprp", b"ipco"))
+)
 # Boxes that belong to a still picture. Any other is blanked.
 _TOP_KEEP = frozenset((b"ftyp", b"meta", b"mdat"))
 _META_KEEP = frozenset(
@@ -92,6 +100,27 @@ def _boxes(data: bytes, pos: int, end: int) -> Iterator[tuple[bytes, int, int, i
         yield data[pos + 4 : pos + 8], pos, content, pos + size
         pos += size
     raise _DoesNotParse
+
+
+def _check_size(data: bytes) -> None:
+    """Raises when there is more in the file than is read of one. Every reader of a file
+    asks this first: what it holds of the file then has one bound, however many boxes
+    the file has of a kind."""
+    left = _MOST_IN_A_FILE
+    inside: list[tuple[bytes | None, int, int]] = [(None, 0, len(data))]
+    while inside:
+        parent, pos, end = inside.pop()
+        for kind, _, content, stop in _boxes(data, pos, end):
+            left -= 1 + (stop - content if (parent, kind) == (b"iprp", b"ipma") else 0)
+            if left < 0:
+                raise _DoesNotParse
+            if (parent, kind) not in _READ_INSIDE:
+                continue
+            if kind in (b"meta", b"iref"):  # after version and flags
+                content += 4
+            elif kind == b"iinf":  # and the number of entries
+                content += 6 if _number(data, content, 1) == 0 else 8
+            inside.append((kind, content, stop))
 
 
 def _item_types(
@@ -192,6 +221,7 @@ def blank_heif_metadata(data: bytes, *, known_only: bool = False) -> bytearray |
     parse, or with `known_only` when not every part of it is known. Bytes after the
     last whole box are dropped."""
     try:
+        _check_size(data)
         if known_only and not _all_known(data):
             return None
         return _blank(data, known_only)

@@ -13,8 +13,9 @@ Pipeline:
     Top-N results
 
 Filters applied at OpenSearch query time:
-  * team_id (mandatory tenant boundary; the messages of a chat another team shared with it, and
-    of a direct chat, are also searched in it, `_team_clause`)
+  * team_id (mandatory tenant boundary; what the searcher can open there of another team's is
+    also searched in it: a shared chat's messages, a direct chat's, and a shared project's
+    tasks, milestones and task notes, `_team_clause`)
   * acl_user_ids contains the requesting user_id
   * entity_types subset (optional)
   * updated_at range (optional)
@@ -1232,21 +1233,80 @@ def _chats_of_other_teams(team_id, user_id) -> list[str]:
         return []
 
 
+# The index rows of a project that a team it is shared with can open: its tasks (their comments
+# are on them) and milestones, and the notes on its tasks (`_NOTE_ENTITY_TYPES`, note_type task).
+_PROJECT_ENTITY_TYPES = ("task", "milestone")
+_NOTE_ENTITY_TYPES = ("note", "note_summary")
+
+
+def _projects_of_other_teams(team_id, user_id) -> dict[str, list[int]]:
+    """`scope_guards.shared_projects_by_team`, for a search: none where an id is no UUID,
+    and none where the lookup fails."""
+    try:
+        uuid.UUID(str(team_id))
+        uuid.UUID(str(user_id))
+    except ValueError:
+        return {}
+    from origin.views.utils.scope_guards import shared_projects_by_team  # noqa: PLC0415
+
+    try:
+        return shared_projects_by_team(str(user_id), str(team_id))
+    except Exception:  # noqa: BLE001 — the team's own rows are still searched
+        log.warning("shared project lookup failed for team=%s user=%s", team_id, user_id)
+        return {}
+
+
+def _shared_project_rows(owner_team_id: str, project_ids: list[int]) -> dict:
+    """The rows of one team's shared projects. A task note is listed on its task, so a note on
+    no task is not among them, nor is a row filed under any other team."""
+    project_rows = {"terms": {"entity_type": list(_PROJECT_ENTITY_TYPES)}}
+    task_notes = {
+        "bool": {
+            "filter": [
+                {"terms": {"entity_type": list(_NOTE_ENTITY_TYPES)}},
+                {"term": {"note_type": "task"}},
+                {"exists": {"field": "task_id"}},
+            ]
+        }
+    }
+    return {
+        "bool": {
+            "filter": [
+                {"term": {"team_id": owner_team_id}},
+                {"terms": {"project_id": [str(p) for p in project_ids]}},
+                {"bool": {"should": [project_rows, task_notes], "minimum_should_match": 1}},
+            ]
+        }
+    }
+
+
 def _team_clause(team_id, user_id, entity_types: Optional[list[str]]) -> dict:
-    """The rows that are searched in `team_id`: those filed under it, and the messages of the
-    chats the searcher may read there that are filed under another team
-    (`channel_scope.chats_filed_elsewhere`). The access list is asked of all of them."""
+    """The rows that are searched in `team_id`: those filed under it, and those the searcher can
+    open there while they are filed under another team: the messages of chats
+    (`channel_scope.chats_filed_elsewhere`), and the tasks, milestones and task notes of shared
+    projects (`scope_guards.shared_projects_by_team`). The access list is asked of all of them."""
     own = {"term": {"team_id": team_id}}
-    if entity_types and not set(entity_types) & set(_CHAT_ENTITY_TYPES):
+    wanted = set(entity_types or ())
+    theirs: list[dict] = []
+    if not wanted or wanted & set(_CHAT_ENTITY_TYPES):
+        chats = _chats_of_other_teams(team_id, user_id)
+        if chats:
+            theirs.append(
+                {
+                    "bool": {
+                        "filter": [
+                            {"terms": {"chat_id": chats}},
+                            {"terms": {"entity_type": list(_CHAT_ENTITY_TYPES)}},
+                        ]
+                    }
+                }
+            )
+    if not wanted or wanted & {*_PROJECT_ENTITY_TYPES, *_NOTE_ENTITY_TYPES}:
+        projects = _projects_of_other_teams(team_id, user_id)
+        theirs += [_shared_project_rows(owner, ids) for owner, ids in sorted(projects.items())]
+    if not theirs:
         return own
-    chats = _chats_of_other_teams(team_id, user_id)
-    if not chats:
-        return own
-    theirs = [
-        {"terms": {"chat_id": chats}},
-        {"terms": {"entity_type": list(_CHAT_ENTITY_TYPES)}},
-    ]
-    return {"bool": {"should": [own, {"bool": {"filter": theirs}}], "minimum_should_match": 1}}
+    return {"bool": {"should": [own, *theirs], "minimum_should_match": 1}}
 
 
 def _build_filter(

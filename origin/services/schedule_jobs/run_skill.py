@@ -51,6 +51,7 @@ from typing import Any
 from django.conf import settings
 
 from origin.search_engine.agent.tools.base import ToolContext
+from origin.services import schedule_strings
 from origin.services.schedule_jobs import AI_EFFORT_KEY, Job, Report, ReportSection, register_job
 from origin.services.schedule_jobs.report_kit import clip
 
@@ -71,29 +72,17 @@ SKILL_SCHEDULES_MAX_BY_TIER: dict[str, int | None] = {
     "enterprise": None,
 }
 
-# The words of a run that did not call the model, by the code `schedule_delivery` files.
-_SKIPPED = {
-    "no_credits": (
-        "Not run: you have no AI credits left this month. It runs again at its next time once "
-        "your credits are back."
-    ),
+# The one line of a run that called the model and then could not give an answer, filed with its
+# cost (a failed request is not billed). English here, as `SkillAnswer.failed` carries it; the
+# report says it in its owner's language (`schedule_strings`).
+FAILED_RUN = schedule_strings.words("en")["failed_run"]
+FAILED_WRITE = schedule_strings.words("en")["failed_write"]
+FAILED_EMPTY = schedule_strings.words("en")["failed_empty"]
+_FAILED_KEYS = {
+    FAILED_RUN: "failed_run",
+    FAILED_WRITE: "failed_write",
+    FAILED_EMPTY: "failed_empty",
 }
-_SKIPPED["monthly_limit"] = (
-    "Not run: Genos AI has reached its monthly limit. It runs again at its next time once the "
-    "limit resets."
-)
-_SKIPPED["demo_limit"] = (
-    "Not run: the demo's AI is at its limit for today. Create a free account to keep using Genos AI."
-)
-_SKIPPED_OTHER = "Not run: AI is not available right now. It runs again at its next time."
-# A run that called the model and then could not give an answer: one line, filed with its cost
-# (a failed request is not billed).
-FAILED_RUN = "The skill run did not finish, so there is nothing to report. It is not charged."
-FAILED_WRITE = (
-    "The skill asked to change something, which a scheduled run may not do (it only reads). "
-    "It is not charged."
-)
-FAILED_EMPTY = "The skill run gave no answer. It is not charged."
 
 # What the model is told on top of the skill block (`skills/run.build_block`): nobody is here.
 UNATTENDED = (
@@ -429,27 +418,30 @@ def run_for_answer(
     )
 
 
-def skipped_report(got: SkillAnswer) -> Report:
+def skipped_report(got: SkillAnswer, locale: str) -> Report:
     """The one-line report of a run that did not call the model (`got.skipped` is its code)."""
+    words = schedule_strings.words(locale)
+    key = got.skipped if got.skipped in ("no_credits", "monthly_limit", "demo_limit") else None
     return {
         "title": got.title,
-        "summary": _SKIPPED.get(got.skipped, _SKIPPED_OTHER),
+        "summary": words[key or "unavailable"],
         "sections": [],
         "ai_skipped": got.skipped,
     }
 
 
 def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
-    got = run_for_answer(ctx, params)
+    # The report is the owner's alone to read, so it is written in their language.
+    locale = schedule_strings.owner_locale(ctx.user_id)
+    words = schedule_strings.words(locale)
+    got = run_for_answer(replace(ctx, locale=locale), params)
     if got.skipped:
-        return skipped_report(got)
-    report = report_from_answer(got.title, got.answer)
+        return skipped_report(got, locale)
+    report = report_from_answer(got.title, got.answer, locale)
     if got.failed:
-        report["summary"] = got.failed
+        report["summary"] = words[_FAILED_KEYS[got.failed]]
     elif got.credits_ran_out:
-        report["summary"] = clip(
-            "Stopped early: your AI credits ran out during the run. " + report["summary"], 280
-        )
+        report["summary"] = clip(words["stopped_early"].format(summary=report["summary"]), 280)
     report["ai_request_id"] = got.request_id
     return report
 
@@ -490,7 +482,7 @@ def _first_link(raw: str) -> str:
     return ""
 
 
-def report_from_answer(title: str, answer: str) -> Report:
+def report_from_answer(title: str, answer: str, locale: str = "en") -> Report:
     """The model's markdown answer as a `Report`: its first plain line is the summary, headings and
     bold lines open sections, and every other line is an item (a long one is split at spaces,
     never cut). Nothing here trusts the text: `schedule_delivery.clean_report` checks every field
@@ -524,7 +516,7 @@ def report_from_answer(title: str, answer: str) -> Report:
             current["items"].append(entry)  # type: ignore[arg-type]
     return {
         "title": title,
-        "summary": summary or "The skill's answer is below.",
+        "summary": summary or schedule_strings.words(locale)["answer_below"],
         "sections": sections,
     }
 
