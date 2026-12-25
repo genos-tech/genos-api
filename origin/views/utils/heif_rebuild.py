@@ -72,10 +72,11 @@ def _box(kind: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", len(payload) + 8) + kind + payload
 
 
-def rebuild_still(data: bytes) -> bytes | None:
-    """The file built again from what is shown of it, or None when it does not parse."""
+def rebuild_still(data: bytes, *, without_movie: bool = False) -> bytes | None:
+    """The file built again from what is shown of it, or None when it does not parse. A
+    file that moves gives None, or with `without_movie` its still pictures."""
     try:
-        return _File(data).build()
+        return _File(data, without_movie).build()
     except DoesNotParse:
         return None
 
@@ -118,6 +119,49 @@ def main_colours(data: bytes) -> bytes | None:
             if kind == b"colr" and held[:4] == b"nclx":
                 return held[4:8]
     return None
+
+
+def coded_pixels(data: bytes) -> int | None:
+    """The pixels of every picture the file holds coded, by the sizes it says, shown or
+    not. None when they cannot be counted."""
+    try:
+        return _coded_pixels(data)
+    except DoesNotParse:
+        return None
+
+
+def _coded_pixels(data: bytes) -> int:
+    """`coded_pixels`. Raises `DoesNotParse`. Each box that is read must be there once,
+    so that a decoder reads the same one."""
+
+    def only(pos: int, end: int, *kinds: bytes) -> list[tuple[int, int]]:
+        found = {}
+        for kind, _, content, stop in _boxes(data, pos, end):
+            if kind in kinds:
+                if kind in found:
+                    raise DoesNotParse
+                found[kind] = (content, stop)
+        if len(found) != len(kinds):
+            raise DoesNotParse
+        return [found[kind] for kind in kinds]
+
+    ((pos, end),) = only(0, len(data), b"meta")
+    iinf, iprp = only(pos + 4, end, b"iinf", b"iprp")
+    ipco, ipma = only(*iprp, b"ipco", b"ipma")
+    sizes = [
+        _number(data, content + 4, 4) * _number(data, content + 8, 4) if kind == b"ispe" else 0
+        for kind, _, content, _ in _boxes(data, *ipco)
+    ]
+    held = _associations(data, *ipma)[0]
+    total = 0
+    for item, kind in _item_types(data, *iinf).items():
+        if kind in _MADE:  # no larger than what it is made of costs, but for a canvas
+            continue
+        size = max((sizes[i - 1] for i, _ in held.get(item, []) if 0 < i <= len(sizes)), default=0)
+        if not size and kind in _CODED:
+            raise DoesNotParse
+        total += size
+    return total
 
 
 def is_as_large_as_said(data: bytes) -> bool:
@@ -192,12 +236,12 @@ def _av1_size(settings: bytes) -> tuple[int, int] | None:
 class _File:
     """What there is to know of the pictures in a file. Raises `DoesNotParse`."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, without_movie: bool = False) -> None:
         self.data = data
         self.read = 0  # how many bytes of items were read
         meta = None
         for kind, _, content, end in _boxes(data, 0, len(data)):
-            if kind == b"moov":
+            if kind == b"moov" and not without_movie:
                 raise DoesNotParse
             if kind == b"meta":
                 meta = (content + 4, end)

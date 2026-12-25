@@ -459,7 +459,7 @@ class RealPictureTests(SimpleTestCase):
                 start = data.index(b"ipco")
                 extra = data[:start] + data[start:].replace(b"pixi", b"abcd", 1)
                 f = _file(name, extra)
-                with mock.patch.object(image_sanitize, "_MAX_DECODED_PIXELS", 100):
+                with mock.patch.object(image_sanitize, "_MAX_DECODED_BOXED_PIXELS", 100):
                     with self.assertLogs(image_sanitize.logger, level="INFO"):
                         self.assertTrue(strip_image_metadata(f))
                 out = _read(f)

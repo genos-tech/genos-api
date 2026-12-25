@@ -514,7 +514,11 @@ class AboveTheDecodingSizeTests(_Case):
 
     def test_every_format_just_over_the_size(self):
         heic = make_heic(1, primary=0)
-        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 64 * 48 - 1):
+        with mock.patch.multiple(
+            image_sanitize,
+            _MAX_DECODED_PIXELS=64 * 48 - 1,
+            _MAX_DECODED_BOXED_PIXELS=64 * 48 - 1,
+        ):
             for name, data, kind in (
                 ("a.jpg", make_jpeg(), b"\xff\xda"),
                 ("a.png", make_png(), b"IDAT"),
@@ -558,7 +562,7 @@ class AboveTheDecodingSizeTests(_Case):
     def test_a_heic_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
         data = make_heic(1, primary=0)
         with (
-            mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 1),
+            mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_BOXED_PIXELS", 1),
             mock.patch("origin.views.utils.image_sanitize.blank_heif_metadata", return_value=None),
         ):
             with mock.patch.dict(
