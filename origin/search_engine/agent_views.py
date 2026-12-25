@@ -49,6 +49,7 @@ incrementally; nginx buffering disabled via header.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
@@ -2988,6 +2989,8 @@ def _push_run_complete(run, *, failed: bool) -> None:
 # How long the answer stream may be silent before it says it is alive with one empty
 # line, so that nothing on the way closes it. No event: NDJSON readers skip it.
 STREAM_KEEPALIVE_SECONDS = 15.0
+# The longest the request thread stays, for a reader that has gone, for the step in hand to end.
+SETTLE_WAIT_SECONDS = 120.0
 
 
 def _stream_ndjson(
@@ -3403,10 +3406,11 @@ def _stream_ndjson(
         # request is settled.
         try:
             if saying_alive:
-                if (event := event_q.get()) is None:
-                    worker_done = True
-                else:
-                    take(event)
+                with contextlib.suppress(queue.Empty):
+                    if (event := event_q.get(timeout=SETTLE_WAIT_SECONDS)) is None:
+                        worker_done = True
+                    else:
+                        take(event)
         finally:
             cancel_event.set()
         raise
@@ -3415,8 +3419,11 @@ def _stream_ndjson(
         try:
             # The request is settled after the worker's last event, so the calls of the step in
             # hand are on its cost record. What is left is for no reader, and is not counted.
-            while cancelled and not worker_done:
-                worker_done = event_q.get() is None
+            until = time.monotonic() + SETTLE_WAIT_SECONDS
+            with contextlib.suppress(queue.Empty):
+                while cancelled and not worker_done:
+                    left = max(until - time.monotonic(), 0)
+                    worker_done = event_q.get(timeout=left) is None
         finally:
             _close_spend(cancelled)
 

@@ -116,3 +116,29 @@ class LeftDuringTheFinalAnswerStreamTests(SimpleTestCase):
             closer.join(5)
         self.assertFalse(closer.is_alive())
         settled.assert_called_once()
+
+    def _close_over_a_step_that_never_ends(self, keepalive):
+        def worker_target(emit, cancel_event):
+            if keepalive > 1:
+                emit({"type": "answer_delta", "text": "Two "})
+            self.release.wait(30)
+
+        with (
+            mock.patch(f"{MODULE}.STREAM_KEEPALIVE_SECONDS", keepalive),
+            mock.patch(f"{MODULE}.SETTLE_WAIT_SECONDS", 0.1),
+            mock.patch(f"{MODULE}.spend.SpendContext"),
+            mock.patch(f"{MODULE}.spend_recorder.finish_request") as settled,
+        ):
+            stream = _stream_ndjson(worker_target, spend_kwargs={"request_id": "r"})
+            next(stream)
+            closer = threading.Thread(target=stream.close, daemon=True)
+            closer.start()
+            closer.join(5)
+        self.assertFalse(closer.is_alive())
+        settled.assert_called_once()
+
+    def test_a_step_that_never_ends_is_waited_for_only_so_long(self):
+        self._close_over_a_step_that_never_ends(keepalive=15)
+
+    def test_the_same_when_the_reader_is_found_gone_on_an_empty_line(self):
+        self._close_over_a_step_that_never_ends(keepalive=0.01)
