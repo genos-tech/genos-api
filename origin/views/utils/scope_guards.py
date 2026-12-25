@@ -505,6 +505,30 @@ def reachable_project_ids(user_id, team_id) -> list:
     return list(mine | set(live_project_ids({int(pid) for pid in shared if str(pid).isdigit()})))
 
 
+def shared_projects_by_team(user_id, team_id) -> dict[str, list[int]]:
+    """The live projects other teams shared with `team_id` that this person is on: the shared part
+    of `reachable_project_ids`, by the team that holds each, for a store that keeps rows by team.
+    One query when nothing is shared with the team."""
+    if user_id is None or team_id is None:
+        return {}
+    from origin.models.common.team_models import ExternalGrant
+    from origin.services.external_grants import external_objects_for_member
+
+    shared = external_objects_for_member(ExternalGrant.ObjectType.PROJECT, team_id, user_id)
+    ids = {int(pid) for pid in shared if str(pid).isdigit()}
+    if not ids:
+        return {}
+    rows = (
+        ProjectMaster.objects.filter(project_id__in=ids, is_deleted=False, team_id__isnull=False)
+        .exclude(team_id=team_id)
+        .values_list("team_id", "project_id")
+    )
+    by_team: dict[str, list[int]] = {}
+    for owner_team_id, project_id in rows:
+        by_team.setdefault(str(owner_team_id), []).append(project_id)
+    return by_team
+
+
 def guest_visible_user_ids(team_id, user_id) -> set:
     """Everyone a guest may see in this team: the members of the projects
     they were invited to, plus themselves.
