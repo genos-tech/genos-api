@@ -102,6 +102,9 @@ _STORED_EXT_RE = re.compile(r"\.[a-z0-9]{1,10}")
 
 DISPLAY_NAME_MAX = 255
 
+# The endings that a converted picture's name loses.
+_PICTURE_ENDINGS = frozenset((".heic", ".heif", ".hif", ".jpg", ".jpeg"))
+
 
 def sniff_raster(head: bytes) -> str | None:
     """The extension a raster image is stored under, or None."""
@@ -169,7 +172,9 @@ class CheckedUpload:
 
 def _jpeg_name(name: str) -> str:
     """The display name of a picture that is now a JPEG."""
-    stem = os.path.splitext(name)[0]
+    stem, ext = os.path.splitext(name)
+    if ext.lower() not in _PICTURE_ENDINGS:  # a dot in the name, not an ending
+        stem = name
     return f"{stem[: DISPLAY_NAME_MAX - 4]}.jpg"
 
 

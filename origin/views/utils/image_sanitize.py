@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 
 from PIL import Image
 
@@ -139,6 +140,10 @@ _MAX_JPEG_FROM_HEIF_PIXELS = 50_000_000
 # and the brightness curves PQ and HLG.
 _P3_PRIMARIES, _BT2020_PRIMARIES = 12, 9
 _HDR_CURVES = (16, 18)
+# One at a time in the process, so that what decoding takes does not add up over uploads
+# that arrive together. One takes a few seconds at most; the next waits this long.
+_decoding_heif = threading.BoundedSemaphore(1)
+_DECODE_WAIT_SECONDS = 20
 
 # Every picture of a multi-picture HEIC is decoded and held at once. Phones
 # write two or three.
@@ -274,9 +279,13 @@ def _profile_of(info: dict) -> bytes | None:
     return DISPLAY_P3 if primaries == _P3_PRIMARIES else None
 
 
+def _see_through(mode: str) -> bool:
+    return "A" in mode or "a" in mode  # `a`: already multiplied into the colours
+
+
 def _on_white(im: Image.Image) -> Image.Image:
     """`im` as a JPEG can hold it: what is see-through becomes white."""
-    if "A" in im.mode or "a" in im.mode:
+    if _see_through(im.mode):
         im = im.convert("LA" if im.mode.startswith("L") else "RGBA")
         white = Image.new(im.mode[:-1], im.size, "white")
         white.paste(im, mask=im.getchannel("A"))
@@ -291,12 +300,14 @@ def _jpeg_of_heif(data: bytes) -> bytes:
     if pixels is None or pixels > 2 * _MAX_JPEG_FROM_HEIF_PIXELS:
         raise _TooLargeToDecode("more pictures coded than are decoded")
     with Image.open(io.BytesIO(data), formats=["HEIF"]) as im:  # opens at the main picture
-        pixels = im.width * im.height * (2 if "A" in im.mode else 1)
+        pixels = im.width * im.height * (2 if _see_through(im.mode) else 1)
         if pixels > _MAX_JPEG_FROM_HEIF_PIXELS:
             raise _TooLargeToDecode(f"{pixels} pixels")
         profile = _profile_of(im.info)
         clean = _on_white(_upright(im, itself=True))
         clean.info.clear()  # or Pillow writes parts of it into the JPEG
+        if profile is DISPLAY_P3 and clean.mode != "RGB":
+            profile = None  # a profile of three colours does not fit a grey picture
         out = io.BytesIO()
         kwargs: dict = {"icc_profile": profile} if profile else {}
         large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
@@ -438,7 +449,8 @@ def heic_to_jpeg(file) -> bool:
 
     Returns True when `file` now holds a JPEG. Any other file is left as it came, and so
     is a moving one, one that cannot be decoded, one over the limit, and one whose colours
-    a JPEG cannot show: `strip_image_metadata` cleans those.
+    a JPEG cannot show, and one that waited too long for its turn: `strip_image_metadata`
+    cleans those.
     """
     file.seek(0)
     head = file.read(_SNIFF_BYTES)
@@ -446,8 +458,14 @@ def heic_to_jpeg(file) -> bool:
     try:
         if detect_format(head) != "HEIF" or has_movie(file):
             return False
-        file.seek(0)
-        jpeg = _jpeg_of_heif(one_of_each(file.read(), "HEIF"))
+        if not _decoding_heif.acquire(timeout=_DECODE_WAIT_SECONDS):
+            logger.warning("HEIC not stored as a JPEG: others are being decoded")
+            return False
+        try:
+            file.seek(0)
+            jpeg = _jpeg_of_heif(one_of_each(file.read(), "HEIF"))
+        finally:
+            _decoding_heif.release()
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or not for a JPEG
         logger.info("HEIC not stored as a JPEG: %s: %s", type(exc).__name__, exc)
         return False

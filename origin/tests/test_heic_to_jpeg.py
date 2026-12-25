@@ -92,6 +92,8 @@ class HeicToJpegTests(SimpleTestCase):
             ("IMG_1.HEIC", "IMG_1.jpg"),
             ("My photo.heif", "My photo.jpg"),
             ("photo", "photo.jpg"),
+            ("Photo at 10.30.15", "Photo at 10.30.15.jpg"),
+            ("IMG_1.jpeg", "IMG_1.jpg"),
             ("a" * 260 + ".heic", "a" * 250 + ".jpg"),
         ):
             with self.subTest(name[:20]):
@@ -182,6 +184,30 @@ class HeicToJpegTests(SimpleTestCase):
     def test_the_limit_takes_the_usual_sizes_of_a_phone(self):
         for width, height in ((4032, 3024), (5712, 4284), (8064, 6048)):
             self.assertLessEqual(width * height, image_sanitize._MAX_JPEG_FROM_HEIF_PIXELS)
+
+    def test_one_photo_at_a_time_is_decoded(self):
+        with (
+            mock.patch.object(image_sanitize, "_DECODE_WAIT_SECONDS", 0.01),
+            image_sanitize._decoding_heif,  # another upload is being decoded
+        ):
+            self._kept(_plain())
+        self._jpeg(_plain())  # the turn is free again
+
+    def test_transparency_counts_with_the_pixels(self):
+        image = mock.MagicMock(mode="RGBa", width=64, height=32)
+        image.__enter__.return_value = image
+        with (
+            mock.patch.object(image_sanitize, "_MAX_JPEG_FROM_HEIF_PIXELS", 64 * 32 * 2 - 1),
+            mock.patch.object(image_sanitize.Image, "open", return_value=image),
+            mock.patch.object(image_sanitize, "coded_pixels", return_value=64 * 32),
+            self.assertRaises(image_sanitize._TooLargeToDecode),
+        ):
+            image_sanitize._jpeg_of_heif(b"")
+
+    def test_a_grey_picture_gets_no_profile_of_three_colours(self):
+        _, _, out = self._jpeg(_plain(mode="L", colour=90, **_numbers(12, 13)))
+        self.assertEqual(out.mode, "L")
+        self.assertNotIn("icc_profile", out.info)
 
     def test_a_moving_picture_is_not_made_a_jpeg(self):
         data = _plain() + _box(b"moov", b"")
