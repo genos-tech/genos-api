@@ -64,7 +64,12 @@ from origin.services.team_membership import (
     remove_team_member,
 )
 from origin.services.team_setup import DepartmentsRefused, finish_new_team, parse_departments
-from origin.services.throttles import InviteThrottle, RecordedThrottleMixin, with_defaults
+from origin.services.throttles import (
+    InviteThrottle,
+    RecordedThrottleMixin,
+    address_key,
+    with_defaults,
+)
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.batch_limits import MAX_INVITE_EMAILS, check_batch_size
 from origin.views.utils.inbox_approval import (
@@ -1000,6 +1005,9 @@ class InvitePreviewThrottle(RecordedThrottleMixin, AnonRateThrottle):
 
     rate = "30/min"
     scope = "invite_preview"
+
+    def get_cache_key(self, request, view):
+        return address_key(self, request)
 
 
 class InvitePreviewView(APIView):

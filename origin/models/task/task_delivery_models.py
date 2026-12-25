@@ -39,7 +39,7 @@ class TaskDelivery(models.Model):
     state here is what makes "what is in flight" and "merged but still
     Open" plain queries.
 
-    Rows are written by `GithubWebhookView` (a PR on a branch carrying
+    Rows are written by the GitHub webhook (a PR on a branch carrying
     the task's display id) and by the `add_task_delivery` tool (any
     branch, for the ones whose name carries no display id). The webhook
     keeps `state` current on every `pull_request` event — but only for

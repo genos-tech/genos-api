@@ -407,8 +407,7 @@ class _Reader:
 
 def _read_history(rd: _Reader) -> None:
     """1. The task's own history rows (a comment's rows are told once, from the comment)."""
-    activities = rd.pooled(
-        "history",
+    activities = briefing.history_rows(
         TaskActivity.objects.filter(
             team_id=rd.team,
             task_id__in=rd.ids,
@@ -419,6 +418,7 @@ def _read_history(rd: _Reader) -> None:
         # Nobody to credit for "created it": automation and imports, not news.
         .exclude(actor__isnull=True, action_type=TaskActivityActionType.CREATED)
         .order_by("-ts_created_at", "-pk"),
+        lambda qs: rd.pooled("history", qs),
     )
     words = briefing.activity_words(rd.ctx, activities, viewer_id=rd.me)
     for row in activities:
@@ -470,7 +470,7 @@ def _read_comments(rd: _Reader) -> None:
             ids,
         ).order_by("-ts_sent_at", "-pk"),
     )
-    source_tasks = rd.access.tasks({c.task_id for c in chip_comments})
+    source_tasks = rd.access.tasks({c.task_id for c in chip_comments}, listing=True)
     # The filter above is the rule of `access`; this keeps the two from ever disagreeing in
     # what is shown.
     chip_comments = [c for c in chip_comments if c.task_id in source_tasks]

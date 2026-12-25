@@ -48,6 +48,7 @@ from origin.search_engine.agent.acl import (
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.services.channel_scope import can_read_chat
+from origin.services.task_fields import TASK_BODY_FIELDS
 from origin.views.utils.note_folder_role import get_folder_role
 from origin.views.utils.note_role import NOTE_TYPE_CHAT, NOTE_TYPE_PERSONAL, NOTE_TYPE_TASK
 from origin.views.utils.scope_guards import (
@@ -147,19 +148,22 @@ class LabelAccess:
             or self._owns_project(task.project)
         )
 
-    def tasks(self, raw_ids: Iterable[Any]) -> dict[int, TaskMaster]:
+    def tasks(self, raw_ids: Iterable[Any], *, listing: bool = False) -> dict[int, TaskMaster]:
         """`task_id → task` for the ids in `raw_ids` the caller may read, in
-        one query. Junk and unreadable ids are left out."""
+        one query. Junk and unreadable ids are left out.
+
+        `listing` is for a caller that reads many tasks and shows none of `TASK_BODY_FIELDS`:
+        those columns are not read, and neither is the milestone row. Who may read what is the
+        same."""
         ids = {i for i in map(_as_int, raw_ids) if i is not None}
         if not ids or not self.usable:
             return {}
-        return {
-            t.task_id: t
-            for t in TaskMaster.objects.select_related("project", "milestone").filter(
-                task_id__in=ids
-            )
-            if self.task_readable(t)
-        }
+        rows = TaskMaster.objects.filter(task_id__in=ids)
+        if listing:
+            rows = rows.select_related("project").defer(*TASK_BODY_FIELDS)
+        else:
+            rows = rows.select_related("project", "milestone")
+        return {t.task_id: t for t in rows if self.task_readable(t)}
 
     def task(self, raw: Any) -> TaskMaster | None:
         return self.tasks([raw]).get(_as_int(raw))

@@ -555,6 +555,7 @@ class ConnectedAccount(models.Model):
         return self.provider_email or self.provider_user_id
 
 
+# Nothing reads this any more (the GitHub App delivers the events); a later release drops the table.
 class GithubWebhookRegistration(models.Model):
     """Tracks which GitHub repos we've already auto-registered our PR
     webhook on, so the task-save hot path doesn't re-call GitHub's
@@ -585,10 +586,8 @@ class GithubWebhookRegistration(models.Model):
     # NULL on a row registered before that, or by the previous release
     # mid-deploy, which inserts without either column.
     secret = crypto.EncryptedTextField(null=True, blank=True)
-    # Whether a delivery signed with the shared GITHUB_WEBHOOK_SECRET is
-    # still accepted for this repo: true until GitHub is known to hold
-    # `secret`. `db_default` so the previous release's inserts get it.
-    # `github_webhooks.rekey_hook` sends the secret and clears this.
+    # Whether a delivery signed with the secret all repos once shared was
+    # accepted. `db_default` so the previous release's inserts get it.
     accepts_shared_secret = models.BooleanField(default=True, db_default=True)
 
     class Meta:
@@ -603,6 +602,7 @@ class GithubWebhookRegistration(models.Model):
         return f"{self.owner}/{self.repo} (hook#{self.hook_id})"
 
 
+# Nothing reads this any more (the GitHub App delivers the events); a later release drops the table.
 class GithubUnregisteredDelivery(models.Model):
     """A repo that sends Genos webhook events but has no registration (MIP-755).
 

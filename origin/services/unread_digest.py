@@ -757,7 +757,7 @@ def _render_item(
             event["message_id"] = r.message_id
         # A chat or thread only: a task comment's copy has no message page of its own.
         if mcp and seq is not None and key[0] in ("chat", "thread"):
-            event["url"] = app_links.message_url(out["url"], seq)
+            event["url"] = app_links.message_url(out["url"], r.message_id)
         if seen_at is not None and seen_at >= r.at:
             event["opened_since"] = True
         events.append(event)

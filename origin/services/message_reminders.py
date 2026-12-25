@@ -157,8 +157,8 @@ def chat_href(message) -> str:
     chat and the reader has to work out which message they asked to be
     reminded about — which is most of what the reminder was for.
 
-    The message segment is the per-channel `seq`, the same id the in-app
-    "Copy link to message" writes.
+    The message segment is the message's id: in a project chat the client reads a
+    number there as a task's.
     """
     channel = message.channel
     try:
@@ -175,9 +175,7 @@ def chat_href(message) -> str:
     root_id = message.thread_root_id or (message.parent_id if message.is_thread_reply else None)
     if root_id:
         href += f"/thread/{root_id}"
-    if message.seq:
-        href += f"/message/{message.seq}"
-    return href
+    return f"{href}/message/{message.id}"
 
 
 def _card(message, reminder) -> tuple[dict, dict]:

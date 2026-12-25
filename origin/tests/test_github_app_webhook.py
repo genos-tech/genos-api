@@ -1,7 +1,7 @@
 """The GitHub App webhook endpoint (MIP-2088, design MIP-2057 section 4).
 
 `POST /api/v2/github/app/webhook/` is verified with the App's webhook secret and routes a delivery
-to the teams LINKED to its installation, through the legacy hook's own handlers.
+to the teams LINKED to its installation.
 
 The rules these pin:
   * off (`GITHUB_APP_ENABLED` false) the endpoint does not exist;
@@ -9,14 +9,11 @@ The rules these pin:
   * a replayed delivery id is a no-op, a failed one releases its claim so a redelivery runs;
   * the tenant is the stored installation-to-team link: an unlinked team, an unknown or suspended
     installation and a repo the installation does not cover get nothing;
-  * while the App covers a repo the legacy per-repo hook's deliveries for it are dropped, so one PR
-    event is processed once, never through both doors;
   * `installation` / `installation_repositories` events keep the installation and its repos in step.
 """
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 from unittest import mock
@@ -32,33 +29,20 @@ from origin.models.common.github_app_models import (
     GithubAppWebhookDelivery,
 )
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_delivery_models import TaskDelivery
 from origin.models.task.task_models import TaskComments
 from origin.services import github_app_webhook as hook
-from origin.tests.test_github_webhook import WEBHOOK_SECRET as LEGACY_SECRET
-from origin.tests.test_github_webhook import _sign as _legacy_sign
+from origin.tests.github_app_support import APP_SECRET
+from origin.tests.github_app_support import APP_SETTINGS as APP
+from origin.tests.github_app_support import APP_WEBHOOK_URL as URL
+from origin.tests.github_app_support import sign as _sign
 from origin.tests.test_task_delivery import DeliveryBase, _pr_event
 from origin.views.common import github_views
 
-APP_SECRET = "app-webhook-secret-NOT-the-legacy-one"
-URL = "/api/v2/github/app/webhook/"
-LEGACY_URL = "/api/v2/github/webhook/"
 INSTALLATION_ID = 7770001
-
-APP = dict(
-    GITHUB_APP_ENABLED=True,
-    GITHUB_APP_ID="4242",
-    GITHUB_APP_CLIENT_ID="Iv1.appclient",
-    GITHUB_APP_WEBHOOK_SECRET=APP_SECRET,
-    GITHUB_WEBHOOK_SECRET=LEGACY_SECRET,
-)
-
-
-def _sign(body: bytes, secret: str = APP_SECRET) -> str:
-    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
 def _with_installation(payload: dict, installation_id: int = INSTALLATION_ID) -> dict:
@@ -170,11 +154,6 @@ class TestSwitchAndVerification(AppWebhookBase):
         self.assertFalse(GithubAppWebhookDelivery.objects.exists())
         self.assertFalse(TaskDelivery.objects.exists())
         self.assertFalse(self._pr_activity().exists())
-
-    def test_the_legacy_secret_does_not_sign_the_app_endpoint(self):
-        resp = self._post(self._pr(), secret=LEGACY_SECRET)
-        self.assertEqual(resp.status_code, 401)
-        self.assertFalse(TaskDelivery.objects.exists())
 
     def test_missing_or_malformed_signature_is_refused(self):
         body = json.dumps(self._pr()).encode()
@@ -379,6 +358,25 @@ class TestTenantScope(AppWebhookBase):
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.data["detail"], "repo_mismatch")
         self.assertFalse(TaskDelivery.objects.exists())
+
+    def test_a_comment_on_a_pr_in_another_repo_is_refused_too(self):
+        url = "https://github.com/owner/other/pull/42"
+        head = {"ref": "feature/HK-42-fix"}
+        comment = {"id": 1, "body": "x", "user": {"login": "x"}}
+        repository = {"full_name": "owner/repo", "id": 11}
+        for event, about in (
+            ("issue_comment", {"issue": {"number": 42, "pull_request": {"html_url": url}}}),
+            (
+                "pull_request_review_comment",
+                {"pull_request": {"number": 42, "html_url": url, "head": head}},
+            ),
+        ):
+            payload = {"action": "created", "comment": comment, "repository": repository, **about}
+            with self.subTest(event=event):
+                resp = self._post(_with_installation(payload), event=event)
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(resp.data["detail"], "repo_mismatch")
+        self.assertFalse(self._pr_activity().exists())
 
     def test_two_linked_teams_both_get_their_own_task_and_only_theirs(self):
         other, other_task = self._other_team()
@@ -585,7 +583,7 @@ class TestInstallationEvents(AppWebhookBase):
             ["owner/repo", "owner/two"],
         )
         self.assertFalse(GithubAppInstallationTeam.objects.exists())
-        # No link: a PR event for it writes nothing, and the legacy hook is not dropped.
+        # No link: a PR event for it writes nothing.
         self.assertEqual(self._post(self._pr("opened")).data["detail"], "no_team")
         self.assertEqual(hook.app_team_ids_for_repo("owner", "repo"), set())
 
@@ -706,135 +704,6 @@ class TestInstallationEvents(AppWebhookBase):
         )
 
 
-@override_settings(**APP)
-class TestLegacyAndAppDoubleDelivery(AppWebhookBase):
-    """The same PR event reaches Genos through the repo's old hook AND the App: once is enough."""
-
-    def setUp(self):
-        super().setUp()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
-
-    def _legacy(self, payload, event="pull_request"):
-        body = json.dumps(payload).encode()
-        return self.client.post(
-            LEGACY_URL,
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_legacy_sign(body),
-            HTTP_X_GITHUB_EVENT=event,
-        )
-
-    def _counts(self):
-        return (
-            TaskDelivery.objects.count(),
-            TaskActivity.objects.filter(action_type=TaskActivityActionType.PR_LINKED).count(),
-        )
-
-    def test_both_doors_process_the_event_once(self):
-        legacy = self._legacy(_pr_event("opened"))
-        app = self._post(self._pr("opened"))
-        self.assertEqual(legacy.status_code, 200)
-        self.assertEqual(legacy.data["detail"], "covered_by_app")
-        self.assertEqual(app.data["linked"], 1)
-        self.assertEqual(self._counts(), (1, 1))
-
-        # Either order, and a second pair of deliveries of the same thing: still one of each.
-        self._post(self._pr("opened"))
-        self._legacy(_pr_event("opened"))
-        self.assertEqual(self._counts(), (1, 1))
-
-    def test_the_legacy_comment_and_merge_deliveries_are_dropped_too(self):
-        self.user.auto_close_on_pr_merge = True
-        self.user.save(update_fields=["auto_close_on_pr_merge"])
-        merged = _pr_event("closed", state="closed", merged=True)
-        legacy = self._legacy(merged)
-        self.assertEqual(legacy.data["detail"], "covered_by_app")
-        self.task.refresh_from_db()
-        self.assertEqual(self.task.status, "Open")
-        self._post(self._pr("closed", state="closed", merged=True))
-        self.task.refresh_from_db()
-        self.assertEqual(self.task.status, "Closed")
-        self.assertEqual(
-            TaskComments.objects.filter(task=self.task, sender__isnull=True).count(), 1
-        )
-
-    def test_a_renamed_repo_is_dropped_by_the_hook_by_id_like_the_app_covers_it(self):
-        GithubWebhookRegistration.objects.all().delete()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="renamed", hook_id=2, registered_by=self.user
-        )
-        payload = _pr_event("opened", repo="renamed")
-        payload["repository"]["id"] = 11
-        self.assertEqual(self._legacy(payload).data["detail"], "covered_by_app")
-        self.assertFalse(TaskDelivery.objects.exists())
-
-    def test_linking_the_app_to_another_team_does_not_silence_the_hooks_team(self):
-        """The hook's registrar is in team A; the App is linked to team B only. A keeps getting its
-        events from the hook, B from the App, and neither gets the other's."""
-        other, other_task = self._other_team()
-        self.link.delete()
-        GithubAppInstallationTeam.objects.create(installation=self.installation, team=other)
-
-        legacy = self._legacy(_pr_event("opened"))
-        self.assertEqual(legacy.data["linked"], 1)
-        self.assertTrue(TaskDelivery.objects.filter(task=self.task).exists())
-        self.assertFalse(TaskDelivery.objects.filter(task=other_task).exists())
-
-        self._post(self._pr("opened"))
-        self.assertTrue(TaskDelivery.objects.filter(task=other_task).exists())
-        self.assertEqual(TaskDelivery.objects.filter(task=self.task).count(), 1)
-
-    def test_the_hook_serving_several_teams_keeps_those_the_app_does_not_serve(self):
-        other, other_task = self._other_team()
-        TeamMembers.objects.get_or_create(team=other, attendee=self.user)  # registrar in both
-        legacy = self._legacy(_pr_event("opened"))
-        # The App serves self.team; the hook writes only for `other` now.
-        self.assertEqual(legacy.data["linked"], 1)
-        self.assertFalse(TaskDelivery.objects.filter(task=self.task).exists())
-        self.assertTrue(TaskDelivery.objects.filter(task=other_task).exists())
-
-    def test_the_legacy_hook_still_works_when_the_app_does_not_cover_the_repo(self):
-        # Not covered at all: the legacy hook processes its own repo.
-        GithubAppInstallationRepository.objects.all().delete()
-        self.assertEqual(self._legacy(_pr_event("opened")).data["linked"], 1)
-
-    def test_the_legacy_hook_still_works_when_the_installation_is_unlinked_or_suspended(self):
-        from django.utils import timezone
-
-        self.link.delete()
-        self.assertEqual(self._legacy(_pr_event("opened")).data["linked"], 1)
-        TaskDelivery.objects.all().delete()
-        TaskActivity.objects.all().delete()
-
-        GithubAppInstallationTeam.objects.create(installation=self.installation, team=self.team)
-        GithubAppInstallation.objects.filter(pk=self.installation.pk).update(
-            suspended_at=timezone.now()
-        )
-        self.assertEqual(self._legacy(_pr_event("opened")).data["linked"], 1)
-
-    def test_the_legacy_hook_still_works_with_the_switch_off(self):
-        with override_settings(GITHUB_APP_ENABLED=False):
-            self.assertEqual(self._legacy(_pr_event("opened")).data["linked"], 1)
-
-    def test_a_legacy_ping_is_still_answered(self):
-        self.assertEqual(
-            self._legacy({"repository": {"full_name": "owner/repo"}}, "ping").data["detail"], "pong"
-        )
-
-    def test_an_unsigned_legacy_request_is_still_refused_before_the_drop(self):
-        body = json.dumps(_pr_event("opened")).encode()
-        resp = self.client.post(
-            LEGACY_URL,
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256="sha256=" + "0" * 64,
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
-        self.assertEqual(resp.status_code, 401)
-
-
 class TestAppTeamsForRepo(AppWebhookBase):
     def test_coverage_rules(self):
         teams = {self.team.team_id}
@@ -842,7 +711,7 @@ class TestAppTeamsForRepo(AppWebhookBase):
         self.assertEqual(hook.app_team_ids_for_repo("OWNER", "Repo"), teams)
         self.assertEqual(hook.app_team_ids_for_repo("owner", "other"), set())
         self.assertEqual(hook.app_team_ids_for_repo("owner", "bad name"), set())
-        # One predicate for both doors: a renamed repo is found by its id.
+        # A renamed repo is found by its id.
         self.assertEqual(hook.app_team_ids_for_repo("owner", "renamed", 11), teams)
         self.assertEqual(hook.app_team_ids_for_repo("owner", "renamed", 12), set())
         with override_settings(GITHUB_APP_ENABLED=False):

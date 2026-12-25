@@ -145,9 +145,9 @@ def active_installation(payload: dict) -> Optional[GithubAppInstallation]:
 
 def _coverage_q(owner: str, repo: str, repo_id: Optional[int]) -> Optional[Q]:
     """The ONE predicate for "this installation covers `owner/repo`", used by the App endpoint and
-    by the legacy drop alike (so a renamed repo is judged the same by both): listed by name, or by
-    GitHub's repository id (survives a rename), or an installation on "all repositories" of the very
-    account that owns it. None when the name is not a valid repo reference."""
+    by `app_team_ids_for_repo` alike (so a renamed repo is judged the same by both): listed by
+    name, or by GitHub's repository id (survives a rename), or an installation on "all
+    repositories" of the very account that owns it. None when the name is not a valid repo reference."""
     key = f"{owner}/{repo}".lower()
     if not _FULL_NAME_RE.match(key):
         return None
@@ -184,9 +184,8 @@ def linked_team_ids(installation: GithubAppInstallation) -> list:
 def app_team_ids_for_repo(owner: str, repo: str, repo_id: Optional[int] = None) -> set:
     """The teams the App serves for `owner/repo`: the live teams linked to an ACTIVE installation
     that covers it. Empty with the switch off, for a suspended or unlinked installation, or a repo
-    nothing covers. The legacy per-repo hook's deliveries are dropped only for these teams (and
-    only when they are all the hook would have written for): an installation linked to team B must
-    not silence the hook of team A, which the App does not write for."""
+    nothing covers. These are the only teams a repository's pull request state is written into,
+    by an event or by `reconcile_pr_deliveries`."""
     if not is_enabled():
         return set()
     covered = _coverage_q(owner, repo, repo_id)

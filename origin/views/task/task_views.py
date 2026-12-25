@@ -40,7 +40,6 @@ from origin.search_engine.purge import purge_task
 from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.serializers.task.task_serializers import *
 from origin.services import (
-    after_save,
     automation_engine,
     block_effects,
     message_mention_view,
@@ -58,7 +57,6 @@ from origin.services.channel_scope import chat_member_q
 from origin.services.content_filter import REFUSED_STATUS, check_text
 from origin.services.create_correlation import KIND_TASK, create_once
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
-from origin.services.github_webhooks import ensure_webhooks_for_links
 from origin.services.live_projects import not_in_gone_project
 from origin.services.mention_extractor import (
     extract_mention_group_ids,
@@ -388,33 +386,6 @@ def _refuse_milestone_row_move(milestone, project_changed, milestone_id, new_par
     return None
 
 
-def _register_link_webhooks(user, task_id, links, *, team_id):
-    """Register the GitHub webhook for the PR links of a saved task, off the request thread.
-
-    The registration calls GitHub and nothing in the answer depends on it. Call this after the
-    save's own writes (the chat card, the quota count), so none of them waits behind it.
-    """
-    if not links:
-        return
-    # Ids and values only go to the pool's thread, never the request's own user object.
-    user_id = user.id
-
-    def register():
-        logger.info(
-            "task %s: invoking ensure_webhooks_for_links (links_count=%s)",
-            task_id,
-            len(links) if isinstance(links, list) else "non-list",
-        )
-        try:
-            registrar = CustomUser.objects.filter(id=user_id).first()
-            if registrar is not None:
-                ensure_webhooks_for_links(registrar, links, team_id=team_id)
-        except Exception:
-            logger.exception("ensure_webhooks_for_links crashed (swallowed)")
-
-    transaction.on_commit(lambda: after_save.submit(after_save.GITHUB, f"team:{team_id}", register))
-
-
 def _created_task_response(request, task, row, *, team_id, newly_mentioned):
     """The answer of a task create, from the stored task and its serialized `row`."""
     # A guest is told only of the people mentioned directly (MIP-2798).
@@ -742,15 +713,6 @@ class TaskMasterView(AuthenticatedAPIView):
             # scaffold row gets its card when the form's PUT finalizes it.
             if not serializer.instance.is_init_task:
                 post_task_created_card(serializer.instance, actor_id=request.user.id)
-            # Best-effort: if any of the task's links is a GitHub PR URL,
-            # auto-register our webhook on that repo so PR merges sync
-            # back to task status.
-            _register_link_webhooks(
-                request.user,
-                serializer.instance.task_id,
-                data.get("links"),
-                team_id=serializer.instance.team_id,
-            )
             return _created_task_response(
                 request,
                 serializer.instance,
@@ -1459,13 +1421,6 @@ class TaskMasterView(AuthenticatedAPIView):
                 task.refresh_from_db()
                 if not task.is_init_task:
                     post_task_created_card(task, actor_id=request.user.id, self_assign=True)
-
-            # Same best-effort webhook registration as the POST path:
-            # whenever a task's links change, scan for new PR URLs and
-            # try to register the webhook for each unseen (owner, repo).
-            _register_link_webhooks(
-                request.user, task.task_id, update_data.get("links"), team_id=task.team_id
-            )
 
             # What a move did that the person who made it is told (MIP-1583, MIP-1597), on a move
             # only: the task notes whose author lost their Owner role because they are not on the

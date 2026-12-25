@@ -14,12 +14,14 @@ import time
 from types import SimpleNamespace
 from unittest import mock
 
+from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import SimpleTestCase
 from django_redis.cache import RedisCache
 from django_redis.exceptions import ConnectionInterrupted
 from rest_framework.settings import api_settings
+from rest_framework.test import APIRequestFactory
 
 from origin.search_engine.agent_views import (
     AgentAskView,
@@ -42,7 +44,7 @@ from origin.services.throttles import (
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.common import auth_views
 from origin.views.common.auth_views import SignInBurstThrottle
-from origin.views.common.team_views import InviteTeamMembersView
+from origin.views.common.team_views import InvitePreviewThrottle, InviteTeamMembersView
 from origin.views.common.user_views import AccountExportView
 from origin.views.task.task_views import TaskDependencyBatchListView
 from origin.views.utils.batch_limits import (
@@ -268,6 +270,24 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
             with self.subTest(cls=cls.__name__):
                 self.assertTrue(issubclass(cls, AuthThrottle))
                 self.assertTrue(cls.fail_closed)
+
+    def test_a_caller_with_a_session_counts_by_address_too(self):
+        factory = APIRequestFactory()
+        for cls in (AuthThrottle, *AuthThrottle.__subclasses__(), InvitePreviewThrottle):
+            if cls.get_cache_key not in (
+                AuthThrottle.get_cache_key,
+                InvitePreviewThrottle.get_cache_key,
+            ):
+                continue  # it counts something else, such as the typed address
+            if not (getattr(cls, "rate", None) and getattr(cls, "scope", None)):
+                continue
+            with self.subTest(cls=cls.__name__):
+                request = factory.get("/", REMOTE_ADDR="192.0.2.1")
+                request.user = AnonymousUser()
+                anonymous = cls().get_cache_key(request, None)
+                request.user = self.user
+                self.assertEqual(cls().get_cache_key(request, None), anonymous)
+                self.assertIn("192.0.2.1", anonymous)
 
     def test_sign_in_refuses_when_the_cache_is_down(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}

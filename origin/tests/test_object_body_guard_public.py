@@ -2,8 +2,8 @@
 
 `PublicApiView` (REST v1) and the plain `APIView`s that read a body carry the same
 `ObjectBodyMixin`: `[1]` is a 400 "Request body must be a JSON object.", `null` reads as
-`{}`. Four of those answered 500 on a body that was not an object (calendar create and
-update, GitHub register-repo, OAuth connect), and v1 task PATCH did on `null` or a
+`{}`. Three of those answered 500 on a body that was not an object (calendar create and
+update, OAuth connect), and v1 task PATCH did on `null` or a
 string naming a field.
 
 Three views are deliberately NOT guarded, and are pinned here so a later "guard
@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import uuid
 from unittest import mock
 
 from django.core.cache import cache
@@ -37,7 +38,7 @@ from origin.models.task.task_models import TaskMaster
 from origin.services import stripe_billing
 from origin.views.common.billing_views import StripeWebhookView
 from origin.views.common.calendar_views import CalendarEventDetailView, CalendarEventsView
-from origin.views.common.github_views import GithubRegisterRepoView, GithubWebhookView
+from origin.views.common.github_app_webhook_views import GithubAppWebhookView
 from origin.views.common.oauth_views import (
     IntegrationsDisconnectAccountView,
     IntegrationsDisconnectView,
@@ -47,8 +48,8 @@ from origin.views.common.object_body import NOT_AN_OBJECT, NOT_JSON, ObjectBodyM
 from origin.views.public.mcp.views import McpView
 from origin.views.public.v1_views import PublicApiView
 
+from .github_app_support import APP_SECRET, APP_SETTINGS, APP_WEBHOOK_URL
 from .test_base import BaseAPITestCase
-from .test_github_webhook import WEBHOOK_SECRET
 
 NOT_OBJECTS = ("[1]", '"abc"', "5", "true", '"title"', '["title"]')
 EMPTY_ISH = ("null", "[]", "0", '""', "false")
@@ -83,7 +84,6 @@ class GuardedClassesTests(_Client):
             PublicApiView,
             CalendarEventsView,
             CalendarEventDetailView,
-            GithubRegisterRepoView,
             OAuthInitiateView,
             IntegrationsDisconnectView,
             IntegrationsDisconnectAccountView,
@@ -91,7 +91,7 @@ class GuardedClassesTests(_Client):
             self.assertTrue(issubclass(cls, ObjectBodyMixin), cls.__name__)
             self.assertTrue(cls.object_body_required, cls.__name__)
         self.assertFalse(McpView.object_body_required)
-        for cls in (StripeWebhookView, GithubWebhookView):
+        for cls in (StripeWebhookView, GithubAppWebhookView):
             self.assertFalse(issubclass(cls, ObjectBodyMixin), cls.__name__)
 
 
@@ -207,23 +207,35 @@ class McpBodyTests(_Client):
             self.assertNotIn(NOT_AN_OBJECT, json.dumps(body), raw)
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class GithubWebhookBodyTests(_Client):
-    URL = "/api/v2/github/webhook/"
+    URL = APP_WEBHOOK_URL
 
-    def ping(self, raw: str, secret: str = WEBHOOK_SECRET):
+    def ping(self, raw: str, secret: str = APP_SECRET):
         body = raw.encode()
         sig = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
         return self.send(
-            "POST", self.URL, raw, HTTP_X_HUB_SIGNATURE_256=sig, HTTP_X_GITHUB_EVENT="ping"
+            "POST",
+            self.URL,
+            raw,
+            HTTP_X_HUB_SIGNATURE_256=sig,
+            HTTP_X_GITHUB_EVENT="ping",
+            HTTP_X_GITHUB_DELIVERY=str(uuid.uuid4()),
         )
 
     def test_the_signature_is_checked_over_the_raw_body_whatever_its_shape(self):
-        # The sender is answered, not its JSON judged: a signed body is a pong whatever it
-        # parses as, and a badly signed one is the signature's 401, not a 400 about JSON.
-        for raw in ('{"zen": "x"}', "[1]", "null", '"abc"', '{"zen":'):
+        # The endpoint answers in its own words, and a badly signed body is the signature's 401,
+        # not a 400 about JSON.
+        bad_json = (400, {"detail": "bad_json"})
+        for raw, answer in (
+            ('{"zen": "x"}', (200, {"detail": "pong"})),
+            ("[1]", bad_json),
+            ("null", bad_json),
+            ('"abc"', bad_json),
+            ('{"zen":', bad_json),
+        ):
             resp = self.ping(raw)
-            self.assertEqual((resp.status_code, resp.json()), (200, {"detail": "pong"}), raw)
+            self.assertEqual((resp.status_code, resp.json()), answer, raw)
             resp = self.ping(raw, secret="wrong")
             self.assertEqual(resp.status_code, 401, raw)
 
@@ -267,14 +279,6 @@ class PlainViewBodyTests(_Client):
                 resp = self.send(method, url, raw)
                 self.assertEqual((resp.status_code, resp.json()), (400, REFUSED), (method, raw))
             self.assertSameAsEmpty(method, url)
-
-    def test_github_register_repo(self):
-        url = "/api/v2/github/register-repo/"
-        for raw in NOT_OBJECTS:
-            resp = self.send("POST", url, raw)
-            self.assertEqual((resp.status_code, resp.json()), (400, REFUSED), raw)
-        empty = self.assertSameAsEmpty("POST", url)
-        self.assertEqual((empty.status_code, empty.json()), (400, {"detail": "invalid_repo"}))
 
     def test_integrations_disconnect(self):
         for url in (

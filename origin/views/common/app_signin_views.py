@@ -393,6 +393,8 @@ class AppSignInExchangeView(AnonymousAppSignInView):
             _record_login_failed(request, grant, reason)
             return _error(reason, status.HTTP_403_FORBIDDEN)
         response = maker.respond(user=user, auth_time=int(grant.ts_authenticated_at.timestamp()))
+        if isinstance(maker, PhoneAppSession):
+            signin_notice.after_app_signin(request, user)
         record_security_event(
             SecurityAction.SIGNIN_SUCCEEDED,
             request=request,

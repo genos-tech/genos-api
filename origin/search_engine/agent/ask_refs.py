@@ -62,6 +62,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from origin.search_engine.agent.fence import WORKSPACE_TAG, has_fence_tag, wrap
+from origin.search_engine.agent.local_times import localize, zone_for_model
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
 
 #: The most characters of one message, or of the selection, a prompt gets.
@@ -306,7 +307,9 @@ def read_message(message_id: str, team_id: str, user_id: str) -> MessageRead | N
         thread_id=str(message.thread_root_id) if message.is_thread_reply else None,
         sender=clean_label(message.sender.username) if message.sender_id and message.sender else "",
         chat_title=clean_label(names.get(channel.id, "")),
-        sent_at=message.ts_sent_at.isoformat() if message.ts_sent_at else "",
+        sent_at=localize(message.ts_sent_at.isoformat(), zone_for_model(user_id))
+        if message.ts_sent_at
+        else "",
         text=text,
         truncated=cut,
         attachments=MessageAttachment.all_rows.filter(

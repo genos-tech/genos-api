@@ -17,7 +17,8 @@ import requests
 from django.core.cache import cache
 from django.utils import timezone
 
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.user_models import ConnectedAccount
+from origin.tests.github_app_support import link_app_repo
 from origin.tests.test_github_link_cache_scope import (
     TOK_A,
     TOK_B,
@@ -474,9 +475,7 @@ class TestWhichEventsDropTheDetail(DetailBase):
         self.assertEqual(self.world.calls_by(TOK_A, "pulls"), 0)
 
     def test_the_counter_is_per_repo(self):
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="r1", hook_id=101, registered_by=self.user_a
-        )
+        link_app_repo(self.team, "acme/r1", linked_by=self.user_a)
         self.world.visible_repos.add("acme/r1")
         other = "/api/v2/github/pulls/acme/r1/3/"
         self.detail()

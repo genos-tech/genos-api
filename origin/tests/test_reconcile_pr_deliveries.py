@@ -15,8 +15,9 @@ What's pinned:
    (a task somebody reopened) and `unknown` (backfilled) rows are not.
 3. The webhook's own rules still hold: tenant scope, the assignee opt-in,
    and the wait for every linked PR, including two lost PRs.
-4. A 401 / 403 / 429 / outage stops that repo for the run, a dead registrar
-   token is a WARNING, and only a real fault reds the run.
+4. A 401 / 403 / 429 / outage stops that repo for the run, a repo with no
+   installation token is a WARNING, and only a real fault reds the run.
+5. The teams it writes for are the ones the GitHub App serves for the repo.
 """
 
 from __future__ import annotations
@@ -27,10 +28,11 @@ import requests
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
-from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.github_app_models import GithubAppInstallationTeam
+from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_delivery_models import (
@@ -39,13 +41,13 @@ from origin.models.task.task_delivery_models import (
     TaskDeliveryState,
 )
 from origin.models.task.task_models import TaskMaster
-from origin.services.oauth.tokens import ReauthRequired
 from origin.services.task_delivery import record_delivery
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo
 
 User = get_user_model()
 
 CMD = "origin.management.commands.reconcile_pr_deliveries"
-HEADERS = {"X-Test": "1"}
+TOKEN = "ghs_test"
 
 
 class _Resp:
@@ -95,6 +97,7 @@ class _GitHub:
         return _Resp(200, answer)
 
 
+@override_settings(**APP_SETTINGS)
 class ReconcileCase(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -115,9 +118,14 @@ class ReconcileCase(TestCase):
             code="HK",
         )
         ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user)
-        self.registration = GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
+        # The run's first step asks the App's deliveries API; it has its own tests.
+        redeliver = mock.patch(
+            f"{CMD}.redeliver_failed_deliveries",
+            return_value={"listed": 0, "failed": 0, "redelivered": 0},
         )
+        redeliver.start()
+        self.addCleanup(redeliver.stop)
         self.task = self._task(42)
 
     def _task(self, number, *, team=None, project=None, assignee=None):
@@ -143,10 +151,10 @@ class ReconcileCase(TestCase):
         )
         return row
 
-    def _run(self, github, *args, headers=HEADERS):
+    def _run(self, github, *args, token=TOKEN):
         with (
             mock.patch(f"{CMD}.requests.get", github),
-            mock.patch(f"{CMD}.hook_admin_headers", return_value=headers),
+            mock.patch(f"{CMD}.installation_token", return_value=token),
         ):
             call_command("reconcile_pr_deliveries", *args)
 
@@ -266,8 +274,8 @@ class TestReconcileOnlyActsOnATransition(ReconcileCase):
 
 class TestReconcileKeepsTheWebhooksRules(ReconcileCase):
     def test_another_teams_task_is_not_touched(self):
-        # Same project code, same repo: the registrar's teams are the only
-        # scope, as for a live event (`_repo_team_ids`).
+        # Same project code, same repo: the teams the App serves for it are
+        # the only scope, as for a live event.
         stranger = User.objects.create_user(
             username="stranger",
             email="stranger@test.com",
@@ -310,10 +318,9 @@ class TestReconcileKeepsTheWebhooksRules(ReconcileCase):
         row.refresh_from_db()
         self.assertEqual(row.state, TaskDeliveryState.MERGED)
 
-    def test_a_repo_with_no_registrar_in_scope_is_skipped(self):
-        # `registered_by` is SET_NULL when the user goes: fail closed.
+    def test_a_repo_no_team_is_linked_for_is_skipped(self):
         self._link(self.task, 42)
-        GithubWebhookRegistration.objects.update(registered_by=None)
+        GithubAppInstallationTeam.objects.all().delete()
         github = _GitHub({42: _pr(42, merged=True)})
 
         self._run(github)
@@ -347,11 +354,9 @@ class TestReconcileStopsWhereGitHubSaysStop(ReconcileCase):
 
     def test_a_stopped_repo_does_not_stop_the_next(self):
         self._two_open_prs()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="other", hook_id=2, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/zother")
         other_task = self._task(7)
-        row = self._link(other_task, 7, repo="other", ref="feature/HK-7-x")
+        row = self._link(other_task, 7, repo="zother", ref="feature/HK-7-x")
         calls = []
 
         def get(url, **kwargs):
@@ -365,7 +370,7 @@ class TestReconcileStopsWhereGitHubSaysStop(ReconcileCase):
 
         with (
             mock.patch(f"{CMD}.requests.get", get),
-            mock.patch(f"{CMD}.hook_admin_headers", return_value=HEADERS),
+            mock.patch(f"{CMD}.installation_token", return_value=TOKEN),
             self.assertLogs("origin", level="WARNING"),
         ):
             call_command("reconcile_pr_deliveries")
@@ -389,43 +394,19 @@ class TestReconcileStopsWhereGitHubSaysStop(ReconcileCase):
             self._run(github)
         self.assertEqual(len(github.calls), 1)
 
-    def test_a_dead_registrar_token_is_a_warning_not_an_error(self):
-        # Through the real `hook_admin_headers`: one revoked token must not
-        # red the cron on every run (CronCommand fails the run on ERROR).
+    def test_a_repo_with_no_token_is_a_warning_not_an_error(self):
+        # One broken installation must not red the cron on every run
+        # (CronCommand fails the run on ERROR).
         self._link(self.task, 42)
-        ConnectedAccount.objects.create(
-            user=self.user,
-            provider="github",
-            provider_user_id="1",
-            scopes=["repo"],
-            access_token_encrypted="placeholder",
-        )
         github = _GitHub({42: _pr(42, merged=True)})
 
-        with (
-            mock.patch(f"{CMD}.requests.get", github),
-            mock.patch(
-                "origin.services.github_webhooks.get_valid_access_token",
-                side_effect=lambda account: (_ for _ in ()).throw(ReauthRequired(account)),
-            ),
-            self.assertLogs("origin", level="WARNING") as logs,
-        ):
-            call_command("reconcile_pr_deliveries")  # does not raise
+        with self.assertLogs("origin", level="WARNING") as logs:
+            self._run(github, token=None)  # does not raise
 
         self.assertEqual(github.calls, [])
         self.assertFalse([line for line in logs.output if line.startswith("ERROR")])
         self.assertTrue(any("not checked" in line for line in logs.output))
         self.assertEqual(self._status(), "Open")
-
-    def test_a_registrar_with_no_github_connection_is_a_warning_too(self):
-        self._link(self.task, 42)
-        github = _GitHub({42: _pr(42, merged=True)})
-        with (
-            mock.patch(f"{CMD}.requests.get", github),
-            self.assertLogs("origin", level="WARNING"),
-        ):
-            call_command("reconcile_pr_deliveries")
-        self.assertEqual(github.calls, [])
 
 
 class TestReconcileFailsLoudOnARealFault(ReconcileCase):
@@ -454,3 +435,35 @@ class TestReconcileFailsLoudOnARealFault(ReconcileCase):
         self.assertEqual(other_row.state, TaskDeliveryState.MERGED)
         self.assertEqual(self._status(), "Open")
         self.assertEqual(TaskDelivery.objects.filter(state=TaskDeliveryState.OPEN).count(), 1)
+
+
+class TestReconcileWritesOnlyForTheTeamsTheAppServes(ReconcileCase):
+    def test_an_old_row_adds_no_team(self):
+        # Only the App's links choose the teams; a leftover row is ignored.
+        second = TeamMaster.objects.create(
+            team_name="Second", team_email="second@team.com", owner=self.user
+        )
+        for team in (self.team, second):
+            TeamMembers.objects.get_or_create(team=team, attendee=self.user)
+        GithubWebhookRegistration.objects.update_or_create(
+            owner="owner", repo="repo", defaults={"hook_id": 1, "registered_by": self.user}
+        )
+        project = ProjectMaster.objects.create(
+            team=second,
+            project_name="Second Project",
+            owner=self.user,
+            project_system_user=self.user,
+            code="HK",
+        )
+        second_task = self._task(42, team=second, project=project)
+        second_row = self._link(second_task, 42)
+        own_row = self._link(self.task, 42)
+
+        self._run(_GitHub({42: _pr(42, merged=True)}))
+
+        self.assertEqual(self._status(), "Closed")
+        own_row.refresh_from_db()
+        self.assertEqual(own_row.state, TaskDeliveryState.MERGED)
+        self.assertEqual(self._status(second_task), "Open")
+        second_row.refresh_from_db()
+        self.assertEqual(second_row.state, TaskDeliveryState.OPEN)

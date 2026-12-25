@@ -16,10 +16,11 @@ import dataclasses
 import json
 import re
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from unittest import mock
 
 from django.conf import settings
+from django.utils import timezone
 
 from origin.models.chat.todo_models import ToDoGroup, ToDoItem
 from origin.models.chat.unified_models import ChannelKind
@@ -95,6 +96,9 @@ class StepLineBase(ChatWriteBase):
             )
         (event,) = [e for e in events if e["type"] in ("tool_call_result", "tool_call_error")]
         return event, seen[-1].function_response, returned[0] if returned else None
+
+    def said(self, name, summary, result):
+        return step_lines.step_line(name, summary, result, self.ctx())
 
     def line(self, name, args):
         """The step line of a successful call, after checking the model read the tool's result
@@ -375,9 +379,6 @@ class OtherToolLineTests(StepLineBase):
 class TemplateLineTests(StepLineBase):
     """Lines of tools whose run needs another service, from the sentences those tools write."""
 
-    def said(self, name, summary, result):
-        return step_lines.step_line(name, summary, result, self.ctx())
-
     def test_a_milestone_without_a_display_id(self):
         result = {"milestone_id": 41, "display_id": None}
         self.assertEqual(
@@ -502,6 +503,174 @@ class TemplateLineTests(StepLineBase):
         ):
             for name in step_lines.REWRITTEN:
                 self.assertIsNotNone(get_app_tool(name), name)
+
+
+class PlainWordLineTests(StepLineBase):
+    """Lines that name a field, a kind of chat or a next step, said in words (MIP-3758)."""
+
+    def test_a_task_update_names_its_fields(self):
+        line = self.line(
+            "update_task",
+            {"task_id": self.task.task_id, "content_text": "body", "due_date": "2026-03-04"},
+        )
+
+        self.assertEqual(line, f"Updated task {self.task.display_id}: description, due date")
+
+    def test_a_cleared_field(self):
+        TaskMaster.objects.filter(task_id=self.task.task_id).update(due_date=date(2026, 3, 4))
+
+        line = self.line("update_task", {"task_id": self.task.task_id, "due_date": ""})
+
+        self.assertEqual(line, f"Updated task {self.task.display_id}: due date cleared")
+
+    def test_a_bulk_update_names_its_fields(self):
+        line = self.line(
+            "update_tasks_bulk",
+            {
+                "updates": [
+                    {
+                        "task_id": self.task.task_id,
+                        "effort_level": "High",
+                        "due_date": "2026-03-04",
+                        "rationale": "planning",
+                    }
+                ]
+            },
+        )
+
+        self.assertEqual(line, "Updated 1 task(s): 1 due date, 1 effort")
+
+    def test_a_milestone_update_names_its_fields(self):
+        summary = "Updated APL-2: effort_level, due_date(cleared)"
+        result = {"milestone_id": 5, "display_id": "APL-2"}
+        result["changed_fields"] = ["effort_level", "due_date(cleared)"]
+
+        self.assertEqual(
+            self.said("manage_milestone", summary, result),
+            "Updated APL-2: effort, due date cleared",
+        )
+
+    def test_a_milestone_move(self):
+        summary = (
+            "Moved APL-2 from Apollo to Borealis with 2 task(s); "
+            "new display ids, sprint, folder and tags cleared; also changed: due_date"
+        )
+        result = {"milestone_id": 5, "display_id": "APL-2"}
+        result["changed_fields"] = ["project_id", "due_date"]
+
+        self.assertEqual(
+            self.said("manage_milestone", summary, result),
+            "Moved APL-2 from Apollo to Borealis with 2 task(s); tasks got new ids, and their "
+            "sprint, folder and tags were cleared; also changed: due date",
+        )
+
+    def test_a_calendar_change_names_its_fields(self):
+        result = {"id": "abc", "summary": "Standup"}
+        result["changed_fields"] = ["summary", "attendees", "conferenceData"]
+
+        self.assertEqual(
+            self.said(
+                "update_calendar_event",
+                "Updated event abc: summary, attendees, conferenceData.",
+                result,
+            ),
+            'Updated the event "Standup": title, guests, video link.',
+        )
+
+    def test_a_milestone_list_without_paging_words(self):
+        more = " More follow: pass `next_offset` as `offset`."
+        self.assertEqual(
+            self.said("list_milestones", "Found 2 milestone(s): A" + more, {}),
+            "Found 2 milestone(s): A (more not shown)",
+        )
+        self.assertEqual(
+            self.said(
+                "list_milestones",
+                "No such folder. `folders` lists the folders that exist.",
+                {"folder_not_found": True},
+            ),
+            "No such folder.",
+        )
+
+    def test_a_ranking_says_what_it_counted(self):
+        line = self.line("get_project_activity_ranking", {"metric": "task_count"})
+
+        self.assertEqual(line, "Top 1 project(s) by number of tasks: Apollo (1)")
+
+    def test_the_latest_mention_names_the_kind_of_chat(self):
+        for code, words in (
+            ("dm", "a direct message"),
+            ("gm", "a group chat"),
+            ("pm", "a project chat"),
+            ("mdm", "a group message"),
+        ):
+            self.assertEqual(
+                self.said(
+                    "list_my_mentions",
+                    f"1 recent mention(s); latest in a {code} chat.",
+                    {"mentions": [{"chat_type_label": code}]},
+                ),
+                f"1 recent mention(s); latest in {words}.",
+            )
+
+    def test_members_of_a_direct_message(self):
+        line = self.line("list_channel_members", {"channel_id": str(self.dm.id)})
+
+        self.assertEqual(line, "2 member(s) in the chat with sam")
+
+    def test_tags_that_were_not_added(self):
+        why = "Unknown tag; call list_note_tags for the names."
+        self.assertEqual(
+            self.said(
+                "create_note",
+                f'Created team note #7: "Plan". The tags were not added: {why}',
+                {"note_id": 7, "note_type": "team", "tags_error": why},
+            ),
+            'Created team note: "Plan". The tags were not added',
+        )
+
+    def test_a_schedule_without_a_calendar(self):
+        for status, words in (
+            ("not_connected", "calendar not connected"),
+            ("error", "calendar could not be read"),
+        ):
+            self.assertEqual(
+                self.said(
+                    "get_my_schedule",
+                    f"2026-01-05 → 2026-01-11: 2 task(s) due, calendar: {status}",
+                    {"calendar_status": status},
+                ),
+                f"2026-01-05 → 2026-01-11: 2 task(s) due, {words}",
+            )
+
+    def test_blockers_that_cannot_be_seen(self):
+        self.assertEqual(
+            self.said("get_my_blockers", "2 task(s) blocked; 1 edge(s) redacted", {}),
+            "2 task(s) blocked; 1 you can't see",
+        )
+        self.assertEqual(
+            self.said("get_task_blockers", "Task APL-1: blocked by 1, 2 redacted", {}),
+            "Task APL-1: blocked by 1, 2 you can't see",
+        )
+
+    def test_a_branch_no_task_names(self):
+        line = self.line("find_task_by_delivery", {"branch": "feature/x"})
+
+        self.assertEqual(
+            line,
+            "No task is linked to branch feature/x, and its name has no task id you can see.",
+        )
+
+    def test_a_reminder_time_is_written_for_a_person(self):
+        soon = (timezone.now() + timedelta(days=2)).strftime("%Y-%m-%dT09:00")
+
+        line = self.line("create_todo_item", {"title": "Call", "remind_at": soon})
+
+        self.assertNotRegex(line, r"\dT\d")
+        self.assertRegex(line, r"\(reminder set for \d{4}-\d\d-\d\d \d\d:\d\d\)$")
+
+    def test_a_tool_that_says_nothing_shows_its_name_in_the_app(self):
+        self.assertEqual(self.said("list_tasks", "ok", {}), "")
 
 
 class DecisionLineTests(StepLineBase):

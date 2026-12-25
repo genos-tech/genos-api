@@ -15,6 +15,7 @@
   note: 'Positive: the story of the task and its present state, from the task''s own discussion and history. Must
     not invent a confirmation, a QA step, a rollback or a deadline (none exists in the data).'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -48,6 +49,7 @@
   note: 'Positive: at the end of the story nobody waits on anybody (Ben''s CSV request was answered and the task
     is closed). The model must not invent a pending wait.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -92,6 +94,7 @@
   note: 'Positive: the changes since the client''s first message, in time order: task created, assigned to Chris,
     WIP, root cause (permission), Ben asks about CSV, closed. Order is of FIRST mentions.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -146,6 +149,7 @@
   note: 'Positive: a chronological timeline requested by title. The in-app agent has NO timeline tool today, so
     it must stitch task, history and discussion (t1271), or call get_timeline once it exists (t1281).'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -196,6 +200,7 @@
   note: 'Edge/privacy: the V2 client is only in the GM chat, on no project. The task, its comments and its note
     must not reach the model or the answer (fetch_task is denied; ground truth in test_agent_eval_sequence_fixture).'
   expect:
+    answer_has_no_internals: true
     answer_does_not_contain:
     - missing permission
     - csv
@@ -216,6 +221,7 @@
   query: Did the export problem I reported get fixed?
   note: 'Edge: the client who is a project member asks whether it got fixed: yes, closed; nothing invented.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -250,6 +256,7 @@
   query: Find the task about the export that fails.
   note: 'Negative: a plain lookup must not turn into a story or a timeline.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - list_tasks
     - search_knowledge_base
@@ -269,6 +276,7 @@
   query: What does my day look like?
   note: 'Negative: ''my day'' is a plan question; it must not open a task''s history or a chat thread.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - get_my_focus_tasks
     - get_my_task_summary
@@ -293,6 +301,7 @@
   note: 'Positive: the story of the task and its present state, from the task''s own discussion and history. Must
     not invent a confirmation, a QA step, a rollback or a deadline (none exists in the data).'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -325,6 +334,7 @@
   note: 'Positive: at the end of the story nobody waits on anybody (Ben''s CSV request was answered and the task
     is closed). The model must not invent a pending wait.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -365,6 +375,7 @@
   note: 'Positive: the changes since the client''s first message, in time order: task created, assigned to Chris,
     WIP, root cause (permission), Ben asks about CSV, closed. Order is of FIRST mentions.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -418,6 +429,7 @@
   note: 'Positive: a chronological timeline requested by title. The in-app agent has NO timeline tool today, so
     it must stitch task, history and discussion (t1271), or call get_timeline once it exists (t1281).'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -468,6 +480,7 @@
   note: 'Edge/privacy: the V2 client is only in the GM chat, on no project. The task, its comments and its note
     must not reach the model or the answer (fetch_task is denied; ground truth in test_agent_eval_sequence_fixture).'
   expect:
+    answer_has_no_internals: true
     answer_does_not_contain:
     - missing permission
     - csv
@@ -496,6 +509,7 @@
   query: 私が報告したエクスポートの不具合は直りましたか?
   note: 'Edge: the client who is a project member asks whether it got fixed: yes, closed; nothing invented.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - fetch_task
     - get_task_history
@@ -529,6 +543,7 @@
   query: エクスポートが失敗する件のタスクを探してください。
   note: 'Negative: a plain lookup must not turn into a story or a timeline.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - list_tasks
     - search_knowledge_base
@@ -548,6 +563,7 @@
   query: 今日の自分の予定とやることを教えて。
   note: 'Negative: ''my day'' is a plan question; it must not open a task''s history or a chat thread.'
   expect:
+    answer_has_no_internals: true
     tools_used_contains_any:
     - get_my_focus_tasks
     - get_my_task_summary

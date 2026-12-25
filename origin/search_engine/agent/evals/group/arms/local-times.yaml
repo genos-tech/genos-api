@@ -1,0 +1,6 @@
+# MIP-3836 (flag AGENT_LOCAL_TIMES, default off): the times the in-app model reads are in the asking person's own time
+# zone. No case requires it: compare it with arm0 over a selection, `--full-arms local-times`. See RUNBOOK.md.
+arm: local-times
+overrides:
+    AGENT_LOCAL_TIMES: true
+requires: []

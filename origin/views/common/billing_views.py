@@ -2,7 +2,7 @@
 
 Thin HTTP layer over `origin.services.stripe_billing`; every tier
 decision lives in the service. The webhook view copies the
-`GithubWebhookView` pattern (csrf-exempt, unauthenticated, verifies a
+`GithubAppWebhookView` pattern (csrf-exempt, unauthenticated, verifies a
 signature over the RAW body before touching the payload).
 """
 

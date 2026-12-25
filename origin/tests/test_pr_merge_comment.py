@@ -4,24 +4,22 @@ The decision (Ken, 2026-11-22, MIP-2014): suggestions and records, never new res
 webhook still does exactly what it did (links, status close), and then adds a visible, automatic,
 quiet comment. Pinned here: what the comment says in each of the four situations, that it is written
 once per PR and task however often the event arrives, that it is not authored by a person and tells
-nobody, that it stays inside the registrar's teams, and that nothing in it can be forged from the PR.
+nobody, that it stays inside the teams the GitHub App serves, and that nothing in it can be forged from the PR.
 """
 
 from __future__ import annotations
 
-import json
 from unittest import mock
 
 from django.test import override_settings
 
 from origin.models.chat.unified_models import Message
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.task.task_delivery_models import TaskDeliverySource, TaskDeliveryState
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services import pr_merge_comment
 from origin.services.task_delivery import record_delivery
-from origin.tests.test_github_webhook import WEBHOOK_SECRET, _sign
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 from origin.tests.test_task_delivery import DeliveryBase, _pr_event
 
 PR42 = "https://github.com/owner/repo/pull/42"
@@ -56,23 +54,14 @@ def _hrefs(node) -> list[str]:
     return found
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class MergeCommentTests(DeliveryBase):
     def setUp(self):
         super().setUp()
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
 
     def _post(self, payload):
-        body = json.dumps(payload).encode()
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body),
-            HTTP_X_GITHUB_EVENT="pull_request",
-        )
+        return post_app_event(self.client, "pull_request", payload)
 
     def _merge(self, **kw):
         kw.setdefault("number", 42)
