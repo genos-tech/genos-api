@@ -508,6 +508,8 @@ class GithubPullDetailView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request: Request, owner: str, repo: str, number: str):
+        if not is_valid_repo_ref(owner, repo) or not _PR_NUMBER.fullmatch(number):
+            return _upstream_error(404)  # GitHub can have no such PR, so it is not asked
         account = _connected_account(request.user, (owner, repo))
         if account is None:
             return _not_connected()
@@ -1962,9 +1964,8 @@ _PR_NUMBER = re.compile(r"[0-9]{1,9}")
 
 def _pull_detail_cache_key(account, owner: str, repo: str, number: str) -> str | None:
     """The key of one PR's detail for this account, or None when the URL does
-    not name a PR (a repo or number GitHub cannot have): the request then
-    goes to GitHub as it always did, and nobody can fill Redis with keys made
-    of whatever they put in the path."""
+    not name a PR (a repo or number GitHub cannot have): nobody can fill Redis
+    with keys made of whatever they put in the path."""
     if not is_valid_repo_ref(owner, repo) or not _PR_NUMBER.fullmatch(number):
         return None
     return _scoped_key("pr_detail", _PR_DETAIL, account, owner, repo, int(number))

@@ -23,13 +23,14 @@ from origin.search_engine.shared_answers import (
     reshare_team_lane_in_background,
 )
 from origin.serializers.common.user_serializers import UserSerializer
+from origin.services import recent_auth
 from origin.services.calendar_sync import (
     LINK_ONLY_FIELDS,
     get_google_connected_account,
     sync_task_event,
 )
 from origin.services.security_events import record_security_event
-from origin.services.throttles import ExportThrottle, with_defaults
+from origin.services.throttles import ExportThrottle, WindowRateThrottle, with_defaults
 from origin.services.user_time import is_valid_timezone, user_today
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.common.object_body import TEXT_PARSERS
@@ -885,6 +886,15 @@ class CalendarSyncBackfillView(AuthenticatedAPIView):
         )
 
 
+class AccountDeletionThrottle(WindowRateThrottle):
+    """Per person, for the DELETE alone: it takes the password. Refuses while the cache is down."""
+
+    rate = "30/hour"
+    scope = "account_delete"
+    methods = frozenset({"DELETE"})
+    fail_closed = True
+
+
 class AccountDeletionView(AuthenticatedAPIView):
     """DELETE the calling user's own account (GDPR/CCPA erasure).
 
@@ -906,6 +916,7 @@ class AccountDeletionView(AuthenticatedAPIView):
     """
 
     parser_classes = TEXT_PARSERS
+    throttle_classes = with_defaults(AccountDeletionThrottle)
 
     def get(self, request):
         from origin.services.account_deletion import blocking_owned_teams, ends_paid_plan
@@ -940,6 +951,7 @@ class AccountDeletionView(AuthenticatedAPIView):
             password = request.data.get("password") or ""
             if not request.user.check_password(password):
                 logger.warning("[account] deletion refused, bad password user=%s", request.user.pk)
+                recent_auth.note_failure(request.user, request)
                 return Response(
                     {"error": "Password is incorrect."},
                     status=status.HTTP_403_FORBIDDEN,

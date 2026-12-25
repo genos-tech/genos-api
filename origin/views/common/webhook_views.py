@@ -28,6 +28,7 @@ from origin.models.common.webhook_models import (
 )
 from origin.search_engine import quota
 from origin.services import credential_alert, recent_auth
+from origin.services.channel_scope import chat_member_q
 from origin.services.member_roles import can_manage, resolve_team_role
 from origin.services.security_events import record_security_event
 from origin.services.session_auth import SessionJWTAuthentication
@@ -89,7 +90,7 @@ def _serialize(e: WebhookEndpoint) -> dict:
     }
 
 
-def _validate_scope(team, events, request_data):
+def _validate_scope(team, user, events, request_data):
     """`(project_ids, channel_ids, None)` or `(None, None, Response)`.
 
     Two different rules, because the two axes mean different things:
@@ -104,6 +105,8 @@ def _validate_scope(team, events, request_data):
     A chat payload carries what people wrote, and this endpoint is
     configured by one admin on behalf of everyone who talks there. So
     there is no "all channels" and no way to name a private one-to-one.
+    The person who names a chat is a member of it, as for sharing one with
+    a guest; any other chat is answered like an id that does not exist.
     Enforced here rather than trusted from the client because the UI is
     not the only caller.
     """
@@ -187,9 +190,9 @@ def _validate_scope(team, events, request_data):
 
     if channel_ids:
         rows = list(
-            Channel.objects.filter(team=team, id__in=[str(c) for c in channel_ids]).values_list(
-                "id", "kind"
-            )
+            Channel.objects.filter(
+                chat_member_q(user.pk), team=team, id__in=[str(c) for c in channel_ids]
+            ).values_list("id", "kind")
         )
         found = {str(cid) for cid, _ in rows}
         missing = [c for c in channel_ids if str(c) not in found]
@@ -290,7 +293,9 @@ class WebhookListCreateView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        project_ids, channel_ids, scope_err = _validate_scope(team, events, request.data)
+        project_ids, channel_ids, scope_err = _validate_scope(
+            team, request.user, events, request.data
+        )
         if scope_err:
             return scope_err
 
@@ -325,7 +330,11 @@ class WebhookListCreateView(AuthenticatedAPIView):
             target_type="webhook",
             target_id=endpoint.id,
             target_label=_host_label(url),
-            metadata={"events": events},
+            metadata={
+                "events": events,
+                "project_ids": project_ids,
+                "channel_ids": [str(c) for c in channel_ids],
+            },
         )
         credential_alert.notify_created(
             request.user, kind=credential_alert.KIND_WEBHOOK, label=_host_label(url)
