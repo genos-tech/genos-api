@@ -20,6 +20,9 @@ RUN apt-get update \
 # Same version as CI and the dev image.
 RUN pip install pipenv==2026.7.1
 
+# Who gunicorn runs as (MIP-3828): see "Not root" above the CMD.
+RUN useradd --uid 10001 --user-group --create-home --shell /usr/sbin/nologin genos
+
 WORKDIR /app
 
 COPY Pipfile Pipfile.lock ./
@@ -89,12 +92,28 @@ ENV GUNICORN_MAX_REQUESTS=300 \
 # signals it has no handler for): no graceful drain, answers cut at the hard kill.
 # `--config` (MIP-2900): hooks that put the recycle off while an answer is streaming or
 # another request has run long, up to a cap. See `apis/gunicorn_conf.py`.
+#
+# Not root (MIP-3828): the container starts as root only to prepare what needs it, then
+# `setpriv` turns the shell into gunicorn as the user `genos`, who can read the code but
+# change only the uploads and /tmp. It execs, so gunicorn is still PID 1. The uploads volume
+# is mounted as root's, and files written before this change (or by a command run by hand in
+# the container) are root's too: `find` hands those over, and changes nothing on a start where
+# there are none. `chown -h` never follows a link out of the folder. A failure there is said
+# in the log and does not keep the API from starting. The model key is removed before it is
+# written: on a restart of the same container the old file is the user's, and Linux does not let
+# even root write to another user's file in /tmp. No `USER` line: the timer services start
+# from this image with a command of their own and take no connections.
 CMD ["sh", "-c", "\
   if [ -n \"$GEMINI_SA_BASE64\" ]; then \
-    mkdir -p /tmp && echo \"$GEMINI_SA_BASE64\" | base64 -d > /tmp/gemini-sa.json && chmod 600 /tmp/gemini-sa.json; \
+    mkdir -p /tmp && rm -f /tmp/gemini-sa.json && echo \"$GEMINI_SA_BASE64\" | base64 -d > /tmp/gemini-sa.json && chmod 600 /tmp/gemini-sa.json && chown genos /tmp/gemini-sa.json; \
   fi && \
   python manage.py collectstatic --noinput && \
-  exec gunicorn apis.wsgi:application \
+  uploads=\"${DJANGO_MEDIA_ROOT:-/app/uploads}\" && \
+  { { mkdir -p \"$uploads\" && find \"$uploads\" ! -user genos -exec chown -h genos:genos {} +; } \
+    || echo \"WARNING uploads: some files could not be handed to the user genos\"; } && \
+  export HOME=/home/genos && \
+  exec setpriv --reuid=genos --regid=genos --init-groups --no-new-privs \
+    gunicorn apis.wsgi:application \
     --config python:apis.gunicorn_conf \
     --bind \"[::]:$PORT\" \
     --workers ${WEB_CONCURRENCY:-1} \

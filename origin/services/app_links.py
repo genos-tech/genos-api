@@ -23,10 +23,10 @@ def chat_url(chat_type: str, chat_id: str, thread_id: str | None = None) -> str:
     return _url(f"/workspace/chat/{chat_type}/{chat_id}{thread}")
 
 
-def message_url(item_url: str, seq: int) -> str:
-    """One message in a chat or thread. By its per-chat number, the form "Copy link to message"
-    makes: the client's router reads the segment as a number."""
-    return f"{item_url}/message/{seq}"
+def message_url(item_url: str, message_id: str) -> str:
+    """One message in a chat or thread. By its id: in a project chat the client reads a number
+    in this place as a task's."""
+    return f"{item_url}/message/{message_id}"
 
 
 def task_url(project_id: int, task_id: int, comment_id: int | None = None) -> str:

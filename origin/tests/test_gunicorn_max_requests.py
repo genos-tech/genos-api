@@ -34,7 +34,10 @@ class TestGunicornMaxRequests(SimpleTestCase):
 
     def test_gunicorn_is_exec_ed_so_a_deploy_sigterm_reaches_it(self):
         # dash keeps `sh` alive as PID 1 after `a && gunicorn`; PID 1 drops SIGTERM.
-        self.assertRegex(DOCKERFILE, r"&& \\\n\s+exec gunicorn apis\.wsgi:application")
+        # `setpriv` (MIP-3828) execs what it starts, so gunicorn is PID 1 behind it too.
+        self.assertRegex(
+            DOCKERFILE, r"&& \\\n\s+exec setpriv [^\\]+ \\\n\s+gunicorn apis\.wsgi:application"
+        )
 
     def test_the_comment_and_the_docs_quote_the_same_number(self):
         limit = _env("GUNICORN_MAX_REQUESTS")
