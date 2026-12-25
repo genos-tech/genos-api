@@ -23,6 +23,8 @@ apply the orientation tag of a WebP, so a turned one of up to
 
 A HEIC or AVIF is decoded only in a process of its own (`origin.picture_decode`),
 which is held to a set amount of memory and time, one at a time on the machine.
+A large JPEG, PNG or WebP decoded here takes the same turn (`process.turn_for`); one
+that gets no turn is not decoded.
 
 A picture of more than `_MAX_DECODED_PIXELS` is never decoded, and nor is a HEIC or
 AVIF of more than `_MAX_DECODED_BOXED_PIXELS`, or a progressive or CMYK JPEG of more
@@ -220,30 +222,37 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             most_pixels = min(most_pixels, _MAX_DECODED_HEAVY_JPEG_PIXELS)
         if im.width * im.height > most_pixels:
             raise _TooLargeToDecode(f"{im.width * im.height} pixels")
-        im.load()
-        icc = im.info.get("icc_profile")
-        # Orientation first: the tag is about to be dropped.
-        clean = _upright(im, itself=True)
-        out = io.BytesIO()
-        kwargs: dict = {}
-        if icc:
-            kwargs["icc_profile"] = icc
-        large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
-        if fmt == "JPEG":
-            if clean.mode not in ("RGB", "L", "CMYK"):
-                clean = clean.convert("RGB")
-            clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
-            clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=not large, **kwargs)
-        elif fmt == "PNG":
-            how: dict = {"compress_level": 1} if large else {"optimize": True}
-            clean.save(out, "PNG", **how, **kwargs)
-        elif fmt == "WEBP":
-            # `exif=b""` and `xmp=b""` so no block is written even if
-            # a future Pillow copies them from the source by default.
-            clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
-        else:  # pragma: no cover - detect_format returns only the above
-            return None
-        return out.getvalue()
+        # A WebP takes about four times the memory of the others.
+        with process.turn_for(im.width * im.height * (4 if fmt == "WEBP" else 1)):
+            return _written_anew(im, fmt)
+
+
+def _written_anew(im: Image.Image, fmt: str) -> bytes | None:
+    """`im` decoded, turned upright and written again as `fmt`, with its colour profile."""
+    im.load()
+    icc = im.info.get("icc_profile")
+    # Orientation first: the tag is about to be dropped.
+    clean = _upright(im, itself=True)
+    out = io.BytesIO()
+    kwargs: dict = {}
+    if icc:
+        kwargs["icc_profile"] = icc
+    large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
+    if fmt == "JPEG":
+        if clean.mode not in ("RGB", "L", "CMYK"):
+            clean = clean.convert("RGB")
+        clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
+        clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=not large, **kwargs)
+    elif fmt == "PNG":
+        how: dict = {"compress_level": 1} if large else {"optimize": True}
+        clean.save(out, "PNG", **how, **kwargs)
+    elif fmt == "WEBP":
+        # `exif=b""` and `xmp=b""` so no block is written even if
+        # a future Pillow copies them from the source by default.
+        clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
+    else:  # pragma: no cover - detect_format returns only the above
+        return None
+    return out.getvalue()
 
 
 def _clean_webp(data: bytes) -> bytes | None:
