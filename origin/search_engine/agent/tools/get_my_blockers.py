@@ -28,8 +28,8 @@ is redacted either way. Flag off: nothing here runs.
 ACL contract:
   * Walked tasks: `assignee_id == ctx.user_id` AND project in
     `member_project_ids`.
-  * Per-edge: other endpoint's project must be in `member_project_ids`
-    or the edge is redacted.
+  * Per-edge: other endpoint's project must be in `member_project_ids`, or, with no project, it
+    must be one the caller may open, or the edge is redacted (`project_scope.end_is_outside`).
 """
 
 from __future__ import annotations
@@ -39,7 +39,10 @@ from typing import Any
 from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import (
+    end_is_outside,
+    member_or_owned_project_ids,
+)
 from origin.services.task_fields import TASK_BODY_FIELDS
 from origin.services.task_status_values import FINISHED_STATUSES
 
@@ -78,7 +81,11 @@ def blocked_on_me(ctx: ToolContext) -> list[dict[str, Any]]:
 
 
 def _run(args: dict[str, Any], ctx: ToolContext, *, blocking: bool = True) -> dict[str, Any]:  # noqa: ARG001
+    # Imported here: `label_acl` imports `tools.base`, which runs this package's `__init__`.
+    from origin.search_engine.agent.label_acl import LabelAccess  # noqa: PLC0415
+
     member_project_ids = member_or_owned_project_ids(ctx)
+    access = LabelAccess(ctx)
 
     # None = flag off: every filter below is the old one.
     rule = (
@@ -138,7 +145,7 @@ def _run(args: dict[str, Any], ctx: ToolContext, *, blocking: bool = True) -> di
         # no longer in the user's way.
         if (blocker.status or "") in _INACTIVE_STATUSES:
             continue
-        if blocker.project_id and blocker.project_id not in member_project_ids:
+        if end_is_outside(blocker, member_project_ids, access):
             redacted_count += 1
             continue
         if blocker.task_id in not_open:
@@ -153,7 +160,7 @@ def _run(args: dict[str, Any], ctx: ToolContext, *, blocking: bool = True) -> di
             continue
         if (blocked.status or "") in _INACTIVE_STATUSES:
             continue
-        if blocked.project_id and blocked.project_id not in member_project_ids:
+        if end_is_outside(blocked, member_project_ids, access):
             redacted_count += 1
             continue
         if blocked.task_id in not_open:

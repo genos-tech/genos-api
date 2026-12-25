@@ -20,7 +20,8 @@ from django.utils import timezone
 
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.list_uncompleted_todos import LIST_UNCOMPLETED_TODOS
-from origin.services import briefing, report_memory
+from origin.services import briefing, report_memory, report_words
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import Job, Report, ReportSection, register_job
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
@@ -30,6 +31,7 @@ from origin.services.schedule_jobs.report_kit import (
     ai_sentences_on,
     arrange,
     clip,
+    event_words,
     item,
     more,
     plain,
@@ -45,11 +47,8 @@ _FINISHED = {"Closed"}
 _GONE = set(FINISHED_STATUSES)
 
 
-def _latest(events: list[dict[str, Any]]) -> str:
-    if not events:
-        return ""
-    last = events[-1]
-    return str(last.get("summary") or last.get("what") or "")
+def _latest(events: list[dict[str, Any]], words: Words) -> str:
+    return event_words(words, events[-1]) if events else ""
 
 
 def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
@@ -58,7 +57,16 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     days = int(params.get("days", DEFAULT_DAYS))
     start_today = datetime.combine(now.astimezone(zone).date(), datetime.min.time(), tzinfo=zone)
     since = start_today - timedelta(days=days)
-    did = briefing.did_between(ctx, since, now + timedelta(seconds=1), MAX_TASKS, 2, zone)
+    words = report_words.owner(ctx.user_id)
+    did = briefing.did_between(
+        ctx,
+        since,
+        now + timedelta(seconds=1),
+        MAX_TASKS,
+        2,
+        zone,
+        structured=not words.english,
+    )
 
     tasks = [i for i in did["items"] if i["type"] == "task"]
     links = Links(ctx)
@@ -84,8 +92,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     open_listed = [t for t in still_open if t["task_id"] not in verdict.held]
 
     def line(t: dict[str, Any]) -> dict[str, Any]:
-        text = f"{t['display_id']} · {plain(t['title']) or 'untitled'} ({t['status']})"
-        said = _latest(t["events"])
+        title = plain(t["title"]) or words("untitled")
+        text = f"{t['display_id']} · {title} ({words.value('status', t['status'])})"
+        said = _latest(t["events"], words)
         return links.task_item(f"{text}: {said}" if said else text, t["task_id"], said)
 
     todos = LIST_UNCOMPLETED_TODOS.run({"date_range_days": days}, ctx).get("items", [])
@@ -96,7 +105,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if open_listed:
         sections.append(
             {
-                "heading": "Still open from last time",
+                "heading": words("h_still_open"),
                 "key": "still_open",
                 "items": arrange([line(t) for t in open_listed], today_date),
             }
@@ -104,7 +113,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if finished:
         sections.append(
             {
-                "heading": "Closed after your work",
+                "heading": words("h_closed_after"),
                 "key": "closed",
                 "items": arrange([line(t) for t in finished], today_date),
             }
@@ -112,34 +121,38 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if left_todos:
         shown = [
             item(
-                f"{plain(t.get('title')) or 'untitled'} (from {t['local_date']})",
+                words(
+                    "from_date",
+                    text=plain(t.get("title")) or words("untitled"),
+                    date=t["local_date"],
+                ),
                 links.todo(t["local_date"], t.get("item_id")),
                 "todo",
             )
             for t in left_todos[:MAX_TODOS]
         ]
         if len(left_todos) > MAX_TODOS:
-            shown.append(more(len(left_todos) - MAX_TODOS, "to-dos"))
-        sections.append({"heading": "To-dos left unfinished", "key": "todos_left", "items": shown})
+            shown.append(more(len(left_todos) - MAX_TODOS, "to-dos", words))
+        sections.append({"heading": words("h_todos_left"), "key": "todos_left", "items": shown})
 
     facts = [
-        (len(still_open), "task still open", "tasks still open"),
-        (len(finished), "task closed", "tasks closed"),
-        (len(left_todos), "to-do left", "to-dos left"),
+        (len(still_open), "f_open"),
+        (len(finished), "f_closed"),
+        (len(left_todos), "f_todos_left"),
     ]
-    said = [f"{n} {one if n == 1 else many}" for n, one, many in facts if n]
-    window = "last day" if days == 1 else f"last {days} days"
+    said = [words(key, n=n) for n, key in facts if n]
+    window = words("window_day") if days == 1 else words("window_days", n=days)
     summary = (
-        f"{', '.join(said)} from the {window}."
+        words("left_summary", facts=words("list_join").join(said), window=window)
         if said
-        else f"Nothing saved in Genos for the {window}."
+        else words("left_nothing", window=window)
     )
     if verdict.same:
-        summary += f" {verdict.same} unchanged since your last report."
+        summary += f" {words('unchanged', n=verdict.same)}"
     if verdict.quieted:
-        summary += f" {verdict.quieted} quieted by you."
+        summary += f" {words('quieted', n=verdict.quieted)}"
     return {
-        "title": f"What is left from the {window}, {today}",
+        "title": words("left_title", window=window, date=today),
         "summary": clip(summary),
         "sections": sections,
         # Nothing to act on: every open task was held back as unchanged, or there was none.

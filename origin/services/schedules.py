@@ -108,6 +108,7 @@ from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import (
     schedule_audience,
     schedule_delivery,
+    schedule_error_words,
     schedule_message,
     schedule_runner,
     schedule_text,
@@ -959,6 +960,8 @@ def _check_report(report: Any) -> None:
 def _execute(sched: MemberSchedule, *, run_at: datetime | None = None) -> tuple[str, str]:
     """Run the schedule's job as its owner and deliver the report. Returns `(status, error)`.
 
+    `error` is the English sentence; what a row keeps is `schedule_error_words.line` of it.
+
     Never raises for a job's own failure. The run is one savepoint: a job whose query fails
     would otherwise leave the connection aborted and fail every schedule after it.
 
@@ -1011,7 +1014,7 @@ def _execute(sched: MemberSchedule, *, run_at: datetime | None = None) -> tuple[
         # A run that cannot go on until the member acts (a deleted dashboard note) pauses the
         # schedule: `_process` reads this after the run.
         sched._pause_reason = getattr(exc, "reason", "")
-        return STATUS_FAILED, exc.public[:MAX_ERROR_CHARS]
+        return STATUS_FAILED, exc.public
     except Exception as exc:  # noqa: BLE001 - one schedule's failure is that schedule's
         return STATUS_FAILED, describe_exception(exc)[:MAX_ERROR_CHARS]
     return STATUS_OK, ""
@@ -1235,7 +1238,7 @@ def _record_hand_run(sched: MemberSchedule, claim: datetime, status: str, error:
     fields: dict[str, Any] = {
         "last_run_at": claim,
         "last_status": status,
-        "last_error": error,
+        "last_error": schedule_error_words.line(sched.user_id, error, MAX_ERROR_CHARS),
         "ts_updated_at": timezone.now(),
     }
     if sched.frequency == FREQ_ONCE:
@@ -1265,7 +1268,10 @@ def _run_claimed(sched: MemberSchedule, claim: datetime) -> tuple[str, str]:
         _record_hand_run(sched, claim, status, error)
     if status == STATUS_FAILED:
         log.warning(
-            "schedule_run_now_failed schedule=%s job=%s error=%s", sched.pk, sched.job, error
+            "schedule_run_now_failed schedule=%s job=%s error=%s",
+            sched.pk,
+            sched.job,
+            error[:MAX_ERROR_CHARS],
         )
     return status, error
 
@@ -1326,7 +1332,10 @@ def run_now(ctx: ToolContext, schedule_id: Any, *, now: datetime | None = None) 
         return out
     status, error = _run_claimed(sched, now)
     sched.refresh_from_db()
-    out.update(status=status, error=error)
+    out.update(
+        status=status,
+        error=schedule_error_words.line(sched.user_id, error, MAX_ERROR_CHARS),
+    )
     if status == STATUS_OK:
         out["title"] = (sched.last_result or {}).get("title", "")
         out["items"] = (sched.last_result or {}).get("items", 0)
@@ -1341,13 +1350,14 @@ def fail_stale_hand_runs(now: datetime) -> int:
         Q(next_run_at__isnull=True) | Q(next_run_at__gt=now)
     )
     count = 0
-    for pk, claim in list(MemberSchedule.objects.filter(gone).values_list("pk", "claimed_at")):
+    rows = MemberSchedule.objects.filter(gone).values_list("pk", "claimed_at", "user_id")
+    for pk, claim, user_id in list(rows):
         changed = MemberSchedule.objects.filter(gone, pk=pk, claimed_at=claim).update(
             claimed_at=None,
             heartbeat_at=None,
             last_run_at=claim,
             last_status=STATUS_FAILED,
-            last_error=RUN_STOPPED_SENTENCE,
+            last_error=schedule_error_words.line(user_id, RUN_STOPPED_SENTENCE, MAX_ERROR_CHARS),
             ts_updated_at=now,
         )
         if changed:
@@ -1523,7 +1533,7 @@ def _process(row: MemberSchedule, now: datetime, summary: RunSummary) -> None:
     fields: dict[str, Any] = {
         "last_run_at": now,
         "last_status": status,
-        "last_error": error,
+        "last_error": schedule_error_words.line(sched.user_id, error, MAX_ERROR_CHARS),
         "next_run_at": next_run,
         "tz_used": zone.key,
     }
@@ -1540,7 +1550,7 @@ def _process(row: MemberSchedule, now: datetime, summary: RunSummary) -> None:
             sched.pk,
             sched.job,
             failures,
-            error,
+            error[:MAX_ERROR_CHARS],
         )
         if failures >= MAX_FAILURES:
             summary.paused += 1

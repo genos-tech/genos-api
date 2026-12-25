@@ -30,7 +30,7 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q
-from origin.services import schedule_audience
+from origin.services import report_words, schedule_audience
 from origin.services.schedule_jobs import AUDIENCE_KEY, Job, Report, ReportSection, register_job
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
@@ -38,7 +38,6 @@ from origin.services.schedule_jobs.report_kit import (
     Links,
     add_narrative,
     ai_sentences_on,
-    counted,
     item,
     more,
     span,
@@ -81,6 +80,7 @@ def _shared_projects(ctx: ToolContext, audience: set[str]) -> list[ProjectMaster
 
 def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     hours = int(params.get("hours", DEFAULT_HOURS))
+    words = report_words.owner(ctx.user_id)
     audience = _audience(ctx, params)
     on_team = schedule_audience.team_member_ids(ctx.team_id)
     if not audience <= on_team:
@@ -135,20 +135,20 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
 
     rows = []
     for p in active[:MAX_LIST]:
-        said = ", ".join(
-            f"{n} {label}"
-            for n, label in (
-                (closed.get(p.project_id), "closed"),
-                (created.get(p.project_id), "new"),
+        said = words("list_join").join(
+            words(key, n=n)
+            for n, key in (
+                (closed.get(p.project_id), "n_closed"),
+                (created.get(p.project_id), "n_new"),
             )
             if n
         )
         rows.append(item(f"{p.project_name}: {said}", Links.project(p.project_id), "project"))
     if len(active) > len(rows):
-        rows.append(more(len(active) - len(rows), "projects"))
+        rows.append(more(len(active) - len(rows), "projects", words))
     # Projects with nothing new or closed are not listed: a quiet project is not news (MIP-1417).
     if rows:
-        sections.append({"heading": "Projects", "key": "projects", "items": rows})
+        sections.append({"heading": words("h_projects"), "key": "projects", "items": rows})
 
     joined = list(
         TeamMembers.objects.filter(
@@ -162,10 +162,10 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         .order_by("-ts_joined_at", "attendee_id")[: MAX_LIST + 1]
     )
     if joined:
-        rows = [item(m.attendee.username or "A new member") for m in joined[:MAX_LIST]]
+        rows = [item(m.attendee.username or words("new_member")) for m in joined[:MAX_LIST]]
         if len(joined) > MAX_LIST:
-            rows.append(more(1, "people"))
-        sections.append({"heading": "New on the team", "key": "new_members", "items": rows})
+            rows.append(more(1, "people", words))
+        sections.append({"heading": words("h_new_members"), "key": "new_members", "items": rows})
 
     if closers:
         from origin.models.common.user_models import CustomUser  # noqa: PLC0415
@@ -177,26 +177,26 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
             )
         }
         top = [
-            item(f"{names.get(a) or 'Someone'}: {n} closed")
+            item(f"{names.get(a) or words('someone_cap')}: {words('n_closed', n=n)}")
             for a, n in sorted(closers.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_TOP]
         ]
-        sections.append({"heading": "Top contributors", "key": "top", "items": top})
+        sections.append({"heading": words("h_top"), "key": "top", "items": top})
 
     total_closed = sum(closed.values())
     total_created = sum(created.values())
     bits = []
     if total_closed:
-        bits.append(f"{counted(total_closed, 'task')} closed")
+        bits.append(words("f_closed", n=total_closed))
     if total_created:
-        bits.append(f"{counted(total_created, 'new task')}")
+        bits.append(words("new_tasks", n=total_created))
     if joined:
-        bits.append(f"{len(joined)} joined")
+        bits.append(words("joined", n=len(joined)))
     return {
-        "title": "Team activity",
+        "title": words("team_title"),
         "summary": (
-            f"{', '.join(bits)} in the last {span(hours)}."
+            words("team_summary", bits=words("list_join").join(bits), span=span(hours, words))
             if bits
-            else f"Nothing to report for the last {span(hours)}."
+            else words("team_nothing", span=span(hours, words))
         ),
         "sections": sections,
         # No headline chip for the closed count: no section carries its name, so the chip would

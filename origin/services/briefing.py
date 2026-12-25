@@ -1656,6 +1656,7 @@ def _did_in(
     max_items: int,
     max_events: int,
     max_looked: int = 0,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """What the caller did in `[since, until)`, from what is already saved: their changes to
     tasks, comments, edits to notes, to-dos finished and messages sent, grouped by item, in
@@ -1716,13 +1717,23 @@ def _did_in(
                         automated=True if event.get("automated") else None,
                         by=event.get("_label") if event.get("automated") else None,
                         via=str(via_kind)[:30] if via_kind not in (None, "app") else None,
+                        data=event["_data"] if structured else None,
                     ),
                 )
             )
     for c in comments:
         if c.task_id in readable:
             by_task.setdefault(c.task_id, []).append(
-                (c.ts_sent_at, _did_event(c.ts_sent_at, zone, "comment", "commented"))
+                (
+                    c.ts_sent_at,
+                    _did_event(
+                        c.ts_sent_at,
+                        zone,
+                        "comment",
+                        "commented",
+                        data={"code": "comment"} if structured else None,
+                    ),
+                )
             )
     items: list[tuple[int, datetime, dict[str, Any]]] = []
     for task_id, events in by_task.items():
@@ -1780,6 +1791,11 @@ def _did_in(
                 zone,
                 "note_edit",
                 "restored an earlier version" if v.restored_from_version_no else "edited the note",
+                data=(
+                    {"code": "note_restored" if v.restored_from_version_no else "note_edited"}
+                    if structured
+                    else None
+                ),
             )
             for v in rows
         ]
@@ -1906,6 +1922,7 @@ def did_between(
     max_events: int,
     zone,
     max_looked: int = 0,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """What the member did in `[since, until)`, with the caps the caller chooses. A scheduled
     report has more room than the briefing, which is sized for a model's context (MIP-1148,
@@ -1913,7 +1930,7 @@ def did_between(
     names = _Names(ctx)
     did = {
         "local_date": since.astimezone(zone).date().isoformat(),
-        **_did_in(ctx, since, until, zone, names, max_items, max_events, max_looked),
+        **_did_in(ctx, since, until, zone, names, max_items, max_events, max_looked, structured),
     }
     names.fill()
     return did
@@ -1927,6 +1944,7 @@ def did_on_day(
     max_items: int,
     max_events: int,
     max_looked: int = 0,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """`what_you_did` for ONE day ("today" or "yesterday", the member's own zone)."""
     if day not in ("today", "yesterday"):
@@ -1937,7 +1955,7 @@ def did_on_day(
         if day == "today"
         else (start_yesterday, start_today)
     )
-    return did_between(ctx, start, end, max_items, max_events, zone, max_looked)
+    return did_between(ctx, start, end, max_items, max_events, zone, max_looked, structured)
 
 
 _PRIORITY_HINT = {"Critical": 6, "High": 4, "Normal": 2}
