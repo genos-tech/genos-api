@@ -203,6 +203,7 @@ FENCED_IN_TOOL = {
         "dates, booleans and the known enum values stay bare for the model to pass back"
     ),
     ("get_task_history", "new_value"): "the same entries as `old_value`, the other side",
+    ("fetch_task", "sender_name"): "a username, wrapped by `fetch_task._with_names`; a null stays",
 }
 
 # User-typed strings the tools return that nothing fences yet. Each needs a
