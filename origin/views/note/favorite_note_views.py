@@ -12,6 +12,7 @@ from origin.services.note_favorites import can_see_folder, star_folder, unstar_f
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.note_role import readable_note_ids, readable_note_ref
 from origin.views.utils.request_validators import validate_request_data, validate_request_user
+from origin.views.utils.scope_guards import team_note_rows_q
 
 
 class AllFavoriteNotesMetaView(AuthenticatedAPIView):
@@ -33,7 +34,7 @@ class AllFavoriteNotesMetaView(AuthenticatedAPIView):
 
         # Get all favorite note records for this user
         favorites = NoteFavoriteMaster.objects.filter(
-            team=data["team_id"], user=data["user_id"]
+            team_note_rows_q(request_user_id, data["team_id"]), user=data["user_id"]
         ).values("note_id", "note_type", "ts_created_at")
 
         # Separate by note type, keeping only notes the user can still

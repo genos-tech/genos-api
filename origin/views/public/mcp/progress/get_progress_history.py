@@ -31,6 +31,7 @@ from origin.search_engine.agent.tools import (
 from origin.search_engine.agent.tools.base import wrap_workspace_content
 from origin.search_engine.agent.tools.get_task_history import _via, parse_since, rule_names
 from origin.search_engine.agent.tools.project_gone import task_is_gone
+from origin.search_engine.agent.tools.project_scope import open_from_here
 from origin.views.utils.scope_guards import readable_tasks_q
 
 _DEFAULT_LIMIT = 30
@@ -61,7 +62,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         task = TaskMaster.objects.select_related("project").get(task_id=task_id)
     except TaskMaster.DoesNotExist:
         raise ToolError(f"Task {task_id} not found.")
-    if str(getattr(task, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, task.team_id, task.project_id):
         # The words of a missing one, so a guessed id does not say which tasks exist in other
         # teams (MIP-1531); the class still counts toward the MCP refusal alarm.
         raise ToolForbidden(f"Task {task_id} not found.")

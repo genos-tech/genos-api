@@ -11,6 +11,7 @@ worked out again.
 The original is served instead for: a moving picture (GIF, animated PNG or WebP), a file that is not
 a JPEG, PNG, WebP or HEIC picture, a picture no wider than the width asked for, one of more than
 `_MAX_DECODED_PIXELS` (a WebP: `_MAX_WEBP_PIXELS`), a WebP file of more than `_MAX_WEBP_BYTES`,
+a file of more segments or chunks than are opened (`picture_parts`),
 one that does not decode, and while other copies are being made.
 
 A HEIC is decoded only in a process of its own (`origin.picture_decode`), which is held to a set
@@ -20,6 +21,7 @@ amount of memory and time.
 from __future__ import annotations
 
 import logging
+import mmap
 import os
 import stat
 import threading
@@ -99,6 +101,7 @@ def _make_and_keep(root: str, name: str, width: int, original: os.stat_result) -
     """Make the copy and store it. Returns as `_kept_head`, b"" also when nothing was stored."""
     # Imported here: `origin.views` loads every view.
     from origin.views.utils.image_sanitize import detect_format  # noqa: PLC0415
+    from origin.views.utils.picture_parts import too_many  # noqa: PLC0415
 
     source = safe_join(root, name)
     with open(source, "rb") as file:
@@ -108,6 +111,10 @@ def _make_and_keep(root: str, name: str, width: int, original: os.stat_result) -
     # A HEIC is not opened here: the process that decodes it also says whether it gets a copy.
     if fmt == "HEIF":
         return _in_turn(root, name, width, original, lambda: _made_apart(source, width))
+    # Counted from a map of the file, which reads only where the walk goes.
+    with open(source, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if too_many(data, fmt):
+            return b""
     # Opening decodes no pixels, so a picture that gets no copy waits for no turn. It reads the
     # header only, except of a WebP, whose whole file is read.
     with Image.open(source, formats=[fmt]) as im:
@@ -115,9 +122,14 @@ def _make_and_keep(root: str, name: str, width: int, original: os.stat_result) -
         most_pixels = _MAX_WEBP_PIXELS if fmt == "WEBP" else _MAX_DECODED_PIXELS
         if not _gets_a_copy(im, fmt, width, orientation, most_pixels):
             return b""
-        return _in_turn(
-            root, name, width, original, lambda: _made_or_nothing(im, fmt, width, orientation)
-        )
+        # A large picture also takes the turn that uploads take.
+        pixels = im.width * im.height * (4 if fmt == "WEBP" else 1)
+
+        def make() -> bytes:
+            with process.turn_for(pixels, _DECODER_WAIT_SECONDS):
+                return _made_or_nothing(im, fmt, width, orientation)
+
+        return _in_turn(root, name, width, original, make)
 
 
 def _in_turn(

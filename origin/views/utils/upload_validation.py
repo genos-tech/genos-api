@@ -39,7 +39,11 @@ from rest_framework.response import Response
 
 from origin.services import content_filter
 from origin.views.utils.heif_rebuild import PictureShownInPart
-from origin.views.utils.image_sanitize import heic_to_jpeg, strip_image_metadata
+from origin.views.utils.image_sanitize import (
+    PictureNotCleaned,
+    heic_to_jpeg,
+    strip_image_metadata,
+)
 from origin.views.utils.upload_limits import check_upload_size
 
 # How much of the file the sniffers see. The raster formats only need
@@ -92,6 +96,21 @@ _CROPPED_PICTURE = {
     ),
     "code": "picture_cropped",
 }
+
+# The answer for a picture that could not be processed just now.
+_BUSY_PICTURE = {
+    "error": (
+        "This picture could not be processed just now, so it was not added. Try again in a moment."
+    ),
+    "code": "picture_busy",
+}
+
+
+def picture_busy_response() -> Response:
+    return Response(
+        _BUSY_PICTURE, status=status.HTTP_503_SERVICE_UNAVAILABLE, headers={"Retry-After": "5"}
+    )
+
 
 # Control characters, zero-width marks and bidi controls. A right-to-left
 # override is how `invoice\u202egpj.exe` displays as `invoiceexe.jpg`.
@@ -191,7 +210,8 @@ def check_image_upload(user, file) -> tuple[CheckedUpload | None, Response | Non
 
     Returns `(upload, None)` with `file` renamed in place, or
     `(None, response)` to return as is: 413 over the tier's size limit,
-    400 when the content isn't one of the raster formats.
+    400 when the content isn't one of the raster formats, 503 when the picture
+    can't be processed just now.
     """
     if res := check_upload_size(user, file):
         return None, res
@@ -204,7 +224,10 @@ def check_image_upload(user, file) -> tuple[CheckedUpload | None, Response | Non
         return None, Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
     original = display_name(file.name)
     file.name = _generated_name(f".{ext}")
-    strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    try:
+        strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    except PictureNotCleaned:
+        return None, picture_busy_response()
     return CheckedUpload(
         file=file, display_name=original, mime=RASTER_MIME[ext], size_bytes=upload_size(file)
     ), None
@@ -217,8 +240,9 @@ def check_attachment_upload(
 
     Returns `(upload, None)` with `file` renamed in place, or
     `(None, response)` (413 over the size limit, 422 for a file that can start a
-    program or a cropped photo that cannot be processed). `fallback_bytes` is the
-    endpoint's own cap, as in `check_upload_size`.
+    program or a cropped photo that cannot be processed, 503 for a picture that can't
+    be processed just now). `fallback_bytes` is the endpoint's own cap, as in
+    `check_upload_size`.
     """
     if res := check_upload_size(user, file, fallback_bytes=fallback_bytes):
         return None, res
@@ -239,6 +263,8 @@ def check_attachment_upload(
             strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
     except PictureShownInPart:
         return None, Response(_CROPPED_PICTURE, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+    except PictureNotCleaned:
+        return None, picture_busy_response()
     return CheckedUpload(
         file=file,
         display_name=original,

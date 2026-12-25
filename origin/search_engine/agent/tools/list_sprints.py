@@ -30,7 +30,7 @@ from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.sprint_models import Sprint
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.services.sprint_status import (
     SPRINT_STATUS_ACTIVE,
     SPRINT_STATUS_ARCHIVED,
@@ -54,7 +54,8 @@ _CLOSED_STATUSES = ["Closed", "Rejected", "Deleted"]
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    project_ids = reach.project_ids
 
     raw_project_id = args.get("project_id")
     scoped_project_ids: set[int] = project_ids
@@ -93,7 +94,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     today = today_for_user_id(ctx.user_id)
 
     qs = Sprint.objects.select_related("project").filter(
-        team_id=ctx.team_id,
+        reach.rows(),
         project_id__in=scoped_project_ids,
         is_deleted=False,
     )
@@ -119,7 +120,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # Deleted (MIP-777) and Rejected (MIP-2494) are neither in the total nor closed.
         agg = (
             TaskMaster.objects.filter(
-                team_id=ctx.team_id,
+                team_id=sp.team_id,
                 project_id=sp.project_id,
                 sprint_id=sp.sprint_id,
                 is_deleted=False,

@@ -27,7 +27,7 @@ from django.db.models import Count, Q
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext
-from origin.search_engine.agent.tools.project_scope import member_or_owned_projects
+from origin.search_engine.agent.tools.project_scope import read_reach, readable_projects
 from origin.services.user_time import today_for_user_id
 
 _STATUS_LABELS = ["Open", "WIP", "Blocked", "Pending", "Closed"]
@@ -37,7 +37,8 @@ _PER_PROJECT_LIMIT = 10
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG001
-    member_projects = list(member_or_owned_projects(ctx).values_list("project_id", "project_name"))
+    reach = read_reach(ctx)
+    member_projects = list(readable_projects(reach).values_list("project_id", "project_name"))
     member_project_ids = {pid for pid, _ in member_projects}
     project_name_by_id: dict[int, str | None] = {pid: name for pid, name in member_projects}
 
@@ -47,7 +48,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
     # Exclude `status='Deleted'` (the enum value, not the `is_deleted`
     # tombstone) — deleted-status rows are not actionable work.
     base_qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        reach.rows(),
         assignee_id=ctx.user_id,
         project_id__in=member_project_ids,
         is_deleted=False,
@@ -56,11 +57,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
     # Rejected (MIP-2494) is left out of every number below and reported in its own row.
     every_task = base_qs
     # MIP-1413: with the flag, read each task by its effective status (see `ancestor_rule`).
-    rule = (
-        ancestor_rule.rule_for_projects(member_project_ids, ctx.team_id)
-        if ancestor_rule.enabled()
-        else None
-    )
+    rule = reach.ancestor_rule(member_project_ids) if ancestor_rule.enabled() else None
     base_qs, sf = ancestor_rule.read_by_rule(base_qs, rule)
 
     annotations: dict[str, Any] = {

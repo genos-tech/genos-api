@@ -38,6 +38,7 @@ from origin.search_engine.agent.tools.note_access import note_not_found
 from origin.search_engine.agent.tools.note_body_hash import note_body_hash
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL, NOTE_TYPE_PERSONAL
 from origin.search_engine.text_extraction import extract_text
+from origin.views.utils.scope_guards import shared_task_notes_q
 
 _VALID_TYPES = {"personal", "task", "chat"}
 
@@ -184,6 +185,15 @@ def _check_team(note_id: int, note_team_id, expected_team_id: str) -> None:
         raise note_not_found(note_id, exists=True)
 
 
+def _check_task_note_team(note_id: int, note_team_id, ctx: ToolContext) -> None:
+    """A task note is also read from a team its project is shared with, by the rule of that
+    team's Notes list."""
+    if str(note_team_id or "") != ctx.team_id:
+        shared = shared_task_notes_q(ctx.user_id, ctx.team_id)
+        if shared is None or not TaskNoteMaster.objects.filter(shared, note_id=note_id).exists():
+            raise note_not_found(note_id, exists=True)
+
+
 def _fetch_personal(note_id: int, ctx: ToolContext) -> dict[str, Any]:
     try:
         note = PersonalNoteMaster.objects.get(note_id=note_id)
@@ -220,7 +230,7 @@ def _fetch_task_note(note_id: int, ctx: ToolContext) -> dict[str, Any]:
         note = TaskNoteMaster.objects.get(note_id=note_id)
     except TaskNoteMaster.DoesNotExist:
         raise note_not_found(note_id)
-    _check_team(note_id, note.team_id, ctx.team_id)
+    _check_task_note_team(note_id, note.team_id, ctx)
 
     allowed = task_note_acl_user_ids(
         owner_id=getattr(note, "owner_id", None),

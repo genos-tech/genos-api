@@ -24,7 +24,7 @@ from origin.models.common.mention_group_models import MentionGroupLink
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.search_engine.agent.tools import group_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import open_from_here, read_reach
 from origin.services.hidden_scope import project_hidden_from
 
 
@@ -40,7 +40,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except ProjectMaster.DoesNotExist:
         raise ToolError(f"Project {project_id} not found.")
 
-    if str(getattr(project, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, project.team_id, project.project_id):
         # The words of a missing one, so a guessed id does not say which projects exist in
         # other teams (MIP-1519). Only the class differs: it counts toward the MCP refusal
         # alarm. Same pattern as `milestone_access.load_project`.
@@ -52,12 +52,13 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolForbidden(f"Project {project_id} not found.")
 
     memberships = ProjectMembers.objects.filter(project_id=project_id).select_related("attendee")
-    if project_id not in member_or_owned_project_ids(ctx):
+    if project_id not in read_reach(ctx).project_ids:
         raise ToolForbidden(
             f"Not authorized to access project {project_id}. You are not a member of that project."
         )
 
-    include_email = args.get("include_email") is True
+    # The app's member list of a shared project shows no address.
+    include_email = args.get("include_email") is True and str(project.team_id) == ctx.team_id
     # Who came in through a linked mention group (MIP-2941); nothing while the switch is off.
     via = group_access.via_by_user(ctx, MentionGroupLink.PROJECT, project_id)
     members = []

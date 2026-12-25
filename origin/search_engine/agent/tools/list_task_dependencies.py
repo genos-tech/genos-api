@@ -22,7 +22,8 @@ from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.list_tasks import _milestone_task_q
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
+from origin.services.item_lines import readable_task_q
 
 _MAX_EDGES = 200
 
@@ -33,7 +34,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if (raw_project_id is None) == (raw_milestone_id is None):
         raise ToolError("Pass exactly one of `project_id` or `milestone_id`.")
 
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     if raw_project_id is not None:
         try:
@@ -56,7 +58,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             milestone = MilestoneMaster.objects.get(milestone_id=milestone_id, is_deleted=False)
         except MilestoneMaster.DoesNotExist:
             raise ToolError(f"Milestone {milestone_id} not found.")
-        if str(getattr(milestone, "team_id", "") or "") != ctx.team_id:
+        if not reach.holds(milestone.team_id, milestone.project_id):
             # The words of a missing one (MIP-1531).
             raise ToolForbidden(f"Milestone {milestone_id} not found.")
         if milestone.project_id not in member_project_ids:
@@ -75,9 +77,21 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         scope_q = Q(blocker_task_id__in=member_task_ids) | Q(blocked_task_id__in=member_task_ids)
         scope_label = f'milestone "{milestone.title}"'
 
+    # The team's own edges, and those inside a shared project. Both ends must be tasks the
+    # caller can open, as in the app's dependency views.
+    edges_of = Q(team_id__in=[ctx.team_id, *reach.shared])
+    ends = {}
+    for prefix in ("blocker_task__", "blocked_task__"):
+        ends[prefix] = readable_task_q(ctx, prefix)
+        for owner_team_id, project_ids in reach.shared.items():
+            ends[prefix] |= Q(
+                **{f"{prefix}team_id": owner_team_id, f"{prefix}project_id__in": project_ids}
+            )
+
     edges_qs = (
-        TaskDependency.objects.filter(team_id=ctx.team_id)
+        TaskDependency.objects.filter(edges_of)
         .filter(scope_q)
+        .filter(*ends.values())
         # An edge into a task of a soft-deleted project is not shown from the live end either
         # (MIP-1621, flag `AGENT_PARITY_FOLLOWUPS`; `Q()` while it is off).
         .filter(live_tasks_q("blocker_task__"), live_tasks_q("blocked_task__"))
