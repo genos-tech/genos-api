@@ -185,6 +185,34 @@ class AfterTheRingTests(NoticeCase):
         self.assertEqual(len(self.to(self.user2)), 1)
         self.assertEqual(self.to(self.user), [])
 
+    def test_calling_again_before_the_room_closed_rings_again(self):
+        row = self.start()
+        self.committed(self.as_user(self.user2).post, dismiss_url(row.huddle_id))
+        self.hang_up(row)
+        huddle_notices.cache.delete(f"huddle-told:{self.dm.id}:{self.user.id}")
+        self.cards.clear()
+        self.push.reset_mock()
+        again = self.committed(self.enter, self.user, self.dm, sid="PA_second", at=NOW + 25)
+        self.assertEqual(again.huddle_id, row.huddle_id)
+        self.assertEqual(self.push.call_args.args[0], huddles.STARTED)
+        (card,) = self.to(self.user2)
+        self.assertEqual(card["payload"]["title"], f"{self.user.username} is calling you")
+        # "Not now" was about the call before.
+        self.assertEqual(self.as_user(self.user2).get(LIVE_URL).json()["dismissed"], [])
+        self.cards.clear()
+        self.committed(self.leave, again, sid="PA_second", joined=NOW + 25, at=NOW + 50)
+        (card,) = self.to(self.user2)
+        self.assertEqual(card["payload"]["title"], f"Missed huddle from {self.user.username}")
+
+    def test_coming_back_into_a_group_is_no_second_start(self):
+        row = self.start(chat=self.chat)
+        self.hang_up(row)
+        self.push.reset_mock()
+        self.cards.clear()
+        self.committed(self.enter, self.user, self.chat, sid="PA_second", at=NOW + 25)
+        self.assertEqual(self.push.call_args.args[0], huddles.UPDATED)
+        self.assertEqual(self.cards, [])
+
     def test_a_group_huddle_is_never_missed(self):
         row = self.start(chat=self.chat)
         self.cards.clear()

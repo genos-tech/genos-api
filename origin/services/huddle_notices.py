@@ -13,8 +13,8 @@ device whose Genos window is in use gets no push (`webpush_dispatch._queue_push`
 A muted chat, paused notifications, the person's own switches (`huddle_ring`, `huddle_start`) and a
 block stop all of these. Nothing is written into the chat.
 
-The cache keys below only keep the same news from being sent twice. Losing one costs one extra
-quiet card.
+Who was rung, and what was said already, is kept in the cache: losing it costs a second quiet
+card, or a ringing card that is not replaced.
 """
 
 from __future__ import annotations
@@ -255,28 +255,24 @@ def _tell_started(huddle_id, starter_id) -> None:
 
 
 def _tell_missed(huddle_id) -> None:
-    from origin.services import huddles  # noqa: PLC0415 - huddles imports this module
-
+    """To those who were rung and neither came nor declined: they still have the ringing card."""
     huddle = _huddle(huddle_id)
-    if huddle is None or huddle.channel.kind != ChannelKind.DM or not huddle.started_at:
+    if huddle is None or huddle.channel.kind != ChannelKind.DM:
         return
-    came = list(
+    # Somebody is in again: they are being rung, not missed.
+    if huddle.participants.filter(present=True).exists():
+        return
+    caller = (
         huddle.participants.filter(joined_at__isnull=False)
-        .order_by("joined_at", "pk")
-        .values_list("user_id", flat=True)
+        .order_by("-left_at", "pk")
+        .select_related("user")
+        .first()
     )
-    # Two came: it was answered.
-    if len(came) != 1 or huddle.participants.filter(present=True).exists():
+    if caller is None:
         return
-    if not huddles.chats_with_calls().filter(pk=huddle.channel_id).exists():
-        return
-    caller_id = came[0]
-    if not cache.add(f"huddle-missed:{huddle.pk}", 1, _KEPT_SECONDS):
-        return
-    actor = get_user_model().objects.filter(pk=caller_id).first()
-    name = getattr(actor, "username", None) or "Someone"
-    for uid, (_, words) in _people(_others(huddle.channel, caller_id)).items():
-        if huddles.dismissed_ids(uid, [huddle.pk]):
+    name = caller.user.username or "Someone"
+    for uid, (_, words) in _people(_others(huddle.channel, caller.user_id)).items():
+        if not cache.get(_rang_key(huddle.pk, uid)):
             continue
         cache.delete(_rang_key(huddle.pk, uid))
         _send(
@@ -285,7 +281,7 @@ def _tell_missed(huddle_id) -> None:
             category=RING,
             title=words["missed"].format(name=name),
             body="",
-            actor=actor,
+            actor=caller.user,
             card={"silent": True},
         )
 

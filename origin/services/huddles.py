@@ -228,6 +228,15 @@ def dismissed_ids(user_id, huddle_ids) -> list[str]:
     return [keys[key] for key in cache.get_many(list(keys))] if keys else []
 
 
+def _forget_dismissed(huddle) -> None:
+    """A new call: "Not now" was about the one before."""
+    # Imported here: it loads most of the app, and that loads this module.
+    from origin.services.channel_scope import chat_member_rows  # noqa: PLC0415
+
+    members = chat_member_rows(huddle.channel).values_list("user_id", flat=True)
+    cache.delete_many([_dismissed_key(huddle.pk, user_id) for user_id in members])
+
+
 def dismiss(huddle_id, user_id) -> bool:
     """ "Not now", or closing a missed notice. False when the person may not see this huddle."""
     huddle = Huddle.objects.filter(pk=huddle_id).first()
@@ -717,8 +726,15 @@ def apply_connection(
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
         people = _people(huddle)
-        _told(huddle, STARTED if first else UPDATED, people, until or since)
-        if first:
+        # A direct message that somebody comes into while nobody is in it is a call to the other
+        # person, also when the huddle is the one of a minute ago: LiveKit keeps its room a moment.
+        rings = first or (
+            row.present and len(people) == 1 and huddle.channel.kind == ChannelKind.DM
+        )
+        _told(huddle, STARTED if rings else UPDATED, people, until or since)
+        if rings:
+            if not first:
+                _forget_dismissed(huddle)
             huddle_notices.started(huddle.pk, row.user_id)
         elif row.present:
             huddle_notices.answered(huddle.pk, row.user_id)
