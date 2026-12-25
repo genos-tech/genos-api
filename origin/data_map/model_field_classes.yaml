@@ -1070,6 +1070,20 @@ origin.ProjectTaskTemplate:
   created_by: none
   ts_created_at: none
   ts_updated_at: none
+origin.AppPushDevice:
+  id: none
+  user: none
+  session: none
+  token: none
+  environment: none
+  topic: none
+  key: none
+  device_id: none
+  language: none
+  team_id: none
+  is_active: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.PublicProfile:
   user: none
   handle: none
