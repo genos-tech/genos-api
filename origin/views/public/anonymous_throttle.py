@@ -40,7 +40,6 @@ Only a count and a scope are logged, never the address, a header or a body.
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import time
 
@@ -51,6 +50,7 @@ from origin.services.throttles import (
     WindowRateThrottle,
     _cache_down,
     _record_denial,
+    address_bucket,
     parse_rate,
 )
 
@@ -71,14 +71,7 @@ def _configured_rate() -> str:
 
 def bucket_for(request) -> str:
     """The address this request counts under: see "The address" above."""
-    raw = (BaseThrottle().get_ident(request) or "").strip()
-    try:
-        address = ipaddress.ip_address(raw)
-    except ValueError:
-        return "unknown"
-    if address.version == 6:
-        return str(ipaddress.ip_network(f"{address}/64", strict=False))
-    return str(address)
+    return address_bucket(BaseThrottle().get_ident(request))
 
 
 class McpAnonymousThrottle(WindowRateThrottle):

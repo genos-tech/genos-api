@@ -439,6 +439,53 @@ class TestEmailVerificationEndpoints(TestCase):
         self.assertIsNone(user.email_verification_token_hash)
         self.assertIsNone(user.email_verification_token_expires_at)
 
+    def _signin(self, password):
+        return self.client.post(
+            "/api/v2/user/signin/",
+            {"email": "user@example.com", "password": password},
+            format="json",
+        )
+
+    def test_the_newest_sign_up_before_verifying_is_the_one_that_counts(self):
+        first = self._signup(username="first", password="first-pass-123")
+        self.mock_send.reset_mock()
+        second = self._signup(username="second", password="second-pass-456")
+        self.assertEqual((first.status_code, second.status_code), (201, 201))
+        self.assertEqual(first.data, second.data)
+        self.assertEqual(self.mock_send.call_args.kwargs["context"]["user_name"], "second")
+
+        token = self._extract_token_from_send_call()
+        self.assertEqual(
+            self.client.get("/api/v2/user/verify-email/", {"token": token}).status_code, 200
+        )
+        user = User.objects.with_email("user@example.com").get()
+        self.assertEqual(user.username, "second")
+        self.assertEqual(self._signin("second-pass-456").status_code, 200)
+        self.assertNotEqual(self._signin("first-pass-123").status_code, 200)
+
+    def test_the_link_of_an_earlier_sign_up_stops_working(self):
+        self._signup()
+        earlier = self._extract_token_from_send_call()
+        self._signup(password="second-pass-456")
+        res = self.client.get("/api/v2/user/verify-email/", {"token": earlier})
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(User.objects.with_email("user@example.com").get().is_email_verified)
+
+    def test_a_sign_up_never_changes_an_account_that_is_in_use(self):
+        """Verified, made with Google, or deleted: the row stays exactly as it was."""
+        self._signup()
+        for fields in (
+            {"is_email_verified": True},
+            {"is_email_verified": False, "primary_auth_provider": "google"},
+            {"is_email_verified": False, "primary_auth_provider": "email", "is_deleted": True},
+        ):
+            with self.subTest(**fields):
+                User.objects.with_email("user@example.com").update(**fields)
+                before = User.objects.with_email("user@example.com").values().get()
+                res = self._signup(username="another", password="another-pass-789")
+                self.assertEqual(res.status_code, 201)
+                self.assertEqual(User.objects.with_email("user@example.com").values().get(), before)
+
     def test_verify_email_invalid_token(self):
         self._signup()
         response = self.client.get("/api/v2/user/verify-email/", {"token": "garbage"})

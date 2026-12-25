@@ -34,9 +34,10 @@ from django.utils import timezone
 
 from origin.models.common.mfa_models import MFARecoveryCode, UserMFA, hash_recovery_code
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
-from origin.models.common.user_models import ConnectedAccount
+from origin.models.common.user_models import ConnectedAccount, CustomUser
 from origin.services import crypto, mfa, signup_consent, totp
 from origin.services.oauth.base import ProviderProfile, TokenResponse
+from origin.services.session_tokens import SessionRefreshToken
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.common.oauth_views import OAuthCallbackView
 
@@ -131,6 +132,11 @@ class MfaBase(BaseAPITestCase):
 
     # -- helpers -------------------------------------------------------------------------
 
+    def get_access_token(self, user=None):
+        """A token as a real sign-in mints it: turning two-factor on ends every older one."""
+        user = CustomUser.objects.get(pk=(user or self.user).pk)
+        return str(SessionRefreshToken.for_user(user).access_token)
+
     def tick(self, periods=1):
         """Move the clock forward: a code is accepted once per time step."""
         self.now += totp.PERIOD * periods
@@ -167,6 +173,7 @@ class MfaBase(BaseAPITestCase):
         self.assertEqual(res.status_code, 200, res.content)
         self.unauthenticate()
         self.tick()
+        user.refresh_from_db()  # turning it on ended the sessions from before
         return res.json()["recovery_codes"]
 
     def password_signin(self, password=PASSWORD, email="test@example.com"):

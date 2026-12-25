@@ -30,7 +30,14 @@ from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
 from origin.search_engine.team_reindex import mark_indexing
-from origin.services import demo_v2, mfa, passkeys, signin_backoff, turnstile
+from origin.services import (
+    demo_v2,
+    mfa,
+    passkeys,
+    push_registrations,
+    signin_backoff,
+    turnstile,
+)
 from origin.services.credential_revocation import end_all_credentials, recent_webhooks
 from origin.services.demo_seeder import (
     DEMO_LANGUAGES,
@@ -284,13 +291,13 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
 
         if existing is not None:
             # The new path pays for a password hash; so does this one, so the two take alike.
-            make_password(serializer.validated_data["password"])
+            password_hash = make_password(serializer.validated_data["password"])
             if existing.is_deleted or existing.is_system_user:
                 pass  # no inbox to tell; the answer is still the same
-            elif existing.primary_auth_provider == "email" and not existing.is_email_verified:
-                _send_verification_email_after_response(
-                    existing, _issue_verification_token(existing)
-                )
+            elif raw := _sign_up_again(
+                existing, serializer.validated_data["username"], password_hash
+            ):
+                _send_verification_email_after_response(existing, raw)
             else:
                 _send_existing_account_notice(existing)
             return Response(
@@ -921,6 +928,7 @@ def _handle_refresh_reuse(request, old, jti, user_id) -> None:
     fam = old.get(_FAMILY_CLAIM) or jti
     _revoke_family(fam)
     revoked = _revoke_family_tokens(user_id, fam)
+    push_registrations.end_session(user_id, fam)
     user = User.objects.filter(id=user_id).first() if user_id else None
     record_security_event(
         SecurityAction.REFRESH_REUSED,
@@ -1088,6 +1096,10 @@ class LogoutView(APIView):
                 signing_out = _GraceRefreshToken(refresh)
                 _close_grace(signing_out[jwt_api_settings.JTI_CLAIM])
                 _revoke_family(signing_out.get(_FAMILY_CLAIM))
+                push_registrations.end_session(
+                    signing_out.get(jwt_api_settings.USER_ID_CLAIM),
+                    signing_out.get(_FAMILY_CLAIM),
+                )
             except (InvalidToken, TokenError, KeyError):
                 pass
             try:
@@ -1374,6 +1386,29 @@ def _issue_verification_token(user) -> str:
             "email_verification_token_expires_at",
         ]
     )
+    return raw
+
+
+def _sign_up_again(user, username: str, password_hash: str) -> str | None:
+    """A sign-up for an account whose address nobody has verified yet: the newest sign-up counts,
+    so its password, name and accepted terms replace the earlier ones. Returns the token for its
+    link, or None (nothing written) when this is not such an account.
+
+    Nobody can be signed in to an unverified account, so there is no session to end. The row is
+    locked and read again: the link of the earlier sign-up may be opened at this moment.
+    """
+    with transaction.atomic():
+        fresh = User.objects.select_for_update().get(pk=user.pk)
+        if fresh.primary_auth_provider != "email" or fresh.is_email_verified or fresh.is_deleted:
+            return None
+        fresh.username = username
+        fresh.password = password_hash
+        accepted = signup_consent.acceptance_fields()
+        for name, value in accepted.items():
+            setattr(fresh, name, value)
+        fresh.save(update_fields=["username", "password", *accepted])
+        raw = _issue_verification_token(fresh)
+    user.username = username  # the mail greets by it
     return raw
 
 

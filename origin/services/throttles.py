@@ -30,6 +30,7 @@ across a window boundary, which for a backstop limit is fine.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import time
@@ -160,6 +161,20 @@ def _cache_down(throttle, request, exc) -> bool:
 # ── Sliding window, for the small per-IP limits ───────────────────────────
 
 
+def address_bucket(address: str | None) -> str:
+    """The key an address counts under in a per-address limit. IPv6 counts by its /64: one
+    subscriber holds a whole /64 and could otherwise start a fresh count for every request."""
+    try:
+        parsed = ipaddress.ip_address((address or "").strip())
+    except ValueError:
+        return "unknown"
+    if parsed.version == 6 and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    if parsed.version == 6:
+        return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+    return str(parsed)
+
+
 class RecordedThrottleMixin:
     """For a `SimpleRateThrottle`: read the `throttle` cache, record each
     denial, and on a cache error refuse if `fail_closed` else allow.
@@ -175,6 +190,9 @@ class RecordedThrottleMixin:
     @property
     def cache(self):
         return throttle_cache(breaker=not self.fail_closed)
+
+    def get_ident(self, request):
+        return address_bucket(super().get_ident(request))
 
     def allow_request(self, request, view):
         self._cache_was_down = False

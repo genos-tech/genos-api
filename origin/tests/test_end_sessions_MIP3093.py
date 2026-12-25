@@ -181,6 +181,18 @@ class TwoFactorChangeTests(MfaBase):
                 stdout=StringIO(),
             )
 
+    def test_enable_ends_the_other_sessions_and_keeps_this_one(self):
+        mine, other = Device(self), Device(self)
+        mine.act()
+        self.setup()
+        self.assertEqual(self.enable(self.wrong_code()).status_code, 400)
+        self.assertEqual(other.status(), 200, "a wrong code changes nothing")
+        self.assertEqual(self.enable(self.code()).status_code, 200)
+        self.assertEqual(other.status(), 401)
+        self.assertEqual(other.renew(), 401)
+        self.assertEqual(mine.status(), 200)
+        self.assertEqual(mine.renew(), 200)
+
     def test_disable_ends_the_other_sessions_and_mails_once(self):
         self.turn_on()
         mine, other = Device(self), Device(self)

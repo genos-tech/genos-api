@@ -22,6 +22,7 @@ from origin.services.github_webhooks import (
     ensure_repo_webhook,
     ensure_webhooks_for_links,
     parse_pr_url,
+    parse_pr_url_full,
 )
 
 User = get_user_model()
@@ -65,6 +66,15 @@ class TestEnsureRepoWebhook(TestCase):
         resp.json.return_value = json_body or {}
         resp.text = ""
         return resp
+
+    @patch("origin.services.github_webhooks.requests.post")
+    @patch("origin.services.github_webhooks.get_valid_access_token", return_value="ghp_xx")
+    def test_a_link_no_repo_can_have_sends_nothing(self, _token, mock_post):
+        mock_post.return_value = self._mock_post(201, {"id": 4242})
+        links = [{"url": f"https://github.com/acme/{r}/pull/1"} for r in ("rocket#", "rocket?a=b")]
+        ensure_webhooks_for_links(self.user, links, team_id=None)
+        mock_post.assert_not_called()
+        self.assertEqual(GithubWebhookRegistration.objects.count(), 0)
 
     # ── Happy path ────────────────────────────────────────────────
 
@@ -430,3 +440,28 @@ class TestParsePrUrl(TestCase):
         self.assertIsNone(parse_pr_url(""))
         self.assertIsNone(parse_pr_url(None))
         self.assertIsNone(parse_pr_url(42))
+
+    def test_only_names_github_can_have_are_taken(self):
+        for owner, repo in (
+            ("acme", "rocket#"),
+            ("acme", "rocket?x=1"),
+            ("acme", "rocket%2Fhooks"),
+            ("acme", "rocket\\"),
+            ("acme", "rocket\n"),
+            ("acme", "rocket name"),
+            ("acme", ".."),
+            ("acme", "."),
+            ("..", "rocket"),
+            ("acme?", "rocket"),
+            ("a" * 40, "rocket"),
+            ("acme", "r" * 101),
+        ):
+            url = f"https://github.com/{owner}/{repo}/pull/42"
+            with self.subTest(url=url):
+                self.assertIsNone(parse_pr_url(url))
+                self.assertIsNone(parse_pr_url_full(url))
+        self.assertIsNone(parse_pr_url("https://github.com/acme/rocket/pull/42\n"))
+        self.assertEqual(
+            parse_pr_url_full("https://github.com/acme-inc/rocket.js_2/pull/42"),
+            ("acme-inc", "rocket.js_2", 42),
+        )

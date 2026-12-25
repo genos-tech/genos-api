@@ -289,6 +289,22 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         self.assertEqual(self.client.post(_SIGNIN, body, format="json").status_code, 401)
 
+    def test_one_ipv6_network_is_one_caller(self):
+        def statuses(addresses):
+            cache.clear()
+            body = {"email": "nobody@example.com", "password": "x"}
+            return [
+                self.client.post(_SIGNIN, body, format="json", REMOTE_ADDR=a).status_code
+                for a in addresses
+            ]
+
+        with mock.patch.object(SignInBurstThrottle, "rate", "3/min"):
+            same = statuses(f"2001:db8:1:2::{n}" for n in range(1, 5))
+            apart = statuses(f"2001:db8:1:{n}::1" for n in range(1, 5))
+            mapped = statuses(f"::ffff:192.0.2.{n}" for n in range(1, 5))
+        self.assertEqual(same[-1], 429)
+        self.assertNotIn(429, same[:-1] + apart + mapped)
+
     def test_sign_in_still_counts_when_the_cache_is_up(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with mock.patch.object(SignInBurstThrottle, "rate", "1/min"):
