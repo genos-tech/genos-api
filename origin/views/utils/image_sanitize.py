@@ -68,9 +68,10 @@ from PIL import Image
 
 from origin.views.utils.heif_rebuild import (
     PictureShownInPart,
+    av1_pixels,
     coded_pixels,
-    is_as_large_as_said,
     main_colours,
+    one_of_each,
     rebuild_still,
     shown_part,
 )
@@ -117,8 +118,8 @@ _MAX_DECODED_PIXELS = 50_000_000
 # The limit for a progressive or CMYK JPEG, which takes more memory than a camera's.
 _MAX_DECODED_HEAVY_JPEG_PIXELS = 36_000_000
 # The limit for a HEIC or AVIF, whose encoders take far more memory: a 12 MP camera
-# picture is under it. The pixels of a HEIC's transparency count too, and one is also
-# not decoded when all the pictures it holds coded, shown or not, are over twice as many.
+# picture is under it. The pixels of a HEIC's transparency count too, and a file is also
+# not decoded when all the pictures it holds, shown or not, are over twice as many.
 _MAX_DECODED_BOXED_PIXELS = 12_600_000
 # A larger JPEG or PNG is packed the quick way: the best way takes more memory or time,
 # and saves little.
@@ -257,8 +258,9 @@ def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
             return None if stripped == data else stripped
     shown = colours = None
     if fmt == "AVIF":
-        if not is_as_large_as_said(data):
-            raise _TooLargeToDecode("more pixels than the file says")
+        pixels = av1_pixels(data)
+        if pixels is None or pixels > 2 * most_pixels:
+            raise _TooLargeToDecode("more pixels coded than are decoded")
         shown, colours = shown_part(data), main_colours(data)
         data = data[:8] + b"avif" + data[12:]  # Pillow chooses the decoder by this brand
     elif fmt == "HEIF":
@@ -337,11 +339,13 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
     A HEIC or AVIF is written anew only when not every part of it is known."""
     if fmt == "WEBP":
         return _clean_webp(data)
-    if fmt in ("HEIF", "AVIF"):
+    came = data
+    boxed = fmt in ("HEIF", "AVIF")
+    if boxed:
+        data = one_of_each(data, fmt)
         blanked = blank_heif_metadata(data, known_only=True)
         if blanked is not None:
-            return None if blanked == data else blanked
-    boxed = fmt in ("HEIF", "AVIF")
+            return None if blanked == came else blanked
     try:
         return reencode(data, fmt, _MAX_DECODED_BOXED_PIXELS if boxed else _MAX_DECODED_PIXELS)
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit
@@ -350,9 +354,11 @@ def _clean(data: bytes, fmt: str) -> bytes | None:
         if stripped is None and fmt == "HEIF" and too_large and b"moov" in data:
             # Its still pictures, which are what writing it anew keeps too.
             stripped = rebuild_still(data, without_movie=True)
+        if stripped is None and data is not came:
+            stripped = blank_heif_metadata(came)
         if stripped is None:
             raise
-        if stripped == data:
+        if stripped == came:
             return None
         logger.info("image cleaned without decoding: %s: %s", type(exc).__name__, exc)
         return stripped
