@@ -19,12 +19,16 @@ There is no agent or MCP tool that adds a file to a task (the agent can list and
 the page's route is the only writer.
 """
 
+import os
 from unittest import mock
+from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
+from django.db.models.fields.files import FieldFile
 
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskAttachments, TaskMaster
@@ -95,7 +99,7 @@ class AddStampTests(AttachmentsBase):
         self.assertEqual(self.rest_add().status_code, 201)
         self.assertEqual(TaskMaster.objects.get(pk=other.pk).ts_updated_at, before)
 
-    def test_the_history_row_is_still_written_once_and_the_response_is_unchanged(self):
+    def test_the_history_row_is_written_once_and_the_answer_names_these_keys(self):
         res = self.rest_add()
         self.assertEqual(res.status_code, 201)
         self.assertEqual(
@@ -109,9 +113,11 @@ class AddStampTests(AttachmentsBase):
                 "original_filename",
                 "ts_created_at",
                 "ts_updated_at",
-                "file_base64",
                 "size_bytes",
                 "name",
+                "type",
+                "file",
+                "file_url",
             },
         )
         rows = TaskActivity.objects.filter(
@@ -204,3 +210,51 @@ class AddOrderTests(AttachmentsBase):
         row = task_attachment_manage.add_attachment(serializer)
         self.assertTrue(default_storage.exists(row.attached_file.name))
         self.assertEqual(TaskAttachments.objects.filter(task=self.task).count(), 1)
+
+
+class AddAnswerTests(AttachmentsBase):
+    """The answer of the add: the file's address, never its bytes."""
+
+    SIZE = 3 * 1024 * 1024
+
+    def add(self, name, content, content_type, **extra):
+        self.sign_in(self.user)
+        return self.client.post(
+            URL,
+            {
+                "task": self.task.task_id,
+                "attachment_id": -1,
+                "attached_type": content_type,
+                "attached_file": SimpleUploadedFile(name, content, content_type=content_type),
+            },
+            format="multipart",
+            **extra,
+        )
+
+    def test_a_large_file_is_answered_small_and_not_read_back(self):
+        content = os.urandom(self.SIZE)
+        with mock.patch.object(FieldFile, "open", side_effect=AssertionError("read back")):
+            res = self.add("big.bin", content, "application/octet-stream")
+        self.assertEqual(res.status_code, 201)
+        self.assertLess(len(res.content), 2000)
+        self.assertNotIn("file_base64", res.data)
+        self.assertEqual(res.data["size_bytes"], self.SIZE)
+
+    def test_the_address_has_the_shape_of_the_meta_read(self):
+        res = self.add("IMG_1.dng", b"II*\x00" + os.urandom(64), "image/x-adobe-dng")
+        self.assertEqual(res.status_code, 201)
+        row = TaskAttachments.objects.get(task=self.task, attachment_id=res.data["attachment_id"])
+        path = row.attached_file.name
+        self.assertEqual(res.data["file"], path)
+        self.assertEqual(res.data["file_url"], settings.MEDIA_URL + path)
+        self.assertEqual(res.data["name"], "IMG_1.dng")
+        self.assertEqual(res.data["type"], "image/x-adobe-dng")
+
+    def test_attached_file_is_an_address_a_page_can_load_as_it_is(self):
+        # A page reads `attached_file` as the file's `src` when no bytes come with it, and the
+        # page is on another origin than the API.
+        res = self.add("a.txt", b"hello", "text/plain", HTTP_X_FORWARDED_PROTO="https")
+        row = TaskAttachments.objects.get(task=self.task, attachment_id=res.data["attachment_id"])
+        address = urlsplit(res.data["attached_file"])
+        self.assertEqual((address.scheme, address.hostname), ("https", "testserver"))
+        self.assertEqual(address.path, settings.MEDIA_URL + row.attached_file.name)
