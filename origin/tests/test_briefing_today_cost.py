@@ -1,7 +1,7 @@
 """The Today page reads nothing it does not show (MIP-3854).
 
-The request took 13 to 16 seconds on the live server. Most of that was reading whole rows for
-thousands of tasks, task history and note versions: the task's body, the description an agent's
+The request was slow for a member with a lot of work. Most of its time went into reading whole
+rows for thousands of tasks, task history and note versions: the task's body, the description an agent's
 rewrite kept on its history row, the text of a note. None of it is on the page. These tests keep
 those columns out of the queries and keep the answer as it was.
 """
