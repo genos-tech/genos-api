@@ -51,6 +51,7 @@ MESSAGE_PATH = "/internal/broadcast/message"
 OWN_MESSAGE_PATH = "/internal/broadcast/own-message"
 MESSAGES_DELETED_PATH = "/internal/broadcast/messages-deleted"
 INBOX_PATH = "/internal/broadcast/inbox"
+ACTIVITY_READ_PATH = "/internal/broadcast/activity-read"
 BLOCKS_PATH = "/internal/broadcast/blocks"
 APP_CARD_PATH = "/internal/broadcast/app-card"
 MEMBERSHIP_PATH = "/internal/membership/removed"
@@ -285,6 +286,33 @@ def push_inbox_changed(user_id, team_id=None) -> None:
         )
     except Exception:  # noqa: BLE001 — the row is saved; an observer must not break it
         logger.warning("sockets inbox push could not be scheduled", exc_info=True)
+
+
+def push_activity_read(user_id, activity_ids, is_read: bool) -> None:
+    """Say that `user_id` marked these activities done, or not done, so their other devices show
+    it without a reload (MIP-3926). genos-sockets sends `activity.read_changed` to their own `/v3`
+    user room: ids and the flag, never a row. Like `push_inbox_changed`."""
+    try:
+        if not settings.SOCKETS_INTERNAL_URL or not settings.SOCKETS_INTERNAL_SECRET:
+            return
+        payload = {
+            "userId": str(user_id),
+            "activityIds": [str(i) for i in activity_ids],
+            "isRead": bool(is_read),
+        }
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE,
+                f"user:{user_id}",
+                _post,
+                payload,
+                ACTIVITY_READ_PATH,
+                "activity-read",
+            ),
+            robust=True,
+        )
+    except Exception:  # noqa: BLE001 — the flag is saved; an observer must not break it
+        logger.warning("sockets activity-read push could not be scheduled", exc_info=True)
 
 
 def push_blocks_changed(user_id) -> None:
