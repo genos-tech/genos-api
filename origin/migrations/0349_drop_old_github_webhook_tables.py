@@ -8,7 +8,7 @@ from django.db import migrations
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0345_known_browser"),
+        ("origin", "0348_app_push_device"),
     ]
 
     operations = [
