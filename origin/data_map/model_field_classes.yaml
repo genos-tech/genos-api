@@ -1078,6 +1078,7 @@ origin.PushSubscription:
   user_agent: pii
   device_id: none
   is_active: none
+  session_family: none
   ts_created_at: none
   ts_updated_at: none
 origin.ReadCursor:

@@ -85,6 +85,9 @@ from origin.tests.test_eval_group_resume_runner import PROMPT_CHECKS, RunnerBase
 # into the union: +~2,400 characters. 149,993 all-on, 151,448 with a Long member's block, so 151,500 (52 left).
 # Production does not send them while the two switches are off. Not measured by a paid eval yet.
 # MIP-3522: the paid eval saw the edit used as a delete, so `edit_chat_message` says it is not one: +~120 characters.
+# MIP-3802: `list_milestones` takes `folder` and `offset`, and a folder says how many milestones it
+# holds (+~200, unflagged). 150,199 all-on, 151,654 with a Long member's block, so 152,000
+# (346 left). Not measured by a paid eval.
 ALL_ON_BUDGET_CHARS = 152_000
 ALL_ON = dict(harness.all_on_arm(harness.load_arms()).effective)
 # Turned on by default by MIP-1089 (grouped eval 2026-11-14; the timeline tool the same day after the

@@ -64,6 +64,8 @@ ROW_LIMITS = {
     "skills": 1000,
     # Their skill tag catalog (MIP-2211): a skill takes at most 5, a member may keep a few dozen.
     "skill_tags": 1000,
+    # Skill reports they sent (MIP-3733).
+    "skill_reports": 5000,
     # Reports they sent and people they blocked (MIP-3627).
     "content_reports": 5000,
     "blocked_people": 2000,
@@ -324,6 +326,25 @@ def _more_data(user) -> dict:
         },
     )
 
+    # Their own reports of skills (MIP-3733): the skill by id only, it is somebody else's.
+    from origin.models.skills.skill_models import SkillReport  # noqa: PLC0415
+
+    skill_reports = _capped(
+        "skill_reports",
+        SkillReport.objects.filter(reporter=user).order_by("-created_at", "-id"),
+        limits,
+        lambda r: {
+            "report_id": str(r.id),
+            "skill_id": str(r.skill_id),
+            "version": r.version_no,
+            "reason": r.reason,
+            "note": r.text,
+            "status": r.status,
+            "created_at": _iso(r.created_at),
+            "decided_at": _iso(r.resolved_at),
+        },
+    )
+
     # The name they chose to appear under in Genos Hub (MIP-3714), if they chose one.
     from origin.models.skills.skill_models import PublicProfile  # noqa: PLC0415
 
@@ -426,6 +447,7 @@ def _more_data(user) -> dict:
         "skill_tags": skill_tags,
         "public_profile": public_profile,
         "huddles": huddles,
+        "skill_reports": skill_reports,
         "content_reports": content_reports,
         "blocked_people": blocked_people,
         "allowed_words": allowed_words,
