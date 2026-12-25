@@ -40,6 +40,8 @@ forever.
 
 from __future__ import annotations
 
+import logging
+import time
 import uuid
 
 from django.conf import settings
@@ -53,6 +55,7 @@ from rest_framework.views import APIView
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
+from origin.services import agent_calls
 from origin.services.archive import archived_project_response
 from origin.services.milestone_service import sync_backing_task
 from origin.services.project_statuses import custom_status_ref
@@ -81,6 +84,8 @@ from origin.views.utils.scope_guards import (
     member_project_ids,
 )
 
+log = logging.getLogger(__name__)
+
 MAX_OFFSET = 1_000_000
 MAX_PAGE = 100
 
@@ -107,6 +112,46 @@ class PublicApiView(ObjectBodyMixin, APIView):
     permission_classes = [HasApiKey, HasRequiredScope]
     throttle_classes = [PublicApiThrottle, PublicApiDailyThrottle]
 
+    # What a successful GET is called in the agent call log (`agent_calls.REST_TOOLS`, MIP-3102),
+    # and what the handler learned for that row: the team it answered for and the objects the
+    # CALLER named. MCP has no GET and keeps its own rows.
+    rest_read: str | None = None
+    read_team_id: str | None = None
+    read_targets: tuple[tuple[str, int], ...] = ()
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        self._log_read(request, response)
+        return response
+
+    def _log_read(self, request, response) -> None:
+        """One row for a successful read. Never raises: the log never fails a request."""
+        try:
+            if (
+                self.rest_read is None
+                or request.method not in ("GET", "HEAD")
+                or not 200 <= response.status_code < 300
+                or not agent_calls.enabled()
+            ):
+                return
+            credential = credential_of(request)
+            if credential is None:
+                return
+            agent_calls.schedule_rest_read(
+                response,
+                agent_calls.RestRead(
+                    tool=self.rest_read,
+                    user_id=request.user.id,
+                    team_id=self.read_team_id or credential.pinned_team_id,
+                    credential=credential,
+                    client=agent_calls.identify(request, None).client,
+                    targets=self.read_targets,
+                    started=self._started,
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("agent call log: a REST read was not recorded", exc_info=True)
+
     def throttled(self, request, wait):
         limit = getattr(request, DAILY_LIMIT_HIT, None)
         if limit:
@@ -125,6 +170,7 @@ class PublicApiView(ObjectBodyMixin, APIView):
         return None
 
     def initial(self, request, *args, **kwargs):
+        self._started = time.perf_counter()
         message = self.disabled_message()
         if message is not None:
             raise PublicApiDisabled(message)
@@ -164,7 +210,10 @@ class PublicApiView(ObjectBodyMixin, APIView):
                     named = str(uuid.UUID(str(raw)))
                 except (ValueError, AttributeError, TypeError):
                     return None
-        return team_for(credential, request.user.id, named)
+        team = team_for(credential, request.user.id, named)
+        if team is not None:
+            self.read_team_id = str(team.team_id)
+        return team
 
     def key_reaches_team(self, request, team_id) -> bool:
         """May this credential touch an object that lives in `team_id`?
@@ -221,6 +270,8 @@ class MeView(PublicApiView):
     that tells them whether their key works before anything else fails
     for a subtler reason."""
 
+    rest_read = "rest_me"
+
     def get(self, request):
         key = request.auth
         return Response(
@@ -240,6 +291,8 @@ class MeView(PublicApiView):
 
 
 class ProjectListView(PublicApiView):
+    rest_read = "rest_list_projects"
+
     def get(self, request):
         team = self.resolve_team(request)
         if team is None:
@@ -255,6 +308,8 @@ class ProjectListView(PublicApiView):
 
 
 class TaskListCreateView(PublicApiView):
+    rest_read = "rest_list_tasks"
+
     def get(self, request):
         team = self.resolve_team(request)
         if team is None:
@@ -276,6 +331,7 @@ class TaskListCreateView(PublicApiView):
             if project_id not in allowed:
                 return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
             allowed = [project_id]
+            self.read_targets = (("project", project_id),)
 
         try:
             # CLAMPED AT BOTH ENDS. `offset` was already floored at 0;
@@ -384,6 +440,8 @@ class TaskListCreateView(PublicApiView):
 
 
 class TaskDetailView(PublicApiView):
+    rest_read = "rest_get_task"
+
     def _task(self, request, task_id: int):
         """The task, or `None` for every reason it can't be had — one 404
         for "no such task", "not yours" and "outside this key's team", so
@@ -399,6 +457,8 @@ class TaskDetailView(PublicApiView):
         task = self._task(request, task_id)
         if task is None:
             return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+        self.read_team_id = str(task.team_id) if task.team_id else None
+        self.read_targets = (("task", task.task_id),)
         return Response(_serialize_task(task), status=status.HTTP_200_OK)
 
     def patch(self, request, task_id: int):

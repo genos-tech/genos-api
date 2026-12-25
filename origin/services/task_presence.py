@@ -53,6 +53,7 @@ from origin.models.common.agent_call_models import (
 )
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskMaster
+from origin.services.agent_calls import REST_TOOLS
 from origin.views.utils.scope_guards import readable_tasks_q
 
 #: A session shows for this long after its last call on the task.
@@ -89,6 +90,8 @@ def _calls(task_ids: set[int], viewer_id: Any, team_id: Any, since: datetime):
     qs = AgentCall.objects.filter(ts__gte=since, team_id=team_id, outcome=OUTCOME_OK).filter(
         Q(user_id=viewer_id, op__in=(OP_READ, *_WRITE_OPS)) | Q(op__in=_WRITE_OPS)
     )
+    # A script that reads over REST is not an AI session at work.
+    qs = qs.exclude(tool__in=REST_TOOLS)
     if len(task_ids) == 1:
         (only,) = task_ids
         qs = qs.filter(targets__contains=[{"type": "task", "id": str(only)}])
