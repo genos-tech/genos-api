@@ -185,6 +185,9 @@ CORS_ALLOWED_ORIGINS = [
 CORS_ALLOW_CREDENTIALS = True
 
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+# Response headers a page on an allowed origin may read. The conversation of an assistant answer is
+# told at its start (`agent_views.SESSION_HEADER`).
+CORS_EXPOSE_HEADERS = ["X-Genos-Session"]
 
 # CORS_ALLOW_HEADERS = [
 #     "content-type",
