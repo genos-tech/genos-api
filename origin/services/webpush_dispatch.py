@@ -445,6 +445,10 @@ def _queue_push(
     message_id=None,
     place="",
     message=None,
+    card=None,
+    delivery=None,
+    skip_device=None,
+    phones_too=True,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, the phones with the app,
@@ -489,6 +493,12 @@ def _queue_push(
     of the recipient's teams, an upper bound the app corrects when it opens.
     It never affects WHO is pushed.
 
+    `card` adds to or replaces what the service worker is given (a huddle's buttons), and
+    `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
+    `skip_device` is one device that is not told: the one the person just acted on.
+    `phones_too=False` leaves the phone app out, for news it cannot act on (a huddle: the app has
+    no calls); an iPhone with the installed web app is then told there.
+
     The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
     and stays in the computer's own list, like the cards the open page raises.
 
@@ -504,7 +514,7 @@ def _queue_push(
             "id", "endpoint", "p256dh", "auth", "device_id", "user_agent"
         )
     )
-    phones = app_push_devices.reachable(recipient_id) if apns_configured() else []
+    phones = app_push_devices.reachable(recipient_id) if phones_too and apns_configured() else []
     if presence_scope != "ignore":
         visible = {
             s["id"] for s in subs if presence.is_device_visible(recipient_id, s["device_id"])
@@ -521,6 +531,8 @@ def _queue_push(
         if any(s["id"] in visible and _is_iphone_web_push(s) for s in subs):
             phones = []
         subs = [s for s in subs if s["id"] not in visible]
+    if skip_device:
+        subs = [s for s in subs if s["device_id"] != skip_device]
     if phones:
         subs = [s for s in subs if not _is_iphone_web_push(s)]
     apps = _apps_for_card(recipient_id, category, presence_scope)
@@ -545,6 +557,7 @@ def _queue_push(
         "icon": mark["icon"] if mark else _avatar_url(actor),
         **({"badge": mark["badge"]} if mark else {}),
         "actions": [{"action": "open", "title": "Open"}],
+        **(card or {}),
     }
     # An app that shows it for its linked browser is not told twice.
     apps = [app for app in apps if app not in with_app.values()]
@@ -575,6 +588,7 @@ def _queue_push(
             p256dh=sub["p256dh"],
             auth=sub["auth"],
             payload=payload,
+            **(delivery or {}),
         )
         if sub["device_id"] in with_app:
             held.append((sub["device_id"], with_app[sub["device_id"]], send))
@@ -595,6 +609,11 @@ def _queue_push(
             apps=apps,
         )
     return True
+
+
+# For a module that decides its own recipients and words (`huddle_notices`).
+queue_push = _queue_push
+chat_url = _chat_url
 
 
 def _queue_app_pushes(phones, **words) -> None:
