@@ -1,6 +1,7 @@
 """The "today" briefing over REST (MIP-1005, MIP-1696).
 
-    GET /api/v2/briefing/today/?team_id=&since=&project_id=
+    GET /api/v2/briefing/today/?team_id=&since=&project_id=&suggested=later
+    GET /api/v2/briefing/today/next/?team_id=&since=&project_id=
 
 What is due or overdue for me, what waits on me (requests, mentions), what others changed on my
 things since I last looked, what to look at first, what I wait on: across every project the caller
@@ -21,6 +22,10 @@ and "waits on me" have one definition and the page and Claude can never disagree
   tool never gets these (`structured` is off there).
 * Keys are camelCase, titles and texts are the words (the briefing's fence is removed), and every
   refusal is one `{"error": "<sentence>"}`.
+* "Look at these first" (`suggestedNext`) is the slowest part, and the page shows the rest
+  without waiting for it (MIP-3854): with `suggested=later` the first answer leaves it empty and
+  says `suggestedNextLater`, and `.../next/` gives the list alone. Without the parameter the one
+  answer is complete, which is what an older app asks for.
 """
 
 from __future__ import annotations
@@ -53,6 +58,13 @@ class BriefingTodayThrottle(WindowRateThrottle):
     fail_closed = True
 
 
+class BriefingTodayNextThrottle(WindowRateThrottle):
+    # The page's second request: its own count, so one page load does not use two of the first's.
+    scope = "briefing_today_next"
+    rate = "20/min"
+    fail_closed = True
+
+
 def _plain_all(value: Any) -> Any:
     """Every string in the payload as the words (the MCP fence removed), at any depth."""
     if isinstance(value, str):
@@ -67,6 +79,17 @@ def _plain_all(value: Any) -> Any:
 def _task_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     keep = ("task_id", "display_id", "title", "status", "priority", "due_date", "days_until_due")
     return [{**{k: r[k] for k in keep if k in r}, "project_name": r.get("project")} for r in rows]
+
+
+def _suggested_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            **_task_rows([r])[0],
+            "reasons": r.get("reasons", []),
+            "reason_codes": r.get("reason_codes", []),
+        }
+        for r in rows
+    ]
 
 
 def _change(item: dict[str, Any]) -> dict[str, Any]:
@@ -122,20 +145,20 @@ def _request(row: dict[str, Any]) -> dict[str, Any]:
 
 def _links(payload: dict[str, Any], ctx: ToolContext) -> None:
     """Fill `project_id` on every task row and `task_id`/`project_id` on every task-note row:
-    two queries however many rows there are."""
+    two queries however many rows there are. A list the answer does not carry is skipped."""
+    mentions = payload.get("mentions", [])
+    changed = payload.get("changed", {}).get("items", [])
     task_rows: list[dict[str, Any]] = [
-        *payload["overdue"],
-        *payload["dueToday"],
-        *payload["suggestedNext"],
-        *payload["blocked"],
-        *payload["delegated"],
-        *(c for c in payload["changed"]["items"] if c.get("task_id")),
-        *(m for m in payload["mentions"] if m.get("task_id")),
+        *payload.get("overdue", []),
+        *payload.get("dueToday", []),
+        *payload.get("suggestedNext", []),
+        *payload.get("blocked", []),
+        *payload.get("delegated", []),
+        *(c for c in changed if c.get("task_id")),
+        *(m for m in mentions if m.get("task_id")),
     ]
     note_rows = [
-        r
-        for r in (*payload["mentions"], *payload["changed"]["items"])
-        if r.get("note_type") == "task" and r.get("note_id")
+        r for r in (*mentions, *changed) if r.get("note_type") == "task" and r.get("note_id")
     ]
     note_ids = {int(r["note_id"]) for r in note_rows if str(r["note_id"]).isdigit()}
     notes = {
@@ -220,9 +243,10 @@ def _done_today(ctx: ToolContext) -> int:
     ).count()
 
 
-class BriefingTodayView(AuthenticatedAPIView):
+class _TodayPartView(AuthenticatedAPIView):
+    """What both requests of the page check: a signed-in member of the team asked about."""
+
     authentication_classes = [SessionJWTAuthentication]
-    throttle_classes = [BriefingTodayThrottle]
 
     def get(self, request):
         team = as_uuid(request.query_params.get("team_id"))
@@ -233,10 +257,18 @@ class BriefingTodayView(AuthenticatedAPIView):
         ctx = ToolContext(team_id=str(team), user_id=str(request.user.id))
         # The whole answer only reads, so what it asks twice is read once (MIP-3854).
         with read_scope.reading():
-            return self._today(request, ctx)
+            return self._answer(request, ctx)
 
-    def _today(self, request, ctx: ToolContext) -> Response:
+    def _answer(self, request, ctx: ToolContext) -> Response:
+        raise NotImplementedError
+
+
+class BriefingTodayView(_TodayPartView):
+    throttle_classes = [BriefingTodayThrottle]
+
+    def _answer(self, request, ctx: ToolContext) -> Response:
         since = request.query_params.get("since") or None
+        later = request.query_params.get("suggested") == "later"
         try:
             data = briefing.build_briefing(
                 ctx,
@@ -245,6 +277,7 @@ class BriefingTodayView(AuthenticatedAPIView):
                 project_id=request.query_params.get("project_id") or None,
                 page_only=True,
                 structured=True,
+                suggest_later=later,
             )
         except ToolError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -269,14 +302,8 @@ class BriefingTodayView(AuthenticatedAPIView):
                 "total": changed["total"],
                 "truncated": changed["truncated"],
             },
-            "suggestedNext": [
-                {
-                    **_task_rows([r])[0],
-                    "reasons": r.get("reasons", []),
-                    "reason_codes": r.get("reason_codes", []),
-                }
-                for r in data["suggested_next"]
-            ],
+            "suggestedNext": _suggested_rows(data["suggested_next"]),
+            **({"suggestedNextLater": data["suggested_next_later"]} if later else {}),
             "blocked": [
                 {
                     "task_id": b["task_id"],
@@ -290,5 +317,26 @@ class BriefingTodayView(AuthenticatedAPIView):
             "delegatedTotal": others["delegated_total"],
             "doneToday": {"count": _done_today(ctx)},
         }
+        _links(payload, ctx)
+        return Response(camel(_plain_all(payload)))
+
+
+class BriefingTodayNextView(_TodayPartView):
+    """The list "Look at these first", for the page that asked the rest with `suggested=later`."""
+
+    throttle_classes = [BriefingTodayNextThrottle]
+
+    def _answer(self, request, ctx: ToolContext) -> Response:
+        try:
+            rows = briefing.build_suggested_next(
+                ctx,
+                window="today",
+                since=request.query_params.get("since") or None,
+                project_id=request.query_params.get("project_id") or None,
+                structured=True,
+            )
+        except ToolError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        payload = {"suggestedNext": _suggested_rows(rows)}
         _links(payload, ctx)
         return Response(camel(_plain_all(payload)))
