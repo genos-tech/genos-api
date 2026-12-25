@@ -18,6 +18,7 @@ from django.db import transaction
 from apis.request_id import describe_exception
 from origin.services import credential_alert
 from origin.services.email import send_templated_email
+from origin.services.user_time import stamp_for
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "The passkeys on your Genos account were removed",
             "Your passkeys were removed",
-            "Genos support removed the passkeys on your account on {when} (UTC). "
+            "Genos support removed the passkeys on your account on {when} ({zone}). "
             "You were signed out everywhere.",
             "If you didn't ask for this, reset your password, then check Settings > Security.",
         ),
@@ -83,7 +84,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "Genos アカウントのパスキーが削除されました",
             "パスキーが削除されました",
-            "{when} (UTC) に、Genos サポートがお使いのアカウントのパスキーを削除しました。"
+            "{when} ({zone}) に、Genos サポートがお使いのアカウントのパスキーを削除しました。"
             "すべての端末からサインアウトされています。",
             "依頼した覚えがない場合は、パスワードを再設定し、設定 > セキュリティを確認してください。",
         ),
@@ -110,7 +111,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "您的 Genos 账户的通行密钥已移除",
             "您的通行密钥已移除",
-            "{when}（UTC），Genos 支持团队移除了您账户的通行密钥。您已在所有设备上退出登录。",
+            "{when}（{zone}），Genos 支持团队移除了您账户的通行密钥。您已在所有设备上退出登录。",
             "如果您没有提出此请求，请重置密码，然后检查“设置 > 安全”。",
         ),
     },
@@ -140,7 +141,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "Se eliminaron las llaves de acceso de tu cuenta de Genos",
             "Se eliminaron tus llaves de acceso",
-            "El {when} (UTC) el soporte de Genos eliminó las llaves de acceso de tu cuenta. Se "
+            "El {when} ({zone}) el soporte de Genos eliminó las llaves de acceso de tu cuenta. Se "
             "cerraron todas tus sesiones.",
             "Si no lo pediste, restablece tu contraseña y revisa Ajustes > Seguridad.",
         ),
@@ -172,7 +173,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "Les clés d'accès de votre compte Genos ont été supprimées",
             "Vos clés d'accès ont été supprimées",
-            "L'assistance Genos a supprimé les clés d'accès de votre compte le {when} (UTC). "
+            "L'assistance Genos a supprimé les clés d'accès de votre compte le {when} ({zone}). "
             "Toutes vos sessions ont été fermées.",
             "Si vous ne l'avez pas demandé, réinitialisez votre mot de passe, puis vérifiez "
             "Paramètres > Sécurité.",
@@ -200,7 +201,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "आपके Genos खाते की पासकी हटा दी गईं",
             "आपकी पासकी हटा दी गईं",
-            "{when} (UTC) को Genos सहायता टीम ने आपके खाते की पासकी हटाईं। आपको हर जगह से साइन आउट कर दिया गया है।",
+            "{when} ({zone}) को Genos सहायता टीम ने आपके खाते की पासकी हटाईं। आपको हर जगह से साइन आउट कर दिया गया है।",
             "अगर आपने इसका अनुरोध नहीं किया था, तो अपना पासवर्ड रीसेट करें, फिर सेटिंग > सुरक्षा देखें।",
         ),
     },
@@ -226,7 +227,7 @@ _COPY: dict[str, dict[str, tuple[str, str, str, str]]] = {
         PASSKEYS_RESET: (
             "تمت إزالة مفاتيح المرور من حسابك على Genos",
             "تمت إزالة مفاتيح المرور",
-            "أزال دعم Genos مفاتيح المرور من حسابك في {when} (UTC). تم تسجيل خروجك من كل الأجهزة.",
+            "أزال دعم Genos مفاتيح المرور من حسابك في {when} ({zone}). تم تسجيل خروجك من كل الأجهزة.",
             "إذا لم تطلب ذلك، فأعد تعيين كلمة المرور ثم راجع الإعدادات > الأمان.",
         ),
     },
@@ -246,6 +247,10 @@ def build_message(user, *, event: str, when: datetime) -> dict:
         locale = "en"
     shared = credential_alert._COPY[locale]
     subject, heading, body, undo = _COPY[locale][event]
+    if event == PASSKEYS_RESET:  # like the other passkey mails (`passkey_alert`)
+        stamp, zone = stamp_for(user, when)
+    else:
+        stamp, zone = when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M"), "UTC"
     return {
         "subject": subject,
         "context": {
@@ -253,7 +258,7 @@ def build_message(user, *, event: str, when: datetime) -> dict:
             "dir": "rtl" if locale in credential_alert._RTL else "ltr",
             "heading": heading,
             "greeting": shared["greeting"].format(name=user.username),
-            "body": body.format(when=when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")),
+            "body": body.format(when=stamp, zone=zone),
             "ok": shared["ok"],
             "undo": undo,
             "sign": shared["sign"],

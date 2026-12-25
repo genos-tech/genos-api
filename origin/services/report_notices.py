@@ -35,7 +35,7 @@ from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
 from origin.services.contact_form import support_address
 from origin.services.inbox_rows import update_inbox_rows
-from origin.services.user_time import is_valid_timezone
+from origin.services.user_time import reported_zone
 from origin.views.utils.scope_guards import is_guest, is_team_member, team_ids_for_user
 
 # `item_optionals["kind"]`, by which a client tells the rows apart.
@@ -280,12 +280,9 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 
 
 def _written_at(copy: dict, author, language: str) -> str:
-    """When the item was written, as its author's own app shows it: in the zone their browser
-    reported (`timezone`), which is what stamps their messages, else the one they picked in their
-    profile. With neither, UTC, and it says so."""
-    zone = next(
-        (z for z in (author.timezone, author.current_location) if is_valid_timezone(z)), None
-    )
+    """When the item was written, as its author's own app shows it (`reported_zone`). With no zone
+    known, UTC, and it says so."""
+    zone = reported_zone(author)
     try:
         when = datetime.fromisoformat(copy.get("sentAt") or "")
         local = when.astimezone(ZoneInfo(zone) if zone else UTC)
