@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('origin', '0345_known_browser'),
+        ('origin', '0347_task_chip_partial_idx'),
     ]
 
     operations = [
