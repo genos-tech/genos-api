@@ -2750,6 +2750,28 @@ def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) 
     return archived_refusal_for_args(args, user_id)
 
 
+def _with_the_persons_words(
+    ctx: ToolContext,
+    query: str,
+    prior_turns: list[tuple[str, str]] | None,
+    session_id: Any,
+    run_id: Any,
+) -> ToolContext:
+    """`ctx` with what a send card is checked against (`agent/chat_target.py`), read from the
+    conversation the server holds."""
+    if not settings.SEARCH_ENGINE.get("AGENT_CHAT_WRITE_TOOLS"):
+        return ctx
+    from origin.search_engine.agent import chat_target  # noqa: PLC0415 (imports the tools)
+
+    turns = prior_turns or []
+    return dataclasses.replace(
+        ctx,
+        said=(*(question for question, _ in turns), query),
+        last_answer=turns[-1][1] if turns else "",
+        read_chats=chat_target.read_earlier(session_id, run_id, ctx),
+    )
+
+
 def run_agent(
     query: str,
     ctx: ToolContext,
@@ -2818,6 +2840,7 @@ def run_agent(
     # the same start (`_prior_messages`) for the leg that follows an approval.
     messages = _prior_messages(prior_summary, prior_turns)
     messages.append(_user_turn(query))
+    ctx = _with_the_persons_words(ctx, query, prior_turns, session_id, run_id)
 
     # Phase 3.2 — optional self-critique pass. Dispatched here so the
     # resume_agent path (write-tool approval flow) is NOT critiqued;
@@ -2938,6 +2961,9 @@ def resume_agent(
     # The conversation the ask leg had before the question (`_rebuild_messages`
     # starts at the question, which is where `run.query` is).
     messages = [*_prior_messages(prior_summary, prior_turns), *messages]
+    from origin.search_engine.agent.mention_tokens import model_query_of  # noqa: PLC0415
+
+    ctx = _with_the_persons_words(ctx, model_query_of(run), prior_turns, run.session_id, run.run_id)
 
     step_index = pending_step.step_index
     call_name = pending_step.tool_name

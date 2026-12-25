@@ -41,6 +41,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.team_models import ExternalGrant
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMembers
+from origin.search_engine.agent import chat_target
 from origin.search_engine.agent.model_fence import unfence_arguments
 from origin.search_engine.agent.tools.base import (
     Proposed,
@@ -482,6 +483,8 @@ def propose(
     """
     try:
         facts = _facts(action, unfence_arguments(args), ctx)
+        if action == SEND and not again:
+            chat_target.check(facts.channel, facts.title, args.get("body_text"), ctx)
     except ToolError as exc:
         if not again:
             raise
