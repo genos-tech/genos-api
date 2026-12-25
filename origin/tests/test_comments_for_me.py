@@ -340,7 +340,7 @@ class UnreadNamesAndLinksTests(UnreadBase):
             for item in page["items"]:
                 seen.append(item["chat_id"])
                 event = item["events"][-1]
-                self.assertEqual(event["url"], f"{item['url']}/message/5")
+                self.assertEqual(event["url"], f"{item['url']}/message/{event['message_id']}")
                 self.assertEqual(len(unwrap(event["text"])), 500)
             offset, pages = page.get("next_offset"), pages + 1
         self.assertGreater(pages, 1)

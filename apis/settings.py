@@ -2150,13 +2150,21 @@ SEARCH_ENGINE["AGENT_INAPP_TIMELINE_TOOL"] = (
 )
 
 # MIP-3770 / MIP-3835 (model-visible, default OFF): three facts added to tool results of the in-app agent. MCP is not
-# changed. Each is read at call time; off, the result is byte-identical. Measured together by the eval arm `tool-facts`.
+# changed. Each is read at call time; off, the result is byte-identical. The first three are measured together by the
+# eval arm `tool-facts`.
 # Rollback: unset or `false`.
 #   AGENT_FETCH_TASK_NAMES: `fetch_task` carries `assignee_name`, `reporter_name` and each comment's `sender_name`, for
 #     the people `get_team_members` would list to the caller.
 #   AGENT_SEARCH_TASK_STATUS: a task hit of `search_knowledge_base` carries `status`, for a task the caller may read.
 #   AGENT_TIMELINE_USER_IDS: each named person of `get_timeline` carries `user_id`, which a mention link takes.
-for _flag in ("AGENT_FETCH_TASK_NAMES", "AGENT_SEARCH_TASK_STATUS", "AGENT_TIMELINE_USER_IDS"):
+#   AGENT_LOCAL_TIMES (its own arm, `local-times`): the times the in-app model reads are in the asking person's own
+#     time zone, with the offset (`agent/local_times.py`).
+for _flag in (
+    "AGENT_FETCH_TASK_NAMES",
+    "AGENT_SEARCH_TASK_STATUS",
+    "AGENT_TIMELINE_USER_IDS",
+    "AGENT_LOCAL_TIMES",
+):
     SEARCH_ENGINE[_flag] = os.environ.get(_flag, "false").lower() == "true"
 
 # MIP-1671 (model-visible, dark-shipped OFF, NOT yet evaluated): publish `comment_on_note` to the in-app agent, the
