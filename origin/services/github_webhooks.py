@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 GITHUB_API_BASE = "https://api.github.com"
 
 # Same shape the frontend's parsePrUrl uses — keep them in sync.
-_PR_URL_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)/?$")
+_PR_URL_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/([0-9]{1,9})/?\Z")
 
 # Canonical event list our webhook handler dispatches on. The backend's
 # `GithubWebhookView` knows how to deal with each of these:
@@ -74,21 +74,22 @@ _HOOK_EVENTS_VERSION = 2  # v1 was [pull_request] only.
 
 def parse_pr_url(url) -> Optional[tuple[str, str]]:
     """Return (owner, repo) for a valid PR URL, None otherwise."""
-    if not isinstance(url, str):
-        return None
-    m = _PR_URL_RE.match(url)
-    return (m.group(1), m.group(2)) if m else None
+    ref = parse_pr_url_full(url)
+    return ref[:2] if ref else None
 
 
 def parse_pr_url_full(url) -> Optional[tuple[str, str, int]]:
     """Return (owner, repo, number) for a valid PR URL, None otherwise.
     Used when the PR number is needed in addition to (owner, repo) —
     e.g. to fetch the PR's detail by id without scraping it back out
-    of the URL elsewhere."""
+    of the URL elsewhere. The names go into a GitHub API path, so only
+    ones GitHub itself could have are taken (`is_valid_repo_ref`)."""
     if not isinstance(url, str):
         return None
     m = _PR_URL_RE.match(url)
-    return (m.group(1), m.group(2), int(m.group(3))) if m else None
+    if not m or not is_valid_repo_ref(m.group(1), m.group(2)):
+        return None
+    return m.group(1), m.group(2), int(m.group(3))
 
 
 def _webhook_payload_url() -> str:
@@ -423,8 +424,8 @@ def register_repo_webhook(
 # payload outside this is not a repo we would ever register, so it is not
 # recorded, and the names go into a GitHub API path with the caller's token, so
 # "." and ".." (which would walk out of /repos/) are refused.
-_OWNER_RE = re.compile(r"^[A-Za-z0-9_-]{1,39}$")
-_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_OWNER_RE = re.compile(r"^[A-Za-z0-9_-]{1,39}\Z")
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}\Z")
 # Rows kept. Recording needs a delivery signed with the shared secret, so this is
 # a bound on a misconfigured install, not on the public.
 _MAX_UNREGISTERED_ROWS = 500

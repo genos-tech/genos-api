@@ -139,6 +139,10 @@ NOT_READ_BY_A_JOB = {
     "logs: Railway sets its own, and log shipping is off until set (add it to read a cron's logs)": _names("""
         BETTERSTACK_INGEST_URL BETTERSTACK_SOURCE_TOKEN RAILWAY_ENVIRONMENT RAILWAY_SERVICE_NAME
     """),
+    "limits and counts of requests to the web service (MIP-3813, MIP-3826); a job answers none": _names("""
+        CONTACT_MAILS_PER_DAY DEMO_SIGNINS_PER_DAY SECURITY_SESSION_CALLS_PER_DAY
+        SECURITY_SESSION_CALLS_PER_HOUR SECURITY_SESSION_MB_PER_DAY SECURITY_SESSION_MB_PER_HOUR
+    """),
     "ops alerts, security events and other crons": _names("""
         CREDENTIAL_AUTOSUSPEND_MODE EXTERNAL_CRON_HEARTBEAT_TOKEN OPS_5XX_BURST OPS_ALERT_EMAIL
         OPS_CERT_WARN_DAYS OPS_HEALTH_TOKEN OPS_OPENSEARCH_DISK_PERCENT OPS_OPENSEARCH_DOC_LIMIT
