@@ -29,7 +29,7 @@ WHEN
   signals, as it skips every other audit row.
 
   A PR-merge close has no actor (the unauthenticated GitHub webhook): everyone is told, and the
-  row says a merged pull request closed it.
+  row says Genos closed it (`meta.closedByPrMerge` keeps the reason).
 
 Best effort, like every observer of a write: the task is already closed, so a failure is logged
 and costs the notice, never the close.
