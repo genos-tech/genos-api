@@ -563,7 +563,7 @@ class SkillReport(models.Model):
     """A signed-in member's report of a skill they can read (MIP-2044). Three open reports from
     different accounts within 7 days hide the skill until an operator decides; the operator queue is
     the `skills_moderate` command. The reporter's account is kept only as a link: deleting it leaves the report
-    (the skill's moderation record) without a name."""
+    (the skill's moderation record) without a name or a note."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     skill = models.ForeignKey(Skill, on_delete=models.CASCADE, related_name="reports")
