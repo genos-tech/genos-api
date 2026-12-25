@@ -33,7 +33,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.models.chat.unified_models import Channel
-from origin.services import huddles, livekit
+from origin.services import huddle_notices, huddles, livekit
 from origin.services.archive import archived_chat_response
 from origin.services.channel_scope import is_chat_member
 from origin.services.throttles import HuddleJoinThrottle, with_defaults
@@ -52,6 +52,12 @@ class _HuddleSwitch:
         if not huddles.enabled():
             raise Http404
         super().initial(request, *args, **kwargs)
+
+
+def _device_id(request):
+    """The id the caller's browser registered for notifications, if it says."""
+    body = request.data
+    return body.get("deviceId") if hasattr(body, "get") else None
 
 
 class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
@@ -82,6 +88,7 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
             joined = huddles.join(channel, request.user)
         except huddles.HuddleRefused as refusal:
             return Response(refusal.body, status=refusal.status)
+        huddle_notices.acted_on(joined.huddle.pk, request.user.id, _device_id(request))
         response = Response(
             {
                 "huddle": huddles.describe(joined.huddle, joined.people),
@@ -97,18 +104,23 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
 
 class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
     """`huddles`: running now. `missed`: the direct-message ones of the last day that ended without
-    me. `dismissed`: those of `huddles` that I declined, so they do not ring again (MIP-3895)."""
+    me. `dismissed`: those of `huddles` that I declined or was already in, so they do not ring
+    (MIP-3895)."""
 
     def get(self, request):
         user_id = request.user.id
         if not huddles.has_huddles(user_id):
             raise Http404
         live = huddles.live_huddles(user_id)
+        live_ids = [h["huddleId"] for h in live]
         return Response(
             {
                 "huddles": live,
                 "missed": huddles.missed_huddles(user_id),
-                "dismissed": huddles.dismissed_ids(user_id, [h["huddleId"] for h in live]),
+                "dismissed": [
+                    *huddles.dismissed_ids(user_id, live_ids),
+                    *huddles.been_in(user_id, live_ids),
+                ],
             }
         )
 
@@ -118,7 +130,10 @@ class HuddleDismissView(_HuddleSwitch, AuthenticatedAPIView):
 
     def post(self, request, huddle_id):
         user_id = request.user.id
-        if not (huddles.has_huddles(user_id) and huddles.dismiss(huddle_id, user_id)):
+        if not (
+            huddles.has_huddles(user_id)
+            and huddles.dismiss(huddle_id, user_id, _device_id(request))
+        ):
             raise Http404
         return Response(status=status.HTTP_204_NO_CONTENT)
 

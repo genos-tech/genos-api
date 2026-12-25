@@ -13,12 +13,12 @@ from unittest import mock
 from django.test import override_settings
 from django.utils import timezone
 
-from origin.models.chat.huddle_models import Huddle
+from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.chat.unified_models import ChannelKind, ChannelMember
 from origin.models.common.content_report_models import UserBlock
 from origin.models.common.notification_models import NotificationPreference, PushSubscription
 from origin.services import huddle_notices, huddles, webpush_dispatch
-from origin.tests.huddle_support import LIVE_URL, NOW, HuddleMixin
+from origin.tests.huddle_support import LIVE_URL, NOW, HuddleMixin, join_url, webhook
 from origin.tests.test_base import BaseAPITestCase
 
 VAPID = {"WEBPUSH_VAPID_PRIVATE_KEY": "private", "WEBPUSH_VAPID_PUBLIC_KEY": "public"}
@@ -54,7 +54,11 @@ class NoticeCase(HuddleMixin, BaseAPITestCase):
 
     def subscribe(self, person):
         PushSubscription.objects.create(
-            user=person, endpoint=f"https://example.com/{uuid.uuid4()}", p256dh="p", auth="a"
+            user=person,
+            endpoint=f"https://example.com/{uuid.uuid4()}",
+            p256dh="p",
+            auth="a",
+            device_id=f"device-{person.pk}",
         )
 
     def committed(self, fn, *args, **kwargs):
@@ -203,6 +207,53 @@ class AfterTheRingTests(NoticeCase):
         self.committed(self.leave, again, sid="PA_second", joined=NOW + 25, at=NOW + 50)
         (card,) = self.to(self.user2)
         self.assertEqual(card["payload"]["title"], f"Missed huddle from {self.user.username}")
+
+    def test_a_dropped_connection_that_comes_back_calls_nobody(self):
+        row = self.start()
+        self.committed(self.as_user(self.user2).post, dismiss_url(row.huddle_id))
+        self.hang_up(row)
+        huddle_notices.cache.delete(f"huddle-told:{self.dm.id}:{self.user.id}")
+        self.cards.clear()
+        self.push.reset_mock()
+        hook = webhook("participant_joined", row.huddle, row, sid="PA_back", joined=NOW + 25)
+        self.committed(self.post_hook, hook)
+        self.assertEqual(self.push.call_args.args[0], huddles.UPDATED)
+        self.assertEqual(self.cards, [])
+        live = self.as_user(self.user2).get(LIVE_URL).json()
+        self.assertEqual(live["dismissed"], [str(row.huddle_id)])
+
+    def test_a_call_i_left_is_not_one_i_missed(self):
+        row = self.start()
+        answer = self.committed(self.enter, self.user2, self.dm, at=NOW + 5)
+        self.committed(self.leave, answer, joined=NOW + 5, at=NOW + 40)
+        self.assertEqual(
+            self.as_user(self.user2).get(LIVE_URL).json()["dismissed"], [str(row.huddle_id)]
+        )
+
+    def test_the_device_that_declines_gets_no_card_about_it(self):
+        row = self.start()
+        mine = PushSubscription.objects.get(user=self.user2).device_id
+        self.cards.clear()
+        self.committed(
+            self.as_user(self.user2).post,
+            dismiss_url(row.huddle_id),
+            {"deviceId": mine},
+            format="json",
+        )
+        self.assertEqual(self.cards, [])
+
+    def test_the_device_that_answers_gets_no_card_about_it(self):
+        row = self.start()
+        mine = PushSubscription.objects.get(user=self.user2).device_id
+        self.cards.clear()
+        url = join_url(self.dm.id)
+        answer = self.committed(
+            self.as_user(self.user2).post, url, {"deviceId": mine}, format="json"
+        )
+        theirs = HuddleParticipant.objects.get(pk=answer.json()["participantId"])
+        hook = webhook("participant_joined", row.huddle, theirs, sid="PA_in", joined=NOW + 5)
+        self.committed(self.post_hook, hook)
+        self.assertEqual(self.cards, [])
 
     def test_coming_back_into_a_group_is_no_second_start(self):
         row = self.start(chat=self.chat)

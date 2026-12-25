@@ -125,6 +125,16 @@ def _rang_key(huddle_id, user_id) -> str:
     return f"huddle-rang:{huddle_id}:{user_id}"
 
 
+def _acted_key(huddle_id, user_id) -> str:
+    return f"huddle-acted:{huddle_id}:{user_id}"
+
+
+def acted_on(huddle_id, user_id, device_id) -> None:
+    """The device the person joined or declined with. It needs no card about that."""
+    if isinstance(device_id, str) and 0 < len(device_id) <= 64:
+        cache.set(_acted_key(huddle_id, user_id), device_id, START_TTL_SECONDS)
+
+
 def _later(huddle_id, fn, *args) -> None:
     """Run `fn` once the huddle's change is committed, off the request: one huddle's news in order."""
     if not vapid_configured():
@@ -179,7 +189,19 @@ def _people(ids) -> dict:
     return {str(pk): (name or "Someone", _words(language)) for pk, name, language in rows}
 
 
-def _send(recipient_id, huddle, *, category, title, body, actor, card, ttl=None, urgency=None):
+def _send(
+    recipient_id,
+    huddle,
+    *,
+    category,
+    title,
+    body,
+    actor,
+    card,
+    ttl=None,
+    urgency=None,
+    skip_device=None,
+):
     # Imported here: these load most of the app, and that needs `huddles`, which imports this.
     from origin.services.webpush_dispatch import chat_url, queue_push  # noqa: PLC0415
     from origin.services.webpush_gating import is_chat_muted  # noqa: PLC0415
@@ -208,6 +230,7 @@ def _send(recipient_id, huddle, *, category, title, body, actor, card, ttl=None,
             **card,
         },
         delivery=delivery,
+        skip_device=skip_device,
     )
 
 
@@ -303,6 +326,7 @@ def _end_ring(huddle_id, user_id, how: str) -> None:
         .first()
     )
     actor = other.user if other else None
+    acted = cache.get(_acted_key(huddle_id, user_id))
     for uid, (_, words) in _people([user_id]).items():
         _send(
             uid,
@@ -312,4 +336,5 @@ def _end_ring(huddle_id, user_id, how: str) -> None:
             body=words[how],
             actor=actor,
             card={"silent": True},
+            skip_device=acted,
         )

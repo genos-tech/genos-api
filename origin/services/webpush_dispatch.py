@@ -411,6 +411,7 @@ def _queue_push(
     message_id=None,
     card=None,
     delivery=None,
+    skip_device=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, and the card for the
@@ -451,6 +452,7 @@ def _queue_push(
 
     `card` adds to or replaces what the service worker is given (a huddle's buttons), and
     `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
+    `skip_device` is one device that is not told: the one the person just acted on.
 
     The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
     and stays in the computer's own list, like the cards the open page raises.
@@ -474,6 +476,8 @@ def _queue_push(
         if visible and presence_scope == "user":
             return False
         subs = [s for s in subs if s["id"] not in visible]
+    if skip_device:
+        subs = [s for s in subs if s["device_id"] != skip_device]
     apps = _apps_for_card(recipient_id, category, presence_scope)
     if not subs and not apps:
         return False

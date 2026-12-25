@@ -216,6 +216,8 @@ def live_huddles(user_id) -> list[dict]:
 MISSED_FOR = timedelta(hours=24)
 MISSED_LIMIT = 5
 DISMISSED_SECONDS = 48 * 60 * 60
+# From asking to join until LiveKit says the person is in.
+CALLING_SECONDS = 2 * 60
 
 
 def _dismissed_key(huddle_id, user_id) -> str:
@@ -228,6 +230,26 @@ def dismissed_ids(user_id, huddle_ids) -> list[str]:
     return [keys[key] for key in cache.get_many(list(keys))] if keys else []
 
 
+def been_in(user_id, huddle_ids) -> list[str]:
+    """Those of these running huddles that the person was in together with somebody who is still
+    there: it is not calling them, and they did not miss it."""
+    with_somebody = HuddleParticipant.objects.filter(
+        huddle_id=OuterRef("huddle_id"), present=True, connected_at__lte=OuterRef("left_at")
+    )
+    rows = HuddleParticipant.objects.filter(
+        Exists(with_somebody),
+        user_id=user_id,
+        huddle_id__in=list(huddle_ids),
+        present=False,
+        left_at__isnull=False,
+    )
+    return [str(huddle_id) for huddle_id in rows.values_list("huddle_id", flat=True)]
+
+
+def _calling_key(huddle_id, user_id) -> str:
+    return f"huddle-calling:{huddle_id}:{user_id}"
+
+
 def _forget_dismissed(huddle) -> None:
     """A new call: "Not now" was about the one before."""
     # Imported here: it loads most of the app, and that loads this module.
@@ -237,7 +259,7 @@ def _forget_dismissed(huddle) -> None:
     cache.delete_many([_dismissed_key(huddle.pk, user_id) for user_id in members])
 
 
-def dismiss(huddle_id, user_id) -> bool:
+def dismiss(huddle_id, user_id, device_id=None) -> bool:
     """ "Not now", or closing a missed notice. False when the person may not see this huddle."""
     huddle = Huddle.objects.filter(pk=huddle_id).first()
     if huddle is None or not team_has_huddles(huddle.team_id):
@@ -246,6 +268,7 @@ def dismiss(huddle_id, user_id) -> bool:
         return False
     cache.set(_dismissed_key(huddle.pk, user_id), 1, DISMISSED_SECONDS)
     push_huddle_dismissed(user_id, huddle.pk)
+    huddle_notices.acted_on(huddle.pk, user_id, device_id)
     huddle_notices.declined(huddle.pk, user_id)
     return True
 
@@ -525,11 +548,15 @@ def join(channel, user) -> Joined:
         if not _may_still_join(participant, user):
             raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
         huddle.channel = channel
+        people = _people(huddle)
+        if channel.kind == ChannelKind.DM and not people:
+            # They are calling: what rings again when the huddle is the one of a minute ago.
+            cache.set(_calling_key(huddle.pk, user.pk), 1, CALLING_SECONDS)
         return Joined(
             huddle=huddle,
             participant=participant,
             token=livekit.join_token(huddle.room_name, str(participant.pk)),
-            people=_people(huddle),
+            people=people,
         )
     raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
 
@@ -726,11 +753,12 @@ def apply_connection(
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
         people = _people(huddle)
-        # A direct message that somebody comes into while nobody is in it is a call to the other
-        # person, also when the huddle is the one of a minute ago: LiveKit keeps its room a moment.
-        rings = first or (
-            row.present and len(people) == 1 and huddle.channel.kind == ChannelKind.DM
-        )
+        # A direct message that somebody joins while nobody is in it is a call to the other person,
+        # also when the huddle is the one of a minute ago: LiveKit keeps its room a moment. A
+        # connection that drops and comes back asked for no join, so it calls nobody.
+        # Read once, also at the first start: what was asked for is not left for a later reconnect.
+        asked = row.present and bool(cache.delete(_calling_key(huddle.pk, row.user_id)))
+        rings = first or (asked and len(people) == 1)
         _told(huddle, STARTED if rings else UPDATED, people, until or since)
         if rings:
             if not first:
