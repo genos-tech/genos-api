@@ -1,8 +1,9 @@
 """Who reads one milestone (MIP-3621).
 
-`GET /api/v2/milestone/<id>/` answers the project's members, and a person who may open the
-milestone's own task (`can_access_task`: its assignee and its reporter while on the team).
-For that second kind of person it is a read only: every milestone write, the project's
+`GET /api/v2/milestone/<id>/` answers the project's members, a person who may open the
+milestone's own task (`can_access_task`: its assignee and its reporter while on the team), and
+every other assignee of the milestone while on the team.
+For a person off the project it is a read only: every milestone write, the project's
 milestone list and its folders are for the project's members.
 """
 
@@ -15,6 +16,7 @@ from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMas
 from origin.models.task.task_models import TaskMaster
 from origin.services.milestone_service import create_milestone
 from origin.tests.test_base import BaseAPITestCase
+from origin.views.utils.scope_guards import can_access_task
 
 User = get_user_model()
 
@@ -115,11 +117,59 @@ class ReadTests(Base):
             team=self.team, project=self.project, title="Old", reporter=self.user
         )
         MilestoneAssignees.objects.create(team=self.team, milestone=bare, user=self.holder)
+        TeamMembers.objects.filter(team=self.team, attendee=self.holder).update(is_deleted=True)
         before = TaskMaster.objects.count()
         self.assertRefused(
             self.read_as(self.holder, reverse("milestone_detail", args=[bare.milestone_id]))
         )
         self.assertEqual(TaskMaster.objects.count(), before)
+
+
+class LaterAssigneeTests(Base):
+    """An assignee who is not written on the milestone's own task."""
+
+    def setUp(self):
+        super().setUp()
+        self.second = _user("second")
+        self.seat = TeamMembers.objects.create(team=self.team, attendee=self.second)
+        MilestoneAssignees.objects.create(
+            team=self.team, milestone=self.milestone, user=self.second
+        )
+
+    def test_they_read_the_same_answer_as_a_member(self):
+        self.assertNotEqual(self.fresh().task.assignee_id, self.second.id)
+        as_member = self.read_as(self.user2)
+        as_second = self.read_as(self.second)
+        self.assertEqual(as_second.status_code, 200, as_second.data)
+        self.assertEqual(as_second.data, as_member.data)
+
+    def test_they_are_refused_after_they_leave_the_team(self):
+        TeamMembers.objects.filter(pk=self.seat.pk).update(is_deleted=True)
+        self.assertRefused(self.read_as(self.second))
+
+    def test_it_is_for_the_milestone_they_are_assigned_to_only(self):
+        other = create_milestone(self.project, reporter_id=self.user.id, title="Another")
+        self.assertRefused(
+            self.read_as(self.second, reverse("milestone_detail", args=[other.milestone_id]))
+        )
+
+    def test_they_read_a_milestone_that_has_no_backing_task_yet(self):
+        bare = MilestoneMaster.objects.create(
+            team=self.team, project=self.project, title="Old", reporter=self.user
+        )
+        MilestoneAssignees.objects.create(team=self.team, milestone=bare, user=self.second)
+        res = self.read_as(self.second, reverse("milestone_detail", args=[bare.milestone_id]))
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def test_they_may_not_open_the_milestones_task(self):
+        self.assertFalse(can_access_task(self.fresh().task_id, self.second.id))
+
+    def test_their_patch_and_delete_are_refused_and_change_nothing(self):
+        self.authenticate(self.second)
+        self.assertRefused(self.client.patch(self.url, {"title": "Mine"}, format="json"))
+        self.assertRefused(self.client.delete(self.url))
+        self.assertEqual(self.fresh().title, "Launch")
+        self.assertFalse(self.fresh().is_deleted)
 
 
 class ReadOnlyTests(Base):
