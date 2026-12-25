@@ -59,13 +59,15 @@ _COPY: dict[str, dict] = {
                 "Somebody signed in to your account from a browser we have not seen before: "
                 "{browser}, {when} ({zone})."
             ),
+            "phone_body": (
+                "Somebody signed in to your account in the Genos app on a phone: {when} ({zone})."
+            ),
         },
         EXPORT: {
             "subject": "Your Genos data was downloaded",
             "heading": "Your data was downloaded",
             "body": "A copy of your Genos data was downloaded: {browser}, {when} ({zone}).",
         },
-        "phone_app": "Genos app on iPhone",
         "greeting": "Hi {name},",
         "ok": "If this was you, there is nothing to do.",
         "undo": (
@@ -86,13 +88,15 @@ _COPY: dict[str, dict] = {
                 "これまでに使われたことのないブラウザから、アカウントにサインインがありました: "
                 "{browser}、{when} ({zone})"
             ),
+            "phone_body": (
+                "スマートフォンの Genos アプリから、アカウントにサインインがありました: {when} ({zone})"
+            ),
         },
         EXPORT: {
             "subject": "Genos のデータがダウンロードされました",
             "heading": "データがダウンロードされました",
             "body": "Genos のデータのコピーがダウンロードされました: {browser}、{when} ({zone})",
         },
-        "phone_app": "iPhone の Genos アプリ",
         "greeting": "{name} さん",
         "ok": "ご自身の操作であれば、何もする必要はありません。",
         "undo": (
@@ -111,13 +115,13 @@ _COPY: dict[str, dict] = {
             "subject": "您的 Genos 账户有新的登录",
             "heading": "新的登录",
             "body": "您的账户在一个从未使用过的浏览器上登录：{browser}，{when}（{zone}）。",
+            "phone_body": "您的账户在手机上的 Genos 应用中登录：{when}（{zone}）。",
         },
         EXPORT: {
             "subject": "您的 Genos 数据已被下载",
             "heading": "您的数据已被下载",
             "body": "您的 Genos 数据副本已被下载：{browser}，{when}（{zone}）。",
         },
-        "phone_app": "iPhone 上的 Genos 应用",
         "greeting": "{name}，您好：",
         "ok": "如果是您本人操作，无需处理。",
         "undo": (
@@ -137,13 +141,15 @@ _COPY: dict[str, dict] = {
                 "Se inició sesión en tu cuenta desde un navegador que no habíamos visto antes: "
                 "{browser}, {when} ({zone})."
             ),
+            "phone_body": (
+                "Se inició sesión en tu cuenta en la app de Genos en un teléfono: {when} ({zone})."
+            ),
         },
         EXPORT: {
             "subject": "Se descargaron tus datos de Genos",
             "heading": "Se descargaron tus datos",
             "body": "Se descargó una copia de tus datos de Genos: {browser}, {when} ({zone}).",
         },
-        "phone_app": "app de Genos para iPhone",
         "greeting": "Hola, {name}:",
         "ok": "Si fuiste tú, no tienes que hacer nada.",
         "undo": (
@@ -165,13 +171,16 @@ _COPY: dict[str, dict] = {
                 "Une connexion à votre compte a eu lieu depuis un navigateur que nous n'avions encore "
                 "jamais vu : {browser}, {when} ({zone})."
             ),
+            "phone_body": (
+                "Une connexion à votre compte a eu lieu depuis l'application Genos sur un "
+                "téléphone : {when} ({zone})."
+            ),
         },
         EXPORT: {
             "subject": "Vos données Genos ont été téléchargées",
             "heading": "Vos données ont été téléchargées",
             "body": "Une copie de vos données Genos a été téléchargée : {browser}, {when} ({zone}).",
         },
-        "phone_app": "application Genos sur iPhone",
         "greeting": "Bonjour {name},",
         "ok": "Si c'était vous, il n'y a rien à faire.",
         "undo": (
@@ -193,13 +202,13 @@ _COPY: dict[str, dict] = {
                 "आपके खाते में एक ऐसे ब्राउज़र से साइन इन किया गया जिसे हमने पहले नहीं देखा: "
                 "{browser}, {when} ({zone})।"
             ),
+            "phone_body": ("आपके खाते में फ़ोन पर Genos ऐप से साइन इन किया गया: {when} ({zone})।"),
         },
         EXPORT: {
             "subject": "आपका Genos डेटा डाउनलोड किया गया",
             "heading": "आपका डेटा डाउनलोड किया गया",
             "body": "आपके Genos डेटा की एक कॉपी डाउनलोड की गई: {browser}, {when} ({zone})।",
         },
-        "phone_app": "iPhone पर Genos ऐप",
         "greeting": "नमस्ते {name},",
         "ok": "अगर यह आपने किया है, तो कुछ करने की ज़रूरत नहीं है।",
         "undo": (
@@ -219,13 +228,13 @@ _COPY: dict[str, dict] = {
             "body": (
                 "تم تسجيل الدخول إلى حسابك من متصفح لم نره من قبل: {browser}، {when} ({zone})."
             ),
+            "phone_body": ("تم تسجيل الدخول إلى حسابك من تطبيق Genos على هاتف: {when} ({zone})."),
         },
         EXPORT: {
             "subject": "تم تنزيل بياناتك في Genos",
             "heading": "تم تنزيل بياناتك",
             "body": "تم تنزيل نسخة من بياناتك في Genos: {browser}، {when} ({zone}).",
         },
-        "phone_app": "تطبيق Genos على iPhone",
         "greeting": "مرحبًا {name}،",
         "ok": "إذا كنت أنت من فعل ذلك، فلا حاجة لأي إجراء.",
         "undo": (
@@ -347,19 +356,21 @@ def _notify(user, kind: str, request, *, phone_app: bool = False) -> None:
 
 def build_message(user, kind: str, *, browser: Optional[str], moment: datetime) -> dict:
     """The subject and the template context, in the person's language. Sends nothing.
-    `browser` None is the phone app."""
+    `browser` None is a sign-in in the phone app, which has a sentence of
+    its own that names no kind of phone."""
     lang = (getattr(user, "language", None) or "").strip().lower().split("-")[0]
     lang = lang if lang in _COPY else "en"
     copy = _COPY[lang]
     when, zone = stamp_for(user, moment)
     fields = {
         "name": user.username,
-        "browser": copy["phone_app"] if browser is None else browser or "?",
+        "browser": browser or "?",
         "when": when,
         "zone": zone,
         "url": f"{settings.FRONTEND_BASE_URL}/signin",
         "support": support_address(),
     }
+    body = "phone_body" if kind == SIGNIN and browser is None else "body"
     undo = "undo" if user.has_usable_password() else "undo_provider"
     return {
         "subject": copy[kind]["subject"],
@@ -368,7 +379,7 @@ def build_message(user, kind: str, *, browser: Optional[str], moment: datetime) 
             "dir": "rtl" if lang in credential_alert._RTL else "ltr",
             "heading": copy[kind]["heading"],
             "greeting": copy["greeting"].format(**fields),
-            "body": copy[kind]["body"].format(**fields),
+            "body": copy[kind][body].format(**fields),
             "ok": copy["ok"],
             "undo": copy[undo].format(**fields),
             "sign": copy["sign"],
