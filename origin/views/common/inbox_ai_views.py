@@ -17,7 +17,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.common.inbox_models import InboxItems
-from origin.services import inbox_ai, schedules
+from origin.services import inbox_ai, schedule_error_words, schedules
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -70,7 +70,8 @@ class _Switch(_Base):
                 {"error": str(exc), "code": "plan_required"}, status=status.HTTP_403_FORBIDDEN
             )
         except schedules.ScheduleError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            said = schedule_error_words.say(request.user.pk, str(exc))
+            return Response({"error": said}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class InboxAiOffView(_Switch):

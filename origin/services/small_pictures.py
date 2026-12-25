@@ -11,7 +11,7 @@ worked out again.
 The original is served instead for: a moving picture (GIF, animated PNG or WebP), a file that is not
 a JPEG, PNG, WebP or HEIC picture, a picture no wider than the width asked for, one of more than
 `_MAX_DECODED_PIXELS` (a WebP: `_MAX_WEBP_PIXELS`), a WebP file of more than `_MAX_WEBP_BYTES`,
-a file of more segments or chunks than are opened (`picture_parts`),
+a file of more segments, chunks or scans than are opened (`picture_parts`),
 one that does not decode, and while other copies are being made.
 
 A HEIC is decoded only in a process of its own (`origin.picture_decode`), which is held to a set

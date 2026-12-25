@@ -546,12 +546,11 @@ class AboveTheDecodingSizeTests(_Case):
             self.assertEqual(im.size, (48, 64))  # the pixels are turned
 
     def test_one_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
-        flood = b"\xff\xfe\x00\x02" * image_chunks._MAX_CHUNKS
-        jpeg = make_jpeg()
         side = 10_400
+        claimed = claim_jpeg_size(make_jpeg(), side=side)
         for label, name, data in (
-            # More segments than are read.
-            ("JPEG", "a.jpg", claim_jpeg_size(jpeg[:2] + flood + jpeg[2:], side=side)),
+            # A segment whose length is too short to be one.
+            ("JPEG", "a.jpg", claimed[:2] + b"\xff\xfe\x00\x00" + claimed[2:]),
             # No end chunk.
             ("PNG", "a.png", claim_png_size(make_png(), side=side)[:-12]),
         ):

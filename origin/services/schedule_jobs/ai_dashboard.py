@@ -44,7 +44,7 @@ from origin.search_engine.agent.tools.get_my_throughput import GET_MY_THROUGHPUT
 from origin.search_engine.agent.tools.get_project_summary import GET_PROJECT_SUMMARY
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
 from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q, THROUGHPUT_Q
-from origin.services import dashboard_links, dashboard_strings, schedule_audience
+from origin.services import dashboard_links, dashboard_strings, report_words, schedule_audience
 from origin.services.dashboard_page import Dashboard, DashPoint, DashRow, row_text
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.report_ai.llm import DASHBOARD_PURPOSE
@@ -467,39 +467,15 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     return report_of(dashboard)
 
 
-def _report_words_of(dashboard: Dashboard, words: Words) -> tuple[str, str]:
-    """The report's title and date line. A built-in page's are said in the owner's language from
-    what it holds; a skill's page has its own, kept as the skill wrote them."""
-    title, subtitle = dashboard["title"], dashboard["subtitle"]
-    if words.english:
-        return title, subtitle
-    kind, today = dashboard.get("kind"), dashboard.get("today")
-    if kind == "skill":
-        if subtitle == f"As of {today}":
-            subtitle = words("as_of", date=today)
-        return title, subtitle
-    if kind == "mine":
-        title = words("dash_mine")
-    elif kind in ("milestone", "project") and dashboard.get("name"):
-        title = words(f"dash_{kind}", name=dashboard["name"])
-    return title, words("dash_days", n=dashboard.get("days"), date=today)
-
-
 def report_of(dashboard: Dashboard) -> Report:
     """The report the Inbox or the chat shows: a short statement and the same numbers, so a reader
     that never opens the page still learns where things stand. Its words are in the language of
     `dashboard["locale"]`; the page's data is left as it is."""
     words = Words(dashboard.get("locale"))
-    title, subtitle = _report_words_of(dashboard, words)
+    title, subtitle = report_words.dashboard_head(dashboard, words)
     stats, lists = dashboard["stats"], dashboard.get("lists") or []
     # A skill names its own numbers and lists: those are its words, not ours.
     ours = not words.english and dashboard.get("kind") != "skill"
-
-    def said(stat: dict[str, Any]) -> str:
-        key = f"st_{stat['label']}"
-        if ours and words.has(key):
-            return words("number", value=stat["value"], label=words(key))
-        return f"{stat['value']} {stat['label']}"
 
     def heading(text: str) -> str:
         key = {
@@ -509,12 +485,13 @@ def report_of(dashboard: Dashboard) -> Report:
         }.get(text)
         return words(key) if ours and key else text
 
-    line = words("list_join").join(said(s) for s in stats[:4])
+    said = [report_words.dashboard_stat(dashboard, s, words) for s in stats]
+    line = words("list_join").join(said[:4])
     sections = [
         {
             "heading": words("h_numbers"),
             "key": "where_it_stands",
-            "items": [item(said(s)) for s in stats],
+            "items": [item(s) for s in said],
         }
     ]
     for block in lists:

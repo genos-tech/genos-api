@@ -1,19 +1,24 @@
 """Count the parts of a picture before Pillow opens it (MIP-3889).
 
 A JPEG is made of segments, a PNG or WebP of chunks. A file of more than `MOST_PARTS`
-of them is not opened in the server: an upload is cleaned without decoding, and no small
-copy is made of it.
+of them, or a JPEG of more than `MOST_SCANS` scans (MIP-3944), is not opened in the
+server: an upload is cleaned without decoding, and no small copy is made of it.
 
-A file is walked as Pillow reads it: only the lengths and kinds are read, and the walk
-stops at the limit. One that is cut off or does not parse is counted as far as it goes.
+A file is walked as Pillow and its decoder read it: only the lengths and kinds are read,
+and the walk stops at the limit. One that is cut off or does not parse is counted as far as it goes.
 """
 
 from __future__ import annotations
+
+import re
 
 # Far above what cameras and editors write: a few hundred at most.
 MOST_PARTS = 10_000
 # A JPEG usually has one EXIF segment.
 MOST_EXIF_PARTS = 16
+# A scan is a pass over the whole picture, so the time a decode takes grows with their
+# number. A progressive JPEG has about ten.
+MOST_SCANS = 100
 
 # The segments of a JPEG that have a length. The other markers stand alone.
 _APP = frozenset((*range(0xE0, 0xF0), 0xFE))  # application segments and comments
@@ -22,6 +27,9 @@ _FRAME |= {0xDE}
 _WITH_LENGTH = _APP | _FRAME | {0xC4, 0xCC, 0xDB, 0xDC, 0xDD, 0xDF}
 _ALONE = frozenset((0x00, 0xC8, *range(0xD0, 0xDA), *range(0xF0, 0xFE)))
 _SOS = 0xDA
+# A marker in or after a scan's data, where `FF 00` and `FF D0` to `FF D7` are data.
+_MARKER_IN_SCANS = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+_SOI, _EOI, _TEM = 0xD8, 0xD9, 0x01
 # A frame header before its layers, of three bytes each.
 _FRAME_HEADER = 6
 # What a WebP frame holds before its own chunks.
@@ -40,7 +48,9 @@ def _jpeg(data) -> bool:
             pos += 1
         elif marker in _ALONE:
             pos += 2
-        elif marker == _SOS or marker not in _WITH_LENGTH:
+        elif marker == _SOS:
+            return _too_many_after(data, pos, parts)
+        elif marker not in _WITH_LENGTH:
             return False
         else:
             length = max(int.from_bytes(data[pos + 2 : pos + 4], "big") - 2, 0)
@@ -52,6 +62,30 @@ def _jpeg(data) -> bool:
                 parts += 1 + max(length - _FRAME_HEADER, 0) // 3
             pos += 4 + length
     return True
+
+
+def _too_many_after(data, pos: int, parts: int) -> bool:
+    """Whether the JPEG whose first scan starts at `pos`, with `parts` before it, has more
+    than `MOST_SCANS` scans or `MOST_PARTS` parts, up to the end of its picture."""
+    scans = 0
+    while found := _MARKER_IN_SCANS.search(data, pos):
+        pos = found.start()
+        marker = data[pos + 1]
+        if marker == _EOI:
+            break
+        if marker == _SOS:
+            scans += 1
+            if scans > MOST_SCANS:
+                return True
+        else:  # a table, a note or a lone marker between scans
+            parts += 1
+            if parts > MOST_PARTS:
+                return True
+        if marker in (_SOI, _TEM):  # no length follows
+            pos += 2
+        else:
+            pos += 2 + max(int.from_bytes(data[pos + 2 : pos + 4], "big"), 2)
+    return False
 
 
 def _png(data) -> bool:
@@ -88,7 +122,7 @@ _WALKS = {"JPEG": _jpeg, "PNG": _png, "WEBP": _webp}
 
 
 def too_many(data, fmt: str) -> bool:
-    """Whether the `fmt` file in `data` (bytes or a map of the file) has more parts than are
-    opened. False for any other format."""
+    """Whether the `fmt` file in `data` (bytes or a map of the file) has more parts or scans
+    than are opened. False for any other format."""
     walk = _WALKS.get(fmt)
     return walk is not None and walk(data)

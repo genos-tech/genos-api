@@ -55,6 +55,19 @@ def _webp(extra: int) -> bytes:
     return b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
 
 
+def _scans(count: int) -> bytes:
+    """A progressive JPEG of `count` scans: its own, and its last one again and again."""
+    data = _flat("JPEG", progressive=True)
+    own, last = data.count(b"\xff\xda"), data[data.rindex(b"\xff\xda") : -2]
+    return data[:-2] + last * (count - own) + data[-2:]
+
+
+def _between_scans(what: bytes) -> bytes:
+    """One scan over the limit, with `what` ahead of each scan after the first."""
+    first, *rest = _scans(picture_parts.MOST_SCANS + 1).split(b"\xff\xda")
+    return first + b"\xff\xda" + (what + b"\xff\xda").join(rest)
+
+
 def _frame_header(layers: int) -> bytes:
     """A frame header that names `layers` colour layers beyond its three."""
     return _segment(0xC0, bytes((8, 0, 8, 0, 8, 3)) + b"\x01\x11\x00" * (layers + 3))
@@ -75,6 +88,19 @@ class _Cases:
             "JPEG past fill bytes and other markers": (
                 "JPEG",
                 _jpeg(b"junk\xff\xff\xff\x00\xff\xd9\xff\xd0" + _segment(0xFE) * _MANY),
+            ),
+            "JPEG scans": ("JPEG", _scans(picture_parts.MOST_SCANS + 1)),
+            "JPEG scans with other markers between them": (
+                "JPEG",
+                _between_scans(_segment(0xFE, b"\xff\xd9") + b"\xff\x01\xff"),
+            ),
+            "JPEG segments after its first scan": (
+                "JPEG",
+                _flat("JPEG")[:-2] + _segment(0xFE) * _MANY + b"\xff\xd9",
+            ),
+            "JPEG lone markers after its first scan": (
+                "JPEG",
+                _flat("JPEG")[:-2] + b"\xff\x01" * _MANY + b"\xff\xd9",
             ),
             "PNG private chunks": ("PNG", _png(_chunk(b"prVt") * _MANY)),
             "PNG text chunks": ("PNG", _png(_chunk(b"tEXt", b"k\x00") * _MANY)),
@@ -100,6 +126,21 @@ class CountTests(_Cases, SimpleTestCase):
         ):
             with self.subTest(fmt):
                 self.assertFalse(picture_parts.too_many(data, fmt))
+
+    def test_as_many_scans_as_the_limit_are_under_it(self):
+        self.assertFalse(picture_parts.too_many(_scans(picture_parts.MOST_SCANS), "JPEG"))
+
+    def test_only_the_scans_of_the_first_picture_count(self):
+        # A JPEG may hold further pictures after its end.
+        data = _flat("JPEG", progressive=True) * 30
+        self.assertGreater(data.count(b"\xff\xda"), picture_parts.MOST_SCANS)
+        self.assertFalse(picture_parts.too_many(data, "JPEG"))
+
+    def test_a_file_of_scans_cut_off_anywhere_is_counted(self):
+        data = _scans(12)
+        for end in range(len(data) - 200, len(data)):
+            with self.subTest(end=end):
+                self.assertFalse(picture_parts.too_many(data[:end], "JPEG"))
 
     def test_a_file_cut_off_anywhere_is_counted(self):
         for fmt, data in (

@@ -1,5 +1,5 @@
-"""An upload that can neither be decoded just now nor cleaned where it is, is refused,
-to be sent again (MIP-3889).
+"""An upload that is not decoded and cannot be cleaned where it is, is refused: one that gets
+no turn (MIP-3889), and one of more parts than are opened (MIP-3944).
 
 Every picture here is made up.
 """
@@ -16,12 +16,13 @@ from origin.models.common.team_emoji_models import TeamEmojiMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.picture_decode import process
-from origin.views.utils import image_sanitize
+from origin.views.utils import image_chunks, image_sanitize, picture_parts
 from origin.views.utils.image_sanitize import PictureNotCleaned, strip_image_metadata
 
 from .test_base import BaseAPITestCase
 from .test_image_metadata_frames import _file, _read
 from .test_large_decode_turn import _turned
+from .test_picture_part_limit import _chunk, _png, _segment, _webp
 
 _LARGE = (2600, 2000)
 
@@ -70,6 +71,76 @@ class CleanerTests(_HeldTurn, SimpleTestCase):
     def test_one_that_can_be_cleaned_is_taken(self):
         self.take_the_turn()
         self.assertTrue(strip_image_metadata(_file("a.png", _turned(_LARGE, "PNG"))))
+
+
+_MANY = picture_parts.MOST_PARTS + 1
+
+
+class OverThePartLimitTests(SimpleTestCase):
+    """The turn is free: the file is not opened for what it is made of."""
+
+    def test_one_that_cannot_be_cleaned_is_not_taken(self):
+        jpeg = _turned((640, 480))
+        for fmt, data in (
+            # A segment whose length is too short to be one.
+            ("jpg", jpeg[:2] + _segment(0xFE) * _MANY + b"\xff\xfe\x00\x00" + jpeg[2:]),
+            # More segments than the cleaner reads.
+            ("jpg", jpeg[:2] + _segment(0xFE) * image_chunks._MAX_CHUNKS + jpeg[2:]),
+            ("png", _png(_chunk(b"prVt") * _MANY)[:-12]),  # no IEND
+            ("webp", _webp(_MANY)[:-1]),  # shorter than it says
+        ):
+            with self.subTest(fmt):
+                f = _file(f"a.{fmt}", data)
+                with self.assertRaises(PictureNotCleaned):
+                    strip_image_metadata(f)
+                self.assertEqual(_read(f), data)
+
+    def test_one_that_can_be_cleaned_is_taken(self):
+        for fmt, data in (
+            ("jpg", _turned((640, 480))[:2] + _segment(0xFE, b"a note") * _MANY),
+            ("png", _png(_chunk(b"tEXt", b"k\x00a note") * _MANY)),
+        ):
+            with self.subTest(fmt):
+                if fmt == "jpg":
+                    data += _turned((640, 480))[2:]
+                f = _file(f"a.{fmt}", data)
+                self.assertTrue(strip_image_metadata(f))
+                self.assertNotIn(b"a note", _read(f))
+
+
+class LockFileErrorTests(SimpleTestCase):
+    """A turn whose lock cannot be had is no turn."""
+
+    def _no_lock_file(self):
+        # A folder cannot be opened to be written.
+        return mock.patch.object(process, "LOCK_PATH", tempfile.gettempdir())
+
+    def _no_lock(self):
+        return mock.patch.object(process.fcntl, "flock", side_effect=OSError(37, "no locks"))
+
+    def test_it_is_busy(self):
+        for name, broken in (("open", self._no_lock_file), ("lock", self._no_lock)):
+            # More times than there are places in the line, so each gives its place back.
+            with self.subTest(name), broken():
+                for _ in range(8):
+                    with self.assertRaisesRegex(process.Busy, "no turn"):
+                        with process.turn_for(10**7):
+                            pass
+                    with self.assertRaisesRegex(process.Busy, "no turn"):
+                        process.decode("heif", b"", most_pixels=1)
+
+    def test_an_error_of_the_work_in_the_turn_is_not(self):
+        with self.assertRaises(OSError) as raised:
+            with process.turn_for(10**7):
+                raise OSError("the work")
+        self.assertNotIsInstance(raised.exception, process.Busy)
+
+    def test_a_picture_that_needs_the_turn_and_cannot_be_cleaned_is_not_taken(self):
+        data = _without_its_end("PNG")
+        f = _file("a.png", data)
+        with self._no_lock_file(), self.assertRaises(PictureNotCleaned):
+            strip_image_metadata(f)
+        self.assertEqual(_read(f), data)
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())

@@ -142,6 +142,7 @@ RUN_STOPPED_SENTENCE = (
     "The run stopped before it finished (the server may have restarted). It was not retried: "
     "run it again."
 )
+RUN_ERROR_SENTENCE = schedule_error_words.RUN_ERROR_SENTENCE
 RUN_TOO_LONG_SENTENCE = "The report took too long and was stopped. It was not retried."
 # Failures in a row before the schedule pauses itself.
 MAX_FAILURES = 3
@@ -1016,7 +1017,8 @@ def _execute(sched: MemberSchedule, *, run_at: datetime | None = None) -> tuple[
         sched._pause_reason = getattr(exc, "reason", "")
         return STATUS_FAILED, exc.public
     except Exception as exc:  # noqa: BLE001 - one schedule's failure is that schedule's
-        return STATUS_FAILED, describe_exception(exc)[:MAX_ERROR_CHARS]
+        log.warning("schedule_run_failed schedule=%s error=%s", sched.id, describe_exception(exc))
+        return STATUS_FAILED, RUN_ERROR_SENTENCE
     return STATUS_OK, ""
 
 
