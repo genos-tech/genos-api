@@ -103,6 +103,10 @@ def report(
     if service.is_owner(skill, user.pk):
         raise service.SkillError("This is your own skill.")
     with transaction.atomic():
+        # The deletion of the account holds this lock while it takes the person out of their
+        # reports: a report is saved before that, or refused after it.
+        if CustomUser.objects.select_for_update(no_key=True).get(pk=user.pk).is_deleted:
+            raise service.SkillNotFound
         skill = Skill.objects.select_for_update().get(pk=skill.pk)
         existing = SkillReport.objects.filter(
             skill=skill, reporter=user, status=REPORT_OPEN

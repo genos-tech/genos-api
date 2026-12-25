@@ -42,8 +42,9 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.controller import _build_tool_declarations
 from origin.search_engine.agent.tools import MCP_ONLY_REGISTRY, REGISTRY
-from origin.services import importance, item_activity, memory_control
+from origin.services import importance, item_activity, memory_control, throttles
 from origin.services.user_time import user_zone
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_item_activity import PREF, ActivityBase
 from origin.views.public.mcp import tools as mcp_tools
 
@@ -328,7 +329,10 @@ class TestOverview(MemoryBase):
         self.assertLessEqual(len(many), len(few) + 2, "queries grew with the marks")
 
 
-class TestWhoMayAsk(MemoryBase):
+class TestWhoMayAsk(MidMinute, MemoryBase):
+    # The throttles count in fixed minute windows, read through `throttles.time`.
+    clock_modules = (throttles,)
+
     def test_a_team_is_required_and_must_be_one(self):
         for query in ("", "?team_id=", "?team_id=nope", "?team_id=123"):
             res = self.client.get(f"{BASE}{query}")

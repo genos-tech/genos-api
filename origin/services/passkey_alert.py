@@ -27,6 +27,7 @@ from django.db import transaction
 from apis.request_id import describe_exception
 from origin.services import credential_alert, passkeys, security_events
 from origin.services.email import send_templated_email
+from origin.services.user_time import stamp_for
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "A passkey was added to your Genos account",
             "heading": "A passkey was added",
-            "body": 'A passkey named "{label}" was added on {when} (UTC).',
+            "body": 'A passkey named "{label}" was added on {when} ({zone}).',
             "undo": (
                 "If this wasn't you, remove it in Settings > Security and change your password."
             ),
@@ -46,7 +47,7 @@ _COPY: dict[str, dict] = {
         REMOVED: {
             "subject": "A passkey was removed from your Genos account",
             "heading": "A passkey was removed",
-            "body": 'The passkey named "{label}" was removed on {when} (UTC).',
+            "body": 'The passkey named "{label}" was removed on {when} ({zone}).',
             "undo": ("If this wasn't you, check Settings > Security and change your password."),
         },
         "greeting": "Hi {name},",
@@ -57,13 +58,13 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "Genos アカウントにパスキーが追加されました",
             "heading": "パスキーが追加されました",
-            "body": "{when} (UTC) に、パスキー「{label}」が追加されました。",
+            "body": "{when} ({zone}) に、パスキー「{label}」が追加されました。",
             "undo": "心当たりがない場合は、設定 > セキュリティで削除し、パスワードを変更してください。",
         },
         REMOVED: {
             "subject": "Genos アカウントからパスキーが削除されました",
             "heading": "パスキーが削除されました",
-            "body": "{when} (UTC) に、パスキー「{label}」が削除されました。",
+            "body": "{when} ({zone}) に、パスキー「{label}」が削除されました。",
             "undo": "心当たりがない場合は、設定 > セキュリティを確認し、パスワードを変更してください。",
         },
         "greeting": "{name} さん",
@@ -74,13 +75,13 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "您的 Genos 账户新增了一个通行密钥",
             "heading": "新增了一个通行密钥",
-            "body": "{when}（UTC），添加了名为“{label}”的通行密钥。",
+            "body": "{when}（{zone}），添加了名为“{label}”的通行密钥。",
             "undo": "如果不是您本人操作，请在“设置 > 安全”中删除它，并更改密码。",
         },
         REMOVED: {
             "subject": "您的 Genos 账户移除了一个通行密钥",
             "heading": "移除了一个通行密钥",
-            "body": "{when}（UTC），名为“{label}”的通行密钥已被移除。",
+            "body": "{when}（{zone}），名为“{label}”的通行密钥已被移除。",
             "undo": "如果不是您本人操作，请检查“设置 > 安全”，并更改密码。",
         },
         "greeting": "{name}，您好：",
@@ -91,13 +92,13 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "Se añadió una llave de acceso a tu cuenta de Genos",
             "heading": "Se añadió una llave de acceso",
-            "body": 'El {when} (UTC) se añadió una llave de acceso llamada "{label}".',
+            "body": 'El {when} ({zone}) se añadió una llave de acceso llamada "{label}".',
             "undo": ("Si no fuiste tú, elimínala en Ajustes > Seguridad y cambia tu contraseña."),
         },
         REMOVED: {
             "subject": "Se eliminó una llave de acceso de tu cuenta de Genos",
             "heading": "Se eliminó una llave de acceso",
-            "body": 'El {when} (UTC) se eliminó la llave de acceso llamada "{label}".',
+            "body": 'El {when} ({zone}) se eliminó la llave de acceso llamada "{label}".',
             "undo": "Si no fuiste tú, revisa Ajustes > Seguridad y cambia tu contraseña.",
         },
         "greeting": "Hola, {name}:",
@@ -108,7 +109,7 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "Une clé d'accès a été ajoutée à votre compte Genos",
             "heading": "Une clé d'accès a été ajoutée",
-            "body": "Une clé d'accès nommée « {label} » a été ajoutée le {when} (UTC).",
+            "body": "Une clé d'accès nommée « {label} » a été ajoutée le {when} ({zone}).",
             "undo": (
                 "Si ce n'était pas vous, supprimez-la dans Paramètres > Sécurité et changez votre "
                 "mot de passe."
@@ -117,7 +118,7 @@ _COPY: dict[str, dict] = {
         REMOVED: {
             "subject": "Une clé d'accès a été supprimée de votre compte Genos",
             "heading": "Une clé d'accès a été supprimée",
-            "body": "La clé d'accès nommée « {label} » a été supprimée le {when} (UTC).",
+            "body": "La clé d'accès nommée « {label} » a été supprimée le {when} ({zone}).",
             "undo": (
                 "Si ce n'était pas vous, vérifiez Paramètres > Sécurité et changez votre mot de passe."
             ),
@@ -130,13 +131,13 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "आपके Genos खाते में एक पासकी जोड़ी गई",
             "heading": "एक पासकी जोड़ी गई",
-            "body": '{when} (UTC) को "{label}" नाम की पासकी जोड़ी गई।',
+            "body": '{when} ({zone}) को "{label}" नाम की पासकी जोड़ी गई।',
             "undo": ("अगर यह आपने नहीं किया, तो सेटिंग > सुरक्षा में इसे हटाएँ और अपना पासवर्ड बदलें।"),
         },
         REMOVED: {
             "subject": "आपके Genos खाते से एक पासकी हटाई गई",
             "heading": "एक पासकी हटाई गई",
-            "body": '{when} (UTC) को "{label}" नाम की पासकी हटाई गई।',
+            "body": '{when} ({zone}) को "{label}" नाम की पासकी हटाई गई।',
             "undo": "अगर यह आपने नहीं किया, तो सेटिंग > सुरक्षा देखें और अपना पासवर्ड बदलें।",
         },
         "greeting": "नमस्ते {name},",
@@ -147,13 +148,13 @@ _COPY: dict[str, dict] = {
         ADDED: {
             "subject": "تمت إضافة مفتاح مرور إلى حسابك في Genos",
             "heading": "تمت إضافة مفتاح مرور",
-            "body": 'في {when} (UTC) تمت إضافة مفتاح المرور المسمّى "{label}".',
+            "body": 'في {when} ({zone}) تمت إضافة مفتاح المرور المسمّى "{label}".',
             "undo": ("إذا لم تكن أنت، فاحذفه من الإعدادات > الأمان وغيّر كلمة المرور."),
         },
         REMOVED: {
             "subject": "تمت إزالة مفتاح مرور من حسابك في Genos",
             "heading": "تمت إزالة مفتاح مرور",
-            "body": 'في {when} (UTC) تمت إزالة مفتاح المرور المسمّى "{label}".',
+            "body": 'في {when} ({zone}) تمت إزالة مفتاح المرور المسمّى "{label}".',
             "undo": "إذا لم تكن أنت، فراجع الإعدادات > الأمان وغيّر كلمة المرور.",
         },
         "greeting": "مرحبًا {name}،",
@@ -174,11 +175,8 @@ def build_message(user, *, event: str, label: str, when: datetime) -> dict:
     part = copy[event]
     # One bounded line: the label is typed by the member (or whoever holds the session).
     safe_label = " ".join(str(label or "").split())[:80]
-    fields = {
-        "name": user.username,
-        "label": safe_label,
-        "when": when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-    }
+    stamp, zone = stamp_for(user, when)
+    fields = {"name": user.username, "label": safe_label, "when": stamp, "zone": zone}
     return {
         "subject": part["subject"],
         "context": {
@@ -248,7 +246,7 @@ _PAUSED: dict[str, dict] = {
             "subject": "A passkey on your Genos account was paused",
             "heading": "A passkey was paused",
             "body": (
-                'Your passkey "{label}" was paused on {when} (UTC). '
+                'Your passkey "{label}" was paused on {when} ({zone}). '
                 "You can't sign in with it while it is paused."
             ),
             REASON_COUNTER: (
@@ -271,7 +269,7 @@ _PAUSED: dict[str, dict] = {
             "subject": "Passkeys on your Genos account were paused",
             "heading": "Passkeys were paused",
             "body": (
-                "These passkeys were paused on {when} (UTC). "
+                "These passkeys were paused on {when} ({zone}). "
                 "You can't sign in with them while they are paused."
             ),
             REASON_COUNTER: (
@@ -301,7 +299,7 @@ _PAUSED: dict[str, dict] = {
             "subject": "Genos アカウントのパスキーが一時停止されました",
             "heading": "パスキーの一時停止",
             "body": (
-                "{when} (UTC) に、パスキー「{label}」が一時停止されました。"
+                "{when} ({zone}) に、パスキー「{label}」が一時停止されました。"
                 "停止中は、このパスキーでサインインできません。"
             ),
             REASON_COUNTER: (
@@ -324,7 +322,7 @@ _PAUSED: dict[str, dict] = {
             "subject": "Genos アカウントのパスキーが一時停止されました",
             "heading": "パスキーの一時停止",
             "body": (
-                "{when} (UTC) に、次のパスキーが一時停止されました。"
+                "{when} ({zone}) に、次のパスキーが一時停止されました。"
                 "停止中は、これらのパスキーでサインインできません。"
             ),
             REASON_COUNTER: (
@@ -358,11 +356,8 @@ def build_paused_message(user, *, labels: list[str], reason: str, when: datetime
     safe = [" ".join(str(label or "").split())[:80] for label in labels]
     part = copy["one" if len(safe) == 1 else "many"]
     why, todo = part.get(reason) or part[_PAUSE_OTHER]
-    fields = {
-        "name": user.username,
-        "label": safe[0],
-        "when": when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-    }
+    stamp, zone = stamp_for(user, when)
+    fields = {"name": user.username, "label": safe[0], "when": stamp, "zone": zone}
     return {
         "subject": part["subject"],
         "context": {
