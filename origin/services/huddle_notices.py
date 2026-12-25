@@ -1,0 +1,319 @@
+"""Telling people about a huddle when Genos is not in front of them (MIP-3895): the ringing card of a
+direct message, the quiet card of any other chat, and the card that replaces a ring which is over.
+
+Web Push only. The open app rings by itself, from the live events (`realtime_push.push_huddle`); a
+device whose Genos window is in use gets no push (`webpush_dispatch._queue_push`).
+
+- **Ringing:** only in a direct message. Held for half a minute by the push service: a ring that
+  arrives later is useless.
+- **Group and channel:** one card, no sound.
+- **After the ring:** the same tag, so the ringing card is replaced: "Missed huddle" when the caller
+  left unanswered, a quiet line when the person answered or declined somewhere else.
+
+A muted chat, paused notifications, the person's own switches (`huddle_ring`, `huddle_start`) and a
+block stop all of these. Nothing is written into the chat.
+
+The cache keys below only keep the same news from being sent twice. Losing one costs one extra
+quiet card.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import transaction
+
+from origin.models.chat.huddle_models import Huddle
+from origin.models.chat.unified_models import ChannelKind
+from origin.services import after_save, block_effects
+from origin.services.webpush_sender import vapid_configured
+
+logger = logging.getLogger(__name__)
+
+# How long a direct-message huddle rings: in the app (genos-frontend `ringing.ts`) and here.
+RING_SECONDS = 30
+RING, START = "huddle_ring", "huddle_start"
+# The quiet card of a group is stale long before the other pushes are.
+START_TTL_SECONDS = 10 * 60
+# A chat tells at most once in this long about one person starting, however often they start.
+TOLD_SECONDS = 15
+_KEPT_SECONDS = 60 * 60
+
+# The push is written before any page of the person is open, so its words are here, in the person's
+# own language. `name` is the caller, `chat` the chat's name.
+WORDS = {
+    "en": {
+        "ring": "{name} is calling you",
+        "missed": "Missed huddle from {name}",
+        "start": "{name} started a huddle",
+        "with": "Huddle with {name}",
+        "answered": "Answered on another device",
+        "declined": "Declined on another device",
+        "join": "Join",
+        "not_now": "Not now",
+    },
+    "ja": {
+        "ring": "{name}さんから着信中",
+        "missed": "{name}さんからのハドルに出られませんでした",
+        "start": "{name}さんがハドルを開始しました",
+        "with": "{name}さんとのハドル",
+        "answered": "別のデバイスで応答しました",
+        "declined": "別のデバイスで断りました",
+        "join": "参加",
+        "not_now": "あとで",
+    },
+    "zh": {
+        "ring": "{name} 正在呼叫你",
+        "missed": "错过了 {name} 的抱团通话",
+        "start": "{name} 发起了抱团通话",
+        "with": "与 {name} 的抱团通话",
+        "answered": "已在其他设备上接听",
+        "declined": "已在其他设备上拒绝",
+        "join": "加入",
+        "not_now": "暂不",
+    },
+    "es": {
+        "ring": "{name} te está llamando",
+        "missed": "Huddle perdido de {name}",
+        "start": "{name} inició un huddle",
+        "with": "Huddle con {name}",
+        "answered": "Contestado en otro dispositivo",
+        "declined": "Rechazado en otro dispositivo",
+        "join": "Unirse",
+        "not_now": "Ahora no",
+    },
+    "fr": {
+        "ring": "{name} vous appelle",
+        "missed": "Huddle manqué de {name}",
+        "start": "{name} a lancé un huddle",
+        "with": "Huddle avec {name}",
+        "answered": "Répondu sur un autre appareil",
+        "declined": "Refusé sur un autre appareil",
+        "join": "Rejoindre",
+        "not_now": "Pas maintenant",
+    },
+    "hi": {
+        "ring": "{name} आपको कॉल कर रहे हैं",
+        "missed": "{name} का हडल छूट गया",
+        "start": "{name} ने हडल शुरू किया",
+        "with": "{name} के साथ हडल",
+        "answered": "दूसरे डिवाइस पर जवाब दिया गया",
+        "declined": "दूसरे डिवाइस पर मना किया गया",
+        "join": "शामिल हों",
+        "not_now": "अभी नहीं",
+    },
+    "ar": {
+        "ring": "{name} يتصل بك",
+        "missed": "فاتتك مكالمة هدل من {name}",
+        "start": "بدأ {name} مكالمة هدل",
+        "with": "مكالمة هدل مع {name}",
+        "answered": "تم الرد على جهاز آخر",
+        "declined": "تم الرفض على جهاز آخر",
+        "join": "انضمام",
+        "not_now": "ليس الآن",
+    },
+}
+
+
+def _words(language) -> dict:
+    return WORDS.get((language or "").strip().lower()[:2], WORDS["en"])
+
+
+def _rang_key(huddle_id, user_id) -> str:
+    return f"huddle-rang:{huddle_id}:{user_id}"
+
+
+def _later(huddle_id, fn, *args) -> None:
+    """Run `fn` once the huddle's change is committed, off the request: one huddle's news in order."""
+    if not vapid_configured():
+        return
+
+    def run():
+        try:
+            fn(huddle_id, *args)
+        except Exception:  # noqa: BLE001 - a notice must never break the call
+            logger.warning("huddle notice failed huddle=%s", huddle_id, exc_info=True)
+
+    transaction.on_commit(
+        lambda: after_save.submit(after_save.WEBPUSH, f"huddle:{huddle_id}", run), robust=True
+    )
+
+
+def started(huddle_id, starter_id) -> None:
+    """The first person is in: tell the others of the chat."""
+    _later(huddle_id, _tell_started, starter_id)
+
+
+def nobody_left(huddle_id) -> None:
+    """Nobody is in the call any more. A direct message that was never answered was missed."""
+    _later(huddle_id, _tell_missed)
+
+
+def answered(huddle_id, user_id) -> None:
+    """The person is in the call: a ringing card on their other devices is over."""
+    _later(huddle_id, _end_ring, user_id, "answered")
+
+
+def declined(huddle_id, user_id) -> None:
+    _later(huddle_id, _end_ring, user_id, "declined")
+
+
+def _huddle(huddle_id):
+    return Huddle.objects.select_related("channel").filter(pk=huddle_id).first()
+
+
+def _others(channel, user_id) -> list[str]:
+    """The chat's other people who have huddles and do not block `user_id`."""
+    from origin.services import huddles  # noqa: PLC0415 - huddles imports this module
+    from origin.services.channel_scope import chat_member_rows  # noqa: PLC0415
+
+    ids = chat_member_rows(channel).exclude(user_id=user_id).values_list("user_id", flat=True)
+    return [uid for uid in block_effects.without_blockers(ids, user_id) if huddles.has_huddles(uid)]
+
+
+def _people(ids) -> dict:
+    """`{id: (name, words)}` for these users."""
+    rows = get_user_model().objects.filter(pk__in=ids).values_list("pk", "username", "language")
+    return {str(pk): (name or "Someone", _words(language)) for pk, name, language in rows}
+
+
+def _send(recipient_id, huddle, *, category, title, body, actor, card, ttl=None, urgency=None):
+    # Imported here: these load most of the app, and that needs `huddles`, which imports this.
+    from origin.services.webpush_dispatch import chat_url, queue_push  # noqa: PLC0415
+    from origin.services.webpush_gating import is_chat_muted  # noqa: PLC0415
+
+    channel = huddle.channel
+    if is_chat_muted(recipient_id, channel.id):
+        return False
+    delivery = {}
+    if ttl:
+        delivery["ttl"] = ttl
+    if urgency:
+        delivery["urgency"] = urgency
+    return queue_push(
+        recipient_id=recipient_id,
+        category=category,
+        title=title,
+        body=body,
+        url=chat_url(channel),
+        tag=f"huddle:{huddle.pk}",
+        actor=actor,
+        team_id=channel.team_id,
+        # The service worker reads `huddle` and the action's name: join, or dismiss.
+        card={
+            "huddle": {"huddleId": str(huddle.pk), "channelId": str(channel.id)},
+            "actions": [],
+            **card,
+        },
+        delivery=delivery,
+    )
+
+
+def _tell_started(huddle_id, starter_id) -> None:
+    huddle = _huddle(huddle_id)
+    if huddle is None or huddle.ended_at:
+        return
+    channel = huddle.channel
+    if not cache.add(f"huddle-told:{channel.id}:{starter_id}", 1, TOLD_SECONDS):
+        return
+    actor = get_user_model().objects.filter(pk=starter_id).first()
+    name = getattr(actor, "username", None) or "Someone"
+    ids = _others(channel, starter_id)
+    rings = channel.kind == ChannelKind.DM
+    for uid, (_, words) in _people(ids).items():
+        actions = [{"action": "join", "title": words["join"]}]
+        if rings:
+            sent = _send(
+                uid,
+                huddle,
+                category=RING,
+                title=words["ring"].format(name=name),
+                body="",
+                actor=actor,
+                card={
+                    "requireInteraction": True,
+                    "actions": [*actions, {"action": "dismiss", "title": words["not_now"]}],
+                },
+                ttl=RING_SECONDS,
+                urgency="high",
+            )
+            if sent:
+                cache.set(_rang_key(huddle.pk, uid), 1, _KEPT_SECONDS)
+        else:
+            _send(
+                uid,
+                huddle,
+                category=START,
+                title=words["start"].format(name=name),
+                body=channel.title or "",
+                actor=actor,
+                card={"silent": True, "actions": actions},
+                ttl=START_TTL_SECONDS,
+            )
+
+
+def _tell_missed(huddle_id) -> None:
+    from origin.services import huddles  # noqa: PLC0415 - huddles imports this module
+
+    huddle = _huddle(huddle_id)
+    if huddle is None or huddle.channel.kind != ChannelKind.DM or not huddle.started_at:
+        return
+    came = list(
+        huddle.participants.filter(joined_at__isnull=False)
+        .order_by("joined_at", "pk")
+        .values_list("user_id", flat=True)
+    )
+    # Two came: it was answered.
+    if len(came) != 1 or huddle.participants.filter(present=True).exists():
+        return
+    if not huddles.chats_with_calls().filter(pk=huddle.channel_id).exists():
+        return
+    caller_id = came[0]
+    if not cache.add(f"huddle-missed:{huddle.pk}", 1, _KEPT_SECONDS):
+        return
+    actor = get_user_model().objects.filter(pk=caller_id).first()
+    name = getattr(actor, "username", None) or "Someone"
+    for uid, (_, words) in _people(_others(huddle.channel, caller_id)).items():
+        if huddles.dismissed_ids(uid, [huddle.pk]):
+            continue
+        cache.delete(_rang_key(huddle.pk, uid))
+        _send(
+            uid,
+            huddle,
+            category=RING,
+            title=words["missed"].format(name=name),
+            body="",
+            actor=actor,
+            card={"silent": True},
+        )
+
+
+def _end_ring(huddle_id, user_id, how: str) -> None:
+    """Replace the ringing card of a person who was rung, once."""
+    key = _rang_key(huddle_id, user_id)
+    if not cache.get(key):
+        return
+    cache.delete(key)
+    huddle = _huddle(huddle_id)
+    if huddle is None:
+        return
+    other = (
+        huddle.participants.exclude(user_id=user_id)
+        .filter(joined_at__isnull=False)
+        .order_by("joined_at", "pk")
+        .select_related("user")
+        .first()
+    )
+    actor = other.user if other else None
+    for uid, (_, words) in _people([user_id]).items():
+        _send(
+            uid,
+            huddle,
+            category=RING,
+            title=words["with"].format(name=getattr(actor, "username", None) or "Someone"),
+            body=words[how],
+            actor=actor,
+            card={"silent": True},
+        )

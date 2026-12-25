@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 # How long the push service holds a message for a device that is asleep or offline (MIP-3667). A
 # day: a mention, a message, an inbox request or a reminder is still wanted when the laptop opens
-# again the same day. A push that is useless late (a ringing call) would need its own, short one.
+# again the same day. A push that is useless late (a ringing call) has its own, short one (`ttl`).
 PUSH_TTL_SECONDS = 24 * 60 * 60
 
 
@@ -100,7 +100,16 @@ class _PushSession(requests.Session):
         return super().post(url, data=data, json=json, **kwargs)
 
 
-def send_web_push(*, subscription_id, endpoint: str, p256dh: str, auth: str, payload: dict) -> None:
+def send_web_push(
+    *,
+    subscription_id,
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    payload: dict,
+    ttl: int = PUSH_TTL_SECONDS,
+    urgency: str | None = None,
+) -> None:
     """Best-effort single push. Never raises — push is fire-and-forget.
 
     Runs in a worker thread (see webpush_dispatch), so it manages its own
@@ -129,7 +138,12 @@ def send_web_push(*, subscription_id, endpoint: str, p256dh: str, auth: str, pay
                 "[webpush] deactivated subscription %s (endpoint not accepted)", subscription_id
             )
             return
-        topic = _topic(payload.get("tag"))
+        headers = {}
+        if topic := _topic(payload.get("tag")):
+            headers["Topic"] = topic
+        # RFC 8030: "high" asks the push service to wake a sleeping device now.
+        if urgency:
+            headers["Urgency"] = urgency
         webpush(
             subscription_info={
                 "endpoint": endpoint,
@@ -139,8 +153,8 @@ def send_web_push(*, subscription_id, endpoint: str, p256dh: str, auth: str, pay
             vapid_private_key=settings.WEBPUSH_VAPID_PRIVATE_KEY,
             vapid_claims={"sub": f"mailto:{settings.WEBPUSH_VAPID_ADMIN_EMAIL}"},
             timeout=10,
-            ttl=PUSH_TTL_SECONDS,
-            headers={"Topic": topic} if topic else None,
+            ttl=ttl,
+            headers=headers or None,
             requests_session=_PushSession(),
         )
     except WebPushException as exc:

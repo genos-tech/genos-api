@@ -56,6 +56,7 @@ APP_CARD_PATH = "/internal/broadcast/app-card"
 MEMBERSHIP_PATH = "/internal/membership/removed"
 USER_DISCONNECT_PATH = "/internal/user/disconnect"
 HUDDLE_PATH = "/internal/broadcast/huddle"
+HUDDLE_DISMISSED_PATH = "/internal/broadcast/huddle-dismissed"
 # Must match genos-sockets `utils/internal_auth`.
 TIMESTAMP_HEADER = "X-Genos-Timestamp"
 SIGNATURE_HEADER = "X-Genos-Signature"
@@ -809,6 +810,28 @@ def push_todo_changed(user_id, team_id=None) -> None:
         )
     except Exception:  # noqa: BLE001 — the to-do is saved; an observer must not break it
         logger.warning("sockets todo push could not be scheduled", exc_info=True)
+
+
+def push_huddle_dismissed(user_id, huddle_id) -> None:
+    """Tell `user_id`'s other devices that they declined a huddle's ringing, or closed its missed
+    notice (MIP-3895). To nobody else. Like `push_inbox_changed`."""
+    try:
+        if not settings.SOCKETS_INTERNAL_URL or not settings.SOCKETS_INTERNAL_SECRET:
+            return
+        payload = {"userId": str(user_id), "huddleId": str(huddle_id)}
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE,
+                f"user:{user_id}",
+                _post,
+                payload,
+                HUDDLE_DISMISSED_PATH,
+                "huddle-dismissed",
+            ),
+            robust=True,
+        )
+    except Exception:  # noqa: BLE001 - it is remembered; an observer must not break it
+        logger.warning("sockets huddle-dismissed push could not be scheduled", exc_info=True)
 
 
 def push_huddle(event: str, huddle, participants: list[dict]) -> None:

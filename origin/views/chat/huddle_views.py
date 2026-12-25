@@ -1,13 +1,14 @@
 """Huddles: calls inside a chat (MIP-3530).
 
     POST /api/v3/channels/{id}/huddle/join/   a token for the chat's huddle; starts one if none runs
-    GET  /api/v3/huddles/live/                the huddles running in my chats
+    GET  /api/v3/huddles/live/                the huddles running in my chats, and missed ones
+    POST /api/v3/huddles/{id}/dismiss/        "Not now" to a ringing one, or closes its notice
     POST /api/v3/huddles/{id}/stay/           "Stay": alone in a call, the time until it ends restarts
     POST /api/v3/huddles/webhook/             LiveKit tells who came, who left, and what ended
 
-All four answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
+All five answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
 
-While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), the first three also answer 404
+While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), all but the webhook also answer 404
 to whoever is not a member of one of them (the web app then shows no headset), join and stay answer
 404 in a chat of another team, and live lists only the calls of those teams. The webhook is not
 limited.
@@ -95,10 +96,31 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
 
 
 class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
+    """`huddles`: running now. `missed`: the direct-message ones of the last day that ended without
+    me. `dismissed`: those of `huddles` that I declined, so they do not ring again (MIP-3895)."""
+
     def get(self, request):
-        if not huddles.has_huddles(request.user.id):
+        user_id = request.user.id
+        if not huddles.has_huddles(user_id):
             raise Http404
-        return Response({"huddles": huddles.live_huddles(request.user.id)})
+        live = huddles.live_huddles(user_id)
+        return Response(
+            {
+                "huddles": live,
+                "missed": huddles.missed_huddles(user_id),
+                "dismissed": huddles.dismissed_ids(user_id, [h["huddleId"] for h in live]),
+            }
+        )
+
+
+class HuddleDismissView(_HuddleSwitch, AuthenticatedAPIView):
+    """204 for a member of the huddle's chat. Anyone else gets the answer of huddles that are off."""
+
+    def post(self, request, huddle_id):
+        user_id = request.user.id
+        if not (huddles.has_huddles(user_id) and huddles.dismiss(huddle_id, user_id)):
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class HuddleStayView(_HuddleSwitch, AuthenticatedAPIView):

@@ -409,6 +409,8 @@ def _queue_push(
     app_family=None,
     switch=None,
     message_id=None,
+    card=None,
+    delivery=None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, and the card for the
@@ -446,6 +448,9 @@ def _queue_push(
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
     It never affects WHO is pushed.
+
+    `card` adds to or replaces what the service worker is given (a huddle's buttons), and
+    `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
 
     The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
     and stays in the computer's own list, like the cards the open page raises.
@@ -491,6 +496,7 @@ def _queue_push(
         "icon": mark["icon"] if mark else _avatar_url(actor),
         **({"badge": mark["badge"]} if mark else {}),
         "actions": [{"action": "open", "title": "Open"}],
+        **(card or {}),
     }
     # An app that shows it for its linked browser is not told twice.
     apps = [app for app in apps if app not in with_app.values()]
@@ -509,6 +515,7 @@ def _queue_push(
             p256dh=sub["p256dh"],
             auth=sub["auth"],
             payload=payload,
+            **(delivery or {}),
         )
         if sub["device_id"] in with_app:
             held.append((sub["device_id"], with_app[sub["device_id"]], send))
@@ -529,6 +536,11 @@ def _queue_push(
             apps=apps,
         )
     return True
+
+
+# For a module that decides its own recipients and words (`huddle_notices`).
+queue_push = _queue_push
+chat_url = _chat_url
 
 
 def _submit(fn, **kwargs) -> None:

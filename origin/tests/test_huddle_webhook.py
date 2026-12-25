@@ -428,6 +428,7 @@ class LiveListTests(HookBase):
                     "channelKind": 2,
                     "teamId": str(self.team.team_id),
                     "startedAt": moment(NOW).isoformat().replace("+00:00", "Z"),
+                    "ageSeconds": mock.ANY,
                     "maxParticipants": 25,
                     "participants": [{"id": str(row.pk), "userId": str(self.user.id)}],
                 }
