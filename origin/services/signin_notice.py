@@ -51,7 +51,7 @@ _COPY: dict[str, dict] = {
             "subject": "New sign-in to your Genos account",
             "heading": "New sign-in",
             "body": (
-                "Your account was signed in to from a browser we have not seen before: "
+                "Somebody signed in to your account from a browser we have not seen before: "
                 "{browser}, {when} ({zone})."
             ),
         },
