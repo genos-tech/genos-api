@@ -205,7 +205,9 @@ def _coded_pixels(data: bytes) -> int:
             made_of.setdefault(item, set()).update(to)
     total = sum(coded.values())
     for item in canvases:
-        content = b"".join(data[start : min(end, start + 18)] for start, end in places.get(item, []))
+        content = b"".join(
+            data[start : min(end, start + 18)] for start, end in places.get(item, [])
+        )
         number = 4 if _number(content, 1, 1) & 1 else 2
         at = 4 if types[item] == b"grid" else 10
         canvas = _number(content, at, number) * _number(content, at + number, number)
