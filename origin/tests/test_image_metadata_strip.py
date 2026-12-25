@@ -135,7 +135,7 @@ class GateStripsTests(BaseAPITestCase):
             ("JPEG", "p.jpg", "image/jpeg"),
             ("PNG", "p.png", "image/png"),
             ("WEBP", "p.webp", "image/webp"),
-            ("HEIF", "p.heic", "application/octet-stream"),
+            ("HEIF", "p.heic", "image/jpeg"),  # stored as a JPEG
         ):
             upload, res = check_attachment_upload(self.user, _file(name, make_image(fmt)))
             self.assertIsNone(res, name)

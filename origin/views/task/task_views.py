@@ -2875,6 +2875,8 @@ class TaskAttachmentsView(AuthenticatedAPIView):
             if res:
                 return res
             attached_file, original_name = upload.file, upload.display_name
+            if upload.converted:  # the client's type is that of the file it sent
+                attached_type = upload.mime
 
         # Add only a new attachment
         if attachment_id != "" and int(attachment_id) == -1:
@@ -3770,6 +3772,7 @@ class TaskBodyAttachmentView(AuthenticatedAPIView):
                 "taskBodyAttachmentUrl": serializer.data["body_attachment_url"],
                 "tsCreated": serializer.data["ts_created_at"],
                 "tsUpdated": serializer.data["ts_updated_at"],
+                **upload.said(),
             }
             return Response(res, status=status.HTTP_200_OK)
 

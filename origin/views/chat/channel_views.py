@@ -2184,4 +2184,4 @@ class ChannelInlineUploadView(AuthenticatedAPIView):
         # SECURE_PROXY_SSL_HEADER.
         if request.headers.get("X-Forwarded-Proto") == "https" and url.startswith("http://"):
             url = "https://" + url[len("http://") :]
-        return Response({"url": url}, status=status.HTTP_201_CREATED)
+        return Response({"url": url, **upload.said()}, status=status.HTTP_201_CREATED)
