@@ -227,11 +227,21 @@ def effective_statuses(task_ids: Iterable[int], team_id) -> dict[int, Effective]
     ids = {int(i) for i in task_ids if i is not None}
     if not ids:
         return {}
-    asked = list(
+    return effective_statuses_of(
         TaskMaster.objects.filter(
             task_id__in=ids, team_id=team_id, is_deleted=False, is_init_task=False
-        ).values_list("task_id", "project_id", "status")
+        ),
+        team_id,
     )
+
+
+def effective_statuses_of(tasks, team_id) -> dict[int, Effective]:
+    """`effective_statuses` for the tasks of a queryset, in its order: for a caller that already
+    has the query, so their ids are not read first and sent back in the next one (a busy member
+    has thousands, MIP-3854).
+
+    `tasks` must already be `team_id`'s own live rows (`team_id`, not deleted, not a scaffold)."""
+    asked = list(tasks.values_list("task_id", "project_id", "status"))
     project_ids = {p for _, p, _ in asked if p is not None}
     verdicts = (
         ancestor_verdicts(project_rows(project_ids, team_id), only={t for t, _, _ in asked})
