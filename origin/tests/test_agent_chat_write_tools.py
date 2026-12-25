@@ -56,6 +56,7 @@ from origin.search_engine.agent.tools import (
     app_write_tools,
     get_app_tool,
 )
+from origin.search_engine.agent.tools.list_my_chats import PICK_ONE_NOTE
 from origin.search_engine.llm.types import FunctionCall
 from origin.search_engine.models import AgentRun, AgentStep
 from origin.services import chat_messages
@@ -1170,6 +1171,61 @@ class SwitchTests(ChatWriteBase):
                 SEND, {"chat_id": str(self.gm.id), "body_text": "hello"}
             )
         self.assertEqual(error, f"Unknown tool: {SEND}")
+
+
+class TwoChatsFitTests(ChatWriteBase):
+    """MIP-3522: the chat list says "ask which one" where a chat to write to is picked."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat(ChannelKind.GM, "design review web", self.me, self.sam)
+        self.chat(ChannelKind.GM, "design review mobile", self.me, self.ana)
+
+    def listed(self, args, **ctx):
+        return REGISTRY["list_my_chats"].run(args, self.ctx(**ctx))
+
+    def test_several_chats_carry_the_note(self):
+        result = self.listed({"query": "design review"})
+        self.assertEqual(len(result["chats"]), 2)
+        self.assertEqual(result["note"], PICK_ONE_NOTE)
+
+    def test_a_cut_page_carries_it(self):
+        result = self.listed({"query": "design review", "limit": 1})
+        self.assertEqual(len(result["chats"]), 1)
+        self.assertEqual(result["note"], PICK_ONE_NOTE)
+
+    def test_one_chat_carries_none(self):
+        self.assertNotIn("note", self.listed({"query": "design review web"}))
+
+    def test_a_connected_app_gets_none(self):
+        self.assertNotIn("note", self.listed({"query": "design review"}, surface="mcp"))
+
+    def test_with_the_switch_off_the_result_is_as_it_was(self):
+        with switches(False, False):
+            self.assertNotIn("note", self.listed({"query": "design review"}))
+
+    def test_the_note_reaches_the_model(self):
+        seen: list = []
+        script = [
+            [(None, FunctionCall(name="list_my_chats", args={"query": "design review"}))],
+            [("Which one?", None)],
+        ]
+
+        class Model:
+            def generate_step(self, messages, *_args, **_kwargs):
+                seen.append(str(messages))
+                yield from script.pop(0)
+
+        run = AgentRun.objects.create(
+            team_id=str(self.team.pk), user_id=str(self.me.id), query="q", status="running"
+        )
+        with (
+            mock.patch.object(controller, "_drive_loop", self.real_loop),
+            mock.patch.object(controller, "get_model_client", return_value=Model()),
+        ):
+            controller.run_agent("q", self.ctx(), lambda event: None, run_id=run.pk)
+        self.assertNotIn("do not pick one", seen[0])
+        self.assertIn("do not pick one", seen[1])
 
 
 class NobodyAttendsTests(ChatWriteBase):

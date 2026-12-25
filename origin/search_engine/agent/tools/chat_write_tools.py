@@ -86,7 +86,9 @@ EDIT_CHAT_MESSAGE = _tool(
         "Replace the text of one chat message the person wrote. REQUIRES USER APPROVAL: the card "
         "shows the old text and the new one. The old text is not kept, and nobody is notified. "
         "Send the whole new text, not only the change. Only when the person asks for it; never "
-        "for a message somebody else wrote, or a task's comment (`update_comment`)."
+        "for a message somebody else wrote, or a task's comment (`update_comment`). Never use it "
+        "to delete: do not blank a message or write 'deleted' in it; without a delete tool, say "
+        "you cannot delete it."
     ),
     {"message_id": _MESSAGE_ID, "body_text": {"type": "STRING", "description": _BODY}},
     ["message_id", "body_text"],
