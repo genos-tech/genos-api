@@ -49,6 +49,8 @@ def _passes(doc, clause):
         have = doc.get(field)
         have = have if isinstance(have, list) else [have]
         return any(value in wanted for value in have)
+    if kind == "exists":
+        return doc.get(body["field"]) not in (None, "", [])
     if kind == "range":
         ((field, bounds),) = body.items()
         value = doc.get(field) or ""
