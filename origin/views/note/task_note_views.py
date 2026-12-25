@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from apis.request_id import describe_exception, error_response
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine.acl_dirty import mark_projects_dirty
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
 from origin.services.archive import (
@@ -968,6 +969,9 @@ class TaskNoteMoveView(AuthenticatedAPIView):
             revoke_task_roles_on_move(moves=moves, target_project_id=target_task.project_id)
             # ... and a move to a project the author is on writes back what an earlier move ended.
             restore_task_roles_on_move(moves=moves, target_project_id=target_task.project_id)
+            # Refreshes the destination in search, the notes' summaries with it.
+            if any(old != target_task.project_id for _, old in moves):
+                mark_projects_dirty([target_task.project_id])
 
         res = {
             "noteType": NOTE_TYPE,
