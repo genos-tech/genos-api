@@ -216,8 +216,6 @@ def live_huddles(user_id) -> list[dict]:
 MISSED_FOR = timedelta(hours=24)
 MISSED_LIMIT = 5
 DISMISSED_SECONDS = 48 * 60 * 60
-# From asking to join until LiveKit says the person is in.
-CALLING_SECONDS = 2 * 60
 
 
 def _dismissed_key(huddle_id, user_id) -> str:
@@ -244,19 +242,6 @@ def been_in(user_id, huddle_ids) -> list[str]:
         left_at__isnull=False,
     )
     return [str(huddle_id) for huddle_id in rows.values_list("huddle_id", flat=True)]
-
-
-def _calling_key(huddle_id, user_id) -> str:
-    return f"huddle-calling:{huddle_id}:{user_id}"
-
-
-def _forget_dismissed(huddle) -> None:
-    """A new call: "Not now" was about the one before."""
-    # Imported here: it loads most of the app, and that loads this module.
-    from origin.services.channel_scope import chat_member_rows  # noqa: PLC0415
-
-    members = chat_member_rows(huddle.channel).values_list("user_id", flat=True)
-    cache.delete_many([_dismissed_key(huddle.pk, user_id) for user_id in members])
 
 
 def dismiss(huddle_id, user_id, device_id=None) -> bool:
@@ -493,6 +478,16 @@ def _open_huddle(channel) -> Huddle | None:
     return Huddle.objects.filter(channel=channel, ended_at__isnull=True).first()
 
 
+def _close_emptied_call(channel) -> None:
+    """A direct message called again after everybody left is a new call, with its own huddle: it
+    rings, and it can be missed. LiveKit keeps the old room a moment, and closes it itself."""
+    if channel.kind != ChannelKind.DM:
+        return
+    huddle = _open_huddle(channel)
+    if huddle and huddle.started_at and not huddle.participants.filter(present=True).exists():
+        end_huddle(huddle.pk, at=timezone.now())
+
+
 def _open_or_new(channel) -> Huddle | None:
     """The chat's huddle, made when there is none. Of two people who start at once, the database lets
     one row in and the other person reads it. None when that one ended in between."""
@@ -520,6 +515,7 @@ def join(channel, user) -> Joined:
             "huddle_too_many_connections", "You joined too often. Try again in a minute.", 429
         )
     _check_minutes(channel.team)
+    _close_emptied_call(channel)
     for _ in range(3):  # a huddle can end between reading it and joining it
         huddle = _open_or_new(channel)
         if huddle is None:
@@ -552,15 +548,11 @@ def join(channel, user) -> Joined:
         if not _may_still_join(participant, user):
             raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
         huddle.channel = channel
-        people = _people(huddle)
-        if channel.kind == ChannelKind.DM and not people:
-            # They are calling: what rings again when the huddle is the one of a minute ago.
-            cache.set(_calling_key(huddle.pk, user.pk), 1, CALLING_SECONDS)
         return Joined(
             huddle=huddle,
             participant=participant,
             token=livekit.join_token(huddle.room_name, str(participant.pk)),
-            people=people,
+            people=_people(huddle),
         )
     raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
 
@@ -757,16 +749,8 @@ def apply_connection(
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
         people = _people(huddle)
-        # A direct message that somebody joins while nobody is in it is a call to the other person,
-        # also when the huddle is the one of a minute ago: LiveKit keeps its room a moment. A
-        # connection that drops and comes back asked for no join, so it calls nobody.
-        # Read once, also at the first start: what was asked for is not left for a later reconnect.
-        asked = row.present and bool(cache.delete(_calling_key(huddle.pk, row.user_id)))
-        rings = first or (asked and len(people) == 1)
-        _told(huddle, STARTED if rings else UPDATED, people, until or since)
-        if rings:
-            if not first:
-                _forget_dismissed(huddle)
+        _told(huddle, STARTED if first else UPDATED, people, until or since)
+        if first:
             huddle_notices.started(huddle.pk, row.user_id)
         elif row.present:
             huddle_notices.answered(huddle.pk, row.user_id)
