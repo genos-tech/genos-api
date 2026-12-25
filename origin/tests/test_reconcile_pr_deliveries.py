@@ -32,7 +32,6 @@ from django.test import TestCase, override_settings
 
 from origin.models.common.github_app_models import GithubAppInstallationTeam
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_delivery_models import (
@@ -438,16 +437,13 @@ class TestReconcileFailsLoudOnARealFault(ReconcileCase):
 
 
 class TestReconcileWritesOnlyForTheTeamsTheAppServes(ReconcileCase):
-    def test_an_old_row_adds_no_team(self):
-        # Only the App's links choose the teams; a leftover row is ignored.
+    def test_a_team_without_the_apps_link_is_not_written(self):
+        # Only the App's links choose the teams.
         second = TeamMaster.objects.create(
             team_name="Second", team_email="second@team.com", owner=self.user
         )
         for team in (self.team, second):
             TeamMembers.objects.get_or_create(team=team, attendee=self.user)
-        GithubWebhookRegistration.objects.update_or_create(
-            owner="owner", repo="repo", defaults={"hook_id": 1, "registered_by": self.user}
-        )
         project = ProjectMaster.objects.create(
             team=second,
             project_name="Second Project",

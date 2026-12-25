@@ -34,6 +34,8 @@ PUSHED = {
     "ai_app_todo_deleted",
     "chats",
     "comments",
+    "huddle_ring",
+    "huddle_start",
     "inbox",
     "mention_chat",
     "mention_note",
@@ -54,7 +56,8 @@ class PushCategoriesContractTests(SimpleTestCase):
         self.assertEqual(set(webpush_gating._PUSH_DEFAULTS), PUSHED)
 
     def test_no_card_is_asked_to_stay_until_it_is_dismissed(self):
-        """Every card goes away by itself, a push's like a page's."""
+        """Every card goes away by itself, a push's like a page's. The one that stays is a ringing
+        huddle's, which asks for it itself (`test_huddle_notices`)."""
         sub = {"id": 1, "endpoint": "e", "p256dh": "p", "auth": "a", "device_id": "d"}
         with (
             patch.object(webpush_dispatch, "should_push", return_value=True),

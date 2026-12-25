@@ -25,6 +25,7 @@ URL shape (see plan §2):
     POST   /api/v3/channels/{id}/huddle/join/             start or join: a LiveKit token
     GET    /api/v3/huddles/live/                          the huddles running in my chats
     POST   /api/v3/huddles/{id}/stay/                     alone in a call: keep it open
+    POST   /api/v3/huddles/{id}/dismiss/                  "Not now" to a ringing huddle
     POST   /api/v3/huddles/webhook/                       LiveKit's events (signed, not a person)
 
   Messages
@@ -96,6 +97,7 @@ from origin.views.chat.channel_views import (
 from origin.views.chat.channels_changed_views import ChannelsChangedView
 from origin.views.chat.draft_views import ChatDraftListView, ChatDraftView
 from origin.views.chat.huddle_views import (
+    HuddleDismissView,
     HuddleJoinView,
     HuddleStayView,
     HuddleWebhookView,
@@ -224,6 +226,11 @@ urlpatterns = [
         "api/v3/huddles/<uuid:huddle_id>/stay/",
         HuddleStayView.as_view(),
         name="v3_huddle_stay",
+    ),
+    path(
+        "api/v3/huddles/<uuid:huddle_id>/dismiss/",
+        HuddleDismissView.as_view(),
+        name="v3_huddle_dismiss",
     ),
     path("api/v3/huddles/webhook/", HuddleWebhookView.as_view(), name="v3_huddle_webhook"),
     path(

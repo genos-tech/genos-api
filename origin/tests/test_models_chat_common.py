@@ -29,7 +29,7 @@ NOTE on observed-vs-documented behavior (asserting ACTUAL code, not prose):
 from datetime import date
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
 
@@ -49,10 +49,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.notification_models import NotificationPreference
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.usage_models import ModelUsageCounter
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubWebhookRegistration,
-)
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster
 
 User = get_user_model()
@@ -558,8 +555,8 @@ class ToDoModelTests(_Fixtures):
 
 
 # ===========================================================================
-# Common models: TeamMembers, ConnectedAccount, GithubWebhookRegistration,
-# NotificationPreference, ModelUsageCounter
+# Common models: TeamMembers, ConnectedAccount, NotificationPreference,
+# ModelUsageCounter
 # ===========================================================================
 class TeamMembersTests(_Fixtures):
     def test_uniq_team_member(self):
@@ -651,48 +648,6 @@ class ConnectedAccountTests(_Fixtures):
             access_token_encrypted="enc",
         )
         self.assertIn("gh-777", str(ca2))
-
-
-class GithubWebhookRegistrationTests(_Fixtures):
-    def test_unique_per_repo(self):
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="widgets", hook_id=1, registered_by=self.user
-        )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                GithubWebhookRegistration.objects.create(owner="acme", repo="widgets", hook_id=2)
-
-    def test_registered_by_set_null_on_user_delete(self):
-        u = User.objects.create_user(username="hook", email="hook@example.com", password="pw")
-        reg = GithubWebhookRegistration.objects.create(
-            owner="acme", repo="gizmos", hook_id=5, registered_by=u
-        )
-        u.delete()
-        reg.refresh_from_db()
-        self.assertIsNone(reg.registered_by_id)
-
-    def test_str_format(self):
-        reg = GithubWebhookRegistration.objects.create(owner="acme", repo="parts", hook_id=99)
-        self.assertEqual(str(reg), "acme/parts (hook#99)")
-
-    def test_a_row_inserted_without_the_secret_columns_takes_their_defaults(self):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO origin_githubwebhookregistration"
-                " (id, owner, repo, hook_id, registered_by_id, ts_created_at)"
-                " VALUES (gen_random_uuid(), 'old', 'release', 1, %s, now())",
-                [self.user.pk],
-            )
-        reg = GithubWebhookRegistration.objects.get(owner="old")
-        self.assertTrue(reg.accepts_shared_secret)
-        self.assertIsNone(reg.secret)
-
-    def test_the_key_rotation_covers_its_secret(self):
-        # As long as the table exists.
-        from origin.management.commands import rotate_field_keys
-
-        found = {(m._meta.label, n) for m, n, _ in rotate_field_keys.encrypted_columns()}
-        self.assertIn(("origin.GithubWebhookRegistration", "secret"), found)
 
 
 class NotificationPreferenceTests(_Fixtures):

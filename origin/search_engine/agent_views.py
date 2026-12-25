@@ -299,6 +299,13 @@ def _task_session_of(team_id: str, user_id: str, task_id: int) -> AgentSession |
     )
 
 
+# The conversation an answer belongs to, told with the first byte. `done` says it too, but an answer
+# that is stopped, breaks off, fails or waits for an approval sends no `done`, and the next question
+# would then start a new conversation while the earlier one is still on the screen. A header and not
+# an event: the NDJSON vocabulary is frozen (test_agent_event_contract).
+SESSION_HEADER = "X-Genos-Session"
+
+
 def _get_or_create_session(
     session_id_str: str | None,
     team_id: str,
@@ -2137,6 +2144,8 @@ class AgentAskView(AuthenticatedAPIView):
         response = StreamingHttpResponse(stream, content_type="application/x-ndjson")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        if session:
+            response[SESSION_HEADER] = str(session.session_id)
         return response
 
 
@@ -2859,6 +2868,8 @@ class AgentDecideView(AuthenticatedAPIView):
         response = StreamingHttpResponse(stream, content_type="application/x-ndjson")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        if run.session_id:
+            response[SESSION_HEADER] = str(run.session_id)
         return response
 
 
