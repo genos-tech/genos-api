@@ -212,6 +212,10 @@ def drop_in_team_access(team_id, attendee_id) -> None:
 
     revoke_team_api_keys(team_id, attendee_id)
 
+    from origin.services import webhook_reach
+
+    webhook_reach.pause_if_not_managing(team_id, attendee_id)
+
 
 def revoke_team_api_keys(team_id, user_id, *, by: str = "left_team") -> int:
     """Revoke every live key `user_id` holds that is bound to `team_id`.

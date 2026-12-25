@@ -56,6 +56,7 @@ from origin.models.common.webhook_models import (
     WebhookDelivery,
     WebhookEndpoint,
 )
+from origin.services import webhook_reach
 from origin.services.project_statuses import custom_status_ref
 
 log = logging.getLogger("origin.webhooks")
@@ -186,7 +187,9 @@ def _endpoints_for_transaction() -> _CommitEndpoints:
 def _active_endpoints(team_id, read: dict | None) -> list:
     if read is not None and team_id in read:
         return read[team_id]
-    endpoints = list(WebhookEndpoint.objects.filter(team_id=team_id, is_active=True))
+    endpoints = webhook_reach.running(
+        team_id, list(WebhookEndpoint.objects.filter(team_id=team_id, is_active=True))
+    )
     if read is not None:
         read[team_id] = endpoints
     return endpoints
@@ -204,7 +207,8 @@ def enqueue_event(
 
     `scope` is `{"project_id": …}` / `{"channel_id": …}` describing the
     object the event is about, matched against each endpoint's filters by
-    `WebhookEndpoint.subscribes_to`. Resolved by the caller because the
+    `WebhookEndpoint.subscribes_to`, and against what the endpoint's maker
+    may see (`webhook_reach`). Resolved by the caller because the
     caller has the object; this function only ever sees ids.
 
     `endpoints_read` is a `{team_id: endpoints}` shared by the events of one commit, filled
@@ -215,9 +219,10 @@ def enqueue_event(
     `CronCommand` treats ERROR on the `origin` logger as a failed run.
     """
     try:
-        endpoints = [
+        wanted = [
             e for e in _active_endpoints(team_id, endpoints_read) if e.subscribes_to(event, scope)
         ]
+        endpoints = webhook_reach.allowed(wanted, event, scope)
         if not endpoints:
             return
         WebhookDelivery.objects.bulk_create(

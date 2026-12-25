@@ -619,6 +619,10 @@ def delete_account(user) -> dict:
         # (and any team that died with them) change what members see.
         for team_id in {*solo_team_ids, *left_team_ids}:
             change_feed.bump_team(team_id)
+        from origin.services import webhook_reach
+
+        for team_id in left_team_ids:
+            webhook_reach.pause_if_not_managing(team_id, user.pk)
 
         # Every key, not just team-bound ones: the person is gone, so
         # nothing may act as them. `is_active=False` below already makes

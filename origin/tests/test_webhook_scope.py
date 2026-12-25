@@ -45,6 +45,7 @@ def _endpoint(team, events, *, project_ids=None, channel_ids=None):
         events=events,
         project_ids=project_ids or [],
         channel_ids=channel_ids or [],
+        created_by=team.owner,
     )
     e.set_secret(generate_secret())
     e.save()
