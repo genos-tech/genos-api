@@ -333,6 +333,13 @@ class MissedListTests(HuddleMixin, BaseAPITestCase):
     def missed(self, person=None):
         return self.as_user(person or self.user2).get(LIVE_URL).json()["missed"]
 
+    def test_it_is_listed_as_soon_as_everybody_left(self):
+        row = self.enter(self.user, self.dm)
+        self.leave(row, at=NOW + 40)
+        self.assertIsNone(Huddle.objects.get(pk=row.huddle_id).ended_at)
+        missed = self.as_user(self.user2).get(LIVE_URL).json()["missed"]
+        self.assertEqual([m["huddleId"] for m in missed], [str(row.huddle_id)])
+
     def test_an_unanswered_direct_message_is_listed_for_the_other_person(self):
         row = self.call()
         (entry,) = self.missed()

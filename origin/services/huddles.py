@@ -275,7 +275,10 @@ def dismiss(huddle_id, user_id, device_id=None) -> bool:
 
 def missed_huddles(user_id) -> list[dict]:
     """The direct-message huddles of the last day that ended without `user_id`, newest first. Never
-    one from a person they block."""
+    one from a person they block.
+
+    One that everybody has left counts as ended: LiveKit keeps its room a moment, and a page that
+    opens then must not find nothing."""
     chats = chats_with_calls().filter(_member_q(user_id), kind=ChannelKind.DM)
     if settings.HUDDLES_ONLY_TEAMS is not None:
         chats = chats.filter(team_id__in=settings.HUDDLES_ONLY_TEAMS)
@@ -283,11 +286,12 @@ def missed_huddles(user_id) -> list[dict]:
     theirs = came.exclude(user_id=user_id)
     if blocked := block_effects.blocked_ids(user_id):
         theirs = theirs.exclude(user_id__in=blocked)
+    somebody = HuddleParticipant.objects.filter(huddle_id=OuterRef("pk"), present=True)
     rows = list(
         Huddle.objects.filter(
+            Q(ended_at__isnull=False) | ~Exists(somebody),
             ~Exists(came.filter(user_id=user_id)),
             Exists(theirs),
-            ended_at__isnull=False,
             started_at__gte=timezone.now() - MISSED_FOR,
             channel_id__in=chats.values("id"),
         )
@@ -301,7 +305,7 @@ def missed_huddles(user_id) -> list[dict]:
             "huddleId": str(row["pk"]),
             "channelId": str(row["channel_id"]),
             "callerId": str(row["caller"]),
-            "endedAt": row["ended_at"],
+            "endedAt": row["ended_at"] or timezone.now(),
         }
         for row in rows
         if str(row["pk"]) not in hidden
