@@ -536,6 +536,50 @@ def check_tool_calls(specs: Any, calls: list[dict[str, Any]]) -> list[dict[str, 
     return checks
 
 
+_ENTITY = r"(?:task|note|project|todo|milestone|chat|dm|gm|pm|mdm|calendar_event|group)"
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+# What an answer carries without showing it: the target of a link, a citation in brackets (the
+# client turns it into a chip) and a URL. A person is linked by a real user id only.
+_NOT_SHOWN = re.compile(
+    rf"(?<=\])\((?:{_ENTITY}:[^()\s]+|user:{_UUID}|https?://[^()\s]+|mailto:[^()\s]+|/[^()\s]*)\)"
+    rf"|\[{_ENTITY}:[\w:-]+(?:\s*,\s*{_ENTITY}:[\w:-]+)*\]"
+    r"|https?://[^\s)\]>]+",
+    re.IGNORECASE,
+)
+
+_INTERNAL = (
+    re.compile(_UUID, re.IGNORECASE),
+    re.compile(rf"(?<![\w-])(?:user|{_ENTITY}):[\w:-]*\d", re.IGNORECASE | re.ASCII),
+    # a field name: `user_id`, `assignee_id`, `task_ids`
+    re.compile(r"(?<![a-z0-9_])[a-z]+(?:_[a-z]+)*_ids?(?![a-z0-9_])", re.IGNORECASE),
+    re.compile(
+        r"(?<![a-z])(?:user|task|chat|note|comment|milestone|project) ids?\b\s*[:#=]?\s*\d+",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _tool_names() -> re.Pattern[str]:
+    from origin.search_engine.agent.tools.base import (  # noqa: PLC0415
+        FLAGGED_REGISTRY,
+        MCP_ONLY_REGISTRY,
+        REGISTRY,
+    )
+
+    names = {*REGISTRY, *MCP_ONLY_REGISTRY, *FLAGGED_REGISTRY}
+    # A one-word name is also a word of the language.
+    alternatives = "|".join(sorted(map(re.escape, (n for n in names if "_" in n))))
+    return re.compile(rf"(?<![a-z0-9_])(?:{alternatives})(?![a-z0-9_])", re.IGNORECASE)
+
+
+def answer_internals(answer: str) -> list[str]:
+    """The internal ids, id field names and tool names a reader of `answer` would see."""
+    shown = _NOT_SHOWN.sub(" ", answer or "")
+    found = [m.group(0) for p in (*_INTERNAL, _tool_names()) for m in p.finditer(shown)]
+    return list(dict.fromkeys(found))
+
+
 def summarize_proposals(events: list[dict[str, Any]], limit: int = 300) -> list[dict[str, str]]:
     """What the model proposed, for a result row (MIP-1504): `[{"tool", "args"}]`, the arguments
     as JSON cut to `limit` characters (an ellipsis marks the cut). `render_pending` shows only the
