@@ -519,7 +519,7 @@ def shared_projects_by_team(user_id, team_id) -> dict[str, list[int]]:
     if not ids:
         return {}
     rows = (
-        ProjectMaster.objects.filter(project_id__in=ids, is_deleted=False, team_id__isnull=False)
+        ProjectMaster.objects.filter(project_id__in=ids, is_deleted=False, team__is_deleted=False)
         .exclude(team_id=team_id)
         .values_list("team_id", "project_id")
     )
@@ -527,6 +527,51 @@ def shared_projects_by_team(user_id, team_id) -> dict[str, list[int]]:
     for owner_team_id, project_id in rows:
         by_team.setdefault(str(owner_team_id), []).append(project_id)
     return by_team
+
+
+def shared_projects_open_from(user_id, team_id) -> dict[str, list[int]]:
+    """`shared_projects_by_team`, for a person who is a live member of `team_id`: what they can
+    open there of another team's projects."""
+    projects = shared_projects_by_team(user_id, team_id)
+    if not projects:
+        return {}
+    live, is_member = team_standing(team_id, user_id)
+    return projects if live and is_member else {}
+
+
+def is_open_from_team(user_id, team_id, owner_team_id, project_id) -> bool:
+    """Is this project of `owner_team_id` one the person can open in `team_id`, through a share?"""
+    projects = shared_projects_open_from(user_id, team_id)
+    return project_id in projects.get(str(owner_team_id), ())
+
+
+def shared_task_notes_q(user_id, team_id) -> Q | None:
+    """The task notes of other teams' projects that the person can open in `team_id`, as a filter
+    on `TaskNoteMaster`; None when there is no shared project. A note on no task, a note of a
+    deleted task and a note filed under a third team are not among them."""
+    condition = None
+    for owner_team_id, project_ids in shared_projects_open_from(user_id, team_id).items():
+        one = Q(
+            team=owner_team_id,
+            project__in=project_ids,
+            task__project__in=project_ids,
+            task__is_deleted=False,
+        )
+        condition = one if condition is None else condition | one
+    return condition
+
+
+def team_note_rows_q(user_id, team_id) -> Q:
+    """A team's stars and opened notes (`team`, `note_type`, `note_id`): those filed under it, and
+    those on a task note of a shared project, which are filed under the team that owns it."""
+    from origin.models.note.task_note_models import TaskNoteMaster
+
+    condition = Q(team=team_id)
+    shared = shared_task_notes_q(user_id, team_id)
+    if shared is None:
+        return condition
+    notes = TaskNoteMaster.objects.filter(shared).values("note_id")
+    return condition | Q(note_type=2, note_id__in=notes)
 
 
 def guest_visible_user_ids(team_id, user_id) -> set:

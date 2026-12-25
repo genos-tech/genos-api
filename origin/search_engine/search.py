@@ -734,6 +734,7 @@ def search(
             base_filter=base_filter,
             for_agent=for_agent,
             team_id=team_id,
+            user_id=user_id,
         )
 
     # --- Note containers (MIP-839): the path, for those who may see it. ---
@@ -2100,15 +2101,17 @@ def _display_id_number(entity: dict) -> int:
     return int(tail) if tail.isdigit() else 0
 
 
-def _former_task_ids(typed: str, team_id: str | None) -> set[str]:
-    """The ids (as indexed) of the team's tasks that were `typed` before a move. Who may see them
-    is still the index filters' call."""
+def _former_task_ids(typed: str, team_id: str | None, user_id: str | None = None) -> set[str]:
+    """The ids (as indexed) of the tasks that were `typed` before a move, in the team and in the
+    teams whose projects the searcher can open there. Who may see them is still the index
+    filters' call."""
     code, _, number = typed.rpartition("-")
     if not team_id or not number or len(number) > 9:
         return set()
     from origin.services.task_number_alias import former_task_ids  # noqa: PLC0415
 
-    return {str(task_id) for task_id in former_task_ids(code, int(number), team_id)}
+    teams = [team_id, *sorted(_projects_of_other_teams(team_id, user_id))]
+    return {str(i) for team in teams for i in former_task_ids(code, int(number), team)}
 
 
 def _pin_display_id_matches(
@@ -2120,6 +2123,7 @@ def _pin_display_id_matches(
     base_filter: list[dict],
     for_agent: bool,
     team_id: str | None = None,
+    user_id: str | None = None,
 ) -> list[dict]:
     """Put the tasks (and milestones) whose display id the query is, or
     starts with, ahead of everything else: the exact id first, then the
@@ -2155,7 +2159,7 @@ def _pin_display_id_matches(
         # carry only the current id, so ask the database who held it and fetch
         # those tasks under the SAME team and access filters.
         try:
-            former = _former_task_ids(typed, team_id)
+            former = _former_task_ids(typed, team_id, user_id)
             if former:
                 body["query"] = {
                     "bool": {
@@ -2653,9 +2657,18 @@ def _graph_expand(
     if not src_score:
         return grouped
 
+    # The team's own dependencies, and those inside the projects shared with it.
+    edges_of = Q(team_id=team_id)
+    for owner_team_id, project_ids in _projects_of_other_teams(team_id, user_id).items():
+        edges_of |= Q(
+            team_id=owner_team_id,
+            blocker_task__project_id__in=project_ids,
+            blocked_task__project_id__in=project_ids,
+        )
+
     def _fetch_edges(ids: list[int]):
         return (
-            TaskDependency.objects.filter(team_id=team_id)
+            TaskDependency.objects.filter(edges_of)
             .filter(Q(blocker_task_id__in=ids) | Q(blocked_task_id__in=ids))
             .values_list("blocker_task_id", "blocked_task_id")
         )
