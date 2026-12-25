@@ -4,8 +4,6 @@ Every other webhook test is a `TestCase`, which is always inside a transaction; 
 edit is not, so these commit for real. One user action is one delivery per endpoint.
 """
 
-from unittest import mock
-
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework.test import APIClient
@@ -53,10 +51,6 @@ class _Base(CheapFlushTransactionTestCase):
         self.client = APIClient()
         token = RefreshToken.for_user(self.user).access_token
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
-        # Indexing and GitHub registration are not what these tests are about.
-        patcher = mock.patch("origin.views.task.task_views.ensure_webhooks_for_links")
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def events(self):
         return list(WebhookDelivery.objects.order_by("pk").values_list("event", flat=True))

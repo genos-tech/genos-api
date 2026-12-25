@@ -40,6 +40,7 @@ from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext
 from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.services.task_fields import TASK_BODY_FIELDS
 from origin.services.task_status_values import FINISHED_STATUSES
 
 _INACTIVE_STATUSES = list(FINISHED_STATUSES)
@@ -91,6 +92,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
         )
         .exclude(status__in=_INACTIVE_STATUSES)
         .select_related("project")
+        .defer(*TASK_BODY_FIELDS)
     )
     if not_open:
         my_open_tasks = [t for t in my_open_tasks if t.task_id not in not_open]
@@ -113,6 +115,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
     blocked_rows = (
         TaskDependency.objects.filter(blocked_task_id__in=my_task_ids)
         .select_related("blocker_task", "blocker_task__project")
+        .defer(*(f"blocker_task__{name}" for name in TASK_BODY_FIELDS))
         .exclude(blocker_task__is_deleted=True)
     )
     # Edges where one of MY tasks is BLOCKING → the OTHER side is the
@@ -120,6 +123,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:  # noqa: ARG
     blocking_rows = (
         TaskDependency.objects.filter(blocker_task_id__in=my_task_ids)
         .select_related("blocked_task", "blocked_task__project")
+        .defer(*(f"blocked_task__{name}" for name in TASK_BODY_FIELDS))
         .exclude(blocked_task__is_deleted=True)
     )
 

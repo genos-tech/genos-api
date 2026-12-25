@@ -32,9 +32,10 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo
 from origin.tests.github_pull_fakes import pull
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.utils.scope_guards import can_access_task
@@ -350,6 +351,7 @@ class TestBatchEndpointsDropADeletedTask(DeletedTaskBase):
         self.assertEqual(velocity(gone), 0)
 
 
+@override_settings(**APP_SETTINGS)
 class TestGithubBatchDropsADeletedTask(DeletedTaskBase):
     def setUp(self):
         super().setUp()
@@ -364,9 +366,7 @@ class TestGithubBatchDropsADeletedTask(DeletedTaskBase):
             scopes=["repo"],
             access_token_encrypted="placeholder",
         )
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="rocket", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/rocket", linked_by=self.user)
 
     def tearDown(self):
         cache.clear()

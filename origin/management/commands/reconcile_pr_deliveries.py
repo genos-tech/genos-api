@@ -9,8 +9,8 @@ retry it, and nothing in Genos noticed: the delivery row stayed `open`,
 the task never auto-closed, and (because `_other_open_prs` waits for every
 linked PR) the stale row held the task's LATER merges open too.
 
-For every registered repo this asks GitHub about each PR that Genos still
-believes is open and, if it has closed, applies what the webhook would have
+For every repo the GitHub App covers this asks GitHub about each PR that Genos
+still believes is open and, if it has closed, applies what the webhook would have
 done, through the same `apply_pull_request`: the delivery rows take the PR's
 state, and a merge closes the tasks it finished (same tenant scope, same
 `auto_close_on_pr_merge` opt-in, same wait for every linked PR).
@@ -21,20 +21,17 @@ Deliberately narrow, so it only ever acts on a transition:
   re-close, every run, a task somebody reopened.
 * `unknown` rows (backfilled, or linked by a user with no GitHub
   connection) are left alone: they would close old tasks in bulk.
-* With `GITHUB_APP_ENABLED`, a repo the GitHub App covers (an active installation linked to a
-  team lists it, MIP-2194) is read with a read-only installation token for that one repo, and
-  needs no `GithubWebhookRegistration` row: the repos watched are the registrations plus the
-  repositories of the linked installations. Any other repo, and a covered one whose token cannot
-  be minted, is read with the registrar's token (`hook_admin_headers`), the one the hook was
-  installed with. A repo with neither is skipped with a WARNING, not an ERROR, or one revoked token
-  would fail the cron on every run; its tasks stay open until someone reconnects.
-* The teams a repo's PR state is applied for are the teams the App serves for it plus, while a
-  registration row exists, the registrar's teams (what the legacy hook wrote for): each is a scope
-  its own path already authorizes.
+* The repos are the ones an active installation of the GitHub App linked to a team lists
+  (`app_repos`, MIP-2194), each read with a read-only installation token for that one repo. A repo
+  whose token cannot be minted is skipped with a WARNING, not an ERROR, or one broken installation
+  would fail the cron on every run.
+* The teams a repo's PR state is applied for are the teams the App serves for it
+  (`app_team_ids_for_repo`), as for a live event.
+* With `GITHUB_APP_ENABLED` off there is nothing to watch, and nothing is done.
 * GitHub answering 401 / 403 / 429 (or erroring, or not answering) stops
   that repo for this run; the next run tries again. Other repos go on.
 
-With `GITHUB_APP_ENABLED` it first asks the GitHub App's deliveries API to redeliver the App
+It first asks the GitHub App's deliveries API to redeliver the App
 webhook's transient failures (`github_app_redeliver`, MIP-2088; needs the App's secrets on this
 service) and prunes the replay-guard rows.
 
@@ -54,7 +51,6 @@ import logging
 import requests
 
 from origin.management.cron_command import CronCommand
-from origin.models.common.user_models import GithubWebhookRegistration
 from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliveryState
 from origin.services import github_app
 from origin.services import pr_merge_readiness as readiness
@@ -62,12 +58,8 @@ from origin.services.github_app_redeliver import redeliver_failed_deliveries
 from origin.services.github_app_webhook import app_team_ids_for_repo, prune_deliveries
 from origin.services.github_credential import installation_token
 from origin.services.github_watched_repos import app_repos
-from origin.services.github_webhooks import GITHUB_API_BASE, github_api_headers, hook_admin_headers
-from origin.views.common.github_views import (
-    _invalidate_pr_caches,
-    _repo_team_ids,
-    apply_pull_request,
-)
+from origin.services.github_webhooks import GITHUB_API_BASE, github_api_headers
+from origin.views.common.github_views import _invalidate_pr_caches, apply_pull_request
 
 log = logging.getLogger(__name__)
 
@@ -95,23 +87,8 @@ class Command(CronCommand):
         self._redeliver_app_failures(dry_run=dry_run)
         totals = {"repos": 0, "checked": 0, "still_open": 0, "closed": 0, "tasks": 0, "nudges": 0}
         self._nudge_budget = [MAX_NUDGES_PER_RUN]
-        seen: set[tuple[str, str]] = set()
-        registrations = {}
-        for registration in GithubWebhookRegistration.objects.order_by("owner", "repo"):
-            registrations.setdefault(
-                (registration.owner.lower(), registration.repo.lower()), registration
-            )
-        # The registered repos first (their stored spelling), then the repos only the App lists.
-        watched = [(r.owner, r.repo, r) for r in registrations.values()]
-        watched += [
-            (owner, repo, None) for owner, repo in app_repos() if (owner, repo) not in registrations
-        ]
-        for owner, repo, registration in watched:
-            key = (owner.lower(), repo.lower())
-            if key in seen:
-                continue
-            seen.add(key)
-            self._reconcile_repo(owner, repo, registration, totals, dry_run=dry_run)
+        for owner, repo in app_repos():
+            self._reconcile_repo(owner, repo, totals, dry_run=dry_run)
         prefix = "[dry-run] " if dry_run else ""
         self.stdout.write(
             f"{prefix}reconcile_pr_deliveries: repos={totals['repos']} "
@@ -134,7 +111,7 @@ class Command(CronCommand):
             log.warning("reconcile_pr_deliveries: App redelivery skipped: %s", exc)
             return
         except Exception as exc:  # noqa: BLE001
-            # A recovery aid: whatever goes wrong (a database error while pruning), the legacy
+            # A recovery aid: whatever goes wrong (a database error while pruning), the
             # reconcile below still runs. The type only: a message can quote a query.
             log.warning(
                 "reconcile_pr_deliveries: App redelivery step failed: %s", type(exc).__name__
@@ -147,41 +124,23 @@ class Command(CronCommand):
         )
 
     @staticmethod
-    def _team_ids(owner: str, repo: str, registration) -> tuple[list, set]:
-        """The teams to apply this repo's PR state for, and the teams the App serves for it."""
-        app_teams = app_team_ids_for_repo(owner, repo)
-        team_ids = list(app_teams)
-        if registration is not None:
-            for team_id in _repo_team_ids(owner, repo):
-                if team_id not in app_teams:
-                    team_ids.append(team_id)
-        return team_ids, app_teams
-
-    @staticmethod
-    def _headers(owner: str, repo: str, registration, app_teams: set):
-        """The headers to read this repo with: an installation token when the App covers it, else
-        (or when no token can be minted) the registrar's token. None = nothing to read it with."""
-        if app_teams:
-            try:
-                token = installation_token(owner, repo, app_teams)
-            except Exception as exc:  # noqa: BLE001 - a bad App key or a DB error must not stop the run
-                log.warning(
-                    "reconcile_pr_deliveries: installation token unavailable for %s/%s (%s)",
-                    owner,
-                    repo,
-                    type(exc).__name__,
-                )
-                token = None
-            if token:
-                return github_api_headers(token)
-        if registration is None:
+    def _headers(owner: str, repo: str, team_ids: list):
+        """The headers to read this repo with, from an installation token, or None when no token
+        can be minted."""
+        try:
+            token = installation_token(owner, repo, team_ids)
+        except Exception as exc:  # noqa: BLE001 - a bad App key or a DB error must not stop the run
+            log.warning(
+                "reconcile_pr_deliveries: installation token unavailable for %s/%s (%s)",
+                owner,
+                repo,
+                type(exc).__name__,
+            )
             return None
-        return hook_admin_headers(None, registration)
+        return github_api_headers(token) if token else None
 
-    def _reconcile_repo(
-        self, owner: str, repo: str, registration, totals: dict, *, dry_run: bool
-    ) -> None:
-        team_ids, app_teams = self._team_ids(owner, repo, registration)
+    def _reconcile_repo(self, owner: str, repo: str, totals: dict, *, dry_run: bool) -> None:
+        team_ids = list(app_team_ids_for_repo(owner, repo))
         if not team_ids:
             return
         numbers = list(
@@ -199,7 +158,7 @@ class Command(CronCommand):
         if not numbers:
             return
         totals["repos"] += 1
-        headers = self._headers(owner, repo, registration, app_teams)
+        headers = self._headers(owner, repo, team_ids)
         if headers is None:
             log.warning(
                 "reconcile_pr_deliveries: no usable GitHub token for %s/%s; "
@@ -236,7 +195,7 @@ class Command(CronCommand):
                 )
                 return
             if not resp.ok:
-                # 404: the PR (or the registrar's access to it) is gone.
+                # 404: the PR (or the installation's access to it) is gone.
                 log.warning(
                     "reconcile_pr_deliveries: GitHub answered %s for %s/%s#%s; skipped",
                     resp.status_code,
@@ -281,9 +240,9 @@ class Command(CronCommand):
                     "on GitHub"
                 )
                 continue
-            # The registration, not the REST body, names the repo: a renamed
+            # The installation's list, not the REST body, names the repo: a renamed
             # repo answers with its new name in `html_url`, and the delivery
-            # rows and the tenant scope are keyed by the registered one.
+            # rows and the tenant scope are keyed by the listed one.
             pr["html_url"] = f"https://github.com/{owner}/{repo}/pull/{number}"
             try:
                 applied = apply_pull_request(owner, repo, pr, "closed", team_ids)

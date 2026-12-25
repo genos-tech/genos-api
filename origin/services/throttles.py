@@ -175,6 +175,12 @@ def address_bucket(address: str | None) -> str:
     return str(parsed)
 
 
+def address_key(throttle, request) -> str:
+    """The key of a per-address limit, also for a caller who is signed in: DRF's own does not count
+    those, and any account at all, a demo's too, would switch the limit off."""
+    return throttle.cache_format % {"scope": throttle.scope, "ident": throttle.get_ident(request)}
+
+
 class RecordedThrottleMixin:
     """For a `SimpleRateThrottle`: read the `throttle` cache, record each
     denial, and on a cache error refuse if `fail_closed` else allow.
@@ -222,6 +228,9 @@ class AuthThrottle(RecordedThrottleMixin, AnonRateThrottle):
     minutes of "try again shortly" on sign-in beats unlimited guessing."""
 
     fail_closed = True
+
+    def get_cache_key(self, request, view):
+        return address_key(self, request)
 
 
 # ── Fixed window, for the per-user limits ─────────────────────────────────

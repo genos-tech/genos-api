@@ -90,9 +90,18 @@ def pause_if_not_managing(team_id, user_id) -> None:
 def _managing(team_id, user_ids: set[str]) -> set[str]:
     if not user_ids:
         return set()
-    owner_id = TeamMaster.objects.filter(team_id=team_id).values_list("owner_id", flat=True).first()
+    # Only accounts in use: one that was cut off or deleted may still have its row in the team.
+    owner_id = (
+        TeamMaster.objects.filter(team_id=team_id, owner__is_active=True, owner__is_deleted=False)
+        .values_list("owner_id", flat=True)
+        .first()
+    )
     rows = TeamMembers.objects.filter(
-        team_id=team_id, attendee_id__in=user_ids, is_deleted=False
+        team_id=team_id,
+        attendee_id__in=user_ids,
+        is_deleted=False,
+        attendee__is_active=True,
+        attendee__is_deleted=False,
     ).values_list("attendee_id", "member_role")
     managing = {str(user_id) for user_id, role in rows if can_manage(role)}
     return managing | ({str(owner_id)} & user_ids)

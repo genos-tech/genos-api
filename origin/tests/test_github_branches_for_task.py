@@ -2,8 +2,8 @@
 (`GET /api/v2/github/branches/for-task/`).
 
 We mock GitHub's HTTP API and `get_valid_access_token` so the tests run
-offline. The endpoint scans `GithubWebhookRegistration` rows for repos
-to query, reads each repo's pulls (MIP-2089: the GitHub App has no Contents
+offline. The endpoint scans the repos the GitHub App
+lists for the person's teams, reads each repo's pulls (MIP-2089: the GitHub App has no Contents
 permission, so a branch is seen through its open PR) and filters the head
 branches by a word-boundary regex against the task's `display_id` (e.g. "GEN-42").
 """
@@ -12,16 +12,14 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubWebhookRegistration,
-)
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo
 from origin.tests.github_pull_fakes import bad_response, pull, pulls_response
 from origin.views.common.github_views import _branch_match_re
 
@@ -61,6 +59,7 @@ class TestBranchMatchRegex(TestCase):
         self.assertFalse(r.search("XGEN-42"))
 
 
+@override_settings(**APP_SETTINGS)
 class TestBranchesForTaskView(TestCase):
     def setUp(self):
         # Branch list is now Redis-cached. Clear between tests so a
@@ -111,9 +110,7 @@ class TestBranchesForTaskView(TestCase):
             access_token_encrypted="placeholder",
         )
         # One repo registered for branch scanning.
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="rocket", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/rocket", linked_by=self.user)
         self.client.force_authenticate(user=self.user)
 
     @staticmethod
@@ -221,9 +218,7 @@ class TestBranchesForTaskView(TestCase):
     def test_skips_repos_that_return_error(self, mock_get):
         # First repo errors, second returns a match. We should not bail
         # out — the matching branch should still come through.
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="other", hook_id=2, registered_by=self.user
-        )
+        link_app_repo(self.team, "acme/other", linked_by=self.user)
         good_resp = pulls_response([pull(1, "GEN-42-fix", repo="other")])
         bad_resp = bad_response(404)
 

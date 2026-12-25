@@ -433,28 +433,32 @@ class AnEditByAPersonDropsTheStamp(_Base):
             chat_messages.edit_message(self.user, sent.message.id, body=BODY, body_text="me")
         self.assertEqual(Message.objects.get(pk=sent.message.pk).metadata, {})
 
+    def message(self, source):
+        """A chat message of `self.user`, as `source` wrote it."""
+        if source is None:
+            return chat_messages.send_message(self.user, self.channel.id, body=BODY).message
+        with via_override(source):
+            return chat_messages.send_message(self.user, self.channel.id, body=BODY).message
+
     def test_editing_the_message_drops_it(self):
-        _, mirror = self.comment(self.make_task(), CLAUDE, sender=self.user)
-        self.assertIn("via", Message.objects.get(pk=mirror.pk).metadata)
+        message = self.message(CLAUDE)
+        self.assertIn("via", Message.objects.get(pk=message.pk).metadata)
         self.authenticate(self.user)
         res = self.client.patch(
-            reverse("v3_message_detail", args=[mirror.id]),
+            reverse("v3_message_detail", args=[message.id]),
             {"body": BODY, "body_text": "edited"},
             format="json",
         )
         self.assertEqual(res.status_code, 200, res.content)
-        self.assertEqual(
-            Message.objects.get(pk=mirror.pk).metadata,
-            {"taskCommentId": mirror.metadata["taskCommentId"]},
-        )
+        self.assertEqual(Message.objects.get(pk=message.pk).metadata, {})
         self.assertNotIn("via", res.data["metadata"])
 
     def test_editing_a_message_with_no_stamp_writes_no_metadata(self):
-        _, mirror = self.comment(self.make_task(), None)
+        message = self.message(None)
         self.authenticate(self.user)
         with mock.patch.object(Message, "save", autospec=True, side_effect=Message.save) as save:
             self.client.patch(
-                reverse("v3_message_detail", args=[mirror.id]),
+                reverse("v3_message_detail", args=[message.id]),
                 {"body": BODY, "body_text": "edited"},
                 format="json",
             )

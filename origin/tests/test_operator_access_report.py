@@ -116,7 +116,7 @@ class CountsTests(ReportBase):
     def test_it_says_what_it_cannot_tell(self):
         out = self.key_report()
         self.assertIn("Not covered:", out)
-        self.assertIn("REST v1 reads", out)
+        self.assertIn("REST reads", out)
         self.assertIn("assume everything the credential's owner could see", out)
 
     def test_by_prefix_and_for_a_key_whose_row_is_gone(self):

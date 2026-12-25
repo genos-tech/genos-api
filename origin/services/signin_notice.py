@@ -264,8 +264,10 @@ def after_signin(request, response, user) -> None:
             samesite=settings.AUTH_COOKIE_SAMESITE,
         )
         with transaction.atomic():  # a savepoint: an OAuth sign-in runs in a transaction
-            if not _is_new(user.pk, _hash(value)):
-                return
+            seen = _see(user.pk, _hash(value))
+        # This sign-in is in the security log already, so an earlier one makes two.
+        if seen == _KNOWN or (seen == _FIRST and not _signed_in(user, times=2)):
+            return
         if _told_today(request, user.pk):
             return
         _notify(user, SIGNIN, request)
@@ -279,13 +281,11 @@ def after_app_signin(request, user) -> None:
     if user is None or user.is_demo:
         return
     try:
-        signed_in_before = SecurityEvent.objects.filter(
-            actor_id=user.pk, action=SecurityAction.SIGNIN_SUCCEEDED
-        ).exists()
+        signed_in_before = _signed_in(user, times=1)
         # The row stands for this sign-in: a browser used afterwards is not the account's first.
         with transaction.atomic():
-            not_first = _is_new(user.pk, _hash(secrets.token_urlsafe(32)))
-        if not_first or signed_in_before:
+            seen = _see(user.pk, _hash(secrets.token_urlsafe(32)))
+        if seen != _FIRST or signed_in_before:
             _notify(user, SIGNIN, request, phone_app=True)
     except Exception:  # noqa: BLE001 - see the docstring
         logger.exception("sign-in notice failed")
@@ -295,26 +295,42 @@ def data_downloaded(request) -> None:
     _notify(request.user, EXPORT, request)
 
 
-def _is_new(user_id, token_hash: str) -> bool:
+def _signed_in(user, *, times: int) -> bool:
+    """Whether the security log has `times` sign-ins of `user`. An account older than the list of
+    its browsers has none there, and its next sign-in is not its first."""
+    events = SecurityEvent.objects.filter(
+        actor_id=user.pk, action=SecurityAction.SIGNIN_SUCCEEDED
+    ).values_list("pk", flat=True)
+    return len(events[:times]) == times
+
+
+_KNOWN, _FIRST, _NEW = "known", "first", "new"
+
+
+def _see(user_id, token_hash: str) -> str:
+    """Remembers the browser. `_FIRST`: no other one of this person is on the list."""
     now = datetime.now(timezone.utc)
     mine = KnownBrowser.objects.filter(user_id=user_id)
     if mine.filter(token_hash=token_hash).update(ts_last_seen_at=now):
-        return False
+        return _KNOWN
     first = not mine.exists()
     try:
         with transaction.atomic():
             KnownBrowser.objects.create(user_id=user_id, token_hash=token_hash, ts_last_seen_at=now)
     except IntegrityError:
-        return False  # the same browser, twice at once
-    return not first
+        return _KNOWN  # the same browser, twice at once
+    return _FIRST if first else _NEW
 
 
 def _told_today(request, user_id) -> bool:
     kind = f"{_browser(request)}|{address_bucket(client_ip(request))}"
     try:
-        return not cache.add(f"signin-notice:{user_id}:{_hash(kind)[:16]}", 1, _AGAIN_AFTER)
-    except Exception:  # noqa: BLE001 - with the cache down, rather one mail too many
+        # Only False is "there already". With the cache down the answer is None (it ignores its
+        # errors) or an error: rather one mail too many.
+        added = cache.add(f"signin-notice:{user_id}:{_hash(kind)[:16]}", 1, _AGAIN_AFTER)
+    except Exception:  # noqa: BLE001
         return False
+    return added is False
 
 
 def _browser(request) -> str:

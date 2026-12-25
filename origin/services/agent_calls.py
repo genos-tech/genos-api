@@ -1,5 +1,8 @@
 """The agent call log (MIP-2006): one private row per MCP tool call, ids and tool names only.
 
+The reads an API key makes over REST (`/api/public/v1/`) are rows too (MIP-3102): see "REST reads"
+at the end of this docstring.
+
 The table and the rules about what it may never hold are in `models/common/agent_call_models.py`.
 This module is the only writer. Read that docstring first; the short version: no argument, query,
 result text, IP address or user agent is ever stored, rows are the person's alone, reads collapse
@@ -45,6 +48,14 @@ Only keyed hashes of the conversation id and the session id are kept, in the cac
 id) in the row; the raw values are never stored. A repeated read collapses only within one run.
 When the cache cannot answer (production's cache ignores Redis errors and then reports a miss) every
 call gets a fresh run id: the rows are right, the grouping is lost until the cache is back.
+
+**REST reads** (MIP-3102). A successful GET with an API key is a row whose `tool` is one of
+`REST_TOOLS`, with the ids the caller named (a task, a project) and never the ids of a list it got
+back. EVERY repeated read collapses, lists too, so a script that polls writes at most one row for
+each endpoint and object every ten minutes: `count` is the number of requests and `result_chars`
+the size of all their answers. Writes over REST are on the item's own history, as before. These rows
+show in the person's own sessions and in a team owner's counts; a view about what an AI app is DOING
+(the presence hint, the track record) leaves them out.
 """
 
 from __future__ import annotations
@@ -55,6 +66,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -121,6 +133,15 @@ ADMIN_TOOLS = frozenset(
         "decline_join_request",
     }
 )
+
+# The name of each read of the public REST API, by class. A view names its own (`rest_read`), and a
+# test fails when a new readable endpoint has none.
+REST_TOOLS: dict[str, str] = {
+    "rest_me": OP_READ,
+    "rest_get_task": OP_READ,
+    "rest_list_projects": OP_SEARCH,
+    "rest_list_tasks": OP_SEARCH,
+}
 
 # Fixed keys a SUCCESSFUL result carries ids under (the same ones `mcp_notice` reads). Lists of
 # rows are read the same way. Nothing else of a result is looked at, except its length.
@@ -459,8 +480,32 @@ def record(trace: CallTrace, *, now: datetime | None = None) -> AgentCall | None
         "run_id": run_id,
         "tool": _logged_name(trace.tool_name, tool),
     }
-    chars = _result_chars(trace.result)
-    collapsible = op == OP_READ and outcome == OUTCOME_OK and len(targets) == 1
+    return _save(
+        fields,
+        now=now,
+        targets=targets,
+        collapsible=op == OP_READ and outcome == OUTCOME_OK and len(targets) == 1,
+        app_family=family,
+        op=op,
+        outcome=outcome,
+        error_code=error_code,
+        count=count,
+        duration_ms=trace.duration_ms,
+        result_chars=_result_chars(trace.result),
+        credits=credits,
+    )
+
+
+def _save(
+    fields: dict[str, Any],
+    *,
+    now: datetime,
+    targets: list[dict[str, str]],
+    collapsible: bool,
+    **facts: Any,
+) -> AgentCall | None:
+    """Insert the row, or add this read to the one the same read left within `COLLAPSE_WINDOW`
+    (then None)."""
     with transaction.atomic():
         if collapsible:
             # Two identical reads sent together would both find nothing and both insert; the
@@ -471,7 +516,7 @@ def record(trace: CallTrace, *, now: datetime | None = None) -> AgentCall | None
             newest = (
                 AgentCall.objects.filter(
                     **fields,
-                    op=OP_READ,
+                    op=facts["op"],
                     outcome=OUTCOME_OK,
                     targets=targets,
                     ts__gte=now - COLLAPSE_WINDOW,
@@ -483,23 +528,11 @@ def record(trace: CallTrace, *, now: datetime | None = None) -> AgentCall | None
             if newest is not None:
                 AgentCall.objects.filter(pk=newest).update(
                     count=F("count") + 1,
-                    duration_ms=F("duration_ms") + trace.duration_ms,
-                    result_chars=F("result_chars") + chars,
+                    duration_ms=F("duration_ms") + facts["duration_ms"],
+                    result_chars=F("result_chars") + facts["result_chars"],
                 )
                 return None
-        return AgentCall.objects.create(
-            ts=now,
-            app_family=family,
-            op=op,
-            outcome=outcome,
-            error_code=error_code,
-            targets=targets,
-            count=count,
-            duration_ms=trace.duration_ms,
-            result_chars=chars,
-            credits=credits,
-            **fields,
-        )
+        return AgentCall.objects.create(ts=now, targets=targets, **facts, **fields)
 
 
 def _write(trace: CallTrace) -> None:
@@ -512,20 +545,85 @@ def _write(trace: CallTrace) -> None:
         trace.raw_args = trace.resolved_args = trace.result = None
 
 
-def schedule(response: Any, trace: CallTrace) -> None:
-    """Write `trace`'s row once `response` has been sent. Never raises.
+def _after(response: Any, write: Callable[[], None]) -> None:
+    """Run `write` once `response` has been sent.
 
     A Django response runs its resource closers when the server closes it, after the body went
     out, so the insert is not part of what the client waits for. A response without the hook
     (not an `HttpResponseBase`) is written at once instead.
     """
+    closers = getattr(response, "_resource_closers", None)
+    if isinstance(closers, list):
+        closers.append(write)
+    else:
+        write()
+
+
+def schedule(response: Any, trace: CallTrace) -> None:
+    """Write `trace`'s row once `response` has been sent. Never raises."""
     try:
         trace.finish()
-        closers = getattr(response, "_resource_closers", None)
-        if isinstance(closers, list):
-            closers.append(lambda: _write(trace))
-        else:
-            _write(trace)
+        _after(response, lambda: _write(trace))
+    except Exception:  # noqa: BLE001
+        log.warning("agent call log could not be scheduled", exc_info=True)
+
+
+# -- REST reads (MIP-3102) ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RestRead:
+    """The facts of one successful GET with an API key: ids and a name, no text."""
+
+    tool: str  # a key of `REST_TOOLS`
+    user_id: Any
+    team_id: str | None
+    credential: Any
+    client: str
+    targets: tuple[tuple[str, int], ...]  # what the CALLER named, never what came back
+    started: float
+
+
+def record_rest_read(
+    read: RestRead, *, chars: int, duration_ms: int, now: datetime | None = None
+) -> AgentCall | None:
+    """Write (or, for a repeated read, bump) the row of one REST read. Raises on a database error."""
+    kind, credential_id, family = _credential_facts(read.credential)
+    # Its own client name, so a script and an AI app on one key are never one session.
+    run_id = _run_id(kind, credential_id, RunKeys(client=f"rest.{read.client}"[:_MAX_NAME]))
+    return _save(
+        {
+            "user_id": read.user_id,
+            "team_id": read.team_id or None,
+            "credential_kind": kind,
+            "credential_id": credential_id,
+            "run_id": run_id,
+            "tool": read.tool,
+        },
+        now=now or timezone.now(),
+        targets=[{"type": t, "id": str(i)} for t, i in read.targets[:MAX_TARGETS]],
+        collapsible=True,
+        app_family=family,
+        op=REST_TOOLS[read.tool],
+        outcome=OUTCOME_OK,
+        count=1,
+        duration_ms=duration_ms,
+        result_chars=chars,
+    )
+
+
+def schedule_rest_read(response: Any, read: RestRead) -> None:
+    """Write the row of `read` once `response` has been sent. Never raises."""
+
+    def write() -> None:
+        try:
+            record_rest_read(read, chars=len(response.content), duration_ms=duration_ms)
+        except Exception:  # noqa: BLE001 - the log never fails a call
+            log.warning("agent call log write failed", exc_info=True)
+
+    try:
+        duration_ms = max(0, int((time.perf_counter() - read.started) * 1000))
+        _after(response, write)
     except Exception:  # noqa: BLE001
         log.warning("agent call log could not be scheduled", exc_info=True)
 

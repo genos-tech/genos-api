@@ -76,10 +76,6 @@ class ParityCreateBase(BaseAPITestCase):
         patcher = mock.patch.dict(settings.SEARCH_ENGINE, PARITY)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # No test reaches GitHub: the webhook registration is the app's, mocked at its seam.
-        hook = mock.patch("origin.search_engine.agent.tools.task_links.ensure_webhooks_for_links")
-        self.hook = hook.start()
-        self.addCleanup(hook.stop)
 
         self.project = ProjectMaster.objects.create(
             team=self.team,
@@ -350,29 +346,6 @@ class LinksAtCreateTests(ParityCreateBase):
         self.assert_nothing_created(links=[f"https://example.com/{i}" for i in range(51)])
         self.assert_nothing_created(links=["https://example.com/" + "a" * 2000])
         self.assert_nothing_created(links=[{"url": "https://example.com", "title": "t" * 301}])
-
-    def test_a_pr_link_asks_for_the_repos_webhook_as_the_task_save_does(self):
-        with self.captureOnCommitCallbacks(execute=True):
-            self.create(links=self.LINKS)
-
-        self.hook.assert_called_once()
-        user, links = self.hook.call_args.args
-        self.assertEqual(user.id, self.user.id)
-        self.assertEqual([link["url"] for link in links], [link["url"] for link in self.LINKS])
-
-    def test_a_webhook_that_fails_does_not_fail_the_task(self):
-        self.hook.side_effect = RuntimeError("github is down")
-
-        with self.captureOnCommitCallbacks(execute=True):
-            out = self.create(links=self.LINKS)
-
-        self.assertTrue(TaskMaster.objects.filter(task_id=out["task_id"]).exists())
-
-    def test_no_links_no_webhook(self):
-        with self.captureOnCommitCallbacks(execute=True):
-            self.create()
-
-        self.hook.assert_not_called()
 
 
 class TemplateAtCreateTests(ParityCreateBase):
