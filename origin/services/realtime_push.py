@@ -10,7 +10,9 @@ it only after being reopened.
 
 After such a write commits, `push_task_comment` posts the change to genos-sockets
 (`POST /internal/broadcast/task-comment`), which sends it to `prj-<project id>`
-in the event shape the app already handles. Shaped like `collab_push`: signed
+in the event shape the app already handles, and to the phone app's connection as
+`task.comment_changed` (MIP-3740): the project chat's room, and the readers who
+are not in it (`_comment_audience`). Shaped like `collab_push`: signed
 with its own secret, after commit (a rolled-back write never pushes), and
 best-effort — the comment is already saved, so an outage costs one live update
 and never fails the write.
@@ -36,6 +38,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 
+from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.task.task_models import TaskMaster
 from origin.services import after_save
 from origin.services.internal_http import new_session
@@ -168,6 +171,31 @@ def _post(payload: dict[str, Any], path: str = BROADCAST_PATH, what: str = "task
     return True
 
 
+def _comment_audience(task_id: int, project_id: int, holders: set) -> dict[str, Any]:
+    """Who hears of a comment on the phone's connection: `channelId`, the project's chat, whose
+    members are the project's members, and `readerIds`, those of `holders` (the project's owner,
+    the task's assignee and reporter) who may read the task without being in it. Empty when the
+    project has no chat.
+    """
+    from origin.views.utils.scope_guards import can_access_task  # noqa: PLC0415
+
+    channel_id = (
+        Channel.objects.filter(project_id=project_id, kind=ChannelKind.PM)
+        .values_list("id", flat=True)
+        .first()
+    )
+    if channel_id is None:
+        return {}
+    holders = {holder for holder in holders if holder is not None}
+    members = set(
+        ChannelMember.objects.filter(
+            channel_id=channel_id, user_id__in=holders, is_deleted=False
+        ).values_list("user_id", flat=True)
+    )
+    readers = [str(u) for u in holders - members if can_access_task(task_id, u)]
+    return {"channelId": str(channel_id), "readerIds": sorted(readers)}
+
+
 def push_task_comment(
     task_id: int,
     comment_id: int,
@@ -194,7 +222,13 @@ def push_task_comment(
             return
         row = (
             TaskMaster.objects.filter(task_id=task_id)
-            .values_list("project_id", "project__is_private")
+            .values_list(
+                "project_id",
+                "project__is_private",
+                "project__owner_id",
+                "assignee_id",
+                "reporter_id",
+            )
             .first()
         )
         if row is None or row[0] is None:
@@ -205,6 +239,7 @@ def push_task_comment(
             "commentId": int(comment_id),
             "action": action,
             "isPrivate": bool(row[1]),
+            **_comment_audience(task_id, row[0], set(row[2:])),
         }
         if action == DELETED:
             payload["taskCommentCount"] = int(task_comment_count or 0)
