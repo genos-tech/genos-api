@@ -72,6 +72,9 @@ REVOKE_WAITS = (
     timedelta(hours=6),
     timedelta(days=1),
 )
+# How many one cron run sends: with Apple not answering, each costs a timeout, and the run has
+# the members' schedules to do in the same five minutes.
+REVOKE_BATCH = 5
 # One that still waits after this long is an error a person should see.
 REVOKE_OVERDUE = timedelta(days=1)
 # How long Apple's public keys are trusted before they are fetched again.
@@ -437,7 +440,7 @@ def _send_first(ids: list[int]) -> None:
             _send(row, attempts=REVOKE_ATTEMPTS)
 
 
-def retry_revocations(*, now: Optional[datetime] = None, limit: int = 20) -> int:
+def retry_revocations(*, now: Optional[datetime] = None, limit: int = REVOKE_BATCH) -> int:
     """Try each grant that is due, once. Answers how many Apple took. From `schedule_tick`."""
     now = now or timezone.now()
     due = list(
