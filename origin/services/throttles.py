@@ -518,6 +518,15 @@ class HuddleJoinThrottle(WindowRateThrottle):
     methods = frozenset({"POST"})
 
 
+class HuddleRingThrottle(WindowRateThrottle):
+    """`POST /huddles/{id}/ring/`: each one can ring somebody's devices. Tunable with
+    `THROTTLE_HUDDLE_RING`."""
+
+    scope = "huddle_ring"
+    rate = os.environ.get("THROTTLE_HUDDLE_RING", "20/min")
+    methods = frozenset({"POST"})
+
+
 class ClientPerfThrottle(WindowRateThrottle):
     """The browser's interaction timings (`POST /api/v2/client-perf/`).
     Each batch is a few log lines, so this caps what a script can write

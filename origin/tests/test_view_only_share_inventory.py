@@ -48,6 +48,7 @@ NOT_A_SHARED_WRITE = {
     # chat, and `HuddleJoinView` checks only that the chat is not archived.
     "huddle_views.HuddleStayView post": "the call the person is in: when it ends for being alone",
     "huddle_views.HuddleDismissView post": "the person's own answer to a ringing call",
+    "huddle_views.HuddleRingView post": "rings a member of the chat into the call they are both in",
     "huddle_views.HuddleWebhookView post": "LiveKit's own events, no person",
     "inbox_views.InboxItemView post put": "files and answers the person's inbox cards",
     "inbox_views.InboxMarkReadView post": "own read state",

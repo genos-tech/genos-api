@@ -74,6 +74,7 @@ from origin.services import (
     huddle_connections,
     huddle_notices,
     huddle_quiet,
+    huddle_ring,
     livekit,
 )
 from origin.services.livekit import LEAST_SECONDS, MAX_PARTICIPANTS
@@ -228,6 +229,11 @@ def _dismissed_key(huddle_id, user_id) -> str:
     return f"huddle-dismissed:{huddle_id}:{user_id}"
 
 
+def ask_again(huddle_id, user_id) -> None:
+    """The person is rung into the huddle: an earlier "Not now" no longer hides it."""
+    cache.delete(_dismissed_key(huddle_id, user_id))
+
+
 def dismissed_ids(user_id, huddle_ids) -> list[str]:
     """Those of these huddles that the person declined, or closed the notice of."""
     keys = {_dismissed_key(huddle_id, user_id): str(huddle_id) for huddle_id in huddle_ids}
@@ -258,7 +264,8 @@ def dismiss(huddle_id, user_id, device_id=None) -> bool:
     if not chats_with_calls().filter(_member_q(user_id), pk=huddle.channel_id).exists():
         return False
     cache.set(_dismissed_key(huddle.pk, user_id), 1, DISMISSED_SECONDS)
-    huddle_quiet.declined(huddle, user_id)
+    huddle_quiet.declined(huddle, user_id, huddle_ring.caller_of(huddle.pk, user_id))
+    huddle_ring.forget(huddle.pk, user_id)
     push_huddle_dismissed(user_id, huddle.pk)
     huddle_notices.acted_on(huddle.pk, user_id, device_id)
     huddle_notices.declined(huddle.pk, user_id)
@@ -780,6 +787,7 @@ def _note_for_quiet(huddle, user_id, first: bool) -> None:
 
     def run():
         huddle_quiet.came_in(huddle, user_id)
+        huddle_ring.forget(huddle.pk, user_id)
         if first:
             huddle_quiet.rang(huddle, user_id)
 
