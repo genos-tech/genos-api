@@ -53,7 +53,12 @@ class InvalidGrantError(Exception):
 class OAuthProvider(ABC):
     """Minimal interface a concrete provider must implement."""
 
-    name: str  # "google" | "github" | "github_app"
+    name: str  # "google" | "github" | "github_app" | "apple"
+
+    # False for a provider that only opens an account that already signs in with it (Apple on the
+    # web, MIP-3967): no new account is made from its sign-in, and nothing can be connected to it.
+    creates_accounts: bool = True
+    connects: bool = True
 
     # Whether `oauth_views` serves this provider's initiate / callback / disconnect routes. False
     # for a provider whose flow is not wired: it can refresh and revoke tokens, but nobody can
@@ -84,6 +89,13 @@ class OAuthProvider(ABC):
     @abstractmethod
     def fetch_profile(self, *, access_token: str) -> ProviderProfile:
         """Read the provider's "who am I" endpoint with the access token."""
+
+    def sign_in(
+        self, *, code: str, redirect_uri: str, state: str
+    ) -> tuple[TokenResponse, ProviderProfile]:
+        """The tokens and the person for a code the provider sent back to us with `state`."""
+        tokens = self.exchange_code(code=code, redirect_uri=redirect_uri)
+        return tokens, self.fetch_profile(access_token=tokens.access_token)
 
     @property
     def supports_refresh(self) -> bool:

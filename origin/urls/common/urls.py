@@ -137,6 +137,7 @@ from origin.views.common.oauth_views import (
     IntegrationsListView,
     OAuthCallbackView,
     OAuthInitiateView,
+    SignInProvidersView,
 )
 from origin.views.common.ownership_claim_views import (
     TeamOwnershipClaimFinalizeView,
@@ -261,6 +262,11 @@ urlpatterns = [
     path("api/v2/user/signup/", user_list, name="signup"),
     path("api/v2/user/signin/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("api/v2/user/signin/mfa/", SignInMfaView.as_view(), name="signin_mfa"),
+    path(
+        "api/v2/user/signin/providers/",
+        SignInProvidersView.as_view(),
+        name="signin_providers",
+    ),
     path(
         "api/v2/user/signin/passkey/options/",
         PasskeySignInOptionsView.as_view(),
