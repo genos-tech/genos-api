@@ -20,6 +20,8 @@ import requests
 from django.db import transaction
 from django.test import override_settings
 
+from origin.models.chat.unified_models import Channel, ChannelKind
+from origin.models.common.team_models import TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.tools import ToolContext
@@ -102,8 +104,40 @@ class RealtimePushTests(BaseAPITestCase):
                 "commentId": 1,
                 "action": "created",
                 "isPrivate": False,
+                "channelId": str(self._channel().id),
+                # The owner, the assignee and the reporter are all in the chat.
+                "readerIds": [],
             },
         )
+
+    # ---- who hears of it on the phone's connection (MIP-3740) ----
+
+    def _channel(self):
+        return Channel.objects.get(project=self.project, kind=ChannelKind.PM)
+
+    def _readers(self, **holders):
+        TaskMaster.objects.filter(pk=self.task.pk).update(**holders)
+        self.post.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            realtime_push.push_task_comment(self.task.task_id, 1, realtime_push.CREATED)
+        return self._sent()[0]["readerIds"]
+
+    def test_a_holder_outside_the_project_who_may_read_the_task_is_named(self):
+        ProjectMembers.objects.filter(project=self.project, attendee=self.user2).delete()
+        self.assertEqual(self._readers(assignee=self.user2), [str(self.user2.id)])
+
+    def test_a_holder_who_left_the_team_and_the_project_is_not(self):
+        ProjectMembers.objects.filter(project=self.project, attendee=self.user2).delete()
+        TeamMembers.objects.filter(team=self.team, attendee=self.user2).delete()
+        self.assertEqual(self._readers(assignee=self.user2), [])
+
+    def test_a_project_with_no_chat_names_nobody(self):
+        self._channel().delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            realtime_push.push_task_comment(self.task.task_id, 1, realtime_push.CREATED)
+        sent = self._sent()[0]
+        self.assertNotIn("channelId", sent)
+        self.assertNotIn("readerIds", sent)
 
     def test_a_private_project_is_flagged_private(self):
         ProjectMaster.objects.filter(pk=self.project.pk).update(is_private=True)
