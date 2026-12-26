@@ -224,7 +224,7 @@ from origin.views.common.team_connection_views import (
     TeamConnectionRevokeView,
     TeamConnectionView,
 )
-from origin.views.common.team_emoji_views import TeamEmojiView
+from origin.views.common.team_emoji_views import DefaultEmojiPicturesView, TeamEmojiView
 from origin.views.common.team_storage_views import TeamStorageUsageView
 from origin.views.common.team_views import *
 from origin.views.common.user_views import *
@@ -1043,6 +1043,11 @@ urlpatterns = [
     path("api/v2/gif/search/", GifSearchView.as_view(), name="gif_search"),
     # Team custom emoji (Slack-style :name: images, incl. animated GIFs).
     path("api/v2/team-emoji/", TeamEmojiView.as_view(), name="team_emoji"),
+    path(
+        "api/v2/team-emoji/default-pictures/",
+        DefaultEmojiPicturesView.as_view(),
+        name="default_emoji_pictures",
+    ),
     # Inbox
     path("api/v2/inbox/", InboxItemView.as_view(), name="inbox_item"),
     # Mark every Activity up to an item read in one call (MIP-1627).

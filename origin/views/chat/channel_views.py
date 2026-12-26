@@ -335,27 +335,50 @@ def _annotate_unread(qs, user, cutoff, blocked=frozenset()):
     The client shows 100 or more as "99+" (MIP-2729), so at most that many rows are read per
     channel: the cost no longer grows with the number of unread messages.
     """
+    unread = _unread_messages(user, cutoff, blocked).order_by().values("id")[:UNREAD_COUNT_CAP]
+    return qs.annotate(_unread_count=_RowCount(unread))
+
+
+def _unread_messages(user, cutoff, blocked=frozenset()):
+    """The messages `_annotate_unread` counts, as a subquery of a `Channel` query."""
     # The user's main-timeline read cursor seq for THE CHANNEL: `OuterRef(OuterRef("pk"))` is the Channel
     # (two levels out), so the cursor is read once per channel. It used to be correlated to the unread
     # subquery's Message row (`OuterRef("channel")`), which made Postgres look the cursor up again for
     # every message it counted: 200 chats of 5,000 messages took 3.1 s here and 0.29 s now (MIP-2729).
     read_cursor_seq = _main_cursor_seq(user, OuterRef(OuterRef("pk")))
 
-    unread = (
-        block_effects.not_from(
-            Message.seen_by(user.id).filter(
-                main_timeline_q(),
-                _inside_window(cutoff),
-                channel=OuterRef("pk"),
-                deleted_at__isnull=True,
-                seq__gt=Coalesce(Subquery(read_cursor_seq), 0),
-            ),
-            blocked,
-        )
-        .order_by()
-        .values("id")[:UNREAD_COUNT_CAP]
+    return block_effects.not_from(
+        _shown_messages(user, cutoff).filter(seq__gt=Coalesce(Subquery(read_cursor_seq), 0)),
+        blocked,
     )
-    return qs.annotate(_unread_count=_RowCount(unread))
+
+
+def _shown_messages(user, cutoff):
+    """The main-timeline messages `user` is shown of a chat, as a subquery of a `Channel` query.
+    A list row's `latestMessage` is the newest of them."""
+    return Message.seen_by(user.id).filter(
+        main_timeline_q(),
+        _inside_window(cutoff),
+        channel=OuterRef("pk"),
+        deleted_at__isnull=True,
+    )
+
+
+def unread_chat_count(user, team_id: str) -> int:
+    """The chats the phone app counts on its icon: the rows `ChannelListView` lists for `team_id`
+    with an `unreadCount` above 0 and a newest message that is not the reader's own (the app reads
+    those as seen: `fromServer` in genos-mobile `shared/chats.ts`). One query, and none more for
+    more chats."""
+    cutoff = _history_cutoff(user)
+    blocked = block_effects.blocked_ids(user.id)
+    newest_sender = _shown_messages(user, cutoff).order_by("-seq").values("sender_id")[:1]
+    return (
+        _narrow_to_listed(_user_channels_qs(user).select_related(None), user, team_id)
+        .filter(Exists(_unread_messages(user, cutoff, blocked)))
+        .annotate(_newest_sender=Subquery(newest_sender))
+        .filter(Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user.id))
+        .count()
+    )
 
 
 def _reader_fields(channels, user, cutoff, blocked=frozenset()) -> dict:
@@ -473,7 +496,6 @@ def _listed_channels(request, qs):
     caller's memberships. Returns `(queryset, team_id)`, or `(None, None)` when `?team_id=` is
     not an id, which names no team and so lists nothing.
     """
-    user = request.user
     team_id = request.GET.get("team_id")
     if team_id:
         # Parse before filtering. `Channel.team` points at a UUID
@@ -486,6 +508,20 @@ def _listed_channels(request, qs):
             team_id = str(uuid.UUID(str(team_id)))
         except (ValueError, AttributeError, TypeError):
             return None, None
+
+    qs = _narrow_to_listed(
+        qs,
+        request.user,
+        team_id,
+        include_archived=request.GET.get("include_archived") in ("1", "true", "True"),
+        include_hidden=request.GET.get("include_hidden") in ("1", "true", "True"),
+    )
+    return qs, team_id
+
+
+def _narrow_to_listed(qs, user, team_id, *, include_archived=False, include_hidden=False):
+    """`_listed_channels` without the request: `team_id` is a parsed team id, or empty."""
+    if team_id:
         # Narrowing only — `_user_channels_qs` has already restricted
         # this to the caller's own memberships, so naming a team you
         # are not in yields nothing rather than anything new. The scope
@@ -495,7 +531,7 @@ def _listed_channels(request, qs):
 
     # Archived group chats, and the chats of archived projects, leave the list unless the caller
     # asks for them (MIP-1693).
-    if request.GET.get("include_archived") not in ("1", "true", "True"):
+    if not include_archived:
         qs = qs.filter(archived_at__isnull=True).exclude(
             project_id__in=ProjectMaster.objects.filter(archived_at__isnull=False).values(
                 "project_id"
@@ -505,7 +541,7 @@ def _listed_channels(request, qs):
     # A DM / multi-person DM the caller removed from their sidebar leaves the list (MIP-1414),
     # for the caller only; `include_hidden=1` lists it anyway. A display preference: the chat
     # stays readable and reachable by id.
-    if request.GET.get("include_hidden") not in ("1", "true", "True"):
+    if not include_hidden:
         qs = qs.exclude(
             Exists(
                 ChannelMember.objects.filter(
@@ -515,7 +551,7 @@ def _listed_channels(request, qs):
             kind__in=(ChannelKind.DM, ChannelKind.MDM),
         )
 
-    return qs, team_id
+    return qs
 
 
 class ChannelListView(AuthenticatedAPIView):
@@ -596,12 +632,7 @@ class ChannelListView(AuthenticatedAPIView):
         # means one row per channel, and the filters mirror `_latest_seq` exactly (main timeline,
         # non-deleted), so the message is the same one.
         ids = [c.id for c in channels]
-        readable = Message.seen_by(request.user.id).filter(
-            main_timeline_q(),
-            _inside_window(cutoff),
-            channel=OuterRef("pk"),
-            deleted_at__isnull=True,
-        )
+        readable = _shown_messages(request.user, cutoff)
         probed = Channel.objects.filter(id__in=ids)
         if cutoff is not None:
             # A chat with nothing inside the window is left out first, by the (channel, ts_sent_at)

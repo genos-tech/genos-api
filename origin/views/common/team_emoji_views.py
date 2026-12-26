@@ -2,7 +2,7 @@ import hashlib
 import re
 
 from django.db.models import Count, Max, Q
-from django.http import Http404
+from django.http import FileResponse, Http404
 from django.utils.cache import get_conditional_response
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from origin.models.common.team_emoji_models import TeamEmojiMaster
 from origin.models.common.team_models import TeamMaster
+from origin.services import emoji_pictures
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.image_sanitize import PictureNotCleaned, strip_image_metadata
 from origin.views.utils.scope_guards import require_team_member_or_response
@@ -87,10 +88,10 @@ def _serialize_emoji(request, emoji: TeamEmojiMaster) -> dict:
 
 
 # Bump when `_serialize_emoji` changes shape, so no browser keeps the old one.
-_CATALOG_FORMAT = 1
+_CATALOG_FORMAT = 2
 
 
-def _catalog_etag(request, team) -> str:
+def _catalog_etag(request, team, pictures) -> str:
     """A version of the team's catalog from one query: every upload, delete (soft: it moves
     `ts_updated_at`), purge and default sync changes it. The URLs carry the request's host, so
     that is part of it."""
@@ -100,7 +101,13 @@ def _catalog_etag(request, team) -> str:
         newest=Max("emoji_id"),
         changed=Max("ts_updated_at"),
     )
-    parts = (_CATALOG_FORMAT, team.team_id, _absolute_https_url(request, "/"), *rows.values())
+    parts = (
+        _CATALOG_FORMAT,
+        pictures,
+        team.team_id,
+        _absolute_https_url(request, "/"),
+        *rows.values(),
+    )
     return f'"{hashlib.sha256(repr(parts).encode()).hexdigest()[:32]}"'
 
 
@@ -194,7 +201,8 @@ class TeamEmojiView(AuthenticatedAPIView):
 
         # The catalog is about 740 rows and 170 KB, asked on every page load (MIP-2748). The
         # browser keeps it and revalidates each time; unchanged is a 304 with no rows read.
-        etag = _catalog_etag(request, team)
+        pictures = emoji_pictures.version()
+        etag = _catalog_etag(request, team, pictures)
         headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
         unchanged = get_conditional_response(request, etag=etag)
         if unchanged is not None:
@@ -213,7 +221,11 @@ class TeamEmojiView(AuthenticatedAPIView):
         )
         combined = sorted([*team_rows, *global_rows], key=lambda e: e.name)
         return Response(
-            {"teamEmoji": [_serialize_emoji(request, e) for e in combined]},
+            {
+                "teamEmoji": [_serialize_emoji(request, e) for e in combined],
+                # The version of `default-pictures/`: a client that keeps them asks only then.
+                "defaultPictures": pictures,
+            },
             status=status.HTTP_200_OK,
             headers=headers,
         )
@@ -248,3 +260,20 @@ class TeamEmojiView(AuthenticatedAPIView):
         emoji.is_deleted = True
         emoji.save(update_fields=["is_deleted", "ts_updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DefaultEmojiPicturesView(AuthenticatedAPIView):
+    """Small pictures of all built-in emoji in one file (`emoji_pictures`, MIP-3752). They are
+    every team's, so any signed-in person may have them."""
+
+    def get(self, request):
+        version = emoji_pictures.version()
+        if version is None:
+            raise Http404("There are no built-in emoji.")
+        headers = {"ETag": f'"{version}"', "Cache-Control": "private, no-cache"}
+        response = get_conditional_response(request, etag=headers["ETag"])
+        if response is None:
+            response = FileResponse(emoji_pictures.opened(version), content_type="application/json")
+        for name, value in headers.items():
+            response[name] = value
+        return response

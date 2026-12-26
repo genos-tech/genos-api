@@ -664,9 +664,20 @@ class PhonePushTests(_AppBase):
         self.assertEqual(self.web[0]["payload"]["url"], chat)
 
     def test_the_icon_says_what_the_server_counts(self):
-        with mock.patch.object(webpush_dispatch, "unread_badge_total", return_value=6):
+        # The app's number for the phone, the web app's for the browser (MIP-3487).
+        self.browser("https://push.example/1")
+        with (
+            mock.patch.object(webpush_dispatch, "app_badge_total", return_value=6),
+            mock.patch.object(webpush_dispatch, "unread_badge_total", return_value=4),
+        ):
             self.push()
         self.assertEqual(json.loads(self.phones[0]["payload"])["aps"]["badge"], 6)
+        self.assertEqual(self.web[0]["payload"]["badge_count"], 4)
+
+    def test_a_number_that_cannot_be_counted_leaves_the_icon_as_it_is(self):
+        with mock.patch.object(webpush_dispatch, "app_badge_total", return_value=None):
+            self.push()
+        self.assertNotIn("badge", json.loads(self.phones[0]["payload"])["aps"])
 
     def test_a_muted_chat_reaches_no_phone(self):
         NotificationPreference.objects.create(

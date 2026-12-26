@@ -1,4 +1,5 @@
-"""The number on the installed app's icon, for the team a push is about.
+"""The number on the installed web app's icon, for the team a push is about. (The phone app's is
+`app_badge`: it adds up other things.)
 
 Sent in the Web Push payload as `badge_count`, because the service worker
 has no way to compute it while the app is closed — that window is
@@ -88,7 +89,7 @@ def unread_badge_total(user_id, team_id=None) -> int | None:
         return int(
             _unread_inbox(user_id, team_id)
             + _unread_chats(user_id, team_id)
-            + _open_questions(user_id, team_id)
+            + open_question_count(user_id, team_id)
         )
     except Exception as exc:  # noqa: BLE001 — badge must never break push
         logger.warning("[webpush] badge count failed for %s: %s", user_id, exc)
@@ -124,7 +125,7 @@ def _unread_inbox(user_id, team_id) -> int:
     return block_effects.shown_inbox(items, user_id).count()
 
 
-def _open_questions(user_id, team_id) -> int:
+def open_question_count(user_id, team_id) -> int:
     """The agents' open questions the user decides, as the app counts them."""
     if not getattr(settings, "AGENT_QUESTIONS", False):
         return 0
