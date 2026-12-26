@@ -5,9 +5,8 @@ name: manual-sync
 # in genos-frontend (src/manual/) and copied here by `python scripts/sync_manual.py`; this job is the
 # reminder that the copy needs a sync PR. Not a required check.
 #
-# Reading another repo needs a token: the repository secret FRONTEND_READ_TOKEN (a fine-grained token
-# with Contents: read on genos-tech/genos-frontend). The default GITHUB_TOKEN cannot read it. Without the
-# secret the job fails with a message saying so, instead of passing without having checked.
+# genos-frontend is public, so the job's own token reads it and no secret is needed. Should that ever
+# change, the read fails and the job with it, so a copy that is behind is never passed unchecked.
 
 on:
   schedule:
@@ -26,28 +25,11 @@ jobs:
     name: manual copy is current with frontend main
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.FRONTEND_READ_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Check that the token exists
-        id: token
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ -n "$GH_TOKEN" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = "pull_request" ]; then
-            # A PR that only edits this job or the script cannot be compared without the secret; the weekly
-            # run (schedule) and workflow_dispatch still fail loudly so a missing secret never hides drift.
-            echo "::warning::FRONTEND_READ_TOKEN is not set: the comparison with frontend main was SKIPPED on this PR. The weekly run fails until the secret is added."
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Repository secret FRONTEND_READ_TOKEN is not set, so the frontend's manual cannot be read. Add it (Contents: read on genos-tech/genos-frontend)."
-            exit 1
-          fi
       - name: Compare the copy with frontend main
-        if: steps.token.outputs.present == 'true'
         run: python scripts/sync_manual.py --github main --check
