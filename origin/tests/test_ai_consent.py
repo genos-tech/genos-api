@@ -12,6 +12,7 @@ from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from origin.models.common.ai_consent_models import AiConsent
+from origin.models.common.inbox_models import InboxItems
 from origin.models.common.schedule_models import MemberSchedule
 from origin.services import ai_consent, app_sessions
 from origin.services.account_deletion import delete_account
@@ -119,3 +120,55 @@ class AiConsentTests(BaseAPITestCase):
         url = f"/api/v2/schedules/{schedule.id}/run/?team_id={self.team.team_id}"
         self.assertTrue(self.refused(self.phone, url))
         self.assertFalse(self.refused(self.web, url))
+
+    def schedule(self, job, **params):
+        return MemberSchedule.objects.create(
+            user=self.user,
+            team=self.team,
+            name=job,
+            job=job,
+            params=params,
+            frequency="daily",
+            time_of_day="09:00",
+            enabled=False,
+        )
+
+    def test_changing_a_schedule_is_judged_by_what_it_becomes(self):
+        plain = next(key for key, spec in JOBS.items() if not spec.uses_ai)
+        ai = next(key for key, spec in JOBS.items() if spec.ai_applies({}))
+        opt_in = next(k for k, s in JOBS.items() if s.uses_ai and not s.ai_applies({}))
+        team = f"?team_id={self.team.team_id}"
+        cases = [
+            (self.schedule(plain), {"job": ai}, True),
+            (self.schedule(opt_in), {"params": {"ai_sentences": True}}, True),
+            (self.schedule(plain), {"job": opt_in, "params": {"ai_sentences": True}}, True),
+            (self.schedule(opt_in, ai_sentences=True), {"params": {}}, False),
+            (self.schedule(plain), {"name": "renamed"}, False),
+        ]
+        for row, change, asks in cases:
+            with self.subTest(job=row.job, change=change):
+                url = f"/api/v2/schedules/{row.id}/{team}"
+                response = self.phone.patch(url, change, format="json")
+                got = response.status_code == 403 and response.json().get("code")
+                self.assertEqual(got == ai_consent.CODE, asks, response.content)
+
+    def test_turning_an_ai_report_back_on_from_the_inbox(self):
+        ai = next(key for key, spec in JOBS.items() if spec.ai_applies({}))
+        plain = next(key for key, spec in JOBS.items() if not spec.uses_ai)
+        for job, asks in ((ai, True), (plain, False)):
+            row = self.schedule(job)
+            item = InboxItems.objects.create(
+                sender=self.user,
+                receiver=self.user,
+                item_type=10,
+                item_body={},
+                item_optionals={"schedule_id": str(row.id)},
+            )
+            url = f"/api/v2/inbox/{item.item_id}/ai/"
+            with self.subTest(job=job):
+                response = self.phone.post(f"{url}on/", {}, format="json")
+                got = response.status_code == 403 and response.json().get("code")
+                self.assertEqual(got == ai_consent.CODE, asks, response.content)
+                # Turning it off needs no yes.
+                off = self.phone.post(f"{url}off/", {}, format="json")
+                self.assertEqual(off.status_code, 200, off.content)
