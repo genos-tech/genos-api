@@ -720,6 +720,10 @@ REGISTRY = {
         "require_team_member_or_response", "_manager_or_raise"
     ),
     # views.common.team_emoji_views
+    "origin.views.common.team_emoji_views.DefaultEmojiPicturesView": signed_in(
+        "the built-in emoji are every team's (team=NULL rows); it takes no id and reads nothing"
+        " of a team or a person"
+    ),
     "origin.views.common.team_emoji_views.TeamEmojiView": checked(
         "require_team_member_or_response"
     ),
