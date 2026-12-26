@@ -13,6 +13,7 @@ pages and read no cookie: the web's sign-in is untouched.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -73,6 +74,11 @@ def _token_response(identity: apple_signin.AppleIdentity) -> TokenResponse:
         expires_in_seconds=identity.expires_in,
         granted_scopes=apple_signin.scopes_for(identity),
     )
+
+
+def _vouched_at(identity: apple_signin.AppleIdentity) -> datetime:
+    """The time of the sign-in, as Google's and GitHub's sessions carry it (`recent_auth`)."""
+    return datetime.fromtimestamp(identity.vouched_at, tz=UTC)
 
 
 def _refused(refusal: SignInRefusal) -> Response:
@@ -148,7 +154,12 @@ class AppleSignInView(_AppleRoute):
                 }
             )
         self.keep_tokens(rules, found, identity)
-        return self.signed_in(request, found, {"method": apple_signin.PROVIDER})
+        return self.signed_in(
+            request,
+            found,
+            {"method": apple_signin.PROVIDER},
+            authenticated_at=_vouched_at(identity),
+        )
 
 
 class AppleCreateView(_AppleRoute):
@@ -188,7 +199,12 @@ class AppleCreateView(_AppleRoute):
             _first_workspace(found, body.get("team_name"))
         else:
             self.keep_tokens(rules, found, identity)
-        return self.signed_in(request, found, {"method": apple_signin.PROVIDER, "new": made})
+        return self.signed_in(
+            request,
+            found,
+            {"method": apple_signin.PROVIDER, "new": made},
+            authenticated_at=_vouched_at(identity),
+        )
 
 
 def _first_workspace(user, name) -> None:

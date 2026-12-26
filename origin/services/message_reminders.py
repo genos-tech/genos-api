@@ -38,6 +38,7 @@ from origin.models.common.inbox_models import InboxItems
 # them from this module.
 from origin.services.channel_scope import is_chat_member
 from origin.services.direct_chat_membership import notice_team_id
+from origin.services.emoji_words import said_by_name
 from origin.services.reminder_window import (  # noqa: F401
     MAX_HORIZON,
     OVERDUE_WARN_AFTER,
@@ -257,7 +258,8 @@ def fire(reminder, *, now=None) -> bool:
         schedule_push_for_reminder(
             recipient_id=reminder.user_id,
             title=body["title"],
-            body=optionals["preview"],
+            # The card keeps the codes, which the apps draw; a notification is text only.
+            body=said_by_name(optionals["preview"], message.body),
             url=optionals["href"],
             # Per reminder, not per message: two reminders about the same
             # message are two separate moments and must not collapse.
