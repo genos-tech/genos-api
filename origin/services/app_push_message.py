@@ -11,10 +11,11 @@ The words themselves come from `webpush_dispatch`, the one place that writes a n
 The format, the same as `PushSeal.swift` in genos-mobile (its test opens a sample made here):
 `genos.sealed` = base64(12-byte nonce, AES-256-GCM ciphertext, 16-byte tag), additional data
 `genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category}`, and,
-only when they apply, what the phone picks the notification's picture by (MIP-4010): `who` (the
-id of the person who did it), `app` (`claude` or `chatgpt`) and `direct` (1: something written to
+only when they apply: `team`, the id of the team it is about, for a person who is on several
+(MIP-3903); and what the phone picks the notification's picture by (MIP-4010): `who` (the id of
+the person who did it), `app` (`claude` or `chatgpt`) and `direct` (1: something written to
 people, which an iPhone may show as a communication notification). They are sealed like the words,
-and an app that does not know them ignores them.
+and an app from before a field passes over it.
 """
 
 import base64
@@ -69,6 +70,7 @@ def compose(
     who: str = "",
     app: str | None = None,
     direct: bool = False,
+    team_id=None,
 ) -> tuple[bytes, str]:
     """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
     as on the web; those of one address are grouped. `who`, `app` and `direct`: see above."""
@@ -81,6 +83,7 @@ def compose(
         **({"who": who} if who else {}),
         **({"app": app} if app else {}),
         **({"direct": 1} if direct else {}),
+        **({"team": str(team_id)} if team_id else {}),
     }
     aps = {
         "alert": {

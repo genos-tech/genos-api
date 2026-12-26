@@ -29,6 +29,7 @@ from django.db import transaction
 from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
 from origin.models.common.notification_models import PushSubscription
+from origin.models.common.team_models import TeamMaster
 from origin.services import after_save, app_push_devices, block_effects, linked_app, presence
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
@@ -39,6 +40,7 @@ from origin.services.activity_minimal_card import (
 from origin.services.apns_sender import apns_configured, send_app_push
 from origin.services.app_badge import app_badge_total
 from origin.services.app_push_message import compose
+from origin.services.direct_chat_membership import openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
@@ -502,7 +504,8 @@ def _queue_push(
     others. That's the fail-open direction this module prefers
     throughout: a redundant card beats a missing one.
 
-    `team_id` is the team the push is about. It only decides a browser's icon
+    `team_id` is the team the push is about. A phone with the app is told it, to open the thing
+    there (`_queue_app_pushes`). It also decides a browser's icon
     badge (a phone with the app gets `services/app_badge`): the number is the requests and chats
     the web app would show for that team, plus the agents' open questions (see
     `services/unread_badge`; the Activity feed is left to the app).
@@ -602,6 +605,9 @@ def _queue_push(
             who=str(getattr(actor, "pk", None) or ""),
             app=app_family if mark else None,
             direct=direct,
+            team_id=openable_team_id(recipient_id, team_id) if team_id else None,
+            # A direct chat is between two people, whichever team it was started in.
+            name_team=not _is_direct(message),
         )
     held = []
     for sub in subs:
@@ -639,8 +645,27 @@ queue_push = _queue_push
 chat_url = _chat_url
 
 
-def _queue_app_pushes(phones, **words) -> None:
-    """The same notification for each phone, sealed with that phone's key."""
+def _is_direct(message) -> bool:
+    channel = getattr(message, "channel", None)
+    return getattr(channel, "kind", None) == ChannelKind.DM
+
+
+def _with_team(subtitle: str, team: str) -> str:
+    return f"{subtitle} ({team})" if subtitle and team else subtitle or team
+
+
+def _queue_app_pushes(phones, *, subtitle, team_id=None, name_team=True, **words) -> None:
+    """The same notification for each phone, sealed with that phone's key.
+
+    `team_id` is the team it is about: the app changes to it when it is tapped (MIP-3903). A phone
+    that has another team open also says its name, unless `name_team` is False."""
+    elsewhere = {
+        phone.pk for phone in phones if phone.team_id and str(phone.team_id) != str(team_id)
+    }
+    team_name = ""
+    if team_id and name_team and elsewhere:
+        names = TeamMaster.objects.filter(team_id=team_id).values_list("team_name", flat=True)
+        team_name = names.first() or ""
     # The number the app itself would show (MIP-3487), of the team the app is signed in to,
     # whatever team the push is about. Counted once for a person's phones in one team.
     badges: dict = {}
@@ -651,7 +676,12 @@ def _queue_app_pushes(phones, **words) -> None:
                 badges[whose] = app_badge_total(*whose)
             badge = badges[whose]
             payload, collapse_id = compose(
-                key_b64=phone.key, language=phone.language, badge=badge, **words
+                key_b64=phone.key,
+                language=phone.language,
+                badge=badge,
+                subtitle=_with_team(subtitle, team_name if phone.pk in elsewhere else ""),
+                team_id=team_id,
+                **words,
             )
         except Exception as exc:  # noqa: BLE001 — one phone's bad row stops no other push
             logger.warning("[apns] could not prepare device %s: %s", phone.pk, type(exc).__name__)
