@@ -462,6 +462,18 @@ class CommentReplyTests(_ReplyBase):
         TaskMaster.objects.filter(pk=self.task.pk).update(assignee=None)
         self.assertFalse(push_replies.can_answer(self.user, message, "task_comments"))
 
+    def test_a_project_shared_to_view_only_offers_no_reply_and_takes_none(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        message = Message.objects.filter(sender=self.user2, task_id=self.task.task_id).latest("seq")
+        with mock.patch(
+            "origin.services.share_roles.is_view_only_project", return_value=True
+        ) as asked:
+            self.assertEqual(self.answer(given).status_code, 403)
+            self.assertFalse(push_replies.can_answer(self.user, message, "task_comments"))
+        # Asked about this person: nobody is signed in on the request of an answer.
+        self.assertEqual(asked.call_args.args[1], self.user.id)
+        self.assertFalse(self.mine().exists())
+
     def test_an_archived_project_offers_no_reply_and_takes_none(self):
         given = self.notified_of_comment()["commentReply"]["pass"]
         ProjectMaster.objects.filter(pk=self.project.pk).update(archived_at=timezone.now())
