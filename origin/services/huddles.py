@@ -74,6 +74,7 @@ from origin.services import (
     huddle_connections,
     huddle_notices,
     huddle_quiet,
+    huddle_ring,
     livekit,
 )
 from origin.services.livekit import LEAST_SECONDS, MAX_PARTICIPANTS
@@ -228,6 +229,11 @@ def _dismissed_key(huddle_id, user_id) -> str:
     return f"huddle-dismissed:{huddle_id}:{user_id}"
 
 
+def ask_again(huddle_id, user_id) -> None:
+    """The person is rung into the huddle: an earlier "Not now" no longer hides it."""
+    cache.delete(_dismissed_key(huddle_id, user_id))
+
+
 def dismissed_ids(user_id, huddle_ids) -> list[str]:
     """Those of these huddles that the person declined, or closed the notice of."""
     keys = {_dismissed_key(huddle_id, user_id): str(huddle_id) for huddle_id in huddle_ids}
@@ -258,7 +264,8 @@ def dismiss(huddle_id, user_id, device_id=None) -> bool:
     if not chats_with_calls().filter(_member_q(user_id), pk=huddle.channel_id).exists():
         return False
     cache.set(_dismissed_key(huddle.pk, user_id), 1, DISMISSED_SECONDS)
-    huddle_quiet.declined(huddle, user_id)
+    huddle_quiet.declined(huddle, user_id, huddle_ring.caller_of(huddle.pk, user_id))
+    huddle_ring.forget(huddle.pk, user_id)
     push_huddle_dismissed(user_id, huddle.pk)
     huddle_notices.acted_on(huddle.pk, user_id, device_id)
     huddle_notices.declined(huddle.pk, user_id)
@@ -267,7 +274,8 @@ def dismiss(huddle_id, user_id, device_id=None) -> bool:
 
 def missed_huddles(user_id) -> list[dict]:
     """The direct-message huddles of the last day that ended without `user_id`, newest first. Never
-    one from a person they block.
+    one from a person they block, and only while it is the last huddle of its chat: a later one that
+    somebody came into takes its place.
 
     One that everybody has left counts as ended: LiveKit keeps its room a moment, and a page that
     opens then must not find nothing."""
@@ -279,11 +287,15 @@ def missed_huddles(user_id) -> list[dict]:
     if blocked := block_effects.blocked_ids(user_id):
         theirs = theirs.exclude(user_id__in=blocked)
     somebody = HuddleParticipant.objects.filter(huddle_id=OuterRef("pk"), present=True)
+    later = Huddle.objects.filter(
+        Exists(came), channel_id=OuterRef("channel_id"), started_at__gt=OuterRef("started_at")
+    )
     rows = list(
         Huddle.objects.filter(
             Q(ended_at__isnull=False) | ~Exists(somebody),
             ~Exists(came.filter(user_id=user_id)),
             Exists(theirs),
+            ~Exists(later),
             started_at__gte=timezone.now() - MISSED_FOR,
             channel_id__in=chats.values("id"),
         )
@@ -780,6 +792,7 @@ def _note_for_quiet(huddle, user_id, first: bool) -> None:
 
     def run():
         huddle_quiet.came_in(huddle, user_id)
+        huddle_ring.forget(huddle.pk, user_id)
         if first:
             huddle_quiet.rang(huddle, user_id)
 

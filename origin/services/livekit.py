@@ -8,7 +8,8 @@ Only what every LiveKit server has is used, so our own server works by changing 
 `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`.
 
 What LiveKit is told: a room name (`huddle-<uuid>`) and a random participant id. Never a name, an
-email, a user id, a chat or a team. Tokens and secrets are never logged.
+email, a user id, a chat or a team. Tokens and secrets are never logged. People in a call send each
+other reactions and raised hands through it, which are not stored.
 """
 
 from __future__ import annotations
@@ -70,7 +71,8 @@ def _sign(claims: dict, *, seconds: int) -> str:
 
 
 def join_token(room: str, identity: str) -> str:
-    """A token that opens `room` for `identity`, to talk, show and listen, and nothing else."""
+    """A token that opens `room` for `identity`, to talk, show and listen, and to send the others
+    in the call short data messages (reactions, a raised hand), which are not stored. Nothing else."""
     return _sign(
         {
             "sub": identity,
@@ -80,7 +82,7 @@ def join_token(room: str, identity: str) -> str:
                 "canSubscribe": True,
                 "canPublish": True,
                 "canPublishSources": ["microphone", "camera", "screen_share"],
-                "canPublishData": False,
+                "canPublishData": True,  # reactions and raised hands
                 "canUpdateOwnMetadata": False,
             },
             # LiveKit makes a room again when a token is used after it closed. Same limits then.

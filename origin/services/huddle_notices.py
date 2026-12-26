@@ -7,6 +7,7 @@ device whose Genos window is in use gets no push (`webpush_dispatch._queue_push`
 - **Ringing:** only in a direct message. Held for half a minute by the push service: a ring that
   arrives later is useless.
 - **Group and channel:** one card, no sound.
+- **Rung into a call** (`huddle_ring`): the ringing card for that one person, in any chat.
 - **Repeated calls:** a direct message that is quiet for the person (`huddle_quiet`) gets one card,
   no sound.
 - **After the ring:** the same tag, so the ringing card is replaced: "Missed huddle" when the caller
@@ -131,6 +132,10 @@ def _acted_key(huddle_id, user_id) -> str:
     return f"huddle-acted:{huddle_id}:{user_id}"
 
 
+def _rung_list_key(huddle_id) -> str:
+    return f"huddle-rung-list:{huddle_id}"
+
+
 def acted_on(huddle_id, user_id, device_id) -> None:
     """The device the person joined or declined with. It needs no card about that."""
     if isinstance(device_id, str) and 0 < len(device_id) <= 64:
@@ -156,6 +161,11 @@ def _later(huddle_id, fn, *args) -> None:
 def started(huddle_id, starter_id) -> None:
     """The first person is in: tell the others of the chat."""
     _later(huddle_id, _tell_started, starter_id)
+
+
+def rung(huddle_id, user_id, caller_id, quiet: bool) -> None:
+    """Somebody in the call rings this person into it."""
+    _later(huddle_id, _tell_rung, user_id, caller_id, quiet)
 
 
 def nobody_left(huddle_id) -> None:
@@ -238,6 +248,50 @@ def _send(
     )
 
 
+def _send_ring(user_id, words, huddle, actor, *, name, body, quiet) -> bool:
+    """The card of one person who is called: ringing, or without sound when it is quiet."""
+    actions = [{"action": "join", "title": words["join"]}]
+    if quiet:
+        return _send(
+            user_id,
+            huddle,
+            category=RING,
+            title=words["start"].format(name=name),
+            body=body,
+            actor=actor,
+            card={"silent": True, "actions": actions},
+            ttl=START_TTL_SECONDS,
+        )
+    return _send(
+        user_id,
+        huddle,
+        category=RING,
+        title=words["ring"].format(name=name),
+        body=body,
+        actor=actor,
+        card={
+            "requireInteraction": True,
+            "actions": [*actions, {"action": "dismiss", "title": words["not_now"]}],
+        },
+        ttl=RING_SECONDS,
+        urgency="high",
+    )
+
+
+def _tell_rung(huddle_id, user_id, caller_id, quiet: bool) -> None:
+    huddle = _huddle(huddle_id)
+    if huddle is None or huddle.ended_at:
+        return
+    actor = get_user_model().objects.filter(pk=caller_id).first()
+    name = getattr(actor, "username", None) or "Someone"
+    body = "" if huddle.channel.kind == ChannelKind.DM else huddle.channel.title or ""
+    for uid, (_, words) in _people([user_id]).items():
+        if _send_ring(uid, words, huddle, actor, name=name, body=body, quiet=quiet):
+            cache.set(_rang_key(huddle.pk, uid), str(caller_id), _KEPT_SECONDS)
+            rung_list = cache.get(_rung_list_key(huddle.pk), set())
+            cache.set(_rung_list_key(huddle.pk), rung_list | {uid}, _KEPT_SECONDS)
+
+
 def _tell_started(huddle_id, starter_id) -> None:
     huddle = _huddle(huddle_id)
     if huddle is None or huddle.ended_at:
@@ -250,36 +304,9 @@ def _tell_started(huddle_id, starter_id) -> None:
     ids = _others(channel, starter_id)
     rings = channel.kind == ChannelKind.DM
     for uid, (_, words) in _people(ids).items():
-        actions = [{"action": "join", "title": words["join"]}]
-        if rings and huddle_quiet.is_quiet(huddle.pk, uid):
-            sent = _send(
-                uid,
-                huddle,
-                category=RING,
-                title=words["start"].format(name=name),
-                body="",
-                actor=actor,
-                card={"silent": True, "actions": actions},
-                ttl=START_TTL_SECONDS,
-            )
-            if sent:
-                cache.set(_rang_key(huddle.pk, uid), 1, _KEPT_SECONDS)
-        elif rings:
-            sent = _send(
-                uid,
-                huddle,
-                category=RING,
-                title=words["ring"].format(name=name),
-                body="",
-                actor=actor,
-                card={
-                    "requireInteraction": True,
-                    "actions": [*actions, {"action": "dismiss", "title": words["not_now"]}],
-                },
-                ttl=RING_SECONDS,
-                urgency="high",
-            )
-            if sent:
+        if rings:
+            quiet = huddle_quiet.is_quiet(huddle.pk, uid)
+            if _send_ring(uid, words, huddle, actor, name=name, body="", quiet=quiet):
                 cache.set(_rang_key(huddle.pk, uid), 1, _KEPT_SECONDS)
         else:
             _send(
@@ -289,7 +316,7 @@ def _tell_started(huddle_id, starter_id) -> None:
                 title=words["start"].format(name=name),
                 body=channel.title or "",
                 actor=actor,
-                card={"silent": True, "actions": actions},
+                card={"silent": True, "actions": [{"action": "join", "title": words["join"]}]},
                 ttl=START_TTL_SECONDS,
             )
 
@@ -297,7 +324,11 @@ def _tell_started(huddle_id, starter_id) -> None:
 def _tell_missed(huddle_id) -> None:
     """To those who were rung and neither came nor declined: they still have the ringing card."""
     huddle = _huddle(huddle_id)
-    if huddle is None or huddle.channel.kind != ChannelKind.DM:
+    if huddle is None:
+        return
+    is_direct = huddle.channel.kind == ChannelKind.DM
+    rung_list = cache.get(_rung_list_key(huddle.pk), set())
+    if not (is_direct or rung_list):
         return
     # Somebody is in again: they are being rung, not missed.
     if huddle.participants.filter(present=True).exists():
@@ -310,18 +341,29 @@ def _tell_missed(huddle_id) -> None:
     )
     if caller is None:
         return
-    name = caller.user.username or "Someone"
-    for uid, (_, words) in _people(_others(huddle.channel, caller.user_id)).items():
-        if not cache.get(_rang_key(huddle.pk, uid)):
+    others = _others(huddle.channel, caller.user_id) if is_direct else []
+    # `{caller: who may be told of them now}`.
+    may_tell = {}
+    for uid, (_, words) in _people({*others, *rung_list}).items():
+        rang = cache.get(_rang_key(huddle.pk, uid))
+        if not rang:
             continue
         cache.delete(_rang_key(huddle.pk, uid))
+        # Somebody who was rung into the call missed the person who rang.
+        actor = caller.user
+        if isinstance(rang, str):
+            actor = get_user_model().objects.filter(pk=rang).first() or actor
+        if actor.pk not in may_tell:
+            may_tell[actor.pk] = set(_others(huddle.channel, actor.pk))
+        if uid not in may_tell[actor.pk]:
+            continue
         _send(
             uid,
             huddle,
             category=RING,
-            title=words["missed"].format(name=name),
+            title=words["missed"].format(name=actor.username or "Someone"),
             body="",
-            actor=caller.user,
+            actor=actor,
             card={"silent": True},
         )
 
