@@ -85,7 +85,14 @@ from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import ConnectedAccount
-from origin.services import blind_index, change_feed, erasure_log, huddles, undelivered
+from origin.services import (
+    apple_signin,
+    blind_index,
+    change_feed,
+    erasure_log,
+    huddles,
+    undelivered,
+)
 from origin.services.deleted_account_activity import delete_for_recipient as delete_activity_for
 from origin.services.deleted_account_leftovers import blank_network_for, close_requests_of
 from origin.services.deleted_account_leftovers import delete_for_user as delete_leftovers_for
@@ -298,6 +305,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     CreateCorrelation.objects.filter(user=user).delete()
     # OAuth grants hold live third-party refresh tokens. With OAUTH_REVOKE_ON_DISCONNECT on they are
     # also revoked at the provider, once the erasure commits (MIP-1790); off, this is the plain delete.
+    # Sign in with Apple must be ended at Apple in every case (MIP-3489).
+    apple_signin.revoke_for_deletion(user)
     grants = oauth_revoke.capture(ConnectedAccount.objects.filter(user=user))
     ConnectedAccount.objects.filter(user=user).delete()
     oauth_revoke.revoke_after_commit(grants)
