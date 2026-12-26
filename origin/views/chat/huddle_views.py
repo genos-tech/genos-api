@@ -4,12 +4,14 @@
     GET  /api/v3/huddles/live/                the huddles running in my chats, and missed ones
     POST /api/v3/huddles/{id}/dismiss/        "Not now" to a ringing one, or closes its notice
     POST /api/v3/huddles/{id}/stay/           "Stay": alone in a call, the time until it ends restarts
+    GET  /api/v3/huddles/{id}/together/       the tasks and notes put on the call (ids only)
+    POST /api/v3/huddles/{id}/together/       put one on; DELETE takes it off
     POST /api/v3/huddles/webhook/             LiveKit tells who came, who left, and what ended
 
-All five answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
+All of these answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
 
 While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), all but the webhook also answer 404
-to whoever is not a member of one of them (the web app then shows no headset), join and stay answer
+to whoever is not a member of one of them (the web app then shows no headset), join, stay and together answer
 404 in a chat of another team, and live lists only the calls of those teams. The webhook is not
 limited.
 
@@ -33,7 +35,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.models.chat.unified_models import Channel
-from origin.services import huddle_notices, huddle_quiet, huddles, livekit
+from origin.services import (
+    huddle_notices,
+    huddle_quiet,
+    huddle_together,
+    huddles,
+    livekit,
+)
 from origin.services.archive import archived_chat_response
 from origin.services.channel_scope import is_chat_member
 from origin.services.throttles import HuddleJoinThrottle, with_defaults
@@ -43,6 +51,8 @@ from origin.views.public.anonymous_throttle import McpAnonymousThrottle
 logger = logging.getLogger(__name__)
 
 MAX_WEBHOOK_BYTES = 256 * 1024
+# The largest id a row can have.
+MAX_ID = 2**63 - 1
 
 
 class _HuddleSwitch:
@@ -146,6 +156,50 @@ class HuddleStayView(_HuddleSwitch, AuthenticatedAPIView):
         if not (huddles.has_huddles(request.user.id) and huddles.stay(huddle_id, request.user.id)):
             raise Http404
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _is_id(value) -> bool:
+    return type(value) is int and 0 < value <= MAX_ID
+
+
+def _item(body) -> dict | None:
+    """The ids that name a task or a note, and nothing else of what was sent."""
+    if not hasattr(body, "get") or not _is_id(body.get("id")):
+        return None
+    if body.get("kind") == "task" and _is_id(body.get("projectId")):
+        return {"kind": "task", "id": body["id"], "projectId": body["projectId"]}
+    note_type = body.get("noteType")
+    if body.get("kind") == "note" and type(note_type) is int and note_type in (1, 2, 3):
+        return {"kind": "note", "id": body["id"], "noteType": note_type}
+    return None
+
+
+class HuddleTogetherView(_HuddleSwitch, AuthenticatedAPIView):
+    """The tasks and notes on a call (MIP-3966). Somebody who is not in the call gets the answer of
+    huddles that are off."""
+
+    def _answer(self, listed) -> Response:
+        if listed is None:
+            raise Http404
+        return Response({"items": listed})
+
+    def _change(self, request, huddle_id, change) -> Response:
+        item = _item(request.data)
+        if item is None:
+            return Response(
+                {"error": "Name a task or a note.", "code": "bad_item"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._answer(change(huddle_id, request.user.id, item))
+
+    def get(self, request, huddle_id):
+        return self._answer(huddle_together.items(huddle_id, request.user.id))
+
+    def post(self, request, huddle_id):
+        return self._change(request, huddle_id, huddle_together.put)
+
+    def delete(self, request, huddle_id):
+        return self._change(request, huddle_id, huddle_together.take_off)
 
 
 class HuddleWebhookThrottle(McpAnonymousThrottle):

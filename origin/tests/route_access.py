@@ -103,6 +103,7 @@ REGISTRY = {
     ),
     "origin.views.chat.huddle_views.HuddleDismissView": checked("dismiss"),
     "origin.views.chat.huddle_views.HuddleStayView": checked("with_allowed"),
+    "origin.views.chat.huddle_views.HuddleTogetherView": checked("_is_in"),
     "origin.views.chat.huddle_views.HuddleWebhookView": public(
         "LiveKit's signature over the raw body, verified with the API secret; an event writes "
         "only to the huddle its room is named after"
