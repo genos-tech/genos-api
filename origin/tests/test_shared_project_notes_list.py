@@ -1,6 +1,6 @@
 """A team a project is shared with sees, of that project, what each admitted person can open there:
-its task notes in the Notes lists, and its tasks and task notes through the assistant's and
-connected apps' fetch tools.
+its project notes (on a task or on none) in the Notes lists, and its tasks and project notes through
+the assistant's and connected apps' fetch tools.
 
 Team A shares a project with team B; `b_viewer` is admitted and `b_editor` is not.
 """
@@ -16,7 +16,9 @@ from origin.models.task.task_models import TaskDependency, TaskMaster, TaskNumbe
 from origin.search_engine import search as engine
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.search_engine.agent.tools.fetch_note import _run as fetch_note
+from origin.search_engine.agent.tools.fetch_note_history import _run as fetch_note_history
 from origin.search_engine.agent.tools.fetch_task import _run as fetch_task
+from origin.search_engine.agent.tools.note_access import load_readable_note
 from origin.services.external_grants import (
     add_external_participants,
     remove_external_participants,
@@ -45,6 +47,8 @@ class _SharedProject(CrossTeamTestCase):
         self.task = self.make_task("Replace the seal", parent_task_id=self.parent.task_id)
         self.note = self.make_note("Findings", self.task)
         self.sub_note = self.make_note("Drawings", self.task, parent_note_id=self.note.note_id)
+        self.loose = self.make_note("Project plan", None)
+        self.loose_sub = self.make_note("Budget", None, parent_note_id=self.loose.note_id)
 
     def make_task(self, title, project=None, **extra):
         project = project or self.project
@@ -85,13 +89,21 @@ class _SharedProject(CrossTeamTestCase):
                 self.assertEqual(set(self.rows(url, person, team)), set(expected))
 
     @property
-    def both(self):
+    def on_task(self):
         return {self.note.note_id, self.sub_note.note_id}
+
+    @property
+    def on_no_task(self):
+        return {self.loose.note_id, self.loose_sub.note_id}
+
+    @property
+    def all_notes(self):
+        return self.on_task | self.on_no_task
 
 
 class GuestTeamNotesListTests(_SharedProject):
     def test_the_guest_team_lists_the_notes_of_the_shared_project(self):
-        self.assert_listed(self.b_viewer, self.team_b, self.both)
+        self.assert_listed(self.b_viewer, self.team_b, self.all_notes)
 
     def test_each_listed_note_opens_from_the_guest_team(self):
         for note_id in self.rows(LISTS[0], self.b_viewer, self.team_b):
@@ -100,6 +112,13 @@ class GuestTeamNotesListTests(_SharedProject):
                 {"team_id": str(self.team_b.team_id), "note_id": note_id},
             )
             self.assertEqual(response.status_code, 200, response.content)
+
+    def test_a_note_on_no_task_is_listed_under_its_project(self):
+        row = self.rows(LISTS[0], self.b_viewer, self.team_b)[self.loose_sub.note_id]
+        self.assertEqual(row["projectName"], "Host Project")
+        self.assertEqual(row["parentNoteId"], self.loose.note_id)
+        self.assertIsNone(row["taskId"])
+        self.assertEqual(row["ancestors"], [])
 
     def test_the_rows_name_the_project_and_the_task_tree(self):
         row = self.rows(LISTS[0], self.b_viewer, self.team_b)[self.note.note_id]
@@ -121,7 +140,7 @@ class GuestTeamNotesListTests(_SharedProject):
         self.assertEqual(row["ancestors"], [])
 
     def test_the_host_team_lists_them_as_before(self):
-        self.assert_listed(self.a_owner, self.team_a, self.both)
+        self.assert_listed(self.a_owner, self.team_a, self.all_notes)
         row = self.rows(LISTS[0], self.a_owner, self.team_a)[self.note.note_id]
         self.assertEqual(row["parentTaskTitle"], "Pump overhaul")
 
@@ -148,26 +167,27 @@ class GuestTeamNotesListTests(_SharedProject):
         note = self.make_note(
             "Ours", self.make_task("Ours", project=own), team=self.team_b, project=own
         )
-        self.assert_listed(self.b_viewer, self.team_b, self.both | {note.note_id})
+        self.assert_listed(self.b_viewer, self.team_b, self.all_notes | {note.note_id})
 
-    def test_notes_outside_the_shared_projects_tasks_are_not_listed(self):
+    def test_notes_outside_the_shared_projects_are_not_listed(self):
         other = self.other_project()
         ProjectMembers.objects.create(team=self.team_a, project=other, attendee=self.b_viewer)
         self.make_note("Elsewhere", self.make_task("x", project=other), project=other)
-        self.make_note("No task", None)
+        self.make_note("Elsewhere, on no task", None, project=other)
         self.make_note("Third team", self.task, team=self.team_c)
-        self.assert_listed(self.b_viewer, self.team_b, self.both)
+        self.make_note("Third team, on no task", None, team=self.team_c)
+        self.assert_listed(self.b_viewer, self.team_b, self.all_notes)
 
 
 class GuestTeamFavoriteAndRecentTests(_SharedProject):
     """A star or an open made from the guest team shows in that team's sidebar."""
 
-    def post(self, url):
+    def post(self, url, note):
         self.authenticate(self.b_viewer)
         body = {
             "team_id": str(self.team_b.team_id),
             "user_id": str(self.b_viewer.id),
-            "note_id": self.note.note_id,
+            "note_id": note.note_id,
             "note_type": 2,
         }
         response = self.client.post(url, body, format="json")
@@ -182,8 +202,11 @@ class GuestTeamFavoriteAndRecentTests(_SharedProject):
         return [row["noteId"] for row in response.json()["taskNotes"]]
 
     def check(self, write, read):
-        self.post(write)
-        self.assertEqual(self.shown(read, self.team_b), [self.note.note_id])
+        self.post(write, self.note)
+        self.post(write, self.loose)
+        self.assertCountEqual(
+            self.shown(read, self.team_b), [self.note.note_id, self.loose.note_id]
+        )
         revoke_grant(self.grant, self.a_owner)
         ProjectMembers.objects.create(
             team=self.team_a, project=self.project, attendee=self.b_viewer
@@ -202,7 +225,7 @@ class GuestTeamNotesLostAccessTests(_SharedProject):
 
     def setUp(self):
         super().setUp()
-        self.assert_listed(self.b_viewer, self.team_b, self.both)
+        self.assert_listed(self.b_viewer, self.team_b, self.all_notes)
 
     def test_a_person_who_was_not_admitted(self):
         self.assert_listed(self.b_editor, self.team_b, [])
@@ -256,11 +279,11 @@ class GuestTeamNotesLostAccessTests(_SharedProject):
 
     def test_the_task_was_deleted(self):
         TaskMaster.objects.filter(task_id=self.task.task_id).update(is_deleted=True)
-        self.assert_listed(self.b_viewer, self.team_b, [])
+        self.assert_listed(self.b_viewer, self.team_b, self.on_no_task)
 
     def test_the_task_moved_to_an_unshared_project(self):
         TaskMaster.objects.filter(task_id=self.task.task_id).update(project=self.other_project())
-        self.assert_listed(self.b_viewer, self.team_b, [])
+        self.assert_listed(self.b_viewer, self.team_b, self.on_no_task)
 
 
 class FetchToolTests(_SharedProject):
@@ -270,9 +293,12 @@ class FetchToolTests(_SharedProject):
     def fetch(self, person, team):
         ctx = self.ctx(person, team)
         note_args = {"note_type": "task", "note_id": self.note.note_id}
+        loose_args = {"note_type": "task", "note_id": self.loose.note_id}
         return (
             (fetch_task, {"task_id": self.task.task_id}, ctx),
             (fetch_note, note_args, ctx),
+            (fetch_note, loose_args, ctx),
+            (fetch_note_history, loose_args, ctx),
         )
 
     def assert_refused(self, person, team):
@@ -281,9 +307,10 @@ class FetchToolTests(_SharedProject):
                 run(args, ctx)
 
     def assert_opens(self, person, team):
-        task, note = (run(args, ctx) for run, args, ctx in self.fetch(person, team))
+        task, note, loose, _ = (run(args, ctx) for run, args, ctx in self.fetch(person, team))
         self.assertEqual(task["task_id"], self.task.task_id)
         self.assertEqual(note["note_id"], self.note.note_id)
+        self.assertEqual(loose["note_id"], self.loose.note_id)
 
     def test_an_admitted_guest_opens_the_task_and_its_note(self):
         self.assert_opens(self.b_viewer, self.team_b)
@@ -323,14 +350,22 @@ class FetchToolTests(_SharedProject):
         with self.assertRaises(ToolError):
             fetch_task({"task_id": self.task.task_id}, self.ctx(self.b_viewer, self.team_b))
 
-    def test_a_note_on_no_task_and_a_third_teams_note_are_refused(self):
+    def test_a_third_teams_note_and_an_unshared_projects_note_are_refused(self):
         ctx = self.ctx(self.b_viewer, self.team_b)
+        other = self.other_project()
+        ProjectMembers.objects.create(team=self.team_a, project=other, attendee=self.b_viewer)
         for note in (
-            self.make_note("No task", None),
             self.make_note("x", self.task, team=self.team_c),
+            self.make_note("y", None, team=self.team_c),
+            self.make_note("z", None, project=other),
         ):
             with self.assertRaises(ToolError):
                 fetch_note({"note_type": "task", "note_id": note.note_id}, ctx)
+
+    def test_a_tool_that_changes_a_note_does_not_open_it_from_the_guest_team(self):
+        args = {"note_type": "task", "note_id": self.loose.note_id}
+        with self.assertRaises(ToolError):
+            load_readable_note(args, self.ctx(self.b_viewer, self.team_b))
 
 
 @override_settings(SEARCH_ENGINE=_mcp_enabled_everywhere())
@@ -363,6 +398,7 @@ class ConnectedAppTests(_SharedProject):
         return (
             ("get_task", {"task_id": str(self.task.task_id)}),
             ("get_note", {"note_type": "task", "note_id": str(self.note.note_id)}),
+            ("get_note", {"note_type": "task", "note_id": str(self.loose.note_id)}),
         )
 
     def test_an_admitted_guest_reads_the_task_and_its_note(self):

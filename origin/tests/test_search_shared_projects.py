@@ -2,9 +2,8 @@
 that team can open there.
 
 Team B's lists hold the shared project, its tasks (and so their comments) and its milestones, and a
-task opened from there lists the project's notes on it (`foreign_team_scope` runs a request that
-names the task, or the note, in the owning team). The index rows of all of these carry the host
-team. A note on no task, and a note filed under a third team, are in none of those lists.
+Notes lists hold the project's notes, on a task or on none. The index rows of all of these carry the
+host team. A note filed under a third team is in none of those lists.
 
 Team A shares a project with team B; `b_viewer` is admitted and `b_editor` is not. The index is the
 stand-in of `test_search_one_chat_mip3747` over the real task, milestone and note chunkers, and a
@@ -16,7 +15,7 @@ from unittest import mock
 from django.conf import settings
 from django.test import override_settings
 
-from origin.models.common.team_models import TeamMembers
+from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
@@ -75,6 +74,13 @@ class SharedProjectSearchTests(CrossTeamTestCase):
             title="Findings",
             body=said(f"the {WORD} drawings"),
         )
+        self.loose = TaskNoteMaster.objects.create(
+            team=self.team_a,
+            project=self.project,
+            owner=self.a_owner,
+            title="Project plan",
+            body=said(f"the {WORD} schedule"),
+        )
 
     def make_task(self, title, project=None):
         return TaskMaster.objects.create(
@@ -88,6 +94,7 @@ class SharedProjectSearchTests(CrossTeamTestCase):
     @property
     def shared_work(self):
         return {
+            f"note:task:{self.loose.note_id}",
             f"task:{self.task.task_id}",
             f"task:{self.commented.task_id}",
             f"milestone:{self.milestone.milestone_id}",
@@ -124,12 +131,17 @@ class SharedProjectSearchTests(CrossTeamTestCase):
             "acl_user_ids": [str(p.id) for p in readers or (self.b_viewer,)],
         }
 
-    def note_row(self, entity_type="note", readers=None):
+    def note_row(self, entity_type="note", readers=None, project=None):
         return {
-            **self.row(entity_type, readers),
+            **self.row(entity_type, readers, project),
             "note_type": "task",
             "task_id": str(self.task.task_id),
         }
+
+    def loose_row(self, entity_type="note", readers=None, project=None):
+        row = self.note_row(entity_type, readers, project)
+        del row["task_id"]
+        return row
 
     def listed_task_ids(self, person, team):
         self.authenticate(person)
@@ -174,15 +186,14 @@ class SharedProjectSearchTests(CrossTeamTestCase):
     def test_the_summary_of_a_note_on_a_task_is_found(self):
         self.assertTrue(self.passes(self.note_row("note_summary"), self.b_viewer, self.team_b))
 
-    def test_a_note_on_no_task_is_not_found(self):
-        TaskNoteMaster.objects.filter(note_id=self.note.note_id).update(task=None)
-        found = self.found(self.b_viewer, self.team_b, ProjectIndex())
-        self.assertNotIn(f"note:task:{self.note.note_id}", found)
+    def test_the_summary_of_a_note_on_no_task_is_found(self):
+        self.assertTrue(self.passes(self.loose_row("note_summary"), self.b_viewer, self.team_b))
 
     def test_a_note_filed_under_a_third_team_is_not_found(self):
-        TaskNoteMaster.objects.filter(note_id=self.note.note_id).update(team=self.team_c)
+        TaskNoteMaster.objects.all().update(team=self.team_c)
         found = self.found(self.b_viewer, self.team_b, ProjectIndex())
         self.assertNotIn(f"note:task:{self.note.note_id}", found)
+        self.assertNotIn(f"note:task:{self.loose.note_id}", found)
 
     def test_other_kinds_of_note_row_are_not_found(self):
         for kind in ("personal", "chat"):
@@ -205,8 +216,8 @@ class SharedProjectSearchTests(CrossTeamTestCase):
         )
         self.make_task(f"Order a {WORD}", project=other)
         self.assertEqual(self.found(self.b_viewer, self.team_b, ProjectIndex()), self.shared_work)
-        row = self.row(project=other)
-        self.assertFalse(self.passes(row, self.b_viewer, self.team_b))
+        for row in (self.row(project=other), self.loose_row(project=other)):
+            self.assertFalse(self.passes(row, self.b_viewer, self.team_b))
 
     def test_the_access_list_is_still_asked(self):
         row = self.row(readers=[self.a_owner])
@@ -218,6 +229,7 @@ class SharedProjectSearchTests(CrossTeamTestCase):
         self.assertEqual(self.found(person, team, index), set())
         rows = [self.row(kind, readers=[person]) for kind in ("task", "milestone")]
         rows += [self.note_row(kind, readers=[person]) for kind in ("note", "note_summary")]
+        rows += [self.loose_row(kind, readers=[person]) for kind in ("note", "note_summary")]
         for row in rows:
             self.assertFalse(self.passes(row, person, team), row["entity_type"])
 
@@ -261,6 +273,11 @@ class SharedProjectSearchTests(CrossTeamTestCase):
     def test_a_deleted_project_is_not_found(self):
         index = ProjectIndex()
         ProjectMaster.objects.filter(pk=self.project.pk).update(is_deleted=True)
+        self.assert_finds_nothing(self.b_viewer, self.team_b, index)
+
+    def test_a_deleted_host_team_is_not_found(self):
+        index = ProjectIndex()
+        TeamMaster.objects.filter(pk=self.team_a.pk).update(is_deleted=True)
         self.assert_finds_nothing(self.b_viewer, self.team_b, index)
 
     def test_a_failed_lookup_leaves_the_team_alone(self):

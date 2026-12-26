@@ -546,16 +546,14 @@ def is_open_from_team(user_id, team_id, owner_team_id, project_id) -> bool:
 
 
 def shared_task_notes_q(user_id, team_id) -> Q | None:
-    """The task notes of other teams' projects that the person can open in `team_id`, as a filter
-    on `TaskNoteMaster`; None when there is no shared project. A note on no task, a note of a
+    """The notes of other teams' projects (on a task or on none) that the person can open in
+    `team_id`, as a filter on `TaskNoteMaster`; None when there is no shared project. A note of a
     deleted task and a note filed under a third team are not among them."""
     condition = None
     for owner_team_id, project_ids in shared_projects_open_from(user_id, team_id).items():
-        one = Q(
-            team=owner_team_id,
-            project__in=project_ids,
-            task__project__in=project_ids,
-            task__is_deleted=False,
+        on_shared_task = Q(task__project__in=project_ids, task__is_deleted=False)
+        one = Q(team=owner_team_id, project__in=project_ids) & (
+            Q(task__isnull=True) | on_shared_task
         )
         condition = one if condition is None else condition | one
     return condition
@@ -563,7 +561,7 @@ def shared_task_notes_q(user_id, team_id) -> Q | None:
 
 def team_note_rows_q(user_id, team_id) -> Q:
     """A team's stars and opened notes (`team`, `note_type`, `note_id`): those filed under it, and
-    those on a task note of a shared project, which are filed under the team that owns it."""
+    those on a note of a shared project, which are filed under the team that owns it."""
     from origin.models.note.task_note_models import TaskNoteMaster
 
     condition = Q(team=team_id)
