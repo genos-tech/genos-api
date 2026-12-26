@@ -23,8 +23,9 @@ TTL_SECONDS = 300
 CHALLENGE_BYTES = 32
 PURPOSES = frozenset(
     # The two of the phone app are its own (MIP-3484): a challenge made for a web page cannot be
-    # spent on the app's routes, nor the other way round.
-    {"register", "signin", "second_step", "reauth", "app_signin", "app_second_step"}
+    # spent on the app's routes, nor the other way round. `app_apple` is the nonce of the app's
+    # Sign in with Apple (MIP-3489).
+    {"register", "signin", "second_step", "reauth", "app_signin", "app_second_step", "app_apple"}
 )
 _PREFIX = "webauthn:chal:"
 _ID_BYTES = 24

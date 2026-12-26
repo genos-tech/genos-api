@@ -37,6 +37,7 @@ from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.html_note_models import NoteHtmlRevision
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.services import app_words
 
 logger = logging.getLogger(__name__)
 
@@ -85,14 +86,14 @@ class HtmlNotesNotOnPlan(Exception):
         super().__init__(not_on_plan_message(tier))
 
     def reply(self) -> dict[str, Any]:
-        message = str(self)
+        message = app_words.for_reader(str(self))
         return {
             "saved": False,
             "created": False,
             "plan_required": REQUIRED_TIER,
             "your_plan": self.tier,
             "message": message,
-            "next_step": (
+            "next_step": app_words.for_reader(
                 "Nothing was saved. Tell the user HTML notes are a Core plan feature and that they "
                 f"can upgrade in {PLAN_PLACE}. Meanwhile, offer the same content as an ordinary "
                 "note with `create_note` (headings, lists and tables), which every plan has."

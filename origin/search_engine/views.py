@@ -36,7 +36,7 @@ Authenticated `request.user.id` is used as the ACL filter — clients
 do not need to pass user_id explicitly.
 """
 
-from rest_framework import status
+from rest_framework import permissions, status
 from rest_framework.response import Response
 
 from origin.models.chat.unified_models import Channel
@@ -46,6 +46,7 @@ from origin.search_engine.search import memory_exclude_lanes, search
 from origin.search_engine.search_budget import SearchUnavailable, search_slot
 from origin.search_engine.shared_answers import readable_hits
 from origin.search_engine.team_reindex import is_indexing
+from origin.services import ai_consent
 from origin.services.archive import mark_archived_hits
 from origin.services.channel_scope import can_read_chat
 from origin.services.live_projects import gone_project_ids
@@ -75,6 +76,7 @@ def _try_again(error: str) -> Response:
 
 
 class SearchView(AuthenticatedAPIView):
+    permission_classes = [permissions.IsAuthenticated]
     throttle_classes = with_defaults(SearchThrottle)
 
     def post(self, request):
@@ -155,7 +157,9 @@ class SearchView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        use_vector = bool(data.get("use_vector", True))
+        # The vector lane sends the words to an AI. Without the person's yes, the phone app
+        # searches by the words alone (MIP-3489).
+        use_vector = bool(data.get("use_vector", True)) and ai_consent.allows(request)
 
         # Optional relevance filters. Frontend can override the
         # backend defaults per call (e.g. set min_score_ratio=0 to

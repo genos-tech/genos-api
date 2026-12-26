@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from origin.models.common.team_models import TeamMembers
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import (
+    ai_consent,
     schedule_audience,
     schedule_dashboards,
     schedule_defaults,
@@ -308,6 +309,7 @@ class ScheduleListView(_Base):
         if isinstance(ctx, Response):
             return ctx
         fields = _changes(body)
+        ai_consent.check_schedule(request, job=fields.get("job"), params=fields.get("params"))
         if fields.get("run_now") is True:
             # "Run right away" (MIP-2402): a one-time schedule made and run at once. The server
             # picks the date and time; the run's own result, or `started` for a slow job
@@ -364,6 +366,13 @@ class ScheduleDetailView(_Base):
             return _error("`enabled` must be true or false.")
         if not changes and enabled is None:
             return _error("Nothing to change.")
+        if enabled or changes:
+            ai_consent.check_schedule(
+                request,
+                job=changes.get("job"),
+                params=changes.get("params"),
+                schedule_id=schedule_id,
+            )
 
         def apply():
             sched = None
@@ -393,6 +402,7 @@ class ScheduleRunView(_Base):
         ctx = self._ctx(request, request.query_params.get("team_id"))
         if isinstance(ctx, Response):
             return ctx
+        ai_consent.check_schedule(request, schedule_id=schedule_id)
         out, problem = self._run(lambda: schedules.run_now(ctx, schedule_id))
         if problem:
             return problem

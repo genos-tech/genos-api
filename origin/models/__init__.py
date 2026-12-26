@@ -5,6 +5,7 @@ from .chat.personal_tag_models import *
 from .chat.todo_models import *
 from .chat.unified_models import *
 from .common.agent_call_models import *
+from .common.ai_consent_models import *
 from .common.app_session_models import *
 from .common.app_signin_models import *
 from .common.briefing_models import *

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from origin.search_engine.agent.fence import WEB_TAG, WORKSPACE_TAG, wrap
+from origin.services import app_words
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,13 @@ class ToolError(Exception):
         to the LLM's context so it can decide whether to retry or
         explain to the user.
     """
+
+    def __init__(self, *args: Any) -> None:
+        # The model may repeat a refusal to the person: in the phone app it says nothing
+        # about buying (MIP-3489, `app_words`).
+        if args and isinstance(args[0], str):
+            args = (app_words.for_reader(args[0]), *args[1:])
+        super().__init__(*args)
 
 
 class ToolForbidden(ToolError):

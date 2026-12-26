@@ -17,7 +17,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.common.inbox_models import InboxItems
-from origin.services import inbox_ai, schedule_error_words, schedules
+from origin.services import ai_consent, inbox_ai, schedule_error_words, schedules
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.throttles import WindowRateThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -57,8 +57,12 @@ class _Switch(_Base):
 
     def post(self, request, item_id: int):
         item = self._item(request, item_id)
-        if item is None or inbox_ai.source_of(request.user, item) is None:
+        source = inbox_ai.source_of(request.user, item) if item else None
+        if source is None:
             return _not_found()
+        if self.on and source.kind == inbox_ai.PRODUCER_SCHEDULE and not source.gone:
+            # The phone app asks first here too: this starts the schedule again (MIP-3489).
+            ai_consent.check_schedule(request, schedule_id=source.schedule_id)
         try:
             return Response(inbox_ai.switch(request.user, item, self.on), status=status.HTTP_200_OK)
         except inbox_ai.NothingToSwitch as exc:

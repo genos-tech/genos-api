@@ -3,12 +3,18 @@ from django.urls import path
 
 from origin.views.common.agent_track_record_views import AgentTrackRecordView
 from origin.views.common.agent_work_views import AgentWorkView
+from origin.views.common.ai_consent_views import AiConsentView
 from origin.views.common.api_key_views import (
     ApiKeyDetailView,
     ApiKeyListCreateView,
     ApiKeyResumeView,
     TeamApiKeyDetailView,
     TeamApiKeyListView,
+)
+from origin.views.common.app_apple_views import (
+    AppleCreateView,
+    AppleNonceView,
+    AppleSignInView,
 )
 from origin.views.common.app_push_views import AppPushView
 from origin.views.common.app_session_views import (
@@ -365,6 +371,18 @@ urlpatterns = [
     ),
     # The lowest app version that still works (MIP-3562). Public.
     path("api/v2/app/versions/", AppVersionsView.as_view(), name="app_versions"),
+    path("api/v2/ai-consent/", AiConsentView.as_view(), name="ai_consent"),
+    path(
+        "api/v2/app/session/apple/nonce/",
+        AppleNonceView.as_view(),
+        name="app_session_apple_nonce",
+    ),
+    path("api/v2/app/session/apple/", AppleSignInView.as_view(), name="app_session_apple"),
+    path(
+        "api/v2/app/session/apple/create/",
+        AppleCreateView.as_view(),
+        name="app_session_apple_create",
+    ),
     path("api/v2/app/session/renew/", AppSessionRenewView.as_view(), name="app_session_renew"),
     path("api/v2/app/session/end/", AppSessionEndView.as_view(), name="app_session_end"),
     # OAuth + Integrations

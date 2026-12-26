@@ -52,6 +52,8 @@ PRIMARY_AUTH_CHOICES = [
     ("email", "email"),
     ("google", "google"),
     ("github", "github"),
+    # Sign in with Apple, in the phone app (MIP-3489).
+    ("apple", "apple"),
 ]
 
 
@@ -443,6 +445,8 @@ CONNECTED_PROVIDER_CHOICES = [
     ("github", "github"),
     # The GitHub App's user-to-server token (MIP-2086): repository access, never a sign-in.
     ("github_app", "github_app"),
+    # Sign in with Apple (MIP-3489): a sign-in only, kept to end it at Apple.
+    ("apple", "apple"),
 ]
 
 

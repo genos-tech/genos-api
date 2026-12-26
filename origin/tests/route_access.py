@@ -655,6 +655,19 @@ REGISTRY = {
     "origin.views.common.signed_in_phones_views.SignedInPhoneView": self_only(
         "signs out one of the caller's own phones; another person's id is a 404"
     ),
+    # views.common.app_apple_views (MIP-3489; 404 until Apple sign-in is on; not for browsers)
+    "origin.views.common.app_apple_views.AppleNonceView": public(
+        "a single-use nonce for Apple's sheet; names no account"
+    ),
+    "origin.views.common.app_apple_views.AppleSignInView": public(
+        "sign-in: Apple's signed identity token and code are the credential"
+    ),
+    "origin.views.common.app_apple_views.AppleCreateView": public(
+        "a new account: needs the single-use token held for a verified Apple sign-in"
+    ),
+    "origin.views.common.ai_consent_views.AiConsentView": self_only(
+        "reads and writes the caller's own answer about AI (AiConsent of request.user)"
+    ),
     # views.common.app_signin_views (MIP-3495; 404 until APP_BROWSER_SIGNIN_ENABLED)
     "origin.views.common.app_signin_views.AppSignInStartView": public(
         "starts a sign-in for an app on a fixed list; needs its PKCE challenge or a signed ticket; "

@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from origin.services import app_words
 from origin.views.common.object_body import ObjectBodyMixin
 from origin.views.utils.foreign_team_scope import align_team_to_object
 from origin.views.utils.malformed_lookup import MALFORMED_ID_ERROR, is_malformed_lookup_value
@@ -41,6 +42,13 @@ class AuthenticatedAPIView(ObjectBodyMixin, APIView):
         """
         super().initial(request, *args, **kwargs)
         align_team_to_object(request)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        """A refusal to the phone app says nothing about buying (MIP-3489, `app_words`)."""
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if response.status_code >= 400 and app_words.from_app(request):
+            app_words.neutralize(getattr(response, "data", None))
+        return response
 
     def handle_exception(self, exc):
         """A malformed id that reached a lookup is a 400, not a 500 (MIP-1060).
