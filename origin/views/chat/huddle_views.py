@@ -6,9 +6,11 @@
     POST /api/v3/huddles/{id}/stay/           "Stay": alone in a call, the time until it ends restarts
     GET  /api/v3/huddles/{id}/together/       the tasks and notes put on the call (ids only)
     POST /api/v3/huddles/{id}/together/       put one on; DELETE takes it off
+    GET  /api/v3/huddles/{id}/ring/           whom somebody in the call can ring (MIP-3965)
+    POST /api/v3/huddles/{id}/ring/           rings one member of the chat into the call
     POST /api/v3/huddles/webhook/             LiveKit tells who came, who left, and what ended
 
-All of these answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
+All of them answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
 
 While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), all but the webhook also answer 404
 to whoever is not a member of one of them (the web app then shows no headset), join, stay and together answer
@@ -27,6 +29,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import uuid
 
 from django.conf import settings
 from django.http import Http404
@@ -38,13 +41,14 @@ from origin.models.chat.unified_models import Channel
 from origin.services import (
     huddle_notices,
     huddle_quiet,
+    huddle_ring,
     huddle_together,
     huddles,
     livekit,
 )
 from origin.services.archive import archived_chat_response
 from origin.services.channel_scope import is_chat_member
-from origin.services.throttles import HuddleJoinThrottle, with_defaults
+from origin.services.throttles import HuddleJoinThrottle, HuddleRingThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.public.anonymous_throttle import McpAnonymousThrottle
 
@@ -115,7 +119,8 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
 class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
     """`huddles`: running now. `missed`: the direct-message ones of the last day that ended without
     me. `dismissed`: those of `huddles` that I declined or was already in, so they do not ring
-    (MIP-3895). `quiet`: those of `huddles` that show without ringing (MIP-3953)."""
+    (MIP-3895). `quiet`: those of `huddles` that show without ringing (MIP-3953). `rings`: those of
+    `huddles` that somebody is ringing me into (MIP-3965)."""
 
     def get(self, request):
         user_id = request.user.id
@@ -123,15 +128,20 @@ class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
             raise Http404
         live = huddles.live_huddles(user_id)
         live_ids = [h["huddleId"] for h in live]
+        rings = huddle_ring.rings_for(user_id, live_ids)
+        ringing = {ring["huddleId"] for ring in rings}
+        # Somebody who was in a call and left is rung like anybody else.
+        dismissed = [
+            *huddles.dismissed_ids(user_id, live_ids),
+            *(i for i in huddles.been_in(user_id, live_ids) if i not in ringing),
+        ]
         return Response(
             {
                 "huddles": live,
                 "missed": huddles.missed_huddles(user_id),
-                "dismissed": [
-                    *huddles.dismissed_ids(user_id, live_ids),
-                    *huddles.been_in(user_id, live_ids),
-                ],
+                "dismissed": dismissed,
                 "quiet": huddle_quiet.quiet_ids(user_id, live_ids),
+                "rings": rings,
             }
         )
 
@@ -200,6 +210,35 @@ class HuddleTogetherView(_HuddleSwitch, AuthenticatedAPIView):
 
     def delete(self, request, huddle_id):
         return self._change(request, huddle_id, huddle_together.take_off)
+
+
+class HuddleRingView(_HuddleSwitch, AuthenticatedAPIView):
+    """For somebody who is in the call (MIP-3965). Anyone else, and a person to ring who is not a
+    member of the chat who can join, get the answer of huddles that are off."""
+
+    throttle_classes = with_defaults(HuddleRingThrottle)
+
+    def _call(self, request, huddle_id):
+        huddle = huddle_ring.in_call(huddle_id, request.user.id)
+        if huddle is None:
+            raise Http404
+        return huddle
+
+    def get(self, request, huddle_id):
+        huddle = self._call(request, huddle_id)
+        response = Response({"people": huddle_ring.ringable(huddle, request.user.id)})
+        response["Cache-Control"] = "no-store"
+        return response
+
+    def post(self, request, huddle_id):
+        huddle = self._call(request, huddle_id)
+        try:
+            target = str(uuid.UUID(str(request.data.get("userId"))))
+        except ValueError:
+            raise Http404 from None
+        if not huddle_ring.ring(huddle, request.user.id, target):
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class HuddleWebhookThrottle(McpAnonymousThrottle):

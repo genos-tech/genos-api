@@ -28,6 +28,8 @@ URL shape (see plan §2):
     POST   /api/v3/huddles/{id}/dismiss/                  "Not now" to a ringing huddle
     GET    /api/v3/huddles/{id}/together/                 tasks and notes on the call (ids only)
     POST   /api/v3/huddles/{id}/together/                 put one on (DELETE takes it off)
+    GET    /api/v3/huddles/{id}/ring/                     whom somebody in the call can ring
+    POST   /api/v3/huddles/{id}/ring/                     ring a chat member into the call
     POST   /api/v3/huddles/webhook/                       LiveKit's events (signed, not a person)
 
   Messages
@@ -103,6 +105,7 @@ from origin.views.chat.draft_views import ChatDraftListView, ChatDraftView
 from origin.views.chat.huddle_views import (
     HuddleDismissView,
     HuddleJoinView,
+    HuddleRingView,
     HuddleStayView,
     HuddleTogetherView,
     HuddleWebhookView,
@@ -231,6 +234,11 @@ urlpatterns = [
         "api/v3/huddles/<uuid:huddle_id>/stay/",
         HuddleStayView.as_view(),
         name="v3_huddle_stay",
+    ),
+    path(
+        "api/v3/huddles/<uuid:huddle_id>/ring/",
+        HuddleRingView.as_view(),
+        name="v3_huddle_ring",
     ),
     path(
         "api/v3/huddles/<uuid:huddle_id>/dismiss/",
