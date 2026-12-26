@@ -7,6 +7,8 @@ device whose Genos window is in use gets no push (`webpush_dispatch._queue_push`
 - **Ringing:** only in a direct message. Held for half a minute by the push service: a ring that
   arrives later is useless.
 - **Group and channel:** one card, no sound.
+- **Repeated calls:** a direct message that is quiet for the person (`huddle_quiet`) gets one card,
+  no sound.
 - **After the ring:** the same tag, so the ringing card is replaced: "Missed huddle" when the caller
   left unanswered, a quiet line when the person answered or declined somewhere else.
 
@@ -27,7 +29,7 @@ from django.db import transaction
 
 from origin.models.chat.huddle_models import Huddle
 from origin.models.chat.unified_models import ChannelKind
-from origin.services import after_save, block_effects
+from origin.services import after_save, block_effects, huddle_quiet
 from origin.services.webpush_sender import vapid_configured
 
 logger = logging.getLogger(__name__)
@@ -249,7 +251,20 @@ def _tell_started(huddle_id, starter_id) -> None:
     rings = channel.kind == ChannelKind.DM
     for uid, (_, words) in _people(ids).items():
         actions = [{"action": "join", "title": words["join"]}]
-        if rings:
+        if rings and huddle_quiet.is_quiet(huddle.pk, uid):
+            sent = _send(
+                uid,
+                huddle,
+                category=RING,
+                title=words["start"].format(name=name),
+                body="",
+                actor=actor,
+                card={"silent": True, "actions": actions},
+                ttl=START_TTL_SECONDS,
+            )
+            if sent:
+                cache.set(_rang_key(huddle.pk, uid), 1, _KEPT_SECONDS)
+        elif rings:
             sent = _send(
                 uid,
                 huddle,
