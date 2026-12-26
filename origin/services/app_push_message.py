@@ -10,9 +10,12 @@ The words themselves come from `webpush_dispatch`, the one place that writes a n
 
 The format, the same as `PushSeal.swift` in genos-mobile (its test opens a sample made here):
 `genos.sealed` = base64(12-byte nonce, AES-256-GCM ciphertext, 16-byte tag), additional data
-`genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category, team}`. `team` is
-the id of the team it is about, for a person who is on several (MIP-3903), and left out when that is
-not known. An app from before a field passes over it.
+`genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category}`, and,
+only when they apply: `team`, the id of the team it is about, for a person who is on several
+(MIP-3903); and what the phone picks the notification's picture by (MIP-4010): `who` (the id of
+the person who did it), `app` (`claude` or `chatgpt`) and `direct` (1: something written to
+people, which an iPhone may show as a communication notification). They are sealed like the words,
+and an app from before a field passes over it.
 """
 
 import base64
@@ -39,7 +42,9 @@ def digest(value) -> str:
 
 
 def _cut(text, most: int) -> str:
-    text = str(text or "")
+    # A control character is six bytes in the JSON and shows nothing: without them the longest
+    # payload stays under Apple's limit.
+    text = "".join(c if c >= " " or c == "\n" else " " for c in str(text or ""))
     return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
@@ -62,16 +67,22 @@ def compose(
     category: str,
     tag: str,
     badge: int | None,
+    who: str = "",
+    app: str | None = None,
+    direct: bool = False,
     team_id=None,
 ) -> tuple[bytes, str]:
     """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
-    as on the web; those of one address are grouped."""
+    as on the web; those of one address are grouped. `who`, `app` and `direct`: see above."""
     content = {
         "title": _cut(title, _TITLE_MAX),
         "subtitle": _cut(subtitle, _TITLE_MAX),
         "body": _cut(body, _BODY_MAX),
         "url": url if len(url or "") <= _URL_MAX else "",
         "category": category,
+        **({"who": who} if who else {}),
+        **({"app": app} if app else {}),
+        **({"direct": 1} if direct else {}),
         **({"team": str(team_id)} if team_id else {}),
     }
     aps = {
