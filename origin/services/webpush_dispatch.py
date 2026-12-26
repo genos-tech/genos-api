@@ -37,6 +37,7 @@ from origin.services.activity_minimal_card import (
     task_links_failing_open,
 )
 from origin.services.apns_sender import apns_configured, send_app_push
+from origin.services.app_badge import app_badge_total
 from origin.services.app_push_message import compose
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
@@ -485,10 +486,10 @@ def _queue_push(
     others. That's the fail-open direction this module prefers
     throughout: a redundant card beats a missing one.
 
-    `team_id` is the team the push is about. It only decides the icon
-    badge: the number is the requests and chats the app would show for that
-    team, plus the agents' open questions (see `services/unread_badge`; the Activity feed is
-    left to the app).
+    `team_id` is the team the push is about. It only decides a browser's icon
+    badge (a phone with the app gets `services/app_badge`): the number is the requests and chats
+    the web app would show for that team, plus the agents' open questions (see
+    `services/unread_badge`; the Activity feed is left to the app).
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
     It never affects WHO is pushed.
@@ -618,10 +619,15 @@ chat_url = _chat_url
 
 def _queue_app_pushes(phones, **words) -> None:
     """The same notification for each phone, sealed with that phone's key."""
+    # The number the app itself would show (MIP-3487), of the team the app is signed in to,
+    # whatever team the push is about. Counted once for a person's phones in one team.
+    badges: dict = {}
     for phone in phones:
         try:
-            # The number is of the team the app shows, whatever team the push is about.
-            badge = unread_badge_total(phone.user_id, team_id=phone.team_id)
+            whose = (phone.user_id, phone.team_id)
+            if whose not in badges:
+                badges[whose] = app_badge_total(*whose)
+            badge = badges[whose]
             payload, collapse_id = compose(
                 key_b64=phone.key, language=phone.language, badge=badge, **words
             )
