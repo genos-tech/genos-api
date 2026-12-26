@@ -10,7 +10,9 @@ The words themselves come from `webpush_dispatch`, the one place that writes a n
 
 The format, the same as `PushSeal.swift` in genos-mobile (its test opens a sample made here):
 `genos.sealed` = base64(12-byte nonce, AES-256-GCM ciphertext, 16-byte tag), additional data
-`genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category}`.
+`genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category, team}`. `team` is
+the id of the team it is about, for a person who is on several (MIP-3903), and left out when that is
+not known. An app from before a field passes over it.
 """
 
 import base64
@@ -60,6 +62,7 @@ def compose(
     category: str,
     tag: str,
     badge: int | None,
+    team_id=None,
 ) -> tuple[bytes, str]:
     """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
     as on the web; those of one address are grouped."""
@@ -69,6 +72,7 @@ def compose(
         "body": _cut(body, _BODY_MAX),
         "url": url if len(url or "") <= _URL_MAX else "",
         "category": category,
+        **({"team": str(team_id)} if team_id else {}),
     }
     aps = {
         "alert": {
