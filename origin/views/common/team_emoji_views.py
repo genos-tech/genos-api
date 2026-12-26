@@ -274,7 +274,7 @@ class DefaultEmojiPicturesView(AuthenticatedAPIView):
         response = get_conditional_response(request, etag=headers["ETag"])
         if response is None:
             response = FileResponse(
-                open(emoji_pictures.pack(version), "rb"), content_type="application/json"
+                emoji_pictures.opened(version), content_type="application/json"
             )
         for name, value in headers.items():
             response[name] = value

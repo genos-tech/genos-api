@@ -23,6 +23,7 @@ import logging
 import os
 import threading
 import uuid
+from typing import BinaryIO
 
 from django.conf import settings
 from django.db.models import Count, Max, Q
@@ -59,8 +60,15 @@ def version() -> str | None:
     return hashlib.sha256(repr((_FORMAT, *rows.values())).encode()).hexdigest()[:32]
 
 
-def pack(current: str) -> str:
-    """The path of the file of this version, made now if there is none."""
+def opened(current: str) -> BinaryIO:
+    """The file of this version, open to read, made now if there is none."""
+    try:
+        return open(_kept(current), "rb")
+    except FileNotFoundError:  # a request for another version has just taken it away
+        return open(_kept(current), "rb")
+
+
+def _kept(current: str) -> str:
     folder = os.path.join(str(settings.MEDIA_ROOT), ROOT)
     path = os.path.join(folder, f"{current}.json")
     if os.path.exists(path):
