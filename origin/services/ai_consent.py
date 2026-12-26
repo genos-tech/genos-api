@@ -46,11 +46,37 @@ def record(user, *, agreed: bool) -> None:
         user=user,
         defaults={"agreed": agreed, "version": VERSION, "ts_decided": timezone.now()},
     )
+    if not agreed and is_required():
+        _stop_scheduled_ai(user)
+
+
+def _stop_scheduled_ai(user) -> None:
+    """A no also holds for what runs by itself: a report with an AI part goes on without it, and
+    one that is only AI is paused. Turning either on again in the app asks first."""
+    from origin.services.schedule_jobs import JOBS  # noqa: PLC0415 - imports every job
+    from origin.services.schedules import PAUSE_MANUAL  # noqa: PLC0415 - imports every job
+
+    for row in MemberSchedule.objects.filter(user=user, enabled=True):
+        spec = JOBS.get(row.job)
+        if spec is None or not spec.ai_applies(row.params):
+            continue
+        without = {**(row.params or {}), "ai_sentences": False}
+        if "ai_sentences" in (row.params or {}) and not spec.ai_applies(without):
+            row.params = without
+            row.save(update_fields=["params", "ts_updated_at"])
+        else:
+            row.enabled, row.paused_reason, row.next_run_at = False, PAUSE_MANUAL, None
+            row.save(update_fields=["enabled", "paused_reason", "next_run_at", "ts_updated_at"])
+
+
+def allows(request) -> bool:
+    """Whether this request may use AI: only an app request of a person without a yes may not."""
+    return not (is_required() and app_words.from_app(request)) or has_agreed(request.user)
 
 
 def check(request) -> None:
-    """Refuse an app request of a person who has not said yes. Raises `PermissionDenied`."""
-    if is_required() and app_words.from_app(request) and not has_agreed(request.user):
+    """Refuse a request that may not use AI. Raises `PermissionDenied`."""
+    if not allows(request):
         raise PermissionDenied({"error": MESSAGE, "code": CODE})
 
 

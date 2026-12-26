@@ -26,7 +26,6 @@ AI_ROUTES = [
     "/api/v2/agent/decide/",
     "/api/v2/agent/note-summary/",
     "/api/v2/agent/thread-summary/",
-    "/api/v2/search/",
 ]
 ON = {"APP_AI_CONSENT_REQUIRED": "true"}
 
@@ -172,3 +171,38 @@ class AiConsentTests(BaseAPITestCase):
                 # Turning it off needs no yes.
                 off = self.phone.post(f"{url}off/", {}, format="json")
                 self.assertEqual(off.status_code, 200, off.content)
+
+    def test_search_goes_by_the_words_alone_without_a_yes(self):
+        body = {"query": "kiosk", "team_id": str(self.team.team_id)}
+        with patch("origin.search_engine.views.search", return_value={"results": []}) as search:
+
+            def vector(client) -> bool:
+                response = client.post("/api/v2/search/", body, format="json")
+                self.assertEqual(response.status_code, 200, response.content)
+                return search.call_args.kwargs["use_vector"]
+
+            self.assertFalse(vector(self.phone))
+            self.assertTrue(vector(self.web))
+            self.agree()
+            self.assertTrue(vector(self.phone))
+
+    def test_a_no_also_stops_the_ai_that_runs_by_itself(self):
+        ai = next(key for key, spec in JOBS.items() if spec.ai_applies({}))
+        opt_in = next(k for k, s in JOBS.items() if s.uses_ai and not s.ai_applies({}))
+        plain = next(key for key, spec in JOBS.items() if not spec.uses_ai)
+        rows = [
+            self.schedule(ai),
+            self.schedule(opt_in, ai_sentences=True),
+            self.schedule(plain),
+        ]
+        MemberSchedule.objects.filter(user=self.user).update(enabled=True)
+
+        ai_consent.record(self.user, agreed=False)
+
+        only_ai, with_sentences, without_ai = (
+            MemberSchedule.objects.get(pk=row.pk) for row in rows
+        )
+        self.assertFalse(only_ai.enabled)
+        self.assertTrue(with_sentences.enabled)
+        self.assertIs(with_sentences.params["ai_sentences"], False)
+        self.assertTrue(without_ai.enabled)

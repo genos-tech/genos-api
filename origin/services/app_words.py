@@ -28,6 +28,8 @@ BUYING = re.compile(
 _OR_BUY = re.compile(r"(?:\s*—)?[\s,]*\bor (?:buy|upgrade)\b[^.;!?]*", re.I)
 # "Upgrade to turn them on; …", "…, upgrade to Core in Settings, or …": up to what follows.
 _UPGRADE_FIRST = re.compile(r"\bupgrade\b[^,;.]*[,;]\s*(?:or\s+)?", re.I)
+# What a person wrote is quoted in a sentence: a tag or a note named "Upgrade" is not an offer.
+_QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\'[^\'\n]*\'(?!\w)')
 _SENTENCES = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
 _FIELDS = ("error", "detail", "message")
@@ -54,7 +56,7 @@ def _kept(sentence: str) -> str:
 
 def without_buying(text: str) -> str:
     """`text` without the part that says to buy or upgrade."""
-    if not BUYING.search(text):
+    if not BUYING.search(_QUOTED.sub("", text)):
         return text
     kept = [part for part in map(_kept, _SENTENCES.split(text)) if part]
     return " ".join(kept) or NEUTRAL

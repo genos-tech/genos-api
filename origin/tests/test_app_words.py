@@ -99,6 +99,14 @@ class AppWordsTests(SimpleTestCase):
         force_authenticate(request, user=None, token=_token(of_app))
         return _Refuses.as_view()(request).data
 
+    def test_what_a_person_named_is_no_offer(self):
+        for said in (
+            'A tag named "Upgrade" already exists in this project.',
+            "There is no folder called 'buy credits'.",
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(app_words.without_buying(said), said)
+
     def test_only_the_apps_refusals_are_changed(self):
         self.assertEqual(self.answer(True)["error"], "All used.")
         self.assertIn("Upgrade", self.answer(False)["error"])
