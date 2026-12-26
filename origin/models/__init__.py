@@ -8,6 +8,7 @@ from .common.agent_call_models import *
 from .common.ai_consent_models import *
 from .common.app_session_models import *
 from .common.app_signin_models import *
+from .common.apple_revocation_models import *
 from .common.briefing_models import *
 from .common.change_models import *
 from .common.content_report_models import *

@@ -10,7 +10,8 @@ function holds it:
   the expiry and the nonce (`claims_of`);
 * the code is exchanged with Apple, and the answer must name the same person (`verify`). The token
   Apple gives back is kept, encrypted, so that deleting the Genos account can end it
-  (`revoke_for_deletion`);
+  (`revoke_for_deletion`). What is still to be ended is a row until Apple has taken it
+  (`retry_revocations`, from the `schedule-tick` cron);
 * who may sign in, and when an account may be made, is the rule of Google and GitHub
   (`OAuthCallbackView._find_login`): never joined by the address;
 * a new person agrees to the terms first. Between the two requests their sign-in waits in the
@@ -32,13 +33,16 @@ import secrets
 import threading
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 import jwt
 import requests
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
+from django.utils import timezone
 
+from origin.models.common.apple_revocation_models import AppleRevocation
 from origin.models.common.user_models import ConnectedAccount
 from origin.services import app_sessions, crypto, passkey_challenges
 from origin.services.throttles import CACHE_ERRORS, throttle_cache
@@ -60,6 +64,18 @@ LEEWAY_SECONDS = 10
 SIGNUP_SECONDS = 600
 REVOKE_ATTEMPTS = 3
 REVOKE_PAUSE_SECONDS = 2
+# The wait before the next try of a revocation, by how many there were; the last one repeats.
+REVOKE_WAITS = (
+    timedelta(minutes=5),
+    timedelta(minutes=15),
+    timedelta(hours=1),
+    timedelta(hours=6),
+    timedelta(days=1),
+)
+# One that still waits after this long is an error a person should see.
+REVOKE_OVERDUE = timedelta(days=1)
+# How long Apple's public keys are trusted before they are fetched again.
+KEYS_SECONDS = 3600
 
 _NONCE_PURPOSE = "app_apple"
 _SIGNUP_PREFIX = "apple:signup:"
@@ -90,6 +106,8 @@ class AppleIdentity:
     access_token: str
     refresh_token: str
     expires_in: Optional[int]
+    # When Apple vouched for them (epoch seconds): the time of this sign-in.
+    vouched_at: int
 
 
 def _team_id() -> str:
@@ -147,15 +165,33 @@ def _spend_nonce(challenge_id) -> str:
 
 # ---- Apple's token ------------------------------------------------------------------------------
 
-# Apple's public keys, kept for an hour. An unknown key id fetches them again.
-_keys = jwt.PyJWKClient(KEYS_URL, cache_keys=True, lifespan=3600, timeout=TIMEOUT_SECONDS)
+
+class _AppleKeys(jwt.PyJWKClient):
+    """Apple's public keys. Whatever goes wrong with fetching or reading them is Apple's trouble
+    (`AppleUnavailable`), never taken for a bad token of the person's."""
+
+    def fetch_data(self):
+        try:
+            data = super().fetch_data()
+            jwt.PyJWKSet.from_dict(data)
+        except Exception as exc:  # noqa: BLE001 - no answer, not JSON, not a key set
+            log.warning("[apple-signin] keys outcome=unusable error=%s", type(exc).__name__)
+            raise AppleUnavailable from exc
+        return data
+
+
+def _new_keys() -> _AppleKeys:
+    # No `cache_keys`: it remembers each key for as long as the process lives, also one that
+    # Apple has withdrawn.
+    return _AppleKeys(KEYS_URL, lifespan=KEYS_SECONDS, timeout=TIMEOUT_SECONDS)
+
+
+_keys = _new_keys()
 
 
 def _signing_key(token: str):
     try:
         return _keys.get_signing_key_from_jwt(token).key
-    except jwt.PyJWKClientConnectionError as exc:
-        raise AppleUnavailable from exc
     except jwt.PyJWTError as exc:
         raise TokenRefused("key_unknown") from exc
 
@@ -223,13 +259,17 @@ def _exchange(code, client_id: str) -> dict:
             allow_redirects=False,
         )
         answer = response.json()
-    except (requests.RequestException, ValueError) as exc:
+    except (requests.RequestException, ValueError, jwt.PyJWTError) as exc:
         log.warning("[apple-signin] token outcome=unreachable error=%s", type(exc).__name__)
         raise AppleUnavailable from exc
     if not isinstance(answer, dict):
         answer = {}
     if response.status_code == 200:
-        return answer
+        wanted = ("id_token", "access_token", "refresh_token")
+        if all(isinstance(answer.get(name), str) and answer[name] for name in wanted):
+            return answer
+        log.error("[apple-signin] token outcome=incomplete")
+        raise AppleUnavailable
     error = answer.get("error")
     if error == "invalid_grant":
         raise TokenRefused("code_refused")
@@ -261,13 +301,15 @@ def verify(*, challenge_id, identity_token, authorization_code, name=None) -> Ap
         raise TokenRefused("nonce_mismatch")
     client_id = claims["aud"]
     tokens = _exchange(authorization_code, client_id)
+    try:
+        exchanged = claims_of(tokens["id_token"])
+    except TokenRefused as exc:
+        # Apple's own answer does not check out: not something the person did.
+        log.error("[apple-signin] token outcome=unreadable reason=%s", exc.reason)
+        raise AppleUnavailable from exc
     # The code must be the same person's as the token.
-    if claims_of(tokens.get("id_token"))["sub"] != claims["sub"]:
+    if exchanged["sub"] != claims["sub"]:
         raise TokenRefused("code_of_another_person")
-    access, refresh = tokens.get("access_token"), tokens.get("refresh_token")
-    if not (isinstance(access, str) and access and isinstance(refresh, str) and refresh):
-        log.error("[apple-signin] token outcome=incomplete")
-        raise AppleUnavailable
     email = claims.get("email")
     expires_in = tokens.get("expires_in")
     return AppleIdentity(
@@ -276,9 +318,10 @@ def verify(*, challenge_id, identity_token, authorization_code, name=None) -> Ap
         email=email if isinstance(email, str) and email else None,
         email_verified=_is_true(claims.get("email_verified")),
         name=_clean_name(name),
-        access_token=access,
-        refresh_token=refresh,
+        access_token=tokens["access_token"],
+        refresh_token=tokens["refresh_token"],
         expires_in=expires_in if isinstance(expires_in, int) else None,
+        vouched_at=int(time.time()),
     )
 
 
@@ -325,43 +368,102 @@ def scopes_for(identity: AppleIdentity) -> list[str]:
 
 
 def revoke_for_deletion(user) -> None:
-    """Call before the person's `ConnectedAccount` rows are deleted: ends their Sign in with Apple
-    at Apple once the deletion commits (App Review 5.1.1(v), Apple's TN3194).
+    """Call inside the deletion, before the person's `ConnectedAccount` rows are deleted: writes
+    down each Sign in with Apple grant to end at Apple (App Review 5.1.1(v), Apple's TN3194). The
+    note commits with the deletion, so a restart or Apple being down loses nothing.
 
     Not behind `OAUTH_REVOKE_ON_DISCONNECT` or the sign-in switch: Apple requires it for every
-    account that was made with Apple. Never raises: the account is deleted either way."""
-    grants: list[tuple[str, str]] = []
+    account that was made with Apple."""
+    waiting = []
     for row in ConnectedAccount.objects.filter(user=user, provider=PROVIDER):
-        try:
-            client_id = next(
-                (s[len(CLIENT_SCOPE) :] for s in row.scopes if s.startswith(CLIENT_SCOPE)),
-                client_ids()[0],
+        if not row.refresh_token_encrypted:
+            log.error("[apple-signin] revoke outcome=no_token")
+            continue
+        client_id = next(
+            (s[len(CLIENT_SCOPE) :] for s in row.scopes if s.startswith(CLIENT_SCOPE)),
+            (client_ids() or ("",))[0],
+        )
+        waiting.append(
+            AppleRevocation(
+                refresh_token_encrypted=row.refresh_token_encrypted,
+                client_id=client_id,
+                ts_next_attempt_at=timezone.now(),
             )
-            grants.append((crypto.decrypt(row.refresh_token_encrypted), client_id))
-        except Exception as exc:  # noqa: BLE001 - must not stop the deletion
-            log.error("[apple-signin] revoke outcome=unreadable error=%s", type(exc).__name__)
-    if not grants:
+        )
+    if not waiting:
         return
-    transaction.on_commit(lambda: _spawn(lambda: _revoke_all(grants)), robust=True)
+    ids = [row.pk for row in AppleRevocation.objects.bulk_create(waiting)]
+    # The first try at once; `retry_revocations` has what this one does not finish.
+    transaction.on_commit(lambda: _spawn(lambda: _send_first(ids)), robust=True)
 
 
 def _spawn(fn: Callable[[], None]) -> None:
     """Off the request thread: a deletion does not wait for Apple. Replaced in tests."""
-    threading.Thread(target=fn, daemon=True, name="apple-revoke").start()
+
+    def run() -> None:
+        try:
+            fn()
+        finally:
+            connection.close()  # this thread's own
+
+    threading.Thread(target=run, daemon=True, name="apple-revoke").start()
 
 
-def _revoke_all(grants: list[tuple[str, str]]) -> None:
-    for refresh_token, client_id in grants:
-        revoke(refresh_token, client_id)
+def _claim(row: AppleRevocation, *, now: datetime) -> bool:
+    """Take this one for a try. False when another run took it first."""
+    wait = REVOKE_WAITS[min(row.attempts, len(REVOKE_WAITS) - 1)]
+    return bool(
+        AppleRevocation.objects.filter(
+            pk=row.pk, attempts=row.attempts, ts_next_attempt_at__lte=now
+        ).update(attempts=row.attempts + 1, ts_next_attempt_at=now + wait)
+    )
 
 
-def revoke(refresh_token: str, client_id: str) -> bool:
-    """Ask Apple to end one grant, a few times. Apple answers 200 also for a token it no longer
-    knows. Never raises, and logs no token."""
+def _send(row: AppleRevocation, *, attempts: int) -> bool:
+    try:
+        refresh_token = crypto.decrypt(row.refresh_token_encrypted)
+    except Exception as exc:  # noqa: BLE001 - kept: a wrong field key can be put right
+        log.error("[apple-signin] revoke outcome=unreadable error=%s", type(exc).__name__)
+        return False
+    if not revoke(refresh_token, row.client_id, attempts=attempts):
+        return False
+    AppleRevocation.objects.filter(pk=row.pk).delete()
+    return True
+
+
+def _send_first(ids: list[int]) -> None:
+    for row in AppleRevocation.objects.filter(pk__in=ids):
+        if _claim(row, now=timezone.now()):
+            _send(row, attempts=REVOKE_ATTEMPTS)
+
+
+def retry_revocations(*, now: Optional[datetime] = None, limit: int = 20) -> int:
+    """Try each grant that is due, once. Answers how many Apple took. From `schedule_tick`."""
+    now = now or timezone.now()
+    due = list(
+        AppleRevocation.objects.filter(ts_next_attempt_at__lte=now).order_by("ts_next_attempt_at")[
+            :limit
+        ]
+    )
+    if not due:
+        return 0
+    if not is_configured():
+        log.error("[apple-signin] revoke outcome=not_configured waiting=%d", len(due))
+        return 0
+    taken = sum(1 for row in due if _claim(row, now=now) and _send(row, attempts=1))
+    overdue = AppleRevocation.objects.filter(ts_created_at__lt=now - REVOKE_OVERDUE).count()
+    if overdue:
+        log.error("[apple-signin] revoke outcome=overdue count=%d", overdue)
+    return taken
+
+
+def revoke(refresh_token: str, client_id: str, *, attempts: int = REVOKE_ATTEMPTS) -> bool:
+    """Ask Apple to end one grant. Apple answers 200 also for a token it no longer knows. Never
+    raises, and logs no token."""
     if not is_configured():
         log.error("[apple-signin] revoke outcome=not_configured")
         return False
-    for attempt in range(REVOKE_ATTEMPTS):
+    for attempt in range(attempts):
         if attempt:
             time.sleep(REVOKE_PAUSE_SECONDS * attempt)
         try:
@@ -383,5 +485,5 @@ def revoke(refresh_token: str, client_id: str) -> bool:
             log.info("[apple-signin] revoke outcome=revoked")
             return True
         log.warning("[apple-signin] revoke outcome=failed status=%s", response.status_code)
-    log.error("[apple-signin] revoke outcome=gave_up")
+    log.warning("[apple-signin] revoke outcome=will_retry")
     return False

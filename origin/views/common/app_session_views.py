@@ -150,8 +150,8 @@ class _AppSignIn(AppSessionRoute):
     signin_purpose = "app_signin"
     second_step_purpose = "app_second_step"
 
-    def signed_in(self, request, user, metadata: dict) -> Response:
-        response = app_session_response(user, client_id=PHONE)
+    def signed_in(self, request, user, metadata: dict, *, authenticated_at=None) -> Response:
+        response = app_session_response(user, client_id=PHONE, authenticated_at=authenticated_at)
         if jwt_api_settings.UPDATE_LAST_LOGIN:
             update_last_login(None, user)
         signin_notice.after_app_signin(request, user)

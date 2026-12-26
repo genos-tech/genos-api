@@ -24,7 +24,7 @@ import time
 from django.utils import timezone
 
 from origin.management.cron_command import CronCommand
-from origin.services import automation_engine, schedule_defaults, schedules
+from origin.services import apple_signin, automation_engine, schedule_defaults, schedules
 
 log = logging.getLogger("origin.schedules")
 
@@ -64,6 +64,9 @@ class Command(CronCommand):
         # its rules, or a command that wrote tasks.
         if swept := automation_engine.sweep():
             self.stdout.write(f"schedule_tick: {swept} pending automation task(s) run")
+        # Sign in with Apple grants of deleted accounts that Apple has not taken yet.
+        if ended := apple_signin.retry_revocations():
+            self.stdout.write(f"schedule_tick: {ended} Apple grant(s) ended")
         started = time.monotonic()
         # Schedules follow the plan (MIP-1213): pause Free members', resume the ones paused for
         # the plan whose member has it again. Before the run, so nothing runs that should not.
