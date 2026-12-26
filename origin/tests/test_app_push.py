@@ -32,7 +32,7 @@ from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from origin.models.chat.unified_models import ChannelKind
+from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.app_session_models import AppSession
 from origin.models.common.notification_models import (
     AppPushDevice,
@@ -49,6 +49,11 @@ from origin.services import (
 from origin.services.account_deletion import delete_account
 from origin.services.credential_revocation import end_all_credentials
 from origin.services.session_tokens import end_other_sessions
+from origin.services.v3_activity import (
+    SURFACE_PERSONAL_NOTE,
+    SURFACE_TASK_BODY,
+    SURFACE_TASK_NOTE,
+)
 from origin.tests.test_base import BaseAPITestCase
 
 PUSH = "/api/v2/app/push/"
@@ -114,6 +119,25 @@ class SealTests(SimpleTestCase):
         "category": "chats",
     }
 
+    # The same for the fields the picture is picked by (MIP-4010), also opened by the Swift test.
+    PICTURE_SAMPLE = (
+        "AAECAwQFBgcICQoLPCCicrGJpzm3Y9bk2MkVCO2i7lueHjtcQQiQpzFLc8djZMeIw6QwolaGU8/q6ExBzGNCvG8w"
+        "OljcFqH6mmoWb1ffR/4wUKKCnfNJ73Zsj2PXNlZAWkEmGpHfpO5Xh9b/oIsph8ck53n2fUqdLxgOT9hSB5qA9kS3"
+        "f5lnqa/SDzuMfzmih7LmZW7QK5Nf4y36UsXTFxkz8Cv4Oo8YiKvL1LH6+3udlqMQ+AC1m6uiqpnqpqUAsYlE2FS5"
+        "8KRE95rLcn/o1zm74Kwab7DUi2zq5tQfzxMEZIqXQKW462Mp/4phGfbMikF2QTdllCrReA40y+ebT6xNOahroVBP"
+        "WZeOMCey6Le7dQ=="
+    )
+    PICTURE_CONTENT = {
+        "title": "Aoi mentioned you",
+        "subtitle": "",
+        "body": "15時からでいいですか？",
+        "url": "/workspace/chat/gm/0b5e1c3a-2f0d-4a57-9d3e-6f1c2b9a8d10",
+        "category": "mention_chat",
+        "who": "7d1f0c52-8a3b-4f6e-9c21-3b5a7e9d0f14",
+        "app": "claude",
+        "direct": 1,
+    }
+
     def compose(self, **over):
         words = {
             "key_b64": PHONE_KEY,
@@ -132,6 +156,20 @@ class SealTests(SimpleTestCase):
     def test_the_format_is_the_one_the_phone_opens(self):
         sealed = app_push_message.seal(PHONE_KEY, self.CONTENT, nonce=bytes(range(12)))
         self.assertEqual(sealed, self.SAMPLE)
+        sealed = app_push_message.seal(PHONE_KEY, self.PICTURE_CONTENT, nonce=bytes(range(12)))
+        self.assertEqual(sealed, self.PICTURE_SAMPLE)
+
+    def test_who_it_is_about_is_inside_the_seal(self):
+        who = self.PICTURE_CONTENT["who"]
+        payload, collapse_id = self.compose(who=who, app="chatgpt", direct=True)
+        words = opened(payload)
+        self.assertEqual((words["who"], words["app"], words["direct"]), (who, "chatgpt", 1))
+        for word in (who, "chatgpt", "direct", "who"):
+            self.assertNotIn(word, payload.decode() + collapse_id)
+
+    def test_with_nothing_to_pick_a_picture_by_the_seal_holds_the_words_only(self):
+        words = opened(self.compose(who="", app=None, direct=False)[0])
+        self.assertEqual(sorted(words), ["body", "category", "subtitle", "title", "url"])
 
     def test_apple_can_read_none_of_the_words(self):
         payload, collapse_id = self.compose()
@@ -169,14 +207,27 @@ class SealTests(SimpleTestCase):
         self.assertNotIn("badge", json.loads(self.compose(badge=None)[0])["aps"])
 
     def test_the_longest_one_fits_what_apple_takes(self):
-        payload, _ = self.compose(
-            title="🙂" * 400,
-            subtitle="🙂" * 400,
-            body="🙂" * 400,
-            url="/workspace/tasks/" + "x" * 280,
-        )
-        self.assertLess(len(payload), 4096)
-        self.assertEqual(len(opened(payload)["body"]), 180)
+        # Four bytes a character, and the characters JSON writes longest.
+        for text in ("🙂", "\x01", '"'):
+            with self.subTest(text=text):
+                payload, _ = self.compose(
+                    title=text * 400,
+                    subtitle=text * 400,
+                    body=text * 400,
+                    url="/workspace/tasks/" + "x" * 283,
+                    category="ai_app_" + "x" * 40,
+                    badge=999999,
+                    language="ja",
+                    who=str(uuid.uuid4()),
+                    app="chatgpt",
+                    direct=True,
+                )
+                self.assertLess(len(payload), 4096)
+                self.assertEqual(len(opened(payload)["url"]), 300)
+
+    def test_a_control_character_is_sent_as_a_space_and_a_new_line_stays(self):
+        words = opened(self.compose(body="a\x00b\tc\nd")[0])
+        self.assertEqual(words["body"], "a b c\nd")
 
     def test_an_address_too_long_to_carry_is_left_out(self):
         self.assertEqual(opened(self.compose(url="/" + "x" * 400)[0])["url"], "")
@@ -650,6 +701,105 @@ class PhonePushTests(_AppBase):
             place="Design",
         )
         self.assertEqual(opened(self.phones[0]["payload"])["subtitle"], "Design")
+
+    def test_a_message_says_who_wrote_it_and_that_it_is_written_to_people(self):
+        message = self.message()
+        message.sender.pk = self.user2.id
+        self.push(message)
+        words = opened(self.phones[0]["payload"])
+        self.assertEqual((words["who"], words["direct"]), (str(self.user2.id), 1))
+        self.assertNotIn("app", words)
+
+    def test_what_an_ai_app_did_says_which_app_by_the_web_push_rule(self):
+        for family, said in (("claude", "claude"), ("chatgpt", "chatgpt"), ("Claude", None)):
+            with self.subTest(family=family):
+                self.phones.clear()
+                webpush_dispatch._queue_push(
+                    recipient_id=self.user.id,
+                    category="comments",
+                    title="t",
+                    body="",
+                    url="/",
+                    tag="x",
+                    app_family=family,
+                )
+                words = opened(self.phones[0]["payload"])
+                self.assertEqual(words.get("app"), said)
+                self.assertNotIn("direct", words)
+
+    def test_only_what_is_written_to_people_is_direct(self):
+        def row(atype, meta=None, surface=None, message=None):
+            return SimpleNamespace(
+                activity_type=atype,
+                actor=SimpleNamespace(username="Aoi"),
+                actor_id=self.user2.id,
+                channel=SimpleNamespace(kind=ChannelKind.GM, id=uuid.UUID(int=7)),
+                message_id=None,
+                message=message,
+                surface_type=surface,
+                meta=meta or {},
+            )
+
+        comment = SimpleNamespace(metadata={"taskCommentId": 5}, is_thread_reply=False)
+        written = {
+            "chat mention": row(ActivityType.MENTION),
+            "task mention": row(ActivityType.MENTION, {"taskId": 1}, SURFACE_TASK_BODY),
+            "note mention": row(ActivityType.MENTION, {"noteId": 1}, SURFACE_PERSONAL_NOTE),
+            "comment mention": row(ActivityType.MENTION, {"isComment": True}, SURFACE_TASK_NOTE),
+            "thread reply": row(ActivityType.THREAD_REPLY),
+            "task comment": row(ActivityType.THREAD_REPLY, message=comment),
+            "note comment": row(
+                ActivityType.THREAD_REPLY, {"isCommentParticipant": True}, SURFACE_PERSONAL_NOTE
+            ),
+        }
+        notices = {
+            "assignment": row(ActivityType.MENTION, {"taskAssign": True}),
+            "rule move": row(ActivityType.MENTION, {"taskAssign": True, "ruleMove": True}),
+            "reaction": row(ActivityType.REACTION, {"emoji": "thumbs_up"}),
+            "closed task": row(ActivityType.THREAD_REPLY, {"taskClosed": True}),
+            "ai app": row(ActivityType.AI_APP, {"app": "Claude", "verb": "created"}),
+        }
+        notices["closed task"].channel = None
+        written["note comment"].channel = None
+        for name, act in (written | notices).items():
+            with self.subTest(name=name):
+                spec = webpush_dispatch._push_spec(act)
+                self.assertEqual(spec.get("direct", False), name in written)
+
+    def test_an_activity_carries_it_to_the_phone_and_an_inbox_item_does_not(self):
+        act = SimpleNamespace(
+            id=uuid.uuid4(),
+            activity_type=ActivityType.MENTION,
+            recipient_id=self.user.id,
+            actor=self.user2,
+            actor_id=self.user2.id,
+            channel=None,
+            message_id=None,
+            message=None,
+            surface_type=SURFACE_PERSONAL_NOTE,
+            meta={"noteId": 1, "via": {"kind": "oauth", "app": "claude"}},
+        )
+        # The note is one the reader may open: a card for one they may not carries no mark.
+        with mock.patch.object(
+            webpush_dispatch, "minimal_card_ids_failing_closed", return_value=set()
+        ):
+            webpush_dispatch.dispatch_push_for_activities([act])
+        words = opened(self.phones[0]["payload"])
+        self.assertEqual(
+            (words["who"], words["app"], words["direct"]), (str(self.user2.id), "claude", 1)
+        )
+        item = SimpleNamespace(
+            item_id=1,
+            item_type=1,
+            item_body={},
+            sender=self.user2,
+            receiver_id=self.user.id,
+            team_id=None,
+        )
+        webpush_dispatch.dispatch_push_for_inbox_item(item)
+        words = opened(self.phones[1]["payload"])
+        self.assertEqual(words["who"], str(self.user2.id))
+        self.assertNotIn("direct", words)
 
     def test_a_direct_chat_has_no_where(self):
         self.push(self.message(kind=ChannelKind.DM))

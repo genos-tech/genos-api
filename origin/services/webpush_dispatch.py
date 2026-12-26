@@ -258,7 +258,9 @@ def _chat_mention_switch(message) -> str:
 def _full_push_spec(act) -> dict | None:
     """Map an Activity to its push (category, title, url); None = not a
     pushable type. A mention also names its `switch`, the finer preference
-    of its kind. Routing keys, in order:
+    of its kind. `direct` marks what a person, or their AI app, wrote to
+    people (a message, a comment, a mention): only that may look like a
+    message on an iPhone (MIP-4010). Routing keys, in order:
 
       - REACTION                          -> reactions
       - THREAD_REPLY with meta.taskClosed -> task_closed
@@ -334,6 +336,7 @@ def _full_push_spec(act) -> dict | None:
                 body = ""
             return {
                 "category": "comments",
+                "direct": True,
                 "title": f"{actor_name} commented",
                 "body": body,
                 "url": url,
@@ -342,12 +345,14 @@ def _full_push_spec(act) -> dict | None:
         if msg_meta.get("taskCommentId"):
             return {
                 "category": "task_comments",
+                "direct": True,
                 "title": f"{actor_name} commented on a task",
                 "body": body,
                 "url": chat_url,
             }
         return {
             "category": "thread_replies",
+            "direct": True,
             "title": f"{actor_name} replied in a thread",
             "body": body,
             "url": chat_url,
@@ -367,6 +372,7 @@ def _full_push_spec(act) -> dict | None:
             )
             return {
                 "category": "mention_task",
+                "direct": True,
                 "switch": _SURFACE_MENTION_SWITCH[st],
                 "title": title,
                 "body": (act.meta or {}).get("displayId", ""),
@@ -380,6 +386,7 @@ def _full_push_spec(act) -> dict | None:
             )
             return {
                 "category": "mention_note",
+                "direct": True,
                 "switch": _SURFACE_MENTION_SWITCH[st],
                 "title": title,
                 "body": "",
@@ -402,6 +409,7 @@ def _full_push_spec(act) -> dict | None:
         # comment @mentions on the PM mirror — all gated as mentions).
         return {
             "category": "mention_chat",
+            "direct": True,
             "switch": _chat_mention_switch(act.message),
             "title": f"{actor_name} mentioned you",
             "body": body,
@@ -457,6 +465,7 @@ def _queue_push(
     delivery=None,
     skip_device=None,
     phones_too=True,
+    direct=False,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, the phones with the app,
@@ -513,6 +522,9 @@ def _queue_push(
     `app_family` (`claude` | `chatgpt`, from `_app_family`) puts that app's mark on the card in
     place of the sender's avatar (`icon`) and as the status-bar glyph (`badge`); None, and any
     value that is not an official family, leaves the card as it was.
+
+    A phone with the app is told `actor`'s id and `app_family` inside the sealed part, and picks
+    the picture from what it has. `direct`: see `_full_push_spec`.
     """
     recipient_id = str(recipient_id)
     if not should_push(recipient_id, category, switch):
@@ -587,6 +599,9 @@ def _queue_push(
             url=_phone_url(url, message),
             category=category,
             tag=tag,
+            who=str(getattr(actor, "pk", None) or ""),
+            app=app_family if mark else None,
+            direct=direct,
         )
     held = []
     for sub in subs:
@@ -750,6 +765,7 @@ def dispatch_push_for_activities(activities) -> None:
                 message=None
                 if act.id in links or act.id in minimal
                 else getattr(act, "message", None),
+                direct=spec.get("direct", False),
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -1031,6 +1047,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 message_id=getattr(message, "id", None),
                 place=_place(channel),
                 message=message,
+                direct=True,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)
