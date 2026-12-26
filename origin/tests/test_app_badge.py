@@ -6,6 +6,7 @@ app's number is worked out from the routes the app reads, with genos-mobile's ow
 from the wire shape, and the push's number is read out of what is sent to the phone.
 """
 
+import base64
 import json
 from datetime import timedelta
 from unittest import mock
@@ -29,7 +30,7 @@ from origin.services import app_badge, webpush_dispatch
 from origin.tests.test_unread_badge import LOCMEM, _plans
 from origin.tests.test_unread_badge_questions import _Questions
 
-PHONE_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+PHONE_KEY = base64.b64encode(bytes(range(32))).decode()
 
 # genos-mobile `shared/inbox-server.ts`: `REQUESTS`, what the app counts until it is answered.
 APP_REQUESTS = (1, 2, 3, 4, 5, 7, 8)
