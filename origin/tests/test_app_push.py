@@ -195,7 +195,7 @@ class SealTests(SimpleTestCase):
             payload = json.loads(self.compose(language=language)[0])
             self.assertEqual(payload["aps"]["alert"], {"title": "Genos", "body": sentence})
             self.assertEqual(payload["aps"]["mutable-content"], 1)
-        other = json.loads(self.compose(language="fr")[0])
+        other = json.loads(self.compose(language="de")[0])
         self.assertEqual(other["aps"]["alert"]["body"], "You have a new notification")
 
     def test_the_same_tag_replaces_and_the_same_address_groups(self):

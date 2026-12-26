@@ -28,7 +28,15 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 VERSION = 1
 CONTEXT = b"genos.push.v1"
 # Shown when the phone cannot open the seal, in the app's languages.
-FALLBACK_BODY = {"en": "You have a new notification", "ja": "新しい通知があります"}
+FALLBACK_BODY = {
+    "en": "You have a new notification",
+    "ja": "新しい通知があります",
+    "es": "Tienes una notificación nueva",
+    "fr": "Vous avez une nouvelle notification",
+    "zh": "您有一条新通知",
+    "hi": "आपके लिए एक नई सूचना है",
+    "ar": "لديك إشعار جديد",
+}
 FALLBACK_TITLE = "Genos"
 # Apple refuses a payload over 4096 bytes. These keep the longest one well under it.
 _TITLE_MAX = 120
