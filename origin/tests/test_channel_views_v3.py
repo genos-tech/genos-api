@@ -17,6 +17,7 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
@@ -190,10 +191,31 @@ class ChannelDetailViewPatchPmTitleTests(BaseAPITestCase):
         self.channel.refresh_from_db()
         self.assertEqual(self.channel.title, "New Project Name")
 
-    def test_non_project_owner_cannot_rename(self):
+    def test_an_editor_renames_it_and_the_chat_follows(self):
+        self.project.project_members.filter(attendee=self.user2).update(member_role="editor")
         self.authenticate(self.user2)
-        resp = self.client.patch(self.url, {"title": "Hijacked"}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        resp = self.client.patch(self.url, {"title": "Named by an editor"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        # What the sockets service sends to everyone in the chat.
+        self.assertEqual(resp.data["channel"]["title"], "Named by an editor")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.project_name, "Named by an editor")
+        self.assertEqual(self.project.owner_id, self.user.id)
+
+    def test_a_viewer_and_a_guest_cannot_rename(self):
+        self.authenticate(self.user2)
+        for role in ("viewer", "guest"):
+            self.project.project_members.filter(attendee=self.user2).update(member_role=role)
+            resp = self.client.patch(self.url, {"title": "Hijacked"}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN, role)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.project_name, "Old Project Name")
+
+    def test_an_archived_project_keeps_its_name(self):
+        type(self.project).objects.filter(pk=self.project.pk).update(archived_at=timezone.now())
+        self.authenticate()
+        resp = self.client.patch(self.url, {"title": "Too late"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
         self.project.refresh_from_db()
         self.assertEqual(self.project.project_name, "Old Project Name")
 
