@@ -644,6 +644,10 @@ REGISTRY = {
     "origin.views.common.app_push_views.AppPushView": self_only(
         "the registration of the caller's own app session (AppSession filtered on user=request.user)"
     ),
+    "origin.views.common.app_push_views.AppPushReplyView": public(
+        "the signed pass of one notification to one registered phone: writes one message as its "
+        "person, through chat_messages.send_message; ends with the registration"
+    ),
     "origin.views.common.app_session_views.AppSessionRenewView": public(
         "the renewal token is the credential; works once, a used one ends the session"
     ),
@@ -779,6 +783,10 @@ REGISTRY = {
     "origin.views.common.slack_import_views.SlackImportView": checked("_team_for_import"),
     "origin.views.common.team_views.TeamInviteListView": checked("can_manage"),
     "origin.views.common.team_views.TeamInviteRevokeView": checked("can_manage"),
+    "origin.views.common.team_views.TeamJoinRequestsView": self_only(
+        "files a request from the caller and lists only theirs; the team owner approves it, and"
+        " the caller gets the team's name for a UUID they already hold, as from the join card"
+    ),
     "origin.views.common.team_views.TeamMemberRoleView": checked("can_manage"),
     "origin.views.common.team_views.TeamMembersView": checked("is_team_member"),
     "origin.views.common.team_views.TeamProfileImageView": checked("can_manage"),

@@ -92,6 +92,14 @@ def opened(payload: bytes | dict, key: str = PHONE_KEY) -> dict:
     return json.loads(plain)
 
 
+def in_the_clear(payload: bytes) -> str:
+    """A payload without its sealed part: what Apple can read. The sealed part is random letters,
+    which now and then spell a short word that a test looks for."""
+    data = json.loads(payload)
+    del data["genos"]["sealed"]
+    return json.dumps(data, ensure_ascii=False)
+
+
 def registration(**over) -> dict:
     return {
         "token": TOKEN,
@@ -141,6 +149,29 @@ class SealTests(SimpleTestCase):
         "direct": 1,
     }
 
+    # The same for one that can be answered in the notification (MIP-4040).
+    REPLY_SAMPLE = (
+        "AAECAwQFBgcICQoLPCCicrGJpzm3Y9bk2MtUT/Cj5UCZDzMZGl3HpzFLYt1laYzGjfAnfu0mnGwDZKqxDdjHbttS"
+        "QFu7dKu++2JsDXG3KcZM8wpDaSbGTNWtIZ9X+KIRBgIwDdKe9q0M393g5Mg708Fwqyn/MQzUeBEMS9tSVYbaoRb/"
+        "YMkx/OHUDDfaamT3hPXncWuAPMRatT67FM7BVl1w5zmuc8oFn6KFl7Gt5TeAm+5EhQDsnOzhs96q4/pAuc9eiAbp"
+        "pepJpI7DPn3oyWnosP5Wb7DW32P1ppEfiwUfOpiUCNvxjisn5rcQae2V11ZbXAh3gmnXciMV7dWURK8Dq4k1CA8S"
+        "/754oySzx/WsuXtfWu0UN9MADmvvg+f05LjkgkdJXDI4loMqOWfveJjp7GP6Tl87brea8a6vYz959/1ytQV7IKYQ"
+        "cYvxplIT7wFNxMDXHhk74n9R9y+2s75p+DQmdt/1PXslt0KZoX2y0tY="
+    )
+    REPLY_CONTENT = {
+        "title": "Aoi",
+        "subtitle": "",
+        "body": "15時からでいいですか？",
+        "url": "/workspace/chat/dm/0b5e1c3a-2f0d-4a57-9d3e-6f1c2b9a8d10",
+        "category": "chats",
+        "reply": {
+            "id": "c1f3a5e7-0b2d-4c6e-8a90-1b3d5f7a9c0e",
+            "pass": "eyJkIjoiMSJ9:1vXyZ0:abc_DEF-123",
+            "chat": "0b5e1c3a-2f0d-4a57-9d3e-6f1c2b9a8d10",
+            "thread": "6e8a0c2e-4f61-4b83-9da5-c7e9f1b3d5a7",
+        },
+    }
+
     def compose(self, **over):
         words = {
             "key_b64": PHONE_KEY,
@@ -161,6 +192,8 @@ class SealTests(SimpleTestCase):
         self.assertEqual(sealed, self.SAMPLE)
         sealed = app_push_message.seal(PHONE_KEY, self.PICTURE_CONTENT, nonce=bytes(range(12)))
         self.assertEqual(sealed, self.PICTURE_SAMPLE)
+        sealed = app_push_message.seal(PHONE_KEY, self.REPLY_CONTENT, nonce=bytes(range(12)))
+        self.assertEqual(sealed, self.REPLY_SAMPLE)
 
     def test_who_it_is_about_is_inside_the_seal(self):
         who = self.PICTURE_CONTENT["who"]
@@ -168,7 +201,7 @@ class SealTests(SimpleTestCase):
         words = opened(payload)
         self.assertEqual((words["who"], words["app"], words["direct"]), (who, "chatgpt", 1))
         for word in (who, "chatgpt", "direct", "who"):
-            self.assertNotIn(word, payload.decode() + collapse_id)
+            self.assertNotIn(word, in_the_clear(payload) + collapse_id)
 
     def test_with_nothing_to_pick_a_picture_by_the_seal_holds_the_words_only(self):
         words = opened(self.compose(who="", app=None, direct=False)[0])
@@ -176,7 +209,7 @@ class SealTests(SimpleTestCase):
 
     def test_apple_can_read_none_of_the_words(self):
         payload, collapse_id = self.compose()
-        text = payload.decode() + collapse_id
+        text = in_the_clear(payload) + collapse_id
         for word in ("Aoi", "Design", "Can we start", "abc", "workspace", "chats"):
             self.assertNotIn(word, text)
         self.assertEqual(
@@ -238,7 +271,7 @@ class SealTests(SimpleTestCase):
         team = uuid.UUID(int=3)
         payload, _ = self.compose(team_id=team)
         self.assertEqual(opened(payload)["team"], str(team))
-        self.assertNotIn(str(team), payload.decode())
+        self.assertNotIn(str(team), in_the_clear(payload))
 
     def test_an_address_too_long_to_carry_is_left_out(self):
         self.assertEqual(opened(self.compose(url="/" + "x" * 400)[0])["url"], "")

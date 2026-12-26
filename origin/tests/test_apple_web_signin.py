@@ -14,11 +14,13 @@ from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from origin.models.common.app_signin_models import AppSignInGrant
+from origin.models.common.apple_revocation_models import AppleRevocation
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.user_models import ConnectedAccount
 from origin.services import apple_signin, recent_auth
@@ -65,9 +67,11 @@ class _Base(BaseAPITestCase):
         self.addCleanup(env.stop)
         self.apple = FakeApple()
         self.sent = []
+        self.open_transactions = []
 
         def post(url, data=None, **kwargs):
             self.sent.append(data)
+            self.open_transactions.append(len(connection.savepoint_ids))
             return self.apple.post(url, data=data, **kwargs)
 
         for target, fake in (
@@ -219,6 +223,7 @@ class SignInTests(_Base):
         row = ConnectedAccount.objects.get(user=user)
         self.assertEqual(row.scopes, ["name", "email", "client:" + APP])
         self.assertFalse(row.refresh_token_encrypted)
+        self.assertEqual(self.apple.revoked, [])
 
     def test_makes_no_account(self):
         users = User.objects.count()
@@ -230,15 +235,36 @@ class SignInTests(_Base):
         event = SecurityEvent.objects.get(action=SecurityAction.SIGNIN_FAILED)
         self.assertEqual(event.metadata, {"method": "apple", "reason": "no_account"})
 
+    def test_no_account_ends_the_permission_at_apple(self):
+        """Else the sign-up in the phone app could come without a name and an address
+        (MIP-4042)."""
+        outside = len(connection.savepoint_ids)
+        self.assert_refused(self.sign_in(), "no_account")
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", CLIENT)])
+        self.assertEqual(self.open_transactions, [outside, outside])
+
+    def test_apple_not_answering_the_end_changes_nothing_for_the_person(self):
+        self.apple.revoke_down = True
+        self.assert_refused(self.sign_in(), "no_account")
+        self.assertEqual(self.apple.revoke_tries, 1)
+        self.assertFalse(AppleRevocation.objects.exists())
+
+    def test_another_persons_account_does_not_keep_the_permission(self):
+        self.apple_user(sub="apple-sub-2")
+        self.assert_refused(self.sign_in(), "no_account")
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", CLIENT)])
+
     def test_an_address_alone_joins_nothing(self):
         User.objects.create(email="taro@example.com", primary_auth_provider="google")
         response = self.sign_in(email="taro@example.com", email_verified="true")
         self.assert_refused(response, "email_in_use", primary="google")
         self.assertFalse(ConnectedAccount.objects.filter(provider="apple").exists())
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", CLIENT)])
 
     def test_a_suspended_account_stays_out(self):
         self.apple_user(is_active=False)
         self.assert_refused(self.sign_in(), "account_inactive")
+        self.assertEqual(self.apple.revoked, [])
 
 
 class RefusalTests(_Base):
@@ -343,6 +369,7 @@ class DesktopAppTests(_Base):
         self.assertNotIn("refresh", done.cookies)
         grant = AppSignInGrant.objects.get()
         self.assertEqual((grant.provider, grant.user_id), ("apple", user.pk))
+        self.assertEqual(self.apple.revoked, [])
         # Continue on that page, and the app swaps what it gets for a session.
         allowed = self.browser.post(
             "/api/v2/oauth/app/decision/",
@@ -369,6 +396,7 @@ class DesktopAppTests(_Base):
         self.assertEqual(done["Location"], f"{FRONTEND}/oauth/app?error=no_account")
         self.assertFalse(AppSignInGrant.objects.exists())
         self.assertFalse(User.objects.filter(primary_auth_provider="apple").exists())
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", CLIENT)])
 
     def test_off_on_the_web_is_off_for_the_app(self):
         with patch.dict(os.environ, {"APPLE_WEB_SIGNIN_ENABLED": ""}):

@@ -54,6 +54,7 @@ from origin.services.member_roles import (
 from origin.services.realtime_push import announced_by_sockets, push_membership_removed
 from origin.services.request_notices import tell_approved
 from origin.services.security_events import record_security_event, user_label
+from origin.services.team_join_request import ask_to_join, my_requests
 from origin.services.team_membership import (
     InviteAcceptError,
     TeamBillingCancelFailed,
@@ -88,7 +89,7 @@ from origin.views.utils.incremental import (
     capture_server_time,
     check_since,
 )
-from origin.views.utils.request_validators import body_object, is_own_user_id
+from origin.views.utils.request_validators import as_uuid, body_object, is_own_user_id
 from origin.views.utils.roster_fields import shown_location
 from origin.views.utils.scope_guards import (
     external_people_for_member,
@@ -739,6 +740,47 @@ class LeaveTeamView(AuthenticatedAPIView):
         return Response(
             {"team_id": team_id, "attendee_id": attendee_id},
             status=status.HTTP_200_OK,
+        )
+
+
+class TeamJoinRequestsView(AuthenticatedAPIView):
+    """Ask a team to be let in, and see what the caller asked for (MIP-3995).
+
+    `POST /team/join/requests/` `{team_id}` files the request with the team's owner, who answers
+    it in their Inbox (`JoinTeamFromInboxView`). The caller names the team and nothing else: the
+    words and the receiver are the server's. 201 `{created: true, teamId, teamName}`, and
+    `created: false` when a request of theirs waits already. 409 `{code: "member"}` for a team
+    they are in, 404 for an id that names no team, a deleted one or one without an owner. Like
+    `CheckTeamExistsView` it answers for a team the caller is not in: that is what it is for.
+
+    `GET` lists the caller's own: `{requests: [{teamId, teamName, status, askedAt}]}`, `status`
+    being `waiting` or `declined` (of the last 30 days). A person with no team has no Inbox to
+    read it in.
+    """
+
+    def get(self, request):
+        return Response({"requests": my_requests(request.user)}, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        team_id = as_uuid(body_object(request).get("team_id"))
+        team = (
+            TeamMaster.objects.filter(team_id=team_id, is_deleted=False, owner__isnull=False)
+            .only("team_id", "team_name", "owner")
+            .first()
+            if team_id
+            else None
+        )
+        if team is None:
+            return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
+        if is_team_member(team.team_id, request.user.id):
+            return Response(
+                {"error": "You are in this team already.", "code": "member"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        created = ask_to_join(team, request.user)
+        return Response(
+            {"created": created, "teamId": str(team.team_id), "teamName": team.team_name},
+            status=status.HTTP_201_CREATED,
         )
 
 

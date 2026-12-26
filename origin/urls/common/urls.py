@@ -16,7 +16,7 @@ from origin.views.common.app_apple_views import (
     AppleNonceView,
     AppleSignInView,
 )
-from origin.views.common.app_push_views import AppPushView
+from origin.views.common.app_push_views import AppPushReplyView, AppPushView
 from origin.views.common.app_session_views import (
     AppMfaView,
     AppPasskeyOptionsView,
@@ -565,6 +565,7 @@ urlpatterns = [
     ),
     # Apple push for the phone app (MIP-3487): for an app session only.
     path("api/v2/app/push/", AppPushView.as_view(), name="app_push"),
+    path("api/v2/app/push/reply/", AppPushReplyView.as_view(), name="app_push_reply"),
     path(
         "api/v2/user/push-subscriptions/",
         PushSubscriptionView.as_view(),
@@ -916,6 +917,7 @@ urlpatterns = [
     ),
     path("api/v2/team/exist/", CheckTeamExistsView.as_view(), name="exist_team"),
     path("api/v2/team/join/", TeamMembersView.as_view(), name="exist_team"),
+    path("api/v2/team/join/requests/", TeamJoinRequestsView.as_view(), name="team_join_requests"),
     path("api/v2/team/leave/", LeaveTeamView.as_view(), name="leave_team"),
     path(
         "api/v2/team/join/fromInbox/",

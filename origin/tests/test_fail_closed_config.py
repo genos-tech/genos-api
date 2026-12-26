@@ -643,6 +643,9 @@ _PUBLIC_DRF = {
     "api/v2/app/session/apple/nonce/",
     "api/v2/app/session/apple/",
     "api/v2/app/session/apple/create/",
+    # MIP-4040: an answer typed inside a notification, with the app closed. The signed pass the
+    # notification brought to that phone is the credential: one message, one place, a week.
+    "api/v2/app/push/reply/",
     # MIP-3562: the lowest app version that still works, asked before sign-in. Reads three
     # settings, no database; throttled per IP.
     "api/v2/app/versions/",

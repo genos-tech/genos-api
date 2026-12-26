@@ -15,7 +15,10 @@ function holds it:
   (`revoke_for_deletion`). What is still to be ended is a row until Apple has taken it
   (`retry_revocations`, from the `schedule-tick` cron);
 * who may sign in, and when an account may be made, is the rule of Google and GitHub
-  (`OAuthCallbackView._find_login`): never joined by the address;
+  (`OAuthCallbackView._find_login`): never joined by the address, and none is made for a person
+  Apple gives no address for;
+* a permission that no account came from is ended at Apple (`end_unused_grant`), so that Apple
+  gives the name and the address again the next time;
 * a new person agrees to the terms first. Between the two requests their sign-in waits in the
   cache, encrypted, under a random one-time token (`hold_signup`, `take_signup`).
 
@@ -35,7 +38,7 @@ import os
 import secrets
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
@@ -90,6 +93,7 @@ KEYS_SECONDS = 3600
 
 _NONCE_PURPOSE = "app_apple"
 _SIGNUP_PREFIX = "apple:signup:"
+_HELD_PREFIX = "apple:held:"
 _TRUE = frozenset({"1", "true", "yes", "on"})
 
 
@@ -376,12 +380,36 @@ def hold_signup(identity: AppleIdentity) -> str:
     token = secrets.token_urlsafe(32)
     value = crypto.encrypt(json.dumps(asdict(identity)))
     try:
-        stored = throttle_cache(breaker=False).add(_SIGNUP_PREFIX + token, value, SIGNUP_SECONDS)
+        cache = throttle_cache(breaker=False)
+        stored = cache.add(_SIGNUP_PREFIX + token, value, SIGNUP_SECONDS)
+        # Found again by the person, for `with_held_answer` and `end_unused_grant`.
+        cache.set(_held_key(identity.sub), value, SIGNUP_SECONDS)
     except CACHE_ERRORS as exc:
         raise AppleUnavailable from exc
     if not stored:
         raise AppleUnavailable
     return token
+
+
+def _held_key(sub: str) -> str:
+    return _HELD_PREFIX + hashlib.sha256(sub.encode()).hexdigest()
+
+
+def with_held_answer(identity: AppleIdentity) -> AppleIdentity:
+    """The sign-in, with the name and the address Apple gave a moment ago to a person who left the
+    terms and pressed again: Apple gives the name, and maybe the address, the first time only."""
+    if identity.email and identity.name:
+        return identity
+    try:
+        value = throttle_cache(breaker=False).get(_held_key(identity.sub))
+    except CACHE_ERRORS as exc:
+        raise AppleUnavailable from exc
+    if value is None:
+        return identity
+    held = AppleIdentity(**json.loads(crypto.decrypt(value)))
+    if not identity.email:
+        identity = replace(identity, email=held.email, email_verified=held.email_verified)
+    return replace(identity, name=identity.name or held.name)
 
 
 def take_signup(token) -> AppleIdentity:
@@ -393,11 +421,13 @@ def take_signup(token) -> AppleIdentity:
         value = cache.get(_SIGNUP_PREFIX + token)
         # Only the request whose delete removed it goes on.
         won = value is not None and cache.delete(_SIGNUP_PREFIX + token)
+        if not won:
+            raise TokenRefused("signup_unknown")
+        identity = AppleIdentity(**json.loads(crypto.decrypt(value)))
+        cache.delete(_held_key(identity.sub))
     except CACHE_ERRORS as exc:
         raise AppleUnavailable from exc
-    if not won:
-        raise TokenRefused("signup_unknown")
-    return AppleIdentity(**json.loads(crypto.decrypt(value)))
+    return identity
 
 
 # ---- the end of a grant -------------------------------------------------------------------------
@@ -500,6 +530,25 @@ def retry_revocations(*, now: Optional[datetime] = None, limit: int = REVOKE_BAT
     return taken
 
 
+def end_unused_grant(*, sub: str, refresh_token: str, client_id: str) -> None:
+    """End a permission at Apple unless an account signs in with this Apple Account, or its
+    sign-up in the phone app waits for the terms (MIP-4042).
+
+    One try, before the person gets their answer, and no row for a later one: by then they may
+    have signed up, and it would end the permission of their account. If it fails, a sign-up
+    without an address is refused and lands here again."""
+    if ConnectedAccount.objects.filter(provider=PROVIDER, provider_user_id=sub).exists():
+        return
+    try:
+        if throttle_cache(breaker=False).get(_held_key(sub)) is not None:
+            return
+    except CACHE_ERRORS as exc:
+        log.warning("[apple-signin] unused_grant outcome=kept error=%s", type(exc).__name__)
+        return
+    if not revoke(refresh_token, client_id, attempts=1):
+        log.warning("[apple-signin] unused_grant outcome=still_standing")
+
+
 def revoke(refresh_token: str, client_id: str, *, attempts: int = REVOKE_ATTEMPTS) -> bool:
     """Ask Apple to end one grant. Apple answers 200 also for a token it no longer knows. Never
     raises, and logs no token."""
@@ -528,5 +577,5 @@ def revoke(refresh_token: str, client_id: str, *, attempts: int = REVOKE_ATTEMPT
             log.info("[apple-signin] revoke outcome=revoked")
             return True
         log.warning("[apple-signin] revoke outcome=failed status=%s", response.status_code)
-    log.warning("[apple-signin] revoke outcome=will_retry")
+    log.warning("[apple-signin] revoke outcome=gave_up attempts=%d", attempts)
     return False

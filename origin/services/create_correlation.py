@@ -44,6 +44,7 @@ KEEP = timedelta(days=30)
 KIND_TODO = "todo"
 KIND_TASK = "task"
 KIND_NOTE = "note"
+KIND_ATTACHMENT = "task_attachment"
 
 
 class Taken(Exception):
