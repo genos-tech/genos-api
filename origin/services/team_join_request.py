@@ -2,8 +2,8 @@
 
 The web app asks over the live connection: genos-sockets files the request to the owner and the
 "request sent" notice. A person who is in no team yet has no live connection in the phone app, so
-`ask_to_join` files the same two rows, in the same words (saving them tells the owner's open apps). A person
-with a request that waits asks once: a second call finds the first request.
+`ask_to_join` files the same two rows, in the same words (saving them tells the owner's open
+apps). A person with a request that waits asks once: a second call finds the first request.
 
 `my_requests` is what the person asked lately and has no place in yet: what still waits, and what
 was declined. Their own requests only, and nothing of the team but its name.
