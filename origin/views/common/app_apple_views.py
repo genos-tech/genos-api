@@ -6,7 +6,8 @@
 
 The second answers a session, or `{terms_required: true, signup_token, email}` for a person with no
 account yet; the third makes that account, its first workspace and the session. All three answer
-404 while Sign in with Apple is off. Like every route of the app's session they are not for web
+404 while Sign in with Apple is off. A person with no account for whom Apple gives no address gets
+none: 403 `email_missing`. Like every route of the app's session they are not for web
 pages and read no cookie: the web's sign-in is untouched.
 """
 
@@ -32,7 +33,7 @@ from origin.services.throttles import AuthThrottle
 from origin.views.utils.request_validators import body_object
 
 from .app_session_views import _AppSignIn
-from .oauth_views import OAuthCallbackView, SignInRefusal, _NewAccount
+from .oauth_views import NO_ADDRESS_REASON, OAuthCallbackView, SignInRefusal, _NewAccount
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +82,19 @@ def _vouched_at(identity: apple_signin.AppleIdentity) -> datetime:
     return datetime.fromtimestamp(identity.vouched_at, tz=UTC)
 
 
-def _refused(refusal: SignInRefusal) -> Response:
-    """Why the account cannot be used this way, and which way works."""
+def _refused(refusal: SignInRefusal, identity: apple_signin.AppleIdentity) -> Response:
+    """Why the account cannot be used this way, and which way works. Not inside a transaction."""
+    # Apple gives the name and the address when a person first agrees. With this permission ended,
+    # the next press is a first one again.
+    apple_signin.end_unused_grant(
+        sub=identity.sub, refresh_token=identity.refresh_token, client_id=identity.client_id
+    )
+    if refusal.reason == NO_ADDRESS_REASON:
+        # `code` is for the phone apps that do not know the reason: they say that the sign-in did
+        # not finish and to try again.
+        return Response(
+            {"error": refusal.reason, "code": "invalid_grant"}, status=status.HTTP_403_FORBIDDEN
+        )
     extra = {}
     if refusal.primary:
         extra["primary"] = refusal.primary
@@ -135,6 +147,7 @@ class AppleSignInView(_AppleRoute):
             authorization_code=body.get("authorization_code"),
             name=body.get("name"),
         )
+        identity = apple_signin.with_held_answer(identity)
         rules = OAuthCallbackView()
         with transaction.atomic():
             found = rules._find_login(
@@ -145,7 +158,7 @@ class AppleSignInView(_AppleRoute):
             )
         if isinstance(found, SignInRefusal):
             if found.reason != signup_consent.TERMS_REQUIRED_OAUTH_REASON:
-                return _refused(found)
+                return _refused(found, identity)
             return Response(
                 {
                     "terms_required": True,
@@ -194,7 +207,7 @@ class AppleCreateView(_AppleRoute):
             # Two requests made the same account at once; the other one won.
             return _error("try_again", status.HTTP_409_CONFLICT)
         if isinstance(found, SignInRefusal):
-            return _refused(found)
+            return _refused(found, identity)
         if made:
             _first_workspace(found, body.get("team_name"))
         else:

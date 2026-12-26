@@ -73,7 +73,9 @@ class FakeApple:
         self.codes = {}
         self.exchanged = []
         self.revoked = []
+        self.revoke_tries = 0
         self.down = False
+        self.revoke_down = False
 
     def identity_token(self, *, sub="apple-sub-1", key=APPLE_RSA, drop=(), **claims):
         now = int(time.time())
@@ -115,6 +117,9 @@ class FakeApple:
             raise requests.ConnectionError("down")
         self._check_client_secret(data)
         if url == apple_signin.REVOKE_URL:
+            self.revoke_tries += 1
+            if self.revoke_down:
+                raise requests.ConnectionError("down")
             self.revoked.append((data["token"], data["client_id"]))
             return _Answer(200)
         assert url == apple_signin.TOKEN_URL and data["grant_type"] == "authorization_code"
@@ -324,6 +329,107 @@ class AppleSignUpTests(_Base):
         from django.utils import timezone
 
         return timezone.now() + timedelta(days=1)
+
+
+class AppleNoAddressTests(_Base):
+    """Apple gives no address for a person with no account (MIP-4042): they agreed once before,
+    or their Apple Account has none."""
+
+    NO_ADDRESS = ("email", "email_verified", "is_private_email")
+    REFUSED = {"error": "email_missing", "code": "invalid_grant"}
+
+    def test_makes_no_account_and_ends_the_permission(self):
+        users = User.objects.count()
+        response = self.press(drop=self.NO_ADDRESS)
+        self.assertEqual((response.status_code, response.json()), (403, self.REFUSED))
+        self.assertEqual(User.objects.count(), users)
+        self.assertFalse(ConnectedAccount.objects.filter(provider="apple").exists())
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", APP)])
+        event = SecurityEvent.objects.get(action=SecurityAction.SIGNIN_FAILED)
+        self.assertEqual(event.metadata, {"method": "apple", "reason": "email_missing"})
+
+    def test_an_empty_address_is_none(self):
+        self.assertEqual(self.press(email="").json(), self.REFUSED)
+
+    def test_the_next_press_makes_the_account(self):
+        self.press(drop=self.NO_ADDRESS)
+        user, _ = self.sign_up()
+        self.assertEqual((user.email, user.username), (RELAY, "Hanako Yamada"))
+
+    def test_apple_not_answering_the_end_changes_nothing_for_the_person(self):
+        self.apple.revoke_down = True
+        response = self.press(drop=self.NO_ADDRESS)
+        self.assertEqual((response.status_code, response.json()), (403, self.REFUSED))
+        self.assertEqual(self.apple.revoke_tries, 1)
+        self.assertFalse(AppleRevocation.objects.exists())
+
+    def test_pressed_again_after_leaving_the_terms(self):
+        """The name and the address of a moment ago still count, while they are held."""
+        self.press()
+        again = self.press(name=None, drop=self.NO_ADDRESS)
+        self.assertEqual(again.json()["email"], RELAY)
+        made = self.create(again.json()["signup_token"])
+        user = User.objects.get(pk=made.json()["account"]["user_id"])
+        self.assertEqual((user.email, user.username), (RELAY, "Hanako Yamada"))
+        self.assertEqual(self.apple.revoked, [])
+
+    def test_what_is_held_is_only_for_the_same_person(self):
+        self.press()
+        response = self.press(sub="apple-sub-2", drop=self.NO_ADDRESS)
+        self.assertEqual(response.json(), self.REFUSED)
+
+    def test_what_is_held_is_encrypted_and_goes_with_the_sign_up(self):
+        token = self.press().json()["signup_token"]
+        key = apple_signin._held_key("apple-sub-1")
+        self.assertNotIn(RELAY, str(cache.get(key)))
+        self.create(token)
+        self.assertIsNone(cache.get(key))
+
+    def test_the_web_does_not_end_the_permission_of_a_sign_up_that_waits(self):
+        token = self.press().json()["signup_token"]
+        end = {"sub": "apple-sub-1", "refresh_token": "web", "client_id": "dev.genosai.web"}
+        apple_signin.end_unused_grant(**end)
+        self.assertEqual(self.apple.revoked, [])
+        self.create(token)
+        User.objects.filter(primary_auth_provider="apple").delete()
+        apple_signin.end_unused_grant(**end)
+        self.assertEqual(self.apple.revoked, [("web", "dev.genosai.web")])
+
+    def test_an_address_in_use_ends_the_permission_too(self):
+        """So the next press names the address, and the way in, again."""
+        User.objects.create(email="taro@example.com", primary_auth_provider="google")
+        for number in (1, 2):
+            response = self.press(email="taro@example.com")
+            self.assertEqual(response.json()["error"], "email_in_use")
+            self.assertEqual(self.apple.revoked[-1], (f"apple-refresh-{number}", APP))
+
+    def test_one_that_was_held_without_an_address_makes_no_account_either(self):
+        held = apple_signin.hold_signup(
+            apple_signin.AppleIdentity(
+                sub="apple-sub-1",
+                client_id=APP,
+                email=None,
+                email_verified=False,
+                name="Hanako",
+                access_token="access",
+                refresh_token="held-refresh",
+                expires_in=3600,
+                vouched_at=int(time.time()),
+            )
+        )
+        users = User.objects.count()
+        response = self.create(held)
+        self.assertEqual((response.status_code, response.json()), (403, self.REFUSED))
+        self.assertEqual(User.objects.count(), users)
+        self.assertEqual(self.apple.revoked, [("held-refresh", APP)])
+
+    def test_an_account_made_with_apple_signs_in_and_keeps_its_address(self):
+        user, _ = self.sign_up()
+        response = self.press(drop=self.NO_ADDRESS)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["account"]["user_id"], str(user.pk))
+        self.assertEqual(ConnectedAccount.objects.get(user=user).provider_email, RELAY)
+        self.assertEqual(self.apple.revoked, [])
 
 
 class AppleReturningTests(_Base):

@@ -60,6 +60,9 @@ class OAuthProvider(ABC):
     creates_accounts: bool = True
     connects: bool = True
 
+    # True when no account is made for a person the provider gives no address for (MIP-4042).
+    needs_address: bool = False
+
     # Whether `oauth_views` serves this provider's initiate / callback / disconnect routes. False
     # for a provider whose flow is not wired: it can refresh and revoke tokens, but nobody can
     # start a sign-in or connect with it. (`github_app` is wired since MIP-2087; its views also
@@ -96,6 +99,10 @@ class OAuthProvider(ABC):
         """The tokens and the person for a code the provider sent back to us with `state`."""
         tokens = self.exchange_code(code=code, redirect_uri=redirect_uri)
         return tokens, self.fetch_profile(access_token=tokens.access_token)
+
+    def end_unused_grant(self, *, profile: ProviderProfile, tokens: TokenResponse) -> None:
+        """Called once a sign-in is answered, outside its transaction. For a provider that must
+        not keep a permission no account came from. Never raises for the provider's failure."""
 
     @property
     def supports_refresh(self) -> bool:

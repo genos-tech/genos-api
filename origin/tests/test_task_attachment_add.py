@@ -20,6 +20,7 @@ the page's route is the only writer.
 """
 
 import os
+import uuid
 from unittest import mock
 from urllib.parse import urlsplit
 
@@ -30,10 +31,12 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.db.models.fields.files import FieldFile
 
+from origin.models.common.create_correlation_models import CreateCorrelation
+from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskAttachments, TaskMaster
 from origin.serializers.task.task_serializers import TaskAttachmentsSerializer
-from origin.services import change_feed, task_attachment_manage
+from origin.services import change_feed, create_correlation, task_attachment_manage
 from origin.tests.test_agent_parity_attachments import URL, AttachmentsBase
 
 User = get_user_model()
@@ -258,3 +261,98 @@ class AddAnswerTests(AttachmentsBase):
         address = urlsplit(res.data["attached_file"])
         self.assertEqual((address.scheme, address.hostname), ("https", "testserver"))
         self.assertEqual(address.path, settings.MEDIA_URL + row.attached_file.name)
+
+
+class ClientIdTests(AttachmentsBase):
+    """The same upload sent again after a lost answer (MIP-4051): `correlation_id`."""
+
+    def send(self, correlation_id, task=None, user=None, name="a.txt"):
+        self.sign_in(user or self.user)
+        body = {
+            "task": (task or self.task).task_id,
+            "attachment_id": -1,
+            "attached_type": "text/plain",
+            "attached_file": _upload(name),
+        }
+        if correlation_id is not None:
+            body["correlation_id"] = correlation_id
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(URL, body, format="multipart")
+
+    def rows(self):
+        return TaskAttachments.objects.filter(task=self.task)
+
+    def test_sent_again_it_answers_with_the_first_file_and_stores_nothing(self):
+        cid = str(uuid.uuid4())
+        first = self.send(cid)
+        files = self.files_on_disk()
+        again = self.send(cid)
+
+        self.assertEqual((first.status_code, again.status_code), (201, 201), again.data)
+        self.assertEqual(again.data, first.data)
+        self.assertEqual(self.rows().count(), 1)
+        self.assertEqual(self.files_on_disk(), files)
+        added = TaskActivity.objects.filter(
+            task=self.task, action_type=TaskActivityActionType.ATTACHMENT_ADDED
+        )
+        self.assertEqual(added.count(), 1)
+
+    def test_without_an_id_two_sends_make_two(self):
+        self.assertEqual(self.send(None).status_code, 201)
+        self.assertEqual(self.send("").status_code, 201)
+        self.assertEqual(self.rows().count(), 2)
+        self.assertFalse(CreateCorrelation.objects.exists())
+
+    def test_an_id_that_is_no_uuid_is_refused(self):
+        self.assertEqual(self.send("1").status_code, 400)
+        self.assertFalse(self.rows().exists())
+
+    def test_another_persons_id_is_their_own(self):
+        cid = str(uuid.uuid4())
+        self.assertEqual(self.send(cid).status_code, 201)
+        self.assertEqual(self.send(cid, user=self.user2).status_code, 201)
+        self.assertEqual(self.rows().count(), 2)
+
+    def test_an_id_used_on_another_task_is_refused(self):
+        cid = str(uuid.uuid4())
+        self.assertEqual(self.send(cid).status_code, 201)
+        other = self.make_task("Other")
+        res = self.send(cid, task=other)
+        self.assertEqual((res.status_code, res.data["code"]), (409, "correlation_id_reused"))
+        self.assertFalse(TaskAttachments.objects.filter(task=other).exists())
+
+    def test_a_file_that_is_gone_is_said_to_be_and_is_not_added_again(self):
+        cid = str(uuid.uuid4())
+        self.assertEqual(self.send(cid).status_code, 201)
+        task_attachment_manage.delete_attachment(self.rows().get())
+        res = self.send(cid)
+        self.assertEqual((res.status_code, res.data["code"]), (410, "correlation_item_unavailable"))
+        self.assertFalse(self.rows().exists())
+
+    def test_one_who_lost_the_task_is_not_told_of_the_file(self):
+        cid = str(uuid.uuid4())
+        self.assertEqual(self.send(cid, user=self.user2).status_code, 201)
+        ProjectMembers.objects.filter(project=self.project, attendee=self.user2).delete()
+        TaskMaster.objects.filter(pk=self.task.pk).update(assignee=self.user)
+        res = self.send(cid, user=self.user2)
+        self.assertEqual(res.status_code, 410)
+        self.assertNotIn("file_url", res.data)
+
+    def test_two_at_once_keep_one_file(self):
+        cid = str(uuid.uuid4())
+        first = self.send(cid)
+        files = self.files_on_disk()
+        # The second looked before the first had committed, so it goes on to create.
+        real, looked = create_correlation._find, []
+
+        def late(*args):
+            looked.append(args)
+            return None if len(looked) == 1 else real(*args)
+
+        with mock.patch.object(create_correlation, "_find", late):
+            again = self.send(cid)
+
+        self.assertEqual(again.status_code, 201, again.data)
+        self.assertEqual(again.data["id"], first.data["id"])
+        self.assertEqual(self.rows().count(), 1)
+        self.assertEqual(self.files_on_disk(), files)

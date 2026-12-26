@@ -135,6 +135,10 @@ class _NewAccount:
     terms_version: str
 
 
+# Apple gave no address for a person with no account yet.
+NO_ADDRESS_REASON = "email_missing"
+
+
 def _new_identity(provider_name: str, profile: ProviderProfile) -> tuple[str, str]:
     """The address and the name a new account gets."""
     email = profile.email or f"{provider_name}_{profile.provider_user_id}@noemail.local"
@@ -607,7 +611,7 @@ class OAuthCallbackView(APIView):
             return HttpResponseRedirect(_frontend_failure_url(reason="provider_error"))
         token_response, profile = exchanged
 
-        return self._handle_login(
+        response = self._handle_login(
             request=request,
             provider_name=provider_name,
             profile=profile,
@@ -616,6 +620,8 @@ class OAuthCallbackView(APIView):
             terms_accepted_at=state_payload.get("terms_accepted_at"),
             terms_version=state_payload.get("terms_version"),
         )
+        get_provider(provider_name).end_unused_grant(profile=profile, tokens=token_response)
+        return response
 
     # ---- started in a Genos app (MIP-3495) ---------------------------
 
@@ -692,32 +698,35 @@ class OAuthCallbackView(APIView):
             "terms_accepted_at": state_payload.get("terms_accepted_at"),
             "terms_version": state_payload.get("terms_version"),
         }
+        provider = get_provider(provider_name)
         with transaction.atomic():
             found = self._find_login(
                 provider_name=provider_name,
                 profile=profile,
-                may_create=get_provider(provider_name).creates_accounts,
+                may_create=provider.creates_accounts,
                 **terms,
             )
-            if isinstance(found, SignInRefusal):
-                return found
-            new_account = None
-            if isinstance(found, _NewAccount):
-                # No account before the person says Continue (`create_app_account`).
-                email, name = _new_identity(provider_name, profile)
-                new_account = {
-                    **asdict(profile),
-                    **asdict(token_response),
-                    **terms,
-                    "address": email,
-                    "name": name,
-                }
-            app_signin.create_grant(
-                kind=AppSignInKind.LOGIN,
-                user=None if new_account else found,
-                state_payload=state_payload,
-                new_account=new_account,
-            )
+            if not isinstance(found, SignInRefusal):
+                new_account = None
+                if isinstance(found, _NewAccount):
+                    # No account before the person says Continue (`create_app_account`).
+                    email, name = _new_identity(provider_name, profile)
+                    new_account = {
+                        **asdict(profile),
+                        **asdict(token_response),
+                        **terms,
+                        "address": email,
+                        "name": name,
+                    }
+                app_signin.create_grant(
+                    kind=AppSignInKind.LOGIN,
+                    user=None if new_account else found,
+                    state_payload=state_payload,
+                    new_account=new_account,
+                )
+        if isinstance(found, SignInRefusal):
+            provider.end_unused_grant(profile=profile, tokens=token_response)
+            return found
         return None
 
     def create_app_account(self, grant):
@@ -941,6 +950,12 @@ class OAuthCallbackView(APIView):
         if not may_create:
             _record_oauth_signin_failed(provider_name, profile, "no_account", None)
             return SignInRefusal("no_account")
+
+        # Without an address the account could get no mail, and nothing would tell whether the
+        # person has another one (MIP-4042).
+        if get_provider(provider_name).needs_address and not profile.email:
+            _record_oauth_signin_failed(provider_name, profile, NO_ADDRESS_REASON, None)
+            return SignInRefusal(NO_ADDRESS_REASON)
 
         # Creating an account is signing up: it needs the consent the
         # person gave on the signup screen before the redirect. Sign-in of
