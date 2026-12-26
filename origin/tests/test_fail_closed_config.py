@@ -603,6 +603,8 @@ _PUBLIC_DRF = {
     "api/v2/contact/",
     "api/v2/user/signup/",
     "api/v2/user/signin/",
+    # Which switchable sign-in buttons the page may show (MIP-3967).
+    "api/v2/user/signin/providers/",
     "api/v2/user/signin/refresh/",
     # MIP-2239: the second step of two-factor sign-in. A signed five-minute pending token plus a
     # code; a per-account lock after five wrong codes and a per-IP throttle.

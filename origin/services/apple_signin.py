@@ -1,4 +1,6 @@
-"""Sign in with Apple for the Genos phone app (MIP-3489).
+"""Sign in with Apple for the Genos phone app (MIP-3489) and, to existing accounts only, for a
+browser (MIP-3967: `web_verify`, behind `APPLE_WEB_SIGNIN_ENABLED`; the routes are those of Google
+and GitHub).
 
 The app shows Apple's own sheet and sends what Apple gave it here: an identity token, a one-time
 authorization code and, the first time only, the person's name. What keeps it safe, and which
@@ -25,6 +27,7 @@ The environment is read on every call, so a change needs no restart.
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import logging
@@ -51,9 +54,14 @@ log = logging.getLogger(__name__)
 
 PROVIDER = "apple"
 ISSUER = "https://appleid.apple.com"
+AUTHORIZE_URL = "https://appleid.apple.com/auth/authorize"
 KEYS_URL = "https://appleid.apple.com/auth/keys"
 TOKEN_URL = "https://appleid.apple.com/auth/token"
 REVOKE_URL = "https://appleid.apple.com/auth/revoke"
+
+# The Services ID that stands for the website at Apple, grouped there with the app, so Apple
+# names a person by the same id in both.
+WEB_CLIENT_ID = "dev.genosai.web"
 
 TIMEOUT_SECONDS = 5
 # How long Apple's client secret is good for. It is made for one call.
@@ -135,6 +143,12 @@ def is_enabled() -> bool:
     return switch in _TRUE and app_sessions.is_enabled() and is_configured()
 
 
+def web_is_enabled() -> bool:
+    """Sign in with Apple in a browser (MIP-3967): its own switch, the same key."""
+    switch = os.environ.get("APPLE_WEB_SIGNIN_ENABLED", "").strip().lower()
+    return switch in _TRUE and is_configured()
+
+
 def client_ids() -> tuple[str, ...]:
     """The bundle ids of the app: what Apple names as the audience of a token."""
     return tuple(settings.APNS_TOPICS)
@@ -199,8 +213,9 @@ def _signing_key(token: str):
         raise TokenRefused("key_unknown") from exc
 
 
-def claims_of(token) -> dict:
-    """The claims of an identity token that Apple signed for our app and that has not expired."""
+def claims_of(token, *, audiences: Optional[tuple[str, ...]] = None) -> dict:
+    """The claims of an identity token that Apple signed for one of `audiences` (by default the
+    phone app) and that has not expired."""
     if not isinstance(token, str) or not token or len(token) > 8192:
         raise TokenRefused("token_missing")
     key = _signing_key(token)
@@ -209,7 +224,7 @@ def claims_of(token) -> dict:
             token,
             key,
             algorithms=["RS256"],
-            audience=list(client_ids()),
+            audience=list(client_ids() if audiences is None else audiences),
             issuer=ISSUER,
             leeway=LEEWAY_SECONDS,
             options={"require": ["iss", "aud", "exp", "iat", "sub"]},
@@ -222,11 +237,6 @@ def claims_of(token) -> dict:
     if not claims["sub"] or len(claims["sub"]) > 255:
         raise TokenRefused("token_shape")
     return claims
-
-
-def _is_true(value) -> bool:
-    # Apple sends these as a boolean or as the string "true".
-    return value is True or value == "true"
 
 
 def _client_secret(client_id: str) -> str:
@@ -245,10 +255,12 @@ def _client_secret(client_id: str) -> str:
     )
 
 
-def _exchange(code, client_id: str) -> dict:
+def _exchange(code, client_id: str, *, redirect_uri: Optional[str] = None) -> dict:
     """The authorization code for Apple's tokens. A code works once, for five minutes."""
     if not isinstance(code, str) or not code or len(code) > 2048:
         raise TokenRefused("code_missing")
+    # A code from a browser was made for a return address, and Apple wants it named again.
+    returned_to = {"redirect_uri": redirect_uri} if redirect_uri else {}
     try:
         response = requests.post(
             TOKEN_URL,
@@ -257,6 +269,7 @@ def _exchange(code, client_id: str) -> dict:
                 "client_secret": _client_secret(client_id),
                 "code": code,
                 "grant_type": "authorization_code",
+                **returned_to,
             },
             timeout=TIMEOUT_SECONDS,
             allow_redirects=False,
@@ -319,13 +332,40 @@ def verify(*, challenge_id, identity_token, authorization_code, name=None) -> Ap
         sub=claims["sub"],
         client_id=client_id,
         email=email if isinstance(email, str) and email else None,
-        email_verified=_is_true(claims.get("email_verified")),
+        email_verified=is_true(claims.get("email_verified")),
         name=_clean_name(name),
         access_token=tokens["access_token"],
         refresh_token=tokens["refresh_token"],
         expires_in=expires_in if isinstance(expires_in, int) else None,
         vouched_at=int(time.time()),
     )
+
+
+# ---- in a browser (MIP-3967) --------------------------------------------------------------------
+
+
+def web_nonce(state: str) -> str:
+    """What Apple writes into the identity token of one attempt. Apple has no PKCE; this is what
+    ties the code that comes back to the state it came back with."""
+    return _nonce_text(hashlib.sha256(state.encode()).digest())
+
+
+def web_verify(*, code, redirect_uri: str, state: str) -> tuple[dict, dict]:
+    """`(claims, tokens)` for a code Apple sent to the browser: who it is, proven. Raises
+    `TokenRefused` or `AppleUnavailable`; writes nothing."""
+    tokens = _exchange(code, WEB_CLIENT_ID, redirect_uri=redirect_uri)
+    claims = claims_of(tokens["id_token"], audiences=(WEB_CLIENT_ID,))
+    claimed = claims.get("nonce")
+    if not isinstance(claimed, str) or not hmac.compare_digest(
+        claimed.encode(), web_nonce(state).encode()
+    ):
+        raise TokenRefused("nonce_mismatch")
+    return claims, tokens
+
+
+def is_true(value) -> bool:
+    """Apple sends its yes as a boolean or as the string "true"."""
+    return value is True or value == "true"
 
 
 # ---- a new person, between the two requests -----------------------------------------------------
