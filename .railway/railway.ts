@@ -472,8 +472,8 @@ export default defineRailway(() => {
       // No GITHUB_APP_* here (MIP-2460, 2026-11-27): the App stays off on this service, so its private key is
       // not copied to it. A scheduled skill's pull request tools use the owner's GitHub OAuth connection.
       // Sign in with Apple grants of deleted accounts that Apple has not taken yet are tried again by the
-      // tick (`apple_signin.retry_revocations`). Without these three they wait, and the run turns red.
-      APNS_TEAM_ID: "${{backend-django.APNS_TEAM_ID}}",
+      // tick (`apple_signin.retry_revocations`). Without these two and APNS_TEAM_ID (below) they wait, and
+      // the run turns red.
       APPLE_SIGNIN_KEY: "${{backend-django.APPLE_SIGNIN_KEY}}",
       APPLE_SIGNIN_KEY_ID: "${{backend-django.APPLE_SIGNIN_KEY_ID}}",
       // MIP-1333: "On your calendar" in a scheduled report refreshes the member's Google token with the OAuth client.
