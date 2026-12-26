@@ -45,6 +45,7 @@ KIND_TODO = "todo"
 KIND_TASK = "task"
 KIND_NOTE = "note"
 KIND_ATTACHMENT = "task_attachment"
+KIND_COMMENT = "task_comment"
 
 
 class Taken(Exception):
@@ -93,6 +94,13 @@ class Claim:
 
 def _find(user_id, correlation_id):
     return CreateCorrelation.objects.filter(user_id=user_id, correlation_id=correlation_id).first()
+
+
+def made_already(claim: Claim) -> bool:
+    """For a create that is not a request of the person's own session (a notification's answer):
+    whether this person's id has made an item of this kind."""
+    row = _find(claim.user_id, claim.correlation_id)
+    return row is not None and row.kind == claim.kind
 
 
 def _earlier_answer(request, claim: Claim, replay) -> Response | None:

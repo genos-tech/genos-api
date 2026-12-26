@@ -172,6 +172,27 @@ class SealTests(SimpleTestCase):
         },
     }
 
+    # The same for one whose answer is a comment on a task (MIP-4049).
+    COMMENT_SAMPLE = (
+        "AAECAwQFBgcICQoLPCCicrGJpzm3Y9bk2MtUT/Cj5UCZDzMZGl3HpzFLYt1laYzGjfAnfu0mnGwDZKqxDdjHbttS"
+        "QFu7dKu++2JsDXG3KcZM8wpDaSbGTNWtIZ9X+KIRBgIwDdKe9q0M38ng5Mg708Fwqyn/MQzUeBEMS9tSVYbaoRb/"
+        "YMkx/OHUDDfaamT3hPXncWuAPMRatT67FM7BQVRi+BXvMIUan7ydnbG7vHaGkqEbyRePn6/s/5mntehL74lJngbu"
+        "pvQQ8NLEPnzoyGnw4qoBM/7e23jpqdAcyxIIZo2QSPKqomNkrYoiUKeN3AJmXBgs8WLaeDEC4qqDROto8P8nUQYR"
+        "6MMGxFL8w6Ku+GQcA74BbJUXGD7olrewq5G4gb8HVj8sfqTOqrR4mQ=="
+    )
+    COMMENT_CONTENT = {
+        "title": "Aoi",
+        "subtitle": "",
+        "body": "15時からでいいですか？",
+        "url": "/workspace/chat/pm/0b5e1c3a-2f0d-4a57-9d3e-6f1c2b9a8d10",
+        "category": "task_comments",
+        "commentReply": {
+            "id": "c1f3a5e7-0b2d-4c6e-8a90-1b3d5f7a9c0e",
+            "pass": "eyJkIjoiMSJ9:1vXyZ0:abc_DEF-123",
+            "task": "42",
+        },
+    }
+
     def compose(self, **over):
         words = {
             "key_b64": PHONE_KEY,
@@ -194,6 +215,14 @@ class SealTests(SimpleTestCase):
         self.assertEqual(sealed, self.PICTURE_SAMPLE)
         sealed = app_push_message.seal(PHONE_KEY, self.REPLY_CONTENT, nonce=bytes(range(12)))
         self.assertEqual(sealed, self.REPLY_SAMPLE)
+        sealed = app_push_message.seal(PHONE_KEY, self.COMMENT_CONTENT, nonce=bytes(range(12)))
+        self.assertEqual(sealed, self.COMMENT_SAMPLE)
+
+    def test_a_reply_about_a_task_is_under_its_own_name(self):
+        given = self.COMMENT_CONTENT["commentReply"]
+        words = opened(self.compose(reply=given)[0])
+        self.assertEqual(words["commentReply"], given)
+        self.assertNotIn("reply", words)
 
     def test_who_it_is_about_is_inside_the_seal(self):
         who = self.PICTURE_CONTENT["who"]

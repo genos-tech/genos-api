@@ -19,12 +19,18 @@ from origin.models.chat.unified_models import (
     ReadCursor,
 )
 from origin.models.common.app_session_models import AppSession
+from origin.models.common.create_correlation_models import CreateCorrelation
 from origin.models.common.notification_models import AppPushDevice
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+from origin.models.task.task_activity_models import TaskActivity
+from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services import app_push_message, chat_messages, push_replies, webpush_dispatch
 from origin.services.credential_revocation import end_all_credentials
+from origin.services.unified_writer import task_comment_message_uuid
 from origin.tests.test_app_push import CONFIGURED, END, PHONE_KEY, PUSH, _AppBase, opened
 
 REPLY = "/api/v2/app/push/reply/"
+COMMENT = "/api/v2/task/comment/"
 
 
 class ReplyWordsTests(SimpleTestCase):
@@ -71,8 +77,7 @@ class ReplyWordsTests(SimpleTestCase):
         self.assertNotIn(reply["id"], payload.decode())
 
 
-@override_settings(**CONFIGURED)
-class ReplyTests(_AppBase):
+class _ReplyBase(_AppBase):
     """`self.user` has the phone; `self.user2` writes."""
 
     def setUp(self):
@@ -122,6 +127,9 @@ class ReplyTests(_AppBase):
     def answer(self, given, text="Yes, at 3."):
         return APIClient().post(REPLY, {"pass": given, "text": text}, format="json")
 
+
+@override_settings(**CONFIGURED)
+class ReplyTests(_ReplyBase):
     def test_an_answer_is_a_message_of_the_person_in_that_chat(self):
         words = self.notified(self.write())
         response = self.answer(words["reply"]["pass"], "Yes.\nSee https://example.com")
@@ -298,3 +306,203 @@ class ReplyTests(_AppBase):
         given = self.notified(self.write())["reply"]["pass"]
         with mock.patch.object(push_replies, "_read_until", side_effect=RuntimeError):
             self.assertEqual(self.answer(given).status_code, 201)
+
+
+def paragraph(text):
+    return [{"type": "paragraph", "content": [{"type": "text", "text": text, "styles": {}}]}]
+
+
+@override_settings(**CONFIGURED)
+class CommentReplyTests(_ReplyBase):
+    """An answer to a task comment, or to a mention in one (MIP-4049)."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = ProjectMaster.objects.create(
+            team=self.team,
+            project_name="Site",
+            code="SIT",
+            owner=self.user2,
+            project_system_user=self.user2,
+        )
+        for member in (self.user, self.user2):
+            ProjectMembers.objects.create(team=self.team, project=self.project, attendee=member)
+        self.task = TaskMaster.objects.create(
+            team=self.team, project=self.project, title="Pump", assignee=self.user
+        )
+
+    def comment(self, body=None, task=None, **more):
+        """A comment the other person writes on the task, as their app sends it."""
+        client = APIClient()
+        client.force_authenticate(self.user2)
+        self.phones.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = client.post(
+                COMMENT,
+                {
+                    "task_id": (task or self.task).task_id,
+                    "comment_body": body or paragraph("The pump leaks"),
+                    **more,
+                },
+                format="json",
+            )
+        self.assertEqual(response.status_code, 201, response.content)
+
+    def notified_of_comment(self, body=None) -> dict:
+        self.comment(body)
+        (sent,) = self.phones
+        return opened(sent["payload"])
+
+    def answer(self, given, text="I will look."):
+        with self.captureOnCommitCallbacks(execute=True):
+            return super().answer(given, text)
+
+    def mine(self):
+        return TaskComments.objects.filter(task=self.task, sender=self.user)
+
+    def queued(self, reply_id, task=None, text="I will look."):
+        """The same answer, sent by the app itself with its own sign-in."""
+        return self.client_app.post(
+            COMMENT,
+            {
+                "task_id": (task or self.task).task_id,
+                "comment_body": paragraph(text),
+                "correlation_id": reply_id,
+            },
+            format="json",
+        )
+
+    def test_a_comment_offers_a_reply_that_names_the_task(self):
+        words = self.notified_of_comment()
+        self.assertEqual(words["category"], "task_comments")
+        self.assertEqual(sorted(words["commentReply"]), ["id", "pass", "task"])
+        self.assertEqual(words["commentReply"]["task"], str(self.task.task_id))
+        # An app from before reads `reply` only, and wants a chat in it.
+        self.assertNotIn("reply", words)
+
+    def test_a_mention_in_a_comment_offers_one_too(self):
+        mention = {"type": "mention", "props": {"userId": str(self.user.id)}}
+        words = self.notified_of_comment([{"type": "paragraph", "content": [mention]}])
+        self.assertEqual(words["category"], "mention_chat")
+        self.assertEqual(words["commentReply"]["task"], str(self.task.task_id))
+        self.assertNotIn("reply", words)
+
+    def test_an_answer_is_a_comment_of_the_person_on_the_task(self):
+        words = self.notified_of_comment()
+        response = self.answer(words["commentReply"]["pass"], "Yes.\nSee https://example.com")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertIn("badge", response.json())
+        row = self.mine().get()
+        self.assertEqual(len(row.comment_body), 2)
+        self.assertEqual(row.comment_body[1]["content"][1]["href"], "https://example.com")
+        # The project chat has its copy, and the task's history says who wrote it.
+        copy = Message.objects.get(pk=task_comment_message_uuid(self.task.task_id, row.comment_id))
+        self.assertEqual(copy.sender_id, self.user.id)
+        history = TaskActivity.objects.filter(task=self.task, field_name="comment").latest("pk")
+        self.assertEqual(history.actor_id, self.user.id)
+        self.assertEqual(history.metadata.get("via"), {"kind": "app"})
+        # Whoever wrote the first comment is told.
+        self.assertTrue(Activity.objects.filter(recipient=self.user2, message=copy).exists())
+        # A comment, not a chat message as well.
+        self.assertEqual(
+            Message.objects.filter(sender=self.user, is_thread_reply=True).get().pk, copy.pk
+        )
+
+    def test_answering_the_only_unread_comment_reads_it(self):
+        words = self.notified_of_comment()
+        row = Activity.objects.get(recipient=self.user)
+        self.assertEqual(self.answer(words["commentReply"]["pass"]).status_code, 201)
+        row.refresh_from_db()
+        self.assertTrue(row.is_read)
+
+    def test_the_same_answer_sent_again_is_one_comment(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        self.assertEqual(self.answer(given).status_code, 201)
+        self.assertEqual(self.answer(given, "something else").status_code, 201)
+        self.assertEqual(self.mine().count(), 1)
+
+    def test_the_app_sending_it_again_gets_the_comment_the_notification_wrote(self):
+        reply = self.notified_of_comment()["commentReply"]
+        self.assertEqual(self.answer(reply["pass"]).status_code, 201)
+        again = self.queued(reply["id"])
+        self.assertEqual(again.status_code, 201, again.content)
+        row = self.mine().get()
+        self.assertEqual(again.json()["comment_id"], row.comment_id)
+        self.assertEqual(again.json()["_v3_activities"], [])
+
+    def test_the_notification_after_the_app_writes_nothing_more(self):
+        reply = self.notified_of_comment()["commentReply"]
+        self.assertEqual(self.queued(reply["id"]).status_code, 201)
+        self.assertEqual(self.answer(reply["pass"]).status_code, 201)
+        self.assertEqual(self.mine().count(), 1)
+
+    def test_one_written_is_answered_again_after_the_person_lost_the_task(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        self.assertEqual(self.answer(given).status_code, 201)
+        ProjectMembers.objects.filter(attendee=self.user).delete()
+        TaskMaster.objects.filter(pk=self.task.pk).update(assignee=None)
+        self.assertEqual(self.answer(given).status_code, 201)
+        self.assertEqual(self.mine().count(), 1)
+
+    def test_who_may_no_longer_see_the_task_writes_nothing(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        ProjectMembers.objects.filter(attendee=self.user).delete()
+        TaskMaster.objects.filter(pk=self.task.pk).update(assignee=None)
+        self.assertEqual(self.answer(given).status_code, 404)
+        self.assertFalse(self.mine().exists())
+        self.assertFalse(CreateCorrelation.objects.exists())
+
+    def test_a_person_who_may_not_comment_gets_no_reply(self):
+        self.comment()
+        message = Message.objects.get(sender=self.user2, task_id=self.task.task_id, seq__gt=1)
+        self.assertTrue(push_replies.can_answer(self.user, message, "task_comments"))
+        self.assertTrue(push_replies.can_answer(self.user, message, "mention_chat"))
+        self.assertFalse(push_replies.can_answer(self.user, message, "reactions"))
+        ProjectMembers.objects.filter(attendee=self.user).delete()
+        TaskMaster.objects.filter(pk=self.task.pk).update(assignee=None)
+        self.assertFalse(push_replies.can_answer(self.user, message, "task_comments"))
+
+    def test_an_archived_project_offers_no_reply_and_takes_none(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        ProjectMaster.objects.filter(pk=self.project.pk).update(archived_at=timezone.now())
+        self.assertEqual(self.answer(given).status_code, 409)
+        self.assertFalse(self.mine().exists())
+        message = Message.objects.filter(sender=self.user2, task_id=self.task.task_id).latest("seq")
+        self.assertFalse(push_replies.can_answer(self.user, message, "task_comments"))
+
+    def test_a_deleted_task_takes_none(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        TaskMaster.objects.filter(pk=self.task.pk).update(is_deleted=True)
+        self.assertEqual(self.answer(given).status_code, 404)
+        self.assertFalse(self.mine().exists())
+
+    def test_what_the_content_check_refuses_is_not_written(self):
+        given = self.notified_of_comment()["commentReply"]["pass"]
+        refusal = mock.Mock(payload={"error": "refused"})
+        with mock.patch.object(push_replies, "check_text", return_value=refusal):
+            self.assertEqual(self.answer(given).status_code, 422)
+        self.assertFalse(self.mine().exists())
+
+    def test_the_route_refuses_an_id_that_is_none_or_used_elsewhere(self):
+        self.assertEqual(self.queued("nothing").status_code, 400)
+        reply_id = str(uuid.uuid4())
+        self.assertEqual(self.queued(reply_id).status_code, 201)
+        other = TaskMaster.objects.create(
+            team=self.team, project=self.project, title="Valve", assignee=self.user
+        )
+        self.assertEqual(self.queued(reply_id, task=other).status_code, 409)
+        self.assertFalse(TaskComments.objects.filter(task=other).exists())
+
+    def test_a_comment_deleted_since_is_not_written_again(self):
+        reply_id = str(uuid.uuid4())
+        self.assertEqual(self.queued(reply_id).status_code, 201)
+        self.mine().update(is_deleted=True)
+        again = self.queued(reply_id)
+        self.assertEqual(again.status_code, 410, again.content)
+        self.assertEqual(self.mine().count(), 1)
+
+    def test_without_an_id_each_send_is_a_comment(self):
+        for _ in range(2):
+            self.comment()
+        self.assertEqual(TaskComments.objects.filter(task=self.task).count(), 2)
+        self.assertFalse(CreateCorrelation.objects.exists())
