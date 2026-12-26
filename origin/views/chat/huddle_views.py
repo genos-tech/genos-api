@@ -35,7 +35,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.models.chat.unified_models import Channel
-from origin.services import huddle_notices, huddle_together, huddles, livekit
+from origin.services import (
+    huddle_notices,
+    huddle_quiet,
+    huddle_together,
+    huddles,
+    livekit,
+)
 from origin.services.archive import archived_chat_response
 from origin.services.channel_scope import is_chat_member
 from origin.services.throttles import HuddleJoinThrottle, with_defaults
@@ -109,7 +115,7 @@ class HuddleJoinView(_HuddleSwitch, AuthenticatedAPIView):
 class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
     """`huddles`: running now. `missed`: the direct-message ones of the last day that ended without
     me. `dismissed`: those of `huddles` that I declined or was already in, so they do not ring
-    (MIP-3895)."""
+    (MIP-3895). `quiet`: those of `huddles` that show without ringing (MIP-3953)."""
 
     def get(self, request):
         user_id = request.user.id
@@ -125,6 +131,7 @@ class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
                     *huddles.dismissed_ids(user_id, live_ids),
                     *huddles.been_in(user_id, live_ids),
                 ],
+                "quiet": huddle_quiet.quiet_ids(user_id, live_ids),
             }
         )
 

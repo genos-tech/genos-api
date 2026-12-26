@@ -63,3 +63,6 @@ cb2f1a494dded934cf3595ab88ba1d408b2cc91f:origin/tests/test_field_encryption.py:g
 # MIP-3550: the same made-up password of made-up test users, in the refusal-wording tests.
 0d289d24dc97225d049842550bd8aac3f9c93d9c:origin/tests/test_signin_ways_named.py:generic-api-key:47
 0d289d24dc97225d049842550bd8aac3f9c93d9c:origin/tests/test_signin_ways_named.py:generic-api-key:183
+
+# The bytes 0 to 31 as a phone's key in the icon number tests; now computed in the test.
+d1000eaa1adaa928c6f2ab31bd963d21132caa24:origin/tests/test_app_badge.py:generic-api-key:32
