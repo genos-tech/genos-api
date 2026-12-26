@@ -80,7 +80,9 @@ class _Account(_Questions):
         for chat in channels:
             latest = chat["latestMessage"]
             own = bool(latest) and (latest["sender"] or {}).get("userId") == str(self.me.id)
-            chats += bool(chat["unreadCount"] > 0 and not own)
+            # genos-mobile `isUnread`: something new, or the person's own mark.
+            marked = chat["markedUnread"] and bool(latest)
+            chats += bool((chat["unreadCount"] > 0 and not own) or marked)
 
         items, params = 0, {"team_id": team, "limit": "200"}
         while True:
@@ -156,6 +158,9 @@ class _Account(_Questions):
         self.say(marked, 1)
         self.say(marked, 2, sender=self.me)
         ReadCursor.objects.create(user=self.me, channel=marked, marked_unread_at=timezone.now())
+        # Marked, with nothing in it: no mark to count.
+        empty = self.chat()
+        ReadCursor.objects.create(user=self.me, channel=empty, marked_unread_at=timezone.now())
         archived = self.chat()
         self.say(archived, 1)
         Channel.objects.filter(pk=archived.pk).update(archived_at=timezone.now())
@@ -221,11 +226,11 @@ class AppBadgeTests(_Account):
     def test_a_push_says_what_the_open_app_says(self):
         self.everything()
         terms = self.app_terms()
-        # By hand: five chats with something new (DM, GM, PM, multi-person, the feed's own),
-        # four pieces of news and seven requests, five feed rows and a task's, two questions.
-        self.assertEqual(terms, {"chats": 5, "items": 11, "feed": 6, "questions": 2})
+        # By hand: five chats with something new (DM, GM, PM, multi-person, the feed's own) and
+        # one marked unread by hand, four pieces of news and seven requests, five feed rows and a task's, two questions.
+        self.assertEqual(terms, {"chats": 6, "items": 11, "feed": 6, "questions": 2})
         self.assertEqual(self.counted(), terms)
-        self.assertEqual(self.pushed(), 24)
+        self.assertEqual(self.pushed(), 25)
 
     def test_what_is_read_leaves_the_number(self):
         chat = self.chat()
@@ -265,7 +270,7 @@ class AppBadgeTests(_Account):
         self.everything()
         UserBlock.objects.create(blocker=self.me, blocked=self.other)
         terms = self.app_terms()
-        self.assertLess(sum(terms.values()), 24)
+        self.assertLess(sum(terms.values()), 25)
         self.assertEqual(self.counted(), terms)
 
     def test_the_team_is_the_one_the_app_is_signed_in_to(self):
