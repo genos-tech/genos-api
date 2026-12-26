@@ -295,6 +295,115 @@ class WhoMayRingWhomTests(RingCase):
             self.assertEqual(self.ring(self.third).status_code, 429)
 
 
+class MissedNoticeTests(RingCase):
+    """Who is told "Missed huddle" is checked when the notice is sent."""
+
+    def assert_not_told(self):
+        self.cards.clear()
+        self.give_up(self.row)
+        self.assertEqual(self.to(self.user2), [])
+
+    def test_somebody_no_longer_in_the_chat(self):
+        self.ring()
+        ChannelMember.objects.filter(channel=self.group, user=self.user2).update(is_deleted=True)
+        self.assert_not_told()
+
+    @override_settings(REPORT_AND_BLOCK_ENABLED=True)
+    def test_somebody_who_blocks_the_person_who_rang(self):
+        self.ring()
+        UserBlock.objects.create(blocker=self.user2, blocked=self.user)
+        self.assert_not_told()
+
+    def test_somebody_who_no_longer_has_huddles(self):
+        self.ring()
+        with mock.patch.object(huddles, "has_huddles", lambda uid: str(uid) != str(self.user2.pk)):
+            self.assert_not_told()
+
+
+class OneCallerAcrossChatsTests(RingCase):
+    """The unanswered count and "Not now" for one caller and one person hold in every chat."""
+
+    def second_call(self):
+        """The caller moves on to a call in another group with the same person."""
+        other = self.make_chat(self.user, self.user2, self.member("fourth"))
+        self.row = self.call(chat=other)
+        self.cards.clear()
+
+    def ring_three_times(self):
+        for _ in range(3):
+            self.ring()
+            self.later()
+
+    def assert_ring(self, *, quiet):
+        self.cards.clear()
+        self.ring()
+        (card,) = self.to(self.user2)
+        self.assertIs(card["payload"].get("silent", False), quiet)
+        self.assertIs(self.rings()[0]["quiet"], quiet)
+
+    def ring_runs_out(self):
+        """What the cache does after the ring's half minute."""
+        cache.delete(huddle_ring._ring_key(self.row.huddle_id, self.user2.pk))
+        self.later()
+
+    def test_three_unanswered_rings_make_one_in_another_chat_quiet(self):
+        self.ring_three_times()
+        self.second_call()
+        self.assert_ring(quiet=True)
+
+    def test_not_now_makes_a_ring_in_another_chat_quiet(self):
+        self.ring()
+        self.decline(self.row)
+        self.later()
+        self.second_call()
+        self.assert_ring(quiet=True)
+
+    def test_it_rings_again_after_ten_minutes(self):
+        self.ring_three_times()
+        self.decline(self.row)
+        self.clock += 10 * 60
+        self.second_call()
+        self.assert_ring(quiet=False)
+
+    def test_unanswered_direct_calls_count_for_a_ring_in_a_group(self):
+        for _ in range(3):
+            self.missed(chat=self.dm)
+        self.row = self.call(chat=self.group)
+        self.assert_ring(quiet=True)
+
+    def test_a_direct_call_still_rings_after_unanswered_rings_elsewhere(self):
+        self.ring_three_times()
+        self.assert_rings(self.call(chat=self.dm))
+
+    def test_a_direct_call_is_quiet_after_not_now_to_that_caller_elsewhere(self):
+        self.ring()
+        self.decline(self.row)
+        self.assert_quiet(self.call(chat=self.dm))
+
+    def test_coming_into_a_call_of_a_chat_with_the_caller_ends_both(self):
+        self.ring()
+        self.decline(self.row)
+        self.ring_three_times()
+        self.committed(self.enter, self.user2, self.dm, at=NOW + 90)
+        self.later()
+        self.second_call()
+        self.assert_ring(quiet=False)
+
+    def test_not_now_after_the_ring_ran_out_counts(self):
+        self.ring()
+        self.ring_runs_out()
+        self.decline(self.row)
+        self.assert_ring(quiet=True)
+
+    def test_dismissing_after_having_answered_is_not_a_not_now(self):
+        self.ring()
+        answered = self.committed(self.enter, self.user2, self.group, at=NOW + 90)
+        self.committed(self.leave, answered, joined=NOW + 90, at=NOW + 100)
+        self.decline(self.row)
+        self.later()
+        self.assert_ring(quiet=False)
+
+
 class PeopleTests(RingCase):
     def test_the_members_who_are_not_in_the_call(self):
         answer = self.people()

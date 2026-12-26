@@ -33,6 +33,10 @@ def _ring_key(huddle_id, user_id) -> str:
     return f"huddle-ring:{huddle_id}:{user_id}"
 
 
+def _rung_by_key(huddle_id, user_id) -> str:
+    return f"huddle-ringer:{huddle_id}:{user_id}"
+
+
 def in_call(huddle_id, user_id) -> Huddle | None:
     """The running huddle, when `user_id` is in it and may be. Only they ring and see whom."""
     from origin.services import huddles  # noqa: PLC0415 - huddles imports this module
@@ -84,6 +88,7 @@ def ring(huddle, caller_id, target_id: str) -> bool:
         {"id": uuid.uuid4().hex, "by": str(caller_id), "at": huddle_quiet._now(), "quiet": quiet},
         huddle_notices.RING_SECONDS,
     )
+    cache.set(_rung_by_key(huddle.pk, target_id), str(caller_id), huddle_quiet._CALL_SECONDS)
     huddles.ask_again(huddle.pk, target_id)
     push_huddle_ring(target_id, str(huddle.pk))
     huddle_notices.rung(huddle.pk, target_id, str(caller_id), quiet)
@@ -108,11 +113,10 @@ def rings_for(user_id, huddle_ids) -> list[dict]:
 
 
 def caller_of(huddle_id, user_id) -> str | None:
-    """Who is ringing the person into this call, if somebody is."""
-    ring = cache.get(_ring_key(huddle_id, user_id))
-    return ring["by"] if ring else None
+    """Who last rang the person into this call, also after the ringing has stopped."""
+    return cache.get(_rung_by_key(huddle_id, user_id))
 
 
 def forget(huddle_id, user_id) -> None:
     """Answered or declined."""
-    cache.delete(_ring_key(huddle_id, user_id))
+    cache.delete_many([_ring_key(huddle_id, user_id), _rung_by_key(huddle_id, user_id)])

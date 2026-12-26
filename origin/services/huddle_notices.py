@@ -342,6 +342,8 @@ def _tell_missed(huddle_id) -> None:
     if caller is None:
         return
     others = _others(huddle.channel, caller.user_id) if is_direct else []
+    # `{caller: who may be told of them now}`.
+    may_tell = {}
     for uid, (_, words) in _people({*others, *rung_list}).items():
         rang = cache.get(_rang_key(huddle.pk, uid))
         if not rang:
@@ -351,6 +353,10 @@ def _tell_missed(huddle_id) -> None:
         actor = caller.user
         if isinstance(rang, str):
             actor = get_user_model().objects.filter(pk=rang).first() or actor
+        if actor.pk not in may_tell:
+            may_tell[actor.pk] = set(_others(huddle.channel, actor.pk))
+        if uid not in may_tell[actor.pk]:
+            continue
         _send(
             uid,
             huddle,
