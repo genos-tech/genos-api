@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # The item types the app files as requests (`REQUESTS` in `shared/inbox-server.ts`). Every other
 # type is news to it, also one the web app treats as a request.
-APP_REQUEST_TYPES = (1, 2, 3, 4, 5, 7, 8)
+APP_REQUEST_TYPES = (1, 2, 3, 4, 5, 7, 8, 11)
 _ANSWERED = ("approved", "rejected")
 
 
