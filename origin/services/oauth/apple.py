@@ -5,6 +5,10 @@ Apple sends the browser back with an ordinary redirect (`response_mode=query`); 
 address it would post a form from its own site, which carries none of our cookies. The person is
 read from Apple's identity token, so there is no profile to fetch and no token to keep.
 
+A person with no account yet leaves a permission at Apple all the same. It is ended before they
+are told so (`end_unused_grant`, MIP-4042): Apple gives a name and an address when a person first
+agrees, so with this one standing their sign-up in the phone app could come without them.
+
 The phone app does not come through here (`views/common/app_apple_views.py`).
 """
 
@@ -19,6 +23,7 @@ class AppleOAuthProvider(OAuthProvider):
     name = "apple"
     creates_accounts = False
     connects = False
+    needs_address = True
 
     @property
     def supports_refresh(self) -> bool:
@@ -54,6 +59,13 @@ class AppleOAuthProvider(OAuthProvider):
                 display_name=None,
                 email_verified=apple_signin.is_true(claims.get("email_verified")),
             ),
+        )
+
+    def end_unused_grant(self, *, profile: ProviderProfile, tokens: TokenResponse) -> None:
+        apple_signin.end_unused_grant(
+            sub=profile.provider_user_id,
+            refresh_token=tokens.refresh_token,
+            client_id=apple_signin.WEB_CLIENT_ID,
         )
 
     def exchange_code(self, *, code: str, redirect_uri: str) -> TokenResponse:
