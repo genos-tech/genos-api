@@ -1,8 +1,9 @@
 """Telling people about a huddle when Genos is not in front of them (MIP-3895): the ringing card of a
 direct message, the quiet card of any other chat, and the card that replaces a ring which is over.
 
-Web Push only. The open app rings by itself, from the live events (`realtime_push.push_huddle`); a
-device whose Genos window is in use gets no push (`webpush_dispatch._queue_push`).
+Web Push, and Apple push to a phone whose app can join a huddle (MIP-4003). The open app rings by
+itself, from the live events (`realtime_push.push_huddle`); a browser whose Genos window is in use
+gets no push (`webpush_dispatch._queue_push`), and the phone app shows none while it is open.
 
 - **Ringing:** only in a direct message. Held for half a minute by the push service: a ring that
   arrives later is useless.
@@ -31,6 +32,7 @@ from django.db import transaction
 from origin.models.chat.huddle_models import Huddle
 from origin.models.chat.unified_models import ChannelKind
 from origin.services import after_save, block_effects, huddle_quiet
+from origin.services.apns_sender import apns_configured
 from origin.services.webpush_sender import vapid_configured
 
 logger = logging.getLogger(__name__)
@@ -144,7 +146,7 @@ def acted_on(huddle_id, user_id, device_id) -> None:
 
 def _later(huddle_id, fn, *args) -> None:
     """Run `fn` once the huddle's change is committed, off the request: one huddle's news in order."""
-    if not vapid_configured():
+    if not (vapid_configured() or apns_configured()):
         return
 
     def run():
@@ -243,8 +245,8 @@ def _send(
         },
         delivery=delivery,
         skip_device=skip_device,
-        # The phone app has no calls: a ring there could not be joined.
-        phones_too=False,
+        # A ring in an app that has no calls could not be joined.
+        is_call=True,
     )
 
 

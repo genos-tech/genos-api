@@ -1,7 +1,8 @@
 """Apple push for the Genos phone app (MIP-3487).
 
   GET    /api/v2/app/push/   {"enabled": bool}: whether this server sends to iPhones at all
-  POST   /api/v2/app/push/   {token, environment, bundle_id, key, device_id?, language?, team_id?}
+  POST   /api/v2/app/push/   {token, environment, bundle_id, key, device_id?, language?, team_id?,
+                              calls?}
   DELETE /api/v2/app/push/   this phone gets no more notifications
   POST   /api/v2/app/push/reply/   {pass, text}: an answer typed inside a notification
 

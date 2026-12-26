@@ -355,6 +355,11 @@ class ApnsSenderTests(BaseAPITestCase):
         self.assertEqual(claims["iss"], "TEAM123456")
         self.assertLess(abs(claims["iat"] - timezone.now().timestamp()), 60)
 
+    def test_a_ring_is_not_kept_for_later(self):
+        self.send(ttl=30)
+        left = int(self.requests[0].headers["apns-expiration"]) - timezone.now().timestamp()
+        self.assertLessEqual(left, 30)
+
     def test_a_development_build_goes_to_apples_other_host(self):
         self.send(environment="sandbox")
         self.assertEqual(self.requests[0].url.host, "api.sandbox.push.apple.com")
@@ -594,6 +599,15 @@ class RegistrationTests(_AppBase):
         self.assertEqual(device.key, PHONE_KEY)
         self.assertEqual(client.delete(PUSH).status_code, 204)
         self.assertFalse(AppPushDevice.objects.exists())
+
+    def test_an_app_says_whether_it_has_calls(self):
+        client = self.register()
+        self.assertIs(AppPushDevice.objects.get().calls, False)
+        self.register(client, calls=True)
+        self.assertIs(AppPushDevice.objects.get().calls, True)
+        # An older app put back on the phone says nothing about it.
+        self.register(client)
+        self.assertIs(AppPushDevice.objects.get().calls, False)
 
     def test_registering_again_keeps_one_row_and_turns_it_back_on(self):
         client = self.register()
@@ -973,6 +987,33 @@ class PhonePushTests(_AppBase):
         )
         self.assertFalse(sent)
         self.assertEqual(self.phones, [])
+
+    def test_a_call_reaches_an_app_that_has_them_with_its_time_and_sound(self):
+        def call(**over):
+            self.phones.clear()
+            webpush_dispatch._queue_push(
+                recipient_id=self.user.id,
+                category="huddle_ring",
+                title="Aoi is calling you",
+                body="",
+                url="/",
+                tag="huddle:1",
+                is_call=True,
+                **over,
+            )
+
+        call()
+        self.assertEqual(self.phones, [])
+        AppPushDevice.objects.update(calls=True)
+        call(delivery={"ttl": 30, "urgency": "high"})
+        (ring,) = self.phones
+        self.assertEqual(ring["ttl"], 30)
+        self.assertEqual(json.loads(ring["payload"])["aps"]["sound"], "default")
+        self.assertEqual(opened(ring["payload"])["category"], "huddle_ring")
+        call(card={"silent": True})
+        (quiet,) = self.phones
+        self.assertNotIn("sound", json.loads(quiet["payload"])["aps"])
+        self.assertNotIn("ttl", quiet)
 
     def test_the_app_is_sent_to_while_open_and_decides_itself(self):
         presence.mark_beat(self.user.id, None, "iphone-1")

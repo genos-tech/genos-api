@@ -254,6 +254,7 @@ class AppPushDeviceSerializer(serializers.Serializer):
     device_id = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
     language = serializers.CharField(max_length=8, required=False, default="en")
     team_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    calls = serializers.BooleanField(required=False, default=False)
 
     def validate_bundle_id(self, value):
         if value not in settings.APNS_TOPICS:

@@ -473,7 +473,7 @@ def _queue_push(
     card=None,
     delivery=None,
     skip_device=None,
-    phones_too=True,
+    is_call=False,
     direct=False,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
@@ -523,8 +523,9 @@ def _queue_push(
     `card` adds to or replaces what the service worker is given (a huddle's buttons), and
     `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
     `skip_device` is one device that is not told: the one the person just acted on.
-    `phones_too=False` leaves the phone app out, for news it cannot act on (a huddle: the app has
-    no calls); an iPhone with the installed web app is then told there.
+    `is_call`: it is about a huddle, so only a phone whose app can join one is told; an iPhone with
+    an older app and the installed web app is then told by the web app. `card["silent"]` and
+    `delivery["ttl"]` hold for the phones too.
 
     The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
     and stays in the computer's own list, like the cards the open page raises.
@@ -544,7 +545,9 @@ def _queue_push(
             "id", "endpoint", "p256dh", "auth", "device_id", "user_agent"
         )
     )
-    phones = app_push_devices.reachable(recipient_id) if phones_too and apns_configured() else []
+    phones = app_push_devices.reachable(recipient_id) if apns_configured() else []
+    if is_call:
+        phones = [p for p in phones if p.calls]
     if presence_scope != "ignore":
         visible = {
             s["id"] for s in subs if presence.is_device_visible(recipient_id, s["device_id"])
@@ -565,6 +568,8 @@ def _queue_push(
         subs = [s for s in subs if s["device_id"] != skip_device]
     if phones:
         subs = [s for s in subs if not _is_iphone_web_push(s)]
+    if skip_device:
+        phones = [p for p in phones if p.device_id != skip_device]
     apps = _apps_for_card(recipient_id, category, presence_scope)
     if not subs and not apps and not phones:
         return False
@@ -615,6 +620,8 @@ def _queue_push(
             team_id=openable_team_id(recipient_id, team_id) if team_id else None,
             # A direct chat is between two people, whichever team it was started in.
             name_team=not _is_direct(message),
+            silent=bool((card or {}).get("silent")),
+            ttl=(delivery or {}).get("ttl"),
             message=message,
         )
     held = []
@@ -663,7 +670,7 @@ def _with_team(subtitle: str, team: str) -> str:
 
 
 def _queue_app_pushes(
-    phones, *, subtitle, team_id=None, name_team=True, message=None, **words
+    phones, *, subtitle, team_id=None, name_team=True, ttl=None, message=None, **words
 ) -> None:
     """The same notification for each phone, sealed with that phone's key. One about a `message`
     the person can answer brings what is needed for that (`push_replies`).
@@ -708,6 +715,7 @@ def _queue_app_pushes(
             topic=phone.topic,
             payload=payload,
             collapse_id=collapse_id,
+            **({"ttl": ttl} if ttl else {}),
         )
 
 

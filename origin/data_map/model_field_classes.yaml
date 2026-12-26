@@ -1075,6 +1075,7 @@ origin.AppPushDevice:
   device_id: none
   language: none
   team_id: none
+  calls: none
   is_active: none
   ts_created_at: none
   ts_updated_at: none
