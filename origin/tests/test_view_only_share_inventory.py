@@ -26,6 +26,7 @@ GUARDED_BELOW = {
     "task_import_views.TaskImportView post": "_project_for_write",
     "task_import_views.TaskImportUndoView post": "_project_for_write",
     "task_views.TaskMasterView post": "_create calls archived_project_response",
+    "task_views.TaskAttachmentsView post": "_create calls archived_task_response; a replay writes nothing",
     "automation_views.AutomationRuleListView post": "_project(write=True)",
     "automation_views.AutomationRuleDetailView patch delete": "_project(write=True)",
     "automation_views.AutomationRuleOrderView put": "_project(write=True)",

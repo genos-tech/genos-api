@@ -51,6 +51,7 @@ from django.utils import timezone
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskAttachments, TaskMaster
 from origin.services import task_cache
+from origin.services.create_correlation import Claim
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def next_attachment_id(task_id) -> int:
     return max(live or 0, remembered or 0) + 1
 
 
-def add_attachment(serializer) -> TaskAttachments:
+def add_attachment(serializer, claim: Claim | None = None) -> TaskAttachments:
     """Save a VALIDATED `TaskAttachmentsSerializer`: the file, then the row and the task's stamp.
 
     The file is written first and on its own (storage is not transactional); then ONE transaction
@@ -93,6 +94,10 @@ def add_attachment(serializer) -> TaskAttachments:
     transaction does not commit, the file just written is removed again (best effort, logged) and
     the error goes on: no row ever points at a file that is not there. Returns the saved row and
     leaves it on `serializer.instance`, so `serializer.data` is what `serializer.save()` gave.
+
+    `claim` is the request's hold on its client id (`create_correlation`), taken and recorded in
+    that transaction. Another request that got there first raises `Taken`, and this one's file is
+    removed again.
     """
     data = dict(serializer.validated_data)
     upload = data.pop("attached_file")
@@ -101,7 +106,11 @@ def add_attachment(serializer) -> TaskAttachments:
     stored = attachment.attached_file
     try:
         with transaction.atomic():
+            if claim is not None:
+                claim.take()
             attachment.save()
+            if claim is not None and claim.correlation_id is not None:
+                claim.done(attachment.pk, attachment.task.team_id)
             _stamp_task(attachment.task_id)
     except BaseException:
         _remove_file(stored, attachment.attachment_id, "add_attachment")
