@@ -109,6 +109,8 @@ class RoleCheck(Probes):
                 res = self.role_check(self.user, note_type, note.note_id)
                 self.assertEqual(res.status_code, 200, res.content)
                 self.assertIn("role_id", res.json())
+                # Where the phone app opens a link to it (MIP-4014).
+                self.assertEqual(res.json()["team_id"], str(self.team.team_id))
 
 
 class CollabCheck(Probes):

@@ -221,7 +221,14 @@ def _common(task, body) -> dict:
             if task.project_id
             else None
         ),
+        # And in which team, for a person who is on several (MIP-4014).
+        "teamId": _team_id(task),
     }
+
+
+def _team_id(task) -> str | None:
+    team_id = task.project.team_id if task.project_id else task.team_id
+    return str(team_id) if team_id else None
 
 
 def _person(user) -> dict | None:
