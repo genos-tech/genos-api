@@ -516,6 +516,7 @@ class ProjectMasterView(AuthenticatedAPIView):
                 "profileImagePath": project_data["profile_image_file_name"],
                 "isPrivate": project_data["is_private"],
                 "isHidden": project_data["is_hidden"],
+                "archived": project_data["archived_at"] is not None,
                 "workingDays": project_data["working_days"],
                 "tsCreatedAt": project_data["ts_created_at"],
                 "projectMembers": project_members,
