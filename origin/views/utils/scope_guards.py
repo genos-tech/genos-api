@@ -559,17 +559,41 @@ def shared_task_notes_q(user_id, team_id) -> Q | None:
     return condition
 
 
-def team_note_rows_q(user_id, team_id) -> Q:
-    """A team's stars and opened notes (`team`, `note_type`, `note_id`): those filed under it, and
-    those on a note of a shared project, which are filed under the team that owns it."""
+def _in_shared_folders(note_ids, user_id, team_id) -> list[int]:
+    """Those of the given personal notes that lie in a team folder another team shared with
+    `team_id`, at any depth, and that the person reaches there."""
+    from origin.views.note.team_note_folder_views import _external_reach
+    from origin.views.utils.note_folder_role import effective_folder_ids
+
+    if not note_ids or team_standing(team_id, user_id) != (True, True):
+        return []
+    shared = {
+        folder_id
+        for _host, _roots, _folders, reach in _external_reach(user_id, team_id)
+        for folder_id in reach
+    }
+    if not shared:
+        return []
+    return [note for note, folder in effective_folder_ids(note_ids).items() if folder in shared]
+
+
+def team_note_rows(rows, user_id, team_id):
+    """Of one person's stars or opened notes (`rows`: `team`, `note_type`, `note_id`) those that
+    belong in `team_id`: the ones filed under it, and the ones on a note of a project or a team
+    folder shared with it, which are filed under the team that owns it."""
     from origin.models.note.task_note_models import TaskNoteMaster
 
     condition = Q(team=team_id)
     shared = shared_task_notes_q(user_id, team_id)
-    if shared is None:
-        return condition
-    notes = TaskNoteMaster.objects.filter(shared).values("note_id")
-    return condition | Q(note_type=2, note_id__in=notes)
+    if shared is not None:
+        notes = TaskNoteMaster.objects.filter(shared).values("note_id")
+        condition |= Q(note_type=2, note_id__in=notes)
+    # Asked first: most people have none, and pay for no more than this.
+    elsewhere = rows.filter(note_type=1).exclude(team=team_id).values_list("note_id", flat=True)
+    in_folders = _in_shared_folders(list(elsewhere), user_id, team_id)
+    if in_folders:
+        condition |= Q(note_type=1, note_id__in=in_folders)
+    return rows.filter(condition)
 
 
 def guest_visible_user_ids(team_id, user_id) -> set:
