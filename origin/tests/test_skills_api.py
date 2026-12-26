@@ -329,6 +329,17 @@ class TeamSkillTests(SkillBase):
         page = self.client.get(detail(skill["id"])).json()["skill"]
         self.assertFalse(page["hasUnpublishedChanges"])
 
+    def test_a_text_that_only_renders_differently_is_not_an_unpublished_change(self):
+        # A version keeps its text as rendered when it was cut; that rendering may differ from
+        # today's (here: no backslash before the literal asterisks, MIP-4011).
+        skill = self.make_ok(visibility="team", bodyMarkdown="# T\n\n1. Say \\*\\*stop\\*\\*")
+        SkillVersion.objects.filter(skill_id=skill["id"], version_no=1).update(
+            body_markdown="# T\n\n1. Say **stop**"
+        )
+        self.as_user(self.user)
+        page = self.client.get(detail(skill["id"])).json()["skill"]
+        self.assertEqual(page["unpublishedChanges"], [])
+
     def test_sharing_a_private_skill_publishes_its_text_and_a_resave_does_not(self):
         skill = self.make_ok()
         self.client.patch(detail(skill["id"]), {"bodyMarkdown": "# T\n\n1. Draft."}, format="json")
