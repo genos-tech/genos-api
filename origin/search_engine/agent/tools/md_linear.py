@@ -16,6 +16,8 @@ difference shows up as a failing test, not as a changed note.
 The semantics each function reproduces:
 
 - `iter_links`      `\\[([^\\]]+)\\]\\(([^)]+)\\)`               via `finditer`
+                    (`web_parens=True` adds what the regex never had: parentheses that pair
+                    inside a web address are part of it)
 - `iter_code_spans` `(`+)(.+?)\\1`                              via `finditer` (`.` is any char but `\\n`)
                     (`escapes=True` adds what the regex never had: a backslash-escaped backtick
                     opens nothing)
@@ -36,15 +38,38 @@ from collections.abc import Iterator
 _BARE_CHIP_OPEN_RE = re.compile(r"\[(?:user|group|chat|task|note|project|milestone):")
 _STOP_RE = re.compile(r"[\]\s]")
 _BACKTICK_RUN_RE = re.compile(r"`+")
+_PAREN_OR_SPACE_RE = re.compile(r"[()]|\s+")
+_FORMULA_OR_BRACKET_RE = re.compile(r"[$\[]")
+WEB_SCHEMES = ("http://", "https://", "mailto:")
 
 
-def iter_links(text: str) -> Iterator[tuple[int, int, str, str]]:
+def _paren_pairs(text: str) -> dict[int, int]:
+    """Where the `)` of each `(` is, when there is no space between them. One pass."""
+    pairs: dict[int, int] = {}
+    opened: list[int] = []
+    for match in _PAREN_OR_SPACE_RE.finditer(text):
+        if match[0] == "(":
+            opened.append(match.start())
+        elif match[0] != ")":
+            opened.clear()
+        elif opened:
+            pairs[opened.pop()] = match.start()
+    return pairs
+
+
+def iter_links(text: str, *, web_parens: bool = False) -> Iterator[tuple[int, int, str, str]]:
     """`(start, end, label, href)` of each `[label](href)`, left to right, not overlapping.
 
     A label is one or more characters up to the first `]`; the `(` must follow it at once; the
     href is one or more characters up to the first `)`. Neither can contain its own closer, so a
     start that fails never leaves a better match for the same start: the next start is tried.
+
+    With `web_parens`, a web address ends at the `)` that pairs with the `(` before it
+    (`.../Foo_(bar)`). It ends at the first one where none does (a space, an unclosed `(`), or
+    where a `$` or `[` follows that first one: a formula or a chip can follow a link with no space,
+    and its `)` is not the address's.
     """
+    pairs: dict[int, int] | None = None
     close = paren = -2  # cached first "]" / ")" at or after the last position asked about
     start = text.find("[")
     while start != -1:
@@ -58,8 +83,16 @@ def iter_links(text: str) -> Iterator[tuple[int, int, str, str]]:
                 if paren == -1:
                     return
             if paren > close + 2:
-                yield start, paren + 1, text[start + 1 : close], text[close + 2 : paren]
-                start = text.find("[", paren + 1)
+                end = paren
+                if web_parens and text.startswith(WEB_SCHEMES, close + 2):
+                    if pairs is None:
+                        pairs = _paren_pairs(text)
+                    end = pairs.get(close + 1, paren)
+                    # (The next search starts past what this one looked at, so it stays linear.)
+                    if end != paren and _FORMULA_OR_BRACKET_RE.search(text, paren, end):
+                        end = paren
+                yield start, end + 1, text[start + 1 : close], text[close + 2 : end]
+                start = text.find("[", end + 1)
                 continue
         start = text.find("[", start + 1)
 

@@ -241,7 +241,11 @@ class BesideOtherRulesTests(_Base):
         self.assertEqual(_runs(content), [("text", "a \\# b", ("code",))])
 
     def test_a_default_task_body_keeps_the_backslashes_of_its_title(self):
-        title = r"Clean C:\_tmp and \d+\.\d+"
+        for title in (r"Clean C:\_tmp and \d+\.\d+", r"\• not a bullet"):
+            with self.subTest(title=title):
+                self._assert_body_keeps(title)
+
+    def _assert_body_keeps(self, title):
         template = [_block("heading", [_text("Summary")], level=3)]
         for markdown in (
             minimal_body(title),
@@ -272,6 +276,19 @@ class CodeAndMathTests(_Base):
                 markdown = self.assert_reads_back(_paragraph([_text("m "), node]))
                 self.assertEqual(markdown, f"m ${source}$")
                 self.assertEqual(markdown_to_blocks(markdown)[0]["content"][1]["content"], source)
+
+    def test_a_stored_backslash_beside_formulas_is_escaped(self):
+        math = {"type": "math", "props": {}, "content": "(x)"}
+        link_like = {"type": "math", "props": {}, "content": "](http://u)"}
+        cases = (
+            [_text("\\"), math, _text(". a\\• b."), math],
+            [_text("\\"), math, _text(". a\\*b."), math],
+            [_text("$"), math, _text(".\\*b."), math],
+            [_text("a``b", "code"), _text("["), link_like, _text("\\$")],
+        )
+        for content in cases:
+            with self.subTest(content=content):
+                self.assert_reads_back(_paragraph(content))
 
     def test_a_backslash_in_code_is_literal_and_an_escaped_backtick_opens_nothing(self):
         self.assertEqual(
@@ -371,7 +388,7 @@ class WritePathTests(SimpleTestCase):
         self.assertEqual(_runs(replaced[0]["content"]), [("text", "2*3*4 stays here", ())])
 
 
-_ALPHABET = "*_~`[]()#\\$|>-+.!: a1"
+_ALPHABET = "*_~`[]()#\\$|>-+.!: a1•"
 
 
 class FuzzTests(_Base):
@@ -400,8 +417,6 @@ class FuzzTests(_Base):
                 word = "a" * bool(styles) + self._word(rng, alphabet, 5)
                 if styles and styles != ("code",):
                     word += "a"
-                if styles == ("code",) and "``" in word:
-                    continue  # its fence opens a code block at a line start (not escaping)
                 words.append(_text(word, *styles))
             if not words:
                 continue
@@ -409,10 +424,216 @@ class FuzzTests(_Base):
             for word in words[1:]:
                 content += [_text(" "), word]
             for kind, make in _KINDS.items():
-                if kind == "link label" and any(n["styles"].get("code") for n in content):
-                    continue  # a code span inside a link label does not read back (not escaping)
                 with self.subTest(content=content, kind=kind):
                     self.assert_reads_back(make(content))
+
+
+def _link(href, *content):
+    return {"type": "link", "href": href, "content": list(content) or [_text("docs")]}
+
+
+_WIKI = "https://en.wikipedia.org/wiki/Foo_(bar)"
+
+
+class LinksAndCodeTests(_Base):
+    """Links, bullet characters and backticks that a read and a write keeps (MIP-4017)."""
+
+    def _read(self, markdown, **kwargs):
+        return _runs(markdown_to_blocks(markdown, **kwargs)[0]["content"])
+
+    def test_a_link_labelled_with_inline_code(self):
+        markdown = self.assert_reads_back(_paragraph([_link(_URL, _text("get_note", "code"))]))
+        self.assertEqual(markdown, f"[`get_note`]({_URL})")
+        labels = (
+            [_text("get_note", "code")],
+            [_text("see "), _text("x", "code"), _text(" now")],
+            [_text("a", "code"), _text(" and "), _text("b", "code")],
+            [_text("x", "code", "bold")],
+            [_text("x", "code"), _text(" "), _text("y", "italic")],
+            [_text("a[0]", "code")],
+            [_text("](u)", "code")],
+            [_text("a`b", "code")],
+            [_text("[draft] "), _text("x", "code")],
+            [_text("x", "code"), _text(" [[")],
+            [_text("a*b "), _text("x", "code")],
+        )
+        for label in labels:
+            link = _link(_URL, *label)
+            for kind, make in _KINDS.items():
+                if kind != "link label":
+                    with self.subTest(label=label, kind=kind):
+                        self.assert_reads_back(make([link]))
+            with self.subTest(label=label, kind="between words"):
+                self.assert_reads_back(_paragraph([_text("see [ "), link, _text(" (now)")]))
+        self.assert_reads_back(_paragraph([_link(_WIKI, _text("x", "code"))]))
+
+    def test_a_typed_link_with_code_in_its_label(self):
+        code_link = ("link", _URL, (("text", "foo", ("code",)),))
+        self.assertEqual(self._read(f"[`foo`]({_URL})"), [code_link])
+        self.assertEqual(
+            self._read(f"see [ [`foo`]({_URL})."),
+            [("text", "see [ ", ()), code_link, ("text", ".", ())],
+        )
+        # A `[` left open before a code span is the writer's.
+        self.assertEqual(
+            self._read(f"see [ and `foo` [docs]({_URL})"),
+            [
+                ("text", "see [ and ", ()),
+                ("text", "foo", ("code",)),
+                ("text", " ", ()),
+                ("link", _URL, (("text", "docs", ()),)),
+            ],
+        )
+        self.assertEqual(self._read(f"`[a]({_URL})`"), [("text", f"[a]({_URL})", ("code",))])
+        # A path or an anchor makes no link, so it stays in the text.
+        for target in ("src/a.py", "#setup"):
+            markdown = f"see [`x`]({target})"
+            with self.subTest(target=target):
+                self.assertEqual(
+                    self._read(markdown),
+                    [("text", "see [", ()), ("text", "x", ("code",)), ("text", f"]({target})", ())],
+                )
+                self.assertEqual(blocks_to_markdown(markdown_to_blocks(markdown)), markdown)
+
+    def test_a_typed_reference_with_code_in_its_label(self):
+        chip = {"type": "hashTask", "props": {"displayId": "MIP-1"}}
+        self.assertEqual(
+            self._read("[#MIP-1 `fix`](task:1)", entity_chip_resolver=lambda token: dict(chip)),
+            [("hashTask", "")],
+        )
+        self.assertEqual(
+            self._read(
+                "[the `x` plan](task:1)",
+                entity_link_resolver=lambda token: ("/workspace/tasks/1", "Task"),
+            ),
+            [
+                (
+                    "link",
+                    "/workspace/tasks/1",
+                    (("text", "the ", ()), ("text", "x", ("code",)), ("text", " plan", ())),
+                )
+            ],
+        )
+        # Nothing to resolve it with: the words stay.
+        self.assertEqual(
+            self._read("[the `x` plan](task:1)"),
+            [("text", "the ", ()), ("text", "x", ("code",)), ("text", " plan", ())],
+        )
+
+    def test_a_bracket_inside_a_formula_opens_no_link(self):
+        math = {"type": "math", "props": {}, "content": "[0,1)"}
+        for after in ("](http://u)", ") then](task:12)"):
+            with self.subTest(after=after):
+                self.assert_reads_back(_paragraph([math, _text("x", "code"), _text(after)]))
+
+    def test_a_bracket_inside_an_address_opens_no_link(self):
+        link = _link("https://example.com/a[0")
+        for after in ("](http://u)", ")|](task:12)"):
+            with self.subTest(after=after):
+                self.assert_reads_back(_paragraph([link, _text("x", "code"), _text(after)]))
+
+    def test_a_link_address_with_parentheses(self):
+        for href in (_WIKI, "http://example.com/a_(b_(c))_d", "mailto:a(b)@example.com"):
+            with self.subTest(href=href):
+                self.assertEqual(
+                    self.assert_reads_back(_paragraph([_link(href)])), f"[docs]({href})"
+                )
+                for kind, make in _KINDS.items():
+                    if kind != "link label":
+                        self.assert_reads_back(make([_text("(see "), _link(href), _text(")")]))
+        self.assertEqual(
+            self._read(f"[w]({_WIKI}) done"),
+            [("link", _WIKI, (("text", "w", ()),)), ("text", " done", ())],
+        )
+
+    def test_an_unclosed_parenthesis_in_an_address_takes_nothing_from_the_text(self):
+        for after in (")", "more)", "x) y", "))", ")))))", "a)b)c)d)e)f)"):
+            with self.subTest(after=after):
+                self.assert_reads_back(_paragraph([_link("https://example.com/a(b"), _text(after)]))
+
+    def test_an_unclosed_parenthesis_in_an_address_takes_in_no_formula_or_chip(self):
+        link = _link("https://example.com/a(b")
+        math = {"type": "math", "props": {}, "content": "[0,1)"}
+        for between in ((), (_text("."),), (_text("**", "bold"),)):
+            with self.subTest(between=between):
+                self.assert_reads_back(_paragraph([link, *between, math]))
+        chip = {"type": "mention", "props": {"userId": "1", "userName": "a)"}}
+        markdown = blocks_to_markdown(_paragraph([link, chip]))
+        back = markdown_to_blocks(markdown, entity_chip_resolver=lambda token: dict(chip))
+        self.assertEqual(
+            [n.get("href", n["type"]) for n in back[0]["content"]],
+            ["https://example.com/a(b", "mention"],
+            markdown,
+        )
+
+    def test_an_address_whose_parenthesis_does_not_pair_keeps_its_link(self):
+        for href, stored in (
+            ("https://example.com/a)", "https://example.com/a%29"),
+            ("https://example.com/a)b(", "https://example.com/a%29b("),
+            # Parentheses that pair, then a `$`: it could be the start of a formula.
+            ("https://example.com/P(1)/$value", "https://example.com/P(1%29/$value"),
+        ):
+            with self.subTest(href=href):
+                markdown = blocks_to_markdown(_paragraph([_link(href), _text(" x")]))
+                self.assertEqual(
+                    self._read(markdown),
+                    [("link", stored, (("text", "docs", ()),)), ("text", " x", ())],
+                )
+
+    def test_a_paragraph_that_starts_with_a_bullet_character(self):
+        self.assertEqual(self.assert_reads_back(_paragraph([_text("• item")])), "\\• item")
+        self.assert_everywhere("• item", "\\• item", "\\\\• item", "a • b", "a\\•b")
+        for text in ("intro\n• item", "• a\n• b", "a\n\\• b"):
+            with self.subTest(text=text):
+                self.assert_reads_back(_paragraph([_text(text)]))
+        self.assert_written_as("\\• item", "• item")
+        self.assertEqual(
+            _shape(todo_notes_blocks("a\n\\• b"))[1], ("paragraph", [("text", "• b", ())], [])
+        )
+
+    def test_a_bullet_line_after_a_stray_backtick_gains_no_backslash(self):
+        for content in (
+            [_text("it`s\n• b")],
+            [_text("a`b", "code"), _text("\n• c")],
+            [_text("`one\n• two")],
+        ):
+            with self.subTest(content=content):
+                back = markdown_to_blocks(blocks_to_markdown(_paragraph(content)))
+                self.assertNotIn("\\", "".join(n["text"] for n in back[0]["content"]))
+
+    def test_a_bullet_character_is_written_as_before_everywhere_else(self):
+        self.assertEqual(markdown_to_blocks("• item")[0]["type"], "bulletListItem")
+        for kind, markdown in (("heading", "## • x"), ("bullet", "- • x"), ("quote", "> • x")):
+            with self.subTest(kind=kind):
+                self.assertEqual(blocks_to_markdown(_KINDS[kind]([_text("• x")])), markdown)
+        self.assertEqual(self._read("`a\n\\• b`"), [("text", "a \\• b", ("code",))])
+
+    def test_inline_code_with_a_run_of_backticks_at_the_start_of_a_line(self):
+        for source in ("a``b", "``x``", "``", "a```b", "`a``b"):
+            for kind, make in _KINDS.items():
+                with self.subTest(source=source, kind=kind):
+                    self.assert_reads_back(make([_text(source, "code")]))
+        self.assertEqual(
+            self._read("```a``` here"), [("text", "a", ("code",)), ("text", " here", ())]
+        )
+        for markdown in ("```python\nx\n```", "```sh title=`a`\nx\n```", "~~~ a```\nx\n~~~"):
+            with self.subTest(markdown=markdown):
+                self.assertEqual(markdown_to_blocks(markdown)[0]["type"], "codeBlock")
+
+    def test_a_line_of_backticks_after_a_line_break_keeps_its_line(self):
+        for second in ("````", "``` a ```", "```a``b```"):
+            with self.subTest(second=second):
+                self.assert_reads_back(_paragraph([_text(f"intro\n{second}"), _text("(", "code")]))
+
+    def test_a_code_block_holding_a_line_of_backticks(self):
+        for source in ("a\n```\nb", "```\nx\n```", "````", "x\n  ```\ny"):
+            code = _block("codeBlock", [_text(source)], language="python")
+            item = {**_block("bulletListItem", [_text("item")]), "children": [code]}
+            with self.subTest(source=source):
+                self.assert_reads_back([code, _block("paragraph", [_text("after")])])
+                # Under a list item it is read back beside the item, its source whole.
+                back = markdown_to_blocks(blocks_to_markdown([item]))
+                self.assertEqual(_shape(back), _shape([{**item, "children": []}, code]))
 
 
 class HostileTextTests(SimpleTestCase):
@@ -439,6 +660,13 @@ class HostileTextTests(SimpleTestCase):
             "_a_ " * 30_000,
             "](" * 60_000,
             "http://" * 30_000,
+            "[a](http://()" * 20_000,
+            "[a](http://(" * 20_000 + ")",
+            "[`x`](" * 30_000,
+            "[`x`](http://((" * 15_000,
+            "[`x`" * 30_000,
+            "[`x`](u) " * 20_000,
+            "\\• " * 50_000,
         )
         for text in texts:
             with self.subTest(text=text[:8]):

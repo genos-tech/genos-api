@@ -14,9 +14,11 @@ produces for the same input (the frontend's note import uses that
 parser), so a body the agent writes is indistinguishable from one a user
 imported or typed. `blocknote_render.blocks_to_markdown` is the inverse.
 
-A backslash before ASCII punctuation makes that character text (`\\*`, `\\_`,
-`\\[`, `\\#`, `\\\\`, …), except inside code and math, where the backslash
-is part of the source. An `_` inside a bare web address is text too.
+A backslash before ASCII punctuation or `•` makes that character text (`\\*`,
+`\\_`, `\\[`, `\\#`, `\\\\`, `\\•`, …), except inside code and math, where the
+backslash is part of the source. An `_` inside a bare web address is text too.
+Parentheses that pair inside a web link's address are part of it, and a line
+whose opening backticks are closed again on it is inline code, not a fence.
 
 Math and diagrams (MIP-1023). The editors have two blocks whose source is
 plain text with a rendered preview (`@blocknote/math-block`,
@@ -59,7 +61,7 @@ import string
 import uuid
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from origin.search_engine.agent.tools import md_linear
 
@@ -92,17 +94,21 @@ _STYLE_ORDER = ("bold", "italic", "strike")
 # surrogate: no stored text can hold one, and no rule takes it for a marker, a space or a letter.
 _ESCAPED = 0xDC00  # typed as `\\X`
 _IN_URL = 0xDD00  # an `_` inside a bare web address
-_AS_TEXT = {base + ord(c): c for base in (_ESCAPED, _IN_URL) for c in string.punctuation}
+# What a backslash makes text: ASCII punctuation, and the `•` that would open a bullet. Each has a
+# place after those two bases; `•` takes the first, which no punctuation has.
+_ESCAPABLE = string.punctuation + "•"
+_PLACE = {c: ord(c) for c in string.punctuation} | {"•": 0}
+_AS_TEXT = {base + place: c for base in (_ESCAPED, _IN_URL) for c, place in _PLACE.items()}
 # Code, math and link targets keep the backslash as typed.
-_AS_SOURCE = {**_AS_TEXT, **{_ESCAPED + ord(c): "\\" + c for c in string.punctuation}}
-_ESCAPE_RE = re.compile(f"\\\\([{re.escape(string.punctuation)}])")
-_ESCAPED_START_RE = re.compile(f"\\d*\\\\[{re.escape(string.punctuation)}]")
+_AS_SOURCE = {**_AS_TEXT, **{_ESCAPED + place: "\\" + c for c, place in _PLACE.items()}}
+_ESCAPE_RE = re.compile(f"\\\\([{re.escape(_ESCAPABLE)}])")
+_ESCAPED_START_RE = re.compile(f"\\d*\\\\[{re.escape(_ESCAPABLE)}]")
 # Only `_` is kept from pairing inside an address (`__init__.py`): `*` and `~` can be the marker
 # that closes right after one. ASCII, so that an address ends before `。`; the surrogates and
 # `_ATOM` are masked characters of the address itself.
 _BARE_URL_RE = re.compile(r"https?://(?:(?![<>()\[\]`\"])[!-~\udc00-\udfff\ufffc])+")
-# A backslash that would be read as an escape: before punctuation, or ending the text.
-_ACTIVE_BACKSLASH_RE = re.compile(f"\\\\(?=[{re.escape(string.punctuation)}]|$)")
+# A backslash that would be read as an escape: before one of those, or ending the text.
+_ACTIVE_BACKSLASH_RE = re.compile(f"\\\\(?=[{re.escape(_ESCAPABLE)}]|$)")
 # Left as they are at the end of an address: an `_` there closes what was opened before it.
 _URL_TAIL = "*_~$.,:;!?'}"
 
@@ -122,7 +128,7 @@ def _mask(text: str, pad: str = "") -> str:
     """`text` (with no code in it) as the inline rules read it: each `\\X` one character of text,
     followed by `pad` (`read_as_syntax` keeps the length with it), and each `_` inside a bare
     web address text too."""
-    escaped = _ESCAPE_RE.sub(lambda m: chr(_ESCAPED + ord(m[1])) + pad, text)
+    escaped = _ESCAPE_RE.sub(lambda m: chr(_ESCAPED + _PLACE[m[1]]) + pad, text)
     return _BARE_URL_RE.sub(_mask_url, escaped)
 
 
@@ -143,6 +149,8 @@ def _unmask(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # since `- [ ] x` is also a valid bullet.)
 _QUOTE_RE = re.compile(r"^>\s?(.*)$")
 _FENCE_RE = re.compile(r"^(`{3,}|~{3,})\s*([^`\s]*)")
+# A `•` that would open a bullet, written so that it does not.
+_ESCAPED_BULLET_RE = re.compile(r"\\•\s")
 _DIVIDER_RE = re.compile(r"^(?:-\s*){3,}$|^(?:\*\s*){3,}$|^(?:_\s*){3,}$")
 _TABLE_SEPARATOR_RE = re.compile(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$")
 
@@ -455,12 +463,6 @@ def _format_spans(text: str) -> list[tuple[int, int, dict[str, bool]]]:
     return spans
 
 
-def _tokenize_formatting(text: str) -> list[dict[str, Any]]:
-    """Split a code- and link-free run into text nodes carrying
-    bold/italic/strike styles."""
-    return [_text_node(text[s:e], dict(styles)) for s, e, styles in _format_spans(text)]
-
-
 # Bare citation token in prose — `[task:12]` — that is NOT the label of
 # a markdown link (no following paren). Same vocabulary as the frontend's
 # CITATION_PATTERN.
@@ -485,6 +487,12 @@ _ATOM = "\ufffc"
 # One line mid-tokenising: literal text, or an atom's finished nodes.
 _Parts = list["str | list[dict[str, Any]]"]
 
+# Stands in for a code span while links are looked for; like `_ESCAPED`, no stored text holds it.
+_CODE = "\ud800"
+# The `[` of a link whose label holds a code span: no other bracket in the label, so of two `[`
+# the one nearer the `]`, and no code before the address ends.
+_CODE_LABEL_RE = re.compile(f"\\[(?=[^\\[\\]{_CODE}]*{_CODE}[^\\[\\]]*\\]\\([^){_CODE}]+\\))")
+
 
 def _link_node(href: str, content: list[dict[str, Any]]) -> dict[str, Any]:
     return {"type": "link", "href": href, "content": content}
@@ -502,18 +510,47 @@ def _with_styles(node: dict[str, Any], styles: dict[str, bool]) -> dict[str, Any
     return {**node, "styles": {**node["styles"], **styles}}
 
 
-def _tokenize_inline(
-    text: str,
-    resolver: EntityLinkResolver | None = None,
-    chips: EntityChipResolver | None = None,
-) -> list[dict[str, Any]]:
-    """Inline content for one line. Code spans are cut out first, since
-    their text is literal, then links and citation tokens; each becomes
-    an atom, and emphasis is matched over the whole line with the atoms
-    held in place, so a marker pair wrapping one styles it too."""
-    if not text:
+def _code_label_links(text: str) -> list[tuple[int, int, int]]:
+    """`(start, label_end, end)` of each link whose label holds a code span: a web address or a
+    reference, any other `[..](..)` around code staying as the line shows it. Code is cut out of a
+    line before links are looked for, which would take such a link apart, so these are found
+    first. Their brackets and target are outside code."""
+    if "](" not in text or "`" not in text:
         return []
-    parts: _Parts = []
+    chars = list(text)
+    for start, end, _ in md_linear.iter_code_spans(text, escapes=True):
+        chars[start:end] = _CODE * (end - start)
+    masked = _mask("".join(chars), pad=_ATOM)  # same offsets
+    openers = {m.start() for m in _CODE_LABEL_RE.finditer(masked)}
+    # A `[` inside a link or a formula that lies between two code spans is theirs.
+    for stretch in re.finditer(f"[^{_CODE}]+", masked):
+        rest = list(stretch[0])
+        taken = []
+        for first, last, _, _ in md_linear.iter_links(stretch[0], web_parens=True):
+            taken.append((first, last))
+            rest[first:last] = "\n" * (last - first)  # math stops at a link
+        taken += [(first, last) for first, last, _ in _inline_math_spans("".join(rest))]
+        for first, last in taken:
+            openers.difference_update(range(stretch.start() + first, stretch.start() + last))
+    if not openers:
+        return []
+    view = "".join(_ATOM if c == "[" and i not in openers else c for i, c in enumerate(masked))
+    return [
+        (start, start + 1 + len(label), end)
+        for start, end, label, target in md_linear.iter_links(view, web_parens=True)
+        if _CODE not in target
+        and (target.startswith(md_linear.WEB_SCHEMES) or _REFERENCE_TARGET_RE.fullmatch(target))
+    ]
+
+
+def _collect_code(
+    text: str,
+    resolver: EntityLinkResolver | None,
+    chips: EntityChipResolver | None,
+    parts: _Parts,
+) -> None:
+    """A stretch of a line: code spans are cut out first, since their text is literal, then links
+    and citation tokens are read in what lies between them."""
     cursor = 0
     for span_start, span_end, code in md_linear.iter_code_spans(text, escapes=True):
         _collect_links(_mask(text[cursor:span_start]), resolver, chips, parts)
@@ -524,8 +561,11 @@ def _tokenize_inline(
         parts.append([_text_node(code, {"code": True})])
         cursor = span_end
     _collect_links(_mask(text[cursor:]), resolver, chips, parts)
-    parts = _math_atoms(parts)
 
+
+def _styled_parts(parts: _Parts) -> list[dict[str, Any]]:
+    """The parts of a line, or of a link's label, as inline nodes. Emphasis is matched over the
+    whole of it with the atoms held in place, so a marker pair wrapping one styles it too."""
     line: list[str] = []
     atoms: dict[int, list[dict[str, Any]]] = {}
     offset = 0
@@ -550,7 +590,28 @@ def _tokenize_inline(
             cursor = pos + 1
         if end > cursor:
             out.append(_text_node(run[cursor:end], dict(styles)))
-    return _unmask(out)
+    return out
+
+
+def _tokenize_inline(
+    text: str,
+    resolver: EntityLinkResolver | None = None,
+    chips: EntityChipResolver | None = None,
+) -> list[dict[str, Any]]:
+    """Inline content for one line: code spans, links and citation tokens each become an atom,
+    then math, then emphasis over the whole line."""
+    if not text:
+        return []
+    parts: _Parts = []
+    cursor = 0
+    for start, label_end, end in _code_label_links(text):
+        _collect_code(text[cursor:start], resolver, chips, parts)
+        label: _Parts = []
+        _collect_code(text[start + 1 : label_end], None, None, label)
+        parts.extend(_link_parts(label, _mask(text[label_end + 2 : end - 1]), resolver, chips))
+        cursor = end
+    _collect_code(text[cursor:], resolver, chips, parts)
+    return _unmask(_styled_parts(_math_atoms(parts)))
 
 
 def _markers(run: str) -> set[int]:
@@ -561,13 +622,12 @@ def _markers(run: str) -> set[int]:
     return used
 
 
-def read_as_syntax(line: str) -> tuple[set[int], set[int], list[tuple[int, int]]]:
+def read_as_syntax(line: str) -> tuple[set[int], set[int]]:
     """How `_tokenize_inline` reads one line, for `blocks_to_markdown` to know what to escape:
-    the positions it takes as syntax, the positions of `*` and `~` it leaves as text (outside
-    code, links and math), and the spans it takes as math."""
+    the positions it takes as syntax, and the positions of `*` and `~` it leaves as text (outside
+    code, links and math)."""
     syntax: set[int] = set()
     loose: set[int] = set()
-    math: list[tuple[int, int]] = []
     view = [_ATOM] * len(line)  # what emphasis is matched over; code, links and math stay atoms
 
     def emphasis(run: str, offset: int, *, own: bool = True) -> None:
@@ -580,8 +640,13 @@ def read_as_syntax(line: str) -> tuple[set[int], set[int], list[tuple[int, int]]
         """A stretch with no code span: links, typed reference tokens, then math."""
         masked = _mask(line[start:end], pad=_ATOM)
         plain = list(masked)
-        for link_start, link_end, label, _ in md_linear.iter_links(masked):
+        links = md_linear.iter_links(masked, web_parens=True)
+        for link_start, link_end, label, target in links:
             syntax.add(start + link_start)
+            # A `)` within the address: the one closing the link is then not the first, and if
+            # it is stored text it has to be escaped.
+            if ")" in target:
+                syntax.add(start + link_end - 1)
             # A chip's label is the entity's name: a `*` in it is no marker of ours.
             emphasis(label, start + link_start + 1, own=not label.startswith(("#", "@")))
             plain[link_start:link_end] = "\n" * (link_end - link_start)  # math stops at it
@@ -589,21 +654,49 @@ def read_as_syntax(line: str) -> tuple[set[int], set[int], list[tuple[int, int]]
         syntax.update(start + at for at, _, _ in md_linear.iter_bare_chips(text))
         syntax.update(start + m.start() for m in _BARE_TOKEN_RE.finditer(text))
         for math_start, math_end, _ in _inline_math_spans(text):
-            math.append((start + math_start, start + math_end))
             syntax.update((start + math_start, start + math_end - 1))
             plain[math_start:math_end] = "\n" * (math_end - math_start)
         view[start:end] = [_ATOM if c == "\n" else c for c in plain]
 
+    def code_spans(start: int, end: int) -> Iterator[tuple[int, int]]:
+        """The code spans of `line[start:end]`, their backticks taken as syntax."""
+        for first, last, code in md_linear.iter_code_spans(line[start:end], escapes=True):
+            ticks = (last - first - len(code)) // 2
+            syntax.update(range(start + first, start + first + ticks))
+            syntax.update(range(start + last - ticks, start + last))
+            yield start + first, start + last
+
+    def stretch(start: int, end: int) -> None:
+        """`_collect_code`'s reading of `line[start:end]`."""
+        cursor = start
+        for first, last in code_spans(start, end):
+            segment(cursor, first)
+            cursor = last
+        segment(cursor, end)
+
     cursor = 0
-    for start, end, code in md_linear.iter_code_spans(line, escapes=True):
-        ticks = (end - start - len(code)) // 2
-        syntax.update(range(start, start + ticks))
-        syntax.update(range(end - ticks, end))
-        segment(cursor, start)
+    for start, label_end, end in _code_label_links(line):
+        stretch(cursor, start)
+        syntax.add(start)
+        label = list(line[start + 1 : label_end])
+        for first, last in code_spans(start + 1, label_end):
+            label[first - start - 1 : last - start - 1] = _ATOM * (last - first)
+        words = _mask("".join(label), pad=_ATOM)
+        emphasis(words, start + 1, own=not words.startswith(("#", "@")))
+        if ")" in _mask(line[label_end + 2 : end - 1]):
+            syntax.add(end - 1)
         cursor = end
-    segment(cursor, len(line))
+    stretch(cursor, len(line))
     emphasis("".join(view), 0)
-    return syntax, loose, math
+    return syntax, loose
+
+
+def address_reads_whole(href: str) -> bool:
+    """Is `[label](href)` read with all of `href` as its address? A web address takes parentheses
+    that pair, with no space among them."""
+    target = _mask(href)
+    found = next(md_linear.iter_links(f"[a]({target})", web_parens=True), None)
+    return found is not None and found[3] == target
 
 
 def _collect_links(
@@ -612,36 +705,41 @@ def _collect_links(
     chips: EntityChipResolver | None,
     parts: _Parts,
 ) -> None:
-    """A code-free run: markdown links become BlockNote link
-    nodes — real URLs always, and `[prose](task:5)`-style citation
-    targets when an entity-link resolver is supplied (create_note /
-    update_note pass one bound to the caller's team, so saved notes
-    carry working in-app links). An unresolvable citation target
-    degrades to its prose so the note never carries a dead link.
-    A target labelled `@…` or `#…` becomes a chip when the chip
-    resolver knows it."""
+    """A code-free run: its markdown links (`_link_parts`), and the citation tokens between."""
     cursor = 0
-    for link_start, link_end, label, target in md_linear.iter_links(text):
+    for link_start, link_end, label, target in md_linear.iter_links(text, web_parens=True):
         _collect_citation_tokens(text[cursor:link_start], resolver, chips, parts)
-        href, name = target.translate(_AS_SOURCE), label.translate(_AS_TEXT)
-        # The label as written: an escaped `\\@` is text and mentions nobody.
-        chip = chips(href) if chips and label.lstrip().startswith(("@", "#")) else None
-        if chip:
-            if _is_bare_display_id(name, chip):
-                _make_compact(chip)
-            parts.append([chip])
-        elif href.startswith(("http://", "https://", "mailto:")):
-            parts.append([_link_node(href, _tokenize_formatting(label))])
-        else:
-            resolved = resolver(href) if resolver else None
-            if resolved:
-                # Citation target → in-app link, keeping the model's prose.
-                parts.append([_link_node(resolved[0], _tokenize_formatting(label))])
-            else:
-                # Non-URL target we can't resolve — keep the prose.
-                parts.append(label)
+        parts.extend(_link_parts([label], target, resolver, chips))
         cursor = link_end
     _collect_citation_tokens(text[cursor:], resolver, chips, parts)
+
+
+def _link_parts(
+    label: _Parts,
+    target: str,
+    resolver: EntityLinkResolver | None,
+    chips: EntityChipResolver | None,
+) -> _Parts:
+    """What one markdown link adds to a line. `label` is its parts, text first, and `target` is
+    masked. Real URLs always become BlockNote link nodes, and `[prose](task:5)`-style citation
+    targets when an entity-link resolver is supplied (create_note / update_note pass one bound to
+    the caller's team, so saved notes carry working in-app links). An unresolvable citation target
+    degrades to its prose so the note never carries a dead link. A target labelled `@…` or `#…`
+    becomes a chip when the chip resolver knows it."""
+    words = label[0]
+    href = target.translate(_AS_SOURCE)
+    # The label as written: an escaped `\\@` is text and mentions nobody.
+    chip = chips(href) if chips and words.lstrip().startswith(("@", "#")) else None
+    if chip:
+        if len(label) == 1 and _is_bare_display_id(words.translate(_AS_TEXT), chip):
+            _make_compact(chip)
+        return [[chip]]
+    if not href.startswith(md_linear.WEB_SCHEMES):
+        resolved = resolver(href) if resolver else None
+        if not resolved:
+            return label  # a non-URL target we can't resolve: keep the prose
+        href = resolved[0]  # citation target → in-app link, keeping the model's prose
+    return [[_link_node(href, _styled_parts(label))]]
 
 
 # The forms that name a Genos object or a person, whether or not they resolve. Whole ids only, so
@@ -838,6 +936,15 @@ def _block(
         "content": _tokenize_inline(text, resolver, chips),
         "children": [],
     }
+
+
+def _match_fence(line: str) -> re.Match[str] | None:
+    """The fence `line` opens, if any. Backticks closed by as many again on the same line are a
+    code span, not a fence ("```a``b```")."""
+    fence = _FENCE_RE.match(line)
+    if fence and fence[1][0] == "`" and fence[1] in line[len(fence[1]) :]:
+        return None
+    return fence
 
 
 def _indent_of(line: str) -> int:
@@ -1080,6 +1187,8 @@ def _keeps_its_line(stripped: str) -> bool:
         or _list_item(bare)
         or bare.startswith("$$")
         or ("|" in bare and _TABLE_SEPARATOR_RE.match(bare))
+        # `\\\\• x`: the text `\\• x`.
+        or _ESCAPED_BULLET_RE.match(bare)
     )
 
 
@@ -1087,7 +1196,7 @@ def _starts_block(stripped: str, lines: list[str], i: int) -> bool:
     """Would this line open a non-paragraph block? (Ends a paragraph.)"""
     return bool(
         md_linear.match_heading(stripped)
-        or _FENCE_RE.match(stripped)
+        or _match_fence(stripped)
         or (stripped.startswith("$$") and _display_math(lines, i) is not None)
         or _QUOTE_RE.match(stripped)
         or _DIVIDER_RE.match(stripped)
@@ -1144,7 +1253,7 @@ def markdown_to_blocks(
         # Fenced code block: everything up to the matching fence is
         # literal, including lines that look like headings or lists. An
         # unclosed fence runs to the end, as in CommonMark.
-        fence = _FENCE_RE.match(stripped)
+        fence = _match_fence(stripped)
         if fence:
             marker = fence.group(1)
             body: list[str] = []
