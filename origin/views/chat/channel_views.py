@@ -367,16 +367,21 @@ def _shown_messages(user, cutoff):
 def unread_chat_count(user, team_id: str) -> int:
     """The chats the phone app counts on its icon: the rows `ChannelListView` lists for `team_id`
     with an `unreadCount` above 0 and a newest message that is not the reader's own (the app reads
-    those as seen: `fromServer` in genos-mobile `shared/chats.ts`). One query, and none more for
-    more chats."""
+    those as seen: `fromServer` in genos-mobile `shared/chats.ts`), and the rows the reader marked
+    unread by hand that have a message (`isUnread` there). One query, and none more for more
+    chats."""
     cutoff = _history_cutoff(user)
     blocked = block_effects.blocked_ids(user.id)
-    newest_sender = _shown_messages(user, cutoff).order_by("-seq").values("sender_id")[:1]
+    shown = _shown_messages(user, cutoff)
+    newest_sender = shown.order_by("-seq").values("sender_id")[:1]
     return (
         _narrow_to_listed(_user_channels_qs(user).select_related(None), user, team_id)
-        .filter(Exists(_unread_messages(user, cutoff, blocked)))
+        .annotate(_marked=_marked_unread(user, OuterRef("pk")))
+        .filter(
+            Exists(_unread_messages(user, cutoff, blocked)) | (Q(_marked=True) & Q(Exists(shown)))
+        )
         .annotate(_newest_sender=Subquery(newest_sender))
-        .filter(Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user.id))
+        .filter(Q(_marked=True) | Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user.id))
         .count()
     )
 

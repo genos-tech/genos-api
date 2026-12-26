@@ -3,6 +3,7 @@ name. Keeps `oauth_views.py` free of conditionals like
 `if provider_name == "google": ...`.
 """
 
+from .apple import AppleOAuthProvider
 from .base import OAuthProvider
 from .github import GitHubOAuthProvider
 from .github_app import GitHubAppOAuthProvider
@@ -12,6 +13,7 @@ _REGISTRY: dict[str, OAuthProvider] = {
     "google": GoogleOAuthProvider(),
     "github": GitHubOAuthProvider(),
     "github_app": GitHubAppOAuthProvider(),
+    "apple": AppleOAuthProvider(),
 }
 
 

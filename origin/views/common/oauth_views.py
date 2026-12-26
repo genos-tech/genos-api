@@ -51,6 +51,7 @@ from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.user_models import MULTI_ACCOUNT_PROVIDERS, ConnectedAccount
 from origin.services import (
     app_signin,
+    apple_signin,
     crypto,
     first_month_trial,
     github_app,
@@ -66,6 +67,7 @@ from origin.services.oauth.base import FlowIntent, OAuthProvider, ProviderProfil
 from origin.services.oauth.registry import get_provider, supported_provider_names
 from origin.services.security_events import record_security_event
 from origin.services.session_tokens import SessionRefreshToken
+from origin.services.throttles import AuthThrottle
 from origin.views.common.object_body import ObjectBodyMixin
 
 from .auth_views import OAuthCallbackThrottle, _set_refresh_cookie
@@ -103,6 +105,8 @@ def _frontend_success_url(*, next_path: str) -> str:
 def _refusal_params(reason: str, primary: Optional[str], also: tuple[str, ...]) -> dict:
     """What a refusal page is told. `primary` keeps its one value, so a web build that does not
     read `also` still names a way that works. Empty values are left out."""
+    if primary == "apple" and not apple_signin.web_is_enabled():
+        primary = None  # the web has no Apple button to send the person to
     params = {"error": reason, "primary": primary, "also": ",".join(also)}
     return {name: value for name, value in params.items() if value}
 
@@ -277,14 +281,19 @@ def _client_configured(provider_name: str) -> bool:
             and settings.GITHUB_APP_CLIENT_SECRET
             and settings.GITHUB_APP_SLUG
         )
+    if provider_name == "apple":
+        return apple_signin.is_configured()
     return False
 
 
 def _flow_open(provider_name: str) -> bool:
     """Whether a provider's initiate / callback may run now. The GitHub App's flow is behind
-    `GITHUB_APP_ENABLED` (off by default, MIP-2086): off, its routes answer as if it did not exist."""
+    `GITHUB_APP_ENABLED` (off by default, MIP-2086), Apple's behind `APPLE_WEB_SIGNIN_ENABLED`
+    (MIP-3967): off, their routes answer as if they did not exist."""
     if provider_name == "github_app":
         return github_app.is_enabled()
+    if provider_name == "apple":
+        return apple_signin.web_is_enabled()
     return True
 
 
@@ -432,6 +441,11 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
         if provider_name == "github_app":
             return self._github_app_url(request, next_path)
         provider: OAuthProvider = get_provider(provider_name)
+        if not provider.connects:
+            return Response(
+                {"detail": f"{provider_name} is only for signing in."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         bind = _new_bind()
         state = _sign_state(
             intent="connect",
@@ -482,6 +496,25 @@ class OAuthInitiateView(ObjectBodyMixin, APIView):
         return response
 
 
+class SignInProvidersThrottle(AuthThrottle):
+    """The sign-in page asks once when it opens."""
+
+    rate = "120/min"
+    scope = "signin_providers"
+
+
+class SignInProvidersView(APIView):
+    """Which of the buttons that can be switched off the sign-in page may show. Says nothing about
+    anyone: the answer is the same for every caller, and no token is read."""
+
+    authentication_classes: list = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [SignInProvidersThrottle]
+
+    def get(self, request: Request):
+        return Response({"apple": apple_signin.web_is_enabled()})
+
+
 class OAuthCallbackView(APIView):
     """Exchange code, look up or create user/connection, redirect."""
 
@@ -530,7 +563,9 @@ class OAuthCallbackView(APIView):
             return HttpResponseRedirect(_frontend_failure_url(reason="invalid_state"))
 
         intent: FlowIntent = state_payload["intent"]
-        if intent not in ("login", "connect"):
+        if intent not in ("login", "connect") or (
+            intent == "connect" and not get_provider(provider_name).connects
+        ):
             return HttpResponseRedirect(_frontend_failure_url(reason="invalid_state"))
         if intent == "connect":
             response = self._connect_callback(request, provider_name, code, state_payload)
@@ -567,7 +602,7 @@ class OAuthCallbackView(APIView):
             # older one without a binding): no code is exchanged and no session is minted.
             return HttpResponseRedirect(_frontend_failure_url(reason="invalid_state"))
         next_path = _safe_next(state_payload.get("next"), "/jointeam")
-        exchanged = self._exchange(provider_name, code)
+        exchanged = self._exchange(provider_name, code, state=request.GET.get("state"))
         if exchanged is None:
             return HttpResponseRedirect(_frontend_failure_url(reason="provider_error"))
         token_response, profile = exchanged
@@ -648,7 +683,7 @@ class OAuthCallbackView(APIView):
             )
             return None
 
-        exchanged = self._exchange(provider_name, code)
+        exchanged = self._exchange(provider_name, code, state=request.GET.get("state"))
         if exchanged is None:
             # Unless the first of two requests at the same moment got through meanwhile.
             return None if already_asking() else SignInRefusal("provider_error")
@@ -658,7 +693,12 @@ class OAuthCallbackView(APIView):
             "terms_version": state_payload.get("terms_version"),
         }
         with transaction.atomic():
-            found = self._find_login(provider_name=provider_name, profile=profile, **terms)
+            found = self._find_login(
+                provider_name=provider_name,
+                profile=profile,
+                may_create=get_provider(provider_name).creates_accounts,
+                **terms,
+            )
             if isinstance(found, SignInRefusal):
                 return found
             new_account = None
@@ -695,6 +735,7 @@ class OAuthCallbackView(APIView):
             profile=profile,
             terms_accepted_at=new["terms_accepted_at"],
             terms_version=new["terms_version"],
+            may_create=get_provider(grant.provider).creates_accounts,
         )
         if isinstance(found, SignInRefusal):
             return None
@@ -740,14 +781,16 @@ class OAuthCallbackView(APIView):
     # ---- helpers ----------------------------------------------------
 
     @staticmethod
-    def _exchange(provider_name: str, code: str) -> Optional[tuple[TokenResponse, ProviderProfile]]:
-        """The provider's tokens and profile for `code`; None when the provider failed."""
+    def _exchange(
+        provider_name: str, code: str, *, state: str = ""
+    ) -> Optional[tuple[TokenResponse, ProviderProfile]]:
+        """The provider's tokens and profile for `code`; None when the provider failed. A sign-in
+        passes the `state` the code came back with."""
         provider: OAuthProvider = get_provider(provider_name)
         try:
-            token_response = provider.exchange_code(
-                code=code, redirect_uri=_redirect_uri(provider_name)
+            token_response, profile = provider.sign_in(
+                code=code, redirect_uri=_redirect_uri(provider_name), state=state
             )
-            profile = provider.fetch_profile(access_token=token_response.access_token)
         except Exception as exc:  # noqa: BLE001 — network / provider failures vary
             logger.exception(
                 "OAuth %s callback failed during exchange/profile: %s", provider_name, exc
@@ -804,6 +847,7 @@ class OAuthCallbackView(APIView):
             profile=profile,
             terms_accepted_at=terms_accepted_at,
             terms_version=terms_version,
+            may_create=get_provider(provider_name).creates_accounts,
         )
         if isinstance(found, _NewAccount):
             return self._create_account(
@@ -821,10 +865,12 @@ class OAuthCallbackView(APIView):
         profile: ProviderProfile,
         terms_accepted_at: Optional[str],
         terms_version: Optional[str],
+        may_create: bool = True,
     ):
         """The rules of a sign-in, for the web and for the apps: the account this provider
-        identity signs in, a `SignInRefusal`, or `_NewAccount` when one may be made. Writes
-        nothing but the record of a refusal. Call it inside a transaction."""
+        identity signs in, a `SignInRefusal`, or `_NewAccount` when one may be made (never
+        without `may_create`). Writes nothing but the record of a refusal. Call it inside a
+        transaction."""
         existing = (
             ConnectedAccount.objects.select_for_update()
             .filter(provider=provider_name, provider_user_id=profile.provider_user_id)
@@ -891,6 +937,10 @@ class OAuthCallbackView(APIView):
                 other.primary_auth_provider,
                 _other_ways_in(other, refused_provider=provider_name),
             )
+
+        if not may_create:
+            _record_oauth_signin_failed(provider_name, profile, "no_account", None)
+            return SignInRefusal("no_account")
 
         # Creating an account is signing up: it needs the consent the
         # person gave on the signup screen before the redirect. Sign-in of

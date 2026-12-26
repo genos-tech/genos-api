@@ -51,7 +51,9 @@ class TestRegistry(SimpleTestCase):
         # The flow is wired (MIP-2087); the views additionally need GITHUB_APP_ENABLED, and the
         # login (GET initiate) refuses this provider: a login with it would create users. Both
         # are pinned in test_github_app_install_flow.
-        self.assertEqual(set(supported_provider_names()), {"google", "github", "github_app"})
+        self.assertEqual(
+            set(supported_provider_names()), {"google", "github", "github_app", "apple"}
+        )
 
     def test_flags(self):
         provider = get_provider("github_app")

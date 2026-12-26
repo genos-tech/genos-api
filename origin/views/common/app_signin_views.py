@@ -66,7 +66,7 @@ from .oauth_views import (
 
 logger = logging.getLogger(__name__)
 
-LOGIN_PROVIDERS = ("google", "github")
+LOGIN_PROVIDERS = ("google", "github", "apple")
 CONNECT_PROVIDERS = ("google", "github")
 
 # The page's own words for "this link cannot start anything".

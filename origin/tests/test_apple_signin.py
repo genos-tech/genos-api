@@ -33,7 +33,6 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import ConnectedAccount
 from origin.services import apple_signin, crypto, passkey_challenges, recent_auth, signup_consent
 from origin.services.account_deletion import delete_account
-from origin.services.oauth.registry import supported_provider_names
 from origin.tests.test_base import BaseAPITestCase
 
 User = get_user_model()
@@ -229,8 +228,8 @@ class AppleSwitchTests(_Base):
             response = self.post(url, HTTP_ORIGIN="https://genosai.dev")
             self.assertEqual(response.status_code, 403, url)
 
-    def test_the_web_has_no_apple_sign_in(self):
-        self.assertNotIn("apple", supported_provider_names())
+    def test_the_web_has_a_switch_of_its_own(self):
+        self.assertFalse(apple_signin.web_is_enabled())
 
 
 class AppleSignUpTests(_Base):

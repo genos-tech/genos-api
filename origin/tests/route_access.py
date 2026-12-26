@@ -618,6 +618,10 @@ REGISTRY = {
     "origin.views.common.oauth_views.OAuthInitiateView": public(
         "starts a provider sign-in; issues the signed state the callback checks"
     ),
+    "origin.views.common.oauth_views.SignInProvidersView": public(
+        "which switchable sign-in buttons to show; the same answer for every caller; "
+        "SignInProvidersThrottle per IP"
+    ),
     # views.common.app_session_views (MIP-3484; 404 until APP_SESSION_ENABLED; not for browsers)
     "origin.views.common.app_session_views.AppPasswordView": public(
         "sign-in: the password is the credential, with the web's checks and limits"

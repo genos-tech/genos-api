@@ -23,6 +23,7 @@ from origin.models.chat.unified_models import (
     ReadCursor,
 )
 from origin.models.common.content_report_models import UserBlock
+from origin.models.common.inbox_models import InboxItems
 from origin.models.common.notification_models import AppPushDevice
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
@@ -33,7 +34,7 @@ from origin.tests.test_unread_badge_questions import _Questions
 PHONE_KEY = base64.b64encode(bytes(range(32))).decode()
 
 # genos-mobile `shared/inbox-server.ts`: `REQUESTS`, what the app counts until it is answered.
-APP_REQUESTS = (1, 2, 3, 4, 5, 7, 8)
+APP_REQUESTS = (1, 2, 3, 4, 5, 7, 8, 11)
 
 
 class _Account(_Questions):
@@ -80,7 +81,9 @@ class _Account(_Questions):
         for chat in channels:
             latest = chat["latestMessage"]
             own = bool(latest) and (latest["sender"] or {}).get("userId") == str(self.me.id)
-            chats += bool(chat["unreadCount"] > 0 and not own)
+            # genos-mobile `isUnread`: something new, or the person's own mark.
+            marked = chat["markedUnread"] and bool(latest)
+            chats += bool((chat["unreadCount"] > 0 and not own) or marked)
 
         items, params = 0, {"team_id": team, "limit": "200"}
         while True:
@@ -156,6 +159,9 @@ class _Account(_Questions):
         self.say(marked, 1)
         self.say(marked, 2, sender=self.me)
         ReadCursor.objects.create(user=self.me, channel=marked, marked_unread_at=timezone.now())
+        # Marked, with nothing in it: no mark to count.
+        empty = self.chat()
+        ReadCursor.objects.create(user=self.me, channel=empty, marked_unread_at=timezone.now())
         archived = self.chat()
         self.say(archived, 1)
         Channel.objects.filter(pk=archived.pk).update(archived_at=timezone.now())
@@ -179,8 +185,6 @@ class _Account(_Questions):
             self.inbox(item_type, is_read=True, request_status="pending")
         self.inbox(1, request_status="approved")
         self.inbox(2, request_status="rejected")
-        # A request to answer a report: the app files it with the news (read once looked at).
-        self.inbox(11, is_read=True, request_status="pending")
 
     def feed_of_every_kind(self):
         chat = self.chat()
@@ -221,11 +225,20 @@ class AppBadgeTests(_Account):
     def test_a_push_says_what_the_open_app_says(self):
         self.everything()
         terms = self.app_terms()
-        # By hand: five chats with something new (DM, GM, PM, multi-person, the feed's own),
-        # four pieces of news and seven requests, five feed rows and a task's, two questions.
-        self.assertEqual(terms, {"chats": 5, "items": 11, "feed": 6, "questions": 2})
+        # By hand: five chats with something new (DM, GM, PM, multi-person, the feed's own) and
+        # one marked unread by hand, four pieces of news and eight requests, five feed rows and
+        # a task's, two questions.
+        self.assertEqual(terms, {"chats": 6, "items": 12, "feed": 6, "questions": 2})
         self.assertEqual(self.counted(), terms)
-        self.assertEqual(self.pushed(), 24)
+        self.assertEqual(self.pushed(), 26)
+
+    def test_a_report_counts_until_it_is_answered_and_not_until_it_is_read(self):
+        self.inbox(11, is_read=True, request_status="pending")
+        self.assertEqual(self.counted()["items"], 1)
+        InboxItems.objects.filter(team=self.team_a, item_type=11).update(
+            request_status="approved", is_read=False
+        )
+        self.assertEqual(self.counted()["items"], 0)
 
     def test_what_is_read_leaves_the_number(self):
         chat = self.chat()
@@ -265,7 +278,7 @@ class AppBadgeTests(_Account):
         self.everything()
         UserBlock.objects.create(blocker=self.me, blocked=self.other)
         terms = self.app_terms()
-        self.assertLess(sum(terms.values()), 24)
+        self.assertLess(sum(terms.values()), 25)
         self.assertEqual(self.counted(), terms)
 
     def test_the_team_is_the_one_the_app_is_signed_in_to(self):
