@@ -39,6 +39,7 @@ from origin.services.activity_minimal_card import (
 from origin.services.apns_sender import apns_configured, send_app_push
 from origin.services.app_badge import app_badge_total
 from origin.services.app_push_message import compose
+from origin.services.emoji_words import reaction_by_name, said_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
 from origin.services.v3_activity import (
@@ -72,6 +73,12 @@ APP_CARD_CATEGORIES = frozenset({"reactions", "inbox", "agent_run_done"})
 def _truncate(text: str) -> str:
     text = (text or "").strip()
     return text if len(text) <= _PREVIEW_MAX else text[: _PREVIEW_MAX - 1].rstrip() + "…"
+
+
+def _words_of(message) -> str:
+    """How a message begins, for a notification."""
+    text = getattr(message, "body_text", "")
+    return _truncate(said_by_name(text, getattr(message, "body", None)))
 
 
 def _chat_url(channel) -> str:
@@ -266,7 +273,7 @@ def _full_push_spec(act) -> dict | None:
     actor_name = getattr(act.actor, "username", None) or "Someone"
     channel = act.channel
     chat_url = _chat_url(channel) if channel else "/workspace/chat"
-    body = _truncate(getattr(act.message, "body_text", "")) if act.message_id else ""
+    body = _words_of(act.message) if act.message_id else ""
     atype = act.activity_type
 
     if atype == ActivityType.AI_APP:
@@ -290,7 +297,7 @@ def _full_push_spec(act) -> dict | None:
         }
 
     if atype == ActivityType.REACTION:
-        emoji = (act.meta or {}).get("emoji", "")
+        emoji = reaction_by_name((act.meta or {}).get("emoji", ""))
         title = f"{actor_name} reacted {emoji}".strip()
         return {"category": "reactions", "title": title, "body": body, "url": chat_url}
 
@@ -1004,7 +1011,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
         title = sender_name
     else:
         title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
-    body = _truncate(getattr(message, "body_text", ""))
+    body = _words_of(message)
     url = _chat_url(channel)
     tag = f"chats:{channel.id}"
     for rid in recipient_ids:

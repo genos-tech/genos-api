@@ -48,6 +48,20 @@ class MessagePushDispatchTests(BaseAPITestCase):
             body_text="hello there",
         )
 
+    def test_a_picture_emoji_is_said_by_its_name(self):
+        self._sub(self.user2)
+        message = self._msg()
+        message.body = [
+            {
+                "type": "paragraph",
+                "content": [{"type": "customEmoji", "props": {"name": "done2", "url": "/u"}}],
+                "children": [],
+            }
+        ]
+        message.body_text = "at 10:30:45 :done2:"
+        send = self._run(message, [self.user2.id])
+        self.assertEqual(send.call_args.kwargs["payload"]["body"], "at 10:30:45 done2")
+
     def _sub(self, user):
         return PushSubscription.objects.create(
             user=user,

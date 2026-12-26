@@ -38,6 +38,7 @@ from origin.services.activity_minimal_card import (
     task_links_failing_open,
 )
 from origin.services.email_gating import should_email
+from origin.services.emoji_words import said_by_name
 from origin.services.webpush_dispatch import (
     _chat_url,
     _inbox_title,
@@ -221,7 +222,8 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
             title = sender_name
         else:
             title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
-        body = _truncate(getattr(message, "body_text", ""))
+        text = getattr(message, "body_text", "")
+        body = _truncate(said_by_name(text, getattr(message, "body", None)))
         url = _chat_url(channel)
         rows = []
         for rid in recipient_ids:
