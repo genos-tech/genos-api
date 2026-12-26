@@ -43,10 +43,11 @@ from typing import Any
 from origin.search_engine.agent.tools import md_linear
 from origin.search_engine.agent.tools.blocknote_md import (
     _DIVIDER_RE,
-    _FENCE_RE,
     _QUOTE_RE,
     _TABLE_SEPARATOR_RE,
     _display_math,
+    _match_fence,
+    address_reads_whole,
     keep_backslashes,
     read_as_syntax,
 )
@@ -79,6 +80,9 @@ _OUTERMOST_FIRST = tuple(style for style, _ in reversed(_EMPHASIS))
 # (no stored text can hold one), so `_escaped` can tell it from the markers written around it.
 _LITERAL = 0xDE00
 _AS_LITERAL = {ord(c): chr(_LITERAL + ord(c)) for c in string.punctuation}
+# `•` can open a bullet too. It takes the first place, which no punctuation has.
+_AS_LITERAL[ord("•")] = chr(_LITERAL)
+_FROM_LITERAL = {stand_in: chr(code) for code, stand_in in _AS_LITERAL.items()}
 _LITERAL_RE = re.compile(f"[{''.join(_AS_LITERAL.values())}]")
 # What can pair with a later character, escaped outright if a few rounds do not settle a line.
 _PAIRING = frozenset("`*_~[$")
@@ -98,7 +102,7 @@ def _opens_block(lines: list[str], i: int, last_closer: int) -> int | None:
         md_linear.match_heading(stripped)
         or _QUOTE_RE.match(stripped)
         or _DIVIDER_RE.match(stripped)
-        or _FENCE_RE.match(stripped)
+        or _match_fence(stripped)
         # Display math: closed by a later line, or on this one. (Asked this way, not of
         # `_display_math` over every later line, to stay linear.)
         or (stripped.startswith("$$") and (i < last_closer or _display_math([stripped], 0)))
@@ -181,22 +185,17 @@ def _escaped(rendered: str, marker: str | None = None) -> str:
     for i, char in enumerate(chars):
         if _LITERAL_RE.match(char):
             literal.add(i)
-            chars[i] = chr(ord(char) - _LITERAL)
+            chars[i] = _FROM_LITERAL[char]
     size = len(chars)
 
     ends = _line_ends(chars)
     running = _running_text_from(chars, marker)
-    in_math: set[int] = set()
-    if any(chars[i] == "\\" for i in literal):
-        # Inside a formula the renderer wrote, a backslash is part of the source.
-        for start, end in read_as_syntax("".join(chars).replace("\n", " "))[2]:
-            if start not in literal:
-                in_math.update(range(start, end))
     escaped: set[int] = set()
     for i in literal:
         nxt = chars[i + 1] if i + 1 < size else "\n"
-        if chars[i] == "\\" and i not in in_math:
-            if nxt in string.punctuation or (i in ends and i >= running):
+        # (A formula the renderer wrote is raw source: no stored character is inside one.)
+        if chars[i] == "\\":
+            if nxt in string.punctuation or nxt == "•" or (i in ends and i >= running):
                 escaped.add(i)
         elif chars[i] == "$":
             # Against a formula's own `$` it would stop that being read as math.
@@ -209,9 +208,10 @@ def _escaped(rendered: str, marker: str | None = None) -> str:
         found: set[int] = set()
         if marker is not None:
             found.update(origin[p] for p in _openers(line, marker) if p in origin)
-        # Most prose has nothing that can pair, so its inline reading need not be worked out.
-        if pairing:
-            syntax, loose, _math = read_as_syntax(line.replace("\n", " "))
+        # Most prose has nothing that can pair and no link, so its inline reading need not be
+        # worked out.
+        if pairing or "](" in line:
+            syntax, loose = read_as_syntax(line.replace("\n", " "))
             found.update(origin[p] for p in syntax if p in origin)
             # A marker of the renderer's own left as text: a stored character beside it is in
             # the way.
@@ -221,7 +221,9 @@ def _escaped(rendered: str, marker: str | None = None) -> str:
         if not found:
             return line
         escaped |= found
-    return _write(chars, escaped | pairing)[0]
+    # A stored `)` can close a link too, one more for each that is escaped.
+    closing = {i for i in literal if chars[i] == ")"} if "](" in line else set()
+    return _write(chars, escaped | pairing | closing)[0]
 
 
 def _wrap(text: str, style: str) -> str:
@@ -351,11 +353,17 @@ def _inline_node(node: dict[str, Any], strip: frozenset[str]) -> str:
 
 
 def _link(label: str, href: str) -> str:
-    """`[label](href)`. A `]` of the label's own text would end it early. The address is written
-    as it is (its backslashes are read as typed), but one at its end would escape the `)`."""
+    """`[label](href)`. A `]` of the label's own text would end it early, and in a label holding a
+    code span so would a `[`, the nearest to the `]` opening the link. The address is written
+    as it is (its backslashes are read as typed), but one at its end would escape the `)`, and in
+    a web address a `)` that would end it early is percent-encoded."""
     label = label.replace(_literal("]"), "\\]")
+    if "`" in label:  # only a code span puts an unmarked backtick there
+        label = label.replace(_literal("["), "\\[")
     if href.endswith("\\"):
         href = href[:-1] + "%5C"
+    if ")" in href and href.startswith(md_linear.WEB_SCHEMES) and not address_reads_whole(href):
+        href = href.replace(")", "%29")
     return f"[{label}]({href})"
 
 
@@ -527,9 +535,7 @@ def _render_leaf(block: dict[str, Any], depth: int) -> str:
 
     if btype == "codeBlock":
         language = str(props.get("language") or "")
-        source = _plain(block.get("content"))
-        body = "\n".join(f"{indent}{line}" for line in source.split("\n")) if indent else source
-        return f"{indent}```{language}\n{body}\n{indent}```"
+        return _render_source_block(language, _plain(block.get("content")), indent)
 
     if btype in _SOURCE_BLOCK_FENCES:
         return _render_source_block(
