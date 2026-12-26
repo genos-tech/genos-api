@@ -1,0 +1,121 @@
+"""The phone app asks before AI gets a person's data (MIP-3489, `services/ai_consent.py`).
+
+No request here reaches an AI: a refusal comes before the view's own code, and a request that is
+let in carries a body the view refuses.
+"""
+
+import os
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from rest_framework.test import APIClient
+
+from origin.models.common.ai_consent_models import AiConsent
+from origin.models.common.schedule_models import MemberSchedule
+from origin.services import ai_consent, app_sessions
+from origin.services.account_deletion import delete_account
+from origin.services.schedule_jobs import JOBS
+from origin.services.session_tokens import SessionRefreshToken
+from origin.tests.test_base import BaseAPITestCase
+
+URL = "/api/v2/ai-consent/"
+AI_ROUTES = [
+    "/api/v2/agent/ask/",
+    "/api/v2/agent/decide/",
+    "/api/v2/agent/note-summary/",
+    "/api/v2/agent/thread-summary/",
+    "/api/v2/search/",
+]
+ON = {"APP_AI_CONSENT_REQUIRED": "true"}
+
+
+class AiConsentTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        env = patch.dict(os.environ, ON)
+        env.start()
+        self.addCleanup(env.stop)
+        self.phone = APIClient()
+        tokens = app_sessions.start(self.user, client_id="phone")
+        self.phone.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.access}")
+        self.web = APIClient()
+        access = SessionRefreshToken.for_user(self.user).access_token
+        self.web.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    def agree(self, agreed=True, version=ai_consent.VERSION):
+        return self.phone.put(URL, {"agreed": agreed, "version": version}, format="json")
+
+    def refused(self, client, url) -> bool:
+        response = client.post(url, {}, format="json")
+        if response.status_code != 403:
+            return False
+        self.assertEqual(response.json()["code"], ai_consent.CODE, url)
+        return True
+
+    def test_the_app_is_refused_until_the_person_says_yes(self):
+        for url in AI_ROUTES:
+            self.assertTrue(self.refused(self.phone, url), url)
+        self.assertEqual(self.agree().status_code, 200)
+        for url in AI_ROUTES:
+            self.assertFalse(self.refused(self.phone, url), url)
+
+    def test_taking_the_yes_back_refuses_again(self):
+        self.agree()
+        self.assertEqual(self.agree(False).json()["agreed"], False)
+        self.assertTrue(self.refused(self.phone, AI_ROUTES[0]))
+
+    def test_the_web_is_not_asked(self):
+        for url in AI_ROUTES:
+            self.assertFalse(self.refused(self.web, url), url)
+        self.assertEqual(self.web.get(URL).json()["required"], False)
+
+    def test_off_nothing_is_refused(self):
+        with patch.dict(os.environ, {"APP_AI_CONSENT_REQUIRED": ""}):
+            for url in AI_ROUTES:
+                self.assertFalse(self.refused(self.phone, url), url)
+            self.assertEqual(self.phone.get(URL).json()["required"], False)
+
+    def test_the_state_says_what_the_app_needs(self):
+        self.assertEqual(
+            self.phone.get(URL).json(),
+            {"required": True, "agreed": False, "version": ai_consent.VERSION},
+        )
+
+    def test_a_yes_to_another_wording_does_not_count(self):
+        old = self.agree(version="2000-01")
+        self.assertEqual((old.status_code, old.json()), (409, {"error": "version_outdated"}))
+        self.agree()
+        AiConsent.objects.update(version="2000-01")
+        self.assertTrue(self.refused(self.phone, AI_ROUTES[0]))
+
+    def test_an_answer_must_be_a_yes_or_a_no(self):
+        for value in (None, "true", 1):
+            self.assertEqual(self.agree(value).status_code, 400, value)
+        self.assertFalse(AiConsent.objects.exists())
+
+    def test_signed_out_nothing_is_answered(self):
+        self.assertEqual(APIClient().get(URL).status_code, 401)
+
+    def test_deleting_the_account_removes_the_answer(self):
+        person = get_user_model().objects.create_user("lone@example.com", "lone", "pw-123456789!")
+        ai_consent.record(person, agreed=True)
+        delete_account(person)
+        self.assertFalse(AiConsent.objects.exists())
+
+    def test_a_schedule_that_uses_ai_is_not_run_without_a_yes(self):
+        job = next(key for key, spec in JOBS.items() if spec.ai_applies({}))
+        schedule = MemberSchedule.objects.create(
+            user=self.user,
+            team=self.team,
+            name="ai",
+            job=job,
+            params={},
+            frequency="daily",
+            time_of_day="09:00",
+        )
+        url = f"/api/v2/schedules/{schedule.id}/run/?team_id={self.team.team_id}"
+        self.assertTrue(self.refused(self.phone, url))
+        self.assertFalse(self.refused(self.web, url))

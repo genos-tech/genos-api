@@ -66,7 +66,7 @@ from django.db import connections, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import permissions, status
 from rest_framework.response import Response
 
 from apis.llm_catalog import EFFORTS
@@ -209,7 +209,8 @@ from origin.search_engine.spend_limits import (
     month_spend_usd_micro,
     monthly_limit_reached,
 )
-from origin.services import automation_engine, webhook_enqueue
+from origin.services import app_words, automation_engine, webhook_enqueue
+from origin.services.ai_consent import AppAiConsent
 from origin.services.demo_ai_limits import (
     DEMO_AI_MAX_EFFORT,
     DEMO_AI_PROVIDER,
@@ -1246,6 +1247,7 @@ def _scope_refusal(
 
 
 class AgentAskView(AuthenticatedAPIView):
+    permission_classes = [permissions.IsAuthenticated, AppAiConsent]
     throttle_classes = with_defaults(AgentThrottle)
 
     def post(self, request):
@@ -2144,6 +2146,7 @@ class AgentAskView(AuthenticatedAPIView):
             request_id=current_request_id(),
             resume_context=resume_context,
             dropped_references=dropped_references,
+            for_app=app_words.from_app(request),
         )
         response = StreamingHttpResponse(stream, content_type="application/x-ndjson")
         response["Cache-Control"] = "no-cache"
@@ -2542,6 +2545,7 @@ def _resumed_prior_context(run: AgentRun) -> PriorContext:
 
 
 class AgentDecideView(AuthenticatedAPIView):
+    permission_classes = [permissions.IsAuthenticated, AppAiConsent]
     throttle_classes = with_defaults(AgentThrottle)
 
     def post(self, request):
@@ -2868,6 +2872,7 @@ class AgentDecideView(AuthenticatedAPIView):
             # What the first leg could not use, and what the decision could not read again (MIP-1585): on the
             # `done` of this leg, and on the card if it pauses again.
             dropped_references=resumed_dropped,
+            for_app=app_words.from_app(request),
         )
         response = StreamingHttpResponse(stream, content_type="application/x-ndjson")
         response["Cache-Control"] = "no-cache"
@@ -3008,6 +3013,7 @@ def _stream_ndjson(
     request_id: str | None = None,
     resume_context: dict[str, Any] | None = None,
     dropped_references: list[str] | None = None,
+    for_app: bool = False,
 ) -> Iterator[bytes]:
     """Bridge a controller callback into chunked NDJSON.
 
@@ -3054,6 +3060,9 @@ def _stream_ndjson(
     sees it, and by the time Django iterates this generator the
     middleware has already cleared it. `request_id` (the request's log
     reference, MIP-622) is passed in for the same reason.
+
+    `for_app` says the answer goes to the phone app, where no sentence of the
+    server's may talk about buying (MIP-3489, `app_words`).
     """
     import queue  # noqa: PLC0415
 
@@ -3064,6 +3073,9 @@ def _stream_ndjson(
     stream_started = time.monotonic()
 
     def line(obj: dict) -> bytes:
+        # Only the copy that is sent: the run keeps the sentence its billing reads.
+        if for_app and obj.get("type") == "error" and isinstance(obj.get("message"), str):
+            obj = {**obj, "message": app_words.without_buying(obj["message"])}
         return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
 
     event_q: "queue.Queue[dict | None]" = queue.Queue()
@@ -3080,6 +3092,7 @@ def _stream_ndjson(
         # A bare thread inherits no contextvars: without this, the worker's
         # log lines would carry no reference.
         request_id_token = bind_request_id(request_id)
+        app_token = app_words.bind(for_app)
         try:
             # This thread serves no request: automation rules for what the answer
             # wrote run when it ends (MIP-2498).
@@ -3092,6 +3105,7 @@ def _stream_ndjson(
             ref = log_failure("Agent worker crashed", e)
             event_q.put({"type": "error", "message": f"Agent crashed (ref {ref})."})
         finally:
+            app_words.reset(app_token)
             reset_request_id(request_id_token)
             clear_current_user()
             # No request ends on this thread, so nothing else closes the connection it
@@ -3534,6 +3548,7 @@ class NoteSummaryView(AuthenticatedAPIView):
         429  LLM-ask quota exhausted (only fires when a regeneration was needed)
     """
 
+    permission_classes = [permissions.IsAuthenticated, AppAiConsent]
     throttle_classes = with_defaults(SummaryThrottle)
 
     def post(self, request):
@@ -3712,6 +3727,7 @@ class ThreadSummaryView(AuthenticatedAPIView):
         429  LLM-ask quota exhausted (only fires when a regeneration was needed)
     """
 
+    permission_classes = [permissions.IsAuthenticated, AppAiConsent]
     throttle_classes = with_defaults(SummaryThrottle)
 
     def post(self, request):

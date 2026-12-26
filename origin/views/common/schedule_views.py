@@ -22,9 +22,12 @@ from typing import Any
 from rest_framework import status
 from rest_framework.response import Response
 
+from origin.models.common.schedule_models import MemberSchedule
 from origin.models.common.team_models import TeamMembers
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import (
+    ai_consent,
+    app_words,
     schedule_audience,
     schedule_dashboards,
     schedule_defaults,
@@ -201,6 +204,27 @@ def _camel_cost(cost: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _ask_before_ai(
+    request, *, job: Any = None, params: Any = None, schedule_id: Any = None
+) -> None:
+    """A schedule whose report is made by AI is AI use like any other: the phone app asks first
+    (MIP-3489). `schedule_id` reads what it runs; another person's id reads nothing."""
+    if not (ai_consent.is_required() and app_words.from_app(request)):
+        return
+    if schedule_id is not None:
+        row = (
+            MemberSchedule.objects.filter(user_id=request.user.pk, pk=as_uuid(schedule_id))
+            .values_list("job", "params")
+            .first()
+        )
+        if row is None:
+            return
+        job, params = row[0], params if isinstance(params, dict) else row[1]
+    spec = JOBS.get(job) if isinstance(job, str) else None
+    if spec is not None and spec.ai_applies(params if isinstance(params, dict) else {}):
+        ai_consent.check(request)
+
+
 class _Base(AuthenticatedAPIView):
     authentication_classes = [SessionJWTAuthentication]
     throttle_classes = [SchedulesThrottle]
@@ -308,6 +332,7 @@ class ScheduleListView(_Base):
         if isinstance(ctx, Response):
             return ctx
         fields = _changes(body)
+        _ask_before_ai(request, job=fields.get("job"), params=fields.get("params"))
         if fields.get("run_now") is True:
             # "Run right away" (MIP-2402): a one-time schedule made and run at once. The server
             # picks the date and time; the run's own result, or `started` for a slow job
@@ -364,6 +389,8 @@ class ScheduleDetailView(_Base):
             return _error("`enabled` must be true or false.")
         if not changes and enabled is None:
             return _error("Nothing to change.")
+        if enabled or changes:
+            _ask_before_ai(request, params=changes.get("params"), schedule_id=schedule_id)
 
         def apply():
             sched = None
@@ -393,6 +420,7 @@ class ScheduleRunView(_Base):
         ctx = self._ctx(request, request.query_params.get("team_id"))
         if isinstance(ctx, Response):
             return ctx
+        _ask_before_ai(request, schedule_id=schedule_id)
         out, problem = self._run(lambda: schedules.run_now(ctx, schedule_id))
         if problem:
             return problem

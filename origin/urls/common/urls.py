@@ -3,6 +3,7 @@ from django.urls import path
 
 from origin.views.common.agent_track_record_views import AgentTrackRecordView
 from origin.views.common.agent_work_views import AgentWorkView
+from origin.views.common.ai_consent_views import AiConsentView
 from origin.views.common.api_key_views import (
     ApiKeyDetailView,
     ApiKeyListCreateView,
@@ -370,6 +371,7 @@ urlpatterns = [
     ),
     # The lowest app version that still works (MIP-3562). Public.
     path("api/v2/app/versions/", AppVersionsView.as_view(), name="app_versions"),
+    path("api/v2/ai-consent/", AiConsentView.as_view(), name="ai_consent"),
     path(
         "api/v2/app/session/apple/nonce/",
         AppleNonceView.as_view(),

@@ -64,6 +64,7 @@ from origin.models.chat.draft_models import ChatDraft
 from origin.models.chat.personal_tag_models import PersonalChannelTag
 from origin.models.chat.todo_models import ToDoCategory, ToDoGroup
 from origin.models.chat.unified_models import ReadCursor
+from origin.models.common.ai_consent_models import AiConsent
 from origin.models.common.api_key_models import ApiKey
 from origin.models.common.app_session_models import AppSession
 from origin.models.common.app_signin_models import AppSignInGrant
@@ -295,6 +296,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     # Passkeys (MIP-2980): public keys, but a sign-in method; no cascade fires on a soft delete.
     UserPasskey.objects.filter(user=user).delete()
     WebAuthnUserHandle.objects.filter(user=user).delete()
+    # What they answered about AI in the phone app (MIP-3489).
+    AiConsent.objects.filter(user=user).delete()
     # A browser sign-in still on its way to an app (MIP-3495).
     AppSignInGrant.objects.filter(user=user).delete()
     # Signed-in phones (MIP-3484).
