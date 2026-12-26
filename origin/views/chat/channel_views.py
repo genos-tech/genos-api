@@ -78,7 +78,7 @@ from origin.services.external_grants import (
     remove_external_participants,
     visible_shares_for_object,
 )
-from origin.services.hidden_scope import channel_hidden_from, project_name_taken_for
+from origin.services.hidden_scope import channel_hidden_from
 from origin.services.mdm_members import (
     MDM_LIMIT_CODE,
     MDM_LIMIT_MESSAGE,
@@ -94,10 +94,11 @@ from origin.services.member_roles import (
     is_assignable,
     member_role_to_channel_role,
     resolve_gm_role,
+    resolve_project_role,
     resolve_team_role,
 )
 from origin.services.mention_group_access import links_enabled
-from origin.services.project_manage import name_too_long
+from origin.services.project_manage import ProjectRefused, set_project_name
 from origin.services.realtime_push import (
     announced_by_sockets,
     push_channel_appeared,
@@ -107,7 +108,6 @@ from origin.services.realtime_push import (
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import is_view_only_channel, view_only_channel_response
 from origin.services.team_connection import normalize_team_pair
-from origin.services.workspace_changes import record as record_workspace_change
 from origin.views.chat.message_views import _retention_cutoff
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import (
@@ -1387,8 +1387,8 @@ class ChannelDetailView(AuthenticatedAPIView):
         The PM channel's title mirrors `ProjectMaster.project_name` (kept
         in sync by `_ensure_pm_channel_for_project`), so the rename is
         applied to the project with the same rules as
-        `ProjectMasterView.put`: project-owner-only, non-empty, unique
-        within the team. The signal mirrors the new name back onto the
+        `ProjectMasterView.put`: owner or editor, non-empty, unique
+        within the team, not archived. The signal mirrors the new name back onto the
         channel, and the refreshed channel is returned in the standard
         `{channel}` shape so the sockets proxy broadcasts
         `channel.updated` exactly as it does for a GM rename.
@@ -1417,8 +1417,6 @@ class ChannelDetailView(AuthenticatedAPIView):
                 {"error": "title must be a non-empty string."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if too_long := name_too_long(title):
-            return Response({"error": too_long}, status=status.HTTP_400_BAD_REQUEST)
 
         project = ProjectMaster.objects.filter(project_id=channel.project_id).first()
         if project is None:
@@ -1426,34 +1424,16 @@ class ChannelDetailView(AuthenticatedAPIView):
                 {"error": "Backing project not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        # Same gate as ProjectMasterView.put: renames are project-owner-only.
-        if not project.owner_id or str(project.owner_id) != str(request.user.id):
+        if not can_manage(resolve_project_role(project, request.user.id)):
             return Response(
-                {"error": "Only the project owner can change name or owner."},
+                {"error": "Only the project owner or an editor can edit the project."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        collision = project_name_taken_for(
-            project.team_id, title, request.user.id, project.project_id
-        )
-        if collision:
-            return Response(
-                {"error": "Another project in this team already uses that name."},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        with transaction.atomic():
-            project.project_name = title
-            # post_save → _ensure_pm_channel_for_project mirrors the name
-            # onto Channel.title.
-            project.save(update_fields=["project_name", "ts_updated_at"])
-            record_workspace_change(
-                team_id=project.team_id,
-                project_id=project.project_id,
-                entity_kind="project",
-                entity_id=project.project_id,
-                action="update",
-                fields=["project_name"],
-            )
+        try:
+            # post_save → _ensure_pm_channel_for_project mirrors the name onto Channel.title.
+            set_project_name(project, title, request.user.id)
+        except ProjectRefused as refused:
+            return Response({"error": refused.message}, status=refused.status)
         channel.refresh_from_db()
         return Response({"channel": ChannelSerializer(channel, context={"request": request}).data})
 
