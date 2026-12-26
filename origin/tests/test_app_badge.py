@@ -23,6 +23,7 @@ from origin.models.chat.unified_models import (
     ReadCursor,
 )
 from origin.models.common.content_report_models import UserBlock
+from origin.models.common.inbox_models import InboxItems
 from origin.models.common.notification_models import AppPushDevice
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
@@ -33,7 +34,7 @@ from origin.tests.test_unread_badge_questions import _Questions
 PHONE_KEY = base64.b64encode(bytes(range(32))).decode()
 
 # genos-mobile `shared/inbox-server.ts`: `REQUESTS`, what the app counts until it is answered.
-APP_REQUESTS = (1, 2, 3, 4, 5, 7, 8)
+APP_REQUESTS = (1, 2, 3, 4, 5, 7, 8, 11)
 
 
 class _Account(_Questions):
@@ -179,8 +180,6 @@ class _Account(_Questions):
             self.inbox(item_type, is_read=True, request_status="pending")
         self.inbox(1, request_status="approved")
         self.inbox(2, request_status="rejected")
-        # A request to answer a report: the app files it with the news (read once looked at).
-        self.inbox(11, is_read=True, request_status="pending")
 
     def feed_of_every_kind(self):
         chat = self.chat()
@@ -222,10 +221,18 @@ class AppBadgeTests(_Account):
         self.everything()
         terms = self.app_terms()
         # By hand: five chats with something new (DM, GM, PM, multi-person, the feed's own),
-        # four pieces of news and seven requests, five feed rows and a task's, two questions.
-        self.assertEqual(terms, {"chats": 5, "items": 11, "feed": 6, "questions": 2})
+        # four pieces of news and eight requests, five feed rows and a task's, two questions.
+        self.assertEqual(terms, {"chats": 5, "items": 12, "feed": 6, "questions": 2})
         self.assertEqual(self.counted(), terms)
-        self.assertEqual(self.pushed(), 24)
+        self.assertEqual(self.pushed(), 25)
+
+    def test_a_report_counts_until_it_is_answered_and_not_until_it_is_read(self):
+        self.inbox(11, is_read=True, request_status="pending")
+        self.assertEqual(self.counted()["items"], 1)
+        InboxItems.objects.filter(team=self.team_a, item_type=11).update(
+            request_status="approved", is_read=False
+        )
+        self.assertEqual(self.counted()["items"], 0)
 
     def test_what_is_read_leaves_the_number(self):
         chat = self.chat()
