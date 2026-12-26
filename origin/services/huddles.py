@@ -69,7 +69,13 @@ from origin.models.chat.huddle_models import (
 )
 from origin.models.chat.unified_models import Channel, ChannelDirectPair, ChannelKind
 from origin.models.common.team_models import TeamMaster
-from origin.services import block_effects, huddle_connections, huddle_notices, livekit
+from origin.services import (
+    block_effects,
+    huddle_connections,
+    huddle_notices,
+    huddle_quiet,
+    livekit,
+)
 from origin.services.livekit import LEAST_SECONDS, MAX_PARTICIPANTS
 from origin.services.realtime_push import push_huddle, push_huddle_dismissed
 
@@ -252,6 +258,7 @@ def dismiss(huddle_id, user_id, device_id=None) -> bool:
     if not chats_with_calls().filter(_member_q(user_id), pk=huddle.channel_id).exists():
         return False
     cache.set(_dismissed_key(huddle.pk, user_id), 1, DISMISSED_SECONDS)
+    huddle_quiet.declined(huddle, user_id)
     push_huddle_dismissed(user_id, huddle.pk)
     huddle_notices.acted_on(huddle.pk, user_id, device_id)
     huddle_notices.declined(huddle.pk, user_id)
@@ -749,6 +756,9 @@ def apply_connection(
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
         people = _people(huddle)
+        # Before the chat is told: a page that hears of the call asks whether it is quiet.
+        if row.present:
+            _note_for_quiet(huddle, row.user_id, first)
         _told(huddle, STARTED if first else UPDATED, people, until or since)
         if first:
             huddle_notices.started(huddle.pk, row.user_id)
@@ -763,6 +773,17 @@ def apply_connection(
         # After the commit: it takes other huddles' rows, and this one's is held until then.
         transaction.on_commit(lambda: keep_newest_call(row.user_id), robust=True)
     return True
+
+
+def _note_for_quiet(huddle, user_id, first: bool) -> None:
+    """The person is in the call; with `first`, they started it. Written after the commit."""
+
+    def run():
+        huddle_quiet.came_in(huddle, user_id)
+        if first:
+            huddle_quiet.rang(huddle, user_id)
+
+    transaction.on_commit(run, robust=True)
 
 
 def _stop_after_commit(user_id) -> None:

@@ -39,7 +39,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.models.chat.unified_models import Activity, Channel, Message
+from origin.models.chat.unified_models import Activity, ActivityType, Channel, Message
 from origin.models.common.user_models import CustomUser
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
@@ -381,6 +381,57 @@ def _decode_cursor(raw):
         return None
 
 
+def _readable_channel_ids(user_id):
+    """The chats `user_id` may read now, as a subquery."""
+    return Channel.objects.filter(chat_member_q(user_id), is_deleted=False).values("id")
+
+
+def _held_rows(user_id, narrowing, *, readable, task_kept, lost_ids, blocked, start):
+    """Every row the feed lists from `start` on, under its access rules."""
+    return block_effects.not_from(
+        Activity.objects.filter(
+            narrowing,
+            Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
+            recipient_id=user_id,
+            ts_created_at__gte=start,
+        ),
+        blocked,
+        "actor_id",
+    ).exclude(id__in=lost_ids)
+
+
+def unread_feed_count(user_id, team_id: str) -> int:
+    """The unread rows of `user_id`'s feed for `team_id` as the phone app counts them: the
+    `unread_ids` of `?read_state=1`, without the plain chat messages (the app drops them, its chat
+    list counts those). The access rules are judged over the unread rows only. (The list names no
+    ids above `_MAX_LISTED_IDS`; this still counts.)"""
+    narrowing = team_activity_q(team_id, user_id)
+    start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
+    unread = Activity.objects.filter(
+        narrowing, recipient_id=user_id, is_read=False, ts_created_at__gte=start
+    )
+    readable = _readable_channel_ids(user_id)
+    lost_ids = unreadable_surface_activity_ids(
+        user_id,
+        unread.filter(surface_type__in=COVERED_SURFACES).values_list("id", "surface_type", "meta"),
+    )
+    task_kept = task_readable_row_ids(
+        user_id,
+        unread.filter(~Q(channel_id__in=readable), channel_id__isnull=False),
+        limit=_MAX_TOMBSTONES,
+    )
+    rows = _held_rows(
+        user_id,
+        narrowing,
+        readable=readable,
+        task_kept=task_kept,
+        lost_ids=lost_ids,
+        blocked=block_effects.blocked_ids(user_id),
+        start=start,
+    )
+    return rows.filter(is_read=False).exclude(activity_type=ActivityType.MESSAGE).count()
+
+
 class ActivityListView(AuthenticatedAPIView):
     """GET /api/v3/activities/?since=ISO&team_id=UUID
 
@@ -469,9 +520,7 @@ class ActivityListView(AuthenticatedAPIView):
         # direct chats it lists (`channel_scope.team_activity_q`).
         narrowing = team_activity_q(team_id, request.user.id) if team_id else Q()
         # The chats the caller may read now (MIP-1513): a row of any other chat is a tombstone.
-        readable = Channel.objects.filter(chat_member_q(request.user.id), is_deleted=False).values(
-            "id"
-        )
+        readable = _readable_channel_ids(request.user.id)
         # What a blocked person did is not listed, and is taken off the devices that hold it.
         blocked = block_effects.blocked_ids(request.user.id)
         position = _decode_cursor(request.GET.get("cursor"))
@@ -624,19 +673,15 @@ class ActivityListView(AuthenticatedAPIView):
         if read_state and position is None:
             # Every row the feed would list for the whole window, under the same access rules.
             held = list(
-                block_effects.not_from(
-                    Activity.objects.filter(
-                        narrowing,
-                        Q(channel_id__isnull=True)
-                        | Q(channel_id__in=readable)
-                        | Q(id__in=task_kept),
-                        recipient=request.user,
-                        ts_created_at__gte=feed_start,
-                    ),
-                    blocked,
-                    "actor_id",
+                _held_rows(
+                    request.user.id,
+                    narrowing,
+                    readable=readable,
+                    task_kept=task_kept,
+                    lost_ids=lost_ids,
+                    blocked=blocked,
+                    start=feed_start,
                 )
-                .exclude(id__in=lost_ids)
                 .order_by("-ts_created_at", "-id")
                 # As text from the database: it writes an id exactly as `str(UUID)` does, and
                 # thousands of UUID objects were built only to be turned back into strings.
