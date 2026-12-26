@@ -71,9 +71,11 @@ def compose(
     app: str | None = None,
     direct: bool = False,
     team_id=None,
+    silent: bool = False,
 ) -> tuple[bytes, str]:
     """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
-    as on the web; those of one address are grouped. `who`, `app` and `direct`: see above."""
+    as on the web; those of one address are grouped. `who`, `app` and `direct`: see above.
+    `silent`: it is shown without a sound."""
     content = {
         "title": _cut(title, _TITLE_MAX),
         "subtitle": _cut(subtitle, _TITLE_MAX),
@@ -92,7 +94,7 @@ def compose(
         },
         # Lets the app's extension open the seal and write the words before they are shown.
         "mutable-content": 1,
-        "sound": "default",
+        **({} if silent else {"sound": "default"}),
         "thread-id": digest(url),
         **({"badge": badge} if badge is not None else {}),
     }

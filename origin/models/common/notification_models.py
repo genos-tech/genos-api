@@ -173,6 +173,8 @@ class AppPushDevice(models.Model):
     language = models.CharField(max_length=8, default="en")
     # The team the app is signed in to: the icon's number counts this one.
     team_id = models.UUIDField(null=True, blank=True)
+    # The app can join a huddle, so it is told about calls (MIP-4003). An app from before that is not.
+    calls = models.BooleanField(default=False, db_default=False)
     # False when Apple refused the token for this app; registering again turns it back on.
     is_active = models.BooleanField(default=True)
     ts_created_at = models.DateTimeField(auto_now_add=True)

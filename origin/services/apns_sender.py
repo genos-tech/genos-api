@@ -123,7 +123,14 @@ def _post(url: str, headers: dict, payload: bytes) -> httpx.Response:
 
 
 def send_app_push(
-    *, device_pk, token: str, environment: str, topic: str, payload: bytes, collapse_id: str
+    *,
+    device_pk,
+    token: str,
+    environment: str,
+    topic: str,
+    payload: bytes,
+    collapse_id: str,
+    ttl: int = TTL_SECONDS,
 ) -> None:
     """Best-effort single notification. Never raises."""
     global _token
@@ -136,7 +143,7 @@ def send_app_push(
         "apns-topic": topic,
         "apns-push-type": "alert",
         "apns-priority": "10",
-        "apns-expiration": str(int(time.time()) + TTL_SECONDS),
+        "apns-expiration": str(int(time.time()) + ttl),
         **({"apns-collapse-id": collapse_id} if collapse_id else {}),
     }
     close_old_connections()

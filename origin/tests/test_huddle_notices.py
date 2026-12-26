@@ -8,6 +8,7 @@ real ones.
 import time
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest import mock
 
 from django.test import override_settings
@@ -98,14 +99,64 @@ class RingTests(NoticeCase):
         # A ring is useless late, and should wake the phone now.
         self.assertEqual((card["ttl"], card["urgency"]), (huddle_notices.RING_SECONDS, "high"))
 
-    def test_the_phone_app_is_not_told_it_has_no_calls(self):
+    def on_phones(self, *phones, act=None):
+        """What each of these phones of everybody is sent, while `act` runs."""
+        sent = []
         with (
             mock.patch.object(webpush_dispatch, "apns_configured", return_value=True),
-            mock.patch.object(webpush_dispatch.app_push_devices, "reachable") as phones,
+            mock.patch.object(
+                webpush_dispatch.app_push_devices, "reachable", return_value=list(phones)
+            ),
+            mock.patch.object(
+                webpush_dispatch,
+                "_queue_app_pushes",
+                side_effect=lambda told, **words: sent.append((told, words)),
+            ),
         ):
-            self.start()
-        phones.assert_not_called()
+            (act or self.start)()
+        return sent
+
+    def test_a_phone_that_has_calls_rings_and_an_older_app_is_not_told(self):
+        new = SimpleNamespace(calls=True, device_id="phone-new")
+        old = SimpleNamespace(calls=False, device_id="phone-old")
+        ((told, words),) = self.on_phones(new, old)
+        self.assertEqual(told, [new])
+        self.assertEqual(words["title"], f"{self.user.username} is calling you")
+        self.assertEqual(words["category"], "huddle_ring")
+        self.assertEqual((words["silent"], words["ttl"]), (False, huddle_notices.RING_SECONDS))
         self.assertEqual(len(self.to(self.user2)), 1)
+
+    def test_an_older_app_alone_changes_nothing(self):
+        old = SimpleNamespace(calls=False, device_id="phone-old")
+        self.assertEqual(self.on_phones(old), [])
+        self.assertEqual(len(self.to(self.user2)), 1)
+
+    def test_a_group_huddle_makes_no_sound_on_the_phone(self):
+        phone = SimpleNamespace(calls=True, device_id="phone")
+        ((_, words),) = self.on_phones(phone, act=lambda: self.start(chat=self.chat))
+        self.assertEqual(words["category"], "huddle_start")
+        self.assertIs(words["silent"], True)
+
+    def test_the_phone_that_declines_is_not_told_about_it(self):
+        row = self.start()
+        mine = SimpleNamespace(calls=True, device_id="phone-mine")
+        other = SimpleNamespace(calls=True, device_id="phone-other")
+
+        def decline():
+            huddle_notices.acted_on(row.huddle_id, self.user2.pk, "phone-mine")
+            self.committed(huddle_notices.declined, row.huddle_id, self.user2.pk)
+
+        ((told, words),) = self.on_phones(mine, other, act=decline)
+        self.assertEqual(told, [other])
+        self.assertEqual(words["body"], "Declined on another device")
+
+    def test_apple_push_alone_is_enough(self):
+        phone = SimpleNamespace(calls=True, device_id="phone")
+        with (
+            override_settings(WEBPUSH_VAPID_PRIVATE_KEY=""),
+            mock.patch.object(huddle_notices, "apns_configured", return_value=True),
+        ):
+            self.assertEqual(len(self.on_phones(phone)), 1)
 
     def test_the_words_are_in_the_persons_own_language(self):
         self.user2.language = "ja"
@@ -177,7 +228,7 @@ class RingTests(NoticeCase):
         self.hang_up(row)
         self.assertEqual(self.to(self.user2), [])
 
-    def test_without_web_push_nothing_is_scheduled(self):
+    def test_without_any_push_nothing_is_scheduled(self):
         with override_settings(WEBPUSH_VAPID_PRIVATE_KEY=""):
             self.start()
         self.assertEqual(self.cards, [])
