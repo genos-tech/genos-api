@@ -13,7 +13,7 @@
 All of them answer 404 while `HUDDLES_ENABLED` is off, before anything else is looked at.
 
 While `HUDDLES_ONLY_TEAMS` limits huddles to some teams (MIP-3703), all but the webhook also answer 404
-to whoever is not a member of one of them (the web app then shows no headset), join, stay and together answer
+to whoever is not a member of one of them (the web app then shows no headset), join, stay, together and ring answer
 404 in a chat of another team, and live lists only the calls of those teams. The webhook is not
 limited.
 
