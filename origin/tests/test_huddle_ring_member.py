@@ -4,6 +4,7 @@
 tells that person's open app.
 """
 
+import json
 import uuid
 from unittest import mock
 
@@ -245,6 +246,20 @@ class WhoMayRingWhomTests(RingCase):
         for body in ({}, {"userId": "nobody"}, {"userId": 7}, {"userId": str(uuid.uuid4())}):
             answer = self.as_user(self.user).post(ring_url(self.row.huddle_id), body, format="json")
             self.assert_not_found(answer)
+
+    def test_a_body_that_is_not_an_object_is_refused_and_rings_nobody(self):
+        # The app's rule for a JSON body (`object_body`): an empty value reads as `{}`.
+        cases = [([], 404), ("", 404), (0, 404), (False, 404), (None, 404)]
+        target = str(self.user2.pk)
+        cases += [([target], 400), (target, 400), (1, 400), (True, 400)]
+        for body, expected in cases:
+            with self.subTest(body=body):
+                cache.clear()
+                answer = self.as_user(self.user).post(
+                    ring_url(self.row.huddle_id), json.dumps(body), content_type="application/json"
+                )
+                self.assertEqual(answer.status_code, expected)
+        self.assert_silent_to_all()
 
     def test_an_unknown_huddle(self):
         self.assert_not_found(self.ring(huddle_id=uuid.uuid4()))
