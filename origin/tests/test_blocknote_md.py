@@ -509,7 +509,9 @@ class TestInlineMath(SimpleTestCase):
             self.assertLess(time.process_time() - started, 2.0, text[:12])
 
     def test_escaped_dollar_is_literal(self):
-        self.assertEqual(self.content("\\$5 and \\$6"), [_text("\\$5 and \\$6")])
+        # A backslash escape: the dollar is text and the backslash is not (MIP-4011).
+        self.assertEqual(self.content("\\$5 and \\$6"), [_text("$5 and $6")])
+        self.assertEqual(self.content("\\$x$"), [_text("$x$")])
 
     def test_code_span_wins_over_math(self):
         self.assertEqual(self.content("`$x$`"), [_text("$x$", {"code": True})])

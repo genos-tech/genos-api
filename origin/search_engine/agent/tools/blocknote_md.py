@@ -14,6 +14,10 @@ produces for the same input (the frontend's note import uses that
 parser), so a body the agent writes is indistinguishable from one a user
 imported or typed. `blocknote_render.blocks_to_markdown` is the inverse.
 
+A backslash before ASCII punctuation makes that character text (`\\*`, `\\_`,
+`\\[`, `\\#`, `\\\\`, …), except inside code and math, where the backslash
+is part of the source. An `_` inside a bare web address is text too.
+
 Math and diagrams (MIP-1023). The editors have two blocks whose source is
 plain text with a rendered preview (`@blocknote/math-block`,
 `@blocknote/diagram-block`): a fence tagged `math` (GitHub's spelling) or a
@@ -51,6 +55,7 @@ The output is consumed by two places, both of which this shape satisfies:
 from __future__ import annotations
 
 import re
+import string
 import uuid
 from bisect import bisect_left
 from collections import Counter, defaultdict
@@ -82,6 +87,54 @@ _STYLE_ORDER = ("bold", "italic", "strike")
 # literal, so `` `**x**` `` or `` `[a](b)` `` must not become bold or a link.
 # (Code spans, links, bare chips, headings and list items are matched by the
 # linear scanners in `md_linear`: the regexes they replace were quadratic.)
+
+# A character the rules below must read as text stands, while its line is parsed, as one lone
+# surrogate: no stored text can hold one, and no rule takes it for a marker, a space or a letter.
+_ESCAPED = 0xDC00  # typed as `\\X`
+_IN_URL = 0xDD00  # an `_` inside a bare web address
+_AS_TEXT = {base + ord(c): c for base in (_ESCAPED, _IN_URL) for c in string.punctuation}
+# Code, math and link targets keep the backslash as typed.
+_AS_SOURCE = {**_AS_TEXT, **{_ESCAPED + ord(c): "\\" + c for c in string.punctuation}}
+_ESCAPE_RE = re.compile(f"\\\\([{re.escape(string.punctuation)}])")
+_ESCAPED_START_RE = re.compile(f"\\d*\\\\[{re.escape(string.punctuation)}]")
+# Only `_` is kept from pairing inside an address (`__init__.py`): `*` and `~` can be the marker
+# that closes right after one. ASCII, so that an address ends before `。`; the surrogates and
+# `_ATOM` are masked characters of the address itself.
+_BARE_URL_RE = re.compile(r"https?://(?:(?![<>()\[\]`\"])[!-~\udc00-\udfff\ufffc])+")
+# A backslash that would be read as an escape: before punctuation, or ending the text.
+_ACTIVE_BACKSLASH_RE = re.compile(f"\\\\(?=[{re.escape(string.punctuation)}]|$)")
+# Left as they are at the end of an address: an `_` there closes what was opened before it.
+_URL_TAIL = "*_~$.,:;!?'}"
+
+
+def keep_backslashes(text: str) -> str:
+    """`text` put into markdown so that its backslashes are read as typed."""
+    return _ACTIVE_BACKSLASH_RE.sub(r"\\\\", text)
+
+
+def _mask_url(match: re.Match) -> str:
+    url = match[0]
+    body = url.rstrip(_URL_TAIL)
+    return body.replace("_", chr(_IN_URL + ord("_"))) + url[len(body) :]
+
+
+def _mask(text: str, pad: str = "") -> str:
+    """`text` (with no code in it) as the inline rules read it: each `\\X` one character of text,
+    followed by `pad` (`read_as_syntax` keeps the length with it), and each `_` inside a bare
+    web address text too."""
+    escaped = _ESCAPE_RE.sub(lambda m: chr(_ESCAPED + ord(m[1])) + pad, text)
+    return _BARE_URL_RE.sub(_mask_url, escaped)
+
+
+def _unmask(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The finished nodes with each masked character back as itself."""
+    for node in nodes:
+        if node["type"] == "text":
+            node["text"] = node["text"].translate(_AS_TEXT)
+        elif node["type"] == "link":
+            _unmask(node["content"])
+    return nodes
+
 
 # Accept 1–6 `#` (markdown allows h1–h6) but cap the rendered level at 3,
 # which is what BlockNote's default theme supports — a `#### Sub` heading
@@ -462,15 +515,15 @@ def _tokenize_inline(
         return []
     parts: _Parts = []
     cursor = 0
-    for span_start, span_end, code in md_linear.iter_code_spans(text):
-        _collect_links(text[cursor:span_start], resolver, chips, parts)
+    for span_start, span_end, code in md_linear.iter_code_spans(text, escapes=True):
+        _collect_links(_mask(text[cursor:span_start]), resolver, chips, parts)
         # CommonMark strips one space each side so `` `` `x` `` `` can
         # hold a backtick; ordinary spans are unaffected.
         if len(code) > 2 and code.startswith(" ") and code.endswith(" "):
             code = code[1:-1]
         parts.append([_text_node(code, {"code": True})])
         cursor = span_end
-    _collect_links(text[cursor:], resolver, chips, parts)
+    _collect_links(_mask(text[cursor:]), resolver, chips, parts)
     parts = _math_atoms(parts)
 
     line: list[str] = []
@@ -497,7 +550,60 @@ def _tokenize_inline(
             cursor = pos + 1
         if end > cursor:
             out.append(_text_node(run[cursor:end], dict(styles)))
-    return out
+    return _unmask(out)
+
+
+def _markers(run: str) -> set[int]:
+    """The positions of `run` that pair up as emphasis markers, so are not shown as text."""
+    used = set(range(len(run)))
+    for start, end, _ in _format_spans(run):
+        used.difference_update(range(start, end))
+    return used
+
+
+def read_as_syntax(line: str) -> tuple[set[int], set[int], list[tuple[int, int]]]:
+    """How `_tokenize_inline` reads one line, for `blocks_to_markdown` to know what to escape:
+    the positions it takes as syntax, the positions of `*` and `~` it leaves as text (outside
+    code, links and math), and the spans it takes as math."""
+    syntax: set[int] = set()
+    loose: set[int] = set()
+    math: list[tuple[int, int]] = []
+    view = [_ATOM] * len(line)  # what emphasis is matched over; code, links and math stay atoms
+
+    def emphasis(run: str, offset: int, *, own: bool = True) -> None:
+        used = _markers(run)
+        syntax.update(offset + i for i in used)
+        if own:
+            loose.update(offset + i for i, c in enumerate(run) if c in "*~" and i not in used)
+
+    def segment(start: int, end: int) -> None:
+        """A stretch with no code span: links, typed reference tokens, then math."""
+        masked = _mask(line[start:end], pad=_ATOM)
+        plain = list(masked)
+        for link_start, link_end, label, _ in md_linear.iter_links(masked):
+            syntax.add(start + link_start)
+            # A chip's label is the entity's name: a `*` in it is no marker of ours.
+            emphasis(label, start + link_start + 1, own=not label.startswith(("#", "@")))
+            plain[link_start:link_end] = "\n" * (link_end - link_start)  # math stops at it
+        text = "".join(plain)
+        syntax.update(start + at for at, _, _ in md_linear.iter_bare_chips(text))
+        syntax.update(start + m.start() for m in _BARE_TOKEN_RE.finditer(text))
+        for math_start, math_end, _ in _inline_math_spans(text):
+            math.append((start + math_start, start + math_end))
+            syntax.update((start + math_start, start + math_end - 1))
+            plain[math_start:math_end] = "\n" * (math_end - math_start)
+        view[start:end] = [_ATOM if c == "\n" else c for c in plain]
+
+    cursor = 0
+    for start, end, code in md_linear.iter_code_spans(line, escapes=True):
+        ticks = (end - start - len(code)) // 2
+        syntax.update(range(start, start + ticks))
+        syntax.update(range(end - ticks, end))
+        segment(cursor, start)
+        cursor = end
+    segment(cursor, len(line))
+    emphasis("".join(view), 0)
+    return syntax, loose, math
 
 
 def _collect_links(
@@ -515,11 +621,13 @@ def _collect_links(
     A target labelled `@…` or `#…` becomes a chip when the chip
     resolver knows it."""
     cursor = 0
-    for link_start, link_end, label, href in md_linear.iter_links(text):
+    for link_start, link_end, label, target in md_linear.iter_links(text):
         _collect_citation_tokens(text[cursor:link_start], resolver, chips, parts)
+        href, name = target.translate(_AS_SOURCE), label.translate(_AS_TEXT)
+        # The label as written: an escaped `\\@` is text and mentions nobody.
         chip = chips(href) if chips and label.lstrip().startswith(("@", "#")) else None
         if chip:
-            if _is_bare_display_id(label, chip):
+            if _is_bare_display_id(name, chip):
                 _make_compact(chip)
             parts.append([chip])
         elif href.startswith(("http://", "https://", "mailto:")):
@@ -683,7 +791,7 @@ def _collect_citation_tokens(
         return
     found: list[tuple[int, int, list[dict[str, Any]]]] = []
     for chip_start, chip_end, token in md_linear.iter_bare_chips(text) if chips else ():
-        chip = chips(token)
+        chip = chips(token.translate(_AS_SOURCE))
         if chip:
             found.append((chip_start, chip_end, [chip]))
     for m in _DISPLAY_ID_RE.finditer(text) if chips else ():
@@ -696,7 +804,7 @@ def _collect_citation_tokens(
     for m in _BARE_TOKEN_RE.finditer(text) if resolver else ():
         if any(s <= m.start() < e for s, e in taken):
             continue
-        resolved = resolver(m.group(1))
+        resolved = resolver(m.group(1).translate(_AS_SOURCE))
         if resolved:
             # The entity's own name — literal, never emphasis-parsed.
             found.append((m.start(), m.end(), [_link_node(resolved[0], [_text_node(resolved[1])])]))
@@ -920,6 +1028,7 @@ def _math_atoms(parts: _Parts) -> _Parts:
         for start, end, source in _inline_math_spans(part):
             if start > cursor:
                 out.append(part[cursor:start])
+            source = source.translate(_AS_SOURCE)
             out.append([{"type": "math", "props": {}, "content": source}])
             cursor = end
         if cursor < len(part):
@@ -944,6 +1053,34 @@ def _list_item(stripped: str) -> tuple[str, str, dict[str, Any]] | None:
     if numbered is not None:
         return "numberedListItem", numbered, {}
     return None
+
+
+def _without_hard_break(line: str) -> str:
+    """A `\\` ending a line of running text is a line break; `\\\\` there is a backslash."""
+    backslashes = len(line) - len(line.rstrip("\\"))
+    return line[:-1] if backslashes % 2 else line
+
+
+def _opens_code(line: str) -> bool:
+    """Does the line leave a code span open (an odd number of unescaped backticks)?"""
+    return (line.count("`") - line.count("\\`")) % 2 == 1
+
+
+def _keeps_its_line(stripped: str) -> bool:
+    """Is this continuation line escaped so as not to open a block? Its writer means a line that
+    begins with those characters, so the break before it stays."""
+    if not _ESCAPED_START_RE.match(stripped):
+        return False
+    bare = _ESCAPE_RE.sub(r"\1", stripped)
+    return bool(
+        md_linear.match_heading(bare)
+        or _FENCE_RE.match(bare)
+        or _QUOTE_RE.match(bare)
+        or _DIVIDER_RE.match(bare)
+        or _list_item(bare)
+        or bare.startswith("$$")
+        or ("|" in bare and _TABLE_SEPARATOR_RE.match(bare))
+    )
 
 
 def _starts_block(stripped: str, lines: list[str], i: int) -> bool:
@@ -1103,15 +1240,19 @@ def markdown_to_blocks(
 
         # Paragraph: gather until a blank line or a block-starting line.
         list_stack.clear()
-        buf = [stripped.rstrip("\\")]
+        buf = [_without_hard_break(stripped)]
+        in_code = _opens_code(buf[0])
         i += 1
         while i < n and not line_breaks:
             nxt = lines[i].strip()
             if not nxt or _starts_block(nxt, lines, i):
                 break
-            buf.append(nxt.rstrip("\\"))
+            line = _without_hard_break(nxt)
+            # Inside a code span the break is the span's own, which reads it as a space.
+            buf.append(("\n" if not in_code and _keeps_its_line(nxt) else " ") + line)
+            in_code ^= _opens_code(line)
             i += 1
-        blocks.append(_block("paragraph", " ".join(buf), resolver=resolver, chips=chips))
+        blocks.append(_block("paragraph", "".join(buf), resolver=resolver, chips=chips))
 
     return blocks
 
