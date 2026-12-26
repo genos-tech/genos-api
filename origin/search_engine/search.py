@@ -1235,7 +1235,7 @@ def _chats_of_other_teams(team_id, user_id) -> list[str]:
 
 
 # The index rows of a project that a team it is shared with can open: its tasks (their comments
-# are on them) and milestones, and the notes on its tasks (`_NOTE_ENTITY_TYPES`, note_type task).
+# are on them) and milestones, and its notes (`_NOTE_ENTITY_TYPES`, note_type task).
 _PROJECT_ENTITY_TYPES = ("task", "milestone")
 _NOTE_ENTITY_TYPES = ("note", "note_summary")
 
@@ -1258,15 +1258,14 @@ def _projects_of_other_teams(team_id, user_id) -> dict[str, list[int]]:
 
 
 def _shared_project_rows(owner_team_id: str, project_ids: list[int]) -> dict:
-    """The rows of one team's shared projects. A task note is listed on its task, so a note on
-    no task is not among them, nor is a row filed under any other team."""
+    """The rows of one team's shared projects: a row filed under any other team is not among
+    them."""
     project_rows = {"terms": {"entity_type": list(_PROJECT_ENTITY_TYPES)}}
     task_notes = {
         "bool": {
             "filter": [
                 {"terms": {"entity_type": list(_NOTE_ENTITY_TYPES)}},
                 {"term": {"note_type": "task"}},
-                {"exists": {"field": "task_id"}},
             ]
         }
     }
