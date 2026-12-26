@@ -312,6 +312,15 @@ class ArchivedFlagOnRowsTests(BaseAPITestCase):
         self.assertIs(live["archived"], False)
         self.assertIsNone(live["archived_at"])
 
+    def test_project_profile_says_whether_it_is_archived(self):
+        for project, archived in ((self.live, False), (self.old, True)):
+            res = self.client.get(
+                "/api/v2/project/profile/",
+                {"team_id": self.team.team_id, "project_id": project.project_id},
+            )
+            self.assertEqual(res.status_code, 200, res.data)
+            self.assertIs(res.data["archived"], archived)
+
     def test_chat_rows_carry_archived_and_archived_at(self):
         res = self.client.get(
             "/api/v3/channels/",
