@@ -196,6 +196,10 @@ class RouteBodyShapeTests(BaseAPITestCase):
         super().setUp()
         cache.clear()
         self.addCleanup(cache.clear)
+        # Sign in with Apple answers 404 while off, and its switch is read from the environment.
+        patcher = mock.patch("origin.services.apple_signin.is_enabled", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         # Demo sign-in (exempt, probed only for "not a 500") starts a background
         # OpenSearch reindex; nothing here may leave a thread behind.
         patcher = mock.patch("origin.services.demo_seeder.kick_off_demo_reindex")

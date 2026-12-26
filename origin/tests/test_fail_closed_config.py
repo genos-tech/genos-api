@@ -636,6 +636,11 @@ _PUBLIC_DRF = {
     "api/v2/app/session/mfa/passkey/",
     "api/v2/app/session/renew/",
     "api/v2/app/session/end/",
+    # MIP-3489: Sign in with Apple for the phone app. 404 until it is on, refuses a browser,
+    # throttled per IP. Apple's signed token is the credential.
+    "api/v2/app/session/apple/nonce/",
+    "api/v2/app/session/apple/",
+    "api/v2/app/session/apple/create/",
     # MIP-3562: the lowest app version that still works, asked before sign-in. Reads three
     # settings, no database; throttled per IP.
     "api/v2/app/versions/",

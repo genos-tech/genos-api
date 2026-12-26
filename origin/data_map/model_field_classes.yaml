@@ -120,6 +120,11 @@ origin.CreateCorrelation:
   kind: none
   item_id: none
   ts_created_at: none
+origin.AiConsent:
+  user: none
+  agreed: none
+  version: none
+  ts_decided: none
 origin.KnownBrowser:
   id: none
   user: none
