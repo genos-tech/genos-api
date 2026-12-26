@@ -274,7 +274,8 @@ def dismiss(huddle_id, user_id, device_id=None) -> bool:
 
 def missed_huddles(user_id) -> list[dict]:
     """The direct-message huddles of the last day that ended without `user_id`, newest first. Never
-    one from a person they block.
+    one from a person they block, and only while it is the last huddle of its chat: a later one that
+    somebody came into takes its place.
 
     One that everybody has left counts as ended: LiveKit keeps its room a moment, and a page that
     opens then must not find nothing."""
@@ -286,11 +287,15 @@ def missed_huddles(user_id) -> list[dict]:
     if blocked := block_effects.blocked_ids(user_id):
         theirs = theirs.exclude(user_id__in=blocked)
     somebody = HuddleParticipant.objects.filter(huddle_id=OuterRef("pk"), present=True)
+    later = Huddle.objects.filter(
+        Exists(came), channel_id=OuterRef("channel_id"), started_at__gt=OuterRef("started_at")
+    )
     rows = list(
         Huddle.objects.filter(
             Q(ended_at__isnull=False) | ~Exists(somebody),
             ~Exists(came.filter(user_id=user_id)),
             Exists(theirs),
+            ~Exists(later),
             started_at__gte=timezone.now() - MISSED_FOR,
             channel_id__in=chats.values("id"),
         )

@@ -374,8 +374,22 @@ class MissedListTests(HuddleMixin, BaseAPITestCase):
         self.enter(self.user, running)
         self.assertEqual(self.missed(), [])
 
+    def test_a_later_call_in_the_chat_takes_the_missed_ones_place(self):
+        self.call(ago=timedelta(minutes=40))
+        newest = self.call(ago=timedelta(minutes=20))
+        self.assertEqual([m["huddleId"] for m in self.missed()], [str(newest.huddle_id)])
+        # Closing its notice brings no earlier one forward.
+        self.as_user(self.user2).post(dismiss_url(newest.huddle_id))
+        self.assertEqual(self.missed(), [])
+
+    def test_a_later_answered_call_leaves_nothing_missed(self):
+        self.call(ago=timedelta(minutes=40))
+        self.call(answered=True, ago=timedelta(minutes=20))
+        self.assertEqual(self.missed(), [])
+
     def test_at_most_five_newest_first(self):
-        rows = [self.call(ago=timedelta(minutes=60 - n)) for n in range(7)]
+        chats = [self.make_chat(self.user, self.user2, kind=ChannelKind.DM) for _ in range(7)]
+        rows = [self.call(chat, ago=timedelta(minutes=60 - n)) for n, chat in enumerate(chats)]
         self.assertEqual(
             [m["huddleId"] for m in self.missed()],
             [str(r.huddle_id) for r in reversed(rows)][: huddles.MISSED_LIMIT],
