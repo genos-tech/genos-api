@@ -829,7 +829,10 @@ def unpublished_changes(skill: Skill, *, live_text: str | None = None) -> list[s
     if version is None:
         return []
     changed = [name for name in _VERSIONED_FIELDS if getattr(skill, name) != getattr(version, name)]
-    if (live_markdown(skill) if live_text is None else live_text) != version.body_markdown:
+    live = live_markdown(skill) if live_text is None else live_text
+    # A version keeps its text as rendered when it was cut. Its blocks rendered now tell an edit
+    # from a change of rendering.
+    if live != version.body_markdown and live != blocks_to_markdown(version.body):
         changed.append("body_markdown")
     return changed
 

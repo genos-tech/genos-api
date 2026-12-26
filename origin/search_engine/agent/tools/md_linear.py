@@ -17,6 +17,8 @@ The semantics each function reproduces:
 
 - `iter_links`      `\\[([^\\]]+)\\]\\(([^)]+)\\)`               via `finditer`
 - `iter_code_spans` `(`+)(.+?)\\1`                              via `finditer` (`.` is any char but `\\n`)
+                    (`escapes=True` adds what the regex never had: a backslash-escaped backtick
+                    opens nothing)
 - `iter_bare_chips` `\\[((?:user|group|...):[^\\]\\s]+)\\](?!\\()`   via `finditer`
 - `match_heading`   `^(#{1,6})\\s+(.+)$`                        via `match`
 - `match_check`     `^[-*+]\\s+\\[([ xX])\\]\\s+(.*)$`            via `match`
@@ -84,7 +86,15 @@ def iter_bare_chips(text: str) -> Iterator[tuple[int, int, str]]:
             last_end = stop + 1
 
 
-def iter_code_spans(text: str) -> Iterator[tuple[int, int, str]]:
+def _is_escaped(text: str, at: int, floor: int) -> bool:
+    """Is `text[at]` behind an odd number of backslashes, counted back no further than `floor`?"""
+    start = at
+    while start > floor and text[start - 1] == "\\":
+        start -= 1
+    return (at - start) % 2 == 1
+
+
+def iter_code_spans(text: str, *, escapes: bool = False) -> Iterator[tuple[int, int, str]]:
     """`(start, end, code)` of each code span: n backticks, one or more characters (none a newline),
     the same n backticks. The regex takes the longest opener that has a closer, and the nearest
     closer for it; an opener shorter than its run of backticks leaves the rest as the code's start.
@@ -94,6 +104,9 @@ def iter_code_spans(text: str) -> Iterator[tuple[int, int, str]]:
       the k backticks after one code character), so k = (R - 1) // 2 always works for R >= 3;
     - otherwise it closes at the first LATER run on the same line that has at least k backticks,
       and the longest k wins, k <= min(R, longest later run on the line).
+
+    With `escapes`, a run behind an odd number of backslashes (outside an earlier span) cannot open
+    with its first backtick. A closer may be behind any: inside code a backslash is text.
     """
     runs = [(m.start(), m.end()) for m in _BACKTICK_RUN_RE.finditer(text)]
     if not runs:
@@ -120,6 +133,11 @@ def iter_code_spans(text: str) -> Iterator[tuple[int, int, str]]:
             return
         run_start, run_end = runs[index]
         start = max(run_start, pos)
+        if escapes and start == run_start and _is_escaped(text, run_start, pos):
+            start += 1
+            if start == run_end:
+                pos = run_end
+                continue
         length = run_end - start  # R: the backticks left in this run from `start`
         inside = (length - 1) // 2
         k = max(inside, min(length, longest_after[index]))

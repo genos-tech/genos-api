@@ -39,6 +39,7 @@ from origin.models.project.prj_models import ProjectMaster, ProjectTaskTemplate
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.parity import parity_on
 from origin.search_engine.agent.tools.base import ToolError
+from origin.search_engine.agent.tools.blocknote_md import keep_backslashes
 from origin.search_engine.agent.tools.blocknote_render import blocks_to_markdown
 from origin.search_engine.agent.tools.body_limits import check_body_size, check_body_sizes
 from origin.search_engine.agent.tools.builtin_templates import BUILT_IN_TEMPLATES
@@ -69,7 +70,7 @@ def _clean_title(spec: dict[str, Any]) -> str | None:
 
 
 def minimal_body(title: str) -> str:
-    return f"{_MINIMAL_HEADING}\n\n{title}"
+    return f"{_MINIMAL_HEADING}\n\n{keep_backslashes(title)}"
 
 
 def _template_blocks(project: ProjectMaster) -> list[dict[str, Any]] | None:
@@ -119,24 +120,26 @@ def _is_placeholder(block: dict[str, Any]) -> bool:
 
 def templated_body(blocks: list[dict[str, Any]], title: str) -> str:
     """The template as markdown with `title` as the Summary line (see the module docstring)."""
-    title_block = {
-        "type": "paragraph",
-        "content": [{"type": "text", "text": title, "styles": {}}],
-        "children": [],
-    }
     first_heading = next((i for i, b in enumerate(blocks) if b.get("type") == "heading"), None)
     if first_heading is None:
         return minimal_body(title) + "\n\n" + blocks_to_markdown(blocks)
     rest = blocks[first_heading + 1 :]
     if rest and _is_placeholder(rest[0]):
         rest = rest[1:]
-    filled = [*blocks[: first_heading + 1], title_block, *rest]
-    return blocks_to_markdown(filled)
+    # The title goes in as the caller typed it, not escaped like stored text: it is read as the
+    # markdown it always was here, with its backslashes kept.
+    parts = [
+        blocks_to_markdown(blocks[: first_heading + 1]),
+        keep_backslashes(title),
+        blocks_to_markdown(rest),
+    ]
+    return "\n\n".join(p for p in parts if p)
 
 
 def built_in_body(template_id: str, title: str) -> str:
     """A built-in template as markdown: its section headings, with `title` under the first."""
     headings = BUILT_IN_HEADINGS[template_id]
+    title = keep_backslashes(title)
     parts = [f"### {headings[0]}", title, *(f"### {h}" for h in headings[1:])]
     return "\n\n".join(p for p in parts if p)
 
