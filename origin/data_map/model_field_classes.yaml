@@ -125,6 +125,13 @@ origin.AiConsent:
   agreed: none
   version: none
   ts_decided: none
+origin.AppleRevocation:
+  id: none
+  refresh_token_encrypted: none
+  client_id: none
+  attempts: none
+  ts_next_attempt_at: none
+  ts_created_at: none
 origin.KnownBrowser:
   id: none
   user: none

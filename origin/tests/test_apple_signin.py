@@ -5,8 +5,11 @@ the code under test, and the client secret it sends is checked with the public h
 Nothing here talks to Apple.
 """
 
+import io
+import json
 import os
 import time
+from datetime import timedelta
 from unittest.mock import patch
 
 import jwt
@@ -15,14 +18,20 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.management import call_command
+from django.db import transaction
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 
+from origin.models.common.app_session_models import AppSession
+from origin.models.common.apple_revocation_models import AppleRevocation
 from origin.models.common.invite_models import TeamInvite
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import ConnectedAccount
-from origin.services import apple_signin, crypto, passkey_challenges, signup_consent
+from origin.services import apple_signin, crypto, passkey_challenges, recent_auth, signup_consent
 from origin.services.account_deletion import delete_account
 from origin.services.oauth.registry import supported_provider_names
 from origin.tests.test_base import BaseAPITestCase
@@ -128,6 +137,9 @@ class FakeApple:
 
 @override_settings(APP_SESSION_ENABLED=True, APNS_TEAM_ID=TEAM)
 class _Base(BaseAPITestCase):
+    #: Whether the code under test fetches and reads Apple's keys itself.
+    real_keys = False
+
     def setUp(self):
         super().setUp()
         cache.clear()
@@ -143,9 +155,16 @@ class _Base(BaseAPITestCase):
         env.start()
         self.addCleanup(env.stop)
         self.apple = FakeApple()
+        keys = (
+            ()
+            if self.real_keys
+            else (
+                ("origin.services.apple_signin._signing_key", lambda token: APPLE_RSA.public_key()),
+            )
+        )
         for target, fake in (
+            *keys,
             ("origin.services.apple_signin.requests.post", self.apple.post),
-            ("origin.services.apple_signin._signing_key", lambda token: APPLE_RSA.public_key()),
             ("origin.services.apple_signin._spawn", lambda fn: fn()),
             ("origin.services.apple_signin.REVOKE_PAUSE_SECONDS", 0),
             ("origin.views.common.app_apple_views.kick_off_demo_reindex", lambda *a, **k: None),
@@ -473,7 +492,7 @@ class AppleDeletionTests(_Base):
     def test_apple_being_down_does_not_keep_the_account(self):
         user, _ = self.sign_up()
         self.apple.down = True
-        with self.assertLogs("origin.services.apple_signin", "ERROR") as logs:
+        with self.assertLogs("origin.services.apple_signin", "WARNING") as logs:
             self.delete(user)
         self.assertNotIn("apple-refresh-1", "".join(logs.output))
         self.assertFalse(ConnectedAccount.objects.filter(provider="apple").exists())
@@ -481,3 +500,277 @@ class AppleDeletionTests(_Base):
     def test_an_account_without_apple_asks_apple_nothing(self):
         self.delete(User.objects.create_user("lone@example.com", "lone", "pw-123456789!"))
         self.assertEqual(self.apple.revoked, [])
+
+
+@override_settings(PASSKEYS_ENABLED=True)
+class AppleRecentSignInTests(_Base):
+    """A person who has just pressed Apple's button has signed in recently, as with Google."""
+
+    def use(self, access):
+        self.phone.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    def make_key(self, access):
+        self.use(access)
+        response = self.phone.post("/api/v2/api-keys/", {"name": "k"}, format="json")
+        self.phone.credentials()
+        return response
+
+    def assert_just_signed_in(self, session):
+        claim = AccessToken(session["access"])[recent_auth.AUTH_TIME_CLAIM]
+        self.assertLess(abs(time.time() - claim), 30)
+        self.assertNotIn(
+            self.make_key(session["access"]).json().get("code"),
+            (recent_auth.SIGNIN_CODE, recent_auth.PASSKEY_CODE),
+        )
+
+    def test_a_new_account(self):
+        _, session = self.sign_up()
+        self.assert_just_signed_in(session)
+
+    def test_a_returning_person(self):
+        self.sign_up()
+        self.assert_just_signed_in(self.press().json())
+
+    def test_the_time_is_when_apple_confirmed_not_when_the_account_was_made(self):
+        token = self.press().json()["signup_token"]
+        key = apple_signin._SIGNUP_PREFIX + token
+        held = json.loads(crypto.decrypt(apple_signin.throttle_cache(breaker=False).get(key)))
+        held["vouched_at"] -= 400
+        apple_signin.throttle_cache(breaker=False).set(key, crypto.encrypt(json.dumps(held)), 60)
+
+        session = self.create(token).json()
+
+        self.assertEqual(
+            AccessToken(session["access"])[recent_auth.AUTH_TIME_CLAIM], held["vouched_at"]
+        )
+        self.assertEqual(self.make_key(session["access"]).status_code, 403)
+        self.assertEqual(
+            int(AppSession.objects.get().ts_authenticated_at.timestamp()), held["vouched_at"]
+        )
+
+
+class AppleRevocationTests(_Base):
+    """The end of the grant at Apple is kept until Apple has taken it."""
+
+    def delete(self, user):
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_account(user)
+
+    def retry(self, later=timedelta(days=2)):
+        return apple_signin.retry_revocations(now=timezone.now() + later)
+
+    def delete_while_apple_is_down(self):
+        user, _ = self.sign_up()
+        self.apple.down = True
+        with self.assertLogs("origin.services.apple_signin", "WARNING"):
+            self.delete(user)
+        self.apple.down = False
+        return AppleRevocation.objects.get()
+
+    def test_a_grant_apple_took_leaves_nothing_behind(self):
+        user, _ = self.sign_up()
+        self.delete(user)
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", APP)])
+        self.assertFalse(AppleRevocation.objects.exists())
+
+    def test_a_failed_one_is_kept_encrypted_and_tried_again(self):
+        row = self.delete_while_apple_is_down()
+        self.assertEqual((row.attempts, row.client_id), (1, APP))
+        self.assertNotIn("apple-refresh-1", row.refresh_token_encrypted)
+        self.assertGreater(row.ts_next_attempt_at, timezone.now())
+
+        self.assertEqual(self.retry(), 1)
+
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", APP)])
+        self.assertFalse(AppleRevocation.objects.exists())
+
+    def test_it_is_not_tried_before_it_is_due(self):
+        self.delete_while_apple_is_down()
+        self.assertEqual(self.retry(later=timedelta(0)), 0)
+        self.assertEqual(self.apple.revoked, [])
+
+    def test_the_pause_grows_and_ends_at_a_day(self):
+        self.delete_while_apple_is_down()
+        self.apple.down = True
+        pauses, now = [], timezone.now()
+        for _ in range(8):
+            now = AppleRevocation.objects.get().ts_next_attempt_at
+            with self.assertLogs("origin.services.apple_signin", "WARNING"):
+                apple_signin.retry_revocations(now=now)
+            pauses.append(AppleRevocation.objects.get().ts_next_attempt_at - now)
+        self.assertEqual(pauses, sorted(pauses))
+        self.assertEqual(pauses[-1], timedelta(days=1))
+
+    def test_one_that_waited_more_than_a_day_is_an_error(self):
+        self.delete_while_apple_is_down()
+        self.apple.down = True
+        with self.assertLogs("origin.services.apple_signin", "ERROR") as logs:
+            self.retry()
+        self.assertIn("overdue", "".join(logs.output))
+        self.assertNotIn("apple-refresh-1", "".join(logs.output))
+
+    def test_a_restart_before_the_first_try_loses_nothing(self):
+        user, _ = self.sign_up()
+        with patch("origin.services.apple_signin._spawn", lambda fn: None):
+            self.delete(user)
+
+        self.assertEqual(self.retry(later=timedelta(minutes=1)), 1)
+
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", APP)])
+
+    def test_a_deletion_that_is_undone_asks_apple_nothing(self):
+        user, _ = self.sign_up()
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                apple_signin.revoke_for_deletion(user)
+                transaction.set_rollback(True)
+        self.assertFalse(AppleRevocation.objects.exists())
+        self.assertEqual(self.apple.revoked, [])
+
+    def test_two_runs_do_not_send_the_same_one(self):
+        row = self.delete_while_apple_is_down()
+        later = timezone.now() + timedelta(days=2)
+        self.assertTrue(apple_signin._claim(row, now=later))
+        self.assertEqual(apple_signin.retry_revocations(now=later), 0)
+        self.assertEqual(self.apple.revoked, [])
+
+    def test_without_the_key_nothing_is_counted_or_lost(self):
+        self.delete_while_apple_is_down()
+        with patch.dict(os.environ, {"APPLE_SIGNIN_KEY": ""}):
+            with self.assertLogs("origin.services.apple_signin", "ERROR"):
+                self.assertEqual(self.retry(), 0)
+        self.assertEqual(AppleRevocation.objects.get().attempts, 1)
+
+    def test_one_that_cannot_be_read_is_kept_and_does_not_stop_the_others(self):
+        self.delete_while_apple_is_down()
+        AppleRevocation.objects.create(
+            refresh_token_encrypted="not-a-token",
+            client_id=APP,
+            ts_next_attempt_at=timezone.now(),
+        )
+        with self.assertLogs("origin.services.apple_signin", "ERROR") as logs:
+            self.retry()
+        self.assertIn("unreadable", "".join(logs.output))
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", APP)])
+        self.assertEqual(AppleRevocation.objects.get().refresh_token_encrypted, "not-a-token")
+
+    def test_the_schedule_cron_tries_them(self):
+        self.delete_while_apple_is_down()
+        AppleRevocation.objects.update(ts_next_attempt_at=timezone.now())
+        call_command("schedule_tick", stdout=io.StringIO())
+        self.assertEqual(self.apple.revoked, [("apple-refresh-1", APP)])
+        self.assertFalse(AppleRevocation.objects.exists())
+
+    def test_a_dry_run_tries_nothing(self):
+        self.delete_while_apple_is_down()
+        AppleRevocation.objects.update(ts_next_attempt_at=timezone.now())
+        call_command("schedule_tick", "--dry-run", stdout=io.StringIO())
+        self.assertEqual(self.apple.revoked, [])
+
+
+def _jwk(key, kid):
+    return {
+        **jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True),
+        "kid": kid,
+        "use": "sig",
+        "alg": "RS256",
+    }
+
+
+class AppleKeyTests(_Base):
+    """Apple's keys are read for real here, from what `self.published` holds."""
+
+    real_keys = True
+
+    def setUp(self):
+        super().setUp()
+        self.published = json.dumps({"keys": [_jwk(APPLE_RSA, "apple-1")]}).encode()
+        self.fetches = 0
+        self.later = 0.0
+        real_monotonic = time.monotonic
+        for target, fake in (
+            ("urllib.request.OpenerDirector.open", self.open_keys),
+            ("time.monotonic", lambda: real_monotonic() + self.later),
+            ("origin.services.apple_signin._keys", apple_signin._new_keys()),
+        ):
+            patcher = patch(target, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def open_keys(self, request, *args, **kwargs):
+        self.fetches += 1
+        if isinstance(self.published, Exception):
+            raise self.published
+        return io.BytesIO(self.published)
+
+    def test_a_published_key_signs_in_and_is_not_fetched_each_time(self):
+        for _ in range(3):
+            self.assertEqual(self.press().status_code, 200)
+        self.assertEqual(self.fetches, 1)
+
+    def test_a_key_apple_no_longer_publishes_stops_working_within_the_hour(self):
+        self.assertEqual(self.press().status_code, 200)
+        self.published = json.dumps({"keys": [_jwk(OTHER_RSA, "apple-2")]}).encode()
+        self.later = 3601.0
+        with self.assertLogs("origin.views.common.app_apple_views", "WARNING"):
+            response = self.press()
+        self.assertEqual(response.status_code, 400, response.content)
+
+    def test_a_key_that_was_never_published_is_a_refused_token(self):
+        self.published = json.dumps({"keys": [_jwk(OTHER_RSA, "apple-2")]}).encode()
+        with self.assertLogs("origin.views.common.app_apple_views", "WARNING"):
+            self.assertEqual(self.press().json(), {"error": "invalid_grant"})
+
+    def test_a_garbled_answer_is_apples_trouble_not_a_bad_token(self):
+        for answer in (
+            b"<html>error</html>",
+            b"\xff\xfe",
+            b"[]",
+            b"{}",
+            b'{"keys": []}',
+            b'{"keys": "soon"}',
+            b'{"keys": [{"kty": "none"}]}',
+            ConnectionResetError("reset"),
+        ):
+            with self.subTest(answer=answer):
+                self.published = answer
+                with patch("origin.services.apple_signin._keys", apple_signin._new_keys()):
+                    response = self.press()
+                self.assertEqual(
+                    (response.status_code, response.json()),
+                    (503, {"error": "apple_unavailable"}),
+                )
+
+
+class AppleGarbledTokenAnswerTests(_Base):
+    def answered(self, answer):
+        with patch("origin.services.apple_signin.requests.post", lambda *a, **k: answer):
+            return self.press()
+
+    def test_an_answer_that_is_not_what_apple_sends_is_503(self):
+        class NotJson(_Answer):
+            def json(self):
+                raise ValueError("not json")
+
+        complete = {"access_token": "a", "refresh_token": "r", "id_token": "junk"}
+        for answer in (
+            NotJson(200),
+            _Answer(200, ["a"]),
+            _Answer(200, {}),
+            _Answer(200, complete),
+            _Answer(200, {**complete, "id_token": 7}),
+            _Answer(502, ["a"]),
+            _Answer(400, {"error": ["invalid_grant"]}),
+        ):
+            with self.subTest(answer=(answer.status_code, answer.body)):
+                response = self.answered(answer)
+                self.assertEqual(
+                    (response.status_code, response.json()),
+                    (503, {"error": "apple_unavailable"}),
+                )
+
+    def test_a_key_of_ours_that_cannot_sign_is_503_too(self):
+        with patch.dict(os.environ, {"APPLE_SIGNIN_KEY": "not a key"}):
+            with self.assertLogs("origin.services.apple_signin", "WARNING"):
+                response = self.press()
+        self.assertEqual(response.status_code, 503)
