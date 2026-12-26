@@ -12,6 +12,7 @@ from origin.views.utils.note_role import (
     ROLE_OWNER,
     get_effective_role,
     note_exists,
+    note_team_id,
 )
 from origin.views.utils.request_validators import validate_request_data, validate_request_user
 
@@ -133,7 +134,7 @@ class NoteRoleCheckView(AuthenticatedAPIView):
 
         # A note the caller cannot read answers as a note that does not exist (MIP-1497): the
         # 403/404 split let any signed-in user probe which note ids exist. genos-collab treats
-        # 403 and 404 alike, and nothing in the app calls this route.
+        # 403 and 404 alike, and the web app does not call this route.
         role = (
             get_effective_role(request_user_id, note_type, note_id)
             if note_exists(note_type, note_id)
@@ -145,7 +146,12 @@ class NoteRoleCheckView(AuthenticatedAPIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        return Response({"role_id": role}, status=status.HTTP_200_OK)
+        # The team tells the phone app where to open a link to the note (MIP-4014).
+        team_id = note_team_id(note_type, note_id)
+        return Response(
+            {"role_id": role, "team_id": str(team_id) if team_id else None},
+            status=status.HTTP_200_OK,
+        )
 
 
 class NoteRoleListView(AuthenticatedAPIView):

@@ -90,6 +90,7 @@ class TaskCardsViewTests(TestCase):
         self.assertEqual(
             card["project"], {"projectId": self.project.project_id, "projectName": "Cards"}
         )
+        self.assertEqual(card["teamId"], str(self.team.team_id))
         self.assertEqual(
             (card["status"], card["priority"], card["dueDate"]), ("WIP", "High", "2026-12-03")
         )
@@ -99,6 +100,22 @@ class TaskCardsViewTests(TestCase):
         self.assertEqual((len(card["tags"]), card["tagCount"]), (5, 7))
         self.assertTrue(card["excerpt"].startswith("Three plans and a table. xxx"))
         self.assertEqual(len(card["excerpt"]), 160)
+
+    def test_the_team_is_the_projects_and_without_one_the_tasks(self):
+        elsewhere = TeamMaster.objects.create(
+            team_name="Elsewhere", team_email="elsewhere@example.com", owner=self.member
+        )
+        project = ProjectMaster.objects.create(
+            team=elsewhere, project_name="There", owner=self.member
+        )
+        ProjectMembers.objects.create(team=elsewhere, project=project, attendee=self.member)
+        there = self._task("There", project=project)
+        alone = self._task("Alone", project=None, assignee=self.member)
+        cards = self._cards(self.member, [there.task_id, alone.task_id, self.row.task_id])
+        self.assertEqual(
+            [card["teamId"] for card in cards],
+            [str(elsewhere.team_id), str(self.team.team_id), str(self.team.team_id)],
+        )
 
     def test_odd_stored_values_do_not_fail(self):
         task = self._task("Odd", content={"unexpected": 1}, tags={"not": "a list"}, status="")
