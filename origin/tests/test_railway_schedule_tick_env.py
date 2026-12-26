@@ -89,7 +89,11 @@ NOT_READ_BY_A_JOB = {
         GENOS_SKILLS_PUBLIC_REVIEW
     """),
     "an MCP-only tool's switch, read only by the web service's MCP endpoint (MIP-2834)": _names("""
-        AGENT_TRACK_RECORD
+        AGENT_TRACK_RECORD HTML_NOTE_UPLOAD
+    """),
+    "the loader's path: the web service hands it on to the process that decodes an uploaded "
+    "picture (MIP-3919)": _names("""
+        LD_LIBRARY_PATH
     """),
     "the OpenAI key, set on no service any more (MIP-2701): settings still reads it, empty": _names("""
         OPENAI_API_KEY
@@ -102,9 +106,9 @@ NOT_READ_BY_A_JOB = {
         EMAIL_NOTIFICATIONS_ENABLED EMAIL_NOTIFY_AWAY_MINUTES EMAIL_NOTIFY_COOLDOWN_MINUTES
         RESEND_API_KEY
     """),
-    "connecting GitHub and its webhooks (a job only uses a connection that exists)": _names("""
+    "connecting GitHub (a job only uses a connection that exists)": _names("""
         BACKEND_BASE_URL GITHUB_CONNECT_REPO_SCOPE_REMOVED GITHUB_OAUTH_CLIENT_ID
-        GITHUB_OAUTH_CLIENT_SECRET GITHUB_WEBHOOK_SECRET
+        GITHUB_OAUTH_CLIENT_SECRET
     """),
     "the GitHub App, off on the tick (2026-11-27): a scheduled skill's pull request tools use the "
     "member's GitHub OAuth connection": _names("""
@@ -123,6 +127,10 @@ NOT_READ_BY_A_JOB = {
         HUDDLES_TOTAL_MONTHLY_MINUTES HUDDLES_WARN_AT_PERCENT
         LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL THROTTLE_HUDDLE_JOIN
     """),
+    "huddles' limit to some teams (MIP-3703): read only by the web service's huddle routes; the "
+    "check on reminder-tick counts and ends the calls of every team": _names("""
+        HUDDLES_ONLY_TEAMS
+    """),
     "Run now: the web server starts, times and limits its own child process (MIP-2457)": _names("""
         SCHEDULE_RUN_NOW_MAX_PROCS SCHEDULE_RUN_NOW_MODE SCHEDULE_RUN_NOW_TIMEOUT_S
         SCHEDULE_RUN_NOW_PER_HOUR PUBLIC_API_DAILY_RATE
@@ -134,6 +142,10 @@ NOT_READ_BY_A_JOB = {
     """),
     "logs: Railway sets its own, and log shipping is off until set (add it to read a cron's logs)": _names("""
         BETTERSTACK_INGEST_URL BETTERSTACK_SOURCE_TOKEN RAILWAY_ENVIRONMENT RAILWAY_SERVICE_NAME
+    """),
+    "limits and counts of requests to the web service (MIP-3813, MIP-3826); a job answers none": _names("""
+        CONTACT_MAILS_PER_DAY DEMO_SIGNINS_PER_DAY SECURITY_SESSION_CALLS_PER_DAY
+        SECURITY_SESSION_CALLS_PER_HOUR SECURITY_SESSION_MB_PER_DAY SECURITY_SESSION_MB_PER_HOUR
     """),
     "ops alerts, security events and other crons": _names("""
         CREDENTIAL_AUTOSUSPEND_MODE EXTERNAL_CRON_HEARTBEAT_TOKEN OPS_5XX_BURST OPS_ALERT_EMAIL

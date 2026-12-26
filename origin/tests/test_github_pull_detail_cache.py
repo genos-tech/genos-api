@@ -17,7 +17,8 @@ import requests
 from django.core.cache import cache
 from django.utils import timezone
 
-from origin.models.common.user_models import ConnectedAccount, GithubWebhookRegistration
+from origin.models.common.user_models import ConnectedAccount
+from origin.tests.github_app_support import link_app_repo
 from origin.tests.test_github_link_cache_scope import (
     TOK_A,
     TOK_B,
@@ -474,9 +475,7 @@ class TestWhichEventsDropTheDetail(DetailBase):
         self.assertEqual(self.world.calls_by(TOK_A, "pulls"), 0)
 
     def test_the_counter_is_per_repo(self):
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="r1", hook_id=101, registered_by=self.user_a
-        )
+        link_app_repo(self.team, "acme/r1", linked_by=self.user_a)
         self.world.visible_repos.add("acme/r1")
         other = "/api/v2/github/pulls/acme/r1/3/"
         self.detail()
@@ -505,8 +504,8 @@ class TestWhichEventsDropTheDetail(DetailBase):
 
 
 class TestOnlyAPrIsCached(DetailBase):
-    """A path that cannot name a PR goes to GitHub as it always did and is
-    never stored, so no one can fill Redis with keys made of what they type."""
+    """A path that cannot name a PR is refused here: GitHub is not asked, and nothing is
+    stored, so no one can fill Redis with keys made of what they type."""
 
     def test_the_key(self):
         credential = github_views._GithubCredential(self.account_a)
@@ -526,12 +525,13 @@ class TestOnlyAPrIsCached(DetailBase):
             with self.subTest(path=(owner, repo, number)):
                 self.assertIsNone(key(credential, owner, repo, number))
 
-    def test_a_non_numeric_number_is_asked_every_time(self):
-        url = "/api/v2/github/pulls/acme/rocket/abc/"
-        self.assertEqual(self.detail(url=url).status_code, 502)
-        self.world.calls.clear()
-        self.assertEqual(self.detail(url=url).status_code, 502)
-        self.assertEqual(self.world.calls_by(TOK_A, "pr"), 1)
+    def test_a_path_no_pr_can_have_is_never_asked(self):
+        for path in ("acme/rocket/abc", "acme/rocket%3Fx/7", "acme/rocket%23/7", "acme/%2E%2E/7"):
+            with self.subTest(path=path):
+                res = self.detail(url=f"/api/v2/github/pulls/{path}/")
+                self.assertEqual(res.status_code, 502)
+                self.assertEqual(res.data["upstream_status"], 404)
+        self.assertEqual(self.world.calls, [])
 
     def test_leading_zeros_share_the_entry_of_the_number(self):
         self.detail()

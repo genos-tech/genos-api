@@ -49,6 +49,8 @@ dry run); the cron applies one only when its `RETENTION_<NAME>_DAYS` variable is
     its rolling summary by losing the row.
   * `security_event_network` 90 d: `ip` and `user_agent` are blanked; the event itself keeps
     365 d (`prune_security_events`).
+  * `huddles` 90 d after the call ended: the huddle and who was in it (approved 2026-12-24,
+    MIP-3534; the privacy page states this period once huddles are switched on).
   * Stripe: `redact_deleted_stripe_customers` (service `stripe_retention`), after the 7-year
     bookkeeping period. It calls Stripe, so it is its own command, not a policy here.
 
@@ -527,8 +529,10 @@ POLICIES: tuple[Policy, ...] = (
         blank=_blank_security_network,
     ),
     Policy(
-        # No approved period yet (MIP-3530): kept until one is decided and set. The team's minutes
-        # per month are counted elsewhere (`HuddleUsage`, no person and no chat) and stay.
+        # Approved 2026-12-24 (MIP-3534): 90 days after the call ended. The privacy page says so,
+        # so `RETENTION_HUDDLES_DAYS=90` is set on the cron when huddles are switched on. The
+        # team's minutes per month are counted elsewhere (`HuddleUsage`, no person and no chat)
+        # and stay.
         name="huddles",
         description=(
             "A call in a chat, once it ended: when it ran, who was in it and for how long. "
@@ -537,6 +541,7 @@ POLICIES: tuple[Policy, ...] = (
         action=Action.DELETE,
         queryset=_huddles,
         age_field="ended_at",
+        approved_days=90,
     ),
     Policy(
         name="deleted_message_bodies",

@@ -72,6 +72,10 @@ _PUSH_DEFAULTS = {
     # (`ai_app_switches`), which also decides whether the feed row is made at all. Filled in
     # below from that table; `ai_app` is the fallback for an action no rule names.
     "ai_app": True,
+    # A huddle (MIP-3895): the ringing card of a direct message, with its "Missed huddle" after
+    # it, and the quiet card when one starts in any other chat.
+    "huddle_ring": True,
+    "huddle_start": True,
 }
 
 # Fine category -> the coarse-group boolean column that hard-gates it
@@ -103,6 +107,9 @@ _COARSE_FIELD = {
     "todo_reminder": "enable_inbox",
     "task_reminder": "enable_inbox",
     "ai_app": "enable_ai_apps",
+    # Both are about a chat, so the Chats switch turns them off with the messages.
+    "huddle_ring": "enable_chats",
+    "huddle_start": "enable_chats",
 }
 
 # The AI-app switches (MIP-1452): one per action, all under the `enable_ai_apps` group master.

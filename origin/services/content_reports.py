@@ -39,6 +39,7 @@ from origin.models.common.content_report_models import (
     ContentReport,
     ContentReportText,
     ReportAudience,
+    ReportKind,
     ReportOutcome,
     ReportReason,
     ReportStatus,
@@ -92,6 +93,9 @@ def _is_for_support(reason: str) -> bool:
 
 def _audience(item: ReportedItem, reporter, *, reason: str, to_support: bool) -> str:
     if _is_for_support(reason):
+        return ReportAudience.SUPPORT
+    # The team never gets a report of an answer, also when somebody asked for it.
+    if item.kind == ReportKind.ASSISTANT_ANSWER:
         return ReportAudience.SUPPORT
     if to_support or item.team_id is None or item.author_id is None:
         return ReportAudience.SUPPORT
@@ -186,6 +190,18 @@ def _clean_note(note: Any) -> str:
     return note
 
 
+def _add_question(report: ContentReport, question: str) -> None:
+    """The reporter agreed to send the question with an answer they had reported without it."""
+    words = ContentReportText.objects.filter(report=report).first()
+    if words is None or not words.item_copy:
+        return
+    copy = json.loads(words.item_copy)
+    if "question" not in copy:
+        copy["question"] = question
+        words.item_copy = json.dumps(copy, ensure_ascii=False)
+        words.save(update_fields=["item_copy"])
+
+
 def send_report(
     user, *, item: Any, reason: Any, note: Any = None, to_support: bool = False
 ) -> tuple[ContentReport, bool]:
@@ -213,6 +229,8 @@ def send_report(
         if existing is not None:
             existing = mine.select_for_update().get(pk=existing.pk)
             if existing.status == ReportStatus.OPEN:
+                if "question" in found.copy:
+                    _add_question(existing, found.copy["question"])
                 if _is_for_support(reason) and not _is_for_support(existing.reason):
                     _take_reason(existing, user, reason, note)
                 elif audience == ReportAudience.SUPPORT and not goes_to_support(existing):
@@ -347,7 +365,7 @@ def delete_item(user, report_id, *, tell_author: Any = True) -> ContentReport:
         if not deleted:
             details = {"item": "already_gone"}
         elif report.reported_user_id is None:
-            # Our records do not say who wrote it, such as a comment inside a note.
+            # Our records do not say who wrote it, such as an unconfirmed comment in a note.
             details = {"author": "not_known"}
         elif tell_author and report_notices.tell_author(report, by_support=not in_the_team):
             details = {"author": "told"}

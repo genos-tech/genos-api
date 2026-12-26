@@ -1,9 +1,9 @@
 # Ruff config for genos-api (one Django/DRF service: `origin/`, `apis/`).
 # CI runs it in the `backend-django-lint` job of .github/workflows/ci.yml as
-# `ruff check .` (the whole repo, including manage.py, scripts/ and docs/*.py),
-# with the ruff version pinned in requirements-dev.txt (CI reads the pin from
-# that file). That job is report-only: it is not one of the branch ruleset's
-# required checks. CI does not run `ruff format`.
+# `ruff check .` and `ruff format --check .` (the whole repo, including manage.py,
+# scripts/ and docs/*.py; migrations are excluded below), with the ruff version
+# pinned in requirements-dev.txt (CI reads the pin from that file). That job is report-only: it is not one of the branch ruleset's
+# required checks.
 # ruff is a standalone binary and parses 3.12+ syntax regardless of this
 # target-version.
 target-version = "py311"

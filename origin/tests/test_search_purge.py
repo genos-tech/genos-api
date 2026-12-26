@@ -92,9 +92,7 @@ class TestPurgeCore(PurgeTestCase):
             set(RagChunk.objects.values_list("chunk_id", flat=True)),
             {"task:9:title_content"},
         )
-        self.assertEqual(
-            self._bulk_deleted_ids(), {"task:1:title_content", "task:1:comment:2"}
-        )
+        self.assertEqual(self._bulk_deleted_ids(), {"task:1:title_content", "task:1:comment:2"})
 
     def test_purge_chunks_keeps_tracking_rows_on_transport_failure(self):
         self._chunk("task:1:title_content", "task", "task:1")
@@ -150,9 +148,7 @@ class TestSweepOrphans(PurgeTestCase):
         self.assertEqual(stats["purged_by_type"]["task"], 2)
 
     def test_milestone_and_note_liveness(self):
-        project = ProjectMaster.objects.create(
-            team=self.team, project_name="P", owner=self.user
-        )
+        project = ProjectMaster.objects.create(team=self.team, project_name="P", owner=self.user)
         ms = MilestoneMaster.objects.create(team=self.team, project=project, title="ms")
         gone_ms = MilestoneMaster.objects.create(
             team=self.team, project=project, title="x", is_deleted=True
@@ -220,9 +216,7 @@ class TestSweepOrphans(PurgeTestCase):
         )
         # Live root with no live replies: it's a plain main-timeline
         # message now — its old thread entity is dead.
-        plain_root = Message.objects.create(
-            channel=live_ch, sender=self.user, seq=3, body=_bn("p")
-        )
+        plain_root = Message.objects.create(channel=live_ch, sender=self.user, seq=3, body=_bn("p"))
         # Root soft-deleted but a live reply keeps the thread alive.
         anchorless_root = Message.objects.create(
             channel=live_ch,
@@ -271,9 +265,7 @@ class TestSweepOrphans(PurgeTestCase):
         self._chunk("a", "thread_summary", f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{root.id}")
         # No ThreadSummary row for this one.
         other_root = Message.objects.create(channel=ch, sender=self.user, seq=2, body=_bn("o"))
-        self._chunk(
-            "b", "thread_summary", f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{other_root.id}"
-        )
+        self._chunk("b", "thread_summary", f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{other_root.id}")
         # Summary row exists but every message in the thread is deleted.
         dead_root = Message.objects.create(
             channel=ch, sender=self.user, seq=3, body=_bn("x"), deleted_at=timezone.now()
@@ -285,15 +277,11 @@ class TestSweepOrphans(PurgeTestCase):
             thread_id=dead_root.id,
             summary_text="derived from deleted messages",
         )
-        self._chunk(
-            "c", "thread_summary", f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{dead_root.id}"
-        )
+        self._chunk("c", "thread_summary", f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{dead_root.id}")
 
         _, remaining = self._sweep_purged()
 
-        self.assertEqual(
-            remaining, {f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{root.id}"}
-        )
+        self.assertEqual(remaining, {f"thread_summary:{CHAT_TYPE_DM}:{ch.id}:{root.id}"})
 
     def test_todo_and_agent_run_liveness(self):
         # New accounts do not share answers (MIP-2340); this run is a shared one.
@@ -403,9 +391,7 @@ class TestChatChunkerTombstones(BaseAPITestCase):
         ChannelMember.objects.create(channel=self.dm, user=self.user2)
 
     def test_fully_deleted_channel_history_yields_empty_tombstone(self):
-        msg = Message.objects.create(
-            channel=self.dm, sender=self.user, seq=1, body=_bn("secret")
-        )
+        msg = Message.objects.create(channel=self.dm, sender=self.user, seq=1, body=_bn("secret"))
         since = timezone.now()
         msg.deleted_at = timezone.now()
         msg.save(update_fields=["deleted_at", "ts_updated_at"])

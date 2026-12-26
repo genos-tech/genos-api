@@ -12,13 +12,16 @@ Phase 7 adds the pause/resume protocol for tools with
 each /ask/ call; the view prepends the last SESSION_MAX_PRIOR_TURNS
 Q&A pairs into the model context.
 
+While a step takes long the stream also carries empty lines
+(`STREAM_KEEPALIVE_SECONDS`), which are not events.
+
 NDJSON event types emitted:
 
     {"type": "tool_call_start",            "step": N, "tool_name": "...", "arguments": {...}}
     {"type": "tool_call_result",           "step": N, "tool_name": "...", "summary": "...",
                                            "duration_ms": N}
     {"type": "tool_call_error",            "step": N, "tool_name": "...", "error": "...",
-                                           "duration_ms": N}
+                                           "duration_ms": N, "error_code": "..."}
     {"type": "tool_call_pending_approval", "step": N, "tool_name": "...", "arguments": {...},
                                            "approval_token": "<uuid>",
                                            "editable": ["title", ...]}   ← Phase 7
@@ -46,6 +49,7 @@ incrementally; nginx buffering disabled via header.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
@@ -225,7 +229,7 @@ from origin.services.webpush_dispatch import schedule_push_to_user
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.foreign_team_scope import aligned_team
 from origin.views.utils.request_validators import body_object, refuse_non_string_fields
-from origin.views.utils.scope_guards import participates_in_team
+from origin.views.utils.scope_guards import participates_in_live_team, participates_in_team
 
 log = logging.getLogger(__name__)
 
@@ -297,6 +301,13 @@ def _task_session_of(team_id: str, user_id: str, task_id: int) -> AgentSession |
         .order_by("-last_active_at", "-created_at")
         .first()
     )
+
+
+# The conversation an answer belongs to, told with the first byte. `done` says it too, but an answer
+# that is stopped, breaks off, fails or waits for an approval sends no `done`, and the next question
+# would then start a new conversation while the earlier one is still on the screen. A header and not
+# an event: the NDJSON vocabulary is frozen (test_agent_event_contract).
+SESSION_HEADER = "X-Genos-Session"
 
 
 def _get_or_create_session(
@@ -1321,7 +1332,7 @@ class AgentAskView(AuthenticatedAPIView):
         # an aspiration rather than a fact — and the agent surface reads
         # far more than the REST one, through tools whose own ACL notes
         # assume the team is already established.
-        if not participates_in_team(team_id, user_id):
+        if not participates_in_live_team(team_id, user_id):
             if str(team_id) != str(claimed_team):
                 # The team was substituted, not named: refusing it by name would tell the person about a team they
                 # never sent. The restore route answers the task's own words here, and so does this.
@@ -2137,6 +2148,8 @@ class AgentAskView(AuthenticatedAPIView):
         response = StreamingHttpResponse(stream, content_type="application/x-ndjson")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        if session:
+            response[SESSION_HEADER] = str(session.session_id)
         return response
 
 
@@ -2614,8 +2627,9 @@ class AgentDecideView(AuthenticatedAPIView):
             )
 
         # Someone removed from the team since the pause may not act in it (MIP-2613): the
-        # write tools' own checks do not all cover this. The same answer as an ask.
-        if not participates_in_team(run.team_id, run.user_id):
+        # write tools' own checks do not all cover this. The same for a team deleted since
+        # (MIP-3681). The same answer as an ask.
+        if not participates_in_live_team(run.team_id, run.user_id):
             return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
 
         refusal = _approval_gate(run, approval_token)
@@ -2858,6 +2872,8 @@ class AgentDecideView(AuthenticatedAPIView):
         response = StreamingHttpResponse(stream, content_type="application/x-ndjson")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        if run.session_id:
+            response[SESSION_HEADER] = str(run.session_id)
         return response
 
 
@@ -2968,6 +2984,13 @@ def _push_run_complete(run, *, failed: bool) -> None:
 # --------------------------------------------------------------------------- #
 # Shared streaming adapter                                                    #
 # --------------------------------------------------------------------------- #
+
+
+# How long the answer stream may be silent before it says it is alive with one empty
+# line, so that nothing on the way closes it. No event: NDJSON readers skip it.
+STREAM_KEEPALIVE_SECONDS = 15.0
+# The longest the request thread stays, for a reader that has gone, for the step in hand to end.
+SETTLE_WAIT_SECONDS = 120.0
 
 
 def _stream_ndjson(
@@ -3284,6 +3307,64 @@ def _stream_ndjson(
         except Exception:  # noqa: BLE001
             log.exception("Failed to close AgentRun %s", run.run_id)
 
+    def take(event: dict) -> dict:
+        """Count one event of the worker, and return it as the client is to get it."""
+        nonlocal final_status, final_error
+        event_type = event.get("type")
+        if event_type == "answer_delta":
+            text = event.get("text") or ""
+            if text:
+                answer_parts.append(text)
+                _charge_once()
+        elif event_type in ("tool_call_start", "tool_call_pending_approval"):
+            _charge_once()
+            # A run that pauses sends no `done` until the person decides, so what the ask could not use
+            # rides the card's own event too (MIP-1585): the same field, the same kinds, additive, absent
+            # unless something was dropped. `/decide/` repeats it on the `done` of the resumed leg.
+            if event_type == "tool_call_pending_approval" and dropped_references:
+                event = {**event, "dropped_references": list(dropped_references)}
+        elif event_type == "done":
+            final_status = "done"
+            # Inject session_id so the frontend can thread the next ask.
+            if session_id is not None:
+                event = {**event, "session_id": str(session_id)}
+            # Inject run_id so the frontend can attach 👍/👎 feedback to
+            # this turn (F1 — SPOTLIGHT_QUALITY_ARCHITECTURE.md §Q0). The
+            # run row is persisted with this id; the feedback endpoint keys
+            # on it. (The approval path already exposes run_id via the
+            # pending-approval event.)
+            if run is not None:
+                event = {**event, "run_id": str(run.run_id)}
+            # Surface a quota-driven model downgrade so the client can
+            # note it. Rides `done` (not a new event type) to stay within
+            # the frozen NDJSON event vocabulary — see
+            # test_agent_event_contract. Write-tool asks pause before any
+            # `done`, so those runs won't carry the note even though the
+            # swap + charge already happened correctly.
+            if fallback_note is not None:
+                event = {**event, "model_fallback": fallback_note}
+            # What the ask pointed at and could not use (MIP-1058): kinds only, the same word whether
+            # the thing was missing, deleted, unreadable or malformed. Additive on `done` for the same
+            # reason, and absent unless something was dropped. A run that pauses on a write sends no
+            # `done` and so carries no note, as with `model_fallback`.
+            if dropped_references:
+                event = {**event, "dropped_references": list(dropped_references)}
+            # Total response time for this stream, for the client's
+            # "answered in Xs" display. Additive field on `done` (not
+            # a new event type) for the same contract reason as
+            # `model_fallback` above. On a /decide/ resume it covers
+            # the resumed segment only — the wait for the human
+            # approval is deliberately not "generation time".
+            event = {
+                **event,
+                "elapsed_ms": int((time.monotonic() - stream_started) * 1000),
+            }
+        elif event_type == "error":
+            msg = event.get("message") or ""
+            final_error = msg
+            final_status = "step_cap" if "did not reach a final answer" in msg else "error"
+        return event
+
     # CANCELLATION. A client disconnect raises `GeneratorExit` AT the
     # `yield` below — and `GeneratorExit` is a BaseException, so the old
     # `except Exception` around the close block never saw it. The run row
@@ -3297,76 +3378,54 @@ def _stream_ndjson(
     # damage was wasted spend plus a permanently poisoned denominator for
     # every "cost per completed run" figure.
     cancelled = False
+    # True while the empty line of a silent step is being written.
+    saying_alive = False
+    # True once the end marker, the worker's last event, has been read.
+    worker_done = False
     try:
         while True:
-            event = event_q.get()
+            try:
+                event = event_q.get(timeout=STREAM_KEEPALIVE_SECONDS)
+            except queue.Empty:
+                saying_alive = True
+                yield b"\n"
+                saying_alive = False
+                continue
             if event is None:
+                worker_done = True
                 break
-            event_type = event.get("type")
-            if event_type == "answer_delta":
-                text = event.get("text") or ""
-                if text:
-                    answer_parts.append(text)
-                    _charge_once()
-            elif event_type in ("tool_call_start", "tool_call_pending_approval"):
-                _charge_once()
-                # A run that pauses sends no `done` until the person decides, so what the ask could not use
-                # rides the card's own event too (MIP-1585): the same field, the same kinds, additive, absent
-                # unless something was dropped. `/decide/` repeats it on the `done` of the resumed leg.
-                if event_type == "tool_call_pending_approval" and dropped_references:
-                    event = {**event, "dropped_references": list(dropped_references)}
-            elif event_type == "done":
-                final_status = "done"
-                # Inject session_id so the frontend can thread the next ask.
-                if session_id is not None:
-                    event = {**event, "session_id": str(session_id)}
-                # Inject run_id so the frontend can attach 👍/👎 feedback to
-                # this turn (F1 — SPOTLIGHT_QUALITY_ARCHITECTURE.md §Q0). The
-                # run row is persisted with this id; the feedback endpoint keys
-                # on it. (The approval path already exposes run_id via the
-                # pending-approval event.)
-                if run is not None:
-                    event = {**event, "run_id": str(run.run_id)}
-                # Surface a quota-driven model downgrade so the client can
-                # note it. Rides `done` (not a new event type) to stay within
-                # the frozen NDJSON event vocabulary — see
-                # test_agent_event_contract. Write-tool asks pause before any
-                # `done`, so those runs won't carry the note even though the
-                # swap + charge already happened correctly.
-                if fallback_note is not None:
-                    event = {**event, "model_fallback": fallback_note}
-                # What the ask pointed at and could not use (MIP-1058): kinds only, the same word whether
-                # the thing was missing, deleted, unreadable or malformed. Additive on `done` for the same
-                # reason, and absent unless something was dropped. A run that pauses on a write sends no
-                # `done` and so carries no note, as with `model_fallback`.
-                if dropped_references:
-                    event = {**event, "dropped_references": list(dropped_references)}
-                # Total response time for this stream, for the client's
-                # "answered in Xs" display. Additive field on `done` (not
-                # a new event type) for the same contract reason as
-                # `model_fallback` above. On a /decide/ resume it covers
-                # the resumed segment only — the wait for the human
-                # approval is deliberately not "generation time".
-                event = {
-                    **event,
-                    "elapsed_ms": int((time.monotonic() - stream_started) * 1000),
-                }
-            elif event_type == "error":
-                msg = event.get("message") or ""
-                final_error = msg
-                final_status = "step_cap" if "did not reach a final answer" in msg else "error"
-            yield line(event)
+            yield line(take(event))
     except BaseException:
         # GeneratorExit (client gone) or a genuine fault. Either way the
         # consumer is no longer reading, so tell the worker to stop at
         # its next step boundary. Re-raised so Django still tears the
         # response down normally; the `finally` below closes the row.
         cancelled = True
-        cancel_event.set()
+        # Found gone by an empty line, in the middle of a step: act at the next
+        # event, so the step is counted and its spend is recorded before the
+        # request is settled.
+        try:
+            if saying_alive:
+                with contextlib.suppress(queue.Empty):
+                    if (event := event_q.get(timeout=SETTLE_WAIT_SECONDS)) is None:
+                        worker_done = True
+                    else:
+                        take(event)
+        finally:
+            cancel_event.set()
         raise
     finally:
         _close_run(cancelled)
-        _close_spend(cancelled)
+        try:
+            # The request is settled after the worker's last event, so the calls of the step in
+            # hand are on its cost record. What is left is for no reader, and is not counted.
+            until = time.monotonic() + SETTLE_WAIT_SECONDS
+            with contextlib.suppress(queue.Empty):
+                while cancelled and not worker_done:
+                    left = max(until - time.monotonic(), 0)
+                    worker_done = event_q.get(timeout=left) is None
+        finally:
+            _close_spend(cancelled)
 
 
 # --------------------------------------------------------------------------- #
@@ -3506,7 +3565,7 @@ class NoteSummaryView(AuthenticatedAPIView):
         # The tenant check: the caller must take part in the team the body names (the gate `/ask/`
         # has), and the note is looked up only inside it. Anything else is the answer a missing
         # note gets, so neither a team id nor a note id can be probed (MIP-1516).
-        if not participates_in_team(team_id, user_id):
+        if not participates_in_live_team(team_id, user_id):
             return Response({"error": NOTE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
 
         chosen = _resolve_choice_for(request.user)
@@ -3687,6 +3746,11 @@ class ThreadSummaryView(AuthenticatedAPIView):
             )
 
         force = bool(data.get("force_regenerate"))
+
+        # The gate `/ask/` and the note summary have: the summary is metered and its session is
+        # looked up under the team the body names.
+        if not participates_in_live_team(team_id, user_id):
+            return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
 
         # Resolve LLM choice up-front so both the quota key and the
         # actual generation use the same model.
@@ -4862,9 +4926,9 @@ def _pending_card_of(session: AgentSession, run: AgentRun) -> dict[str, Any] | N
     raises: a card that cannot be built costs the buttons, not the whole conversation.
     """
     try:
-        if not participates_in_team(run.team_id, run.user_id) or not session_scope.object_readable(
-            session, run.user_id
-        ):
+        if not participates_in_live_team(
+            run.team_id, run.user_id
+        ) or not session_scope.object_readable(session, run.user_id):
             return None
         step = pending_step_of(run)
         if step is None or run.pending_approval_token is None or _approval_expired(step):

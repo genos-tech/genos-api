@@ -38,13 +38,9 @@ class BackfillPmChannelMembershipTests(TestCase):
             project_system_user=self.user,
         )
         # Signal creates the PM channel on project save.
-        self.channel = Channel.objects.get(
-            project_id=self.project.project_id, kind=ChannelKind.PM
-        )
+        self.channel = Channel.objects.get(project_id=self.project.project_id, kind=ChannelKind.PM)
         # Signal creates the ChannelMember on membership save.
-        ProjectMembers.objects.create(
-            team=self.team, project=self.project, attendee=self.user
-        )
+        ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user)
 
     def _active_member_exists(self) -> bool:
         return ChannelMember.objects.filter(
@@ -96,16 +92,12 @@ class BackfillPmChannelMembershipTests(TestCase):
         ChannelMember.objects.filter(channel=self.channel).delete()
         self.channel.delete()
         self.assertFalse(
-            Channel.objects.filter(
-                project_id=self.project.project_id, kind=ChannelKind.PM
-            ).exists()
+            Channel.objects.filter(project_id=self.project.project_id, kind=ChannelKind.PM).exists()
         )
 
         call_command("backfill_pm_channel_membership")
 
-        channel = Channel.objects.get(
-            project_id=self.project.project_id, kind=ChannelKind.PM
-        )
+        channel = Channel.objects.get(project_id=self.project.project_id, kind=ChannelKind.PM)
         self.assertFalse(channel.is_deleted)
         self.assertEqual(channel.legacy_chat_id, self.project.project_id)
         self.assertTrue(
@@ -126,9 +118,7 @@ class BackfillPmChannelMembershipTests(TestCase):
 
         # Real member repaired; null-attendee row produced no ChannelMember.
         self.assertTrue(self._active_member_exists())
-        self.assertEqual(
-            ChannelMember.objects.filter(channel=self.channel).count(), 1
-        )
+        self.assertEqual(ChannelMember.objects.filter(channel=self.channel).count(), 1)
 
     def test_skips_deleted_project(self):
         deleted_user = User.objects.create_user(
@@ -143,9 +133,7 @@ class BackfillPmChannelMembershipTests(TestCase):
         )
         # Remove the channel the signal may have created so we can assert
         # the backfill does NOT resurrect one for a deleted project.
-        Channel.objects.filter(
-            project_id=deleted_project.project_id, kind=ChannelKind.PM
-        ).delete()
+        Channel.objects.filter(project_id=deleted_project.project_id, kind=ChannelKind.PM).delete()
         ProjectMembers.objects.create(
             team=self.team, project=deleted_project, attendee=deleted_user
         )

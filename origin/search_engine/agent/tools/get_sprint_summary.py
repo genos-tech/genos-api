@@ -28,7 +28,7 @@ from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import open_from_here, read_reach
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.sprint_status import derive_status
 from origin.services.user_time import today_for_user_id
@@ -55,18 +55,18 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # with the same words as one that doesn't exist, so the id can't be probed
     # (this tool is published over MCP, MIP-877). Still a ToolForbidden, so the
     # MCP refusal counter sees the probe.
-    if str(getattr(sprint, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, sprint.team_id, sprint.project_id):
         raise ToolForbidden(not_found)
     if in_deleted_project(sprint):
         # MIP-1621 (flag `AGENT_PARITY_FOLLOWUPS`): a sprint of a soft-deleted project reads as a missing one.
         raise ToolError(not_found)
-    if sprint.project_id not in member_or_owned_project_ids(ctx, with_deleted=True):
+    if sprint.project_id not in read_reach(ctx, with_deleted=True).project_ids:
         raise ToolForbidden(not_found)
 
     today = today_for_user_id(ctx.user_id)
 
     base_qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        team_id=sprint.team_id,
         sprint_id=sprint_id,
         is_deleted=False,
         is_init_task=False,
@@ -79,7 +79,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 "project_id", flat=True
             )
         )
-        rule = ancestor_rule.rule_for_projects(project_ids, ctx.team_id)
+        rule = ancestor_rule.rule_for_projects(project_ids, sprint.team_id)
     counted_qs, sf = ancestor_rule.read_by_rule(base_qs, rule)
 
     annotations: dict[str, Any] = {

@@ -16,19 +16,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db.models import Prefetch, Q
+from django.db.models import Count, Prefetch, Q
 
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneFolder, MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.template_prompts import has_written_body
 from origin.services.task_status_values import UNCOUNTED_STATUSES
 from origin.services.user_time import today_for_user_id
 
 _MAX_LIMIT = 100
+_MAX_OFFSET = 1_000_000  # far past any list; keeps the number one the database can take
 _VALID_STATUSES = {"Open", "WIP", "Blocked", "Pending", "Closed", "Rejected", "Deleted"}
 _CLOSED_STATUSES = ["Closed", "Rejected", "Deleted"]
 
@@ -48,6 +49,42 @@ def _as_status_list(value: Any) -> list[Any]:
     if isinstance(value, str):
         return [value]
     return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def _folders_named(folders: list[MilestoneFolder], wanted: str) -> list[int]:
+    """The ids of the folders `wanted` means: a folder id, else a name in any letter case
+    (the same name may be used in several projects)."""
+    if wanted.isdecimal():
+        by_id = [f.folder_id for f in folders if f.folder_id == int(wanted)]
+        if by_id:
+            return by_id
+    name = wanted.casefold()
+    return [f.folder_id for f in folders if f.name.strip().casefold() == name]
+
+
+def _folder_rows(folders: list[MilestoneFolder]) -> list[dict[str, Any]]:
+    """Each folder with how many milestones it holds, whatever the call's filters. One query."""
+    counts = {
+        row["folder_id"]: row
+        for row in MilestoneMaster.objects.filter(
+            folder_id__in=[f.folder_id for f in folders], is_deleted=False
+        )
+        .values("folder_id")
+        .annotate(
+            total=Count("milestone_id"),
+            open=Count("milestone_id", filter=~Q(status__in=_CLOSED_STATUSES)),
+        )
+    }
+    return [
+        {
+            "folder_id": f.folder_id,
+            "project_id": f.project_id,
+            "name": f.name,
+            "milestones_open": counts.get(f.folder_id, {}).get("open", 0),
+            "milestones_total": counts.get(f.folder_id, {}).get("total", 0),
+        }
+        for f in folders
+    ]
 
 
 def _rollups(milestones: list[MilestoneMaster], rule: Any, today: Any) -> dict[int, dict[str, int]]:
@@ -99,7 +136,8 @@ def _rollups(milestones: list[MilestoneMaster], rule: Any, today: Any) -> dict[i
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     raw_project_id = args.get("project_id")
     scoped_project_ids: set[int] = member_project_ids
@@ -156,11 +194,27 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # within milestones the caller could already see.
         assignee_user_id = str(raw_assignee_user_id)
 
+    wanted_folder = str(blank_to_none(args.get("folder")) or "").strip()
+    # A folder is asked for as a whole, so its default page is the largest one.
+    default_limit = _MAX_LIMIT if wanted_folder else 50
     try:
-        limit = int(args.get("limit", 50))
+        limit = int(args.get("limit", default_limit))
     except (TypeError, ValueError):
-        limit = 50
+        limit = default_limit
     limit = max(1, min(limit, _MAX_LIMIT))
+    try:
+        offset = min(max(0, int(args.get("offset") or 0)), _MAX_OFFSET)
+    except (TypeError, ValueError, OverflowError):
+        raise ToolError(f"`offset` must be an integer (got {args.get('offset')!r}).")
+
+    # The projects' milestone folders (MIP-847), so a folder id has a source:
+    # `manage_milestone` files a milestone by `milestone_folder_id` and
+    # renames / deletes a folder by it.
+    folder_objects = list(
+        MilestoneFolder.objects.filter(project_id__in=scoped_project_ids).order_by(
+            "project_id", "sort_order", "folder_id"
+        )
+    )
 
     qs = (
         MilestoneMaster.objects.select_related("project", "task", "task__project", "folder")
@@ -171,11 +225,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             )
         )
         .filter(
-            team_id=ctx.team_id,
+            reach.rows(),
             project_id__in=scoped_project_ids,
             is_deleted=False,
         )
     )
+    folder_ids: list[int] | None = None
+    if wanted_folder:
+        folder_ids = _folders_named(folder_objects, wanted_folder)
+        qs = qs.filter(folder_id__in=folder_ids)
     if statuses_filter:
         qs = qs.filter(status__in=statuses_filter)
     if assignee_user_id:
@@ -187,12 +245,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # Order: open work first, then by closest due_date, then most recent.
     # `due_date IS NULL` sorts last via Django's `nulls_last` (Postgres).
-    qs = qs.order_by("status", "due_date", "-ts_updated_at")[:limit]
+    # One row more than the page, to know whether there is another.
+    qs = qs.order_by("status", "due_date", "-ts_updated_at", "milestone_id")
 
     rule = None
-    qs = list(qs)
+    qs = list(qs[offset : offset + limit + 1])
+    more = len(qs) > limit
+    qs = qs[:limit]
     if ancestor_rule.enabled():  # MIP-1413: read the tasks by their effective status
-        rule = ancestor_rule.rule_for_projects({m.project_id for m in qs}, ctx.team_id)
+        rule = reach.ancestor_rule({m.project_id for m in qs})
     today = today_for_user_id(ctx.user_id)
     rollups = _rollups(qs, rule, today)
     milestones: list[dict[str, Any]] = []
@@ -247,23 +308,22 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     else:
         summary = "No milestones in scope."
 
-    # The projects' milestone folders (MIP-847), so a folder id has a source:
-    # `manage_milestone` files a milestone by `milestone_folder_id` and
-    # renames / deletes a folder by it.
-    folders = [
-        {"folder_id": f.folder_id, "project_id": f.project_id, "name": f.name}
-        for f in MilestoneFolder.objects.filter(project_id__in=scoped_project_ids).order_by(
-            "project_id", "sort_order", "folder_id"
-        )
-    ]
-
     custom_status.add_to_milestones(milestones)  # MIP-2494 (flag `AGENT_CUSTOM_STATUS`)
-    return {
+    result: dict[str, Any] = {
         "project_id": int(raw_project_id) if raw_project_id is not None else None,
         "milestones": milestones,
-        "folders": folders,
-        "__summary__": summary,
+        "folders": _folder_rows(folder_objects),
     }
+    if folder_ids == []:
+        result["folder_not_found"] = True
+        summary = "No such folder. `folders` lists the folders that exist."
+    if offset:
+        result["offset"] = offset
+    if more:
+        result["next_offset"] = offset + limit
+        summary += " More follow: pass `next_offset` as `offset`."
+    result["__summary__"] = summary
+    return result
 
 
 LIST_MILESTONES = Tool(
@@ -283,8 +343,8 @@ LIST_MILESTONES = Tool(
         "legacy milestones); display_id is that task's display id (PRJ-123), "
         "the name people use for the milestone. Each row also carries its "
         "folder_id, sprint_id and assignee_ids; `folders` lists the milestone "
-        "folders ({folder_id, project_id, name}) of the projects in scope, for "
-        "manage_milestone. Scoped to milestones in projects the "
+        "folders ({folder_id, project_id, name, milestones_open, milestones_total}) "
+        "of the projects in scope, for manage_milestone. Scoped to milestones in projects the "
         "current user is a member of."
     ),
     parameters_schema={
@@ -335,9 +395,17 @@ LIST_MILESTONES = Tool(
                     "uses too); accepted for now. Send `assignee_id`."
                 ),
             },
+            "folder": {
+                "type": "STRING",
+                "description": "Only this folder: name (any case) or folder_id.",
+            },
             "limit": {
                 "type": "INTEGER",
-                "description": f"Max milestones to return (1–{_MAX_LIMIT}). Default 50.",
+                "description": f"Max (1–{_MAX_LIMIT}). Default 50, {_MAX_LIMIT} with `folder`.",
+            },
+            "offset": {
+                "type": "INTEGER",
+                "description": "The previous `next_offset`.",
             },
         },
         "required": [],

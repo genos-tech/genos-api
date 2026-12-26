@@ -2,16 +2,20 @@
 
 import json
 import re
+import time
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from origin.services import throttles
 from origin.views.chat.modules.common.generate_first_line import get as generate_first_line_get
 from origin.views.utils.mention_handler import extractMentionedUsers
 from origin.views.utils.request_validators import validate_request_data, validate_request_user
@@ -438,6 +442,130 @@ class TestEmailVerificationEndpoints(TestCase):
         self.assertTrue(user.is_email_verified)
         self.assertIsNone(user.email_verification_token_hash)
         self.assertIsNone(user.email_verification_token_expires_at)
+
+    def _signin(self, password):
+        return self.client.post(
+            "/api/v2/user/signin/",
+            {"email": "user@example.com", "password": password},
+            format="json",
+        )
+
+    def _choose(self, password, token=None):
+        """Sets the password with the link of the last mail."""
+        if token is None:
+            kwargs = self.mock_send.call_args.kwargs
+            self.assertEqual(kwargs["template_base"], "signup_choose_password")
+            url = kwargs["context"]["choose_url"]
+            self.assertIn("/reset-password?token=", url)
+            token = re.search(r"token=([A-Za-z0-9_\-]+)", url).group(1)
+        return self.client.post(
+            "/api/v2/user/password-reset/confirm/",
+            {"token": token, "new_password": password},
+            format="json",
+        )
+
+    def test_after_a_second_sign_up_the_mail_asks_for_the_password(self):
+        first = self._signup(username="first", password="first-pass-123")
+        self.mock_send.reset_mock()
+        second = self._signup(username="second", password="second-pass-456")
+        self.assertEqual((first.status_code, second.status_code), (201, 201))
+        self.assertEqual(first.data, second.data)
+        self.assertEqual(self.mock_send.call_args.kwargs["context"]["user_name"], "second")
+        user = User.objects.with_email("user@example.com").get()
+        self.assertFalse(user.is_email_verified)
+        self.assertFalse(user.has_usable_password())
+
+        self.assertEqual(self._choose("my-own-pass-789").status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.is_email_verified)
+        self.assertEqual(user.username, "second")
+        for password in ("first-pass-123", "second-pass-456"):
+            self.assertNotEqual(self._signin(password).status_code, 200)
+        self.assertEqual(self._signin("my-own-pass-789").status_code, 200)
+
+    def test_the_link_of_an_earlier_sign_up_stops_working(self):
+        self._signup()
+        earlier = self._extract_token_from_send_call()
+        self._signup(password="second-pass-456")
+        res = self.client.get("/api/v2/user/verify-email/", {"token": earlier})
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(User.objects.with_email("user@example.com").get().is_email_verified)
+
+    def test_a_link_replaced_while_it_is_opened_verifies_nothing(self):
+        self._signup()
+        token = self._extract_token_from_send_call()
+        found = User.objects.with_email("user@example.com").get()
+        self._signup(password="second-pass-456")
+        rows = SimpleNamespace(first=lambda: found)
+        real = User.objects.filter
+        with patch.object(
+            User.objects,
+            "filter",
+            lambda *a, **kw: (
+                rows if "email_verification_token_expires_at__gt" in kw else real(*a, **kw)
+            ),
+        ):
+            res = self.client.get("/api/v2/user/verify-email/", {"token": token})
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(User.objects.with_email("user@example.com").get().is_email_verified)
+
+    def test_asking_for_the_mail_again_still_asks_for_the_password(self):
+        self._signup()
+        self._signup(password="second-pass-456")
+        self.mock_send.reset_mock()
+        self.client.post(
+            "/api/v2/user/verify-email/resend/", {"email": "user@example.com"}, format="json"
+        )
+        self.assertEqual(self._choose("my-own-pass-789").status_code, 200)
+        self.assertEqual(self._signin("my-own-pass-789").status_code, 200)
+
+    def test_one_account_gets_five_verification_mails_an_hour(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self._signup()
+        half_past = SimpleNamespace(
+            time=lambda: 1_800_000_000 // 3600 * 3600 + 1830, monotonic=time.monotonic
+        )
+        with patch.object(throttles, "time", half_past):
+            self.mock_send.reset_mock()
+            for n in range(4):
+                res = self.client.post(
+                    "/api/v2/user/verify-email/resend/",
+                    {"email": "user@example.com"},
+                    format="json",
+                    REMOTE_ADDR=f"192.0.2.{n + 1}",
+                )
+                self.assertEqual(res.status_code, 200)
+            self._signup(password="fifth-pass-123")
+            for ask in (
+                lambda: self._signup(password="sixth-pass-123"),
+                lambda: self.client.post(
+                    "/api/v2/user/verify-email/resend/",
+                    {"email": "user@example.com"},
+                    format="json",
+                    REMOTE_ADDR="192.0.2.9",
+                ),
+            ):
+                self.assertIn(ask().status_code, (200, 201))
+        self.assertEqual(self.mock_send.call_count, 5)
+        # The last mail's link is still the good one.
+        self.assertEqual(self._choose("my-own-pass-789").status_code, 200)
+        self.assertEqual(self._signin("my-own-pass-789").status_code, 200)
+
+    def test_a_sign_up_never_changes_an_account_that_is_in_use(self):
+        """Verified, made with Google, or deleted: the row stays exactly as it was."""
+        self._signup()
+        for fields in (
+            {"is_email_verified": True},
+            {"is_email_verified": False, "primary_auth_provider": "google"},
+            {"is_email_verified": False, "primary_auth_provider": "email", "is_deleted": True},
+        ):
+            with self.subTest(**fields):
+                User.objects.with_email("user@example.com").update(**fields)
+                before = User.objects.with_email("user@example.com").values().get()
+                res = self._signup(username="another", password="another-pass-789")
+                self.assertEqual(res.status_code, 201)
+                self.assertEqual(User.objects.with_email("user@example.com").values().get(), before)
 
     def test_verify_email_invalid_token(self):
         self._signup()

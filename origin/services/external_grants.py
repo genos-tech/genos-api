@@ -100,7 +100,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from origin.models.common.team_models import ExternalGrant, ShareStatus, TeamMaster, TeamMembers
-from origin.services import change_feed
+from origin.services import change_feed, read_scope
 from origin.services.member_roles import (
     EDITOR,
     GUEST,
@@ -1011,6 +1011,12 @@ def external_objects_by_type(
         object_type__in=object_types,
     )
     offered: dict[str, dict[str, ExternalGrant]] = {kind: {} for kind in object_types}
+    key = ("external_reach", str(guest_team_id), str(user_id), tuple(object_types))
+    return read_scope.once(key, lambda: _reach_of(grants, offered, reach, user_id))
+
+
+def _reach_of(grants, offered, reach, user_id) -> dict[str, dict[str, ExternalGrant]]:
+    """The second half of `external_objects_by_type`: of what is offered, what this person holds."""
     for grant in grants:
         key = canonical_object_id(grant.object_type, grant.object_id)
         offered[grant.object_type][key] = grant

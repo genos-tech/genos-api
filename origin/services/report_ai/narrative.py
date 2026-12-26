@@ -181,7 +181,9 @@ def _run(
         out.text = hit  # "" = it had nothing worth saying, cached too
         return out
     if not reason:
-        reason = llm.credit_block(ctx.user_id, ctx.team_id)  # out of AI credits: no call, so no charge
+        reason = llm.credit_block(
+            ctx.user_id, ctx.team_id
+        )  # out of AI credits: no call, so no charge
     if not reason:
         reason = llm.demo_block(ctx.user_id)  # a demo visitor's daily cap (MIP-2364)
     if reason:

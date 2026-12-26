@@ -2,13 +2,17 @@
 
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
 from origin.models.common.notification_models import PushSubscription
 from origin.services import webpush_sender
+from origin.services.credential_revocation import end_all_credentials
 from origin.services.push_endpoints import is_allowed_push_endpoint
 
 from .test_base import BaseAPITestCase
+from .test_end_sessions_MIP3093 import Device
+from .test_mfa import MfaBase
 
 URL = "/api/v2/user/push-subscriptions/"
 ACCEPTED = (
@@ -78,8 +82,9 @@ class PushEndpointAccessTests(BaseAPITestCase):
         row = PushSubscription.objects.create(
             user=self.user, endpoint=endpoint, p256dh="p", auth="a"
         )
-        with mock.patch("pywebpush.webpush") as send, mock.patch.object(
-            webpush_sender, "close_old_connections"
+        with (
+            mock.patch("pywebpush.webpush") as send,
+            mock.patch.object(webpush_sender, "close_old_connections"),
         ):
             webpush_sender.send_web_push(
                 subscription_id=row.pk, endpoint=endpoint, p256dh="p", auth="a", payload={}
@@ -87,3 +92,75 @@ class PushEndpointAccessTests(BaseAPITestCase):
         send.assert_not_called()
         row.refresh_from_db()
         self.assertFalse(row.is_active)
+
+
+class PushEndsWithTheSignInTests(MfaBase):
+    """A browser gets pushes only for as long as the sign-in it registered in."""
+
+    def setUp(self):
+        super().setUp()
+        self.here, self.there = Device(self), Device(self)
+        self.theirs = Device(self, self.user2)
+        for name, device in (("here", self.here), ("there", self.there), ("theirs", self.theirs)):
+            self.register(device, name)
+
+    def register(self, device, name):
+        device.act()
+        res = self.client.post(
+            URL,
+            {"endpoint": f"https://web.push.apple.com/{name}", "p256dh": "p", "auth": "a"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 204)
+
+    def left(self):
+        rows = PushSubscription.objects.values_list("endpoint", flat=True)
+        return {url.rsplit("/", 1)[1] for url in rows}
+
+    def test_a_sign_out_ends_the_pushes_of_that_browser_only(self):
+        self.here.sign_out()
+        self.assertEqual(self.left(), {"there", "theirs"})
+
+    def test_no_browser_is_added_to_a_sign_in_that_has_ended(self):
+        self.here.sign_out()
+        self.here.act()  # its access token still has some minutes
+        res = self.client.post(
+            URL,
+            {"endpoint": "https://web.push.apple.com/late", "p256dh": "p", "auth": "a"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.left(), {"there", "theirs"})
+
+    def test_a_sign_out_after_a_renewal_ends_them_too(self):
+        self.assertEqual(self.here.renew(), 200)
+        self.here.sign_out()
+        self.assertEqual(self.left(), {"there", "theirs"})
+
+    def test_a_replayed_refresh_token_ends_the_pushes_of_that_sign_in(self):
+        old = self.here.refresh
+        self.assertEqual(self.here.renew(), 200)
+        cache.clear()  # the short window in which the old one is still taken is over
+        self.here.refresh = old
+        self.assertEqual(self.here.renew(), 403)
+        self.assertEqual(self.left(), {"there", "theirs"})
+
+    def test_turning_two_factor_on_keeps_only_this_browser(self):
+        self.here.act()
+        self.setup()
+        self.assertEqual(self.enable(self.code()).status_code, 200)
+        self.assertEqual(self.left(), {"here", "theirs"})
+
+    def test_what_ends_every_credential_ends_every_push(self):
+        end_all_credentials(self.user, by="password_reset")
+        self.assertEqual(self.left(), {"theirs"})
+
+    def test_a_browser_that_changes_hands_belongs_to_the_newest_sign_in(self):
+        self.register(self.theirs, "here")
+        self.here.sign_out()
+        self.assertEqual(self.left(), {"here", "there", "theirs"})
+
+    def test_a_sign_out_goes_through_when_the_rows_cannot_be_removed(self):
+        with mock.patch.object(PushSubscription.objects, "filter", side_effect=RuntimeError):
+            self.assertLess(self.here.sign_out(), 300)
+        self.assertEqual(self.here.renew(), 403)

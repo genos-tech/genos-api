@@ -18,16 +18,19 @@ from __future__ import annotations
 from django.core.exceptions import ValidationError
 
 from origin.models.chat.unified_models import Channel, ChannelMember
+from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
+from origin.services.channel_scope import left_the_notes_team
 from origin.views.utils.note_role import get_effective_role
 
 # Distinguishes "caller didn't say" (look it up) from an explicit
 # `folder_id=None` meaning the note is genuinely unfiled.
 _UNSET = object()
 from origin.search_engine.chunkers.base import (
+    CHAT_TYPE_DM,
     CHAT_TYPE_PM,
     NOTE_TYPE_CHAT,
     NOTE_TYPE_PERSONAL,
@@ -265,6 +268,10 @@ def chat_note_acl_user_ids(*, owner_id, chat_type_code: int, channel_id, note_id
     """
     out: set[str] = set()
     out |= chat_acl_user_ids(chat_type_code, channel_id)
+    if chat_type_code == CHAT_TYPE_DM:
+        # A direct chat outlives a team, the team's notes do not (MIP-3736).
+        team_id = ChatNoteMaster.objects.filter(note_id=note_id).values_list("team_id", flat=True)
+        out -= left_the_notes_team(team_id.first(), chat_type_code, out)
     out |= note_grants_user_ids(NOTE_TYPE_CHAT, note_id)
     return out
 

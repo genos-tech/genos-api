@@ -40,7 +40,6 @@ from origin.search_engine.purge import purge_task
 from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.serializers.task.task_serializers import *
 from origin.services import (
-    after_save,
     automation_engine,
     block_effects,
     message_mention_view,
@@ -58,7 +57,6 @@ from origin.services.channel_scope import chat_member_q
 from origin.services.content_filter import REFUSED_STATUS, check_text
 from origin.services.create_correlation import KIND_TASK, create_once
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
-from origin.services.github_webhooks import ensure_webhooks_for_links
 from origin.services.live_projects import not_in_gone_project
 from origin.services.mention_extractor import (
     extract_mention_group_ids,
@@ -388,33 +386,6 @@ def _refuse_milestone_row_move(milestone, project_changed, milestone_id, new_par
     return None
 
 
-def _register_link_webhooks(user, task_id, links, *, team_id):
-    """Register the GitHub webhook for the PR links of a saved task, off the request thread.
-
-    The registration calls GitHub and nothing in the answer depends on it. Call this after the
-    save's own writes (the chat card, the quota count), so none of them waits behind it.
-    """
-    if not links:
-        return
-    # Ids and values only go to the pool's thread, never the request's own user object.
-    user_id = user.id
-
-    def register():
-        logger.info(
-            "task %s: invoking ensure_webhooks_for_links (links_count=%s)",
-            task_id,
-            len(links) if isinstance(links, list) else "non-list",
-        )
-        try:
-            registrar = CustomUser.objects.filter(id=user_id).first()
-            if registrar is not None:
-                ensure_webhooks_for_links(registrar, links, team_id=team_id)
-        except Exception:
-            logger.exception("ensure_webhooks_for_links crashed (swallowed)")
-
-    transaction.on_commit(lambda: after_save.submit(after_save.GITHUB, f"team:{team_id}", register))
-
-
 def _created_task_response(request, task, row, *, team_id, newly_mentioned):
     """The answer of a task create, from the stored task and its serialized `row`."""
     # A guest is told only of the people mentioned directly (MIP-2798).
@@ -742,15 +713,6 @@ class TaskMasterView(AuthenticatedAPIView):
             # scaffold row gets its card when the form's PUT finalizes it.
             if not serializer.instance.is_init_task:
                 post_task_created_card(serializer.instance, actor_id=request.user.id)
-            # Best-effort: if any of the task's links is a GitHub PR URL,
-            # auto-register our webhook on that repo so PR merges sync
-            # back to task status.
-            _register_link_webhooks(
-                request.user,
-                serializer.instance.task_id,
-                data.get("links"),
-                team_id=serializer.instance.team_id,
-            )
             return _created_task_response(
                 request,
                 serializer.instance,
@@ -1460,13 +1422,6 @@ class TaskMasterView(AuthenticatedAPIView):
                 if not task.is_init_task:
                     post_task_created_card(task, actor_id=request.user.id, self_assign=True)
 
-            # Same best-effort webhook registration as the POST path:
-            # whenever a task's links change, scan for new PR URLs and
-            # try to register the webhook for each unseen (owner, repo).
-            _register_link_webhooks(
-                request.user, task.task_id, update_data.get("links"), team_id=task.team_id
-            )
-
             # What a move did that the person who made it is told (MIP-1583, MIP-1597), on a move
             # only: the task notes whose author lost their Owner role because they are not on the
             # destination (a move back writes it again), and how many people who filed a task that
@@ -2047,6 +2002,9 @@ class ChildTaskView(AuthenticatedAPIView):
                 "title",
                 "status",
                 "custom_status_id",
+                "priority",
+                "due_date",
+                "is_milestone",
                 "tags",
                 "root_task_id",
                 "parent_task_id",
@@ -2102,6 +2060,9 @@ class ChildTaskView(AuthenticatedAPIView):
                         "textColor": status_colors["textColor"],
                     },
                     "customStatusId": t["custom_status_id"],
+                    "priority": t["priority"],
+                    "dueDate": t["due_date"],
+                    "isMilestone": bool(t["is_milestone"]),
                     "tags": t["tags"] or [],
                     "parentTaskId": t["parent_task_id"],
                     "rootTaskId": t["root_task_id"],
@@ -2789,6 +2750,23 @@ class GetProjectTasksView(AuthenticatedAPIView):
         )
 
 
+def _ids_reading_as(wanted: frozenset[str], tasks) -> list[int]:
+    """The ids of the live rows of `tasks` that read as one of `wanted`, in two queries."""
+    rows = list(tasks.filter(is_deleted=False).values_list("task_id", "project_id", "status"))
+    verdicts = task_ancestry.ancestor_verdicts(
+        TaskMaster.objects.filter(
+            project_id__in={project_id for _, project_id, _ in rows if project_id is not None},
+            is_deleted=False,
+            is_init_task=False,
+        ).values_list(*task_ancestry.COLUMNS)
+    )
+    return [
+        task_id
+        for task_id, _, own in rows
+        if task_ancestry.effective(own, verdicts.get(task_id)).status in wanted
+    ]
+
+
 class GetMyAssignedTasksView(AuthenticatedAPIView):
     """Tasks assigned to the CALLER in one team.
 
@@ -2796,9 +2774,14 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
     `assignee=`, so any authenticated user could read another member's
     assigned tasks. "My" is now enforced rather than assumed.
 
-    No frontend code calls this route, so there is no client relying on
-    passing somebody else's id; the dashboard's Member's Tasks tab reads
-    the team-wide list and filters client-side.
+    The web app does not call this route (the dashboard's Member's Tasks tab
+    reads the team-wide list and filters client-side); the phone app does.
+
+    `statuses=Open,WIP,...` answers only the tasks that READ as one of these:
+    a task under a finished parent or milestone reads as finished, the rule of
+    every list (`services/task_ancestry`). This list has no parents to apply it
+    to, so it is applied here. Without `statuses` every task comes with its own
+    status, as before.
     """
 
     def get(self, request):
@@ -2817,14 +2800,20 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        task_with_tags = (
-            TaskMaster.objects.filter(
-                _team_task_scope(request.user.id, team_id),
-                assignee=user_id,
-                is_init_task=False,
-            )
-            .select_related("assignee", "team", "project")
-            .prefetch_related("task_tags")
+        try:
+            wanted = parse_statuses(request.GET.get("statuses"))
+        except BadStatuses as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        mine = TaskMaster.objects.filter(
+            _team_task_scope(request.user.id, team_id),
+            assignee=user_id,
+            is_init_task=False,
+        )
+        if wanted is not None:
+            mine = TaskMaster.objects.filter(task_id__in=_ids_reading_as(wanted, mine))
+        task_with_tags = mine.select_related("assignee", "team", "project").prefetch_related(
+            "task_tags"
         )
         response_data = []
         for t in task_with_tags:
@@ -2853,8 +2842,12 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                     "rootTaskId": t.root_task_id,
                     "threadId": t.thread_id,
                     "tags": t.tags or [],
-                    "teamId": t.team.team_id,
-                    "projectId": t.project.project_id,
+                    # Both are SET_NULL: a task outlives its project.
+                    "teamId": t.team_id,
+                    "projectId": t.project_id,
+                    "projectName": t.project.project_name if t.project else None,
+                    "isMilestone": t.is_milestone,
+                    "milestoneId": t.milestone_id,
                 },
             )
 
@@ -2882,6 +2875,8 @@ class TaskAttachmentsView(AuthenticatedAPIView):
             if res:
                 return res
             attached_file, original_name = upload.file, upload.display_name
+            if upload.converted:  # the client's type is that of the file it sent
+                attached_type = upload.mime
 
         # Add only a new attachment
         if attachment_id != "" and int(attachment_id) == -1:
@@ -2900,20 +2895,18 @@ class TaskAttachmentsView(AuthenticatedAPIView):
                 # caches learn of the new file as they do of a delete (MIP-1595).
                 instance = add_attachment(serializer)
 
-                # Echo the bytes back through the FileField's storage API.
-                # The previous `open("." + url.replace("/media/", "/uploads/"))`
-                # only worked when MEDIA_ROOT happened to be `<cwd>/uploads`;
-                # on Railway the volume is mounted elsewhere (DJANGO_MEDIA_ROOT)
-                # so the hand-built path didn't exist and every upload 500'd
-                # AFTER the row + file were already persisted.
-                with instance.attached_file.open("rb") as f:
-                    encoded_file = base64.b64encode(f.read()).decode("utf-8")
-
+                # The file's address, never its bytes: the shape `attachments=meta` reads
+                # (`file`, `file_url`, `name`, `type`). `attached_file` is absolute, so a
+                # page can use it as the file's `src` as it is.
+                path = instance.attached_file.name
                 return Response(
                     {
                         **serializer.data,
-                        "file_base64": encoded_file,
-                        "name": original_name or os.path.basename(instance.attached_file.name),
+                        "attached_file": request.build_absolute_uri(instance.attached_file.url),
+                        "file": path,
+                        "file_url": settings.MEDIA_URL + path,
+                        "name": original_name or os.path.basename(path),
+                        "type": instance.attached_type,
                     },
                     status=status.HTTP_201_CREATED,
                 )
@@ -3777,6 +3770,7 @@ class TaskBodyAttachmentView(AuthenticatedAPIView):
                 "taskBodyAttachmentUrl": serializer.data["body_attachment_url"],
                 "tsCreated": serializer.data["ts_created_at"],
                 "tsUpdated": serializer.data["ts_updated_at"],
+                **upload.said(),
             }
             return Response(res, status=status.HTTP_200_OK)
 

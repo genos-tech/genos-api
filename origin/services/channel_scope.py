@@ -11,8 +11,11 @@ Two parts, kept apart on purpose:
     an active `ChannelMember` row on.
   * `team_scope_q(team_id, user_id)` is which of those belong to a team's chat
     list: the team's own channels, the chats another team shared with it that
-    this person was admitted to, and the PM chat of a project shared with it.
+    this person was admitted to, the PM chat of a project shared with it, and
+    the direct chats whose two people are both on it (MIP-3721).
     It is a `Q` on `Channel` and does not look at membership itself.
+  * `team_activity_q(team_id, user_id)` is the same for the Activity rows of a
+    team's feed: the team's own, and those of its direct chats.
 
 And one rule built from them for the agent's chat tools (MIP-917), because
 "may this person read this chat, in this team?" was being answered three ways:
@@ -32,10 +35,17 @@ from typing import Any
 
 from django.db.models import Count, Exists, F, OuterRef, Q
 
-from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
-from origin.models.common.team_models import ExternalGrant
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelDirectPair,
+    ChannelKind,
+    ChannelMember,
+)
+from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMembers
 from origin.services.external_grants import external_objects_by_type
+from origin.services.live_projects import not_in_gone_project
+from origin.views.utils.scope_guards import on_team_q
 
 
 def user_channels_qs(user):
@@ -72,7 +82,11 @@ def team_scope_q(team_id, user_id) -> Q:
         (ExternalGrant.ObjectType.CHANNEL, ExternalGrant.ObjectType.PROJECT), team_id, user_id
     )
     shared = reach[ExternalGrant.ObjectType.CHANNEL]
-    scope = Q(team_id=team_id)
+    # A direct chat is between two people, and every team they are both on lists it, whichever
+    # one it was started in.
+    scope = Q(team_id=team_id) | Q(
+        kind=ChannelKind.DM, id__in=team_direct_chat_ids(team_id, user_id)
+    )
     if shared:
         scope |= Q(id__in=list(shared.keys()))
     # And the PM chat of a project shared with this team. A project
@@ -87,6 +101,50 @@ def team_scope_q(team_id, user_id) -> Q:
     if shared_projects:
         scope |= Q(kind=ChannelKind.PM, project_id__in=list(shared_projects.keys()))
     return scope
+
+
+def team_direct_chat_ids(team_id, user_id):
+    """The channel ids (a subquery) of `user_id`'s direct chats whose two people are both on
+    `team_id`, a live team: `on_team_q`, the membership a direct chat is started with. A chat with
+    yourself counts you twice, so it is in each of your teams. Empty for a team you are not on,
+    and for no user at all. Takes ids or the objects themselves.
+    """
+    team_id = getattr(team_id, "team_id", team_id)
+    user_id = getattr(user_id, "id", user_id)
+    if not user_id:
+        return ChannelDirectPair.objects.none().values("channel_id")
+    with_the_other = (Q(user_lo=user_id) & on_team_q(team_id, OuterRef("user_hi"))) | (
+        Q(user_hi=user_id) & on_team_q(team_id, OuterRef("user_lo"))
+    )
+    return ChannelDirectPair.objects.filter(
+        with_the_other,
+        on_team_q(team_id, user_id),
+        Exists(TeamMaster.objects.filter(team_id=team_id, is_deleted=False)),
+    ).values("channel_id")
+
+
+def chats_filed_elsewhere(team_id, user_id) -> list[str]:
+    """The ids of the chats `user_id` may read in `team_id` (`readable_chats_qs`) while they are
+    filed under another team: the chats and project chats another team shared with it, and the
+    direct chats it lists. What is kept by team, such as the search index, names these chats
+    apart. A deleted project's chat is left out, as `gone_project_ids` leaves out the team's own.
+    """
+    ids = (
+        readable_chats_qs(team_id, user_id)
+        .filter(not_in_gone_project())
+        .exclude(team_id=team_id)
+        .values_list("id", flat=True)
+    )
+    return [str(pk) for pk in ids]
+
+
+def team_activity_q(team_id, user_id) -> Q:
+    """The `Activity` rows of `user_id`'s that belong in `team_id`'s feed: the team's own, and
+    those of the direct chats it lists (`team_direct_chat_ids`), whose rows are filed under the
+    team the chat was started in. Narrowing only, like `team_scope_q`: apply it to the person's
+    own rows.
+    """
+    return Q(team_id=team_id) | Q(channel_id__in=team_direct_chat_ids(team_id, user_id))
 
 
 def chat_member_q(user_id) -> Q:
@@ -116,6 +174,33 @@ def chat_member_q(user_id) -> Q:
     )
 
 
+def _departed_rows(**which):
+    """The `TeamMembers` rows of people who have LEFT a team: a soft-deleted row, and since then
+    neither the team's owner nor a guest on one of its projects."""
+    back_as_guest = ProjectMembers.objects.filter(
+        attendee_id=OuterRef("attendee_id"), project__team_id=OuterRef("team_id")
+    )
+    return (
+        TeamMembers.objects.filter(is_deleted=True, **which)
+        .exclude(team__owner_id=F("attendee_id"))
+        .exclude(Exists(back_as_guest))
+    )
+
+
+def departures(user_ids, team_ids) -> set[tuple[str, str]]:
+    """The `(user id, team id)` pairs, among these, of a person who has left the team."""
+    rows = _departed_rows(attendee_id__in=list(user_ids), team_id__in=list(team_ids))
+    return {(str(user), str(team)) for user, team in rows.values_list("attendee_id", "team_id")}
+
+
+def left_the_notes_team(team_id, chat_type, user_ids) -> set[str]:
+    """Of `user_ids`, a direct chat's readers, the ones a note of `team_id` in it is closed to:
+    `chat_note_member_q`'s clause for a caller that holds the readers as a set."""
+    if chat_type != ChannelKind.DM or not team_id:
+        return set()
+    return {user for user, _ in departures(user_ids, [team_id])}
+
+
 def chat_note_member_q(user_id) -> Q:
     """The chat notes `user_id` may open by being in their chat: a `Q` on `ChatNoteMaster`.
 
@@ -128,13 +213,23 @@ def chat_note_member_q(user_id) -> Q:
     A note opens when its channel is live, the channel's kind is the `chat_type` the note was
     filed under, and the person is a member of that channel by `chat_member_q` (a project chat is
     read by whoever is ON THE PROJECT: its channel-member row only mirrors that, and a stray row
-    opens nothing). An explicit grant or the note's owner are the note's own ACL, not the chat's:
-    callers add them.
+    opens nothing). A direct chat outlives a team (MIP-3736), a team's notes do not: one filed
+    under a team the person has left (`departures`) is not opened by the chat. An explicit grant
+    or the note's owner are the note's own ACL, not the chat's: callers add them.
 
     Fails closed on no user, as `chat_member_q` does.
     """
+    if not user_id:
+        return Q(pk__in=[])
     live_and_mine = Channel.objects.filter(chat_member_q(user_id), is_deleted=False).values("id")
-    return Q(channel_id__in=live_and_mine) & Q(chat_type=F("channel__kind"))
+    return (
+        Q(channel_id__in=live_and_mine)
+        & Q(chat_type=F("channel__kind"))
+        & ~Q(
+            chat_type=ChannelKind.DM,
+            team_id__in=_departed_rows(attendee_id=user_id).values("team_id"),
+        )
+    )
 
 
 def is_chat_member(channel_id, user_id) -> bool:

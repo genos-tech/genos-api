@@ -14,12 +14,14 @@ import time
 from types import SimpleNamespace
 from unittest import mock
 
+from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import SimpleTestCase
 from django_redis.cache import RedisCache
 from django_redis.exceptions import ConnectionInterrupted
 from rest_framework.settings import api_settings
+from rest_framework.test import APIRequestFactory
 
 from origin.search_engine.agent_views import (
     AgentAskView,
@@ -42,7 +44,7 @@ from origin.services.throttles import (
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.common import auth_views
 from origin.views.common.auth_views import SignInBurstThrottle
-from origin.views.common.team_views import InviteTeamMembersView
+from origin.views.common.team_views import InvitePreviewThrottle, InviteTeamMembersView
 from origin.views.common.user_views import AccountExportView
 from origin.views.task.task_views import TaskDependencyBatchListView
 from origin.views.utils.batch_limits import (
@@ -269,6 +271,24 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
                 self.assertTrue(issubclass(cls, AuthThrottle))
                 self.assertTrue(cls.fail_closed)
 
+    def test_a_caller_with_a_session_counts_by_address_too(self):
+        factory = APIRequestFactory()
+        for cls in (AuthThrottle, *AuthThrottle.__subclasses__(), InvitePreviewThrottle):
+            if cls.get_cache_key not in (
+                AuthThrottle.get_cache_key,
+                InvitePreviewThrottle.get_cache_key,
+            ):
+                continue  # it counts something else, such as the typed address
+            if not (getattr(cls, "rate", None) and getattr(cls, "scope", None)):
+                continue
+            with self.subTest(cls=cls.__name__):
+                request = factory.get("/", REMOTE_ADDR="192.0.2.1")
+                request.user = AnonymousUser()
+                anonymous = cls().get_cache_key(request, None)
+                request.user = self.user
+                self.assertEqual(cls().get_cache_key(request, None), anonymous)
+                self.assertIn("192.0.2.1", anonymous)
+
     def test_sign_in_refuses_when_the_cache_is_down(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         with self.dead_cache(), self.assertLogs("origin.services.throttles", "ERROR") as logs:
@@ -288,6 +308,31 @@ class TestAuthThrottlesFailClosed(_ThrottleCase):
         throttles._trip_breaker()
         body = {"email": "nobody@example.com", "password": "wrong-password"}
         self.assertEqual(self.client.post(_SIGNIN, body, format="json").status_code, 401)
+
+    def test_one_ipv6_network_is_one_caller(self):
+        def statuses(addresses):
+            cache.clear()
+            body = {"email": "nobody@example.com", "password": "x"}
+            return [
+                self.client.post(_SIGNIN, body, format="json", REMOTE_ADDR=a).status_code
+                for a in addresses
+            ]
+
+        with mock.patch.object(SignInBurstThrottle, "rate", "3/min"):
+            same = statuses(f"2001:db8:1:2::{n}" for n in range(1, 5))
+            apart = statuses(f"2001:db8:1:{n}::1" for n in range(1, 5))
+            mapped = statuses(f"::ffff:192.0.2.{n}" for n in range(1, 5))
+        self.assertEqual(same[-1], 429)
+        self.assertNotIn(429, same[:-1] + apart + mapped)
+
+    def test_a_count_a_view_makes_itself(self):
+        over = [throttles.count_use("x", "a", "2/hour") for _ in range(4)]
+        self.assertEqual(over, [-1, 0, 1, 2])
+        self.assertEqual(throttles.count_use("x", "b", "2/hour"), -1)
+        self.now += 3600
+        self.assertEqual(throttles.count_use("x", "a", "2/hour"), -1)
+        with self.dead_cache():
+            self.assertGreater(throttles.count_use("x", "a", "2/hour"), 0)
 
     def test_sign_in_still_counts_when_the_cache_is_up(self):
         body = {"email": "nobody@example.com", "password": "wrong-password"}
@@ -464,8 +509,8 @@ class TestScopedThrottles(_ThrottleCase):
     def test_export_is_throttled(self):
         self.authenticate()
         with mock.patch.object(throttles.ExportThrottle, "rate", "1/hour"):
-            first = self.client.get("/api/v2/user/account/export/")
-            second = self.client.get("/api/v2/user/account/export/")
+            first = self.download_account()
+            second = self.download_account()
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 429)
 

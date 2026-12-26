@@ -41,6 +41,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.team_models import ExternalGrant
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMembers
+from origin.search_engine.agent import chat_target
 from origin.search_engine.agent.model_fence import unfence_arguments
 from origin.search_engine.agent.tools.base import (
     Proposed,
@@ -63,6 +64,7 @@ FLAG = "AGENT_CHAT_WRITE_TOOLS"
 DELETE_FLAG = "AGENT_CHAT_DELETE_TOOL"
 
 SEND, EDIT, DELETE = "send", "edit", "delete"
+TOOL_NAMES = ("send_chat_message", "edit_chat_message", "delete_chat_message")
 
 # How many people the card names; `count` always counts them all.
 NAMES_SHOWN = 5
@@ -101,9 +103,10 @@ SOMEBODY_JOINED = "Somebody joined the chat after the card was shown."
 MORE_TOLD = "More people would be told than the card showed."
 TEXT_CHANGED = "The text was changed after the card was shown."
 
-# A card opened again that no longer holds says why twice: the sentence (`out_of_date`, English, some
-# written for the model) and this code (`out_of_date_code`), which the app writes in the person's
-# language. A code an app does not know shows the sentence.
+# A card opened again that no longer holds, and a refused approval, say why twice: the sentence
+# (English, some written for the model) and this code, which the app writes in the person's language:
+# `out_of_date_code` on the card, `error_code` on the `tool_call_error` event. A code an app does not
+# know shows the sentence. The model reads the sentence alone.
 _REASON_CODES = {
     UNCHECKABLE: "cannot_check",
     CHAT_CHANGED: "chat_changed",
@@ -136,6 +139,18 @@ def _reason_code(sentence: str) -> str:
     if sentence in (NO_GROUP, NO_PERSON):
         return "mention_gone"
     return _REASON_CODES.get(sentence, NOT_POSSIBLE)
+
+
+def error_code(tool_name: str, error: Exception | None = None) -> str | None:
+    """The code of a refused approval, for its event; None for every other tool."""
+    if tool_name not in TOOL_NAMES:
+        return None
+    return getattr(error, "reason_code", None) or NOT_POSSIBLE
+
+
+def refusal_code(tool_name: str, sentence: str) -> str:
+    """The code of a refusal made before any card, for its event."""
+    return _reason_code(sentence) if tool_name in TOOL_NAMES else NOT_POSSIBLE
 
 
 # --------------------------------------------------------------------------- #
@@ -468,6 +483,8 @@ def propose(
     """
     try:
         facts = _facts(action, unfence_arguments(args), ctx)
+        if action == SEND and not again:
+            chat_target.check(facts.channel, facts.title, args.get("body_text"), ctx)
     except ToolError as exc:
         if not again:
             raise
@@ -524,15 +541,18 @@ def _approved_step(tool_name: str, args: dict[str, Any], ctx: ToolContext):
 
 
 def _or_say_nothing_was_done(action: str, step: Callable[[], Any]) -> Any:
-    """`step()`; a refusal, the app's own included, ends with the sentence that nothing was done."""
-    nothing = CARD_IS_OLD.format(done=_DONE[action])
+    """`step()`; a refusal, the app's own included, ends with the sentence that nothing was done,
+    and carries the code of its reason (`reason_code`)."""
     try:
         return step()
     except Http404:
-        raise ToolError(f"{NO_CHAT}{nothing}") from None
+        why, kind = NO_CHAT, ToolError
     except (ToolError, chat_messages.ChatWriteRefused) as exc:
+        why = str(exc)
         kind = ToolForbidden if isinstance(exc, ToolForbidden) else ToolError
-        raise kind(f"{exc}{nothing}") from None
+    refusal = kind(f"{why}{CARD_IS_OLD.format(done=_DONE[action])}")
+    refusal.reason_code = _reason_code(why)
+    raise refusal from None
 
 
 def _send(facts: _Facts, step: Any) -> tuple[Message, list]:

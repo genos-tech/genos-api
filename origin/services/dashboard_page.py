@@ -49,6 +49,7 @@ from html import escape
 from typing import Any, NotRequired, TypedDict
 
 from origin.services import dashboard_strings as words
+from origin.services import report_words
 from origin.services.dashboard_links import is_app_path
 
 MAX_ROWS = 15
@@ -1146,7 +1147,7 @@ def _summary_line(narrative: str) -> str:
     return _t(joint.join(sentences[:2]), 320)
 
 
-def _heading(page: _Page, dash: Dashboard, title: str) -> str:
+def _heading(page: _Page, dash: Dashboard, title: str, subtitle: str) -> str:
     kind, name = dash.get("kind"), dash.get("name")
     eyebrow, heading = "", title
     if kind in ("milestone", "project") and name:
@@ -1154,7 +1155,7 @@ def _heading(page: _Page, dash: Dashboard, title: str) -> str:
         heading = str(name)
     elif kind == "mine" and dash.get("today"):
         heading = page.plain("title_mine")
-    under = _t(dash["subtitle"], 200)
+    under = _t(subtitle, 200)
     if kind in ("milestone", "project", "mine") and dash.get("days") and dash.get("today"):
         under = page.say("last_days", n=dash["days"]) + " · "
         under += page.say("as_of", date=words.day(page.locale, page.today, page.today))
@@ -1166,7 +1167,10 @@ def _heading(page: _Page, dash: Dashboard, title: str) -> str:
 
 def render(dash: Dashboard) -> tuple[str, str, str]:
     page = _Page(dash)
-    title = " ".join(str(dash["title"]).split())[:200] or "Dashboard"
+    # The note's title and summary, in the page's language (the report says the same).
+    said_in = report_words.Words(page.locale)
+    title, subtitle = report_words.dashboard_head(dash, said_in)
+    title = " ".join(str(title).split())[:200] or "Dashboard"
     blocks = [b for b in dash.get("blocks") or [] if isinstance(b, dict)]
     if not blocks:
         blocks = _blocks_from_numbers(dash)
@@ -1221,12 +1225,15 @@ def render(dash: Dashboard) -> tuple[str, str, str]:
         f'<!doctype html><html lang="{page.locale}"{direction}><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
         f"<title>{_t(title, 200)}</title><style>{_CSS}</style></head><body><main>",
-        _heading(page, dash, title),
+        _heading(page, dash, title, subtitle),
         *body,
         f'<p class="note">{_t(note, 300)}</p>' if note else "",
         "</main></body></html>",
     ]
 
-    facts = [f"{s['value']} {s['label']}" for s in dash["stats"][:4]]
-    summary = f"{dash['subtitle']}. " + (", ".join(facts) + "." if facts else "")
+    facts = [report_words.dashboard_stat(dash, s, said_in) for s in dash["stats"][:4]]
+    stop = said_in("full_stop")
+    summary = f"{subtitle}{stop}" + ("" if stop == "。" else " ")
+    if facts:
+        summary += said_in("list_join").join(facts) + stop
     return "".join(parts), title, " ".join(summary.split())[:500]

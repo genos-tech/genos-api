@@ -184,7 +184,12 @@ class CollabAccessCheckTests(BaseAPITestCase):
         return self.client.post(URL + "batch/", {"document_names": names}, format="json")
 
     def test_batch_answers_each_name_as_the_single_check_does(self):
-        names = [f"task-body:{self.task.task_id}", "some-future-surface:1", "nonsense", "my-note:99"]
+        names = [
+            f"task-body:{self.task.task_id}",
+            "some-future-surface:1",
+            "nonsense",
+            "my-note:99",
+        ]
         for user in (self.user, self.outsider):
             res = self._batch(names, user=user)
             self.assertEqual(res.status_code, 200)

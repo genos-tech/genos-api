@@ -29,7 +29,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Case, Count, F, JSONField, Max, Q, Value, When
 from django.utils import timezone
 
 from apis.request_id import describe_exception
@@ -59,17 +59,22 @@ from origin.search_engine.agent.tools.base import (
     ToolError,
     wrap_workspace_content,
 )
-from origin.search_engine.agent.tools.get_my_blockers import GET_MY_BLOCKERS
+from origin.search_engine.agent.tools.get_my_blockers import GET_MY_BLOCKERS, blocked_on_me
 from origin.search_engine.agent.tools.list_calendar_events import LIST_CALENDAR_EVENTS
 from origin.search_engine.agent.tools.list_my_inbox import LIST_MY_INBOX
 from origin.search_engine.agent.tools.list_my_mentions import LIST_MY_MENTIONS
 from origin.search_engine.agent.tools.list_today_todos import LIST_TODAY_TODOS
 from origin.search_engine.agent.tools.list_uncompleted_todos import LIST_UNCOMPLETED_TODOS
 from origin.search_engine.chunkers.base import CHAT_TYPE_LABEL
-from origin.services import block_effects, member_events, note_scope, section_perf
-from origin.services.channel_scope import chat_note_member_q, readable_chats_qs
+from origin.services import block_effects, member_events, note_scope, read_scope, section_perf
+from origin.services.channel_scope import (
+    chat_note_member_q,
+    readable_chats_qs,
+    team_activity_q,
+)
 from origin.services.history_words import HistoryWords
 from origin.services.plain_text import body_text, message_text
+from origin.services.task_fields import TASK_BODY_FIELDS
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import zone_for_user_id
 
@@ -281,7 +286,9 @@ class _Names:
     not see stays "someone": a name is not given away."""
 
     def __init__(self, ctx: ToolContext) -> None:
-        self._access = LabelAccess(ctx)
+        # One access object for the whole briefing: each section used to ask for the member's
+        # projects again (MIP-3854).
+        self.access = LabelAccess(ctx, remember_tasks=True)
         self._wanted: set[str] = set()
         self._slots: list[tuple[dict[str, Any], str, str]] = []
 
@@ -292,7 +299,7 @@ class _Names:
             self._slots.append((holder, key, str(raw)))
 
     def fill(self) -> None:
-        names = self._access.usernames(self._wanted) if self._wanted else {}
+        names = self.access.usernames(self._wanted) if self._wanted else {}
         for holder, key, raw in self._slots:
             if raw in names:
                 holder[key] = wrap_workspace_content(names[raw])
@@ -306,6 +313,12 @@ def _short(value: Any, limit: int = 60) -> str:
 def _snippet(text: str) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= SNIPPET_CHARS else text[: SNIPPET_CHARS - 1] + "…"
+
+
+def _words_later(read: Callable[[Any], str], source: Any) -> Callable[[], str]:
+    """An event's words, read when it is shown: `_finish_items` keeps a few events of many, and
+    reading a rich body costs processor time (MIP-3854)."""
+    return lambda: _snippet(read(source))
 
 
 # --------------------------------------------------------------------------- #
@@ -431,6 +444,28 @@ def _heat_of(events: list[dict[str, Any]]) -> int:
     return sum(HEAT.get(e["kind"], 1) for e in events if not e.get("automated"))
 
 
+def history_rows(rows_qs, fetch: Callable[[Any], list] = list) -> list[TaskActivity]:
+    """The `TaskActivity` rows of `rows_qs`, without the description a rewrite kept.
+
+    A description edit by an agent or an API key keeps the whole body it replaced in
+    `old_value`, so that it can be put back (`task_body_restore`). No line made from a history
+    row shows that text, and reading it with hundreds of rows is megabytes (MIP-3854): on a
+    description edit `old_value` is None here, and on every other row it is the row's own.
+    `fetch` runs the query, for a caller that cuts it its own way."""
+    rows = fetch(
+        rows_qs.defer("old_value").annotate(
+            shown_old_value=Case(
+                When(action_type=TaskActivityActionType.DESCRIPTION, then=Value(None)),
+                default=F("old_value"),
+                output_field=JSONField(),
+            )
+        )
+    )
+    for row in rows:
+        row.old_value = row.shown_old_value
+    return rows
+
+
 def _requested_task_ids(
     ctx: ToolContext, win: Window, project_id: int | None, held_ids: Any
 ) -> set[int]:
@@ -500,7 +535,7 @@ def _changed_tasks(
     # above all), not the work, which stays with the people who hold the task.
     requested = _requested_task_ids(ctx, win, project_id, mine_ids)
 
-    activities = list(
+    activities = history_rows(
         TaskActivity.objects.filter(
             Q(task_id__in=mine_ids)
             | Q(task_id__in=requested, action_type=TaskActivityActionType.STATUS),
@@ -512,7 +547,8 @@ def _changed_tasks(
         .exclude(action_type__in=_COMMENT_ACTIONS)
         # Nobody to credit for "created it": automation and imports, not news.
         .exclude(actor__isnull=True, action_type=TaskActivityActionType.CREATED)
-        .order_by("-ts_created_at")[:EVENT_POOL]
+        .order_by("-ts_created_at"),
+        lambda qs: list(qs[:EVENT_POOL]),
     )
     comments = list(
         block_effects.not_from(
@@ -528,7 +564,7 @@ def _changed_tasks(
         .order_by("-ts_sent_at")[:EVENT_POOL]
     )
     candidate_ids = {a.task_id for a in activities} | {c.task_id for c in comments}
-    readable = LabelAccess(ctx).tasks(candidate_ids)
+    readable = names.access.tasks(candidate_ids, listing=True)
 
     by_task: dict[int, list[dict[str, Any]]] = {}
     words = activity_words(ctx, [a for a in activities if a.task_id in readable], viewer_id=me)
@@ -546,7 +582,7 @@ def _changed_tasks(
                     "_actor": c.sender_id,
                     "summary": "commented",
                     "_data": {"code": "comment"},
-                    "_text": _snippet(body_text(c.comment_body)),
+                    "_text": _words_later(body_text, c.comment_body),
                 }
             )
     items = []
@@ -630,7 +666,7 @@ def _changed_threads(ctx: ToolContext, win: Window, names: _Names) -> list[dict[
                 "_actor": m.sender_id,
                 "summary": "replied",
                 "_data": {"code": "reply"},
-                "_text": _snippet(message_text(m)),
+                "_text": _words_later(message_text, m),
             }
         )
     for thread in threads.values():
@@ -799,26 +835,26 @@ def _changed_notes(ctx: ToolContext, win: Window, names: _Names) -> list[dict[st
             scope, team_id=team, ts_updated_at__gte=win.since, ts_updated_at__lte=win.until
         )
         .exclude(editor_id=me)
+        .defer("body")  # who edited which note: never what it says
         .order_by("-ts_updated_at")[:EVENT_POOL]
     )
     # Task notes the caller does not own (or no longer can open as their author): asked once per
     # note, newest activity first.
-    foreign = {
-        n.note_id: n
-        for n in TaskNoteMaster.objects.filter(
-            note_id__in={v.note_id for v in versions if v.note_type == 2}
-        ).exclude(note_id__in=own_task_notes.values("note_id"))
-    }
-    may_read: dict[int, bool] = {}
+    foreign = set(
+        TaskNoteMaster.objects.filter(note_id__in={v.note_id for v in versions if v.note_type == 2})
+        .exclude(note_id__in=own_task_notes.values("note_id"))
+        .values_list("note_id", flat=True)
+    )
+    # The newest `HELD_NOTES_CHECKED` of them are asked about, all at once: one by one it was
+    # two queries a note (MIP-3854). The batch rule is `_may_read_note`'s (a test pins them).
+    checked = list(
+        dict.fromkeys(v.note_id for v in versions if v.note_type == 2 and v.note_id in foreign)
+    )[:HELD_NOTES_CHECKED]
+    may_read = note_scope.readable_notes(ctx, [(2, note_id) for note_id in checked])
     notes: dict[tuple[int, int], dict[str, Any]] = {}
     for v in versions:
-        if v.note_type == 2 and v.note_id in foreign:
-            if v.note_id not in may_read:
-                may_read[v.note_id] = len(may_read) < HELD_NOTES_CHECKED and _may_read_note(
-                    ctx, 2, foreign[v.note_id]
-                )
-            if not may_read[v.note_id]:
-                continue
+        if v.note_type == 2 and v.note_id in foreign and (2, v.note_id) not in may_read:
+            continue
         key = (v.note_type, v.note_id)
         note = notes.setdefault(
             key,
@@ -873,8 +909,8 @@ def _finish_items(
             }
             if structured and e.get("_data"):
                 event["data"] = e["_data"]
-            if e.get("_text"):
-                event["text"] = wrap_workspace_content(e["_text"])
+            if "_text" in e and (text := e["_text"]()):
+                event["text"] = wrap_workspace_content(text)
             if e.get("automated"):
                 event["automated"] = True
             if e.get("_label"):
@@ -954,17 +990,20 @@ def _my_active_tasks(ctx: ToolContext, project_id: int | None = None):
         )
         .exclude(status__in=_ACTIVE_TASK_EXCLUDE)
         .select_related("project")
+        .defer(*TASK_BODY_FIELDS)
     )
     qs = qs.filter(project_id=project_id) if project_id is not None else qs
-    from origin.services.task_ancestry import effective_statuses  # noqa: PLC0415
+    from origin.services.task_ancestry import effective_statuses_of  # noqa: PLC0415
 
-    closed_above = [
-        task_id
-        for task_id, found in effective_statuses(
-            list(qs.values_list("task_id", flat=True)), ctx.team_id
-        ).items()
-        if found.closed_by_ancestor_id is not None
-    ]
+    # Asked three times by one briefing (the agenda, the suggestions): worked out once.
+    closed_above = read_scope.once(
+        ("closed_above", str(ctx.team_id), str(ctx.user_id), project_id),
+        lambda: [
+            task_id
+            for task_id, found in effective_statuses_of(qs, ctx.team_id).items()
+            if found.closed_by_ancestor_id is not None
+        ],
+    )
     return qs.exclude(task_id__in=closed_above) if closed_above else qs
 
 
@@ -1014,7 +1053,13 @@ def _calendar_today(ctx: ToolContext, now: datetime, zone) -> dict[str, Any]:
 
 
 def agenda(
-    ctx: ToolContext, now: datetime, zone, project_id: int | None, *, calendar: bool = True
+    ctx: ToolContext,
+    now: datetime,
+    zone,
+    project_id: int | None,
+    *,
+    calendar: bool = True,
+    todos_too: bool = True,
 ) -> dict[str, Any]:
     today = now.astimezone(zone).date()
     due = list(
@@ -1024,10 +1069,14 @@ def agenda(
     )
     overdue = [t for t in due if t.due_date < today]
     due_today = [t for t in due if t.due_date == today]
-    todos = LIST_TODAY_TODOS.run({}, ctx)
+    todos = LIST_TODAY_TODOS.run({}, ctx) if todos_too else {}
     earlier = [
         i
-        for i in LIST_UNCOMPLETED_TODOS.run({"date_range_days": 14}, ctx).get("items", [])
+        for i in (
+            LIST_UNCOMPLETED_TODOS.run({"date_range_days": 14}, ctx).get("items", [])
+            if todos_too
+            else []
+        )
         if i.get("local_date") and i["local_date"] < today.isoformat()
     ]
     return {
@@ -1079,27 +1128,33 @@ def _chat_mentions(ctx: ToolContext, now: datetime) -> list[dict[str, Any]]:
         return []
     chat_ids = {m["chat_id"] for m in mentions}
     oldest = min(m["ts"] for m in mentions if m.get("ts"))
-    mine = list(
-        Message.seen_by(ctx.user_id)
+    threads = {m.get("thread_id") for m in mentions}
+    in_those = Q(thread_root_id__in=[t for t in threads if t])
+    if None in threads:
+        in_those |= Q(thread_root_id__isnull=True)
+    # The newest thing the caller said in each of those places. A busy member's own messages since
+    # the oldest mention are thousands of rows, and only the newest per place decides (MIP-3854).
+    said_last = {
+        (
+            str(row["channel_id"]),
+            str(row["thread_root_id"]) if row["thread_root_id"] else None,
+        ): row["last"]
+        for row in Message.seen_by(ctx.user_id)
         .filter(
+            in_those,
             sender_id=ctx.user_id,
             deleted_at__isnull=True,
             channel_id__in=chat_ids,
             ts_sent_at__gte=oldest,
         )
-        .values("channel_id", "thread_root_id", "ts_sent_at")
-    )
+        .values("channel_id", "thread_root_id")
+        .annotate(last=Max("ts_sent_at"))
+        .order_by()
+    }
 
     def answered(mention: dict[str, Any]) -> bool:
-        thread = mention.get("thread_id")
-        for m in mine:
-            if str(m["channel_id"]) != mention["chat_id"]:
-                continue
-            if (str(m["thread_root_id"]) if m["thread_root_id"] else None) != thread:
-                continue
-            if m["ts_sent_at"].isoformat() > mention["ts"]:
-                return True
-        return False
+        last = said_last.get((mention["chat_id"], mention.get("thread_id")))
+        return last is not None and last.isoformat() > mention["ts"]
 
     return [
         {
@@ -1131,6 +1186,10 @@ def _int_or_none(value: Any) -> int | None:
 
 def _may_read_note(ctx: ToolContext, note_type: int, note: Any) -> bool:
     """Can the caller open this note now? The rule `get_note` applies, per note family.
+
+    No production caller since MIP-3854: the briefing asks `note_scope.readable_note_rows` for
+    all its notes at once. This stays as the per-note rule the tests pin that one against, so a
+    change to who may read a note belongs in `note_role` / `note_scope`, not only here.
 
     Personal and chat notes ask `may_read_note` (the owner, or a role on the note: an explicit
     grant, a Team Notes folder, a chat note's chat by `channel_scope.chat_note_member_q`): one
@@ -1172,8 +1231,8 @@ def _activity_mentions(
     rows = list(
         block_effects.not_from(
             Activity.objects.filter(
+                team_activity_q(ctx.team_id, ctx.user_id),
                 recipient_id=ctx.user_id,
-                team_id=ctx.team_id,
                 activity_type=ActivityType.MENTION,
                 ts_created_at__gte=now - MENTION_LOOKBACK,
             ),
@@ -1207,7 +1266,7 @@ def _activity_mentions(
     entries: list[dict[str, Any]] = []
     if comment_rows or body_rows:
         task_ids = {t for _, t, _c in comment_rows} | {t for _, t in body_rows}
-        readable = LabelAccess(ctx).tasks(task_ids)
+        readable = names.access.tasks(task_ids, listing=True)
         oldest = min(r.ts_created_at for r, *_ in comment_rows + body_rows)
         # When the caller last did anything on each task, after the oldest mention.
         touched: dict[int, datetime] = {}
@@ -1264,14 +1323,9 @@ def _activity_mentions(
             )
 
     if note_rows:
-        models = {1: PersonalNoteMaster, 2: TaskNoteMaster, 3: ChatNoteMaster}
-        notes = {
-            (kind, n.note_id): n
-            for kind, model in models.items()
-            for n in model.objects.filter(
-                note_id__in={nid for _r, k, nid in note_rows if k == kind}, team_id=ctx.team_id
-            )
-        }
+        # The notes the member can open now, asked about together (MIP-3854): a note that is
+        # not among them is not told.
+        notes = note_scope.readable_note_rows(ctx, {(kind, nid) for _r, kind, nid in note_rows})
         oldest = min(r.ts_created_at for r, _k, _n in note_rows)
         edited: dict[tuple[int, int], datetime] = {}
         for kind, note_id, at in NoteVersionMaster.objects.filter(
@@ -1288,8 +1342,6 @@ def _activity_mentions(
                 or row.is_read
                 or edited.get((kind, note_id), row.ts_created_at) > row.ts_created_at
             ):
-                continue
-            if not _may_read_note(ctx, kind, note):
                 continue
             entries.append(
                 {
@@ -1322,7 +1374,9 @@ def _unanswered_mentions(ctx: ToolContext, now: datetime, names: _Names) -> list
     return merged[:MAX_LIST]
 
 
-def waiting_on_me(ctx: ToolContext, now: datetime, names: _Names) -> dict[str, Any]:
+def waiting_on_me(
+    ctx: ToolContext, now: datetime, names: _Names, *, pull_requests: bool = True
+) -> dict[str, Any]:
     inbox = LIST_MY_INBOX.run({"category": "requests", "limit": MAX_LIST}, ctx).get("items", [])
     requests = []
     for item in inbox:
@@ -1344,6 +1398,8 @@ def waiting_on_me(ctx: ToolContext, now: datetime, names: _Names) -> dict[str, A
         "requests": requests,
         "mentions": _unanswered_mentions(ctx, now, names),
     }
+    if not pull_requests:
+        return waiting
     # PRs whose review was asked of the caller (MIP-2054): the unread Inbox items of that kind.
     # The key is absent when there are none, so a briefing without PR reviews is unchanged.
     from origin.services.pr_needs_you import (  # noqa: PLC0415
@@ -1388,19 +1444,19 @@ def _delegated(ctx: ToolContext, names: _Names) -> tuple[list[dict[str, Any]], i
         .exclude(status__in=_ACTIVE_TASK_EXCLUDE)
         .order_by("ts_updated_at", "task_id")
     )
-    pool = list(qs[:DELEGATED_POOL])
-    if not pool:
-        return [], 0
-    from origin.services.task_ancestry import effective_statuses  # noqa: PLC0415
+    from origin.services.task_ancestry import effective_statuses_of  # noqa: PLC0415
 
-    effective = effective_statuses([t.task_id for t in pool], ctx.team_id)
-    open_tasks = [
-        t
-        for t in pool
-        if t.task_id in effective and effective[t.task_id].closed_by_ancestor_id is None
-    ]
+    pool = effective_statuses_of(qs[:DELEGATED_POOL], ctx.team_id)
+    open_ids = [task_id for task_id, found in pool.items() if found.closed_by_ancestor_id is None]
+    # Whole rows only for the ones that are told: the pool is up to 200 (MIP-3854).
+    shown = (
+        TaskMaster.objects.filter(task_id__in=open_ids[:MAX_LIST])
+        .select_related("project")
+        .defer(*TASK_BODY_FIELDS)
+        .in_bulk()
+    )
     rows = []
-    for task in open_tasks[:MAX_LIST]:
+    for task in (shown[task_id] for task_id in open_ids[:MAX_LIST] if task_id in shown):
         row = {
             "task_id": task.task_id,
             "display_id": task.display_id,
@@ -1409,12 +1465,18 @@ def _delegated(ctx: ToolContext, names: _Names) -> tuple[list[dict[str, Any]], i
         }
         names.put(row, "assignee", task.assignee_id)
         rows.append(row)
-    return rows, len(open_tasks)
+    return rows, len(open_ids)
 
 
-def waiting_on_others(ctx: ToolContext, names: _Names) -> dict[str, Any]:
+def waiting_on_others(
+    ctx: ToolContext, names: _Names, *, blocking_too: bool = True
+) -> dict[str, Any]:
     delegated, delegated_total = _delegated(ctx, names)
-    blockers = GET_MY_BLOCKERS.run({}, ctx).get("blocked_on_me", [])
+    blockers = (
+        GET_MY_BLOCKERS.run({}, ctx).get("blocked_on_me", [])
+        if blocking_too
+        else blocked_on_me(ctx)
+    )
     blocked = []
     for row in blockers[:MAX_LIST]:
         waiting_for = []
@@ -1509,7 +1571,7 @@ def _looked_at(
         grouped.setdefault((m.object_type, m.object_id), []).append(m)
     access = LabelAccess(ctx)
     readable_tasks = access.tasks(
-        int(oid) for (otype, oid) in grouped if otype == "task" and oid.isdigit()
+        (int(oid) for (otype, oid) in grouped if otype == "task" and oid.isdigit()), listing=True
     )
     out: list[dict[str, Any]] = []
     for checked, ((otype, oid), rows) in enumerate(grouped.items()):
@@ -1594,6 +1656,7 @@ def _did_in(
     max_items: int,
     max_events: int,
     max_looked: int = 0,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """What the caller did in `[since, until)`, from what is already saved: their changes to
     tasks, comments, edits to notes, to-dos finished and messages sent, grouped by item, in
@@ -1606,10 +1669,11 @@ def _did_in(
     me, team = ctx.user_id, ctx.team_id
     window = {"ts_created_at__gte": since, "ts_created_at__lt": until}
 
-    acts = list(
+    acts = history_rows(
         TaskActivity.objects.filter(team_id=team, actor_id=me, **window)
         .exclude(action_type__in=_COMMENT_ACTIONS)
-        .order_by("-ts_created_at")[:EVENT_POOL]
+        .order_by("-ts_created_at"),
+        lambda qs: list(qs[:EVENT_POOL]),
     )
     automation = list(
         TaskActivity.objects.filter(
@@ -1631,7 +1695,7 @@ def _did_in(
         ).order_by("-ts_sent_at")[:EVENT_POOL]
     )
     readable = LabelAccess(ctx).tasks(
-        {a.task_id for a in acts + automation} | {c.task_id for c in comments}
+        {a.task_id for a in acts + automation} | {c.task_id for c in comments}, listing=True
     )
     by_task: dict[int, list[tuple[datetime, dict[str, Any]]]] = {}
     words = activity_words(
@@ -1653,13 +1717,23 @@ def _did_in(
                         automated=True if event.get("automated") else None,
                         by=event.get("_label") if event.get("automated") else None,
                         via=str(via_kind)[:30] if via_kind not in (None, "app") else None,
+                        data=event["_data"] if structured else None,
                     ),
                 )
             )
     for c in comments:
         if c.task_id in readable:
             by_task.setdefault(c.task_id, []).append(
-                (c.ts_sent_at, _did_event(c.ts_sent_at, zone, "comment", "commented"))
+                (
+                    c.ts_sent_at,
+                    _did_event(
+                        c.ts_sent_at,
+                        zone,
+                        "comment",
+                        "commented",
+                        data={"code": "comment"} if structured else None,
+                    ),
+                )
             )
     items: list[tuple[int, datetime, dict[str, Any]]] = []
     for task_id, events in by_task.items():
@@ -1684,7 +1758,9 @@ def _did_in(
     versions = list(
         NoteVersionMaster.objects.filter(
             team_id=team, editor_id=me, ts_updated_at__gte=since, ts_updated_at__lt=until
-        ).order_by("-ts_updated_at")[:EVENT_POOL]
+        )
+        .defer("body")
+        .order_by("-ts_updated_at")[:EVENT_POOL]
     )
     by_note: dict[tuple[int, int], list[Any]] = {}
     # A Genos Skill's body note is not a note to report on (MIP-2121).
@@ -1715,6 +1791,11 @@ def _did_in(
                 zone,
                 "note_edit",
                 "restored an earlier version" if v.restored_from_version_no else "edited the note",
+                data=(
+                    {"code": "note_restored" if v.restored_from_version_no else "note_edited"}
+                    if structured
+                    else None
+                ),
             )
             for v in rows
         ]
@@ -1841,6 +1922,7 @@ def did_between(
     max_events: int,
     zone,
     max_looked: int = 0,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """What the member did in `[since, until)`, with the caps the caller chooses. A scheduled
     report has more room than the briefing, which is sized for a model's context (MIP-1148,
@@ -1848,7 +1930,7 @@ def did_between(
     names = _Names(ctx)
     did = {
         "local_date": since.astimezone(zone).date().isoformat(),
-        **_did_in(ctx, since, until, zone, names, max_items, max_events, max_looked),
+        **_did_in(ctx, since, until, zone, names, max_items, max_events, max_looked, structured),
     }
     names.fill()
     return did
@@ -1862,6 +1944,7 @@ def did_on_day(
     max_items: int,
     max_events: int,
     max_looked: int = 0,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """`what_you_did` for ONE day ("today" or "yesterday", the member's own zone)."""
     if day not in ("today", "yesterday"):
@@ -1872,7 +1955,7 @@ def did_on_day(
         if day == "today"
         else (start_yesterday, start_today)
     )
-    return did_between(ctx, start, end, max_items, max_events, zone, max_looked)
+    return did_between(ctx, start, end, max_items, max_events, zone, max_looked, structured)
 
 
 _PRIORITY_HINT = {"Critical": 6, "High": 4, "Normal": 2}
@@ -1926,6 +2009,8 @@ def important_next(
     project_id: int | None,
     week: Any,
     structured: bool = False,
+    access: LabelAccess | None = None,
+    page_only: bool = False,
 ) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None, set[int]]:
     """`(top, importance block, excluded)` (MIP-1087): the top few ranked by what the member's
     activity says matters to them (`services/importance.py`: priority, due date and status are
@@ -1943,7 +2028,7 @@ def important_next(
         pool = _suggestion_pool(ctx, items, project_id)
         # One zone and one access object for the whole ranking: each used to look itself up
         # again in every step (MIP-2202).
-        access = LabelAccess(ctx)
+        access = access or LabelAccess(ctx)
         scored, live = importance.rank(
             ctx, now, prefs, week, pool, project_id, zone=zone, access=access
         )
@@ -1954,6 +2039,8 @@ def important_next(
             importance.shaped(s, _task_row(s.task, today), people, structured=structured)
             for s in top
         ]
+        if page_only:
+            return shown, None, importance.excluded(prefs)
         found = importance.suggestions(ctx, now, prefs, week, pool, scored, live, zone)
         return shown, importance.briefing_block(prefs, found), importance.excluded(prefs)
     except Exception:  # noqa: BLE001 - what matters to the member never fails a briefing
@@ -2047,10 +2134,11 @@ def build_briefing(
     now: datetime | None = None,
     page_only: bool = False,
     structured: bool = False,
+    suggest_later: bool = False,
 ) -> dict[str, Any]:
     """See `_build_briefing`. The only addition is the per-section query count (MIP-2179), kept
     only when `AGENT_CALL_LOG` is on, for the `perf.request` line; the result is the same."""
-    with section_perf.collecting():
+    with read_scope.reading(), section_perf.collecting():
         return _build_briefing(
             ctx,
             window=window,
@@ -2059,7 +2147,69 @@ def build_briefing(
             now=now,
             page_only=page_only,
             structured=structured,
+            suggest_later=suggest_later,
         )
+
+
+def build_suggested_next(
+    ctx: ToolContext,
+    *,
+    window: Any = None,
+    since: Any = None,
+    project_id: Any = None,
+    now: datetime | None = None,
+    structured: bool = False,
+) -> list[dict[str, Any]]:
+    """The `suggested_next` of a page briefing, on its own (MIP-3854): what `build_briefing`
+    with `suggest_later` left out. The same window, the same changed list behind it and the
+    same ranking, so it is the list the one-request briefing would have given. It reads only:
+    the connected app's "since my last briefing" stamp never moves."""
+    with read_scope.reading(), section_perf.collecting():
+        now = now or timezone.now()
+        with section_perf.section("setup"):
+            zone = zone_for_user_id(ctx.user_id)
+            project = _check_project(ctx, project_id)
+            win = resolve_window(ctx, window, since, now, zone)
+            names = _Names(ctx)
+        with section_perf.section("changed_for_me"):
+            items = changed_for_me(ctx, win, project, names, structured)[0]
+        _, week = _week(ctx, now, names.access, section=False)
+        with section_perf.section("ranking"):
+            suggestions, _ = _suggestions(
+                ctx, now, zone, win, items, project, week, structured, names.access, True
+            )
+        return suggestions
+
+
+def _week(ctx: ToolContext, now: datetime, access: LabelAccess, *, section: bool):
+    """The per-day table (MIP-1084): brought up to yesterday and read ONCE, before anything is
+    ranked, so the first briefing ranks with the same week the second one does."""
+    from origin.services import item_activity  # noqa: PLC0415 - it reads item_lines, which reads this module
+
+    with section_perf.section("item_activity"):
+        return item_activity.briefing_data(ctx, now, section=section, access=access)
+
+
+def _suggestions(
+    ctx: ToolContext,
+    now: datetime,
+    zone,
+    win: Window,
+    items: list[dict[str, Any]],
+    project_id: int | None,
+    week: Any,
+    structured: bool,
+    access: LabelAccess,
+    page_only: bool,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """`(suggested_next, importance block)`: the importance ranking, or the plain one for a
+    member without a recorded week."""
+    ranked, block, excluded = important_next(
+        ctx, now, zone, items, project_id, week, structured, access, page_only
+    )
+    if ranked is None:
+        ranked = suggested_next(ctx, now, zone, win, items, project_id, excluded, structured)
+    return ranked, block
 
 
 def _build_briefing(
@@ -2071,14 +2221,21 @@ def _build_briefing(
     now: datetime | None = None,
     page_only: bool = False,
     structured: bool = False,
+    suggest_later: bool = False,
 ) -> dict[str, Any]:
     """`page_only` (the REST page, MIP-1005) skips what a page never shows: the calendar (a live
-    Google call), what you did, stale items, chat answers and the me/team lines. Those keys are
-    then empty; every section a page reads is computed exactly as for the MCP tool (the default).
+    Google call), what you did, stale items, chat answers, the me/team lines, and (MIP-3854)
+    the to-dos, the PR rows of the inbox, the tasks the caller blocks, the week's activity
+    section and the importance suggestions. Those keys are then empty or absent; every section
+    a page reads is computed exactly as for the MCP tool (the default).
 
     `structured` (the Today page, MIP-1936) adds, beside every English sentence, the same
     facts as data (`events[].data`, `suggested_next[].reason_codes`) so a page can say them in
-    the member's language. Off by default: what the MCP tool returns is unchanged."""
+    the member's language. Off by default: what the MCP tool returns is unchanged.
+
+    `suggest_later` (the page's first request, MIP-3854) leaves the ranking to
+    `build_suggested_next`: `suggested_next` is empty and `suggested_next_later` says whether
+    there is anything to rank."""
     now = now or timezone.now()
     with section_perf.section("setup"):
         zone = zone_for_user_id(ctx.user_id)
@@ -2092,9 +2249,11 @@ def _build_briefing(
         me = None if page_only else CustomUser.objects.filter(id=ctx.user_id).first()
         team = None if page_only else TeamMaster.objects.filter(team_id=ctx.team_id).first()
     with section_perf.section("agenda"):
-        agenda_section = agenda(ctx, now, zone, project, calendar=not page_only)
+        agenda_section = agenda(
+            ctx, now, zone, project, calendar=not page_only, todos_too=not page_only
+        )
     with section_perf.section("waiting_on_me"):
-        waiting_me = waiting_on_me(ctx, now, names)
+        waiting_me = waiting_on_me(ctx, now, names, pull_requests=not page_only)
     with section_perf.section("chat_answers"):
         chat_answers = (
             {"chats": [], "total": 0, "truncated": False}
@@ -2108,22 +2267,18 @@ def _build_briefing(
             )
         )
     with section_perf.section("waiting_on_others"):
-        waiting_others = waiting_on_others(ctx, names)
-    # The per-day table (MIP-1084): brought up to yesterday and read ONCE, before anything is
-    # ranked, so the first briefing ranks with the same week the second one does.
-    from origin.services import item_activity  # noqa: PLC0415 - it reads item_lines, which reads this module
-
-    with section_perf.section("item_activity"):
-        activity, week = item_activity.briefing_data(ctx, now)
-    with section_perf.section("ranking"):
-        ranked, importance_block, excluded = important_next(
-            ctx, now, zone, items, project, week, structured
-        )
-        suggestions = (
-            ranked
-            if ranked is not None
-            else suggested_next(ctx, now, zone, win, items, project, excluded, structured)
-        )
+        waiting_others = waiting_on_others(ctx, names, blocking_too=not page_only)
+    activity, importance_block, suggestions, later = None, None, [], False
+    if suggest_later:
+        with section_perf.section("ranking"):
+            # Nothing of the member's own open means nothing to rank: no second request.
+            later = _my_active_tasks(ctx, project).exists()
+    else:
+        activity, week = _week(ctx, now, names.access, section=not page_only)
+        with section_perf.section("ranking"):
+            suggestions, importance_block = _suggestions(
+                ctx, now, zone, win, items, project, week, structured, names.access, page_only
+            )
     with section_perf.section("what_you_did"):
         did = {} if page_only else what_you_did(ctx, now, zone, names)
 
@@ -2167,6 +2322,7 @@ def _build_briefing(
         "activity": activity,
         "suggested_next": suggestions,
         "importance": importance_block,
+        **({"suggested_next_later": later} if suggest_later else {}),
     }
     with section_perf.section("names"):
         names.fill()

@@ -4,24 +4,47 @@ A phone photo carries EXIF (GPS position, device, time), XMP and IPTC
 blocks. Nobody asked us to keep them, and avatars are served without
 auth, so a photo used as an avatar could publish where it was taken.
 
-`strip_image_metadata` decodes JPEG, PNG, WebP and HEIC/HEIF uploads,
+`strip_image_metadata` decodes JPEG and PNG uploads,
 applies the EXIF orientation to the pixels (so the picture still looks
 upright once the tag is gone) and writes the image back in the same
 format with no EXIF, XMP or IPTC. The ICC colour profile is kept: it
 describes colour, not a person.
 
-A picture that is not decoded (more than `_MAX_DECODED_PIXELS`, or a
-decode or encode that fails) has the same blocks taken out of the file
-itself (`image_chunks`, `image_heif`). The picture data is not touched and
-the orientation tag alone is kept, so the memory used follows the size of
-the file, not the number of pixels.
+An uploaded HEIC/HEIF still picture is stored as a JPEG, which every browser shows
+(`heic_to_jpeg`). Where one stays a HEIC (over `_MAX_JPEG_FROM_HEIF_PIXELS`, moving,
+in colours a JPEG cannot show, or not decoded), writing it anew as a HEIC takes many
+seconds of processor time, so its blocks are blanked where they are (`image_heif`). It
+is written anew only when not every part of the file is known.
 
-An AVIF still picture is never decoded: its blocks are blanked where they are,
-the same way.
+A WebP takes far more memory to decode than the other formats, so it is not
+decoded: the blocks are taken out of the file (`image_chunks`). Browsers do not
+apply the orientation tag of a WebP, so a turned one of up to
+`_MAX_DECODED_WEBP_PIXELS` is written anew, upright.
+
+A HEIC or AVIF is decoded only in a process of its own (`origin.picture_decode`),
+which is held to a set amount of memory and time, one at a time on the machine.
+A large JPEG, PNG or WebP decoded here takes the same turn (`process.turn_for`); one
+that gets no turn is not decoded.
+
+A picture of more than `_MAX_DECODED_PIXELS` is never decoded, and nor is a HEIC or
+AVIF of more than `_MAX_DECODED_BOXED_PIXELS`, or a progressive or CMYK JPEG of more
+than `_MAX_DECODED_HEAVY_JPEG_PIXELS`. A JPEG, PNG or WebP of more segments, chunks or
+scans than `picture_parts` allows is not opened either. A picture that
+is not decoded (more than that, a decode or encode that fails or takes too much, or no turn) has the same blocks
+taken out of the file itself (`image_chunks`); a HEIC or AVIF is built again from its
+coded pictures alone (`heif_rebuild`). The picture data is not touched and
+the orientation tag alone is kept, so the memory used follows the size of
+the file, not the number of pixels. One of more parts than are opened that cannot be
+cleaned that way is not stored (`PictureNotCleaned`). When another one over a limit has
+a structure that does not parse, it is stored as it came and logged.
+
+An AVIF still picture is cleaned like a HEIC.
 
 A video (MP4, MOV, animated AVIF) keeps everything but the place it was filmed
-(`video_location`), and a TIFF file or a raw file laid out as one everything but
-the place it was taken (`location_tiff`): both are written over where they are.
+(`video_location`), and a TIFF or camera raw file everything but the place it was
+taken: a raw file laid out as TIFF (`location_tiff`), a Canon CR3, which is made of
+boxes like a video, and a Fujifilm RAF (`location_raf`). All are written over where
+they are.
 
 Files with several frames or pictures (MIP-3612):
 
@@ -29,9 +52,11 @@ Files with several frames or pictures (MIP-3612):
   its first, main picture.
 - Animated PNG and WebP are not written anew: their metadata chunks are
   taken out (`image_chunks`), so they move as before.
-- HEIC with several pictures: each one is written again, the primary one
-  stays primary. What groups them (a left and right eye) is not kept. Above
-  the limits below, the blocks are taken out of the file instead.
+- HEIC with several pictures: the JPEG it is stored as holds the main picture. Where
+  one stays a HEIC, all stay as they are, grouped as before. One that
+  has to be written again as a HEIC loses the grouping (a left and right eye), and above
+  the limits below is built again from its coded pictures instead. An AVIF that has
+  to be written again keeps its main picture.
 
 What is left alone, on purpose, and logged where it is a surprise:
 
@@ -46,32 +71,42 @@ anything reads the size for accounting.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 
 from PIL import Image
 
+from origin.picture_decode import process
+from origin.picture_decode.upright import upright as _upright
+from origin.views.utils.heif_rebuild import (
+    PictureShownInPart,
+    av1_pixels,
+    coded_pixels,
+    main_colours,
+    one_of_each,
+    rebuild_still,
+    shown_part,
+)
 from origin.views.utils.image_chunks import (
+    is_turned_still_webp,
     strip_animated_png,
-    strip_animated_webp,
     strip_jpeg,
     strip_png,
     strip_webp,
 )
 from origin.views.utils.image_heif import blank_heif_metadata
-from origin.views.utils.in_place import DoesNotParse
+from origin.views.utils.in_place import DoesNotParse, one_file
+from origin.views.utils.location_raf import blank_raf_location, is_raf
 from origin.views.utils.location_tiff import blank_tiff_location, is_tiff
+from origin.views.utils.picture_parts import too_many
 from origin.views.utils.video_location import blank_video_location, has_movie, is_boxed
 
 logger = logging.getLogger(__name__)
 
-try:  # HEIC decode and encode; without the wheel HEIC is stored as it came.
-    import pillow_heif
-
-    pillow_heif.register_heif_opener()
-    _HEIF_AVAILABLE = True
-except Exception:  # pragma: no cover - the wheel is pinned in the Pipfile
-    _HEIF_AVAILABLE = False
+# Whether there is a HEIC decoder: without the wheel HEIC is stored as it came. Only the
+# process that decodes loads it (`picture_decode`).
+_HEIF_AVAILABLE = importlib.util.find_spec("pillow_heif") is not None
 
 # ISO-BMFF `ftyp` brands that mean HEIC/HEIF (not video). A file that lists `avif`
 # among its brands is AVIF, whatever else it lists.
@@ -87,36 +122,51 @@ _SNIFF_BYTES = 256
 # A picture of more pixels than this is not decoded: the memory that takes grows with
 # the number of pixels. Phones' usual sizes, up to 48 MP, are under it.
 _MAX_DECODED_PIXELS = 50_000_000
+# The limit for a progressive or CMYK JPEG, which takes more memory than a camera's.
+_MAX_DECODED_HEAVY_JPEG_PIXELS = 36_000_000
+# The limit for a HEIC or AVIF, whose encoders take far more memory: a 12 MP camera
+# picture is under it. The pixels of a HEIC's transparency count too, and a file is also
+# not decoded when all the pictures it holds, shown or not, are over twice as many.
+_MAX_DECODED_BOXED_PIXELS = 12_600_000
+# A larger JPEG or PNG is packed the quick way: the best way takes more memory or time,
+# and saves little.
+_MOST_PIXELS_PACKED_WELL = 12_000_000
+# The limit for a WebP, which is decoded only to turn it upright: a 12 MP camera
+# picture is under it.
+_MAX_DECODED_WEBP_PIXELS = 12_600_000
 
-# Every picture of a multi-picture HEIC is decoded and held at once. Phones
-# write two or three.
-_MAX_HEIF_PICTURES = 8
 
-_CHUNK_STRIPPERS = {"PNG": strip_animated_png, "WEBP": strip_animated_webp}
+# The limit for a HEIC written anew as a JPEG, which decodes its main picture once. The
+# pixels of its transparency count too. A 48 MP photo is under it.
+_MAX_JPEG_FROM_HEIF_PIXELS = 50_000_000
+
+
+def _without_decoding_boxes(data: bytes) -> bytes | None:
+    """A HEIC or AVIF built again from its pictures. One that this cannot read has its
+    metadata blanked."""
+    return rebuild_still(data) or blank_heif_metadata(data)
+
+
 # For a picture that is not decoded.
 _WITHOUT_DECODING = {
     "JPEG": strip_jpeg,
     "PNG": strip_png,
-    "WEBP": strip_webp,
-    "HEIF": blank_heif_metadata,
-    "AVIF": blank_heif_metadata,
+    "HEIF": _without_decoding_boxes,
+    "AVIF": _without_decoding_boxes,
 }
 
-_ORIENTATION = 0x0112
-# What the EXIF orientation tag asks to be done to the pixels.
-_TURNS = {
-    2: Image.Transpose.FLIP_LEFT_RIGHT,
-    3: Image.Transpose.ROTATE_180,
-    4: Image.Transpose.FLIP_TOP_BOTTOM,
-    5: Image.Transpose.TRANSPOSE,
-    6: Image.Transpose.ROTATE_270,
-    7: Image.Transpose.TRANSVERSE,
-    8: Image.Transpose.ROTATE_90,
-}
+
+class PictureNotCleaned(Exception):
+    """The picture is not decoded, for want of a turn or for its number of parts, and
+    cannot be cleaned where it is: the upload is not to be stored."""
 
 
 class _TooLargeToDecode(Exception):
     """More pixels than are decoded, where the blocks can be taken out instead."""
+
+
+class _TooManyParts(_TooLargeToDecode):
+    """More parts than are opened. One that cannot be cleaned either is not stored."""
 
 
 def _brands(head: bytes) -> set[bytes]:
@@ -141,79 +191,40 @@ def detect_format(head: bytes) -> str | None:
     return None
 
 
-def _upright(im: Image.Image) -> Image.Image:
-    """A copy of the current picture, turned as its orientation tag says.
-
-    Only the orientation is read. `ImageOps.exif_transpose` would also write the
-    rest of the EXIF block again, and the whole block is thrown away here.
-    """
-    im.load()
-    try:
-        turn = _TURNS.get(im.getexif().get(_ORIENTATION))
-    except Exception:  # noqa: BLE001 - an unreadable block turns nothing
-        turn = None
-    return im.copy() if turn is None else im.transpose(turn)
-
-
-def _clean_heif_picture(im: Image.Image) -> Image.Image:
-    """The current picture, upright, with nothing for the encoder to write back."""
-    clean = _upright(im)
-    # pillow-heif rejects an empty `exif=`, and writes `info["exif"]`, `info["xmp"]` and
-    # `info["metadata"]` (other metadata blocks) back: so drop them from the image instead.
-    for key in ("exif", "xmp", "XML:com.adobe.xmp", "iptc", "metadata"):
-        clean.info.pop(key, None)
-    return clean
-
-
-def _reencode_heif(im: Image.Image, most_pixels: int | None) -> bytes:
-    """Every picture of the file written again. Raises ValueError when there are too
-    many, and `_TooLargeToDecode` when together they are over `most_pixels`."""
-    count = getattr(im, "n_frames", 1)
-    primary = im.tell()  # pillow-heif opens at the primary picture
-    pictures: list[Image.Image] = []
-    pixels = 0
-    for index in range(count):
-        im.seek(index)
-        pixels += im.width * im.height
-        # Together no larger than the largest single picture Pillow decodes.
-        if count > 1 and (count > _MAX_HEIF_PICTURES or pixels > 2 * Image.MAX_IMAGE_PIXELS):
-            raise ValueError(f"HEIF with {count} pictures is over the limit")
-        if most_pixels is not None and pixels > most_pixels:
-            raise _TooLargeToDecode(f"{pixels} pixels")
-        pictures.append(_clean_heif_picture(im))
-    out = io.BytesIO()
-    first, *rest = pictures
-    first.save(
-        out,
-        "HEIF",
-        quality=_LOSSY_QUALITY,
-        save_all=True,
-        append_images=rest,
-        primary_index=primary,
-    )
-    return out.getvalue()
-
-
-def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | None:
+def reencode(data: bytes, fmt: str, most_pixels: int) -> bytes | None:
     """The image in `data` without metadata, or None when it must stay as it is.
     Raises `_TooLargeToDecode` for a picture of more than `most_pixels`."""
-    if fmt == "AVIF":
-        blanked = blank_heif_metadata(data)
-        if blanked is None:
-            logger.warning(
-                "image metadata not stripped: AVIF is not a still picture that parses, "
-                "kept as uploaded"
-            )
-            return None
-        return None if blanked == data else blanked
     # An animation is not written anew: its metadata chunks are taken out.
-    if strip_chunks := _CHUNK_STRIPPERS.get(fmt):
-        stripped = strip_chunks(data)
+    if fmt == "PNG":
+        stripped = strip_animated_png(data)
         if stripped is not None:
             return None if stripped == data else stripped
-    with Image.open(io.BytesIO(data)) as im:
-        if fmt == "HEIF":
-            return _reencode_heif(im, most_pixels)
+    # A HEIC or AVIF is decoded in a process of its own (`picture_decode`).
+    if fmt == "AVIF":
+        pixels = av1_pixels(data)
+        if pixels is None or pixels > 2 * most_pixels:
+            raise _TooLargeToDecode("more pixels coded than are decoded")
+        shown, colours = shown_part(data), main_colours(data)
+        data = data[:8] + b"avif" + data[12:]  # Pillow chooses the decoder by this brand
+        made = process.decode(
+            "avif",
+            data,
+            most_pixels=most_pixels,
+            shown=shown,
+            colours=colours.hex() if colours else "",
+        )
+        if made is None:
+            logger.warning("image metadata not stripped: animated AVIF does not parse")
+        return made
+    if fmt == "HEIF":
+        pixels = coded_pixels(data)
+        if pixels is None or pixels > 2 * most_pixels:
+            raise _TooLargeToDecode("more pictures coded than are decoded")
+        return process.decode("heif", data, most_pixels=most_pixels)
+    if too_many(data, fmt):
+        raise _TooManyParts("more parts than are opened")
+    # Only the decoder of `fmt` reads the file.
+    with Image.open(io.BytesIO(data), formats=[fmt]) as im:
         # A JPEG with several pictures (Pillow calls it MPO) does not move:
         # its first, main picture is written alone.
         if fmt != "JPEG" and (getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) > 1):
@@ -221,54 +232,143 @@ def reencode(data: bytes, fmt: str, most_pixels: int | None = None) -> bytes | N
                 "image metadata not stripped: animated %s does not parse, kept as uploaded", fmt
             )
             return None
-        if most_pixels is not None and im.width * im.height > most_pixels:
+        if fmt == "JPEG" and (im.mode == "CMYK" or im.info.get("progressive")):
+            most_pixels = min(most_pixels, _MAX_DECODED_HEAVY_JPEG_PIXELS)
+        if im.width * im.height > most_pixels:
             raise _TooLargeToDecode(f"{im.width * im.height} pixels")
-        im.load()
-        icc = im.info.get("icc_profile")
-        # Orientation first: the tag is about to be dropped.
-        clean = _upright(im)
-        out = io.BytesIO()
-        kwargs: dict = {}
-        if icc:
-            kwargs["icc_profile"] = icc
-        if fmt == "JPEG":
-            if clean.mode not in ("RGB", "L", "CMYK"):
-                clean = clean.convert("RGB")
-            clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
-            clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=True, **kwargs)
-        elif fmt == "PNG":
-            clean.save(out, "PNG", optimize=True, **kwargs)
-        elif fmt == "WEBP":
-            # `exif=b""` and `xmp=b""` so no block is written even if
-            # a future Pillow copies them from the source by default.
-            clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
-        else:  # pragma: no cover - detect_format returns only the above
-            return None
-        return out.getvalue()
+        # A WebP takes about four times the memory of the others.
+        with process.turn_for(im.width * im.height * (4 if fmt == "WEBP" else 1)):
+            return _written_anew(im, fmt)
+
+
+def _written_anew(im: Image.Image, fmt: str) -> bytes | None:
+    """`im` decoded, turned upright and written again as `fmt`, with its colour profile."""
+    im.load()
+    icc = im.info.get("icc_profile")
+    # Orientation first: the tag is about to be dropped.
+    clean = _upright(im, itself=True)
+    out = io.BytesIO()
+    kwargs: dict = {}
+    if icc:
+        kwargs["icc_profile"] = icc
+    large = clean.width * clean.height > _MOST_PIXELS_PACKED_WELL
+    if fmt == "JPEG":
+        if clean.mode not in ("RGB", "L", "CMYK"):
+            clean = clean.convert("RGB")
+        clean.info.pop("comment", None)  # Pillow copies the source's comment otherwise
+        clean.save(out, "JPEG", quality=_LOSSY_QUALITY, optimize=not large, **kwargs)
+    elif fmt == "PNG":
+        how: dict = {"compress_level": 1} if large else {"optimize": True}
+        clean.save(out, "PNG", **how, **kwargs)
+    elif fmt == "WEBP":
+        # `exif=b""` and `xmp=b""` so no block is written even if
+        # a future Pillow copies them from the source by default.
+        clean.save(out, "WEBP", quality=_LOSSY_QUALITY, exif=b"", xmp=b"", **kwargs)
+    else:  # pragma: no cover - detect_format returns only the above
+        return None
+    return out.getvalue()
+
+
+def _clean_webp(data: bytes) -> bytes | None:
+    """The blocks taken out of the file, or for a turned picture of a usual size, or one
+    whose chunks do not parse, the picture written anew."""
+    stripped = strip_webp(data)
+    if stripped is None:  # only a decode can tell whether there is a picture in it
+        try:
+            return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        except (process.Busy, _TooManyParts) as exc:
+            raise PictureNotCleaned from exc
+    if is_turned_still_webp(stripped):
+        try:
+            return reencode(data, "WEBP", _MAX_DECODED_WEBP_PIXELS)
+        except Exception as exc:  # noqa: BLE001 - too large or damaged: the tag stays
+            logger.info("image cleaned without decoding: %s: %s", type(exc).__name__, exc)
+    return None if stripped == data else stripped
 
 
 def _clean(data: bytes, fmt: str) -> bytes | None:
-    """`reencode`, or where the picture can't be decoded, the blocks taken out of the file."""
+    """`reencode`, or where the picture can't be decoded, the blocks taken out of the file.
+    A HEIC or AVIF is written anew only when not every part of it is known."""
+    if fmt == "WEBP":
+        return _clean_webp(data)
+    came = data
+    boxed = fmt in ("HEIF", "AVIF")
+    if boxed:
+        data = one_of_each(data, fmt)
+        blanked = blank_heif_metadata(data, known_only=True)
+        if blanked is not None:
+            return None if blanked == came else blanked
     try:
-        return reencode(data, fmt, _MAX_DECODED_PIXELS)
+        return reencode(data, fmt, _MAX_DECODED_BOXED_PIXELS if boxed else _MAX_DECODED_PIXELS)
     except Exception as exc:  # noqa: BLE001 - too large, damaged, or over a limit
         stripped = _WITHOUT_DECODING[fmt](data)
+        if stripped is None and fmt == "HEIF" and b"moov" in data:
+            # Its still pictures, which are what writing it anew keeps too.
+            stripped = rebuild_still(data, without_movie=True)
+        if stripped is None and data is not came:
+            stripped = blank_heif_metadata(came)
         if stripped is None:
-            if isinstance(exc, _TooLargeToDecode):  # only Pillow reads this one
-                return reencode(data, fmt)
+            if isinstance(exc, (process.Busy, _TooManyParts)):
+                raise PictureNotCleaned from exc
             raise
-        if stripped == data:
+        if stripped == came:
             return None
         logger.info("image cleaned without decoding: %s: %s", type(exc).__name__, exc)
         return stripped
 
 
-def strip_image_metadata(file) -> bool:
-    """Take EXIF, XMP and IPTC out of a picture, and the place out of a video, TIFF or
-    raw file. `file` is a Django uploaded file.
+def _write_over(file, data: bytes) -> None:
+    file.seek(0)
+    file.truncate(0)
+    file.write(data)
+    file.seek(0)
+    try:
+        file.size = len(data)
+    except AttributeError:  # pragma: no cover - UploadedFile always allows it
+        pass
 
-    Returns True when the file's content was changed. Never raises: any
-    failure keeps the upload as it came and is logged.
+
+@one_file()
+def heic_to_jpeg(file) -> bool:
+    """Write a HEIC or HEIF still picture anew as a JPEG: its main picture, upright and
+    cut as the file says, with its colour profile and nothing else of the file. `file`
+    is a Django uploaded file.
+
+    Returns True when `file` now holds a JPEG. Any other file is left as it came, and so
+    is a moving one, one that is not decoded, one over the limit and one whose colours a
+    JPEG cannot show: `strip_image_metadata` cleans those.
+    """
+    file.seek(0)
+    head = file.read(_SNIFF_BYTES)
+    file.seek(0)
+    try:
+        if detect_format(head) != "HEIF" or has_movie(file):
+            return False
+        file.seek(0)
+        data = one_of_each(file.read(), "HEIF")
+        pixels = coded_pixels(data)
+        if pixels is None or pixels > 2 * _MAX_JPEG_FROM_HEIF_PIXELS:
+            raise _TooLargeToDecode("more pictures coded than are decoded")
+        jpeg = process.decode("jpeg", data, most_pixels=_MAX_JPEG_FROM_HEIF_PIXELS)
+    except Exception as exc:  # noqa: BLE001 - too large, damaged, or not for a JPEG
+        logger.info("HEIC not stored as a JPEG: %s: %s", type(exc).__name__, exc)
+        return False
+    finally:
+        file.seek(0)
+    _write_over(file, jpeg)
+    return True
+
+
+@one_file()
+def strip_image_metadata(file) -> bool:
+    """Take EXIF, XMP and IPTC out of a picture, and the location out of a video, TIFF
+    or raw file. `file` is a Django uploaded file.
+
+    Returns True when the file's content was changed. Any failure keeps the upload as
+    it came and is logged. Two exceptions are raised, and such an upload is not to be
+    stored: `PictureShownInPart`, for a cropped picture that cannot be cut, and
+    `PictureNotCleaned`, for one that is not decoded (no turn, or too many parts) and
+    cannot be cleaned without it.
     """
     try:
         file.seek(0)
@@ -278,6 +378,8 @@ def strip_image_metadata(file) -> bool:
         # A TIFF, a raw file and a video are not read whole: they are changed where they are.
         if fmt is None and is_tiff(head):
             return blank_tiff_location(file)
+        if fmt is None and is_raf(head):
+            return blank_raf_location(file)
         if fmt is None and not is_boxed(head):
             return False
         if fmt is None or (fmt == "AVIF" and has_movie(file)):
@@ -286,6 +388,8 @@ def strip_image_metadata(file) -> bool:
         data = file.read()
         file.seek(0)
         stripped = _clean(data, fmt)
+    except (PictureShownInPart, PictureNotCleaned):
+        raise
     except DoesNotParse:
         file.seek(0)
         logger.warning("location not removed: the file does not parse, kept as uploaded")
@@ -296,12 +400,5 @@ def strip_image_metadata(file) -> bool:
         return False
     if stripped is None:
         return False
-    file.seek(0)
-    file.truncate(0)
-    file.write(stripped)
-    file.seek(0)
-    try:
-        file.size = len(stripped)
-    except AttributeError:  # pragma: no cover - UploadedFile always allows it
-        pass
+    _write_over(file, stripped)
     return True

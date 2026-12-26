@@ -41,15 +41,14 @@ class HealthEndpointTests(TestCase):
         self.assertEqual(res.status_code, 200)
 
     def test_503_when_database_is_unreachable(self):
-        with patch(
-            "origin.views.common.health_views.connections"
-        ) as mock_connections:
+        with patch("origin.views.common.health_views.connections") as mock_connections:
             mock_connections.__getitem__.return_value.ensure_connection.side_effect = (
                 OperationalError("db down")
             )
             res = self.client.get("/api/v2/health/")
         self.assertEqual(res.status_code, 503)
         self.assertEqual(res.data["status"], "unhealthy")
+
 
 class _DeadCache:
     def get(self, *args, **kwargs):

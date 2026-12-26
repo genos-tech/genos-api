@@ -12,10 +12,13 @@ by accident or by a leaked token acting on someone else.
 import secrets
 import shutil
 import tempfile
+import time
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.test import override_settings
 from django.urls import reverse
@@ -37,6 +40,7 @@ from origin.search_engine.models import (
     AgentSession,
     AgentStep,
 )
+from origin.services import throttles
 from origin.services.account_deletion import (
     DELETED_USERNAME,
     OwnershipTransferRequired,
@@ -66,6 +70,29 @@ class DeletionGuardTests(BaseAPITestCase):
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
         self.user.refresh_from_db()
         self.assertTrue(self.user.is_active)
+
+    def test_wrong_passwords_are_limited_and_reported(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.authenticate()
+        wrong = {"confirm": "DELETE", "password": "nope"}
+        # The limit counts per clock hour: hold the clock at half past.
+        half_past = SimpleNamespace(
+            time=lambda: 1_800_000_000 // 3600 * 3600 + 1830, monotonic=time.monotonic
+        )
+        with (
+            mock.patch.object(throttles, "time", half_past),
+            mock.patch("origin.services.credential_alert.notify_guessing") as tell,
+        ):
+            for _ in range(30):
+                self.assertEqual(self.client.delete(URL, wrong, format="json").status_code, 403)
+            tell.assert_called_once()
+            # The right password too: past the limit nothing is compared any more.
+            right = {"confirm": "DELETE", "password": "testpass123"}
+            self.assertEqual(self.client.delete(URL, right, format="json").status_code, 429)
+        self.assertEqual(self.client.get(URL).status_code, 200)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_deleted)
 
     def test_oauth_only_account_needs_no_password(self):
         # `set_unusable_password` at signup means requiring one would
@@ -248,9 +275,7 @@ class AgentHistoryErasureTests(BaseAPITestCase):
         delete_account(self.user2)
 
         self.assertEqual(AgentRun.objects.filter(user_id=user_id).count(), 0)
-        self.assertEqual(
-            AgentRun.objects.filter(user_id=user_id, session__isnull=True).count(), 0
-        )
+        self.assertEqual(AgentRun.objects.filter(user_id=user_id, session__isnull=True).count(), 0)
         # And the raw question text is gone from the table entirely.
         self.assertFalse(AgentRun.objects.filter(query="MY PRIVATE QUESTION").exists())
 

@@ -110,7 +110,7 @@ def task_surface(task_id) -> str:
     return f"task:{task_id}"
 
 
-def _is_task_comment(message: Message) -> bool:
+def is_task_comment(message: Message) -> bool:
     """Whether `message` is a task comment, mirrored into the project chat: `metadata
     .taskCommentId` marks the mirror (a task's own card carries `task_id` too, and so may a
     reply typed under it; those are the chat's)."""
@@ -124,7 +124,7 @@ def message_surface(message: Message) -> str:
     not always the channel it is stored in:
 
       - A task comment is mirrored into the project channel, but people
-        read it in the task preview's comment stream (`_is_task_comment`;
+        read it in the task preview's comment stream (`is_task_comment`;
         a task's own card is read in the channel).
       - A thread reply lives behind a pane, so the channel timeline does
         NOT show it — hence thread before channel, and why someone
@@ -136,7 +136,7 @@ def message_surface(message: Message) -> str:
     suppressing the mention would just re-file the recipient under the
     other type — a moved row, not a silenced one.
     """
-    if _is_task_comment(message):
+    if is_task_comment(message):
         return task_surface(message.task_id)
     if message.thread_root_id:
         return thread_surface(message.thread_root_id)
@@ -552,9 +552,12 @@ def _comment_recipients(surface_type: int, meta: dict) -> set:
     if surface_type == SURFACE_CHAT_NOTE:
         from origin.models.note.chat_note_models import ChatNoteMaster
         from origin.search_engine.agent.acl import chat_acl_user_ids
+        from origin.services.channel_scope import left_the_notes_team
 
         row = (
-            ChatNoteMaster.objects.filter(note_id=note_id).values("channel_id", "chat_type").first()
+            ChatNoteMaster.objects.filter(note_id=note_id)
+            .values("channel_id", "chat_type", "team_id")
+            .first()
         )
         if row is None:
             return set()
@@ -565,7 +568,8 @@ def _comment_recipients(surface_type: int, meta: dict) -> set:
         # opens nothing, so it notifies no one.
         out = _note_grant_user_ids(3, note_id)
         if row["channel_id"] is not None:
-            out |= chat_acl_user_ids(row["chat_type"], row["channel_id"])
+            readers = chat_acl_user_ids(row["chat_type"], row["channel_id"])
+            out |= readers - left_the_notes_team(row["team_id"], row["chat_type"], readers)
         return out
 
     return set()
@@ -1175,7 +1179,7 @@ def _sender_hears_of_reactions(message: Message) -> bool:
     be on the project, MIP-1609)."""
     if chat_member_rows(message.channel).filter(user_id=message.sender_id).exists():
         return True
-    if not _is_task_comment(message):
+    if not is_task_comment(message):
         return False
     from origin.services.task_collaborators import task_readers_among
 

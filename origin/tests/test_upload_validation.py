@@ -7,13 +7,16 @@ test per view because each view wires the gate in on its own, which is
 exactly the shape where a fix lands on most of them and misses one.
 """
 
+import io
 import re
+import struct
 import tempfile
 from urllib.parse import urlparse
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
+from PIL import Image
 
 from origin.models.chat.unified_models import (
     Channel,
@@ -39,6 +42,8 @@ from origin.views.utils.upload_validation import (
 )
 
 from .test_base import BaseAPITestCase
+from .test_heif_rebuild import _with_property
+from .test_image_metadata_heic import _box
 
 _MEDIA_ROOT = tempfile.mkdtemp()
 
@@ -398,3 +403,61 @@ class AttachmentUploadViewTests(BaseAPITestCase):
         )
         self.assertEqual(res.status_code, 400, res.data)
         self.assertFalse(ProjectMaster.objects.filter(project_name="Sneaky").exists())
+
+
+def _cropped_avif(width: int, height: int) -> bytes:
+    """A made-up AVIF that says to show its left half only."""
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (200, 30, 30)).save(out, "AVIF")
+    half = struct.pack(">IIIIiIiI", width // 2, 1, height, 1, -(width // 4), 1, 0, 1)
+    return _with_property(out.getvalue(), _box(b"clap", half))
+
+
+_CROPPED_ANSWER = {
+    "error": (
+        "This cropped photo can't be processed, so it was not added. "
+        "Save it as a JPEG and add it again."
+    ),
+    "code": "picture_cropped",
+}
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class CroppedPictureUploadTests(BaseAPITestCase):
+    """A cropped photo too large to be cut to what it shows is not taken (MIP-3876)."""
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate()
+        self.project = ProjectMaster.objects.create(
+            team=self.team, project_name="Files", owner=self.user, project_system_user=self.user
+        )
+        ProjectMembers.objects.create(team=self.team, project=self.project, attendee=self.user)
+        self.task = TaskMaster.objects.create(
+            team=self.team, project=self.project, reporter=self.user, title="t", status="Open"
+        )
+
+    def _post(self, data: bytes):
+        return self.client.post(
+            "/api/v2/task/attachment/",
+            {
+                "task": self.task.task_id,
+                "attachment_id": -1,
+                "attached_type": "image/avif",
+                "attached_file": _file("a.avif", data, "image/avif"),
+            },
+            format="multipart",
+        )
+
+    def test_one_that_cannot_be_cut_is_refused_and_not_stored(self):
+        res = self._post(_cropped_avif(4200, 3100))
+        self.assertEqual(res.status_code, 422, res.data)
+        self.assertEqual(res.data, _CROPPED_ANSWER)
+        self.assertFalse(TaskAttachments.objects.filter(task=self.task).exists())
+
+    def test_one_that_can_be_cut_is_stored_as_it_is_shown(self):
+        res = self._post(_cropped_avif(640, 480))
+        self.assertEqual(res.status_code, 201, res.data)
+        row = TaskAttachments.objects.get(task=self.task)
+        with row.attached_file.open("rb") as stored, Image.open(stored) as im:
+            self.assertEqual(im.size, (320, 480))

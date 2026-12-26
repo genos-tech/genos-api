@@ -31,7 +31,9 @@ Event types emitted (full NDJSON protocol):
                                so it, not `undoable`, decides whether
                                to show Undo: `agent/undo.py`)
   tool_call_error              tool error (incl. user-rejected writes;
-                               + duration_ms when a tool ran)
+                               + duration_ms when a tool ran; a chat
+                               write whose approval is refused adds
+                               `error_code`: `agent/chat_write.py`)
   tool_call_pending_approval   write tool — paused, awaiting user (+
                                `editable`, the argument paths the card
                                may let the person change before
@@ -59,6 +61,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import connections
@@ -71,6 +74,7 @@ from origin.search_engine.agent import (
     approval_notes,
     approval_reason,
     content_length,
+    step_lines,
     tool_cache,
     undo,
 )
@@ -84,6 +88,7 @@ from origin.search_engine.agent.egress import EgressRefused, check_web_query
 from origin.search_engine.agent.fence import unwrap
 from origin.search_engine.agent.label_acl import LabelAccess
 from origin.search_engine.agent.languages import language_directive
+from origin.search_engine.agent.local_times import localize, zone_for_model
 from origin.search_engine.agent.model_fence import fence_for_model
 from origin.search_engine.agent.parity import followups_on, parity_on
 from origin.search_engine.agent.prompts import (
@@ -1610,15 +1615,19 @@ def _assistant_function_call_turn(function_call: FunctionCall) -> AgentMessage:
     return AgentMessage(role="assistant", function_call=function_call)
 
 
-def _function_response_turn(name: str, response: dict[str, Any]) -> AgentMessage:
+def _function_response_turn(
+    name: str, response: dict[str, Any], zone: ZoneInfo | None = None
+) -> AgentMessage:
     # The model's copy only. The result dict the caller passed is what the
     # source chips, the persisted step and the evals read, and those need
     # titles bare; this returns a fenced copy and leaves it untouched
     # (MIP-735, `model_fence`). Errors carry no user-typed names.
+    # `zone` (`local_times`, None while its flag is off) writes the times in the
+    # person's own zone, in this copy only.
     return AgentMessage(
         role="tool_response",
         function_response_name=name,
-        function_response=fence_for_model(response, name),
+        function_response=localize(fence_for_model(response, name), zone),
     )
 
 
@@ -2718,6 +2727,23 @@ def _rank_sources_by_citation(
 # --------------------------------------------------------------------------- #
 
 
+def _chat_refusal_code(tool_name: str, error: Exception | None = None) -> dict[str, str]:
+    """`{"error_code": ...}` for the event of a chat write whose approval is refused, else `{}`."""
+    from origin.search_engine.agent import chat_write  # noqa: PLC0415 (import cycle)
+
+    code = chat_write.error_code(tool_name, error)
+    return {"error_code": code} if code else {}
+
+
+def _no_card_code(tool_name: str, error: str) -> dict[str, str]:
+    """`{"refusal_code": ...}` for the event of a write that was refused before its card: the app
+    words it in the person's language. Not `error_code`, whose words say a shown card is out of
+    date."""
+    from origin.search_engine.agent import chat_write  # noqa: PLC0415 (import cycle)
+
+    return {"refusal_code": chat_write.refusal_code(tool_name, error)}
+
+
 def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) -> str | None:
     """The shared archive refusal when an approved write would change an archived project's data
     (MIP-1917). These tools write straight to the database, so the services' guard cannot reach
@@ -2728,6 +2754,28 @@ def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) 
     if tool_name not in ARCHIVE_GUARDED_TOOLS:
         return None
     return archived_refusal_for_args(args, user_id)
+
+
+def _with_the_persons_words(
+    ctx: ToolContext,
+    query: str,
+    prior_turns: list[tuple[str, str]] | None,
+    session_id: Any,
+    run_id: Any,
+) -> ToolContext:
+    """`ctx` with what a send card is checked against (`agent/chat_target.py`), read from the
+    conversation the server holds."""
+    if not settings.SEARCH_ENGINE.get("AGENT_CHAT_WRITE_TOOLS"):
+        return ctx
+    from origin.search_engine.agent import chat_target  # noqa: PLC0415 (imports the tools)
+
+    turns = prior_turns or []
+    return dataclasses.replace(
+        ctx,
+        said=(*(question for question, _ in turns), query),
+        last_answer=turns[-1][1] if turns else "",
+        read_chats=chat_target.read_earlier(session_id, run_id, ctx),
+    )
 
 
 def run_agent(
@@ -2798,6 +2846,7 @@ def run_agent(
     # the same start (`_prior_messages`) for the leg that follows an approval.
     messages = _prior_messages(prior_summary, prior_turns)
     messages.append(_user_turn(query))
+    ctx = _with_the_persons_words(ctx, query, prior_turns, session_id, run_id)
 
     # Phase 3.2 — optional self-critique pass. Dispatched here so the
     # resume_agent path (write-tool approval flow) is NOT critiqued;
@@ -2906,7 +2955,8 @@ def resume_agent(
         )
         return None
 
-    messages, pending_step = _rebuild_messages(run)
+    model_zone = zone_for_model(ctx.user_id)
+    messages, pending_step = _rebuild_messages(run, model_zone)
     if pending_step is None:
         emit(
             {
@@ -2918,6 +2968,9 @@ def resume_agent(
     # The conversation the ask leg had before the question (`_rebuild_messages`
     # starts at the question, which is where `run.query` is).
     messages = [*_prior_messages(prior_summary, prior_turns), *messages]
+    from origin.search_engine.agent.mention_tokens import model_query_of  # noqa: PLC0415
+
+    ctx = _with_the_persons_words(ctx, model_query_of(run), prior_turns, run.session_id, run.run_id)
 
     step_index = pending_step.step_index
     call_name = pending_step.tool_name
@@ -2982,6 +3035,7 @@ def resume_agent(
                 "step": step_index,
                 "tool_name": call_name,
                 "error": err,
+                "refusal_code": "rejected",
             }
         )
         try:
@@ -3015,6 +3069,7 @@ def resume_agent(
                     "step": step_index,
                     "tool_name": call_name,
                     "error": err,
+                    **_chat_refusal_code(call_name),
                 }
             )
             try:
@@ -3055,8 +3110,9 @@ def resume_agent(
                         "type": "tool_call_error",
                         "step": step_index,
                         "tool_name": call_name,
-                        "error": str(e),
+                        "error": step_lines.step_error(str(e)),
                         "duration_ms": dur_ms,
+                        **_chat_refusal_code(call_name, e),
                     }
                 )
                 try:
@@ -3105,7 +3161,7 @@ def resume_agent(
                     "type": "tool_call_result",
                     "step": step_index,
                     "tool_name": call_name,
-                    "summary": summary,
+                    "summary": step_lines.step_line(call_name, summary, result, ctx),
                     "duration_ms": dur_ms,
                 }
                 # Stored BEFORE the event goes out, so `undo` is only ever promised
@@ -3241,7 +3297,7 @@ def resume_agent(
                     )
                     emit({"type": "sources", "sources": hydrated})
                 messages.append(_assistant_function_call_turn(function_call))
-                messages.append(_function_response_turn(call_name, result))
+                messages.append(_function_response_turn(call_name, result, model_zone))
 
     # Continue the loop from the next step. The original run wrote
     # steps 0..step_index inclusive, so we resume at step_index + 1.
@@ -3733,6 +3789,7 @@ def _drive_loop(
     # either way, and for OpenAI keeping the varying date at the tail
     # lets the automatic prefix cache still share the stable head across
     # users and days. Off is a rollback lever, not a steady state.
+    model_zone = zone_for_model(ctx.user_id)
     if settings.SEARCH_ENGINE.get("AGENT_INJECT_CURRENT_DATE", True):
         system_instruction = f"{system_instruction}\n\n{_current_date_line(ctx.user_id)}"
     # Answer language (GENOS_CAPABILITY_ROADMAP §3.4). `ctx.locale` is the
@@ -4370,7 +4427,13 @@ def _drive_loop(
                         "type": "tool_call_error",
                         "step": step,
                         "tool_name": call_name,
-                        "error": err,
+                        "error": step_lines.step_error(err),
+                        **(
+                            _no_card_code(call_name, err)
+                            if getattr(tool, "requires_approval", False)
+                            and call_name in declared_tool_names
+                            else {}
+                        ),
                     }
                 )
                 _persist_step(
@@ -4449,7 +4512,7 @@ def _drive_loop(
                     "type": "tool_call_error",
                     "step": step,
                     "tool_name": call_name,
-                    "error": err,
+                    "error": step_lines.step_error(err),
                 }
                 if call_idx in tool_durations:
                     error_event["duration_ms"] = tool_durations[call_idx]
@@ -4481,7 +4544,7 @@ def _drive_loop(
                 "type": "tool_call_result",
                 "step": step,
                 "tool_name": call_name,
-                "summary": summary,
+                "summary": step_lines.step_line(call_name, summary, result, ctx),
             }
             if call_idx in tool_durations:
                 # Server-measured execution time, mirrored from the
@@ -4567,7 +4630,7 @@ def _drive_loop(
                 )
 
             messages.append(_assistant_function_call_turn(call))
-            messages.append(_function_response_turn(call_name, result))
+            messages.append(_function_response_turn(call_name, result, model_zone))
 
         # ---- Dynamic-budget extension (AGENT_DYNAMIC_STEPS only) ----
         # Advance the step counter, then — only when we've actually
@@ -4752,6 +4815,7 @@ def _drive_loop_with_critique(
             user_query=user_query,
             tool_results=captured_tool_results,
             draft=draft_answer,
+            zone=zone_for_model(ctx.user_id),
         )
     except Exception:  # noqa: BLE001 — never break the loop on critique failure
         log.exception("Self-critique LLM call failed; emitting draft unchanged")
@@ -4802,13 +4866,14 @@ def _run_self_critique(
     user_query: str,
     tool_results: list[dict[str, Any]],
     draft: str,
+    zone: ZoneInfo | None = None,
 ) -> str | None:
     """Run one self-critique LLM call. Returns the model's text response
     (which may be the literal `KEEP` or a revised final answer).
     """
     prompt = AGENT_SELF_CRITIQUE_PROMPT_TEMPLATE.format(
         user_query=user_query,
-        tool_summary=_format_tool_results_for_critique(tool_results),
+        tool_summary=_format_tool_results_for_critique(tool_results, zone),
         draft=draft,
     )
     client = get_model_client()
@@ -5052,7 +5117,9 @@ _CRITIQUE_MAX_STRING_LEN = 500
 _CRITIQUE_MAX_LIST_LEN = 30
 
 
-def _format_tool_results_for_critique(tool_results: list[dict[str, Any]]) -> str:
+def _format_tool_results_for_critique(
+    tool_results: list[dict[str, Any]], zone: ZoneInfo | None = None
+) -> str:
     """Compact, size-bounded JSON-ish rendering for the critique prompt."""
     import json  # local — only loaded when the critique fires
 
@@ -5061,7 +5128,9 @@ def _format_tool_results_for_critique(tool_results: list[dict[str, Any]]) -> str
         name = tr.get("tool_name") or "?"
         args = json.dumps(tr.get("arguments") or {}, ensure_ascii=False, default=str)
         result = json.dumps(
-            _truncate_for_critique(tr.get("result") or {}), ensure_ascii=False, default=str
+            _truncate_for_critique(localize(tr.get("result") or {}, zone)),
+            ensure_ascii=False,
+            default=str,
         )
         lines.append(f"  {i}. {name}({args})\n     result: {result}")
     return "\n".join(lines) if lines else "  (no tool calls)"
@@ -5120,7 +5189,9 @@ def pending_step_of(run: AgentRun) -> AgentStep | None:
     return pending
 
 
-def _rebuild_messages(run: AgentRun) -> tuple[list[AgentMessage], AgentStep | None]:
+def _rebuild_messages(
+    run: AgentRun, zone: ZoneInfo | None = None
+) -> tuple[list[AgentMessage], AgentStep | None]:
     """Reconstruct the conversation up to (but not including) the pending step.
 
     The pending step is the one whose `summary == PENDING_APPROVAL_MARKER`
@@ -5174,7 +5245,9 @@ def _rebuild_messages(run: AgentRun) -> tuple[list[AgentMessage], AgentStep | No
             # marker (`AGENT_TELL_MODEL_UNDO`) is added here too; off, the row as it was.
             messages.append(
                 _function_response_turn(
-                    step.tool_name, approval_notes.with_step_notes(step.result_json or {}, step)
+                    step.tool_name,
+                    approval_notes.with_step_notes(step.result_json or {}, step),
+                    zone,
                 )
             )
 

@@ -99,9 +99,7 @@ class DemoCleanupAgentHistoryTests(TestCase):
         delete_demo_environment(user)
 
         self.assertEqual(AgentRun.objects.filter(team_id=team_id).count(), 0)
-        self.assertEqual(
-            AgentRun.objects.filter(team_id=team_id, session__isnull=True).count(), 0
-        )
+        self.assertEqual(AgentRun.objects.filter(team_id=team_id, session__isnull=True).count(), 0)
 
     def test_teardown_leaves_other_teams_agent_history_alone(self):
         """The sweep is team-scoped: one demo logout must not touch another

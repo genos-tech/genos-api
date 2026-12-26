@@ -28,6 +28,7 @@ from origin.services import (
     schedule_audience,
     schedule_dashboards,
     schedule_defaults,
+    schedule_error_words,
     schedule_text,
     schedules,
 )
@@ -212,12 +213,11 @@ class _Base(AuthenticatedAPIView):
             return _error("`team_id` is required.")
         return ToolContext(team_id=str(team), user_id=str(request.user.id))
 
-    @staticmethod
-    def _run(call):
+    def _run(self, call):
         try:
             return call(), None
         except schedules.ScheduleNotFound as exc:
-            return None, _error(str(exc), status.HTTP_404_NOT_FOUND)
+            return None, _error(self._say(exc), status.HTTP_404_NOT_FOUND)
         except schedules.SchedulePlanRequired as exc:
             # Free (MIP-1213): the upgrade sentence, 403, and a code the page keys on to show
             # its upgrade call instead of a form. Listing, pausing and deleting still work.
@@ -234,12 +234,17 @@ class _Base(AuthenticatedAPIView):
                     "limit_reached": True,
                     "used": exc.used,
                     "limit": exc.limit,
-                    "category": "schedules",
+                    "category": exc.category,
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
         except schedules.ScheduleError as exc:
-            return None, _error(str(exc))
+            return None, _error(self._say(exc))
+
+    def _say(self, exc: Exception) -> str:
+        """The refusal in the member's language. The plan's two sentences are not translated
+        here: the page says those itself, from the code."""
+        return schedule_error_words.say(self.request.user.pk, str(exc))
 
 
 class ScheduleListView(_Base):

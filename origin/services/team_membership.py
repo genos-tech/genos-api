@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import chat_drafts
+from origin.services.member_roles import VIEWER
 from origin.services.team_default_chats import join_default_chats
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,8 @@ def join_team(team_id, attendee_id, *, announce: bool = True) -> JoinResult:
     or create one. A person who is already a member is left untouched (nothing is saved).
 
     A previously soft-deleted membership is reactivated rather than re-inserted so the
-    (team, attendee) unique constraint isn't violated; the role and join times it had are kept.
+    (team, attendee) unique constraint isn't violated. Its join times are kept; its role is not:
+    whoever returns starts as a Viewer, like a new member, and is made an Editor on purpose.
     A new row is validated by `TeamMembersSerializer` first and
     `TeamMembershipInvalid` is raised for a team or a person that does not exist, writing
     nothing. Validation is for new rows only: an existing row has already been through it.
@@ -80,7 +82,8 @@ def join_team(team_id, attendee_id, *, announce: bool = True) -> JoinResult:
             if not existing.is_deleted:
                 return JoinResult(existing, joined=False, created=False)
             existing.is_deleted = False
-            existing.save(update_fields=["is_deleted", "ts_updated_at"])
+            existing.member_role = VIEWER
+            existing.save(update_fields=["is_deleted", "member_role", "ts_updated_at"])
             member, created = existing, False
         else:
             from origin.serializers.common.team_serializers import TeamMembersSerializer
@@ -90,6 +93,9 @@ def join_team(team_id, attendee_id, *, announce: bool = True) -> JoinResult:
                 raise TeamMembershipInvalid(serializer.errors)
             member, created = serializer.save(), True
         join_default_chats(team_id, attendee_id, announce=announce)
+        from origin.services.direct_chat_membership import mark_chats_with_team_notes
+
+        mark_chats_with_team_notes(team_id, attendee_id)
     return JoinResult(member, joined=True, created=created)
 
 
@@ -157,19 +163,24 @@ def drop_in_team_access(team_id, attendee_id) -> None:
     # no receiver, so the search ACL refresh is queued here by hand (the
     # project rows above queue theirs through `post_delete`).
     from origin.search_engine.acl_dirty import mark_channels_dirty
+    from origin.services import direct_chat_membership
 
+    # Except a direct chat with somebody they still share a live team with (MIP-3736).
+    kept = direct_chat_membership.kept_on_leaving(team_id, attendee_id)
     left = ChannelMember.objects.filter(
         channel__team_id=team_id, user_id=attendee_id, is_deleted=False
     )
     mark_channels_dirty(left.values_list("channel_id", flat=True))
-    left.update(is_deleted=True)
+    left.exclude(channel_id__in=kept).update(is_deleted=True)
+    # A direct chat of another team can hold notes of this one.
+    direct_chat_membership.mark_chats_with_team_notes(team_id, attendee_id)
     # The roles written on the team's chat notes go too: the person is no longer on the team, so
     # not even a share the owner made to them is theirs to keep (MIP-1482).
     from origin.services.chat_note_access import revoke_team_roles
 
     revoke_team_roles(user_id=attendee_id, team_id=team_id)
     # And the drafts waiting in the team's chats (MIP-3525).
-    chat_drafts.erase_for_team_member(attendee_id, team_id)
+    chat_drafts.erase_for_team_member(attendee_id, team_id, keep=kept)
     # Likewise the roles on its task notes and on the notes of its Team Notes folders (MIP-1493).
     from origin.services.note_role_revoke import revoke_team_roles as revoke_team_note_roles
 
@@ -203,6 +214,10 @@ def drop_in_team_access(team_id, attendee_id) -> None:
     group_links.user_left_team(team_id, attendee_id)
 
     revoke_team_api_keys(team_id, attendee_id)
+
+    from origin.services import webhook_reach
+
+    webhook_reach.pause_if_not_managing(team_id, attendee_id)
 
 
 def revoke_team_api_keys(team_id, user_id, *, by: str = "left_team") -> int:
@@ -362,6 +377,10 @@ def remove_team_member(team_id, attendee_id) -> int:
                     team_id,
                 )
         drop_in_team_access(team_id, attendee_id)
+        # The direct chats this leaves without a shared team, on either side (MIP-3736).
+        from origin.services.direct_chat_membership import end_unshared
+
+        end_unshared(attendee_id)
         withdrawn = drop_team_member_participation(team_id, attendee_id)
         # The last live member going closes the team; its data is purged by the cron (MIP-1958).
         from origin.services.team_purge import close_team_if_empty

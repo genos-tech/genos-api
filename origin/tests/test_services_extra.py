@@ -14,13 +14,7 @@ Focus areas:
   - services/email.py    — send_templated_email lands in mail.outbox.
   - services/task_cache.py — get/set/invalidate against the real
                            LocMemCache configured in settings_test.
-  - github_webhooks.py   — only the seams NOT covered by
-                           test_github_webhook_registration.py:
-                           parse_pr_url_full, _webhook_payload_url, the
-                           IntegrityError race on create, the 201
-                           unparseable-id path, and the
-                           registered_by fall-back inside the events
-                           sync.
+  - github_webhooks.py   — parse_pr_url_full, is_valid_repo_ref.
 
 External services (OpenSearch / LLM / network) are never hit: every
 outbound `requests` call is patched at its call site, and Fernet is the
@@ -37,17 +31,10 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubWebhookRegistration,
-)
+from origin.models.common.user_models import ConnectedAccount
 from origin.services import crypto, task_cache
 from origin.services.email import send_templated_email
-from origin.services.github_webhooks import (
-    _webhook_payload_url,
-    ensure_repo_webhook,
-    parse_pr_url_full,
-)
+from origin.services.github_webhooks import is_valid_repo_ref, parse_pr_url_full
 from origin.services.oauth.base import ProviderProfile, TokenResponse
 from origin.services.oauth.github import GitHubOAuthProvider
 from origin.services.oauth.google import GoogleOAuthProvider
@@ -122,7 +109,9 @@ class TestCrypto(TestCase):
         ciphertext = crypto.encrypt(secret)
         # Flip a character in the middle to break the HMAC.
         mid = len(ciphertext) // 2
-        tampered = ciphertext[:mid] + ("A" if ciphertext[mid] != "A" else "B") + ciphertext[mid + 1 :]
+        tampered = (
+            ciphertext[:mid] + ("A" if ciphertext[mid] != "A" else "B") + ciphertext[mid + 1 :]
+        )
         with self.assertRaises(InvalidToken):
             crypto.decrypt(tampered)
 
@@ -181,9 +170,7 @@ class TestGitHubProvider(TestCase):
             self.provider.refresh(refresh_token="anything")
 
     def test_authorize_url_login_uses_login_scopes(self):
-        url = self.provider.authorize_url(
-            state="st", intent="login", redirect_uri="https://app/cb"
-        )
+        url = self.provider.authorize_url(state="st", intent="login", redirect_uri="https://app/cb")
         self.assertTrue(url.startswith("https://github.com/login/oauth/authorize?"))
         self.assertIn("client_id=gh-client-id", url)
         self.assertIn("state=st", url)
@@ -296,9 +283,7 @@ class TestGoogleProvider(TestCase):
         self.assertTrue(self.provider.supports_refresh)
 
     def test_authorize_url_login_omits_offline_consent(self):
-        url = self.provider.authorize_url(
-            state="s", intent="login", redirect_uri="https://app/cb"
-        )
+        url = self.provider.authorize_url(state="s", intent="login", redirect_uri="https://app/cb")
         self.assertIn("response_type=code", url)
         self.assertNotIn("access_type=offline", url)
         self.assertNotIn("prompt=consent", url)
@@ -678,7 +663,7 @@ class TestTaskCache(TestCase):
 
 
 # ──────────────────────────────────────────────────────────────────────
-# github_webhooks.py — seams not covered by the existing registration test
+# github_webhooks.py
 # ──────────────────────────────────────────────────────────────────────
 class TestParsePrUrlFull(TestCase):
     def test_valid_url_returns_owner_repo_number(self):
@@ -699,132 +684,15 @@ class TestParsePrUrlFull(TestCase):
         self.assertIsNone(parse_pr_url_full(None))
         self.assertIsNone(parse_pr_url_full(123))
 
-
-class TestWebhookPayloadUrl(TestCase):
-    @override_settings(BACKEND_BASE_URL="https://api.example.com/")
-    def test_strips_trailing_slash_and_appends_path(self):
-        self.assertEqual(
-            _webhook_payload_url(), "https://api.example.com/api/v2/github/webhook/"
-        )
-
-    @override_settings(BACKEND_BASE_URL="")
-    def test_empty_base_url(self):
-        # No base configured → path-only.
-        self.assertEqual(_webhook_payload_url(), "/api/v2/github/webhook/")
-
-
-@override_settings(
-    GITHUB_WEBHOOK_SECRET="test-secret",
-    BACKEND_BASE_URL="https://api.example.com",
-)
-class TestEnsureRepoWebhookExtraSeams(BaseAPITestCase):
-    """Branches in `ensure_repo_webhook` /
-    `_sync_existing_hook_events_if_needed` not hit by the existing
-    registration test."""
-
-    def setUp(self):
-        super().setUp()
-        cache.clear()
-        self.account = ConnectedAccount.objects.create(
-            user=self.user,
-            provider="github",
-            provider_user_id="123",
-            scopes=["repo"],
-            access_token_encrypted="placeholder",
-        )
-
-    def tearDown(self):
-        cache.clear()
-
-    @patch("origin.services.github_webhooks.requests.post")
-    @patch("origin.services.github_webhooks.get_valid_access_token", return_value="ghp_x")
-    def test_201_with_unparseable_id_returns_none(self, _token, mock_post):
-        resp = MagicMock(spec=requests.Response)
-        resp.status_code = 201
-        resp.ok = True
-        resp.json.return_value = {"id": "not-an-int"}
-        mock_post.return_value = resp
-        result = ensure_repo_webhook(self.user, "acme", "rocket")
-        self.assertIsNone(result)
-        self.assertEqual(GithubWebhookRegistration.objects.count(), 0)
-
-    @patch("origin.services.github_webhooks.requests.post")
-    @patch("origin.services.github_webhooks.get_valid_access_token", return_value="ghp_x")
-    def test_201_create_race_integrity_error_returns_existing(self, _token, mock_post):
-        # Genuine race: at short-circuit time NO row exists (so we proceed
-        # to POST), but by create() time a concurrent save has inserted the
-        # row. We model that by making the *first* .create() call insert the
-        # winning row and then raise IntegrityError; the code's `except
-        # IntegrityError` branch must re-query and return the winner.
-        from django.db import IntegrityError
-
-        resp = MagicMock(spec=requests.Response)
-        resp.status_code = 201
-        resp.ok = True
-        resp.json.return_value = {"id": 4242}
-        mock_post.return_value = resp
-
-        real_create = GithubWebhookRegistration.objects.create
-        state = {"winner_pk": None}
-
-        def racing_create(*args, **kwargs):
-            # Simulate the concurrent winner having just committed this row,
-            # then our own insert losing the unique-constraint race.
-            winner = real_create(*args, **kwargs)
-            state["winner_pk"] = winner.pk
-            raise IntegrityError("duplicate key value violates unique constraint")
-
-        with patch.object(
-            GithubWebhookRegistration.objects, "create", side_effect=racing_create
+    def test_a_repo_reference_github_could_not_have_is_refused(self):
+        self.assertTrue(is_valid_repo_ref("acme", "my.repo-1_x"))
+        for owner, repo in (
+            ("a/b", "c"),
+            ("acme", ".."),
+            ("acme", "."),
+            ("", "x"),
+            ("acme", "a b"),
         ):
-            result = ensure_repo_webhook(self.user, "acme", "rocket")
-
-        # POST was issued (no short-circuit) and the fallback re-query found
-        # the row the "concurrent" save created.
-        mock_post.assert_called_once()
-        self.assertIsNotNone(result)
-        self.assertEqual(result.pk, state["winner_pk"])
-        self.assertEqual(result.hook_id, 4242)
-        self.assertEqual(GithubWebhookRegistration.objects.count(), 1)
-
-    @patch("origin.services.github_webhooks.requests.patch")
-    @patch("origin.services.github_webhooks.get_valid_access_token")
-    def test_sync_falls_back_to_registered_by_when_current_user_unconnected(
-        self, mock_token, mock_patch
-    ):
-        # An existing registration owned by self.user. A *different* user
-        # (user2, no GitHub ConnectedAccount) triggers the short-circuit;
-        # the sync helper must fall back to the registration's
-        # `registered_by` account to obtain a token.
-        GithubWebhookRegistration.objects.create(
-            owner="acme",
-            repo="rocket",
-            hook_id=999,
-            registered_by=self.user,
-            secret="own-secret",
-            accepts_shared_secret=False,
-        )
-        mock_token.return_value = "ghp_fallback"
-        ok = MagicMock(spec=requests.Response)
-        ok.ok = True
-        ok.status_code = 200
-        mock_patch.return_value = ok
-
-        result = ensure_repo_webhook(self.user2, "acme", "rocket")
-        self.assertIsNotNone(result)
-        # PATCH was issued using the fallback account's token.
-        mock_patch.assert_called_once()
-        # The token was fetched from self.user's (registered_by) account.
-        self.assertEqual(mock_token.call_args.args[0], self.account)
-
-    @patch("origin.services.github_webhooks.requests.patch")
-    def test_sync_skips_when_no_token_anywhere(self, mock_patch):
-        # Registration row whose registered_by user has no ConnectedAccount,
-        # and the triggering user (user2) also has none → no PATCH.
-        no_acct_user = self.user2  # user2 has no github ConnectedAccount
-        reg = GithubWebhookRegistration.objects.create(
-            owner="solo", repo="repo", hook_id=321, registered_by=no_acct_user
-        )
-        result = ensure_repo_webhook(self.user2, "solo", "repo")
-        self.assertEqual(result.pk, reg.pk)
-        mock_patch.assert_not_called()
+            with self.subTest(owner=owner, repo=repo):
+                self.assertFalse(is_valid_repo_ref(owner, repo))
+        self.assertIsNone(parse_pr_url_full("https://github.com/acme/../pull/1"))

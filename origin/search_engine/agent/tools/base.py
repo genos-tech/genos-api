@@ -53,6 +53,9 @@ class ToolContext:
     # an external client (cap a long chunk, send one copy of a body); the
     # empty default keeps every in-app call byte-identical to before.
     surface: str = ""
+    # Set by the scheduled reports, which post what they read: the read tools then answer for the
+    # team's own projects only, not for those shared with it.
+    own_team_only: bool = False
     # Set ONLY by the in-app approve path (`resume_agent`) for the one approved
     # write it runs: the tool then also returns a pre-image under `__undo__`
     # (popped by the controller and stored on `AgentStep.undo_json`, never shown
@@ -71,6 +74,13 @@ class ToolContext:
     plain_search: bool = False
     # Why it is plain, when it is not the credits (MIP-2363). "" = the credit notice.
     plain_search_notice: str = ""
+    # What the person wrote in this conversation, oldest first, ending with this run's question; the
+    # assistant's last answer before it; and the chats earlier turns read or wrote to. A send card
+    # is made only for a chat those single out (MIP-3522, `agent/chat_target.py`). Filled by the
+    # controller from the run and its session, NEVER by the LLM; empty everywhere else.
+    said: tuple[str, ...] = ()
+    last_answer: str = ""
+    read_chats: frozenset[str] = frozenset()
 
 
 class ToolError(Exception):

@@ -46,6 +46,8 @@ GUARDED_BELOW = {
 NOT_A_SHARED_WRITE = {
     # Joining a chat's huddle is open to View only by decision (MIP-3530): it writes nothing in the
     # chat, and `HuddleJoinView` checks only that the chat is not archived.
+    "huddle_views.HuddleStayView post": "the call the person is in: when it ends for being alone",
+    "huddle_views.HuddleDismissView post": "the person's own answer to a ringing call",
     "huddle_views.HuddleWebhookView post": "LiveKit's own events, no person",
     "inbox_views.InboxItemView post put": "files and answers the person's inbox cards",
     "inbox_views.InboxMarkReadView post": "own read state",
@@ -75,6 +77,7 @@ NOT_A_SHARED_WRITE = {
     "pin_flag_views.ChannelHideView post delete": "own chat list",
     "pin_flag_views.FlagView post patch delete": "own flags",
     "pin_flag_views.MessageReminderView post delete": "own reminders",
+    "read_cursor_views.ChannelUnreadView post delete": "own read state",
     "read_cursor_views.ReadCursorView put": "own read state",
     "todo_views.ToDoItemListView post": "own to-dos",
     "todo_views.ToDoItemDetailView patch delete": "own to-dos",

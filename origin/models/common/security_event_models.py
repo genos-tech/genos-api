@@ -80,6 +80,7 @@ class SecurityAction(models.TextChoices):
     ACCOUNT_DELETED = "account.deleted", "Account deleted"
     WEBHOOK_CREATED = "webhook.created", "Webhook created"
     WEBHOOK_DELETED = "webhook.deleted", "Webhook deleted"
+    WEBHOOK_PAUSED = "webhook.paused", "Webhook paused"
     OAUTH_CONNECTED = "oauth.connected", "Account connected"
     OAUTH_DISCONNECTED = "oauth.disconnected", "Account disconnected"
     ALERT_EXPORT = "alert.export", "Alert: data exported"

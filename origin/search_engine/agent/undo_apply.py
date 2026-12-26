@@ -82,7 +82,7 @@ from origin.views.utils.note_role import (
     ROLE_OWNER,
     get_effective_role,
 )
-from origin.views.utils.scope_guards import can_access_task, participates_in_team
+from origin.views.utils.scope_guards import can_access_task, participates_in_live_team
 
 log = logging.getLogger(__name__)
 
@@ -622,7 +622,7 @@ def perform_undo(*, run: AgentRun, step_id: int, user: Any) -> dict[str, Any]:
                 "This change can no longer be undone: Undo is available for "
                 f"{undo.UNDO_WINDOW.days} days after it was made.",
             )
-        if not participates_in_team(undoing.team_id, undoing.user_id):
+        if not participates_in_live_team(undoing.team_id, undoing.user_id):
             raise UndoRefused(
                 PERMISSION_LOST,
                 "You are no longer part of this team, so this can't be undone. Nothing was undone.",

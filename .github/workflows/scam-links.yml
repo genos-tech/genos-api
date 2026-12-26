@@ -1,0 +1,119 @@
+name: scam-links
+
+# Makes the list of known scam links again every week and opens a pull request when it changed
+# (MIP-3689). The list and its rules: origin/services/content_filter/link_list.py. The command
+# (`manage.py refresh_scam_links`) fails, and no pull request is opened, when a download fails or does
+# not match its published checksum, or the new list is far smaller or larger than the current one.
+# It never merges. No AI call, no billed job, no secret of ours. When a new size is right after all,
+# somebody runs the command with `--accept-size` on their own machine and opens the pull request.
+#
+# Two jobs, because they need different power: `make` downloads from outside and installs our
+# packages with a token that only reads; `propose` runs git, jq and gh, and may write.
+#
+# Two things GitHub asks of a person:
+#   * the repository setting "Allow GitHub Actions to create and approve pull requests" is on
+#     (Settings > Actions > General);
+#   * the checks of a pull request opened with GITHUB_TOKEN wait until somebody with write access
+#     presses "Approve workflows to run" on it, again after each update of it.
+
+on:
+  schedule:
+    # Mondays 04:37 UTC. The source publishes a file up to half an hour before its checksum, in the
+    # even hours: this leaves room for a late start of the job before the next one.
+    - cron: "37 4 * * 1"
+  workflow_dispatch:
+  # A change of the job is tried before it merges: `make` runs, `propose` never does. It downloads
+  # from the real sources, so it can fail because of them; it is not a required check.
+  pull_request:
+    paths:
+      - ".github/workflows/scam-links.yml"
+      - "origin/management/commands/refresh_scam_links.py"
+      - "origin/services/content_filter/link_list.py"
+      - "scripts/propose_scam_links.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scam-links-${{ github.ref }}
+
+jobs:
+  make:
+    name: make the scam-link list
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    env:
+      PIPENV_PIPFILE: ${{ github.workspace }}/Pipfile
+      PIPENV_VENV_IN_PROJECT: "1"
+      # No database is used: Django only has to start.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/origin
+      DJANGO_SETTINGS_MODULE: apis.settings_test
+      DJANGO_SECRET_KEY: ci-test-secret-key
+      JWT_SECRET_KEY: ci-test-secret-key
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pipenv==2026.7.1
+      - run: pipenv sync
+
+      - name: Download, check and pack
+        run: |
+          if ! out=$(pipenv run python manage.py refresh_scam_links 2>&1); then
+            printf '%s\n' "$out"
+            echo "::error::No pull request. $(printf '%s\n' "$out" | tail -n 1)"
+            exit 1
+          fi
+          printf '%s\n' "$out"
+
+      - name: Test the new list
+        run: pipenv run python manage.py test origin.tests.test_content_filter.ShippedListTests --noinput
+
+      - name: Did the list change?
+        id: compare
+        run: |
+          if git diff --quiet -- origin/services/content_filter/data/scam_links.bin; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The list is the same as the current one: no pull request." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.compare.outputs.changed == 'true'
+        with:
+          name: scam-links
+          path: |
+            origin/services/content_filter/data/scam_links.bin
+            origin/services/content_filter/data/scam_links.json
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    name: open or update the pull request
+    needs: make
+    if: >-
+      needs.make.outputs.changed == 'true' && github.event_name != 'pull_request'
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the branch automation/scam-links
+      pull-requests: write # open or update its pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # also when an older run is run again
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scam-links
+          path: ${{ runner.temp }}/scam-links
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/propose_scam_links.sh "$RUNNER_TEMP/scam-links"

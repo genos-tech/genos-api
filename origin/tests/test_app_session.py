@@ -544,6 +544,7 @@ class RenewTests(_Base):
         self.later(seconds=61)
         self.assertOver(self.renew(first))
         self.assertOver(self.renew(body["renewal_token"]))
+        self.assertEqual(self.use(body["access"]).status_code, 401)
 
     def test_a_copied_token_used_first_is_found_when_the_app_comes_back(self):
         """The thief renews, uses the session, and the app then sends the token it still has."""
@@ -805,7 +806,7 @@ class DroppedAccessTokenTests(_Base):
     def test_nor_is_one_whose_session_is_over(self):
         body = self.signed_in()
         self.post(END, {"renewal_token": body["renewal_token"]})
-        self.assertEqual(self.use(body["access"]).status_code, 200)
+        self.assertEqual(self.use(body["access"]).status_code, 401)
         self.assertEqual(self.events(self.ACTION).count(), 0)
 
 
@@ -865,10 +866,13 @@ class LifetimeTests(_Base):
 
 class EndTests(_Base):
     def test_sign_out(self):
-        token = self.signed_in()["renewal_token"]
+        body, other = self.signed_in(), self.signed_in()
+        token = body["renewal_token"]
         response = self.post(END, {"renewal_token": token})
         self.assertEqual((response.status_code, response.json()), (200, {"ended": True}))
         self.assertOver(self.renew(token))
+        self.assertEqual(self.use(body["access"]).status_code, 401)
+        self.assertEqual(self.use(other["access"]).status_code, 200)
         self.assertEqual(self.events("signout").count(), 1)
 
     def test_again_and_unknown_answer_the_same(self):

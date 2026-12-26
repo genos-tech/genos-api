@@ -38,8 +38,26 @@ BASE_CURRENCY = "usd"
 # factor-of-100 error in what a customer is shown, so the set lives here
 # once rather than in each renderer. Mirrors Stripe's own list.
 ZERO_DECIMAL_CURRENCIES = frozenset(
-    {"bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"}
+    {
+        "bif",
+        "clp",
+        "djf",
+        "gnf",
+        "jpy",
+        "kmf",
+        "krw",
+        "mga",
+        "pyg",
+        "rwf",
+        "ugx",
+        "vnd",
+        "vuv",
+        "xaf",
+        "xof",
+        "xpf",
+    }
 )
+
 
 #: Minor units per major unit, per currency (100 for USD, 1 for JPY).
 def minor_units(currency: str) -> int:

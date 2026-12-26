@@ -142,9 +142,7 @@ class GMMemberRoleTests(BaseAPITestCase):
         self.viewer_row.save(update_fields=["role"])
         third = self._make_third_member()
         self.authenticate(self.user2)
-        res = self.client.patch(
-            self.detail_url, {"owner_user_id": str(third.id)}, format="json"
-        )
+        res = self.client.patch(self.detail_url, {"owner_user_id": str(third.id)}, format="json")
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
         self.channel.refresh_from_db()
         self.assertEqual(str(self.channel.owner_id), str(self.user.id))

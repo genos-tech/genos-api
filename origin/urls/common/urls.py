@@ -10,6 +10,7 @@ from origin.views.common.api_key_views import (
     TeamApiKeyDetailView,
     TeamApiKeyListView,
 )
+from origin.views.common.app_push_views import AppPushView
 from origin.views.common.app_session_views import (
     AppMfaView,
     AppPasskeyOptionsView,
@@ -45,7 +46,10 @@ from origin.views.common.billing_views import (
     TeamBillingPortalView,
 )
 from origin.views.common.bootstrap_views import BootstrapView
-from origin.views.common.briefing_today_views import BriefingTodayView
+from origin.views.common.briefing_today_views import (
+    BriefingTodayNextView,
+    BriefingTodayView,
+)
 from origin.views.common.calendar_views import (
     CalendarEventDetailView,
     CalendarEventsAggregateView,
@@ -66,9 +70,6 @@ from origin.views.common.github_views import (
     GithubPullDetailView,
     GithubPullsForTasksView,
     GithubPullsForTaskView,
-    GithubRegisterRepoView,
-    GithubUnregisteredReposView,
-    GithubWebhookView,
 )
 from origin.views.common.health_views import (
     AlertingHealthView,
@@ -459,22 +460,7 @@ urlpatterns = [
         GithubPullDetailView.as_view(),
         name="github_pull_detail",
     ),
-    # Inbound webhook receiver — auto-status sync on PR merge.
-    path(
-        "api/v2/github/register-repo/",
-        GithubRegisterRepoView.as_view(),
-        name="github_register_repo",
-    ),
-    path(
-        "api/v2/github/unregistered-repos/",
-        GithubUnregisteredReposView.as_view(),
-        name="github_unregistered_repos",
-    ),
-    path(
-        "api/v2/github/webhook/",
-        GithubWebhookView.as_view(),
-        name="github_webhook",
-    ),
+    # The GitHub App's webhook — links PRs and closes tasks on merge.
     path(
         "api/v2/github/app/webhook/",
         GithubAppWebhookView.as_view(),
@@ -553,6 +539,8 @@ urlpatterns = [
         NotificationPreferenceView.as_view(),
         name="user_notification_preferences",
     ),
+    # Apple push for the phone app (MIP-3487): for an app session only.
+    path("api/v2/app/push/", AppPushView.as_view(), name="app_push"),
     path(
         "api/v2/user/push-subscriptions/",
         PushSubscriptionView.as_view(),
@@ -703,6 +691,11 @@ urlpatterns = [
     ),
     # The "today" briefing for the Tasks dashboard and the Genos page (MIP-1005, MIP-1696).
     path("api/v2/briefing/today/", BriefingTodayView.as_view(), name="briefing_today"),
+    path(
+        "api/v2/briefing/today/next/",
+        BriefingTodayNextView.as_view(),
+        name="briefing_today_next",
+    ),
     # What Genos remembers: see, correct, delete (MIP-1088). The delete route is last so the
     # fixed words above it are never read as a `what`.
     path("api/v2/user/memory/", MemoryOverviewView.as_view(), name="memory_overview"),

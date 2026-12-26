@@ -214,6 +214,20 @@ def memberships_in_team(team_id, user_id) -> tuple[list[int], list[tuple[int, st
     return projects, channels
 
 
+def memberships_ended(channels, user_id) -> list[tuple[int, str]]:
+    """Of `channels` (`memberships_in_team`), the ones the person no longer has a row on, asked
+    after the removal: a direct chat that stays with them is not one they lost (MIP-3736)."""
+    from origin.models.chat.unified_models import ChannelMember
+
+    kept = {
+        str(c)
+        for c in ChannelMember.objects.filter(
+            user_id=user_id, channel_id__in=[cid for _, cid in channels], is_deleted=False
+        ).values_list("channel_id", flat=True)
+    }
+    return [(kind, cid) for kind, cid in channels if cid not in kept]
+
+
 def mark_search_acl_dirty(team_id, user_id) -> None:
     """Ask search to refresh the projects whose tasks the person is on.
 

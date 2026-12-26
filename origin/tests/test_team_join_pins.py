@@ -8,10 +8,10 @@ at the edge a caller can see, so the refactor cannot change it unnoticed:
 * the status code and the exact response body of a NEW row, of a REACTIVATED row (a small body
   that echoes the request, a different shape from a new row's full serializer body) and of an
   already-live member (nothing written, still a 201 / 200);
-* the row itself: same id on reactivation, the role and the join times kept, `ts_updated_at`
-  moved, and the exact `post_save` the row's receivers (billing seats, the roster cache, the
+* the row itself: same id on reactivation, the join times kept, the role back to Viewer like a new
+  member's (changed on purpose, MIP-3807: it was kept before), `ts_updated_at` moved, and the exact `post_save` the row's receivers (billing seats, the roster cache, the
   change feed) see: `created=True` with no `update_fields` for a new row, `created=False` with
-  `{is_deleted, ts_updated_at}` for a reactivation, none at all for a live member;
+  `{is_deleted, member_role, ts_updated_at}` for a reactivation, none at all for a live member;
 * the security events: `member_added` with its `via` for the two views, none for an invite (it
   records `invite_accepted`), none for a team switch;
 * the default-chat join: put in once on a join and a reactivation, never on a live member, told
@@ -38,7 +38,7 @@ from origin.models.common.invite_models import TeamInvite
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-from origin.services.member_roles import EDITOR, GUEST
+from origin.services.member_roles import EDITOR, GUEST, VIEWER
 from origin.services.team_membership import add_team_member
 from origin.tests.test_base import BaseAPITestCase
 
@@ -61,7 +61,7 @@ ROW_KEYS = {
     "ts_created_at",
     "ts_updated_at",
 }
-REACTIVATION_FIELDS = frozenset({"is_deleted", "ts_updated_at"})
+REACTIVATION_FIELDS = frozenset({"is_deleted", "member_role", "ts_updated_at"})
 
 
 class JoinPinBase(BaseAPITestCase):
@@ -177,7 +177,7 @@ class JoinPinBase(BaseAPITestCase):
         after = self.member_row(person)
         self.assertEqual(after.pk, before.pk, "the same row, brought back")
         self.assertFalse(after.is_deleted)
-        self.assertEqual(after.member_role, before.member_role, "the role is kept")
+        self.assertEqual(after.member_role, VIEWER, "the role a new member gets")
         self.assertEqual(after.ts_joined_at, before.ts_joined_at)
         self.assertEqual(after.ts_created_at, before.ts_created_at)
         self.assertGreater(after.ts_updated_at, before.ts_updated_at, "ts_updated_at moves")
@@ -263,7 +263,6 @@ class DirectJoinPins(JoinPinBase):
             response.data, {"team": str(self.team.team_id), "attendee": str(self.carol.id)}
         )
         self.assert_reactivated_in_place(before, self.carol)
-        self.assertEqual(self.member_row(self.carol).member_role, EDITOR)
         self.assert_signals_of_a_reactivation(self.carol)
 
     def test_a_reactivated_member_is_an_event_via_direct_and_goes_into_the_chat(self):
@@ -497,7 +496,6 @@ class InboxJoinPins(JoinPinBase):
             },
         )
         self.assert_reactivated_in_place(before, self.carol)
-        self.assertEqual(self.member_row(self.carol).member_role, EDITOR)
         self.assert_signals_of_a_reactivation(self.carol)
         (event,) = self.events(SecurityAction.MEMBER_ADDED)
         self.assertEqual(event.metadata, {"via": "join_request"})
@@ -688,7 +686,6 @@ class InviteAcceptPins(JoinPinBase):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assert_reactivated_in_place(before, self.carol)
-        self.assertEqual(self.member_row(self.carol).member_role, EDITOR)
         self.assert_signals_of_a_reactivation(self.carol)
         self.assert_consumed(invite, self.carol)
         self.assertTrue(self.in_general(self.carol))
@@ -825,6 +822,12 @@ class ServiceDoorPins(JoinPinBase):
                 }
             ],
         )
+
+    def test_a_live_editor_who_is_added_again_stays_an_editor(self):
+        row = self.make_live(self.dave)
+        TeamMembers.objects.filter(pk=row.pk).update(member_role=EDITOR)
+        self.assertIs(add_team_member(self.team.team_id, self.dave.id), False)
+        self.assertEqual(self.member_row(self.dave).member_role, EDITOR)
 
     def test_the_join_is_in_the_callers_transaction(self):
         from django.db import transaction

@@ -63,9 +63,9 @@ def chat_member_user_ids(chat_type_code: int, chat_id) -> set[str]:
         return set()
     return {
         str(uid)
-        for uid in ChannelMember.objects.filter(
-            channel=channel, is_deleted=False
-        ).values_list("user_id", flat=True)
+        for uid in ChannelMember.objects.filter(channel=channel, is_deleted=False).values_list(
+            "user_id", flat=True
+        )
         if uid
     }
 
@@ -73,15 +73,11 @@ def chat_member_user_ids(chat_type_code: int, chat_id) -> set[str]:
 def is_chat_member(chat_type_code: int, chat_id, user_id) -> bool:
     """Whether `user_id` is an active member of the legacy chat reference."""
     if chat_type_code == _PM:
-        return ProjectMembers.objects.filter(
-            project_id=chat_id, attendee_id=user_id
-        ).exists()
+        return ProjectMembers.objects.filter(project_id=chat_id, attendee_id=user_id).exists()
     channel = resolve_channel(chat_type_code, chat_id)
     if channel is None:
         return False
-    return ChannelMember.objects.filter(
-        channel=channel, user_id=user_id, is_deleted=False
-    ).exists()
+    return ChannelMember.objects.filter(channel=channel, user_id=user_id, is_deleted=False).exists()
 
 
 def member_ids_by_chat(chat_refs) -> dict[tuple[int, int], list[str]]:
@@ -93,9 +89,7 @@ def member_ids_by_chat(chat_refs) -> dict[tuple[int, int], list[str]]:
     """
     out: dict[tuple[int, int], list[str]] = {}
     for chat_type_code, chat_id in set(chat_refs):
-        out[(chat_type_code, chat_id)] = sorted(
-            chat_member_user_ids(chat_type_code, chat_id)
-        )
+        out[(chat_type_code, chat_id)] = sorted(chat_member_user_ids(chat_type_code, chat_id))
     return out
 
 

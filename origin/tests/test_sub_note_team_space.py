@@ -92,8 +92,6 @@ class SubNoteTeamSpaceTests(CrossTeamTestCase):
             role_id=ROLE_OWNER,
         )
 
-        res = self._post(
-            self.b_editor, self.team_b, mine.note_id, folder_id=self.folder.folder_id
-        )
+        res = self._post(self.b_editor, self.team_b, mine.note_id, folder_id=self.folder.folder_id)
 
         self.assertEqual(res.status_code, 400)

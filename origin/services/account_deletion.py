@@ -72,6 +72,7 @@ from origin.models.common.create_correlation_models import CreateCorrelation
 from origin.models.common.erasure_models import ErasureObjectType
 from origin.models.common.invite_models import TeamInvite
 from origin.models.common.item_activity_models import purge_for_user as purge_item_activity
+from origin.models.common.known_browser_models import KnownBrowser
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.member_importance_models import (
     purge_for_user as purge_importance,
@@ -291,6 +292,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     AppSignInGrant.objects.filter(user=user).delete()
     # Signed-in phones (MIP-3484).
     AppSession.objects.filter(user=user).delete()
+    # The browsers they signed in from (MIP-3834).
+    KnownBrowser.objects.filter(user=user).delete()
     # The ids their create requests carried (MIP-3600).
     CreateCorrelation.objects.filter(user=user).delete()
     # OAuth grants hold live third-party refresh tokens. With OAUTH_REVOKE_ON_DISCONNECT on they are
@@ -551,11 +554,18 @@ def delete_account(user) -> dict:
             TeamMaster.objects.filter(team_id__in=solo_team_ids).update(
                 is_deleted=True, ts_updated_at=timezone.now()
             )
-            # Their shares to other teams end with the team (MIP-2713).
-            from origin.services.team_purge import revoke_owned_grants
+            # Their shares to other teams end with the team (MIP-2713), and so do their guests'
+            # project seats and group chat memberships (MIP-3697).
+            from origin.services.team_purge import (
+                remove_guest_chats,
+                remove_guest_seats,
+                revoke_owned_grants,
+            )
 
             for team_id in solo_team_ids:
                 revoke_owned_grants(team_id)
+                remove_guest_seats(team_id)
+                remove_guest_chats(team_id)
             huddles.end_after_commit(team_id__in=list(solo_team_ids))
 
         # Memberships end, so the person stops appearing in member
@@ -575,6 +585,16 @@ def delete_account(user) -> dict:
         TeamMembers.objects.filter(attendee=user, is_deleted=False).update(
             is_deleted=True, ts_updated_at=timezone.now()
         )
+        # A queryset update sends no signal, so their direct chats are told here (MIP-3741).
+        from origin.services.direct_chat_host import record_departure
+
+        for team_id in left_team_ids:
+            record_departure(team_id, user.pk)
+        # On no team now, so a direct chat stays with the other person only if they are on the
+        # team it was started in, or never were (MIP-3736).
+        from origin.services.direct_chat_membership import end_unshared
+
+        end_unshared(user.pk, account_deleted=True)
         # A team nobody else is live in goes with the person (MIP-1958): the owned one above, and
         # also a team they were a plain member of whose owner is long gone. Closing is the
         # "enqueue"; the cron `closed-team-purge` deletes its data, outside this request.
@@ -602,6 +622,10 @@ def delete_account(user) -> dict:
         # (and any team that died with them) change what members see.
         for team_id in {*solo_team_ids, *left_team_ids}:
             change_feed.bump_team(team_id)
+        from origin.services import webhook_reach
+
+        for team_id in left_team_ids:
+            webhook_reach.pause_if_not_managing(team_id, user.pk)
 
         # Every key, not just team-bound ones: the person is gone, so
         # nothing may act as them. `is_active=False` below already makes

@@ -45,7 +45,7 @@ from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine import agent_views
-from origin.search_engine.agent import approval_edits, controller, tool_tiers, undo
+from origin.search_engine.agent import approval_edits, chat_write, controller, tool_tiers, undo
 from origin.search_engine.agent.controller import _build_tool_declarations, resume_agent
 from origin.search_engine.agent.tools import (
     FLAGGED_REGISTRY,
@@ -56,6 +56,7 @@ from origin.search_engine.agent.tools import (
     app_write_tools,
     get_app_tool,
 )
+from origin.search_engine.agent.tools.list_my_chats import PICK_ONE_NOTE
 from origin.search_engine.llm.types import FunctionCall
 from origin.search_engine.models import AgentRun, AgentStep
 from origin.services import chat_messages
@@ -66,6 +67,7 @@ from origin.tests.test_base import BaseAPITestCase
 from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 DECIDE = "/api/v2/agent/decide/"
+NOW = timezone.now()
 SEND, EDIT, DELETE = "send_chat_message", "edit_chat_message", "delete_chat_message"
 NAMES = (SEND, EDIT, DELETE)
 FLAG, DELETE_FLAG = "AGENT_CHAT_WRITE_TOOLS", "AGENT_CHAT_DELETE_TOOL"
@@ -1026,6 +1028,95 @@ class OwnMessagesTests(ChatWriteBase):
 
 
 # ------------------------------------------------------------------------------------------ #
+# A refused approval names its reason                                                        #
+# ------------------------------------------------------------------------------------------ #
+
+
+class RefusalCodeTests(ChatWriteBase):
+    """A refused approval carries the reason as a code too, which the app writes in the person's
+    language (`error_code` of the `tool_call_error` event). What the model reads is the sentence."""
+
+    SENT = " Nothing was sent. Propose it again if the person still wants it."
+
+    def refusal(self, run, **kwargs):
+        events = self.events(self.decide(run, **kwargs))
+        (error,) = [e for e in events if e["type"] == "tool_call_error"]
+        return error
+
+    def test_the_event_names_why(self):
+        for code, tool, change_it in (
+            ("chat_archived", SEND, lambda gm, mine, root: self.change(gm, archived_at=NOW)),
+            ("chat_changed", SEND, lambda gm, mine, root: self.change(gm, title="other")),
+            (
+                "thread_start_changed",
+                SEND,
+                lambda gm, mine, root: self.change(root, body=words("Root, edited")),
+            ),
+            (
+                "somebody_joined",
+                SEND,
+                lambda gm, mine, root: ChannelMember.objects.create(
+                    channel=gm, user=self.ana, role="member"
+                ),
+            ),
+            ("message_changed", EDIT, lambda gm, mine, root: self.change(mine, body=words("x"))),
+            ("message_deleted", DELETE, lambda gm, mine, root: self.change(mine, deleted_at=NOW)),
+        ):
+            with self.subTest(code=code, tool=tool):
+                gm = self.chat(ChannelKind.GM, code, self.me, self.sam)
+                mine = self.message(gm, self.me, "Old")
+                root = self.message(gm, self.sam, "Root")
+                args = {
+                    SEND: {"chat_id": str(gm.id), "thread_id": str(root.id), "body_text": "hi"},
+                    EDIT: {"message_id": str(mine.id), "body_text": "New"},
+                    DELETE: {"message_id": str(mine.id)},
+                }[tool]
+                if code != "thread_start_changed" and tool == SEND:
+                    args.pop("thread_id")
+                run, _ = self.card(tool, args)
+                change_it(gm, mine, root)
+                self.assertEqual(self.refusal(run)["error_code"], code)
+
+    @staticmethod
+    def change(row, **fields):
+        type(row).objects.filter(pk=row.pk).update(**fields)
+
+    def test_the_model_reads_the_sentence_and_no_code(self):
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        ChannelMember.objects.filter(channel=self.gm, user=self.me).update(is_deleted=True)
+        event = self.refusal(run)
+        sentence = chat_write.NO_CHAT + self.SENT
+        self.assertEqual(event["error"], sentence)
+        self.assertEqual(event["error_code"], "chat_unavailable")
+        self.assertEqual(self.replayed[-1].function_response, {"error": sentence})
+        self.assertEqual(run.steps.get().error, sentence)
+
+    def test_a_chat_tool_that_is_no_longer_offered(self):
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        with switches(False, False):
+            event = self.refusal(run)
+        self.assertEqual(event["error_code"], "not_possible")
+        self.assertEqual(self.replayed[-1].function_response, {"error": event["error"]})
+
+        run, _ = self.card(SEND, {"chat_id": str(self.gm.id), "body_text": "hello"})
+        with mock.patch.object(controller, "_operator_disabled_tools", return_value={SEND}):
+            self.assertEqual(self.refusal(run)["error_code"], "not_possible")
+
+    def test_a_rejection_and_a_crash_name_no_reason(self):
+        args = {"chat_id": str(self.gm.id), "body_text": "hello"}
+        run, _ = self.card(SEND, args)
+        self.assertNotIn("error_code", self.refusal(run, decision="reject"))
+
+        run, _ = self.card(SEND, args)
+        with mock.patch.object(chat_messages, "send_message", side_effect=RuntimeError("boom")):
+            self.assertNotIn("error_code", self.refusal(run))
+
+    def test_another_tools_refusal_names_no_reason(self):
+        self.assertIsNone(chat_write.error_code("create_task", ToolError("No.")))
+        self.assertIsNone(chat_write.error_code("create_task"))
+
+
+# ------------------------------------------------------------------------------------------ #
 # 4. and 5. The switches, and who never has them                                              #
 # ------------------------------------------------------------------------------------------ #
 
@@ -1080,6 +1171,61 @@ class SwitchTests(ChatWriteBase):
                 SEND, {"chat_id": str(self.gm.id), "body_text": "hello"}
             )
         self.assertEqual(error, f"Unknown tool: {SEND}")
+
+
+class TwoChatsFitTests(ChatWriteBase):
+    """MIP-3522: the chat list says "ask which one" where a chat to write to is picked."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat(ChannelKind.GM, "design review web", self.me, self.sam)
+        self.chat(ChannelKind.GM, "design review mobile", self.me, self.ana)
+
+    def listed(self, args, **ctx):
+        return REGISTRY["list_my_chats"].run(args, self.ctx(**ctx))
+
+    def test_several_chats_carry_the_note(self):
+        result = self.listed({"query": "design review"})
+        self.assertEqual(len(result["chats"]), 2)
+        self.assertEqual(result["note"], PICK_ONE_NOTE)
+
+    def test_a_cut_page_carries_it(self):
+        result = self.listed({"query": "design review", "limit": 1})
+        self.assertEqual(len(result["chats"]), 1)
+        self.assertEqual(result["note"], PICK_ONE_NOTE)
+
+    def test_one_chat_carries_none(self):
+        self.assertNotIn("note", self.listed({"query": "design review web"}))
+
+    def test_a_connected_app_gets_none(self):
+        self.assertNotIn("note", self.listed({"query": "design review"}, surface="mcp"))
+
+    def test_with_the_switch_off_the_result_is_as_it_was(self):
+        with switches(False, False):
+            self.assertNotIn("note", self.listed({"query": "design review"}))
+
+    def test_the_note_reaches_the_model(self):
+        seen: list = []
+        script = [
+            [(None, FunctionCall(name="list_my_chats", args={"query": "design review"}))],
+            [("Which one?", None)],
+        ]
+
+        class Model:
+            def generate_step(self, messages, *_args, **_kwargs):
+                seen.append(str(messages))
+                yield from script.pop(0)
+
+        run = AgentRun.objects.create(
+            team_id=str(self.team.pk), user_id=str(self.me.id), query="q", status="running"
+        )
+        with (
+            mock.patch.object(controller, "_drive_loop", self.real_loop),
+            mock.patch.object(controller, "get_model_client", return_value=Model()),
+        ):
+            controller.run_agent("q", self.ctx(), lambda event: None, run_id=run.pk)
+        self.assertNotIn("do not pick one", seen[0])
+        self.assertIn("do not pick one", seen[1])
 
 
 class NobodyAttendsTests(ChatWriteBase):

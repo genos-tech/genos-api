@@ -28,12 +28,13 @@ from origin.models.common.webhook_models import (
 )
 from origin.search_engine import quota
 from origin.services import credential_alert, recent_auth
+from origin.services.channel_scope import chat_member_q
 from origin.services.member_roles import can_manage, resolve_team_role
 from origin.services.security_events import record_security_event
 from origin.services.session_auth import SessionJWTAuthentication
 from origin.services.webhook_delivery import WebhookUrlError, validate_webhook_url
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_team_member, member_project_ids
 
 
 def _host_label(url: str) -> str:
@@ -89,21 +90,22 @@ def _serialize(e: WebhookEndpoint) -> dict:
     }
 
 
-def _validate_scope(team, events, request_data):
+def _validate_scope(team, user, events, request_data):
     """`(project_ids, channel_ids, None)` or `(None, None, Response)`.
 
     Two different rules, because the two axes mean different things:
 
     **Projects** are an optional narrowing. Empty is legitimate and means
-    the whole team, which is what the endpoint already did before scoping
-    existed. Ids are checked for team membership so one team cannot
-    subscribe to another's project — the same walkable-integer shape the
-    ACL audit closed everywhere else.
+    every project of the team that the person is a member of. A named one is
+    such a project too: any other, of this team or another, is answered like
+    an id that does not exist.
 
     **Channels are mandatory for chat events, and DMs are never allowed.**
     A chat payload carries what people wrote, and this endpoint is
     configured by one admin on behalf of everyone who talks there. So
     there is no "all channels" and no way to name a private one-to-one.
+    The person who names a chat is a member of it, as for sharing one with
+    a guest; any other chat is answered like an id that does not exist.
     Enforced here rather than trusted from the client because the UI is
     not the only caller.
     """
@@ -144,9 +146,9 @@ def _validate_scope(team, events, request_data):
 
     if parsed_projects:
         valid = set(
-            ProjectMaster.objects.filter(team=team, project_id__in=parsed_projects).values_list(
-                "project_id", flat=True
-            )
+            ProjectMaster.objects.filter(
+                team=team, project_id__in=set(member_project_ids(user.pk)) & set(parsed_projects)
+            ).values_list("project_id", flat=True)
         )
         missing = [p for p in parsed_projects if p not in valid]
         if missing:
@@ -187,9 +189,9 @@ def _validate_scope(team, events, request_data):
 
     if channel_ids:
         rows = list(
-            Channel.objects.filter(team=team, id__in=[str(c) for c in channel_ids]).values_list(
-                "id", "kind"
-            )
+            Channel.objects.filter(
+                chat_member_q(user.pk), team=team, id__in=[str(c) for c in channel_ids]
+            ).values_list("id", "kind")
         )
         found = {str(cid) for cid, _ in rows}
         missing = [c for c in channel_ids if str(c) not in found]
@@ -290,7 +292,9 @@ class WebhookListCreateView(AuthenticatedAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        project_ids, channel_ids, scope_err = _validate_scope(team, events, request.data)
+        project_ids, channel_ids, scope_err = _validate_scope(
+            team, request.user, events, request.data
+        )
         if scope_err:
             return scope_err
 
@@ -325,7 +329,11 @@ class WebhookListCreateView(AuthenticatedAPIView):
             target_type="webhook",
             target_id=endpoint.id,
             target_label=_host_label(url),
-            metadata={"events": events},
+            metadata={
+                "events": events,
+                "project_ids": project_ids,
+                "channel_ids": [str(c) for c in channel_ids],
+            },
         )
         credential_alert.notify_created(
             request.user, kind=credential_alert.KIND_WEBHOOK, label=_host_label(url)

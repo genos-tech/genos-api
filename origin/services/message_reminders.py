@@ -37,6 +37,7 @@ from origin.models.common.inbox_models import InboxItems
 # `reminder_window`), and every existing caller of these names imports
 # them from this module.
 from origin.services.channel_scope import is_chat_member
+from origin.services.direct_chat_membership import notice_team_id
 from origin.services.reminder_window import (  # noqa: F401
     MAX_HORIZON,
     OVERDUE_WARN_AFTER,
@@ -156,8 +157,8 @@ def chat_href(message) -> str:
     chat and the reader has to work out which message they asked to be
     reminded about — which is most of what the reminder was for.
 
-    The message segment is the per-channel `seq`, the same id the in-app
-    "Copy link to message" writes.
+    The message segment is the message's id: in a project chat the client reads a
+    number there as a task's.
     """
     channel = message.channel
     try:
@@ -174,9 +175,7 @@ def chat_href(message) -> str:
     root_id = message.thread_root_id or (message.parent_id if message.is_thread_reply else None)
     if root_id:
         href += f"/thread/{root_id}"
-    if message.seq:
-        href += f"/message/{message.seq}"
-    return href
+    return f"{href}/message/{message.id}"
 
 
 def _card(message, reminder) -> tuple[dict, dict]:
@@ -243,7 +242,7 @@ def fire(reminder, *, now=None) -> bool:
         if not claimed:
             return False
         item = InboxItems.objects.create(
-            team_id=message.channel.team_id,
+            team_id=notice_team_id(message.channel, reminder.user_id),
             # The message's author, so the card and the push card icon show
             # whose message you asked to be reminded about. Unlike a request
             # item, nobody "sent" this — the sender is the subject, not an

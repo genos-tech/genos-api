@@ -233,9 +233,7 @@ class RerankModelTests(_Base):
         )
         with (
             override_settings(SEARCH_ENGINE=_se(**overrides)),
-            mock.patch(
-                "origin.search_engine.llm.gemini_client._get_client", return_value=client
-            ),
+            mock.patch("origin.search_engine.llm.gemini_client._get_client", return_value=client),
             mock.patch.object(search_kb, "search", side_effect=fake),
         ):
             _, is_error = self._tool_text(self._call("search_workspace", {"query": "login"}))

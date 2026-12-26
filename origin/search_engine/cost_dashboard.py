@@ -90,8 +90,7 @@ def collect(
 ) -> dict:
     """Aggregate the ledger for a window. Returns plain data, no HTML."""
     now = timezone.now()
-    cutoff, until, window, window_days = _window(now, days=days, month=month,
-                                                 last_month=last_month)
+    cutoff, until, window, window_days = _window(now, days=days, month=month, last_month=last_month)
 
     # `until` is exclusive and is `now` for every window except
     # --last-month, which is the only CLOSED one. Without it a report of
@@ -200,7 +199,8 @@ def _totals(events, requests) -> dict:
         "charged_jpy_milli": int(req["charged"] or 0),
         "absorbed_jpy_milli": int(req["absorbed"] or 0),
         "shadow_credits_milli": int(req["credits"] or 0),
-        "input_tokens": int(agg["prompt"] or 0) + int(agg["cached"] or 0)
+        "input_tokens": int(agg["prompt"] or 0)
+        + int(agg["cached"] or 0)
         + int(agg["cache_write"] or 0),
         "output_tokens": int(agg["output"] or 0) + int(agg["thought"] or 0),
     }
@@ -584,10 +584,7 @@ def _efforts_section(efforts: list[dict]) -> str:
         "within a provider only (billing semantics differ across them).</p>"
     )
     return (
-        "<div class='card'><h2>By effort — request anatomy</h2>"
-        + "".join(cards)
-        + note
-        + "</div>"
+        "<div class='card'><h2>By effort — request anatomy</h2>" + "".join(cards) + note + "</div>"
     )
 
 
@@ -704,9 +701,7 @@ def _coverage_banner(cov: dict) -> str:
     this page — it shows up only as a total that is quietly too low.
     """
     if cov["unattributed_calls"]:
-        by = ", ".join(
-            f"{_e(r['key'])} ×{r['calls']}" for r in cov["unattributed_by_purpose"]
-        )
+        by = ", ".join(f"{_e(r['key'])} ×{r['calls']}" for r in cov["unattributed_by_purpose"])
         head = (
             f"<div class='banner'><strong>UNATTRIBUTED: "
             f"{cov['unattributed_calls']} call(s) with no request context</strong>"
@@ -722,8 +717,7 @@ def _coverage_banner(cov: dict) -> str:
         detail.append(
             "<strong>Unpriced — NOT included in the spend above.</strong> "
             + ", ".join(
-                f"{_e(r['key'])} ×{r['calls']} ({r['units']:,} units)"
-                for r in cov["unpriced"]
+                f"{_e(r['key'])} ×{r['calls']} ({r['units']:,} units)" for r in cov["unpriced"]
             )
             + ". Every billed line has a rate now — embeddings under "
             "<code>embeddings:</code>, web search and rerank under "
@@ -752,9 +746,7 @@ def _coverage_banner(cov: dict) -> str:
         detail.append(f"Rate card: <code>{_e(cov['rate_cards'][0])}</code>.")
 
     detail_html = (
-        "<p class='foot' style='margin-top:10px'>" + "<br>".join(detail) + "</p>"
-        if detail
-        else ""
+        "<p class='foot' style='margin-top:10px'>" + "<br>".join(detail) + "</p>" if detail else ""
     )
     return f"<div class='card'><h2>Coverage</h2>{head}{detail_html}</div>"
 
@@ -896,9 +888,7 @@ def _requests_table(rows: list[dict]) -> str:
 
 
 def _footnotes(data: dict) -> str:
-    meter = (
-        "on" if data["meter_enabled"] else "OFF — this page is showing historical rows"
-    )
+    meter = "on" if data["meter_enabled"] else "OFF — this page is showing historical rows"
     return (
         "<p class='foot'>"
         f"Meter: <strong>{_e(meter)}</strong>. "

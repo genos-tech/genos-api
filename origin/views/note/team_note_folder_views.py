@@ -73,6 +73,7 @@ from origin.views.utils.request_validators import (
     validate_request_data,
     validate_request_user,
 )
+from origin.views.utils.scope_guards import team_standing
 
 NOTE_TYPE = 1  # Team notes are personal notes; the folder holds the ACL.
 SCOPE = PersonalNoteFolder.SCOPE_TEAM
@@ -353,6 +354,9 @@ def _resolve_folder(folder_id, viewing_team_id, user_id):
         return None, None
 
     owning_team_id = str(folder.team_id)
+    # A deleted team's folders read as missing, for the host and for a share alike.
+    if not team_standing(owning_team_id, None)[0]:
+        return None, None
     if owning_team_id == str(viewing_team_id):
         return folder, owning_team_id
     reach = _external_reach(user_id, viewing_team_id)

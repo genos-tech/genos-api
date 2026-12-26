@@ -31,6 +31,7 @@ from unittest import mock
 from django.conf import settings
 from django.db import connection
 from django.test import override_settings
+from rest_framework.test import APIClient
 
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
 from origin.models.common.schedule_models import (
@@ -922,6 +923,39 @@ class PlanCountTests(Base):
     def test_a_tier_that_cannot_be_read_is_unlimited(self):
         with mock.patch("origin.search_engine.quota.get_effective_tier", side_effect=RuntimeError):
             self.assertIsNone(run_skill.skill_schedules_limit(self.user.pk))
+
+    def test_the_refusal_names_the_limit_that_was_reached(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        skills = [self.skill(slug=f"r-{i}") for i in range(2)]
+
+        def post(name, job, **over):
+            body = {
+                "team_id": self.team_id,
+                "name": name,
+                "job": job,
+                "frequency": "daily",
+                "timeOfDay": "08:30",
+                **over,
+            }
+            return client.post("/api/v2/schedules/", body, format="json")
+
+        self.schedule(skills[0], name="One", time_of_day="08:01")
+        with mock.patch.dict(run_skill.SKILL_SCHEDULES_MAX_BY_TIER, {"max": 1}):
+            res = post("Two", "run_skill", params={"skill_id": str(skills[1].id)})
+        self.assertEqual(res.status_code, 429, res.data)
+        self.assertEqual(
+            (res.data["code"], res.data["category"], res.data["limit"], res.data["used"]),
+            ("plan_limit", "skill_schedules", 1, 1),
+        )
+
+        with mock.patch.object(schedules, "schedule_limit", return_value=1):
+            res = post("Plain", "what_you_did")
+        self.assertEqual(res.status_code, 429, res.data)
+        self.assertEqual(
+            (res.data["code"], res.data["category"], res.data["limit"]),
+            ("plan_limit", "schedules", 1),
+        )
 
 
 class AnswerAsReportTests(Base):

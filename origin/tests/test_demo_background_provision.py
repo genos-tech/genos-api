@@ -91,7 +91,9 @@ class BackgroundProvisionTests(BaseAPITestCase):
 
         data = self._sign_in([])
         body = {"query": "homepage", "team_id": data["team_id"]}
-        with mock.patch("origin.search_engine.views.search", side_effect=lambda **_: {"results": []}):
+        with mock.patch(
+            "origin.search_engine.views.search", side_effect=lambda **_: {"results": []}
+        ):
             res = self.client.post("/api/v2/search/", body, format="json")
             self.assertEqual(res.status_code, 200, res.content)
             self.assertIs(res.json().get("indexing"), True)

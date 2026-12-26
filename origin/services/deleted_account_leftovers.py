@@ -20,6 +20,8 @@ DELETED, because the row exists only for the person and has no purpose without t
   `NoteFolderFavorite`.
 * `UserBlock` (MIP-3627), in both directions: whom they blocked, and that somebody blocked them.
 * `ModelUsageCounter` (quota counters) and `UserFeatureAccess` (a grant with a free-text note).
+* `PublicProfile` (MIP-3714): the Genos Hub byline, a handle and a display name the person chose.
+  Their public skills are deleted with them, so no page or copy shows the byline afterwards.
 
 BLANKED, because another member's open app has to be told the card is gone:
 
@@ -31,7 +33,8 @@ BLANKED, because another member's open app has to be told the card is gone:
 ANONYMISED, because the row is shared and stays:
 
 * A report of content or a person (`ContentReport`, MIP-3627) stays until it is answered and its time
-  is over, like a skill report. `_anonymise_reports` says what is taken out of it.
+  is over, and a skill report (`SkillReport`, MIP-3733) until it is decided and its time is over.
+  `_anonymise_reports` says what is taken out of them.
 
 * The security log (`SecurityEvent`, MIP-1789): `ip` and `user_agent` of the rows whose ACTOR is
   the person are blanked. The action, the time, the team, the actor id and the target stay: that
@@ -101,6 +104,7 @@ from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.common.usage_models import ModelUsageCounter
 from origin.models.common.user_models import CustomUser
 from origin.models.note.favorite_note_models import NoteFolderFavorite
+from origin.models.skills.skill_models import PublicProfile, SkillReport
 from origin.models.task.task_models import TaskCommentMentionFact, TaskCommentReactionFact
 from origin.models.task.task_recent_models import TaskRecent
 from origin.models.task.task_reminder_models import TaskReminder
@@ -143,6 +147,8 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("blocks_received", UserBlock.objects.filter(**of("blocked"))),
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),
         ("feature_access", UserFeatureAccess.objects.filter(**of("user"))),
+        # The Genos Hub byline (MIP-3714): handle and display name, both chosen by the person.
+        ("public_profiles", PublicProfile.objects.filter(**of("user"))),
     ]
 
 
@@ -234,18 +240,24 @@ def _anonymise_reports(user_ids: list[str], *, apply: bool = True) -> int:
     """The reports these accounts sent, or that are about them (MIP-3627). Returns how many they sent.
 
     Sent by them: the link to them and their note go. The copy of what somebody else wrote stays for
-    whoever answers; the copy of an assistant answer goes too, because it is their own conversation.
+    whoever answers; the copy of an answer of their own goes too, because it is their conversation.
     About them: the report stays, linked to the account that now reads "Deleted user", and the copy
-    of their profile goes. The copy of a message or note they wrote stays like the message does."""
+    of their profile or of an answer they asked for goes. The copy of a message or note they wrote
+    stays like the message does.
+    A skill report they sent loses the link and the note the same way."""
     sent = ContentReport.objects.filter(reporter_id__in=user_ids)
+    skill_sent = SkillReport.objects.filter(reporter_id__in=user_ids)
     if not apply:
-        return sent.count()
+        return sent.count() + skill_sent.count()
     ContentReportText.objects.filter(
-        Q(report__in=sent.filter(kind=ReportKind.ASSISTANT_ANSWER))
-        | Q(report__reported_user_id__in=user_ids, report__kind=ReportKind.PERSON)
+        Q(report__in=sent.filter(kind=ReportKind.ASSISTANT_ANSWER, reported_user__isnull=True))
+        | Q(
+            report__reported_user_id__in=user_ids,
+            report__kind__in=(ReportKind.PERSON, ReportKind.ASSISTANT_ANSWER),
+        )
     ).update(item_copy="")
     ContentReportText.objects.filter(report__in=sent).update(note="")
-    return sent.update(reporter=None)
+    return sent.update(reporter=None) + skill_sent.update(reporter=None, text="")
 
 
 def _tell_receivers(receivers: set[tuple]) -> None:
@@ -580,7 +592,7 @@ def delete_for_user(user_id, name: str | None = None) -> dict[str, int]:
     counts.update({name_: _delete_batched(qs) for name_, qs in _scopes({"": user_id})})
     counts["anonymised_summaries"] = _anonymise_summaries([uid])
     # A report being sent holds this lock: it is saved before the line below, or it waits for the
-    # deletion and is then refused (`content_reports.send_report`).
+    # deletion and is then refused (`content_reports.send_report`, `skills.moderation.report`).
     CustomUser.objects.select_for_update(no_key=True).filter(pk=user_id).first()
     counts["anonymised_reports"] = _anonymise_reports([uid])
     receivers: set[tuple] = set()

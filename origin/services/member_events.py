@@ -140,6 +140,8 @@ SUBJECTS: dict[str, tuple[str, str]] = {
 # changes is not a work item (a to-do, a calendar event, a schedule, a label, a sprint).
 NO_SINGLE_ITEM = frozenset(
     {
+        # Changes nothing: the upload it makes an address for is recorded as `save_html_note`.
+        "upload_html_note",
         "list_my_tasks",
         "list_tasks",
         "list_projects",
@@ -585,6 +587,7 @@ def recent(
     until: datetime,
     limit: int = 60,
     kinds: tuple[str, ...] | None = MCP_KINDS,
+    columns: tuple[str, ...] | None = None,
 ):
     """The member's own rows in `[since, until)` for one team, newest first, never older
     than the retention. ALWAYS filtered by the member: nothing here can return another's.
@@ -599,7 +602,11 @@ def recent(
     )
     if kinds is not None:
         rows = rows.filter(kind__in=kinds)
-    return list(rows.order_by("-ts", "-event_id")[:limit])
+    rows = rows.order_by("-ts", "-event_id")
+    if columns:
+        # Named tuples of these columns alone, for a caller that reads hundreds of them.
+        rows = rows.values_list(*columns, named=True)
+    return list(rows[:limit])
 
 
 def purge(user_id: str) -> int:

@@ -32,9 +32,7 @@ class InboxShouldPushTests(BaseAPITestCase):
         self.assertFalse(should_push(self.user2.id, "inbox"))
 
     def test_inbox_category_override(self):
-        NotificationPreference.objects.create(
-            user=self.user2, category_settings={"inbox": False}
-        )
+        NotificationPreference.objects.create(user=self.user2, category_settings={"inbox": False})
         self.assertFalse(should_push(self.user2.id, "inbox"))
 
 
@@ -75,9 +73,7 @@ class InboxDispatchTests(BaseAPITestCase):
         self._sub(self.user2)
         send = self._run(self._item(item_type=1))
         send.assert_called_once()
-        self.assertEqual(
-            send.call_args.kwargs["payload"]["title"], "Alice asked to join your team"
-        )
+        self.assertEqual(send.call_args.kwargs["payload"]["title"], "Alice asked to join your team")
         self.assertEqual(send.call_args.kwargs["payload"]["url"], "/workspace/inbox")
 
     def test_join_project_request_title(self):

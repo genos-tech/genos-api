@@ -30,7 +30,16 @@ from origin.models.common.passkey_models import UserPasskey
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster
 from origin.search_engine.team_reindex import mark_indexing
-from origin.services import demo_v2, mfa, passkeys, signin_backoff, turnstile
+from origin.services import (
+    daily_totals,
+    demo_v2,
+    mfa,
+    passkeys,
+    push_registrations,
+    signin_backoff,
+    signin_notice,
+    turnstile,
+)
 from origin.services.credential_revocation import end_all_credentials, recent_webhooks
 from origin.services.demo_seeder import (
     DEMO_LANGUAGES,
@@ -44,7 +53,7 @@ from origin.services.demo_seeder import (
 from origin.services.security_events import record_security_event, typed_address_label
 from origin.services.session_auth import SessionJWTAuthentication, session_is_current
 from origin.services.session_tokens import SessionRefreshToken
-from origin.services.throttles import AuthThrottle, WindowRateThrottle
+from origin.services.throttles import AuthThrottle, WindowRateThrottle, count_use
 from origin.views.utils.request_validators import body_object
 
 from .base_auth_api_view import AuthenticatedAPIView
@@ -264,7 +273,7 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
         # An address that already has an account gets the same answer as a new one (MIP-2232):
         # "we sent an email". Every other field is validated first, exactly as for a new address,
         # so a bad password or invite token answers 400 either way. The owner gets a different
-        # email ("you already have an account", or a fresh verification link if they never
+        # email ("you already have an account", or a link to choose a password if they never
         # verified), so nobody can ask this open endpoint whether an address is registered.
         typed_email = body.get("email") if hasattr(body, "get") else None
         existing = None
@@ -287,12 +296,12 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
             make_password(serializer.validated_data["password"])
             if existing.is_deleted or existing.is_system_user:
                 pass  # no inbox to tell; the answer is still the same
-            elif existing.primary_auth_provider == "email" and not existing.is_email_verified:
-                _send_verification_email_after_response(
-                    existing, _issue_verification_token(existing)
-                )
-            else:
+            elif not _awaits_verification(existing):
                 _send_existing_account_notice(existing)
+            elif _may_mail_verification(existing) and (
+                raw := _sign_up_again(existing, serializer.validated_data["username"])
+            ):
+                _send_choose_password_email_after_response(existing, raw)
             return Response(
                 {
                     "message": "verification_email_sent",
@@ -343,6 +352,7 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
                 status=status.HTTP_201_CREATED,
             )
             _set_refresh_cookie(response, str(refresh))
+            signin_notice.after_signin(request, response, user)
             return response
 
         if user.primary_auth_provider == "email":
@@ -502,10 +512,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
     def signed_in(self, request, data) -> JsonResponse:
         """The answer once the password is right. The phone app has its own (`app_session_views`)."""
+        user = User.objects.filter(pk=data["user"]["id"]).first()
         record_security_event(
             SecurityAction.SIGNIN_SUCCEEDED,
             request=request,
-            actor=User.objects.filter(pk=data["user"]["id"]).first(),
+            actor=user,
             metadata={"method": "password"},
         )
 
@@ -518,6 +529,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         # host) and `SameSite=Lax; Secure=False` in local dev (where
         # plain-HTTP localhost can't send Secure cookies).
         _set_refresh_cookie(response, data["refresh"])
+        signin_notice.after_signin(request, response, user)
 
         return response
 
@@ -600,6 +612,7 @@ class DemoSignInView(APIView):
     throttle_classes = [DemoSignInThrottle]
 
     def post(self, request: Request):
+        daily_totals.spend("demo_signins", settings.DEMO_SIGNINS_PER_DAY, "Demo sign-ins")
         short = uuid.uuid4().hex[:8]
         email = f"demo+{short}@genos.app"
         lang = _demo_language(request)
@@ -921,6 +934,7 @@ def _handle_refresh_reuse(request, old, jti, user_id) -> None:
     fam = old.get(_FAMILY_CLAIM) or jti
     _revoke_family(fam)
     revoked = _revoke_family_tokens(user_id, fam)
+    push_registrations.end_session(user_id, fam)
     user = User.objects.filter(id=user_id).first() if user_id else None
     record_security_event(
         SecurityAction.REFRESH_REUSED,
@@ -1088,6 +1102,10 @@ class LogoutView(APIView):
                 signing_out = _GraceRefreshToken(refresh)
                 _close_grace(signing_out[jwt_api_settings.JTI_CLAIM])
                 _revoke_family(signing_out.get(_FAMILY_CLAIM))
+                push_registrations.end_session(
+                    signing_out.get(jwt_api_settings.USER_ID_CLAIM),
+                    signing_out.get(_FAMILY_CLAIM),
+                )
             except (InvalidToken, TokenError, KeyError):
                 pass
             try:
@@ -1259,7 +1277,8 @@ class PasswordResetConfirmView(APIView):
 
     Looks the token up by its SHA-256 hash (so DB reads can't recover
     live tokens), checks expiry, runs Django's full password validator
-    chain, then clears the token so it can't be reused.
+    chain, then clears the token so it can't be reused. The token went to the address and
+    nowhere else, so an address that was not verified yet is verified by it.
     """
 
     permission_classes = [permissions.AllowAny]
@@ -1317,11 +1336,18 @@ class PasswordResetConfirmView(APIView):
             user.set_password(new_password)
             user.password_reset_token_hash = None
             user.password_reset_token_expires_at = None
+            newly_verified = not user.is_email_verified
+            user.is_email_verified = True
+            user.email_verification_token_hash = None
+            user.email_verification_token_expires_at = None
             user.save(
                 update_fields=[
                     "password",
                     "password_reset_token_hash",
                     "password_reset_token_expires_at",
+                    "is_email_verified",
+                    "email_verification_token_hash",
+                    "email_verification_token_expires_at",
                 ]
             )
             # Browser sessions end by themselves (the JWT is bound to the old password
@@ -1344,6 +1370,9 @@ class PasswordResetConfirmView(APIView):
                     "api_keys_revoked": ended.api_keys,
                 },
             )
+        if newly_verified:
+            # As after the verification link (`VerifyEmailView`).
+            first_month_trial.start_for_new_account(user)
         # Counts only. The frontend words the notice ("connected apps and API keys were
         # ended; reconnect them"); nothing in here names an app, a key or a token.
         return Response(
@@ -1375,6 +1404,86 @@ def _issue_verification_token(user) -> str:
         ]
     )
     return raw
+
+
+def _awaits_verification(user) -> bool:
+    return (
+        user.primary_auth_provider == "email" and not user.is_email_verified and not user.is_deleted
+    )
+
+
+def _may_mail_verification(user) -> bool:
+    """Five verification mails an hour to one account, whoever asks for them. A caller over it is
+    told nothing: the answer stays the same, and the last mail's link stays good."""
+    return count_use("verification_mail", str(user.pk), "5/hour") <= 0
+
+
+def _sign_up_again(user, username: str) -> str | None:
+    """A sign-up for an account whose address nobody has verified yet. Its name and accepted terms
+    replace the earlier ones. No password of either counts any more: the two sign-ups need not be
+    the same person, and only the owner of the mailbox may choose it. Returns the token of the link
+    that asks for one, or None (nothing written) when this is not such an account.
+
+    Nobody can be signed in to an unverified account, so there is no session to end. The row is
+    locked and read again: the link of the earlier sign-up may be opened at this moment.
+    """
+    with transaction.atomic():
+        fresh = User.objects.select_for_update().get(pk=user.pk)
+        if not _awaits_verification(fresh):
+            return None
+        fresh.username = username
+        fresh.set_unusable_password()
+        # The link of the earlier sign-up would verify the address without asking for a password.
+        fresh.email_verification_token_hash = None
+        fresh.email_verification_token_expires_at = None
+        accepted = signup_consent.acceptance_fields()
+        for name, value in accepted.items():
+            setattr(fresh, name, value)
+        fresh.save(
+            update_fields=[
+                "username",
+                "password",
+                "email_verification_token_hash",
+                "email_verification_token_expires_at",
+                *accepted,
+            ]
+        )
+        raw = _issue_choose_password_token(fresh)
+    user.username = username  # the mail greets by it
+    return raw
+
+
+def _issue_choose_password_token(user) -> str:
+    """A token for the page that sets a password (`PasswordResetConfirmView`, which also verifies
+    the address), valid as long as a verification link."""
+    raw = secrets.token_urlsafe(32)
+    user.password_reset_token_hash = hashlib.sha256(raw.encode()).hexdigest()
+    user.password_reset_token_expires_at = timezone.now() + timedelta(
+        minutes=settings.EMAIL_VERIFICATION_TOKEN_EXPIRY_MINUTES
+    )
+    user.save(update_fields=["password_reset_token_hash", "password_reset_token_expires_at"])
+    return raw
+
+
+def _send_choose_password_email_after_response(user, raw_token: str) -> None:
+    pk, to = user.pk, user.email
+    context = {
+        "choose_url": f"{settings.FRONTEND_BASE_URL}/reset-password?token={raw_token}",
+        "expiry_hours": settings.EMAIL_VERIFICATION_TOKEN_EXPIRY_MINUTES // 60,
+        "user_name": user.username,
+    }
+    run_after_response(
+        lambda: send_templated_email(
+            to=to,
+            subject="Choose a password for your Genos account",
+            template_base="signup_choose_password",
+            context=context,
+        ),
+        # The type only: a mail error's text quotes the address (MIP-622).
+        on_error=lambda exc: logger.error(
+            "Choose-password email send failed user=%s: %s", pk, describe_exception(exc)
+        ),
+    )
 
 
 def _send_verification_email(user, raw_token: str) -> None:
@@ -1458,16 +1567,21 @@ class VerifyEmailView(APIView):
                 {"detail": "invalid_or_expired"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        user.is_email_verified = True
-        user.email_verification_token_hash = None
-        user.email_verification_token_expires_at = None
-        user.save(
-            update_fields=[
-                "is_email_verified",
-                "email_verification_token_hash",
-                "email_verification_token_expires_at",
-            ]
+        # Only while this is still the account's link: another sign-up for the address may have
+        # replaced it since the row was read.
+        verified = User.objects.filter(
+            pk=user.pk, email_verification_token_hash=token_hash, is_email_verified=False
+        ).update(
+            is_email_verified=True,
+            email_verification_token_hash=None,
+            email_verification_token_expires_at=None,
         )
+        if not verified:
+            return Response(
+                {"detail": "invalid_or_expired"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user.refresh_from_db()
         # The address is proven: the first month of Core starts here for an email signup
         # (MIP-1737). A no-op while the offer is off; never raises.
         first_month_trial.start_for_new_account(user)
@@ -1494,11 +1608,12 @@ class ResendVerificationView(APIView):
         email = serializer.validated_data["email"]
 
         user = User.objects.with_email(email).filter(is_deleted=False).first()
-        if (
-            user is not None
-            and user.primary_auth_provider == "email"
-            and not user.is_email_verified
-        ):
-            raw = _issue_verification_token(user)
-            _send_verification_email_after_response(user, raw)
+        if user is not None and _awaits_verification(user) and _may_mail_verification(user):
+            if user.has_usable_password():
+                raw = _issue_verification_token(user)
+                _send_verification_email_after_response(user, raw)
+            else:
+                # Signed up for more than once (`_sign_up_again`): it still needs a password.
+                raw = _issue_choose_password_token(user)
+                _send_choose_password_email_after_response(user, raw)
         return Response(status=status.HTTP_200_OK)

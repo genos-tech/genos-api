@@ -40,7 +40,7 @@ from django.utils import timezone
 from origin.management.cron_command import CronCommand, HeartbeatCommand
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert, OpsAlertKind
 from origin.models.common.security_event_models import SecurityAction
-from origin.services import ops_alerts, throttles
+from origin.services import ops_alerts, retention, throttles
 from origin.tests.railway_ts import env_values
 from origin.tests.security_clock import MidMinute
 from origin.tests.test_cron_command import _EXEC_OPTS
@@ -216,8 +216,19 @@ class TestEveryCronReports(TestCase):
             "RETENTION_AGENT_RUNS_DAYS",
             "RETENTION_EMAIL_NOTIFICATION_EVENTS_DAYS",
             "RETENTION_SECURITY_EVENTS_HIGH_VOLUME_DAYS",
+            "RETENTION_HUDDLES_DAYS",
         ):
             self.assertEqual(env_values(block, "retention-purge")[var], "preserve()")
+
+    def test_every_approved_retention_period_has_its_variable_declared(self):
+        # MIP-3705: an approved period is applied only when its variable is set on the cron,
+        # and a config apply keeps only the variables that are declared.
+        declared = env_values((REPO / ".railway" / "railway.ts").read_text(), "retention-purge")
+        approved = [p for p in retention.POLICIES if p.approved_days is not None]
+        self.assertTrue(approved)
+        for policy in approved:
+            with self.subTest(policy=policy.name):
+                self.assertEqual(declared.get(policy.env_var), "preserve()")
 
     def test_commands_that_delete_uploaded_files_are_not_crons(self):
         # The media volume is mounted on backend-django only: a cron container would delete
@@ -613,7 +624,7 @@ class TestSecurityAlertsPage(SecurityEventCase):
     def test_an_export_opens_an_alert(self):
         self.authenticate(self.user)
         with self.assertLogs("origin.services.security_events", "WARNING"):
-            self.client.get("/api/v2/user/account/export/")
+            self.download_account()
         alert = OpsAlert.objects.get(kind=OpsAlertKind.SECURITY)
         self.assertEqual(alert.key, f"security:{SecurityAction.ALERT_EXPORT}:user:{self.user.id}")
         self.assertEqual(alert.detail["action"], SecurityAction.ALERT_EXPORT)

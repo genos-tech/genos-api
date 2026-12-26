@@ -36,7 +36,7 @@ from origin.search_engine.agent.calendar import (
 )
 from origin.search_engine.agent.tools import ancestor_rule
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.services.task_status_values import FINISHED_STATUSES
 from origin.services.user_time import zone_for_user_id
@@ -91,10 +91,11 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     to_date = to_dt.date()
 
     # --- Tasks due in window, assigned to me. ---
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     due_qs = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
+        reach.rows(),
         assignee_id=ctx.user_id,
         project_id__in=member_project_ids,
         is_deleted=False,
@@ -105,7 +106,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     )
     if ancestor_rule.enabled():
         # MIP-1478: a task under a Closed or Deleted ancestor reads as Closed: nothing is due.
-        rule = ancestor_rule.rule_for_projects(member_project_ids, ctx.team_id)
+        rule = reach.ancestor_rule(member_project_ids)
         due_qs = ancestor_rule.with_effective_status(due_qs, rule).exclude(
             eff_status__in=FINISHED_STATUSES
         )

@@ -9,6 +9,7 @@ window, by anyone, on tasks the member may open. No model, no cost, nothing writ
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -20,8 +21,9 @@ from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.label_acl import LabelAccess
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.search_engine.agent.tools.get_milestone_summary import GET_MILESTONE_SUMMARY
-from origin.services import briefing
+from origin.services import briefing, report_words
 from origin.services.milestone_rollup import milestone_work_q
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import SHARED_KEY, Job, Report, ReportSection, register_job
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
@@ -30,8 +32,9 @@ from origin.services.schedule_jobs.report_kit import (
     add_narrative,
     ai_sentences_on,
     arrange,
+    by_words,
+    change_words,
     clip,
-    counted,
     dedupe_tasks,
     item,
     more,
@@ -53,10 +56,10 @@ def _public(message: str):
     return ScheduleRunError(message)
 
 
-def _ref(row: dict[str, Any], links: Links) -> dict[str, Any]:
-    text = f"{row.get('display_id')} · {plain(row.get('title')) or 'untitled'}"
+def _ref(words: Words, row: dict[str, Any], links: Links) -> dict[str, Any]:
+    text = f"{row.get('display_id')} · {plain(row.get('title')) or words('untitled')}"
     if row.get("status"):
-        text += f" ({row['status']})"
+        text += f" ({words.value('status', row['status'])})"
     return links.task_item(text, row.get("task_id"))
 
 
@@ -65,12 +68,15 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     if milestone_id is None:
         raise _public("This report needs a milestone: choose one in the schedule.")
     try:
-        summary = GET_MILESTONE_SUMMARY.run({"milestone_id": milestone_id}, ctx)
+        summary = GET_MILESTONE_SUMMARY.run(
+            {"milestone_id": milestone_id}, replace(ctx, own_team_only=True)
+        )
     except ToolError as exc:
         # The tool's sentences name no content ("not found", "not a member of that project").
         raise _public(str(exc)[:200]) from None
     hours = int(params.get("hours", DEFAULT_HOURS))
     since = timezone.now() - timedelta(hours=hours)
+    words = report_words.owner(ctx.user_id)
 
     milestone = MilestoneMaster.objects.get(milestone_id=milestone_id)
     task_ids = TaskMaster.objects.filter(milestone_work_q(milestone)).values("task_id")
@@ -105,18 +111,19 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     by_task: dict[int, dict[str, Any]] = {}
     # In a chat other people read nothing is "you": the owner is one reader of several.
     viewer = "" if shared else ctx.user_id
-    words = briefing.activity_words(
+    names_of_values = briefing.activity_words(
         ctx, [a for a in activities if a.task_id in readable], viewer_id=viewer
     )
     for a in activities:
         if a.task_id in readable:
-            event = briefing.activity_event(a, viewer, words)
+            event = briefing.activity_event(a, viewer, names_of_values)
             slot = by_task.setdefault(
                 a.task_id, {"at": a.ts_created_at, "n": 0, "what": "", "who": None, "label": None}
             )
             slot["n"] += 1
             if not slot["what"]:
-                slot.update(what=event["summary"], who=a.actor_id, label=event["_label"])
+                what = change_words(words, event["_data"], event["summary"])
+                slot.update(what=what, who=a.actor_id, label=event["_label"])
     for c in comments:
         if c.task_id in readable:
             slot = by_task.setdefault(
@@ -125,7 +132,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
             slot["n"] += 1
             if not slot["what"] or c.ts_sent_at > slot["at"]:
                 slot.update(
-                    what="commented",
+                    what=change_words(words, {"code": "comment"}, "commented"),
                     who=c.sender_id,
                     label=None,
                     at=max(slot["at"], c.ts_sent_at),
@@ -156,43 +163,43 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     for task_id, slot in ranked[:MAX_CHANGED]:
         task = readable[task_id]
         who = names.get(str(slot["who"]), "someone") if slot["who"] else (slot["label"] or "system")
-        said = f"{slot['what']} by {who}"
+        said = by_words(words, slot["what"], who)
         if slot["n"] > 1:
-            said += f" (+{slot['n'] - 1} more)"
+            said = words("more_times", said=said, n=slot["n"] - 1)
         changed_items.append(
             links.task_item(
-                f"{task.display_id} · {task.title or 'untitled'}: {said}", task_id, said
+                f"{task.display_id} · {task.title or words('untitled')}: {said}", task_id, said
             )
         )
     changed_items = arrange(changed_items, today)
     if len(ranked) > MAX_CHANGED:
-        changed_items.append(more(len(ranked) - MAX_CHANGED, "changed tasks"))
+        changed_items.append(more(len(ranked) - MAX_CHANGED, "changed tasks", words))
 
-    stands = [item(status_line(summary["total_tasks"], summary["status_breakdown"]))]
+    stands = [item(status_line(summary["total_tasks"], summary["status_breakdown"], words))]
     if summary.get("overdue_count"):
-        stands.append(item(f"{summary['overdue_count']} overdue"))
+        stands.append(item(words("n_overdue", n=summary["overdue_count"])))
     if summary.get("due_date"):
-        stands.append(item(f"Due {summary['due_date']}"))
+        stands.append(item(words("due_on", date=summary["due_date"])))
 
     # What needs a decision comes first (the card opens its first two sections): what waits on
     # blockers, then what changed, then what is ready, and the standing counts last (MIP-1417).
     by_key: dict[str, ReportSection] = {}
     for heading, key, count_key, section_key in (
-        ("Waiting on blockers", "blocked", "blocked_count", "blocked"),
-        ("Ready to start", "ready_now", "ready_now_count", "ready"),
+        ("h_waiting_on_blockers", "blocked", "blocked_count", "blocked"),
+        ("h_ready", "ready_now", "ready_now_count", "ready"),
     ):
         rows = summary.get(key) or []
         if rows:
-            shown = arrange([_ref(r, links) for r in rows[:MAX_LIST]], today)
+            shown = arrange([_ref(words, r, links) for r in rows[:MAX_LIST]], today)
             # The summary's counts include tasks the member may not open; once any was
             # dropped they would give its number away, so the "and N more" is left out.
             total = summary.get(count_key, len(rows)) if all_openable else len(shown)
             if total > len(shown):
-                shown.append(more(total - len(shown), "tasks"))
-            by_key[section_key] = {"heading": heading, "key": section_key, "items": shown}
+                shown.append(more(total - len(shown), "tasks", words))
+            by_key[section_key] = {"heading": words(heading), "key": section_key, "items": shown}
     if changed_items:
         by_key["changed"] = {
-            "heading": f"Changed in the last {span(hours)}",
+            "heading": words("h_changed_span", span=span(hours, words)),
             "key": "changed",
             "items": changed_items,
         }
@@ -203,7 +210,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         ("blocked", "changed", "ready"),
     )
     news = any(s["key"] in ("blocked", "changed") for s in sections)
-    sections.append({"heading": "Where it stands", "key": "where_it_stands", "items": stands})
+    sections.append({"heading": words("h_stands"), "key": "where_it_stands", "items": stands})
 
     # The count matches the list: a changed task that is listed under "Waiting on blockers" is
     # that line, not a second one under "Changed".
@@ -211,13 +218,15 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         i["task_id"] for i in (by_key.get("blocked") or {"items": []})["items"] if i.get("task_id")
     }
     changed_n = len([t for t in by_task if t not in under_blockers])
-    title = summary.get("title") or "Milestone"
-    line = (
-        f"{counted(changed_n, 'task')} changed in the last {span(hours)}; "
-        f"{summary['total_tasks']} in all."
+    title = summary.get("title") or words("milestone_word")
+    line = words(
+        "milestone_summary",
+        changed=words("tasks_total", n=changed_n),
+        span=span(hours, words),
+        total=summary["total_tasks"],
     )
     return {
-        "title": f"Milestone: {title}",
+        "title": words("milestone_title", title=title),
         "summary": clip(line),
         "sections": sections,
         # Nothing changed and nothing waits on a blocker: the counts alone are not news (MIP-1417).

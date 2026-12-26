@@ -2,11 +2,10 @@
 
     POST /api/v2/github/app/webhook/
 
-One central webhook replaces the per-repo hooks: GitHub signs every delivery with the App's webhook
+One central webhook for every repository: GitHub signs every delivery with the App's webhook
 secret, and which Genos team an event may write into comes from the stored installation-to-team
-link (`GithubAppInstallationTeam`), never from the payload. The pull-request handlers are the
-legacy hook's (`github_views.handle_verified_event`), so a PR event closes, links and comments by
-one rule whichever door it came through.
+link (`GithubAppInstallationTeam`), never from the payload. The pull-request handlers are in
+`github_views.handle_verified_event`, and `reconcile_pr_deliveries` closes tasks by the same rule.
 
 Order of checks (genos-security): switch on, body size, HMAC signature, and only then the body is
 parsed. Then the delivery id is claimed (a replay is a no-op), the installation must be known and
@@ -50,7 +49,7 @@ _HANDLED_EVENTS = hook.INSTALLATION_EVENTS | hook.PR_EVENTS | hook.CI_EVENTS
 
 def _installation_head_ref_fetcher(installation):
     """`issue_comment` payloads carry no head branch: look it up with an installation token narrowed
-    to the one repository and to `pull_requests: read`. Cached like the legacy lookup (the branch
+    to the one repository and to `pull_requests: read`. Cached (the branch
     name is the same for everyone with access to the repo, and is only ever matched against tasks
     inside the linked teams). The token is used for one request and dropped."""
 

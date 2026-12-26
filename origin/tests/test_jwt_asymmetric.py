@@ -265,10 +265,13 @@ class KeysAreLoadedOnce(SimpleTestCase):
             )
             self.assertEqual(private.call_count, 1)
             built = pub.call_count
-            with mock.patch(
-                "jwt.algorithms.load_pem_private_key", side_effect=AssertionError("re-parsed")
-            ), mock.patch(
-                "jwt.algorithms.load_pem_public_key", side_effect=AssertionError("re-parsed")
+            with (
+                mock.patch(
+                    "jwt.algorithms.load_pem_private_key", side_effect=AssertionError("re-parsed")
+                ),
+                mock.patch(
+                    "jwt.algorithms.load_pem_public_key", side_effect=AssertionError("re-parsed")
+                ),
             ):
                 for _ in range(3):
                     self.assertEqual(backend.decode(backend.encode({"a": 1}))["a"], 1)

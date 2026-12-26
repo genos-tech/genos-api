@@ -1,4 +1,5 @@
-def get(first_line):
+def get(first_line, *, task_ids=False):
+    """The preview line of one block. `task_ids` adds each task reference as its display id."""
     if not isinstance(first_line, dict):
         return ""
     block_type = first_line.get("type")
@@ -43,6 +44,12 @@ def get(first_line):
             inner = c.get("content") or []
             if inner and isinstance(inner[0], dict) and inner[0].get("text"):
                 parts.append(inner[0]["text"])
+        elif c_type == "hashTask" and task_ids:
+            # The id alone, never the title: the line is kept on rows apart from the comment,
+            # and their readers need not be able to open the task.
+            display_id = (c.get("props") or {}).get("displayId")
+            if display_id and isinstance(display_id, str):
+                parts.append(display_id)
         # Unknown inline types are skipped silently — they're forward-
         # compatibility cases, not bugs to warn about.
 

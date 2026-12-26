@@ -83,14 +83,28 @@ class ReminderCommentLinkTests(BaseAPITestCase):
         message = self._reply(2, {})
         self.assertEqual(
             message_reminders.chat_href(message),
-            f"/workspace/chat/pm/{self.channel.id}/thread/{self.header.id}/message/2",
+            f"/workspace/chat/pm/{self.channel.id}/thread/{self.header.id}/message/{message.id}",
+        )
+
+    def test_a_project_chat_message_is_named_by_its_id(self):
+        """A number there is read as a task's."""
+        message = Message.objects.create(
+            channel=self.channel,
+            sender=self.user,
+            seq=self.task.task_id + 100,
+            body={"text": "x"},
+            body_text="x",
+        )
+        self.assertEqual(
+            message_reminders.chat_href(message),
+            f"/workspace/chat/pm/{self.channel.id}/message/{message.id}",
         )
 
     def test_a_comment_id_that_is_not_a_number_is_not_trusted(self):
         for seq, bad in enumerate(("5", True, None, [5]), start=10):
             with self.subTest(bad=bad):
                 message = self._reply(seq, {"taskCommentId": bad})
-                self.assertIn(f"/message/{seq}", message_reminders.chat_href(message))
+                self.assertIn(f"/message/{message.id}", message_reminders.chat_href(message))
                 self.assertNotIn("/comment/", message_reminders.chat_href(message))
 
     def test_a_reply_with_no_task_keeps_the_thread_link(self):
@@ -109,7 +123,7 @@ class ReminderCommentLinkTests(BaseAPITestCase):
             task_id=self.task.task_id,
         )
         self.assertEqual(
-            message_reminders.chat_href(message), f"/workspace/chat/gm/{gm.id}/message/1"
+            message_reminders.chat_href(message), f"/workspace/chat/gm/{gm.id}/message/{message.id}"
         )
 
     # ---- the card says "comment" (MIP-1444) --------------------------------------------

@@ -27,7 +27,7 @@ from origin.services import task_questions
 from origin.services.share_roles import view_only_task_response
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_uuid
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_live_team_member
 
 DEFAULT_WHERE = "Genos"
 NOT_FOUND = {"error": "Question not found."}
@@ -58,7 +58,7 @@ class AnswerTaskQuestionView(AuthenticatedAPIView):
             return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
         if not getattr(settings, "AGENT_QUESTIONS", False):
             return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
-        if not is_team_member(team, request.user.id):
+        if not is_live_team_member(team, request.user.id):
             return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         ctx = ToolContext(team_id=str(team), user_id=str(request.user.id))
 

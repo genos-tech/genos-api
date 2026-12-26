@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from django.conf import settings
 from django.core import signing
 from django.db.models import BooleanField, Case, Max, Q, Value, When
 from django.utils import timezone
@@ -565,6 +566,8 @@ class Scope:
     asked: frozenset[str] = frozenset(DEFAULT_KINDS)
     # A thread's `lead_in`: the ids of the messages just before its first one.
     lead_in_ids: list[Any] = field(default_factory=list)
+    # Named people also carry their `user_id` (`AGENT_TIMELINE_USER_IDS`, the in-app tool only).
+    user_ids: bool = False
 
     @property
     def me(self) -> str:
@@ -1636,6 +1639,8 @@ def _render(
         row: dict[str, Any] = {
             "name": wrap_workspace_content(names[uid]) if uid in names else "someone"
         }
+        if sc.user_ids and uid in names:
+            row["user_id"] = uid
         if uid == sc.me:
             row["you"] = True
         people[key] = row
@@ -1747,6 +1752,7 @@ def timeline(
         pool=limit + 1,
         chars=chars,
         asked=asked,
+        user_ids=in_app and bool(settings.SEARCH_ENGINE.get("AGENT_TIMELINE_USER_IDS")),
     )
     if lead:
         sc.lead_in_ids = _lead_in_ids(sc, lead)

@@ -22,7 +22,7 @@ from origin.serializers.common.user_serializers import (
     CustomTokenObtainPairSerializer,
     UserSerializer,
 )
-from origin.services import mfa
+from origin.services import mfa, signin_notice
 from origin.services.security_events import record_security_event
 from origin.services.session_tokens import end_other_sessions, family_of
 from origin.services.throttles import AuthThrottle, WindowRateThrottle, with_defaults
@@ -124,16 +124,25 @@ class MfaSetupView(AuthenticatedAPIView):
 
 
 class MfaEnableView(AuthenticatedAPIView):
-    """Finish setup with the first code from the app. Returns the recovery codes, once."""
+    """Finish setup with the first code from the app. Returns the recovery codes, once.
+
+    Every other session ends, as when two-factor is turned off: it was signed in without a code.
+    """
 
     throttle_classes = with_defaults(MfaManageThrottle)
 
     def post(self, request):
         code = body_object(request).get("code")
         try:
-            codes = mfa.confirm_setup(
-                request.user, code if isinstance(code, str) else "", request=request
-            )
+            with transaction.atomic():
+                try:
+                    codes = mfa.confirm_setup(
+                        request.user, code if isinstance(code, str) else "", request=request
+                    )
+                except mfa.InvalidCode:
+                    codes = None  # caught in here: the count of wrong codes has to be committed
+                else:
+                    end_other_sessions(request.user, keep_family=family_of(request))
         except mfa.NoSetupInProgress:
             return _refusal("no_setup", "Start setup first.", status.HTTP_400_BAD_REQUEST)
         except mfa.AlreadyEnabled:
@@ -142,7 +151,7 @@ class MfaEnableView(AuthenticatedAPIView):
             )
         except mfa.Locked as exc:
             return _locked(exc)
-        except mfa.InvalidCode:
+        if codes is None:
             return _refusal("invalid_code", "That code is not right.", status.HTTP_400_BAD_REQUEST)
         response = Response({"enabled": True, "recovery_codes": codes})
         response["Cache-Control"] = "no-store"
@@ -241,4 +250,5 @@ class SignInMfaView(ObjectBodyMixin, APIView):
             _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
         )
         _set_refresh_cookie(response, str(refresh))
+        signin_notice.after_signin(request, response, user)
         return response

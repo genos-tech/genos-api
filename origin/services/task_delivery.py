@@ -1,7 +1,7 @@
 """Write side of `TaskDelivery`: one upsert, and the webhook's state sync.
 
 Two writers share this so they cannot disagree about what a duplicate is:
-`GithubWebhookView` (a PR on a branch that carries a task's display id)
+the GitHub webhook (a PR on a branch that carries a task's display id)
 and the `add_task_delivery` tool (any branch, including the ones whose
 name carries no display id, which nothing could connect before).
 
@@ -185,7 +185,7 @@ def sync_pull_request(
     carries; each gets a row. A branch linked by hand before its PR
     existed gets the PR attached. Then every row for this PR, however it
     was made, takes the PR's current state. Everything is limited to
-    `team_ids`, the registrar's teams (`_repo_team_ids`): the payload is
+    `team_ids`, the teams the GitHub App serves for the repo: the payload is
     attacker-supplied, and that is the tenant boundary.
     """
     counts = {"linked": 0, "attached": 0, "synced": 0}

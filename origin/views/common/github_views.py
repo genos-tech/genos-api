@@ -1,9 +1,11 @@
-"""GitHub pass-through endpoints (read-only) + webhook receiver.
+"""GitHub pass-through endpoints (read-only) + what a pull request event does to Genos.
 
-Three endpoints:
+Endpoints here include:
   GET  /api/v2/github/pulls/                              — list my open PRs
   GET  /api/v2/github/pulls/<owner>/<repo>/<number>/      — single PR detail + status
-  POST /api/v2/github/webhook/                            — repo-side webhook for PR events
+
+The events come in through the GitHub App (`github_app_webhook_views`), which verifies a delivery
+and hands it to `handle_verified_event` below.
 
 Every read made for a person resolves its token through
 `origin.services.github_credential` (MIP-2089): the GitHub App user token when
@@ -15,9 +17,6 @@ code-side discipline never writes). We send only GETs here.
 from __future__ import annotations
 
 import copy
-import hashlib
-import hmac
-import json
 import logging
 import re
 import threading
@@ -32,19 +31,13 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q, prefetch_related_objects
-from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_exempt
 from rest_framework import permissions, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apis.request_id import describe_upstream
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubUnregisteredDelivery,
-    GithubWebhookRegistration,
-)
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliveryState
@@ -52,21 +45,9 @@ from origin.models.task.task_models import TaskMaster, TaskNumberAlias
 from origin.services import github_app as github_app_service
 from origin.services import pr_signals
 from origin.services.github_app_link import connections_block
-from origin.services.github_app_webhook import app_team_ids_for_repo
-from origin.services.github_credential import (
-    CredentialResolver,
-    github_credential,
-    installation_token,
-)
-from origin.services.github_watched_repos import app_repos, merge_repos, registered_repos
-from origin.services.github_webhooks import (
-    forget_unregistered_delivery,
-    is_valid_repo_ref,
-    parse_pr_url,
-    parse_pr_url_full,
-    record_unregistered_delivery,
-    register_repo_webhook,
-)
+from origin.services.github_credential import CredentialResolver, github_credential
+from origin.services.github_watched_repos import app_repos
+from origin.services.github_webhooks import is_valid_repo_ref, parse_pr_url, parse_pr_url_full
 from origin.services.milestone_manage import lock_live_milestone, update_milestone
 from origin.services.oauth.tokens import get_valid_access_token
 from origin.services.pr_merge_comment import post_merge_comments
@@ -76,8 +57,7 @@ from origin.services.pr_references import PART_OF as PR_PART_OF
 from origin.services.pr_references import parse_pr_references
 from origin.services.task_delivery import canonical_pr_url, sync_pull_request
 from origin.services.task_number_alias import display_ids, former_numbers_q
-from origin.views.common.object_body import ObjectBodyMixin
-from origin.views.utils.scope_guards import readable_tasks_q, team_ids_for_user
+from origin.views.utils.scope_guards import readable_tasks_q
 
 logger = logging.getLogger(__name__)
 
@@ -508,6 +488,8 @@ class GithubPullDetailView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request: Request, owner: str, repo: str, number: str):
+        if not is_valid_repo_ref(owner, repo) or not _PR_NUMBER.fullmatch(number):
+            return _upstream_error(404)  # GitHub can have no such PR, so it is not asked
         account = _connected_account(request.user, (owner, repo))
         if account is None:
             return _not_connected()
@@ -596,10 +578,9 @@ DONE_STATUSES = {"Closed", "Rejected", "Deleted"}
 def _payload_repo(payload) -> tuple[str, str] | None:
     """(owner, repo) a delivery claims to come from: its `repository`.
 
-    Read before the signature is checked, so it is only a claim. It
-    picks which secret to check against; the delivery is trusted only
-    once that secret verifies, and then only for that repo
-    (`_pr_url_repo_mismatch`).
+    The delivery is trusted only for this repo, and only when the
+    installation it comes from covers it (`_pr_url_repo_mismatch` keeps a
+    PR of another repo out).
     """
     if not isinstance(payload, dict):
         return None
@@ -613,55 +594,6 @@ def _payload_repo(payload) -> tuple[str, str] | None:
     if not owner or not repo or "/" in repo:
         return None
     return owner, repo
-
-
-def _signing_secrets(repo_ref: tuple[str, str] | None) -> list[str]:
-    """The secrets a delivery for `repo_ref` may be signed with.
-
-    A repo's own secret (MIP-618), plus the shared GITHUB_WEBHOOK_SECRET
-    while its registration still accepts it: a hook registered before
-    per-repo secrets, or one mid-way through getting its own
-    (`github_webhooks.rekey_hook`). Once a repo has its own, the shared
-    secret no longer speaks for it, so a leaked one can't forge its
-    events. An unregistered repo gets only the shared one; it authorizes
-    nothing beyond the ping a hand-made hook sends (`_repo_team_ids`).
-    """
-    # Every case-insensitive match: rows that differ only in casing can
-    # exist (the unique constraint is case-sensitive), and each could be
-    # the one whose secret GitHub holds.
-    registrations = []
-    if repo_ref is not None:
-        registrations = list(
-            GithubWebhookRegistration.objects.filter(
-                owner__iexact=repo_ref[0], repo__iexact=repo_ref[1]
-            )
-        )
-    candidates = [r.secret for r in registrations if r.secret]
-    if not registrations or any(r.accepts_shared_secret for r in registrations):
-        if settings.GITHUB_WEBHOOK_SECRET:
-            candidates.append(settings.GITHUB_WEBHOOK_SECRET)
-    return candidates
-
-
-def _verify_signature(raw_body: bytes, signature_header: str | None, secrets: list[str]) -> bool:
-    """Constant-time HMAC verification of GitHub's payload signature.
-
-    GitHub signs every webhook payload with the hook's secret using
-    HMAC-SHA256 and sends the result in `X-Hub-Signature-256: sha256=…`.
-    Returns False when there is no secret to check against (refuses to
-    accept any request rather than silently trusting all senders).
-    """
-    if not secrets or not signature_header:
-        return False
-    if not signature_header.startswith("sha256="):
-        return False
-    received = signature_header.split("=", 1)[1]
-    return any(
-        hmac.compare_digest(
-            hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest(), received
-        )
-        for secret in secrets
-    )
 
 
 def _pr_url_repo_mismatch(event: str | None, payload: dict, repo_ref) -> bool:
@@ -683,52 +615,6 @@ def _pr_url_repo_mismatch(event: str | None, payload: dict, repo_ref) -> bool:
     if repo_ref is None:
         return True
     return (ref[0].lower(), ref[1].lower()) != (repo_ref[0].lower(), repo_ref[1].lower())
-
-
-def _repo_team_ids(owner: str, repo: str) -> list:
-    """Team ids a webhook for `owner/repo` is allowed to write into.
-
-    The webhook is authenticated by a repo signature, not a session, so
-    it arrives with no team context — and every task-resolution helper
-    below used to answer that by scanning `TaskMaster` across the whole
-    install. Branch names carry a project's display id (`code` +
-    number), and project codes are short, human, guessable strings, so
-    a branch named after ANOTHER tenant's task closed or annotated that
-    tenant's task. One shared `GITHUB_WEBHOOK_SECRET` signed every
-    registered repo's payloads, so any repo connected by any customer
-    produced a valid signature. (Each repo now has its own secret,
-    MIP-618, but a repo's own secret still says nothing about which
-    tenant its branch names may reach, so this scope stays.)
-
-    `GithubWebhookRegistration` records who registered the hook, not
-    where its tasks live — there is no `team` FK — so the best scope the
-    current model supports is the registering user's teams. That is a
-    real narrowing: reaching another tenant now requires the registrar
-    to already be a member there, where they can act anyway. **A `team`
-    FK on the registration is the durable fix** and is the reason this
-    function is one lookup rather than a join.
-
-    Empty list = write nothing. An unregistered repo authorizes nothing,
-    and neither does a registration whose user has been deleted
-    (`registered_by` is `SET_NULL`) — fail closed, and say so in the log
-    rather than silently reverting to install-wide.
-    """
-    # `__iexact` because GitHub owner/repo names are case-insensitive and
-    # the payload's casing need not match what was stored —
-    # `github_webhooks.register_repo_webhook` already looks its own rows
-    # up this way. An exact match would silently yield "no scope", i.e.
-    # quietly disable auto-close for a repo whose URL casing drifted.
-    registered_by = (
-        GithubWebhookRegistration.objects.filter(owner__iexact=owner, repo__iexact=repo)
-        .values_list("registered_by_id", flat=True)
-        .first()
-    )
-    if not registered_by:
-        logger.warning(
-            "GitHub webhook: no usable registration for %s/%s — no tasks in scope", owner, repo
-        )
-        return []
-    return team_ids_for_user(registered_by)
 
 
 def _other_open_prs(task, pr_url: str) -> list[str]:
@@ -795,7 +681,7 @@ def _branch_candidate_tasks(head_ref: str, team_ids: list, *select_related: str,
     query turned into a 500 / 502 the sender never retries (MIP-1661). Callers
     still verify the display id with `_branch_match_re`.
 
-    `team_id__in` is the tenant boundary: see `_repo_team_ids`.
+    `team_id__in` is the tenant boundary: the teams the GitHub App serves for the repo.
     """
     numbers = _branch_task_numbers(head_ref)
     task_ids = list(also_task_ids)
@@ -973,57 +859,6 @@ def _pr_head_ref_cache_key(owner: str, repo: str, number: int) -> str:
     return f"gh:pr_head_ref:{owner.lower()}:{repo.lower()}:{number}"
 
 
-def _fetch_pr_head_ref(owner: str, repo: str, number: int) -> str | None:
-    """Look up a PR's head branch ref via the GitHub API. Cached.
-
-    Used to resolve `issue_comment` events to tasks. The webhook
-    endpoint is unauthenticated, so we use a token from the repo's
-    `GithubWebhookRegistration.registered_by` user — the same identity
-    that auto-registered the webhook in the first place. A read-only
-    installation token for this one repo comes first when an installation
-    of the App is linked to one of that user's teams (MIP-2089, design
-    section 5: background work in a linked team never holds a person's token).
-    """
-    key = _pr_head_ref_cache_key(owner, repo, number)
-    cached = cache.get(key)
-    if cached is not None:
-        # Empty string is the "we tried and failed" sentinel — keep it
-        # cached for the negative-result TTL, but return None to callers.
-        return cached or None
-
-    reg = GithubWebhookRegistration.objects.filter(owner__iexact=owner, repo__iexact=repo).first()
-    if reg is None or reg.registered_by_id is None:
-        return None
-    path = f"/repos/{owner}/{repo}/pulls/{number}"
-    resp = None
-    if github_app_service.is_enabled():
-        try:
-            token = installation_token(owner, repo, team_ids_for_user(reg.registered_by_id))
-            if token is not None:
-                resp = _github_get_with_token(token, path)
-        except Exception:  # noqa: BLE001 - the registrar's own credential still has its turn
-            logger.warning("PR head-ref lookup with an installation token failed", exc_info=True)
-            resp = None
-        if resp is not None and not resp.ok:
-            resp = None  # revoked early, permissions changed: try the registrar's credential
-    try:
-        if resp is None:
-            user = reg.registered_by
-            account = _connected_account(user, (owner, repo)) if user else None
-            if account is None:
-                return None
-            resp = _github_get(account, path)
-    except Exception:
-        logger.exception("PR head-ref lookup crashed on %s/%s#%s", owner, repo, number)
-        return None
-    if not resp.ok:
-        cache.set(key, "", _PR_HEAD_REF_CACHE_TTL)
-        return None
-    head_ref = ((resp.json() or {}).get("head") or {}).get("ref") or ""
-    cache.set(key, head_ref, _PR_HEAD_REF_CACHE_TTL)
-    return head_ref or None
-
-
 def _record_pr_comment_activity(
     head_ref: str, pr_url: str, comment: dict, comment_kind: str, team_ids: list
 ) -> int:
@@ -1033,7 +868,7 @@ def _record_pr_comment_activity(
     duplicate. Returns the count of rows actually created."""
     if not head_ref or not comment.get("id") or not team_ids:
         return 0
-    # `team_id__in` is the tenant boundary — see `_repo_team_ids`. The
+    # `team_id__in` is the tenant boundary (see `handle_verified_event`). The
     # comment body is attacker-controlled and lands in the task's audit
     # feed, so an unscoped match wrote into someone else's tenant.
     candidates = _branch_candidate_tasks(head_ref, team_ids, "project", "team")
@@ -1090,7 +925,7 @@ def _record_pr_link_activity(head_ref: str, pr_url: str, number, title: str, tea
     count of rows actually created."""
     if not head_ref or not pr_url or not team_ids:
         return 0
-    # `team_id__in` is the tenant boundary — see `_repo_team_ids`. The
+    # `team_id__in` is the tenant boundary (see `handle_verified_event`). The
     # row this writes carries an attacker-controlled `pr_title` into the
     # task's audit feed, so an unscoped match was stored content in
     # someone else's tenant.
@@ -1145,9 +980,9 @@ def _tasks_named_in_pr_text(pr: dict, team_ids: list) -> list[tuple]:
     """`[(task, rule)]` for the tasks a PR's title or description names with "Closes MIP-n" or
     "Part of MIP-n" (MIP-2055), `rule` being `pr_references.CLOSES` or `PART_OF`.
 
-    The text is attacker-controlled. The id is only looked up inside `team_ids` (the registrar's
-    teams, the tenant boundary), so an id the repo's teams cannot see matches nothing, exactly as
-    for a branch name.
+    The text is attacker-controlled. The id is only looked up inside `team_ids` (the teams
+    the GitHub App serves for the repo, the tenant boundary), so an id those teams cannot see
+    matches nothing, exactly as for a branch name.
     """
     refs = parse_pr_references(pr.get("title"), pr.get("body"))
     if not refs or not team_ids:
@@ -1216,10 +1051,10 @@ def apply_pull_request(owner: str, repo: str, pr: dict, action: str | None, team
     """What a `pull_request` event does to Genos: sync the PR's delivery
     rows, then close the tasks it finished.
 
-    Shared by `GithubWebhookView` and `reconcile_pr_deliveries` (MIP-861),
+    Shared by the webhook (`handle_verified_event`) and `reconcile_pr_deliveries` (MIP-861),
     so a close recovered from GitHub's REST state and one made by a live
     event follow ONE rule: `_close_tasks_for_merged_pr`, with its tenant
-    scope (`team_ids`, from `_repo_team_ids`), the assignee's
+    scope (`team_ids`, the teams the GitHub App serves for the repo), the assignee's
     `auto_close_on_pr_merge` opt-in and the wait for every linked PR.
 
     `pr` is a webhook `pull_request` object or the REST pull object; both
@@ -1357,231 +1192,27 @@ def _author_signals(event: str, payload: dict, repo_ref, team_ids: list, pr_read
         return 0
 
 
-# Why a registration did not happen, as an HTTP status for the client.
-_REGISTER_FAILURE_STATUS = {
-    "not_connected": status.HTTP_400_BAD_REQUEST,
-    "token_unavailable": status.HTTP_400_BAD_REQUEST,
-    "no_admin": status.HTTP_403_FORBIDDEN,
-    "repo_not_found": status.HTTP_404_NOT_FOUND,
-    "adopt_failed": status.HTTP_409_CONFLICT,
-}
-
-
-class GithubRegisterRepoView(ObjectBodyMixin, APIView):
-    """POST /api/v2/github/register-repo/  {owner, repo}
-
-    Install Genos's PR webhook on a repo, or take over a hook someone added by
-    hand (MIP-755). A hook added in GitHub's settings answers 200 and links
-    nothing, because the registration row is what says which teams its events
-    may write into, and only `ensure_repo_webhook` creates it. This is the
-    explicit way to make one, using the CALLER's GitHub connection, so it needs
-    the same rights as always: admin on the repo. On a 422 it adopts the
-    existing hook and brings its events in line.
-
-    The failure reason comes back as `detail`, so the page can say what to do.
-    """
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    def post(self, request: Request):
-        owner = str(request.data.get("owner") or "").strip()
-        repo = str(request.data.get("repo") or "").strip()
-        if not is_valid_repo_ref(owner, repo):
-            return Response({"detail": "invalid_repo"}, status=status.HTTP_400_BAD_REQUEST)
-
-        registration, reason = register_repo_webhook(request.user, owner, repo)
-        if registration is None:
-            return Response(
-                {"detail": reason},
-                status=_REGISTER_FAILURE_STATUS.get(reason, status.HTTP_502_BAD_GATEWAY),
-            )
-        forget_unregistered_delivery(registration.owner, registration.repo)
-        return Response(
-            {
-                "registered": True,
-                "reason": reason,
-                "owner": registration.owner,
-                "repo": registration.repo,
-            }
-        )
-
-
-class GithubUnregisteredReposView(APIView):
-    """GET /api/v2/github/unregistered-repos/
-
-    Repos that have sent Genos webhook events but are not registered (MIP-755),
-    so the integrations page can say "these send events and link nothing" and
-    offer to register them.
-
-    The record carries no tenant, so WHO may see a repo is decided here by the
-    caller's own GitHub token: a row is returned only if GitHub lets that token
-    read the repo. Without it, one customer would see the names of another's
-    private repos. Nobody connected, nobody sees anything.
-    """
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    # Most recent first, and few: each candidate costs one GitHub call.
-    _MAX_CANDIDATES = 20
-
-    def get(self, request: Request):
-        resolver = CredentialResolver(request.user)
-        if resolver.for_repo(None) is None:
-            return Response({"repos": [], "connected": False})
-
-        repos = []
-        for row in GithubUnregisteredDelivery.objects.order_by("-ts_last_seen_at")[
-            : self._MAX_CANDIDATES
-        ]:
-            # Already registered since (by another path): not "unknown" any more.
-            if GithubWebhookRegistration.objects.filter(
-                owner__iexact=row.owner, repo__iexact=row.repo
-            ).exists():
-                forget_unregistered_delivery(row.owner, row.repo)
-                continue
-            try:
-                credential = resolver.for_repo((row.owner, row.repo))
-                resp = _github_get(credential.account, f"/repos/{row.owner}/{row.repo}")
-            except Exception:  # noqa: BLE001 - one bad lookup must not hide the rest
-                logger.warning("GitHub repo lookup failed for an unregistered repo", exc_info=True)
-                continue
-            if not resp.ok:
-                continue  # not reachable with THIS token: not theirs to see
-            perms = (resp.json() or {}).get("permissions") or {}
-            repos.append(
-                {
-                    "owner": row.owner,
-                    "repo": row.repo,
-                    "event_count": row.event_count,
-                    "last_event": row.last_event,
-                    "last_seen_at": row.ts_last_seen_at.isoformat(),
-                    "can_admin": bool(perms.get("admin")),
-                }
-            )
-        return Response({"repos": repos, "connected": True})
-
-
-@method_decorator(csrf_exempt, name="dispatch")
-class GithubWebhookView(APIView):
-    """Receive GitHub repo webhooks (`pull_request` events).
-
-    Auto-transition: when a PR merges, any task whose display ID
-    appears in the PR's head branch name (e.g. `feature/GEN-42-foo`
-    closes task `GEN-42`) is bumped to "Closed" — *but only if the
-    task's assignee has opted in* via the `auto_close_on_pr_merge`
-    preference. Default is opt-out.
-
-    We answer 200 once signature verification passes — even when no
-    tasks matched — so GitHub shows the delivery as healthy. Signature
-    failures get 401 so GitHub stops sending obvious garbage.
-
-    GitHub does NOT retry a failed delivery on its own (the "Redeliver"
-    button and the deliveries API are manual). A delivery that lands
-    while this service is redeploying and gets a platform 500 is lost,
-    so `manage.py reconcile_pr_deliveries` (MIP-861) recovers the state
-    from the PR itself, through `apply_pull_request` below.
-    """
-
-    permission_classes = [permissions.AllowAny]
-    authentication_classes: list = []
-
-    def post(self, request: Request):
-        raw_body = request.body
-        sig = request.headers.get("X-Hub-Signature-256") or request.META.get(
-            "HTTP_X_HUB_SIGNATURE_256"
-        )
-        # Parsed before verifying only to learn which repo's secret to
-        # check against; nothing in it is acted on until that verifies.
-        # RecursionError: deeply nested JSON from an unsigned request
-        # must be a 401, not a 500.
-        try:
-            payload = json.loads(raw_body.decode("utf-8") or "{}")
-        except (ValueError, RecursionError):
-            payload = None
-        if not isinstance(payload, dict):
-            payload = None
-        repo_ref = _payload_repo(payload)
-        if not _verify_signature(raw_body, sig, _signing_secrets(repo_ref)):
-            logger.warning("GitHub webhook: bad / missing signature")
-            return Response({"detail": "invalid_signature"}, status=status.HTTP_401_UNAUTHORIZED)
-
-        event = request.headers.get("X-GitHub-Event") or request.META.get("HTTP_X_GITHUB_EVENT")
-        # The App covers this repo (an active installation linked to a live team, MIP-2088): its
-        # endpoint is the source of events for the teams it serves, so this hook no longer writes
-        # for THOSE teams and nothing is processed twice. A team this hook serves that the App does
-        # not (the installation is linked to another team only) keeps getting its events from here,
-        # so linking the App never silences a team it does not serve. After the signature check, so
-        # only the repo's own hook gets this answer; before any write.
-        team_ids_for = _repo_team_ids
-        if (
-            event in ("pull_request", "issue_comment", "pull_request_review_comment")
-            and repo_ref is not None
-            and payload is not None
-        ):
-            app_teams = {
-                str(t)
-                for t in app_team_ids_for_repo(
-                    repo_ref[0], repo_ref[1], (payload.get("repository") or {}).get("id")
-                )
-            }
-            if app_teams:
-                remaining = [
-                    t for t in _repo_team_ids(repo_ref[0], repo_ref[1]) if str(t) not in app_teams
-                ]
-                if not remaining:
-                    return Response({"detail": "covered_by_app"}, status=status.HTTP_200_OK)
-                team_ids_for = lambda _owner, _repo: remaining  # noqa: E731
-        # A verified delivery from a repo Genos holds no registration for: it
-        # answers 200 and writes nothing (`_repo_team_ids` fails closed), which
-        # looks healthy from GitHub's side. Remember it so the integrations
-        # page can offer to register the repo (MIP-755). The tenant guard is
-        # untouched: this only records that the repo exists.
-        if (
-            repo_ref
-            and not GithubWebhookRegistration.objects.filter(
-                owner__iexact=repo_ref[0], repo__iexact=repo_ref[1]
-            ).exists()
-        ):
-            record_unregistered_delivery(repo_ref[0], repo_ref[1], event or "")
-
-        # Acknowledge ping (sent once when the webhook is created) so the
-        # GitHub UI shows a green check. No body action needed.
-        if event == "ping":
-            return Response({"detail": "pong"}, status=status.HTTP_200_OK)
-
-        if event not in ("pull_request", "issue_comment", "pull_request_review_comment"):
-            return Response({"detail": "ignored"}, status=status.HTTP_200_OK)
-
-        if payload is None:
-            return Response({"detail": "bad_json"}, status=status.HTTP_400_BAD_REQUEST)
-
-        return handle_verified_event(event, payload, repo_ref, team_ids_for)
-
-
 def handle_verified_event(
     event: str | None,
     payload: dict,
     repo_ref,
     team_ids_for,
-    head_ref_fetcher=None,
+    *,
+    head_ref_fetcher,
     pr_reader=None,
 ) -> Response:
-    """What a VERIFIED delivery does, shared by the legacy per-repo hook (`GithubWebhookView`) and
-    the GitHub App endpoint (`GithubAppWebhookView`, MIP-2088): one rule for task links, "Closes
-    MIP-n", needs-you signals and the merged-PR comment, whichever door the event came through.
+    """What a VERIFIED delivery to the GitHub App endpoint (`GithubAppWebhookView`, MIP-2088) does:
+    task links, "Closes MIP-n", needs-you signals and the merged-PR comment.
 
-    `team_ids_for(owner, repo)` is the tenant boundary: the teams this delivery may write into.
-    The legacy hook answers with the registrar's teams (`_repo_team_ids`); the App endpoint with
-    the teams linked to the installation, whatever repo the PR url names (the PR-url guard below
-    already pinned it to the verified repo). `head_ref_fetcher(owner, repo, number)` resolves an
-    `issue_comment`'s head branch (default: the registrar's token, `_fetch_pr_head_ref`).
-    `pr_reader` (`pr_signal_reader.InstallationReader`, App endpoint only) answers the GitHub reads
-    the author's signals need.
+    `team_ids_for(owner, repo)` is the tenant boundary: the teams this delivery may write into,
+    which are the teams linked to the installation, whatever repo the PR url names (the PR-url
+    guard below already pinned it to the verified repo). `head_ref_fetcher(owner, repo, number)`
+    resolves an `issue_comment`'s head branch. `pr_reader` (`pr_signal_reader.InstallationReader`)
+    answers the GitHub reads the author's signals need.
 
     `pull_request_review`, `check_run` and `status` refresh the repo's cached PR details so the CI
     badge and review state are pushed instead of polled, then tell the PR's author what happened
-    (changes requested, approved, CI failing, approved and green: MIP-2062). Only the App endpoint
-    receives them.
+    (changes requested, approved, CI failing, approved and green: MIP-2062).
     """
     if _pr_url_repo_mismatch(event, payload, repo_ref):
         logger.warning(
@@ -1618,7 +1249,7 @@ def handle_verified_event(
         # url rather than trusted from the payload's `repository`
         # block for no deep reason — this is the value already parsed
         # here — but note both are attacker-supplied and the scope is
-        # only as good as the registration lookup they feed.
+        # only as good as the check that the installation covers the repo.
         team_ids = []
         if ref is not None:
             owner_inv, repo_inv, number_inv = ref
@@ -1724,7 +1355,7 @@ def handle_verified_event(
 
 
 def _handle_pr_comment_event(
-    *, payload: dict, head_ref_source: str, team_ids_for, head_ref_fetcher=None
+    *, payload: dict, head_ref_source: str, team_ids_for, head_ref_fetcher
 ) -> Response:
     """Shared handler for `issue_comment` (PR comments only) and
     `pull_request_review_comment` events. The two event types differ
@@ -1756,8 +1387,7 @@ def _handle_pr_comment_event(
             return Response({"detail": "noop"}, status=status.HTTP_200_OK)
         owner, repo = ref
         number = issue.get("number")
-        fetch = head_ref_fetcher or _fetch_pr_head_ref
-        head_ref = fetch(owner, repo, int(number)) if number else None
+        head_ref = head_ref_fetcher(owner, repo, int(number)) if number else None
         head_ref = head_ref or ""
         comment_kind = "issue"
 
@@ -1791,12 +1421,12 @@ def _handle_pr_comment_event(
 # Once tasks have human-readable display IDs ("GEN-42"), developers tend to
 # follow a "branch per task" convention where the branch name embeds the
 # display ID (e.g. "feature/GEN-42-new-thing", "GEN-42_fix"). This endpoint
-# scans the repos we've already auto-registered a webhook on and returns any
-# branch whose name matches the task's display ID, so the task UI can show
-# them under the Links section without the user having to paste branch URLs.
+# scans the repos Genos watches and returns any branch whose name matches the
+# task's display ID, so the task UI can show them under the Links section
+# without the user having to paste branch URLs.
 #
-# Scoped to the repos Genos watches: those with a `GithubWebhookRegistration`
-# row, plus those the GitHub App lists for the requester's teams (MIP-2194).
+# The repos Genos watches are those the GitHub App lists for the requester's
+# teams (MIP-2194).
 # That keeps the API fan-out bounded and avoids querying every repo the user
 # can see.
 
@@ -1823,9 +1453,8 @@ def _branch_match_re(display_id: str, *former_ids: str) -> re.Pattern[str]:
 # coalesces down to ~N calls and re-paints cost nothing.
 #
 # Cache scope: ONE CONNECTED GITHUB ACCOUNT, never the repo alone.
-# The repos scanned are every `GithubWebhookRegistration` in the install,
-# not the repos the requesting user can see (a registration only says some
-# user once pasted a PR from that repo), and every call is made with the
+# The repos scanned are the ones the GitHub App lists for the user's teams,
+# not the repos the requesting user can see, and every call is made with the
 # REQUESTING user's token. A private repo can therefore answer 200 for one
 # user and 404 for the next; a repo-only key handed the first user's branch
 # names, commit SHAs and PR titles to everyone whose token could not read
@@ -1856,14 +1485,14 @@ def _branch_match_re(display_id: str, *former_ids: str) -> re.Pattern[str]:
 # flag or title (or being opened or reopened) drops the pulls lists; a push
 # (`synchronize`) changes neither. The PR detail (`GithubPullDetailView`, with
 # the head commit's CI) is dropped by all of those AND by a push
-# (`_invalidate_pr_detail`), since a push is what changes it. What no event
-# reaches is a CI run finishing: the legacy webhook is sent no `check_run` or
-# `status`, so an open PR's detail is only ever as fresh as `_PULL_DETAIL_TTL`.
+# (`_invalidate_pr_detail`), since a push is what changes it. A CI
+# run finishing drops it too (`check_run`, `status`); a lost event is bounded by
+# `_PULL_DETAIL_TTL`.
 # A pulls list is otherwise only refreshed by its TTL, and its head
 # `commit_sha` (the branches route) can be that old.
 #
-# A miss fetches the registered repos in parallel (`_get_all_for`), so it costs
-# about one GitHub round trip however many repos are registered.
+# A miss fetches the watched repos in parallel (`_get_all_for`), so it costs
+# about one GitHub round trip however many repos are watched.
 #
 # A pulls list older than `_PULL_CACHE_TTL` is still SERVED for `_PULL_STALE_TTL`
 # while one background thread fetches the new one (MIP-2754): a lookup took 4-6 s
@@ -1962,9 +1591,8 @@ _PR_NUMBER = re.compile(r"[0-9]{1,9}")
 
 def _pull_detail_cache_key(account, owner: str, repo: str, number: str) -> str | None:
     """The key of one PR's detail for this account, or None when the URL does
-    not name a PR (a repo or number GitHub cannot have): the request then
-    goes to GitHub as it always did, and nobody can fill Redis with keys made
-    of whatever they put in the path."""
+    not name a PR (a repo or number GitHub cannot have): nobody can fill Redis
+    with keys made of whatever they put in the path."""
     if not is_valid_repo_ref(owner, repo) or not _PR_NUMBER.fullmatch(number):
         return None
     return _scoped_key("pr_detail", _PR_DETAIL, account, owner, repo, int(number))
@@ -1994,8 +1622,7 @@ def _pull_detail_ttl(pr: dict, combined, checks) -> int:
     Only a MERGED PR whose CI has settled is final: it cannot be reopened,
     and nothing else on it changes (a check re-run on a merged commit is the
     one exception, bounded by this TTL). Everything else is `_PULL_DETAIL_TTL`:
-    an open PR's CI moves with no event at all (GitHub sends no `check_run` or
-    `status` to this webhook), and a closed one can be reopened, which a lost
+    an open PR's CI moves and a closed one can be reopened, which a lost
     delivery would not tell us."""
     if (pr.get("merged") or pr.get("merged_at")) and _ci_settled(combined, checks):
         return _PULL_DETAIL_MERGED_TTL
@@ -2119,7 +1746,7 @@ def _slim_pull(owner: str, repo: str, pr: dict) -> dict:
 def _is_same_repo_pull(owner: str, repo: str, pr: dict) -> bool:
     """Is this PR's head branch in the repository it targets (not a fork's)?
 
-    The old branch walk could only ever see branches of the registered repo itself. A pulls list
+    The old branch walk could only ever see branches of the watched repo itself. A pulls list
     also names fork PRs, and anyone can open one against a public repo with a branch named after
     somebody's task: it must not show on that task's PR column (or as its branch). A deleted fork
     has no head repo and is skipped too."""
@@ -2402,7 +2029,7 @@ def _invalidate_pr_caches(owner: str, repo: str, number: int | None, head_ref: s
         _bump_repo_generation(_PR_DETAIL, owner, repo)
         if number is not None:
             cache.delete(_pr_head_ref_cache_key(owner, repo, number))
-        logger.info("ensure_repo_webhook: invalidated PR caches for %s/%s#%s", owner, repo, number)
+        logger.info("GitHub: invalidated PR caches for %s/%s#%s", owner, repo, number)
     except Exception:
         logger.exception("PR cache invalidation failed for %s/%s#%s", owner, repo, number)
 
@@ -2428,13 +2055,11 @@ def _invalidate_branch_list(owner: str, repo: str) -> None:
 
 
 def _watched_repos(credentials: _CredentialSet) -> list[tuple[str, str]]:
-    """The repos a PR-column scan walks (MIP-2194): every legacy hook registration (install-wide,
-    as before) plus the repos the GitHub App lists for the teams the requester is in, so a repo the
-    App covers needs no registration row. Each repo is still read with the requester's own
-    credential (`_CredentialSet`); this only decides which repos are looked at."""
+    """The repos a PR-column scan walks (MIP-2194): the ones the GitHub App lists for the teams the
+    requester is in. Each repo is still read with the requester's own credential
+    (`_CredentialSet`); this only decides which repos are looked at."""
     # The teams are asked for only with the App on: without it `app_repos` reads nothing.
-    apps = app_repos(credentials.team_ids()) if github_app_service.is_enabled() else []
-    return merge_repos(registered_repos(), apps)
+    return app_repos(credentials.team_ids()) if github_app_service.is_enabled() else []
 
 
 def _collect_repo_pulls(
@@ -2443,7 +2068,7 @@ def _collect_repo_pulls(
     *,
     bypass_cache: bool = False,
 ) -> list[tuple[str, str, list[dict]]]:
-    """Fetch each registered repo's recent pulls once (Redis-cached; the
+    """Fetch each watched repo's recent pulls once (Redis-cached; the
     misses in parallel). Repos whose listing errors (404 no access /
     403 rate limit) are skipped silently so one bad repo doesn't poison the
     result. Output is in the order of `repos`."""
@@ -2684,7 +2309,7 @@ class GithubPullsForTaskView(APIView):
 
     Two sources are unioned (deduped by html_url):
 
-      1. **Recent pulls** — for each repo we've registered our webhook on,
+      1. **Recent pulls** — for each repo Genos watches,
          read its newest pull requests (one call per repo, MIP-2089: the
          GitHub App cannot list branches) and keep those whose head branch
          contains the task's display ID. This is the "discovery" path.
@@ -2749,7 +2374,7 @@ class GithubPullsForTasksView(APIView):
 
     One request resolves the PR column for a whole table paint instead
     of one request per row. The repo/pulls walk is hoisted out of the
-    per-task loop — each registered repo's pulls list is fetched once
+    per-task loop — each watched repo's pulls list is fetched once
     per request (Redis-cached), then matched against every task's
     display ID. Per-task semantics (source union, branch-match
     backstop, html_url dedupe) are shared with the single view via

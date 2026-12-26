@@ -723,9 +723,7 @@ class FakeTool:
         return {"__summary__": "done"}
 
 
-@override_settings(
-    GENOS_SKILLS=True, GENOS_SKILLS_PUBLIC=True, GENOS_SKILLS_PUBLIC_REVIEW="off"
-)
+@override_settings(GENOS_SKILLS=True, GENOS_SKILLS_PUBLIC=True, GENOS_SKILLS_PUBLIC_REVIEW="off")
 class ApprovalRoundTripTests(base.ResumeBase):
     """The model is scripted to do what the skill text asks; the loop, the approval card and the
     resume are the real ones."""

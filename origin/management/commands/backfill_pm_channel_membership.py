@@ -60,9 +60,7 @@ class Command(BaseCommand):
                 continue
             if getattr(project, "is_deleted", False):
                 continue
-            if Channel.objects.filter(
-                project_id=project.project_id, kind=ChannelKind.PM
-            ).exists():
+            if Channel.objects.filter(project_id=project.project_id, kind=ChannelKind.PM).exists():
                 continue
             channels_created += 1
             if not dry_run:

@@ -14,6 +14,7 @@ task body, notes, chat messages, chat inline) goes through
   and documents), but are stored under a generated name. The client's
   filename survives only as a display name, and the content type a
   message attachment records is derived here, not taken from the client.
+  A HEIC photo is stored as a JPEG, and its name and type say so.
 
 The client filename is kept out of storage paths because it is the only
 part of a media URL the uploader controls: on a storage that overwrites
@@ -37,7 +38,12 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from origin.services import content_filter
-from origin.views.utils.image_sanitize import strip_image_metadata
+from origin.views.utils.heif_rebuild import PictureShownInPart
+from origin.views.utils.image_sanitize import (
+    PictureNotCleaned,
+    heic_to_jpeg,
+    strip_image_metadata,
+)
 from origin.views.utils.upload_limits import check_upload_size
 
 # How much of the file the sniffers see. The raster formats only need
@@ -81,6 +87,31 @@ RASTER_MIME = {
 
 AVATAR_FORMATS_LABEL = "PNG, JPEG, GIF or WebP"
 
+# The answer for a cropped photo that cannot be cut to what it shows. The clients
+# show their own sentence for the code.
+_CROPPED_PICTURE = {
+    "error": (
+        "This cropped photo can't be processed, so it was not added. "
+        "Save it as a JPEG and add it again."
+    ),
+    "code": "picture_cropped",
+}
+
+# The answer for a picture that could not be processed just now.
+_BUSY_PICTURE = {
+    "error": (
+        "This picture could not be processed just now, so it was not added. Try again in a moment."
+    ),
+    "code": "picture_busy",
+}
+
+
+def picture_busy_response() -> Response:
+    return Response(
+        _BUSY_PICTURE, status=status.HTTP_503_SERVICE_UNAVAILABLE, headers={"Retry-After": "5"}
+    )
+
+
 # Control characters, zero-width marks and bidi controls. A right-to-left
 # override is how `invoice\u202egpj.exe` displays as `invoiceexe.jpg`.
 _INVISIBLE_RE = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
@@ -89,6 +120,9 @@ _INVISIBLE_RE = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206
 _STORED_EXT_RE = re.compile(r"\.[a-z0-9]{1,10}")
 
 DISPLAY_NAME_MAX = 255
+
+# The endings that a converted picture's name loses.
+_PICTURE_ENDINGS = frozenset((".heic", ".heif", ".hif", ".jpg", ".jpeg"))
 
 
 def sniff_raster(head: bytes) -> str | None:
@@ -147,6 +181,20 @@ class CheckedUpload:
     mime: str
     # The upload's size in bytes, for the team's storage figure (MIP-1962).
     size_bytes: int = 0
+    # The file was stored in another format than it came in (MIP-3848).
+    converted: bool = False
+
+    def said(self) -> dict:
+        """What the answer of a route that returns a URL adds for a converted file."""
+        return {"name": self.display_name, "mime": self.mime} if self.converted else {}
+
+
+def _jpeg_name(name: str) -> str:
+    """The display name of a picture that is now a JPEG."""
+    stem, ext = os.path.splitext(name)
+    if ext.lower() not in _PICTURE_ENDINGS:  # a dot in the name, not an ending
+        stem = name
+    return f"{stem[: DISPLAY_NAME_MAX - 4]}.jpg"
 
 
 def upload_size(file) -> int:
@@ -162,7 +210,8 @@ def check_image_upload(user, file) -> tuple[CheckedUpload | None, Response | Non
 
     Returns `(upload, None)` with `file` renamed in place, or
     `(None, response)` to return as is: 413 over the tier's size limit,
-    400 when the content isn't one of the raster formats.
+    400 when the content isn't one of the raster formats, 503 when the picture
+    can't be processed just now.
     """
     if res := check_upload_size(user, file):
         return None, res
@@ -175,7 +224,10 @@ def check_image_upload(user, file) -> tuple[CheckedUpload | None, Response | Non
         return None, Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
     original = display_name(file.name)
     file.name = _generated_name(f".{ext}")
-    strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    try:
+        strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    except PictureNotCleaned:
+        return None, picture_busy_response()
     return CheckedUpload(
         file=file, display_name=original, mime=RASTER_MIME[ext], size_bytes=upload_size(file)
     ), None
@@ -188,8 +240,9 @@ def check_attachment_upload(
 
     Returns `(upload, None)` with `file` renamed in place, or
     `(None, response)` (413 over the size limit, 422 for a file that can start a
-    program). `fallback_bytes` is the
-    endpoint's own cap, as in `check_upload_size`.
+    program or a cropped photo that cannot be processed, 503 for a picture that can't
+    be processed just now). `fallback_bytes` is the endpoint's own cap, as in
+    `check_upload_size`.
     """
     if res := check_upload_size(user, file, fallback_bytes=fallback_bytes):
         return None, res
@@ -197,9 +250,25 @@ def check_attachment_upload(
     ext = _stored_ext(original)
     if refusal := content_filter.check_file(original, file):
         return None, Response(refusal.payload, status=content_filter.REFUSED_STATUS)
-    mime = _attachment_mime(read_head(file), ext)
+    # Before the size is read, as below: a HEIC photo is stored as a JPEG (MIP-3848).
+    converted = heic_to_jpeg(file)
+    if converted:
+        original, ext, mime = _jpeg_name(original), ".jpg", "image/jpeg"
+        file.content_type = mime  # a storage may record the upload's own
+    else:
+        mime = _attachment_mime(read_head(file), ext)
     file.name = _generated_name(ext)
-    strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    try:
+        if not converted:  # a converted file has no metadata
+            strip_image_metadata(file)  # EXIF/XMP/IPTC off; before the size is read (MIP-2234)
+    except PictureShownInPart:
+        return None, Response(_CROPPED_PICTURE, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+    except PictureNotCleaned:
+        return None, picture_busy_response()
     return CheckedUpload(
-        file=file, display_name=original, mime=mime, size_bytes=upload_size(file)
+        file=file,
+        display_name=original,
+        mime=mime,
+        size_bytes=upload_size(file),
+        converted=converted,
     ), None

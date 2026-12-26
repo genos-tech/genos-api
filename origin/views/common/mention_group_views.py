@@ -20,7 +20,7 @@ from origin.services.team_default_chats import add_group_members_to_chat
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.batch_limits import MAX_GROUP_MEMBERS_PER_ADD, check_batch_size
 from origin.views.utils.request_validators import as_int, as_uuid, is_own_user_id
-from origin.views.utils.scope_guards import is_guest, is_team_member
+from origin.views.utils.scope_guards import is_guest, is_live_team_member, is_team_member
 
 
 def _require_team(request, team_id):
@@ -36,7 +36,7 @@ def _require_team(request, team_id):
     """
     if not team_id:
         return Response({"error": "team_id is required."}, status=status.HTTP_400_BAD_REQUEST)
-    if not is_team_member(team_id, request.user.id) or is_guest(team_id, request.user.id):
+    if not is_live_team_member(team_id, request.user.id) or is_guest(team_id, request.user.id):
         return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
     return None
 
@@ -55,7 +55,7 @@ def _require_group(request, group_id):
     group = MentionGroupMaster.objects.filter(group_id=group_id, is_deleted=False).first()
     if (
         group is None
-        or not is_team_member(group.team_id, request.user.id)
+        or not is_live_team_member(group.team_id, request.user.id)
         or is_guest(group.team_id, request.user.id)
     ):
         return None, Response(

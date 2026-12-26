@@ -492,9 +492,7 @@ class TestLocationSharingOptOut(BaseAPITestCase):
         self.user2.save(update_fields=["current_location", "timezone"])
 
     def _member_row(self, response, user):
-        return next(
-            m for m in response.data["data"]["members"] if str(m["userId"]) == str(user.id)
-        )
+        return next(m for m in response.data["data"]["members"] if str(m["userId"]) == str(user.id))
 
     def test_location_visible_to_teammates_by_default(self):
         self.authenticate(self.user)

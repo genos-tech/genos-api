@@ -29,7 +29,7 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.serializers.common.team_serializers import TeamMasterSerializer, TeamMembersSerializer
-from origin.services import blind_index, huddles
+from origin.services import blind_index, huddles, webhook_reach
 from origin.services.email import send_templated_email
 from origin.services.external_grants import host_team_ids_for_user
 from origin.services.first_workspace import Refused, start_first_workspace
@@ -37,6 +37,7 @@ from origin.services.hidden_scope import project_hidden_from
 from origin.services.member_removal import (
     clean_up_after_removal,
     count_open_work,
+    memberships_ended,
     memberships_in_team,
 )
 from origin.services.member_roles import (
@@ -63,7 +64,12 @@ from origin.services.team_membership import (
     remove_team_member,
 )
 from origin.services.team_setup import DepartmentsRefused, finish_new_team, parse_departments
-from origin.services.throttles import InviteThrottle, RecordedThrottleMixin, with_defaults
+from origin.services.throttles import (
+    InviteThrottle,
+    RecordedThrottleMixin,
+    address_key,
+    with_defaults,
+)
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.batch_limits import MAX_INVITE_EMAILS, check_batch_size
 from origin.views.utils.inbox_approval import (
@@ -93,6 +99,7 @@ from origin.views.utils.scope_guards import (
     participates_in_team,
     require_team_member_or_response,
     shell_visible_user_ids,
+    team_standing,
 )
 from origin.views.utils.upload_validation import check_image_upload
 
@@ -284,6 +291,7 @@ class TeamMasterView(AuthenticatedAPIView):
             team.save(update_fields=update_fields)
             if "owner" in update_fields:
                 keep_outgoing_owner(team.team_id, previous_owner_id)
+                webhook_reach.pause_if_not_managing(team.team_id, previous_owner_id)
         if "owner" in update_fields:
             record_security_event(
                 SecurityAction.OWNER_TRANSFERRED,
@@ -555,14 +563,15 @@ class TeamMembersView(AuthenticatedAPIView):
         actor_id = str(request.user.id)
         is_self = str(attendee_id) == actor_id
 
+        live, on_team = team_standing(team_id, request.user.id)
+        # Nobody is added to a deleted team, by themselves or by anyone on it.
+        if on_team and not live:
+            return Response({"error": "Team not found."}, status=status.HTTP_404_NOT_FOUND)
+
         if is_self:
             # (1) the owner FK covers a team whose creator has no row
             # yet; (2) a live row covers the team switch.
-            if TeamMaster.objects.filter(team_id=team_id, owner=request.user).exists():
-                return None
-            if TeamMembers.objects.filter(
-                team_id=team_id, attendee_id=attendee_id, is_deleted=False
-            ).exists():
+            if on_team:
                 return None
             return Response(
                 {
@@ -573,7 +582,7 @@ class TeamMembersView(AuthenticatedAPIView):
             )
 
         # Adding someone else always requires the actor to be in the team.
-        if not is_team_member(team_id, request.user.id):
+        if not on_team:
             return Response(
                 {"error": "Team not found."},
                 status=status.HTTP_404_NOT_FOUND,
@@ -715,7 +724,7 @@ class LeaveTeamView(AuthenticatedAPIView):
             team_id=team.team_id,
             scope="channel",
             project_ids=lost_projects,
-            channels=lost_channels,
+            channels=memberships_ended(lost_channels, attendee_id),
         )
         huddles.after_access_lost([attendee_id])
         record_security_event(
@@ -996,6 +1005,9 @@ class InvitePreviewThrottle(RecordedThrottleMixin, AnonRateThrottle):
 
     rate = "30/min"
     scope = "invite_preview"
+
+    def get_cache_key(self, request, view):
+        return address_key(self, request)
 
 
 class InvitePreviewView(APIView):
@@ -1997,7 +2009,7 @@ class RemoveTeamMemberView(AuthenticatedAPIView):
                     team_id=team.team_id,
                     scope="team",
                     project_ids=lost_projects,
-                    channels=lost_channels,
+                    channels=memberships_ended(lost_channels, user_id),
                 )
                 huddles.after_access_lost([user_id])
                 record_security_event(
@@ -2091,6 +2103,7 @@ class TeamMemberRoleView(AuthenticatedAPIView):
             from origin.services import group_links
 
             group_links.creator_rights_changed(team.team_id, user_id)
+            webhook_reach.pause_if_not_managing(team.team_id, user_id)
             record_security_event(
                 SecurityAction.ROLE_CHANGED,
                 request=request,

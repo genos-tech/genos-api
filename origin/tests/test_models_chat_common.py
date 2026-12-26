@@ -49,10 +49,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.notification_models import NotificationPreference
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.usage_models import ModelUsageCounter
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubWebhookRegistration,
-)
+from origin.models.common.user_models import ConnectedAccount
 from origin.models.project.prj_models import ProjectMaster
 
 User = get_user_model()
@@ -92,9 +89,7 @@ class _Fixtures(TestCase):
 # ===========================================================================
 class CustomUserManagerTests(TestCase):
     def test_create_user_hashes_password_and_normalizes_email(self):
-        u = User.objects.create_user(
-            username="u", email="Mixed@EXAMPLE.COM", password="secret"
-        )
+        u = User.objects.create_user(username="u", email="Mixed@EXAMPLE.COM", password="secret")
         # normalize_email lowercases ONLY the domain part — local part kept.
         self.assertEqual(u.email, "Mixed@example.com")
         # password is hashed, not stored plaintext.
@@ -118,15 +113,11 @@ class CustomUserManagerTests(TestCase):
         self.assertTrue(su.is_active)
 
     def test_tier_default_is_free(self):
-        u = User.objects.create_user(
-            username="t", email="tier@example.com", password="pw"
-        )
+        u = User.objects.create_user(username="t", email="tier@example.com", password="pw")
         self.assertEqual(u.tier, "free")
 
     def test_primary_auth_provider_default_is_email(self):
-        u = User.objects.create_user(
-            username="p", email="prov@example.com", password="pw"
-        )
+        u = User.objects.create_user(username="p", email="prov@example.com", password="pw")
         self.assertEqual(u.primary_auth_provider, "email")
         # defaults on the new-message-schema-adjacent flags
         self.assertFalse(u.is_email_verified)
@@ -137,23 +128,15 @@ class CustomUserManagerTests(TestCase):
         self.assertEqual(u.preferred_llm_model, "")
 
     def test_email_unique_constraint(self):
-        User.objects.create_user(
-            username="a", email="dup@example.com", password="pw"
-        )
+        User.objects.create_user(username="a", email="dup@example.com", password="pw")
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
-                User.objects.create_user(
-                    username="b", email="dup@example.com", password="pw"
-                )
+                User.objects.create_user(username="b", email="dup@example.com", password="pw")
 
     def test_username_not_unique(self):
         # username has unique=False — two users may share a username.
-        User.objects.create_user(
-            username="same", email="one@example.com", password="pw"
-        )
-        u2 = User.objects.create_user(
-            username="same", email="two@example.com", password="pw"
-        )
+        User.objects.create_user(username="same", email="one@example.com", password="pw")
+        u2 = User.objects.create_user(username="same", email="two@example.com", password="pw")
         self.assertEqual(u2.username, "same")
 
     def test_bogus_tier_persists_no_db_validation(self):
@@ -165,9 +148,7 @@ class CustomUserManagerTests(TestCase):
         self.assertEqual(u.tier, "bogus")
 
     def test_str_returns_email(self):
-        u = User.objects.create_user(
-            username="s", email="strtest@example.com", password="pw"
-        )
+        u = User.objects.create_user(username="s", email="strtest@example.com", password="pw")
         self.assertEqual(str(u), "strtest@example.com")
 
 
@@ -189,9 +170,7 @@ class ChannelConstraintTests(_Fixtures):
     def test_creating_dm_channel_does_not_autocreate_direct_pair(self):
         # Docstring claims a signal inserts the pair; none exists.
         dm = self._channel(kind=ChannelKind.DM)
-        self.assertFalse(
-            ChannelDirectPair.objects.filter(channel=dm).exists()
-        )
+        self.assertFalse(ChannelDirectPair.objects.filter(channel=dm).exists())
 
     def test_channel_kind_out_of_range_persists(self):
         # PositiveSmallIntegerField choices are not DB-enforced.
@@ -226,9 +205,7 @@ class ChannelConstraintTests(_Fixtures):
         self.assertEqual(Channel.objects.filter(legacy_chat_id=7).count(), 2)
 
     def test_owner_set_null_on_user_delete(self):
-        owner = User.objects.create_user(
-            username="own", email="own@example.com", password="pw"
-        )
+        owner = User.objects.create_user(username="own", email="own@example.com", password="pw")
         ch = self._channel(owner=owner)
         owner.delete()
         ch.refresh_from_db()
@@ -259,17 +236,13 @@ class ChannelDirectPairTests(_Fixtures):
 
 class PMChannelSignalTests(_Fixtures):
     def test_project_save_autocreates_pm_channel(self):
-        proj = ProjectMaster.objects.create(
-            team=self.team, project_name="PMProj", owner=self.user
-        )
+        proj = ProjectMaster.objects.create(team=self.team, project_name="PMProj", owner=self.user)
         ch = Channel.objects.get(project_id=proj.project_id, kind=ChannelKind.PM)
         self.assertEqual(ch.title, "PMProj")
         self.assertEqual(ch.legacy_chat_id, proj.project_id)
 
     def test_uniq_pm_channel_per_project(self):
-        proj = ProjectMaster.objects.create(
-            team=self.team, project_name="PMProj2", owner=self.user
-        )
+        proj = ProjectMaster.objects.create(team=self.team, project_name="PMProj2", owner=self.user)
         # Signal already made the one allowed PM channel. A manual second
         # one for the same project violates the partial unique constraint.
         with self.assertRaises(IntegrityError):
@@ -281,9 +254,7 @@ class PMChannelSignalTests(_Fixtures):
     def test_project_protect_blocks_delete_via_pm_channel(self):
         # Channel.project is PROTECT, so the signal-created PM channel
         # protects the ProjectMaster from deletion.
-        proj = ProjectMaster.objects.create(
-            team=self.team, project_name="PMProj3", owner=self.user
-        )
+        proj = ProjectMaster.objects.create(team=self.team, project_name="PMProj3", owner=self.user)
         with self.assertRaises(ProtectedError):
             proj.delete()
 
@@ -355,9 +326,7 @@ class MessageConstraintTests(_Fixtures):
         # even when a thread reply is created (docstring prose notwithstanding).
         ch = self._channel()
         root = self._message(ch, seq=1)
-        self._message(
-            ch, seq=2, is_thread_reply=True, thread_root=root, parent=root
-        )
+        self._message(ch, seq=2, is_thread_reply=True, thread_root=root, parent=root)
         root.refresh_from_db()
         self.assertEqual(root.reply_count, 0)
 
@@ -369,9 +338,7 @@ class MessageConstraintTests(_Fixtures):
                 ch.delete()
 
     def test_sender_set_null_on_user_delete(self):
-        sender = User.objects.create_user(
-            username="snd", email="snd@example.com", password="pw"
-        )
+        sender = User.objects.create_user(username="snd", email="snd@example.com", password="pw")
         ch = self._channel()
         m = self._message(ch, seq=1, sender=sender)
         sender.delete()
@@ -424,9 +391,7 @@ class MessageThreadConstraintTests(_Fixtures):
     def test_thread_reply_with_root_is_allowed(self):
         ch = self._channel()
         root = self._message(ch, seq=1)
-        reply = self._message(
-            ch, seq=2, is_thread_reply=True, thread_root=root, parent=root
-        )
+        reply = self._message(ch, seq=2, is_thread_reply=True, thread_root=root, parent=root)
         self.assertEqual(reply.thread_root_id, root.id)
 
     def test_thread_root_cascade_hard_delete_removes_descendants(self):
@@ -436,9 +401,7 @@ class MessageThreadConstraintTests(_Fixtures):
         # channel PROTECT doesn't block.)
         ch = self._channel()
         root = self._message(ch, seq=1)
-        reply = self._message(
-            ch, seq=2, is_thread_reply=True, thread_root=root, parent=root
-        )
+        reply = self._message(ch, seq=2, is_thread_reply=True, thread_root=root, parent=root)
         reply_id = reply.id
         root.delete()
         self.assertFalse(Message.objects.filter(id=reply_id).exists())
@@ -449,12 +412,8 @@ class MessageThreadConstraintTests(_Fixtures):
         # (since parent isn't the root) leaves the reply alive.
         ch = self._channel()
         root = self._message(ch, seq=1)
-        mid = self._message(
-            ch, seq=2, is_thread_reply=True, thread_root=root, parent=root
-        )
-        leaf = self._message(
-            ch, seq=3, is_thread_reply=True, thread_root=root, parent=mid
-        )
+        mid = self._message(ch, seq=2, is_thread_reply=True, thread_root=root, parent=root)
+        leaf = self._message(ch, seq=3, is_thread_reply=True, thread_root=root, parent=mid)
         mid.delete()  # Message->Message delete; parent SET_NULL on leaf
         leaf.refresh_from_db()
         self.assertIsNone(leaf.parent_id)
@@ -596,8 +555,8 @@ class ToDoModelTests(_Fixtures):
 
 
 # ===========================================================================
-# Common models: TeamMembers, ConnectedAccount, GithubWebhookRegistration,
-# NotificationPreference, ModelUsageCounter
+# Common models: TeamMembers, ConnectedAccount, NotificationPreference,
+# ModelUsageCounter
 # ===========================================================================
 class TeamMembersTests(_Fixtures):
     def test_uniq_team_member(self):
@@ -662,9 +621,7 @@ class ConnectedAccountTests(_Fixtures):
         self.assertEqual(ca.scopes, [])
 
     def test_cascades_on_user_delete(self):
-        u = User.objects.create_user(
-            username="ca", email="ca@example.com", password="pw"
-        )
+        u = User.objects.create_user(username="ca", email="ca@example.com", password="pw")
         ca = ConnectedAccount.objects.create(
             user=u, provider="google", provider_user_id="g-9", access_token_encrypted="enc"
         )
@@ -693,35 +650,6 @@ class ConnectedAccountTests(_Fixtures):
         self.assertIn("gh-777", str(ca2))
 
 
-class GithubWebhookRegistrationTests(_Fixtures):
-    def test_unique_per_repo(self):
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="widgets", hook_id=1, registered_by=self.user
-        )
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                GithubWebhookRegistration.objects.create(
-                    owner="acme", repo="widgets", hook_id=2
-                )
-
-    def test_registered_by_set_null_on_user_delete(self):
-        u = User.objects.create_user(
-            username="hook", email="hook@example.com", password="pw"
-        )
-        reg = GithubWebhookRegistration.objects.create(
-            owner="acme", repo="gizmos", hook_id=5, registered_by=u
-        )
-        u.delete()
-        reg.refresh_from_db()
-        self.assertIsNone(reg.registered_by_id)
-
-    def test_str_format(self):
-        reg = GithubWebhookRegistration.objects.create(
-            owner="acme", repo="parts", hook_id=99
-        )
-        self.assertEqual(str(reg), "acme/parts (hook#99)")
-
-
 class NotificationPreferenceTests(_Fixtures):
     def test_one_to_one_defaults_and_str(self):
         pref = NotificationPreference.objects.create(user=self.user)
@@ -737,9 +665,7 @@ class NotificationPreferenceTests(_Fixtures):
                 NotificationPreference.objects.create(user=self.user)
 
     def test_cascades_on_user_delete(self):
-        u = User.objects.create_user(
-            username="np", email="np@example.com", password="pw"
-        )
+        u = User.objects.create_user(username="np", email="np@example.com", password="pw")
         NotificationPreference.objects.create(user=u)
         u.delete()
         self.assertFalse(NotificationPreference.objects.filter(user_id=u.id).exists())
@@ -759,8 +685,6 @@ class ModelUsageCounterTests(_Fixtures):
 
     def test_count_default_zero_and_str(self):
         d = date(2026, 5, 31)
-        c = ModelUsageCounter.objects.create(
-            user=self.user, model_name="claude-y", usage_date=d
-        )
+        c = ModelUsageCounter.objects.create(user=self.user, model_name="claude-y", usage_date=d)
         self.assertEqual(c.count, 0)
         self.assertEqual(str(c), f"{self.user.id} claude-y {d}: 0")

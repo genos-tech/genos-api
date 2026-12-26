@@ -15,9 +15,6 @@ Behavior under test:
   - actor=None on the activity row; commenter identity lives in metadata.
 """
 
-import hashlib
-import hmac
-import json
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -27,22 +24,14 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from origin.models.common.team_models import TeamMaster
-from origin.models.common.user_models import (
-    ConnectedAccount,
-    GithubWebhookRegistration,
-)
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
+from origin.tests.github_app_support import APP_SETTINGS, link_app_repo, post_app_event
 
 User = get_user_model()
 
-WEBHOOK_SECRET = "test-secret-1234567890"
-
-
-def _sign(payload_bytes: bytes, secret: str = WEBHOOK_SECRET) -> str:
-    sig = hmac.new(secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
-    return f"sha256={sig}"
+APP_VIEWS = "origin.views.common.github_app_webhook_views"
 
 
 def _review_comment_payload(
@@ -106,10 +95,10 @@ def _issue_comment_payload(
     }
 
 
-@override_settings(GITHUB_WEBHOOK_SECRET=WEBHOOK_SECRET)
+@override_settings(**APP_SETTINGS)
 class TestPrCommentWebhook(TestCase):
     def setUp(self):
-        # Redis-backed cache holds the `_fetch_pr_head_ref` lookup; clear
+        # Redis-backed cache holds the head-ref lookup; clear
         # between tests so a stale cached head ref doesn't leak.
         cache.clear()
         self.client = APIClient()
@@ -141,19 +130,11 @@ class TestPrCommentWebhook(TestCase):
             status="Open",
             project_task_number=42,
         )
-        # For `issue_comment` events we need a registered webhook +
-        # connected account on file so `_fetch_pr_head_ref` can find a
-        # token to use.
-        self.account = ConnectedAccount.objects.create(
-            user=self.user,
-            provider="github",
-            provider_user_id="123",
-            scopes=["repo", "read:user", "user:email"],
-            access_token_encrypted="placeholder",
+        # `issue_comment` events read the PR with an installation token.
+        self.enterContext(
+            patch(f"{APP_VIEWS}.github_app.get_installation_token", return_value="ghs_test")
         )
-        GithubWebhookRegistration.objects.create(
-            owner="owner", repo="repo", hook_id=1, registered_by=self.user
-        )
+        link_app_repo(self.team, "owner/repo", linked_by=self.user)
 
     def tearDown(self):
         cache.clear()
@@ -165,16 +146,8 @@ class TestPrCommentWebhook(TestCase):
         payload: dict,
         *,
         event: str,
-        secret: str = WEBHOOK_SECRET,
     ):
-        body = json.dumps(payload).encode("utf-8")
-        return self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256=_sign(body, secret),
-            HTTP_X_GITHUB_EVENT=event,
-        )
+        return post_app_event(self.client, event, payload)
 
     @staticmethod
     def _pr_detail_response(head_ref: str):
@@ -289,7 +262,7 @@ class TestPrCommentWebhook(TestCase):
 
     # ── issue_comment (PR fetch path) ─────────────────────────────
 
-    @patch("origin.views.common.github_views._github_get")
+    @patch(f"{APP_VIEWS}.requests.get")
     def test_pr_issue_comment_records_activity_via_fetch(self, mock_get):
         mock_get.return_value = self._pr_detail_response("feature/HK-42-from-fetch")
         resp = self._post(
@@ -304,10 +277,10 @@ class TestPrCommentWebhook(TestCase):
         self.assertEqual(row.metadata["comment_kind"], "issue")
         self.assertEqual(row.metadata["pr_url"], "https://github.com/owner/repo/pull/42")
         # Confirm we actually called the GitHub PR-detail endpoint.
-        call_paths = [c.args[1] for c in mock_get.call_args_list]
+        call_paths = [c.args[0] for c in mock_get.call_args_list]
         self.assertTrue(any("/repos/owner/repo/pulls/42" in p for p in call_paths))
 
-    @patch("origin.views.common.github_views._github_get")
+    @patch(f"{APP_VIEWS}.requests.get")
     def test_pr_head_ref_lookup_is_cached(self, mock_get):
         mock_get.return_value = self._pr_detail_response("feature/HK-42-cached")
         # First delivery hits GitHub once.
@@ -326,7 +299,7 @@ class TestPrCommentWebhook(TestCase):
         )
         self.assertGreater(first_calls, 0)
 
-    @patch("origin.views.common.github_views._github_get")
+    @patch(f"{APP_VIEWS}.requests.get")
     def test_pr_head_ref_negative_lookup_is_cached(self, mock_get):
         # GitHub returns 404 (e.g. private repo we can no longer access).
         bad = MagicMock(spec=requests.Response)
@@ -361,7 +334,7 @@ class TestPrCommentWebhook(TestCase):
             0,
         )
 
-    @patch("origin.views.common.github_views._github_get")
+    @patch(f"{APP_VIEWS}.requests.get")
     def test_pr_issue_comment_action_other_than_created_is_noop(self, mock_get):
         # We don't even fetch the PR if action isn't created.
         for action in ("edited", "deleted"):
@@ -372,25 +345,6 @@ class TestPrCommentWebhook(TestCase):
                 )
                 self.assertEqual(resp.status_code, 200)
         self.assertEqual(mock_get.call_count, 0)
-        self.assertEqual(
-            TaskActivity.objects.filter(
-                action_type=TaskActivityActionType.PR_COMMENT_ADDED
-            ).count(),
-            0,
-        )
-
-    # ── Signature gate ────────────────────────────────────────────
-
-    def test_invalid_signature_returns_401(self):
-        body = json.dumps(_review_comment_payload()).encode()
-        resp = self.client.post(
-            "/api/v2/github/webhook/",
-            data=body,
-            content_type="application/json",
-            HTTP_X_HUB_SIGNATURE_256="sha256=deadbeef",
-            HTTP_X_GITHUB_EVENT="pull_request_review_comment",
-        )
-        self.assertEqual(resp.status_code, 401)
         self.assertEqual(
             TaskActivity.objects.filter(
                 action_type=TaskActivityActionType.PR_COMMENT_ADDED

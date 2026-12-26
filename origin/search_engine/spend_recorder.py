@@ -404,9 +404,7 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
         from origin.search_engine.models import AiRequestCost, AiSpendEvent  # noqa: PLC0415
 
         events = AiSpendEvent.objects.filter(request_id=ctx.request_id)
-        agg = events.aggregate(
-            n=Count("id"), jpy=Sum("cost_jpy_milli"), usd=Sum("cost_usd_micro")
-        )
+        agg = events.aggregate(n=Count("id"), jpy=Sum("cost_jpy_milli"), usd=Sum("cost_usd_micro"))
         computed_jpy = int(agg["jpy"] or 0)
         computed_usd = int(agg["usd"] or 0)
         has_unpriced = events.filter(cost_basis__in=("unpriced", "incomplete")).exists()

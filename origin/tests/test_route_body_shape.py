@@ -71,7 +71,6 @@ EXEMPT = {
     "origin.views.common.auth_views.ResendVerificationView": "serializer 400",
     # Authenticated by a signature over the RAW body; the sender is answered, not judged.
     "origin.views.common.billing_views.StripeWebhookView": "Stripe signature",
-    "origin.views.common.github_views.GithubWebhookView": "GitHub signature",
     "origin.views.common.github_app_webhook_views.GithubAppWebhookView": "GitHub signature",
     "origin.views.chat.huddle_views.HuddleWebhookView": "LiveKit signature",
     # MIP-2271: GitHub secret scanning; signature over the raw body, a signed non-array is a 400.
@@ -80,6 +79,8 @@ EXEMPT = {
     "origin.views.common.file_purge_views.FilePurgeTriggerView": "reads no body",
     # JSON-RPC answers in its own words (-32600).
     "origin.views.public.mcp.views.McpView": "JSON-RPC error",
+    # MIP-3440: the body is an HTML page's own bytes, never parsed as JSON; the token is checked first.
+    "origin.views.public.mcp.html_upload.HtmlUploadView": "raw file body",
 }
 
 # Not DRF views at all, so there is no `initial()` to guard: django-anymail's inbound and

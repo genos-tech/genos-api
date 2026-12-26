@@ -24,6 +24,7 @@ from django.utils import timezone
 
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.task.task_models import TaskDependency, TaskMaster, claim_project_task_numbers
+from origin.search_engine.models import NoteSummary
 from origin.services import change_feed, member_events
 from origin.services.task_number_alias import remember_numbers
 from origin.views.utils.foreign_team_scope import forget_object_teams
@@ -340,9 +341,12 @@ def relocate_task_satellites(task_ids, *, project_id, team_id) -> int:
     moved = list(notes.values_list("note_id", "team_id", "project_id"))
     moved_note_ids = [note_id for note_id, _, _ in moved]
     notes.update(project_id=project_id, team_id=team_id)
+    # A note's summary is its own row, filed by team. `.update()` leaves its own timestamp alone.
+    NoteSummary.objects.filter(note_type=NOTE_TYPE_TASK, note_id__in=moved_note_ids).update(
+        team_id=str(team_id)
+    )
     # The Owner row of an author who is not on the project the note now lives in ends with it
-    # (MIP-1493), recorded so a move to a project they ARE on writes it back (MIP-1583); the notes
-    # are in the new project's search scope, whose ACL is refreshed.
+    # (MIP-1493), recorded so a move to a project they ARE on writes it back (MIP-1583).
     from origin.search_engine.acl_dirty import mark_projects_dirty
     from origin.services.note_role_revoke import (
         restore_task_roles_on_move,
@@ -352,7 +356,10 @@ def relocate_task_satellites(task_ids, *, project_id, team_id) -> int:
     note_moves = [(note_id, old_project) for note_id, _, old_project in moved]
     narrowed = revoke_task_roles_on_move(moves=note_moves, target_project_id=project_id)
     restored = restore_task_roles_on_move(moves=note_moves, target_project_id=project_id)
-    if narrowed or restored:
+    # The destination's search scope is refreshed: a note's summary is revisited only when it
+    # changes itself or its project is marked.
+    changed_project = any(str(old) != str(project_id) for _, old in note_moves)
+    if changed_project or narrowed or restored:
         mark_projects_dirty([project_id])
     # The `.update()` fires no `post_save`: tell the change feed by hand
     # (MIP-970), for the team the notes left and the one they joined.

@@ -13,7 +13,9 @@ Pipeline:
     Top-N results
 
 Filters applied at OpenSearch query time:
-  * team_id (mandatory tenant boundary)
+  * team_id (mandatory tenant boundary; what the searcher can open there of another team's is
+    also searched in it: a shared chat's messages, a direct chat's, and a shared project's
+    tasks, milestones and task notes, `_team_clause`)
   * acl_user_ids contains the requesting user_id
   * entity_types subset (optional)
   * updated_at range (optional)
@@ -253,6 +255,7 @@ def search(
     exclude_lanes: Optional[frozenset[str]] = None,
     exclude_project_ids: Optional[list[str]] = None,
     note_tags: Optional[list[str]] = None,
+    chat_ids: Optional[list[str]] = None,
 ) -> dict:
     """Run a hybrid search and return entity-grouped results.
 
@@ -343,6 +346,8 @@ def search(
             from the agent tool's LLM-visible `person_id` arg; the ACL
             filter still applies on top, so a bogus id just matches
             nothing.
+        chat_ids: hard filter — keep only chunks of these chats. The caller checks that the
+            user may read them.
         exclude_lanes: entity types excluded UNCONDITIONALLY — unlike
             the default exclusions, an explicit `entity_types` request
             cannot tunnel under this. Set per ENTRY POINT only (the
@@ -435,6 +440,7 @@ def search(
         exclude_lanes=exclude_lanes,
         exclude_project_ids=exclude_project_ids,
         note_tags=note_tags,
+        chat_ids=chat_ids,
     )
 
     # --- Phase 10: query rewriting (optional) ---
@@ -728,6 +734,7 @@ def search(
             base_filter=base_filter,
             for_agent=for_agent,
             team_id=team_id,
+            user_id=user_id,
         )
 
     # --- Note containers (MIP-839): the path, for those who may see it. ---
@@ -1205,6 +1212,103 @@ def _viewer_acl_terms(team_id: str, user_id: str) -> list[str]:
     return terms
 
 
+# The index rows of a chat's messages. A note on a chat also carries its `chat_id`, and belongs
+# to the team it was filed under.
+_CHAT_ENTITY_TYPES = ("chat", "thread_summary")
+
+
+def _chats_of_other_teams(team_id, user_id) -> list[str]:
+    """`channel_scope.chats_filed_elsewhere`, for a search: none where an id is no UUID,
+    and none where the lookup fails."""
+    try:
+        uuid.UUID(str(team_id))
+        uuid.UUID(str(user_id))
+    except ValueError:
+        return []
+    from origin.services.channel_scope import chats_filed_elsewhere  # noqa: PLC0415
+
+    try:
+        return chats_filed_elsewhere(str(team_id), str(user_id))
+    except Exception:  # noqa: BLE001 — the team's own rows are still searched
+        log.warning("shared chat lookup failed for team=%s user=%s", team_id, user_id)
+        return []
+
+
+# The index rows of a project that a team it is shared with can open: its tasks (their comments
+# are on them) and milestones, and its notes (`_NOTE_ENTITY_TYPES`, note_type task).
+_PROJECT_ENTITY_TYPES = ("task", "milestone")
+_NOTE_ENTITY_TYPES = ("note", "note_summary")
+
+
+def _projects_of_other_teams(team_id, user_id) -> dict[str, list[int]]:
+    """`scope_guards.shared_projects_by_team`, for a search: none where an id is no UUID,
+    and none where the lookup fails."""
+    try:
+        uuid.UUID(str(team_id))
+        uuid.UUID(str(user_id))
+    except ValueError:
+        return {}
+    from origin.views.utils.scope_guards import shared_projects_by_team  # noqa: PLC0415
+
+    try:
+        return shared_projects_by_team(str(user_id), str(team_id))
+    except Exception:  # noqa: BLE001 — the team's own rows are still searched
+        log.warning("shared project lookup failed for team=%s user=%s", team_id, user_id)
+        return {}
+
+
+def _shared_project_rows(owner_team_id: str, project_ids: list[int]) -> dict:
+    """The rows of one team's shared projects: a row filed under any other team is not among
+    them."""
+    project_rows = {"terms": {"entity_type": list(_PROJECT_ENTITY_TYPES)}}
+    task_notes = {
+        "bool": {
+            "filter": [
+                {"terms": {"entity_type": list(_NOTE_ENTITY_TYPES)}},
+                {"term": {"note_type": "task"}},
+            ]
+        }
+    }
+    return {
+        "bool": {
+            "filter": [
+                {"term": {"team_id": owner_team_id}},
+                {"terms": {"project_id": [str(p) for p in project_ids]}},
+                {"bool": {"should": [project_rows, task_notes], "minimum_should_match": 1}},
+            ]
+        }
+    }
+
+
+def _team_clause(team_id, user_id, entity_types: Optional[list[str]]) -> dict:
+    """The rows that are searched in `team_id`: those filed under it, and those the searcher can
+    open there while they are filed under another team: the messages of chats
+    (`channel_scope.chats_filed_elsewhere`), and the tasks, milestones and task notes of shared
+    projects (`scope_guards.shared_projects_by_team`). The access list is asked of all of them."""
+    own = {"term": {"team_id": team_id}}
+    wanted = set(entity_types or ())
+    theirs: list[dict] = []
+    if not wanted or wanted & set(_CHAT_ENTITY_TYPES):
+        chats = _chats_of_other_teams(team_id, user_id)
+        if chats:
+            theirs.append(
+                {
+                    "bool": {
+                        "filter": [
+                            {"terms": {"chat_id": chats}},
+                            {"terms": {"entity_type": list(_CHAT_ENTITY_TYPES)}},
+                        ]
+                    }
+                }
+            )
+    if not wanted or wanted & {*_PROJECT_ENTITY_TYPES, *_NOTE_ENTITY_TYPES}:
+        projects = _projects_of_other_teams(team_id, user_id)
+        theirs += [_shared_project_rows(owner, ids) for owner, ids in sorted(projects.items())]
+    if not theirs:
+        return own
+    return {"bool": {"should": [own, *theirs], "minimum_should_match": 1}}
+
+
 def _build_filter(
     team_id: str,
     user_id: str,
@@ -1220,6 +1324,7 @@ def _build_filter(
     exclude_lanes: Optional[frozenset[str]] = None,
     exclude_project_ids: Optional[list[str]] = None,
     note_tags: Optional[list[str]] = None,
+    chat_ids: Optional[list[str]] = None,
 ) -> list[dict]:
     # `acl_user_ids` holds user ids plus, for content readable by the
     # whole team (a public Team Notes folder), a `team:<team_id>`
@@ -1236,7 +1341,7 @@ def _build_filter(
     acl_terms = _viewer_acl_terms(team_id, user_id)
 
     filt: list[dict] = [
-        {"term": {"team_id": team_id}},
+        _team_clause(team_id, user_id, entity_types),
         {"terms": {"acl_user_ids": acl_terms}},
     ]
     if person_id:
@@ -1314,6 +1419,9 @@ def _build_filter(
         # field, so this keeps notes and nothing else; it composes with the ACL filter above,
         # so a tag never reaches a note the viewer cannot read.
         filt.append({"terms": {"note_tags": folded_tags}})
+    if chat_ids:
+        # One chat's content (MIP-3747). The ACL filter above still applies.
+        filt.append({"terms": {"chat_id": [str(c) for c in chat_ids]}})
     if milestone_ids:
         # Milestone scoping (MIP-797): the tasks filed under it (and their
         # comments: `task_milestone_id` is on every task chunk, the milestone's
@@ -1992,15 +2100,17 @@ def _display_id_number(entity: dict) -> int:
     return int(tail) if tail.isdigit() else 0
 
 
-def _former_task_ids(typed: str, team_id: str | None) -> set[str]:
-    """The ids (as indexed) of the team's tasks that were `typed` before a move. Who may see them
-    is still the index filters' call."""
+def _former_task_ids(typed: str, team_id: str | None, user_id: str | None = None) -> set[str]:
+    """The ids (as indexed) of the tasks that were `typed` before a move, in the team and in the
+    teams whose projects the searcher can open there. Who may see them is still the index
+    filters' call."""
     code, _, number = typed.rpartition("-")
     if not team_id or not number or len(number) > 9:
         return set()
     from origin.services.task_number_alias import former_task_ids  # noqa: PLC0415
 
-    return {str(task_id) for task_id in former_task_ids(code, int(number), team_id)}
+    teams = [team_id, *sorted(_projects_of_other_teams(team_id, user_id))]
+    return {str(i) for team in teams for i in former_task_ids(code, int(number), team)}
 
 
 def _pin_display_id_matches(
@@ -2012,6 +2122,7 @@ def _pin_display_id_matches(
     base_filter: list[dict],
     for_agent: bool,
     team_id: str | None = None,
+    user_id: str | None = None,
 ) -> list[dict]:
     """Put the tasks (and milestones) whose display id the query is, or
     starts with, ahead of everything else: the exact id first, then the
@@ -2047,7 +2158,7 @@ def _pin_display_id_matches(
         # carry only the current id, so ask the database who held it and fetch
         # those tasks under the SAME team and access filters.
         try:
-            former = _former_task_ids(typed, team_id)
+            former = _former_task_ids(typed, team_id, user_id)
             if former:
                 body["query"] = {
                     "bool": {
@@ -2545,9 +2656,18 @@ def _graph_expand(
     if not src_score:
         return grouped
 
+    # The team's own dependencies, and those inside the projects shared with it.
+    edges_of = Q(team_id=team_id)
+    for owner_team_id, project_ids in _projects_of_other_teams(team_id, user_id).items():
+        edges_of |= Q(
+            team_id=owner_team_id,
+            blocker_task__project_id__in=project_ids,
+            blocked_task__project_id__in=project_ids,
+        )
+
     def _fetch_edges(ids: list[int]):
         return (
-            TaskDependency.objects.filter(team_id=team_id)
+            TaskDependency.objects.filter(edges_of)
             .filter(Q(blocker_task_id__in=ids) | Q(blocked_task_id__in=ids))
             .values_list("blocker_task_id", "blocked_task_id")
         )

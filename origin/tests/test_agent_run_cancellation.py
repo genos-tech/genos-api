@@ -100,8 +100,9 @@ class StreamCancellationTests(SimpleTestCase):
         first = next(stream)
         self.assertIn(b"partial", first)
         self.assertTrue(started.wait(timeout=5))
+        # The close waits for the worker to end, so the release comes from a timer.
+        threading.Timer(0.1, release.set).start()
         stream.close()
-        release.set()
 
         self.assertTrue(
             cancel_seen.wait(timeout=5),

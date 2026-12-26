@@ -592,7 +592,7 @@ def rank(
     live = today_counts(ctx, now, zone, access)
     extra = {t for t in live if t not in candidates}
     if extra:
-        for task_id, task in access.tasks(extra).items():
+        for task_id, task in access.tasks(extra, listing=True).items():
             if task.status in _DONE or task.is_init_task:
                 continue
             if project_id is not None and task.project_id != project_id:
@@ -702,6 +702,7 @@ def people_counts(
             now - timedelta(days=7),
             now,
             frozenset({"deliveries", "markers"}),
+            words=False,
         )
     except Exception:  # noqa: BLE001 - a count is never a reason to fail
         log.warning("People on items not counted for importance", exc_info=True)

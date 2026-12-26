@@ -458,6 +458,28 @@ class TestTaskViews(TestCase):
             ["Open", "WIP", "Blocked", "Pending", "Closed", "Deleted"],
         )
 
+    def test_child_tasks_say_when_they_are_due_and_how_urgent_they_are(self):
+        parent = self._create_task(title="Parent").data["task"]
+        self._create_task(
+            title="Child",
+            priority="High",
+            due_date="2026-03-04",
+            parent_task_id=parent["task_id"],
+        )
+
+        response = self.client.get(
+            "/api/v2/task/childTasks/",
+            {
+                "team_id": str(self.team.team_id),
+                "project_id": self.project.project_id,
+                "current_task_id": parent["task_id"],
+            },
+        )
+
+        child = response.data[0]
+        self.assertEqual((child["priority"], str(child["dueDate"])), ("High", "2026-03-04"))
+        self.assertIs(child["isMilestone"], False)
+
     # ── Unauthorized ───────────────────────────────────────────────
 
     def test_unauthenticated_request(self):

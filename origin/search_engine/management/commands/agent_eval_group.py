@@ -62,6 +62,14 @@ class Command(BaseCommand):
             ),
         )
         parser.add_argument(
+            "--shipped",
+            default="",
+            help=(
+                "Comma list of arms with no arm file because their switch ships on (t1289): the cases "
+                "that `requires_arm` one run like any other, on every arm. Refused unless it is on."
+            ),
+        )
+        parser.add_argument(
             "--tag",
             action="append",
             default=[],
@@ -262,6 +270,9 @@ class Command(BaseCommand):
                     del arms[name]
                     if requested:
                         requested = [r for r in requested if r != name]
+                elif options["measure_one"]:
+                    # Only arm0 runs; this arm is priced in the projection, never applied.
+                    notes.append("not applied by --measure-one: " + "; ".join(problems))
                 else:
                     raise harness.HarnessError(
                         "\n".join(problems)
@@ -269,10 +280,16 @@ class Command(BaseCommand):
                         "the baseline with itself)"
                     )
         full_arms = [a.strip() for a in (options.get("full_arms") or "").split(",") if a.strip()]
+        shipped = [a.strip() for a in (options.get("shipped") or "").split(",") if a.strip()]
         plan = harness.build_plan(
-            selected, arms, arm_names=requested, reps=max(options["reps"], 1), full_arms=full_arms
+            selected,
+            arms,
+            arm_names=requested,
+            reps=max(options["reps"], 1),
+            full_arms=full_arms,
+            shipped=shipped,
         )
-        if harness.ALL_ON in [a.name for a in plan.arms]:
+        if harness.ALL_ON in [a.name for a in plan.arms] and not options["measure_one"]:
             all_on = harness.all_on_arm(arms)
             problems = harness.validate_overrides(all_on)
             if problems:

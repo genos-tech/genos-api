@@ -1,7 +1,7 @@
 """Redeliver the App's failed webhook deliveries (MIP-2088, design MIP-2057 section 4).
 
 GitHub does not retry a failed delivery on its own. One that lands while Genos is redeploying gets a
-platform 5xx and is lost (MIP-861 for the legacy hook). The App has a deliveries API, authenticated
+platform 5xx and is lost (MIP-861). The App has a deliveries API, authenticated
 as the App itself (the App JWT), so the `reconcile_pr_deliveries` cron asks it for failures and
 redelivers them:
 

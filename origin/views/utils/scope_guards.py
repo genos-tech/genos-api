@@ -147,6 +147,12 @@ def is_team_member(team_id, user_id) -> bool:
     return team_standing(team_id, user_id)[1]
 
 
+def is_live_team_member(team_id, user_id) -> bool:
+    """`is_team_member`, in a team that is not deleted: the check for a team's own writes."""
+    live, member = team_standing(team_id, user_id)
+    return live and member
+
+
 def on_team_q(team, user_id) -> Q:
     """`is_team_member` as a filter: `user_id` is on `team` (a live `TeamMembers` row, or the
     team's owner). `team` is an id, or an `OuterRef` to one."""
@@ -497,6 +503,73 @@ def reachable_project_ids(user_id, team_id) -> list:
     # `object_id` is a text column; the project FK is an integer. A shared project that is
     # soft-deleted is not reachable either (MIP-1621); one query, none without a grant.
     return list(mine | set(live_project_ids({int(pid) for pid in shared if str(pid).isdigit()})))
+
+
+def shared_projects_by_team(user_id, team_id) -> dict[str, list[int]]:
+    """The live projects other teams shared with `team_id` that this person is on: the shared part
+    of `reachable_project_ids`, by the team that holds each, for a store that keeps rows by team.
+    One query when nothing is shared with the team."""
+    if user_id is None or team_id is None:
+        return {}
+    from origin.models.common.team_models import ExternalGrant
+    from origin.services.external_grants import external_objects_for_member
+
+    shared = external_objects_for_member(ExternalGrant.ObjectType.PROJECT, team_id, user_id)
+    ids = {int(pid) for pid in shared if str(pid).isdigit()}
+    if not ids:
+        return {}
+    rows = (
+        ProjectMaster.objects.filter(project_id__in=ids, is_deleted=False, team__is_deleted=False)
+        .exclude(team_id=team_id)
+        .values_list("team_id", "project_id")
+    )
+    by_team: dict[str, list[int]] = {}
+    for owner_team_id, project_id in rows:
+        by_team.setdefault(str(owner_team_id), []).append(project_id)
+    return by_team
+
+
+def shared_projects_open_from(user_id, team_id) -> dict[str, list[int]]:
+    """`shared_projects_by_team`, for a person who is a live member of `team_id`: what they can
+    open there of another team's projects."""
+    projects = shared_projects_by_team(user_id, team_id)
+    if not projects:
+        return {}
+    live, is_member = team_standing(team_id, user_id)
+    return projects if live and is_member else {}
+
+
+def is_open_from_team(user_id, team_id, owner_team_id, project_id) -> bool:
+    """Is this project of `owner_team_id` one the person can open in `team_id`, through a share?"""
+    projects = shared_projects_open_from(user_id, team_id)
+    return project_id in projects.get(str(owner_team_id), ())
+
+
+def shared_task_notes_q(user_id, team_id) -> Q | None:
+    """The notes of other teams' projects (on a task or on none) that the person can open in
+    `team_id`, as a filter on `TaskNoteMaster`; None when there is no shared project. A note of a
+    deleted task and a note filed under a third team are not among them."""
+    condition = None
+    for owner_team_id, project_ids in shared_projects_open_from(user_id, team_id).items():
+        on_shared_task = Q(task__project__in=project_ids, task__is_deleted=False)
+        one = Q(team=owner_team_id, project__in=project_ids) & (
+            Q(task__isnull=True) | on_shared_task
+        )
+        condition = one if condition is None else condition | one
+    return condition
+
+
+def team_note_rows_q(user_id, team_id) -> Q:
+    """A team's stars and opened notes (`team`, `note_type`, `note_id`): those filed under it, and
+    those on a note of a shared project, which are filed under the team that owns it."""
+    from origin.models.note.task_note_models import TaskNoteMaster
+
+    condition = Q(team=team_id)
+    shared = shared_task_notes_q(user_id, team_id)
+    if shared is None:
+        return condition
+    notes = TaskNoteMaster.objects.filter(shared).values("note_id")
+    return condition | Q(note_type=2, note_id__in=notes)
 
 
 def guest_visible_user_ids(team_id, user_id) -> set:
@@ -918,9 +991,7 @@ def team_ids_for_user(user_id) -> list:
 
     The team-level counterpart of `member_project_ids`. Used where a
     request arrives with no team context at all and one has to be
-    derived from a user — the GitHub webhook being the case that forced
-    it, since it is authenticated by a repo signature rather than by a
-    session.
+    derived from a user.
     """
     if user_id is None:
         return []

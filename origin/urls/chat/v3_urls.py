@@ -24,6 +24,8 @@ URL shape (see plan §2):
   Huddles (calls in a chat; 404 while HUDDLES_ENABLED is off)
     POST   /api/v3/channels/{id}/huddle/join/             start or join: a LiveKit token
     GET    /api/v3/huddles/live/                          the huddles running in my chats
+    POST   /api/v3/huddles/{id}/stay/                     alone in a call: keep it open
+    POST   /api/v3/huddles/{id}/dismiss/                  "Not now" to a ringing huddle
     POST   /api/v3/huddles/webhook/                       LiveKit's events (signed, not a person)
 
   Messages
@@ -32,6 +34,8 @@ URL shape (see plan §2):
     GET    /api/v3/channels/{id}/messages/older/?before=  the page before a message
     GET    /api/v3/channels/{id}/messages/older/?thread_root_id=&before=
                                                           one thread's replies, newest page first
+    GET    /api/v3/channels/{id}/messages/around/?message_id=|seq=|task_id=
+                                                          one message with those around it
     GET    /api/v3/channels/{id}/threads/?since=ISO       thread-reply delta
     GET    /api/v3/messages/{id}/                         single message detail
     PATCH  /api/v3/messages/{id}/                         edit
@@ -46,6 +50,8 @@ URL shape (see plan §2):
 
   Read cursor
     PUT    /api/v3/channels/{id}/read_cursor/             advance cursor
+    POST   /api/v3/channels/{id}/unread/                  mark unread (mine only)
+    DELETE /api/v3/channels/{id}/unread/                  take the mark off
 
   Pin / Flag
     POST   /api/v3/channels/{id}/pin/                     pin channel
@@ -92,11 +98,18 @@ from origin.views.chat.channel_views import (
 )
 from origin.views.chat.channels_changed_views import ChannelsChangedView
 from origin.views.chat.draft_views import ChatDraftListView, ChatDraftView
-from origin.views.chat.huddle_views import HuddleJoinView, HuddleWebhookView, LiveHuddlesView
+from origin.views.chat.huddle_views import (
+    HuddleDismissView,
+    HuddleJoinView,
+    HuddleStayView,
+    HuddleWebhookView,
+    LiveHuddlesView,
+)
 from origin.views.chat.message_pin_views import ChannelMessagePinListView, MessagePinView
 from origin.views.chat.message_views import (
     MessageAttachmentsView,
     MessageDetailView,
+    MessagesAroundView,
     MessagesDeltaView,
     OlderMessagesView,
     ThreadMessagesDeltaView,
@@ -117,7 +130,7 @@ from origin.views.chat.pin_flag_views import (
 )
 from origin.views.chat.pm_card_facets_views import PmCardFacetsView
 from origin.views.chat.reaction_views_v3 import MessageReactionsView
-from origin.views.chat.read_cursor_views import ReadCursorView
+from origin.views.chat.read_cursor_views import ChannelUnreadView, ReadCursorView
 from origin.views.chat.search_views_v3 import SearchTeamMembersAndGroupsView
 from origin.views.force_delete_views import (
     MessageForceDeleteView,
@@ -211,6 +224,16 @@ urlpatterns = [
         name="v3_huddle_join",
     ),
     path("api/v3/huddles/live/", LiveHuddlesView.as_view(), name="v3_huddles_live"),
+    path(
+        "api/v3/huddles/<uuid:huddle_id>/stay/",
+        HuddleStayView.as_view(),
+        name="v3_huddle_stay",
+    ),
+    path(
+        "api/v3/huddles/<uuid:huddle_id>/dismiss/",
+        HuddleDismissView.as_view(),
+        name="v3_huddle_dismiss",
+    ),
     path("api/v3/huddles/webhook/", HuddleWebhookView.as_view(), name="v3_huddle_webhook"),
     path(
         "api/v3/channels/<uuid:channel_id>/profile/image/",
@@ -262,6 +285,11 @@ urlpatterns = [
         ReadCursorView.as_view(),
         name="v3_read_cursor",
     ),
+    path(
+        "api/v3/channels/<uuid:channel_id>/unread/",
+        ChannelUnreadView.as_view(),
+        name="v3_channel_unread",
+    ),
     # Pin / Flag
     path(
         "api/v3/channels/<uuid:channel_id>/hide/",
@@ -303,6 +331,11 @@ urlpatterns = [
         "api/v3/channels/<uuid:channel_id>/messages/older/",
         OlderMessagesView.as_view(),
         name="v3_channel_messages_older",
+    ),
+    path(
+        "api/v3/channels/<uuid:channel_id>/messages/around/",
+        MessagesAroundView.as_view(),
+        name="v3_channel_messages_around",
     ),
     # The facts the project chat's filter reads for each task card (MIP-3053)
     path(

@@ -23,13 +23,14 @@ from origin.search_engine.shared_answers import (
     reshare_team_lane_in_background,
 )
 from origin.serializers.common.user_serializers import UserSerializer
+from origin.services import recent_auth
 from origin.services.calendar_sync import (
     LINK_ONLY_FIELDS,
     get_google_connected_account,
     sync_task_event,
 )
 from origin.services.security_events import record_security_event
-from origin.services.throttles import ExportThrottle, with_defaults
+from origin.services.throttles import ExportThrottle, WindowRateThrottle, with_defaults
 from origin.services.user_time import is_valid_timezone, user_today
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.common.object_body import TEXT_PARSERS
@@ -885,6 +886,15 @@ class CalendarSyncBackfillView(AuthenticatedAPIView):
         )
 
 
+class AccountDeletionThrottle(WindowRateThrottle):
+    """Per person, for the DELETE alone: it takes the password. Refuses while the cache is down."""
+
+    rate = "30/hour"
+    scope = "account_delete"
+    methods = frozenset({"DELETE"})
+    fail_closed = True
+
+
 class AccountDeletionView(AuthenticatedAPIView):
     """DELETE the calling user's own account (GDPR/CCPA erasure).
 
@@ -906,6 +916,7 @@ class AccountDeletionView(AuthenticatedAPIView):
     """
 
     parser_classes = TEXT_PARSERS
+    throttle_classes = with_defaults(AccountDeletionThrottle)
 
     def get(self, request):
         from origin.services.account_deletion import blocking_owned_teams, ends_paid_plan
@@ -940,6 +951,7 @@ class AccountDeletionView(AuthenticatedAPIView):
             password = request.data.get("password") or ""
             if not request.user.check_password(password):
                 logger.warning("[account] deletion refused, bad password user=%s", request.user.pk)
+                recent_auth.note_failure(request.user, request)
                 return Response(
                     {"error": "Password is incorrect."},
                     status=status.HTTP_403_FORBIDDEN,
@@ -972,7 +984,7 @@ class AccountDeletionView(AuthenticatedAPIView):
 
 
 class AccountExportView(AuthenticatedAPIView):
-    """GET the calling user's own data as a JSON download (GDPR Art. 15/20).
+    """POST: the calling user's own data as a JSON download (GDPR Art. 15/20).
 
     Scoped to `request.user` — no user id is accepted, so this can never
     be pointed at somebody else. See `services/account_export.py` for
@@ -980,13 +992,19 @@ class AccountExportView(AuthenticatedAPIView):
     authored by other people.
     """
 
+    parser_classes = TEXT_PARSERS
     throttle_classes = with_defaults(ExportThrottle)
 
-    def get(self, request):
+    def post(self, request):
+        """The password (or passkey) again first, as for an API key: this is everything at once.
+        A POST because the proof travels in the body."""
         from django.http import JsonResponse
 
+        from origin.services import signin_notice
         from origin.services.account_export import build_export
 
+        if refused := recent_auth.sensitive_refusal(request):
+            return refused
         document = build_export(request.user)
         response = JsonResponse(document, json_dumps_params={"indent": 2, "ensure_ascii": False})
         stamp = timezone.now().strftime("%Y%m%d")
@@ -1003,4 +1021,5 @@ class AccountExportView(AuthenticatedAPIView):
             target_label=request.user.email,
             metadata={"counts": document["counts"]},
         )
+        signin_notice.data_downloaded(request)
         return response

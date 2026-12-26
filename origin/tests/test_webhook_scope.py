@@ -19,6 +19,7 @@ configuring the webhook is not usually in it.
 from django.contrib.auth import get_user_model
 
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
+from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.webhook_models import (
     EVENT_MESSAGE_CREATED,
@@ -44,6 +45,7 @@ def _endpoint(team, events, *, project_ids=None, channel_ids=None):
         events=events,
         project_ids=project_ids or [],
         channel_ids=channel_ids or [],
+        created_by=team.owner,
     )
     e.set_secret(generate_secret())
     e.save()
@@ -124,7 +126,9 @@ class ChatSubscriptionValidationTests(BaseAPITestCase):
         self.group = Channel.objects.create(
             team=self.team, kind=ChannelKind.GM, title="Engineering"
         )
+        ChannelMember.objects.create(channel=self.group, user=self.user, role="owner")
         self.dm = Channel.objects.create(team=self.team, kind=ChannelKind.DM, title="")
+        ChannelMember.objects.create(channel=self.dm, user=self.user, role="member")
         self.project = ProjectMaster.objects.create(
             team=self.team, project_name="Mine", owner=self.user
         )
@@ -178,6 +182,35 @@ class ChatSubscriptionValidationTests(BaseAPITestCase):
         res = self._create(events=[EVENT_MESSAGE_CREATED], channel_ids=[str(foreign.id)])
         self.assertEqual(res.status_code, 400)
         self.assertIn("Unknown channels", res.data["error"])
+
+    def test_a_chat_the_person_is_not_in_is_answered_like_an_unknown_one(self):
+        """Same words for every kind, a one-to-one included: the answer does not say it exists."""
+        for kind in (ChannelKind.GM, ChannelKind.MDM, ChannelKind.DM):
+            with self.subTest(kind=kind):
+                other = Channel.objects.create(team=self.team, kind=kind, title="Elsewhere")
+                ChannelMember.objects.create(channel=other, user=self.user2, role="owner")
+                res = self._create(events=[EVENT_MESSAGE_CREATED], channel_ids=[str(other.id)])
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("Unknown channels", res.data["error"])
+        self.assertEqual(WebhookEndpoint.objects.count(), 0)
+
+    def test_a_chat_the_person_has_left_is_refused(self):
+        ChannelMember.objects.filter(channel=self.group, user=self.user).update(is_deleted=True)
+        res = self._create(events=[EVENT_MESSAGE_CREATED], channel_ids=[str(self.group.id)])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Unknown channels", res.data["error"])
+
+    def test_the_security_log_says_what_the_endpoint_covers(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self._create(
+                events=[EVENT_TASK_CREATED, EVENT_MESSAGE_CREATED],
+                channel_ids=[str(self.group.id)],
+                project_ids=[self.project.project_id],
+            )
+        self.assertEqual(res.status_code, 201, res.data)
+        event = SecurityEvent.objects.get(action=SecurityAction.WEBHOOK_CREATED)
+        self.assertEqual(event.metadata["channel_ids"], [str(self.group.id)])
+        self.assertEqual(event.metadata["project_ids"], [self.project.project_id])
 
     def test_a_project_from_another_team_is_refused(self):
         outsider = User.objects.create_user(

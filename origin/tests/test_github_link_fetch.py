@@ -18,7 +18,8 @@ import requests
 from django.core.cache import cache
 from django.db.backends.base.base import BaseDatabaseWrapper
 
-from origin.models.common.user_models import GithubWebhookRegistration
+from origin.services.github_watched_repos import app_repos
+from origin.tests.github_app_support import link_app_repo
 from origin.tests.test_github_link_cache_scope import (
     BRANCH,
     TOK_A,
@@ -94,15 +95,13 @@ class FleetBase(GithubLinkCacheBase):
         self.addCleanup(patcher.stop)
 
     def add_repos(self, n):
-        """n more registered repos `acme/r1..rn`, all readable by A."""
+        """n more watched repos `acme/r1..rn`, all readable by A."""
         for i in range(1, n + 1):
-            GithubWebhookRegistration.objects.create(
-                owner="acme", repo=f"r{i}", hook_id=100 + i, registered_by=self.user_a
-            )
+            link_app_repo(self.team, f"acme/r{i}", linked_by=self.user_a)
             self.world.visible_repos.add(f"acme/r{i}")
 
-    def registered(self):
-        return list(GithubWebhookRegistration.objects.values_list("owner", "repo").distinct())
+    def watched(self):
+        return app_repos([self.team.team_id])
 
     def links_log(self, request):
         """Run `request`; return the (route, outcome, upstream) of the one
@@ -199,7 +198,7 @@ class TestTheRepoFetchesRunTogether(FleetBase):
         # request order.
         for i, delay in enumerate((0.25, 0.2, 0.15, 0.1, 0.05), start=1):
             self.world.delays[f"r{i}"] = delay
-        expected_repos = [f"{o}/{r}" for o, r in self.registered()]
+        expected_repos = [f"{o}/{r}" for o, r in self.watched()]
         for name, request in {
             "branches": lambda: self.branches(self.client_a),
             "pulls": lambda: self.pulls(self.client_a),
@@ -338,9 +337,12 @@ class TestTTLs(FleetBase):
             self.pulls(self.client_a)
             advance(61)
             self.pulls(self.client_a)
-            with patch.object(
-                BaseDatabaseWrapper, "cursor", side_effect=AssertionError("query in the thread")
-            ), self.assertNoLogs(LOG, "WARNING"):
+            with (
+                patch.object(
+                    BaseDatabaseWrapper, "cursor", side_effect=AssertionError("query in the thread")
+                ),
+                self.assertNoLogs(LOG, "WARNING"),
+            ):
                 self.run_refreshes()
             self.assertEqual(self.calls(), 2)
 
@@ -352,13 +354,12 @@ class TestTTLs(FleetBase):
             asked.append([params["state"] for _, _, params in calls])
             return real(calls)
 
-        with patch.object(github_views, "_PULLS_PER_REPO", 1), patch.object(
-            github_views, "_get_all_for", record
+        with (
+            patch.object(github_views, "_PULLS_PER_REPO", 1),
+            patch.object(github_views, "_get_all_for", record),
         ):
             self.pulls(self.client_a)
-            self.client_a.get(
-                f"/api/v2/github/pulls/for-task/?task_id={self.task.task_id}&fresh=1"
-            )
+            self.client_a.get(f"/api/v2/github/pulls/for-task/?task_id={self.task.task_id}&fresh=1")
         self.assertEqual(asked, [["all"], ["open"], ["all", "open"]])
 
 

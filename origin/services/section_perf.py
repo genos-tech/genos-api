@@ -1,4 +1,4 @@
-"""Per-section query counts and timings for `get_my_briefing` (MIP-2179).
+"""Per-section query counts and timings for `get_my_briefing` (MIP-2179) and the Today page.
 
 Production `get_my_briefing` makes ~350 queries per call; a local board seeded to the same row
 counts makes ~150. To find which section holds the excess, `build_briefing` runs each section

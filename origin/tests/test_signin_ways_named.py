@@ -8,7 +8,7 @@ in is not changed here: each test that names a way also signs in with it.
 from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
 from origin.models.common.mfa_models import UserMFA
@@ -55,6 +55,7 @@ class WebRefusalNamesEveryWayTests(TestCase):
 
     def _answer(self, provider, sub="stranger-sub", email=OWN, verified=True):
         response = OAuthCallbackView()._handle_login(
+            request=RequestFactory().get("/"),
             provider_name=provider,
             profile=ProviderProfile(
                 provider_user_id=sub,

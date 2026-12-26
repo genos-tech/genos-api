@@ -298,9 +298,7 @@ def note_check_skipped(key: str, summary: str) -> None:
     raises: the caller's request goes on either way."""
     try:
         now = timezone.now()
-        raise_alert(
-            OpsAlertKind.SECURITY, key, summary, now=now, merge=_add_count("skipped", now)
-        )
+        raise_alert(OpsAlertKind.SECURITY, key, summary, now=now, merge=_add_count("skipped", now))
     except Exception as exc:
         logger.warning("ops.alert write failed key=%s: %s", key, describe_exception(exc))
 
@@ -334,12 +332,15 @@ def raise_security_alert(event) -> None:
         summary = f"{summary}: {meta['rows']} items in {meta.get('window_seconds', '?')} s"
     if meta.get("command"):
         summary = f"{summary}: {meta['command']}"
-    check = _plan_read_check(meta) if event.action == "alert.read_volume" else ""
+    session = event.action == "alert.read_volume" and meta.get("session")
+    if session:
+        summary = f"{summary}, {meta.get('mb', '?')} MB, by a signed-in session"
+    check = _plan_read_check(meta) if event.action == "alert.read_volume" and not session else ""
     now = timezone.now()
     key = (
         f"security:{event.action}:{who}:{meta['command']}"
         if meta.get("command")
-        else f"security:{event.action}:{who}"
+        else f"security:{event.action}{'.session' if session else ''}:{who}"
     )
     raise_alert(
         OpsAlertKind.SECURITY,

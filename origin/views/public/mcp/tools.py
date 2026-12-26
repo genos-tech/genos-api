@@ -163,6 +163,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     html_notes,
     note_blocks,
     note_threads,
+    outside_calendar,
     progress,
     result_limits,
     result_links,
@@ -686,7 +687,8 @@ CATALOG: tuple[McpTool, ...] = (
             "here when the user names one rather than a single task. Each "
             "milestone carries its `folder_id`, `sprint_id` and `assignee_ids`, "
             "and `folders` lists the project's milestone folders: the ids "
-            "`manage_milestone` takes. `manage_milestone` is how a milestone's "
+            "`manage_milestone` takes, each with how many milestones it holds. "
+            "For all the milestones in one folder, pass `folder`. `manage_milestone` is how a milestone's "
             "own title, dates, assignees, folder and sprint change. "
             "`has_goal` is false when nobody has written what the milestone "
             "is for. For the milestones the caller is on, pass their own id "
@@ -1616,11 +1618,10 @@ CATALOG: tuple[McpTool, ...] = (
             "linked PR merges, Genos closes the task if its assignee has 'Close "
             "my tasks when their PR merges' on and no other linked PR is still "
             "open. If work remains after a PR, write `Part of <task id>` (e.g. "
-            "Part of PRJ-42) in its description to keep the task open. Where the "
-            "Genos GitHub App doesn't cover the repo, it also installs the "
-            "repo's webhook with your GitHub connection; "
-            "`webhook_warning` in the result means the repo's events don't reach "
-            "the task's team, so pass that on to the user. `display_id_warning` "
+            "Part of PRJ-42) in its description to keep the task open. The "
+            "Genos GitHub App must cover the repo for the task's team to get its "
+            "events; `webhook_warning` in the result means it doesn't, so pass "
+            "that on to the user. `display_id_warning` "
             "means neither the branch nor the PR title names this task, so it may "
             "be the wrong one: check, and undo it with `remove_task_delivery`. "
             "Requires a write-scoped API key."
@@ -1877,6 +1878,40 @@ CATALOG: tuple[McpTool, ...] = (
         surface_args={"tags": note_tag_args.HTML_TAGS_ARG_SCHEMA},
         # Exists only while `HTML_NOTES` is on (MIP-2214).
         setting="HTML_NOTES",
+        # MIP-3440: only while `HTML_NOTE_UPLOAD` is on; off, the description is what it was.
+        gated_by="HTML_NOTE_UPLOAD",
+        gated_text=(
+            " If the page is already a file on your machine and you can run a command there, use "
+            "`upload_html_note` instead of copying it into `html`."
+        ),
+    ),
+    McpTool(
+        name="upload_html_note",
+        registry_name="upload_html_note",
+        description=html_notes.upload_html_note.mcp_description(),
+        write=True,
+        task_ref_args=("task_id",),
+        note_ref_args=("note_id",),
+        optional_args=("note_type",),
+        schema_overrides={
+            "note_id": {
+                **_NOTE_REF_SCHEMA,
+                "description": (
+                    "Only to REPLACE the page of an existing HTML note: its Genos URL, or a "
+                    "numeric id with `note_type`. Omit it to create a new note."
+                ),
+            },
+            "task_id": {
+                **_TASK_REF_SCHEMA,
+                "description": (
+                    "Optional, and only with note_type='task': attach the note to one task in "
+                    "the project. Its display id (PRJ-123), its Genos URL, or its numeric id."
+                ),
+            },
+        },
+        surface_args={"tags": note_tag_args.HTML_TAGS_ARG_SCHEMA},
+        # MIP-3440: exists only while `HTML_NOTE_UPLOAD` is on (which needs `HTML_NOTES`).
+        setting="HTML_NOTE_UPLOAD",
     ),
     McpTool(
         name="update_note",
@@ -1983,7 +2018,9 @@ CATALOG: tuple[McpTool, ...] = (
             "`YYYY-MM-DD` for an all-day event — `end_iso` is EXCLUSIVE, so a "
             "single day ends on the next — or a full `YYYY-MM-DDTHH:MM:SS` for "
             "a timed one. Supply `time_zone` whenever you know it rather than "
-            "letting the server guess. Requires a write-scoped API key."
+            "letting the server guess. Requires a write-scoped API key; a guest "
+            "from outside the team, or a calendar other than the caller's main "
+            "one, also needs destructive tools allowed."
         ),
         write=True,
     ),
@@ -1995,7 +2032,10 @@ CATALOG: tuple[McpTool, ...] = (
             "leaving alone. Get `event_id` from `list_calendar_events`. To "
             "move it, send `start_iso` AND `end_iso` together — Google "
             "rejects a half-updated time. `attendees` replaces the whole "
-            "invitee list, so `[]` clears it. Requires a write-scoped API key."
+            "invitee list, so `[]` clears it. Requires a write-scoped API key; "
+            "a guest from outside the team, new or already invited, or a "
+            "calendar other than the caller's main one, also needs destructive "
+            "tools allowed."
         ),
         write=True,
     ),
@@ -3169,11 +3209,13 @@ def resolve_references(
     Raises `ToolError` for a reference that names nothing. `args` is untouched.
     """
     args = dict(args)
+    # A tool that only reads also resolves what a shared project holds.
+    reader_id = None if tool.write else user_id
     for arg in (*tool.task_ref_args, *(tool.parity_task_ref_args if parity_on() else ())):
         if arg in args and args[arg] is not None:
             if args[arg] == "" and arg in tool.clearable_task_ref_args:
                 continue
-            args[arg] = resolve_task_ref(args[arg], team_id, user_id)
+            args[arg] = resolve_task_ref(args[arg], team_id, user_id, shared=reader_id is not None)
     for arg in tool.note_ref_args:
         if arg in args and args[arg] is not None:
             note_id, note_type = resolve_note_ref(args[arg], team_id)
@@ -3199,7 +3241,9 @@ def resolve_references(
                 args["note_type"] = note_type
     for arg in tool.milestone_ref_args:
         if arg in args and args[arg] is not None:
-            args[arg] = resolve_milestone_ref(args[arg], team_id, quiet=tool.quiet_milestone_refs)
+            args[arg] = resolve_milestone_ref(
+                args[arg], team_id, quiet=tool.quiet_milestone_refs, reader_id=reader_id
+            )
     for list_arg, item_key in tool.nested_milestone_ref_args:
         entries = args.get(list_arg)
         if isinstance(entries, list):
@@ -3289,6 +3333,7 @@ OVERWRITE_TOOLS = frozenset(
         "restore_note_version",
         "restore_task_body",
         "save_html_note",  # with `note_id` it replaces an HTML note's page; the old page is kept as a revision
+        "upload_html_note",  # its address does what `save_html_note` does, a replace included
         "update_calendar_event",
         "edit_note_block",  # replaces or removes one block; the note's history keeps the old one
         "update_comment",
@@ -3639,6 +3684,19 @@ def _destructive_message(
     )
 
 
+def _outside_message(name: str, credential_kind: str, reach: str) -> str:
+    where = (
+        "this API key under Settings → Developer"
+        if credential_kind == "api_key"
+        else "this connection under Settings → Connected apps"
+    )
+    return (
+        f"`{name}` with {reach} sends the event's text out of the team, and that needs the same "
+        "permission as deleting and changing who has access. Nothing was sent. Ask the user to do "
+        f"it in Google Calendar, or to allow destructive tools for {where}."
+    )
+
+
 def _audit_destructive(
     audit: Callable[[str, str, dict[str, Any], dict[str, Any]], None] | None,
     tool: McpTool,
@@ -3778,6 +3836,10 @@ def call(
         args = resolve_references(tool, args, ctx.team_id, ctx.user_id)
         if tool.prepare is not None:
             args = tool.prepare(args, mcp_args, ctx)
+        if not allow_destructive and (
+            reach := outside_calendar.reaches_outside(tool.registry_name, args, ctx)
+        ):
+            raise ToolForbidden(_outside_message(name, credential_kind, reach))
         if tool.write and tool.name in ARCHIVE_GUARDED_TOOLS:
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.

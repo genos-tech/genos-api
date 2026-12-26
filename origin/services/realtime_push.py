@@ -51,11 +51,13 @@ MESSAGE_PATH = "/internal/broadcast/message"
 OWN_MESSAGE_PATH = "/internal/broadcast/own-message"
 MESSAGES_DELETED_PATH = "/internal/broadcast/messages-deleted"
 INBOX_PATH = "/internal/broadcast/inbox"
+ACTIVITY_READ_PATH = "/internal/broadcast/activity-read"
 BLOCKS_PATH = "/internal/broadcast/blocks"
 APP_CARD_PATH = "/internal/broadcast/app-card"
 MEMBERSHIP_PATH = "/internal/membership/removed"
 USER_DISCONNECT_PATH = "/internal/user/disconnect"
 HUDDLE_PATH = "/internal/broadcast/huddle"
+HUDDLE_DISMISSED_PATH = "/internal/broadcast/huddle-dismissed"
 # Must match genos-sockets `utils/internal_auth`.
 TIMESTAMP_HEADER = "X-Genos-Timestamp"
 SIGNATURE_HEADER = "X-Genos-Signature"
@@ -284,6 +286,33 @@ def push_inbox_changed(user_id, team_id=None) -> None:
         )
     except Exception:  # noqa: BLE001 — the row is saved; an observer must not break it
         logger.warning("sockets inbox push could not be scheduled", exc_info=True)
+
+
+def push_activity_read(user_id, activity_ids, is_read: bool) -> None:
+    """Say that `user_id` marked these activities done, or not done, so their other devices show
+    it without a reload (MIP-3926). genos-sockets sends `activity.read_changed` to their own `/v3`
+    user room: ids and the flag, never a row. Like `push_inbox_changed`."""
+    try:
+        if not settings.SOCKETS_INTERNAL_URL or not settings.SOCKETS_INTERNAL_SECRET:
+            return
+        payload = {
+            "userId": str(user_id),
+            "activityIds": [str(i) for i in activity_ids],
+            "isRead": bool(is_read),
+        }
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE,
+                f"user:{user_id}",
+                _post,
+                payload,
+                ACTIVITY_READ_PATH,
+                "activity-read",
+            ),
+            robust=True,
+        )
+    except Exception:  # noqa: BLE001 — the flag is saved; an observer must not break it
+        logger.warning("sockets activity-read push could not be scheduled", exc_info=True)
 
 
 def push_blocks_changed(user_id) -> None:
@@ -809,6 +838,28 @@ def push_todo_changed(user_id, team_id=None) -> None:
         )
     except Exception:  # noqa: BLE001 — the to-do is saved; an observer must not break it
         logger.warning("sockets todo push could not be scheduled", exc_info=True)
+
+
+def push_huddle_dismissed(user_id, huddle_id) -> None:
+    """Tell `user_id`'s other devices that they declined a huddle's ringing, or closed its missed
+    notice (MIP-3895). To nobody else. Like `push_inbox_changed`."""
+    try:
+        if not settings.SOCKETS_INTERNAL_URL or not settings.SOCKETS_INTERNAL_SECRET:
+            return
+        payload = {"userId": str(user_id), "huddleId": str(huddle_id)}
+        transaction.on_commit(
+            lambda: after_save.submit(
+                after_save.LIVE,
+                f"user:{user_id}",
+                _post,
+                payload,
+                HUDDLE_DISMISSED_PATH,
+                "huddle-dismissed",
+            ),
+            robust=True,
+        )
+    except Exception:  # noqa: BLE001 - it is remembered; an observer must not break it
+        logger.warning("sockets huddle-dismissed push could not be scheduled", exc_info=True)
 
 
 def push_huddle(event: str, huddle, participants: list[dict]) -> None:

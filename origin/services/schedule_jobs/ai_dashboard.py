@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -43,10 +44,11 @@ from origin.search_engine.agent.tools.get_my_throughput import GET_MY_THROUGHPUT
 from origin.search_engine.agent.tools.get_project_summary import GET_PROJECT_SUMMARY
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
 from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q, THROUGHPUT_Q
-from origin.services import dashboard_links, dashboard_strings, schedule_audience
+from origin.services import dashboard_links, dashboard_strings, report_words, schedule_audience
 from origin.services.dashboard_page import Dashboard, DashPoint, DashRow, row_text
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.report_ai.llm import DASHBOARD_PURPOSE
+from origin.services.report_words import Words
 from origin.services.schedule_jobs import AUDIENCE_KEY, Job, Report, dashboard_blocks, register_job
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
@@ -301,7 +303,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         if kind == "milestone":
             if params.get("milestone_id") is None:
                 raise _public("This dashboard needs a milestone: choose one in the schedule.")
-            summary = GET_MILESTONE_SUMMARY.run({"milestone_id": params["milestone_id"]}, ctx)
+            summary = GET_MILESTONE_SUMMARY.run(
+                {"milestone_id": params["milestone_id"]}, replace(ctx, own_team_only=True)
+            )
             milestone = MilestoneMaster.objects.get(milestone_id=params["milestone_id"])
             work = TaskMaster.objects.filter(milestone_work_q(milestone)).values("task_id")
             name = summary.get("title") or "Milestone"
@@ -333,7 +337,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         elif kind == "project":
             if params.get("project_id") is None:
                 raise _public("This dashboard needs a project: choose one in the schedule.")
-            summary = GET_PROJECT_SUMMARY.run({"project_id": params["project_id"]}, ctx)
+            summary = GET_PROJECT_SUMMARY.run(
+                {"project_id": params["project_id"]}, replace(ctx, own_team_only=True)
+            )
             work = TaskMaster.objects.filter(
                 live_tasks_q(),
                 team_id=ctx.team_id,
@@ -463,27 +469,42 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
 
 def report_of(dashboard: Dashboard) -> Report:
     """The report the Inbox or the chat shows: a short statement and the same numbers, so a reader
-    that never opens the page still learns where things stand."""
-    title, subtitle, stats = dashboard["title"], dashboard["subtitle"], dashboard["stats"]
-    line = ", ".join(f"{s['value']} {s['label']}" for s in stats[:4])
+    that never opens the page still learns where things stand. Its words are in the language of
+    `dashboard["locale"]`; the page's data is left as it is."""
+    words = Words(dashboard.get("locale"))
+    title, subtitle = report_words.dashboard_head(dashboard, words)
+    stats, lists = dashboard["stats"], dashboard.get("lists") or []
+    # A skill names its own numbers and lists: those are its words, not ours.
+    ours = not words.english and dashboard.get("kind") != "skill"
+
+    def heading(text: str) -> str:
+        key = {
+            "Waiting on blockers": "h_waiting_on_blockers",
+            "Ready to start": "h_ready",
+            "Recently closed": "h_recently_closed",
+        }.get(text)
+        return words(key) if ours and key else text
+
+    said = [report_words.dashboard_stat(dashboard, s, words) for s in stats]
+    line = words("list_join").join(said[:4])
     sections = [
         {
-            "heading": "Numbers",
+            "heading": words("h_numbers"),
             "key": "where_it_stands",
-            "items": [item(f"{s['value']} {s['label']}") for s in stats],
+            "items": [item(s) for s in said],
         }
     ]
-    for block in dashboard.get("lists") or []:
+    for block in lists:
         sections.append(
             {
-                "heading": block["heading"],
+                "heading": heading(block["heading"]),
                 "key": "items",
                 "items": [item(row_text(r)) for r in block["rows"]],
             }
         )
     return {
         "title": title,
-        "summary": clip(f"{subtitle}: {line}."),
+        "summary": clip(words("with_quote", line=subtitle, text=line) + words("full_stop")),
         "sections": sections,
         "stats": [],
         "dashboard": dashboard,
@@ -542,7 +563,7 @@ def _run_from_skill(ctx: ToolContext, params: dict[str, Any]) -> Report:
         on_tool_result=lambda name, out: dashboard_links.refs_in_result(name, out, seen),
     )
     if got.skipped:
-        return run_skill.skipped_report(got)
+        return run_skill.skipped_report(got, _locale(ctx.user_id))
     if got.failed:
         raise _public(got.failed)
     try:

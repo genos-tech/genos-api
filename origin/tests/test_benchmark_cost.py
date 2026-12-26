@@ -81,8 +81,12 @@ class CostReportingTests(TestCase):
         out = self._print(
             [
                 CaseResult(
-                    case_id="a", passed=True, duration_ms=1,
-                    llm_calls=3, total_tokens=12_000, cost_jpy_milli=4500,
+                    case_id="a",
+                    passed=True,
+                    duration_ms=1,
+                    llm_calls=3,
+                    total_tokens=12_000,
+                    cost_jpy_milli=4500,
                     rate_card_version="card-a",
                 )
             ]
@@ -106,10 +110,22 @@ class CostReportingTests(TestCase):
     def test_a_run_spanning_two_rate_cards_is_flagged(self):
         out = self._print(
             [
-                CaseResult(case_id="a", passed=True, duration_ms=1, llm_calls=1,
-                           total_tokens=10, rate_card_version="card-a"),
-                CaseResult(case_id="b", passed=True, duration_ms=1, llm_calls=1,
-                           total_tokens=10, rate_card_version="card-b"),
+                CaseResult(
+                    case_id="a",
+                    passed=True,
+                    duration_ms=1,
+                    llm_calls=1,
+                    total_tokens=10,
+                    rate_card_version="card-a",
+                ),
+                CaseResult(
+                    case_id="b",
+                    passed=True,
+                    duration_ms=1,
+                    llm_calls=1,
+                    total_tokens=10,
+                    rate_card_version="card-b",
+                ),
             ]
         )
         self.assertIn("2 rate cards", out)

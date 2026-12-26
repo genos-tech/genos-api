@@ -1279,11 +1279,15 @@ class ListMilestonesSourcesTests(MilestoneToolBase):
                     "folder_id": self.folder.folder_id,
                     "project_id": self.project.project_id,
                     "name": "Launch",
+                    "milestones_open": 1,
+                    "milestones_total": 1,
                 },
                 {
                     "folder_id": self.folder2.folder_id,
                     "project_id": self.project.project_id,
                     "name": "Growth",
+                    "milestones_open": 0,
+                    "milestones_total": 0,
                 },
             ],
         )

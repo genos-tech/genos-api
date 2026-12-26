@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from apis.request_id import describe_exception, error_response
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine.acl_dirty import mark_projects_dirty
 from origin.search_engine.quota import NOTE_CREATE_KEY, increment_usage
 from origin.serializers.note.note_serializers import *
 from origin.services.archive import (
@@ -53,6 +54,8 @@ from origin.views.utils.scope_guards import (
     can_access_task,
     is_project_member,
     require_team_participant_or_response,
+    shared_projects_open_from,
+    shared_task_notes_q,
 )
 from origin.views.utils.upload_validation import check_attachment_upload
 
@@ -77,13 +80,17 @@ TASK_NOTE_SERVER_OWNED_FIELDS = (
 MAX_ANCESTOR_DEPTH = 64
 
 
-def _ancestor_nodes(team_id, task_ids):
+def _ancestor_nodes(team_id, task_ids, shared_projects=None):
     """`{task_id: node}` for each of `task_ids` and for every task above them.
 
     One query per LEVEL of the tree (a handful), never one per note. A task that is not there (deleted,
     or another team's) is simply missing from the map; a cycle ends the walk because a task already
-    read is not read again.
+    read is not read again. `shared_projects` (`{owner team: project ids}`) adds the live tasks of
+    those projects.
     """
+    within = Q(team=team_id)
+    for owner_team_id, project_ids in (shared_projects or {}).items():
+        within |= Q(team=owner_team_id, project__in=project_ids, is_deleted=False)
     nodes = {}
     frontier = {task_id for task_id in task_ids if task_id is not None}
     for _ in range(MAX_ANCESTOR_DEPTH):
@@ -92,7 +99,7 @@ def _ancestor_nodes(team_id, task_ids):
             break
         parents = set()
         rows = (
-            TaskMaster.objects.filter(team=team_id, task_id__in=frontier)
+            TaskMaster.objects.filter(within, task_id__in=frontier)
             .select_related("project")
             .only(
                 "task_id",
@@ -224,6 +231,14 @@ def _accessible_task_notes_q(team_id, user_id):
     )
 
 
+def _listed_task_notes_q(team_id, user_id, own):
+    """The notes a team's Notes lists show: the team's own (`own`), and the task notes of the
+    projects shared with it that the person can open there."""
+    condition = Q(team=team_id) & own
+    shared = shared_task_notes_q(user_id, team_id)
+    return condition if shared is None else condition | shared
+
+
 def _role_map(user_id, note_ids):
     """Map note_id -> role_id from explicit NotePermissionMaster rows."""
     return {
@@ -247,10 +262,10 @@ class AllTaskNotesView(AuthenticatedAPIView):
             return res
 
         accessible = _accessible_task_note_ids(data["team_id"], request_user_id)
-        role_map = _role_map(request_user_id, accessible)
+        listed = _listed_task_notes_q(data["team_id"], request_user_id, Q(note_id__in=accessible))
 
         notes = list(
-            TaskNoteMaster.objects.filter(team=data["team_id"], note_id__in=accessible)
+            TaskNoteMaster.objects.filter(listed)
             .annotate(
                 noteType=Value(NOTE_TYPE, output_field=IntegerField()),
                 teamId=F("team"),
@@ -280,6 +295,7 @@ class AllTaskNotesView(AuthenticatedAPIView):
             )
         )
 
+        role_map = _role_map(request_user_id, [n["noteId"] for n in notes])
         for n in notes:
             n["roleId"] = role_map.get(n["noteId"], ROLE_EDITOR)
 
@@ -298,7 +314,11 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
         if res := validate_request_user(str(request_user_id), str(data["user_id"])):
             return res
 
-        accessible = _accessible_task_notes_q(data["team_id"], request_user_id)
+        listed = _listed_task_notes_q(
+            data["team_id"],
+            request_user_id,
+            _accessible_task_notes_q(data["team_id"], request_user_id),
+        )
 
         # The five fields (parentTaskId, isMilestone, milestoneId,
         # milestoneTitle, plus parentTaskTitle resolved below) let the
@@ -306,12 +326,12 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
         # Subtask without having to load full task metadata client-side.
         # `task__milestone` adds one JOIN for the milestone title.
         #
-        # Scope: `accessible` is the union of project-member notes and
-        # notes the user has an explicit NotePermissionMaster grant on,
+        # Scope: in the team's own notes, the union of project-member notes
+        # and notes the user has an explicit NotePermissionMaster grant on,
         # so shared-out task notes show up even if the user isn't a
-        # project member.
+        # project member; plus those of the projects shared with the team.
         notes = list(
-            TaskNoteMaster.objects.filter(accessible, team=data["team_id"])
+            TaskNoteMaster.objects.filter(listed)
             .select_related("project", "task", "task__milestone")
             .annotate(
                 noteType=Value(NOTE_TYPE, output_field=IntegerField()),
@@ -382,7 +402,11 @@ class AllTaskNoteMetaView(AuthenticatedAPIView):
         # (MIP-1667): `ancestors` is the chain root first, so the sidebar can nest a sub-task's
         # folder inside its parent's, at any depth. Each node carries its `displayId` (computed
         # from project.code + project_task_number), the label of its folder.
-        nodes = _ancestor_nodes(data["team_id"], parent_ids)
+        nodes = _ancestor_nodes(
+            data["team_id"],
+            parent_ids,
+            shared_projects_open_from(request_user_id, data["team_id"]) if notes else None,
+        )
         for row in notes:
             parent = nodes.get(row["parentTaskId"])
             row["parentTaskTitle"] = parent["title"] if parent else None
@@ -848,6 +872,7 @@ class TaskNoteAttachmentView(AuthenticatedAPIView):
                 "noteAttachmentUrl": serializer.data["note_attachment_url"],
                 "tsCreated": serializer.data["ts_created_at"],
                 "tsUpdated": serializer.data["ts_updated_at"],
+                **upload.said(),
             }
             return Response(res, status=status.HTTP_200_OK)
 
@@ -967,6 +992,9 @@ class TaskNoteMoveView(AuthenticatedAPIView):
             revoke_task_roles_on_move(moves=moves, target_project_id=target_task.project_id)
             # ... and a move to a project the author is on writes back what an earlier move ended.
             restore_task_roles_on_move(moves=moves, target_project_id=target_task.project_id)
+            # Refreshes the destination in search, the notes' summaries with it.
+            if any(old != target_task.project_id for _, old in moves):
+                mark_projects_dirty([target_task.project_id])
 
         res = {
             "noteType": NOTE_TYPE,

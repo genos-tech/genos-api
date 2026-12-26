@@ -28,6 +28,7 @@ from origin.middleware.current_user import clear_current_user, set_current_user
 from origin.search_engine.agent.tools.create_calendar_event import CREATE_CALENDAR_EVENT
 from origin.search_engine.agent.tools.delete_calendar_event import DELETE_CALENDAR_EVENT
 from origin.search_engine.agent.tools.update_calendar_event import UPDATE_CALENDAR_EVENT
+from origin.views.common import calendar_views
 
 from .calendar_fakes import token_for
 from .notice_watch import watching_notices
@@ -448,6 +449,12 @@ class DeleteTwinTests(TwinBase):
         self.assertEqual(app["out"].status_code, 204)
         self.assertTrue(tool["out"]["already_gone"])
         self.assert_twins(app, tool, event_ids=("nope", "nope"))
+
+    def test_an_event_id_stays_one_part_of_the_path(self):
+        for event_id in ("..", "."):
+            for method in (self.client.get, self.client.patch, self.client.delete):
+                self.assertEqual(method(f"{EVENTS}%2E{event_id[1:]}/").status_code, 404)
+        self.assertEqual(calendar_views._event("a#b?c%2Fd"), "a%23b%3Fc%252Fd")
 
     def test_a_delete_names_the_account_that_is_asked_not_the_other_one(self):
         # The same event id on both accounts: each delete touches only the account it names.

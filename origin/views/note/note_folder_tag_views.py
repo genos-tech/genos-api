@@ -23,9 +23,10 @@ from origin.models.note.common_note_models import NoteFolderTag, NoteFolderTagLi
 from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.services import change_feed
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.note_folder_role import get_folder_role, is_team_member
+from origin.views.utils.note_folder_role import get_folder_role
 from origin.views.utils.note_role import ROLE_EDITOR
 from origin.views.utils.request_validators import as_int, as_uuid, validate_request_data
+from origin.views.utils.scope_guards import is_live_team_member
 
 MAX_TAG_NAME = 40
 
@@ -57,7 +58,7 @@ def _get_tag(tag_id, team_id, user_id):
     is `IS NULL`, which matches no row: the same DoesNotExist as an id that names nothing
     (the views' 404), not a ValueError or ValidationError (500).
     """
-    if not is_team_member(as_uuid(team_id), user_id):
+    if not is_live_team_member(as_uuid(team_id), user_id):
         raise NoteFolderTag.DoesNotExist
     return NoteFolderTag.objects.get(tag_id=as_int(tag_id), team=as_uuid(team_id))
 
@@ -77,9 +78,7 @@ def sync_folder_tags(folder, team_id, tag_ids):
             "tag_id", flat=True
         )
     )
-    existing = set(
-        NoteFolderTagLink.objects.filter(folder=folder).values_list("tag_id", flat=True)
-    )
+    existing = set(NoteFolderTagLink.objects.filter(folder=folder).values_list("tag_id", flat=True))
     NoteFolderTagLink.objects.filter(folder=folder, tag_id__in=existing - valid_ids).delete()
     NoteFolderTagLink.objects.bulk_create(
         [NoteFolderTagLink(folder=folder, tag_id=tid) for tid in valid_ids - existing]
@@ -97,7 +96,7 @@ class NoteFolderTagView(AuthenticatedAPIView):
         if res := validate_request_data(data):
             return res
 
-        if not is_team_member(data["team_id"], request_user_id):
+        if not is_live_team_member(data["team_id"], request_user_id):
             return Response(
                 {"error": "You are not a member of this team."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -125,7 +124,7 @@ class NoteFolderTagView(AuthenticatedAPIView):
         if res := validate_request_data(data):
             return res
 
-        if not is_team_member(data["team_id"], request_user_id):
+        if not is_live_team_member(data["team_id"], request_user_id):
             return Response(
                 {"error": "You are not a member of this team."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -247,9 +246,7 @@ class NoteFolderTagLinkView(AuthenticatedAPIView):
             return res
 
         if "tag_ids" not in request.data:
-            return Response(
-                {"error": "tag_ids is required."}, status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({"error": "tag_ids is required."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             folder = PersonalNoteFolder.objects.get(
@@ -266,7 +263,7 @@ class NoteFolderTagLinkView(AuthenticatedAPIView):
         if (
             role is None
             or role > ROLE_EDITOR
-            or not is_team_member(data["team_id"], request_user_id)
+            or not is_live_team_member(data["team_id"], request_user_id)
         ):
             return Response(
                 {"error": "You do not have permission to tag this folder."},

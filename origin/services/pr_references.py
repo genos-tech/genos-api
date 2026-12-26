@@ -9,7 +9,7 @@ A branch name is not the only way a PR can say which task it belongs to. As on G
     not read as this, or as any keyword; inside any other sentence the words are still `Part of`.
 
 The text is GitHub's and attacker-controlled, so this module only extracts display-id strings. It
-touches no database: `github_views` looks them up inside the registrar's teams (the tenant boundary),
+touches no database: `github_views` looks them up inside the repo's teams (the tenant boundary),
 so an id the repo's teams cannot see matches nothing.
 
 Rules, kept small on purpose:

@@ -44,7 +44,6 @@ messaging and editor collaboration live in the sibling
 | `ALLOWED_HOSTS`         | web      | The API's public host. Not `*`, not just `localhost`.              |
 | `CORS_ALLOWED_ORIGINS`  | web      | The frontend's exact origin(s). No wildcards.                      |
 | `FIELD_ENCRYPTION_KEYS` | web, push/webhook crons | Comma-separated Fernet keys, newest first, for OAuth tokens, webhook secrets and push subscription keys at rest. The first encrypts; all decrypt. To rotate: put a new key first, redeploy, run `manage.py rotate_field_keys`, drop the old key. The old single-key name `OAUTH_TOKEN_ENCRYPTION_KEY` is still read when this is unset. reminder-tick, agent-digest (with VAPID set) and webhook-deliver refuse to run without it. |
-| `GITHUB_WEBHOOK_SECRET` | legacy   | Verifies only GitHub hooks registered before each hook got its own secret. `manage.py rekey_github_webhooks` moves the rest over and fails while any remain; unset this once it reports none. |
 | `REDIS_URL`             | —        | Cache backend. Outside DEBUG, plain `redis://` only to a private host (`*.railway.internal`, a private IP, a compose service name); anything else needs `rediss://`. |
 | `COLLAB_INTERNAL_URL`   | —        | genos-collab's http(s) base URL for the task/note body push. Plain `http://` only to a private host. Empty = no push. |
 | `COLLAB_INTERNAL_SECRET`| with the above | Signs that push. Same value on genos-collab; must differ from `JWT_SECRET_KEY`. |
@@ -52,6 +51,7 @@ messaging and editor collaboration live in the sibling
 | `SOCKETS_INTERNAL_SECRET`| with the above | Signs that push (HMAC-SHA256). Same value on genos-sockets; must differ from `JWT_SECRET_KEY` and `COLLAB_INTERNAL_SECRET`. |
 | `HUDDLES_ENABLED`       | —        | Calls in chats (MIP-3530). Off (the default): every huddle route answers 404 and nothing calls LiveKit. `reminder-tick` needs it and the three below too, with the same values: it checks the open calls against LiveKit about once a minute (MIP-3531). |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | with the above | The media server, hosted or our own: its `wss://` address, and the key pair that signs join tokens and its webhooks (`POST /api/v3/huddles/webhook/`). Outside DEBUG the address must be encrypted and the secret at least 32 characters. One LiveKit project (key pair) per environment: a `huddle-…` room this database does not know is closed. |
+| `HUDDLES_ONLY_TEAMS`    | —        | A pilot (MIP-3703): team ids (UUIDs), comma separated. Set, only those teams have huddles, and only their members and owners: everyone else gets 404 from join, Stay and the live list, and so does a chat of another team. A guest from another team gets 404 too. Empty or unset: every team. Any other value that is not a list of ids refuses the start. backend-django only; the webhook and `reminder-tick` are not limited, so end the calls before turning huddles off. |
 | `HUDDLES_TEAM_MONTHLY_MINUTES` | no | Minutes a team's huddles may use a calendar month (UTC), added up per person. Reached: nobody new gets in. Default 3000, a placeholder. |
 | `HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN` | no | Another number for the teams of a plan: `free=60,core=3000`. 0 is a plan without huddles; a plan not named has the number above. Default empty. |
 | `HUDDLES_TOTAL_MONTHLY_MINUTES` | no | Minutes of all teams together in that month. Reached: nobody new gets in, whatever their team has left. Default 5000. |
@@ -117,7 +117,11 @@ pipenv run python manage.py runserver 0.0.0.0:8890
 pipenv run coverage run manage.py test origin.tests
 pipenv run coverage report
 ruff check .                      # import sort + pyflakes/pycodestyle (see ruff.toml)
+ruff format .                     # layout; CI runs `ruff format --check .`
 ```
+
+`.git-blame-ignore-revs` lists formatting-only commits. GitHub's blame view reads it; for local
+`git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
 `manage.py test --parallel N` works (it needs `tblib`, in `requirements-dev.txt`). Each worker
 gets its own copy of the test database, so a RAM-backed Postgres needs room for N+1 of them
@@ -209,10 +213,14 @@ arrived. Every row above has a numbered section in the runbook:
 - **backend-django** (required) — the whole suite in 6 shards, each running 4 test processes
   (`--parallel 4`) against its own Postgres 18 service with durability off. One shard also runs the
   system check and the migration checks.
-- **backend-django-lint** (report-only) — `ruff check .` (whole repo).
+- **backend-django-lint** (report-only) — `ruff check .` and `ruff format --check .` (whole repo).
 - **pip-audit** (required) — known-vulnerable dependencies.
 
 `.github/workflows/coverage.yml` (report-only) runs the whole suite with coverage nightly and by hand.
+
+`.github/workflows/scam-links.yml` makes the list of known scam links again every Monday and by hand,
+and opens or updates one pull request (`automation/scam-links`) when it changed. It never merges. The
+checks of that pull request start when somebody presses **Approve workflows to run** on it.
 
 A test must not depend on running alone or in order: shards run it beside other processes, so give
 each test its own files, cache keys and ports.

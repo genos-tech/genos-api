@@ -53,15 +53,9 @@ class ClaudeParamsTests(SimpleTestCase):
         client.messages.stream.return_value = stream_cm
         with (
             override_settings(SEARCH_ENGINE=_se(CLAUDE_MODEL="claude-sonnet-5-5")),
-            patch(
-                "origin.search_engine.llm.claude_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.claude_client._get_client", return_value=client),
         ):
-            list(
-                ClaudeClient().generate_step(
-                    [], [], "sys", params=params
-                )
-            )
+            list(ClaudeClient().generate_step([], [], "sys", params=params))
         return client.messages.stream.call_args.kwargs
 
     def test_params_none_is_byte_identical_to_before(self):
@@ -104,9 +98,7 @@ class OpenAIParamsTests(SimpleTestCase):
         client.chat.completions.create.return_value = iter(())
         with (
             override_settings(SEARCH_ENGINE=_se(OPENAI_MODEL="gpt-5.6-terra")),
-            patch(
-                "origin.search_engine.llm.openai_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.openai_client._get_client", return_value=client),
         ):
             list(OpenAIClient().generate_step([], [], "sys", params=params))
         return client.chat.completions.create.call_args.kwargs
@@ -142,9 +134,7 @@ class GeminiParamsTests(SimpleTestCase):
         with (
             override_settings(SEARCH_ENGINE=_se(GEMINI_MODEL=model)),
             patch("django.conf.settings.LLM_CATALOG", catalog or _catalog(), create=True),
-            patch(
-                "origin.search_engine.llm.gemini_client._get_client", return_value=client
-            ),
+            patch("origin.search_engine.llm.gemini_client._get_client", return_value=client),
         ):
             list(GeminiClient().generate_step([], [], "sys", params=params))
         return client.models.generate_content_stream.call_args.kwargs["config"]
@@ -181,9 +171,7 @@ class GeminiParamsTests(SimpleTestCase):
         an empty ThinkingConfig anyway would be a silent behavior change
         on every call the flag was supposed to leave alone."""
         self.assertIsNone(getattr(self._config(params=None), "thinking_config", None))
-        self.assertIsNone(
-            getattr(self._config(params=GenerationParams()), "thinking_config", None)
-        )
+        self.assertIsNone(getattr(self._config(params=GenerationParams()), "thinking_config", None))
 
     def test_zero_thinking_budget_turns_thinking_off(self):
         # 0 is a real value, not falsy-absent: `thinking_budget or X`

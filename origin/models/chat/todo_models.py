@@ -125,9 +125,7 @@ class ToDoSchedule(models.Model):
 
     class Meta:
         indexes = [
-            models.Index(
-                fields=["user", "is_active"], name="todo_sched_user_active_idx"
-            ),
+            models.Index(fields=["user", "is_active"], name="todo_sched_user_active_idx"),
         ]
 
 
@@ -224,7 +222,7 @@ class ToDoItem(models.Model):
 
 
 class ToDoItemReminder(models.Model):
-    """"Remind me about this to-do at 3pm" — see `services/todo_reminders`.
+    """ "Remind me about this to-do at 3pm" — see `services/todo_reminders`.
 
     The to-do counterpart of `MessageReminder`, and deliberately the same
     shape: `remind_at` is an absolute instant the BROWSER computed (the

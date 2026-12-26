@@ -258,9 +258,7 @@ class AskFallbackFlagOnTests(_AskFallbackBase):
         self.assertEqual(resp.json()["category"], "model")
 
 
-@override_settings(
-    SEARCH_ENGINE=_se(model_daily={"c-haiku": 1}, fallback=True)
-)
+@override_settings(SEARCH_ENGINE=_se(model_daily={"c-haiku": 1}, fallback=True))
 @lift_llm_hold()
 class AskFallbackCheapestModelTests(_AskFallbackBase):
     PREFERRED_MODEL = "c-haiku"  # already the cheapest — nothing below it

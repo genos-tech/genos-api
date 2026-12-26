@@ -25,7 +25,9 @@ def make_key(user, *, expires_in_days=None, revoked=False, name="ci"):
         name=name,
         key_hash=hash_key(raw),
         prefix=raw[:11],
-        expires_at=None if expires_in_days is None else timezone.now() + timedelta(days=expires_in_days),
+        expires_at=None
+        if expires_in_days is None
+        else timezone.now() + timedelta(days=expires_in_days),
         revoked_at=timezone.now() if revoked else None,
     )
 
@@ -105,9 +107,7 @@ class TestBackfill(BaseAPITestCase):
         self.assertIsNotNone(legacy.expires_at)
         self.assertEqual(dated.expires_at, dated_before)
         self.assertIsNone(revoked.expires_at)
-        self.assertAlmostEqual(
-            (legacy.expires_at - timezone.now()).days, 90, delta=1
-        )
+        self.assertAlmostEqual((legacy.expires_at - timezone.now()).days, 90, delta=1)
 
     def test_days_is_bounded(self):
         from django.core.management.base import CommandError

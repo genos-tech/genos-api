@@ -169,6 +169,13 @@ class TestValidateWebConfig(SimpleTestCase):
             ):
                 _web(allowed_hosts=hosts)
 
+    def test_refuses_a_check_that_is_on_without_its_secret(self):
+        for switch in ("GENOS_EDGE_ENFORCE", "TURNSTILE_ENFORCE"):
+            with self.subTest(switch), self.assertRaisesMessage(ImproperlyConfigured, switch):
+                _web(switches={switch: (True, "")})
+            _web(switches={switch: (True, "set")})
+            _web(switches={switch: (False, "")})
+
     def test_refuses_a_wildcard_host(self):
         with self.assertRaisesMessage(ImproperlyConfigured, "ALLOWED_HOSTS contains '*'"):
             _web(allowed_hosts=["api.genosai.dev", "*", "healthcheck.railway.app"])
@@ -634,7 +641,6 @@ _PUBLIC_DRF = {
     "api/v2/app/versions/",
     "api/v2/oauth/<str:provider_name>/initiate/",
     "api/v2/oauth/<str:provider_name>/callback/",
-    "api/v2/github/webhook/",
     "api/v2/github/app/webhook/",
     "api/v3/huddles/webhook/",
     "api/v2/billing/plans/",

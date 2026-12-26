@@ -44,15 +44,18 @@ from origin.models.chat.unified_models import (
 from origin.models.common.erasure_models import ErasureObjectType
 from origin.services import (
     deleted_message_files,
+    direct_chat_host,
     erasure_log,
     message_via,
     thread_summary_cleanup,
+    undelivered,
 )
 
-#: The `metadata` keys a tombstone keeps: ids that link it to its task or comment, and the
-#: connected-app stamp (`message_via`, already reduced to a kind and a family). Nothing in them is
-#: text somebody wrote.
-KEPT_METADATA_KEYS = ("taskId", "taskCommentId", message_via.KEY)
+#: The `metadata` keys a tombstone keeps: ids that link it to its task or comment, the
+#: connected-app stamp (`message_via`, already reduced to a kind and a family) and the server's
+#: mark of when a direct chat's team was left (`direct_chat_host`). Nothing in them is text
+#: somebody wrote.
+KEPT_METADATA_KEYS = ("taskId", "taskCommentId", message_via.KEY, direct_chat_host.AWAY_KEY)
 
 
 def tombstone_metadata(metadata: Any) -> dict:
@@ -151,7 +154,7 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
     fields = ["deleted_at", "body", "body_text", "metadata", "ts_updated_at"]
     if message.undelivered:
         # The sender's own newer version goes too; the count of replies stays.
-        message.undelivered = {k: v for k, v in message.undelivered.items() if k != "text"} or None
+        message.undelivered = undelivered.without_text(message.undelivered)
         fields.append("undelivered")
     message.save(update_fields=fields)
     MessageMention.objects.filter(message=message).delete()

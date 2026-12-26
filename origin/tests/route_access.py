@@ -101,6 +101,8 @@ REGISTRY = {
     "origin.views.chat.huddle_views.LiveHuddlesView": self_only(
         "only huddles of chats the caller is a member of (`chat_member_q` on request.user)"
     ),
+    "origin.views.chat.huddle_views.HuddleDismissView": checked("dismiss"),
+    "origin.views.chat.huddle_views.HuddleStayView": checked("with_allowed"),
     "origin.views.chat.huddle_views.HuddleWebhookView": public(
         "LiveKit's signature over the raw body, verified with the API secret; an event writes "
         "only to the huddle its room is named after"
@@ -148,7 +150,9 @@ REGISTRY = {
     # search_engine.views
     "origin.search_engine.views.SearchView": checked("is_team_member"),
     # views.chat.activity_views_v3
-    "origin.views.chat.activity_views_v3.ActivityCommentSurfaceView": checked("is_team_member"),
+    "origin.views.chat.activity_views_v3.ActivityCommentSurfaceView": checked(
+        "is_live_team_member"
+    ),
     "origin.views.chat.activity_views_v3.ActivityListView": self_only(_OWN_ACTIVITY),
     "origin.views.chat.activity_views_v3.ActivityUnreadView": self_only(
         "the caller's own unread activity (recipient=request.user); each item is re-checked "
@@ -157,7 +161,7 @@ REGISTRY = {
     "origin.views.chat.activity_views_v3.ActivityReadAllView": self_only(_OWN_ACTIVITY),
     "origin.views.chat.activity_views_v3.ActivityReadBatchView": self_only(_OWN_ACTIVITY),
     "origin.views.chat.activity_views_v3.ActivityReadView": self_only(_OWN_ACTIVITY),
-    "origin.views.chat.activity_views_v3.ActivitySurfaceView": checked("is_team_member"),
+    "origin.views.chat.activity_views_v3.ActivitySurfaceView": checked("is_live_team_member"),
     # views.chat.channel_views
     "origin.views.chat.channel_restore_views.ChannelRestoreView": checked("restorable_channels_qs"),
     # Which of the caller's OWN chats changed since `since` (MIP-2734): a subset of `user_channels_qs`, ids only.
@@ -182,6 +186,7 @@ REGISTRY = {
     # views.chat.message_views
     "origin.views.chat.message_views.MessageAttachmentsView": checked("ChannelMember"),
     "origin.views.chat.message_views.MessageDetailView": checked("_fetch_for_user"),
+    "origin.views.chat.message_views.MessagesAroundView": checked("_verify_member_or_404"),
     "origin.views.chat.message_views.OlderMessagesView": checked("_verify_member_or_404"),
     "origin.views.chat.message_views.MessagesDeltaView": checked("_verify_member_or_404"),
     "origin.views.chat.message_views.ThreadMessagesDeltaView": checked("_verify_member_or_404"),
@@ -219,6 +224,7 @@ REGISTRY = {
     # views.chat.reaction_views_v3
     "origin.views.chat.reaction_views_v3.MessageReactionsView": checked("_verify_message_member"),
     # views.chat.read_cursor_views
+    "origin.views.chat.read_cursor_views.ChannelUnreadView": checked("_verify_member_or_404"),
     "origin.views.chat.read_cursor_views.ReadCursorView": checked("_verify_member_or_404"),
     # views.chat.search_views_v3
     "origin.views.chat.search_views_v3.SearchTeamMembersAndGroupsView": checked(
@@ -281,6 +287,10 @@ REGISTRY = {
     "origin.views.common.briefing_today_views.BriefingTodayView": self_only(
         "the caller's own briefing (a ToolContext built from request.user; the briefing's own "
         "access rules decide what is listed)"
+    ),
+    "origin.views.common.briefing_today_views.BriefingTodayNextView": self_only(
+        "the second part of the caller's own briefing (MIP-3854): the same checks and the same "
+        "access rules as BriefingTodayView"
     ),
     # views.common.memory_views (MIP-1088): the member comes from the token, the team is checked
     # with require_team_member_or_response, and every query in the services filters on the
@@ -530,15 +540,6 @@ REGISTRY = {
     ),
     "origin.views.common.github_views.GithubPullsForTaskView": checked("readable_tasks_q"),
     "origin.views.common.github_views.GithubPullsForTasksView": checked("readable_tasks_q"),
-    "origin.views.common.github_views.GithubRegisterRepoView": self_only(
-        "registers with the caller's own GitHub token, so GitHub enforces admin on the repo"
-    ),
-    "origin.views.common.github_views.GithubUnregisteredReposView": self_only(
-        "a repo is listed only if the caller's own GitHub token can read it"
-    ),
-    "origin.views.common.github_views.GithubWebhookView": public(
-        "HMAC signature verified against the repo's webhook secret"
-    ),
     # views.common.health_views
     "origin.views.common.health_views.AlertingHealthView": public(
         "outside probe of the alert cron; 404 without the OPS_HEALTH_TOKEN bearer, "
@@ -633,6 +634,9 @@ REGISTRY = {
     ),
     "origin.views.common.app_session_views.AppSecondStepView": public(
         "second step: the pending token plus that person's own passkey"
+    ),
+    "origin.views.common.app_push_views.AppPushView": self_only(
+        "the registration of the caller's own app session (AppSession filtered on user=request.user)"
     ),
     "origin.views.common.app_session_views.AppSessionRenewView": public(
         "the renewal token is the credential; works once, a used one ends the session"
@@ -821,13 +825,13 @@ REGISTRY = {
     # views.note.note_folder_tag_views
     "origin.views.note.note_folder_tag_views.NoteFolderTagLinkView": checked("get_folder_role"),
     "origin.views.note.note_folder_tag_views.NoteFolderTagView": checked(
-        "_can_edit_vocabulary", "is_team_member"
+        "_can_edit_vocabulary", "is_live_team_member"
     ),
     # views.note.note_tag_views (MIP-3276)
     "origin.views.note.note_tag_views.NoteTagLinkView": checked("require_write_role"),
     "origin.views.note.note_tag_views.NoteTagLinksView": checked("is_team_member"),
     "origin.views.note.note_tag_views.NoteTagView": checked(
-        "_can_edit_vocabulary", "is_team_member"
+        "_can_edit_vocabulary", "is_live_team_member"
     ),
     # views.note.note_template_views
     "origin.views.note.note_template_views.NoteTemplateView": checked(
@@ -939,6 +943,9 @@ REGISTRY = {
     "origin.views.project.prj_views.ProjectTaskTemplateView": checked("_is_member"),
     "origin.views.project.prj_views.ProjectTemplateDefaultsView": checked("_is_member"),
     "origin.views.project.prj_views.ProjectsView": checked("team_standing"),
+    # views.public.mcp.html_upload (MIP-3440): a one-time token made by `upload_html_note` for one
+    # member, team, credential and target; the MCP's own gate and the save tool's checks then run
+    "origin.views.public.mcp.html_upload.HtmlUploadView": checked("is_team_member"),
     # views.public.mcp.views
     "origin.views.public.mcp.views.McpView": checked("is_team_member"),
     # views.public.secret_scanning_views
@@ -976,7 +983,9 @@ REGISTRY = {
     "origin.views.task.milestone_views.MilestoneAssigneesView": checked("is_project_member"),
     "origin.views.task.milestone_views.MilestoneFolderListView": checked("is_project_member"),
     "origin.views.task.milestone_views.MilestoneFolderView": checked("is_project_member"),
-    "origin.views.task.milestone_views.MilestoneView": checked("is_project_member"),
+    "origin.views.task.milestone_views.MilestoneView": checked(
+        "is_project_member", "can_access_task"
+    ),
     "origin.views.task.milestone_views.ProjectMilestonesView": checked("is_project_member"),
     # views.task.search_views
     "origin.views.task.search_views.GetSearchTeamTasksView": checked("is_project_member"),
@@ -1003,10 +1012,10 @@ REGISTRY = {
         "only the caller's own open questions (decider = request.user)"
     ),
     "origin.views.task.task_questions_views.TaskQuestionsOfTaskView": checked(
-        "is_team_member", "task_acl_user_ids"
+        "is_live_team_member", "task_acl_user_ids"
     ),
     "origin.views.task.task_question_answer_views.AnswerTaskQuestionView": checked(
-        "is_team_member", "task_acl_user_ids"
+        "is_live_team_member", "task_acl_user_ids"
     ),
     "origin.views.task.task_delivery_views.TaskDeliveryListView": checked("can_access_task"),
     # views.task.task_progress_views (MIP-1365): project membership, not can_access_task

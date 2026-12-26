@@ -17,7 +17,7 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from PIL import Image, ImageFile, PngImagePlugin
 
-from origin.views.utils import image_chunks
+from origin.views.utils import image_chunks, image_sanitize
 from origin.views.utils.image_heif import blank_heif_metadata
 from origin.views.utils.image_sanitize import detect_format, strip_image_metadata
 
@@ -142,9 +142,10 @@ def _pixels(data: bytes) -> bytes:
 
 
 class _Case(SimpleTestCase):
-    def _strip(self, data: bytes, name: str) -> bytes:
+    def _strip(self, data: bytes, name: str, *, logged: bool = True) -> bytes:
         f = _file(name, data)
-        with self.assertLogs(_LOGGER, level="INFO"):
+        said = self.assertLogs if logged else self.assertNoLogs
+        with said(_LOGGER, level="INFO"):
             self.assertTrue(strip_image_metadata(f))
         out = _read(f)
         for secret in _SECRETS:
@@ -249,7 +250,7 @@ class LargePngAndWebpTests(_Case):
 
     def test_webp(self):
         data = claim_webp_size(make_webp())
-        out = self._strip(data, "a.webp")
+        out = self._strip(data, "a.webp", logged=False)
         for kind in (b"EXIF", b"XMP ", b"C2PA"):
             self.assertNotIn(kind, out)
         self.assertIn(b"ICCP", out)
@@ -280,7 +281,7 @@ class LargeHeicTests(_Case):
         for secret in _SECRETS:
             self.assertIn(secret, data, "the fixture")
         with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-            out = self._strip(data, "a.heic")
+            out = self._strip(data, "a.heic", logged=False)
         # Nothing moved, so every offset in the file still points where it did.
         self.assertEqual(len(out), len(data))
         with Image.open(io.BytesIO(data)) as im:
@@ -302,7 +303,7 @@ class LargeHeicTests(_Case):
             shown = im.size
         self.assertEqual(shown, (32, 64), "the fixture")
         with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-            out = self._strip(data, "a.heic")
+            out = self._strip(data, "a.heic", logged=False)
         with Image.open(io.BytesIO(out)) as im:
             self.assertEqual(im.size, shown)
             self.assertNotIn(_MAKE, im.getexif())
@@ -312,7 +313,7 @@ class LargeHeicTests(_Case):
         note = b"SecretNote SecretPlace"
         box = struct.pack(">I", len(note) + 8) + b"mpvd" + note
         with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-            out = self._strip(data + box + b"SecretPhone trailer", "a.heic")
+            out = self._strip(data + box + b"SecretPhone trailer", "a.heic", logged=False)
         self.assertEqual(len(out), len(data) + len(box))
         self.assertEqual(out[len(data) + 4 : len(data) + 8], b"free")
         self.assertEqual(self._pictures(out)[1][0][0], (64, 32))
@@ -459,7 +460,7 @@ class DamagedPictureTests(_Case):
                 data = data[:at] + b"\xff" * 16 + data[at + 16 :]
                 with self.assertRaises((OSError, SyntaxError, ValueError)):
                     _pixels(data)
-                out = self._strip(data, name)
+                out = self._strip(data, name, logged=name != "a.webp")
                 self.assertIn(data[at : at + 16], out)
 
     def test_a_file_without_a_picture_is_kept_and_logged(self):
@@ -495,12 +496,12 @@ class DamagedPictureTests(_Case):
 class AboveTheDecodingSizeTests(_Case):
     """A picture Pillow would decode, but too large to hold twice, is not decoded."""
 
-    def _not_decoded(self, data: bytes, name: str) -> bytes:
+    def _not_decoded(self, data: bytes, name: str, *, logged: bool = True) -> bytes:
         load = ImageFile.ImageFile.load
         with mock.patch.object(
             ImageFile.ImageFile, "load", autospec=True, side_effect=load
         ) as seen:
-            out = self._strip(data, name)
+            out = self._strip(data, name, logged=logged)
         seen.assert_not_called()
         return out
 
@@ -513,24 +514,27 @@ class AboveTheDecodingSizeTests(_Case):
 
     def test_every_format_just_over_the_size(self):
         heic = make_heic(1, primary=0)
-        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 64 * 48 - 1):
+        with mock.patch.multiple(
+            image_sanitize,
+            _MAX_DECODED_PIXELS=64 * 48 - 1,
+            _MAX_DECODED_BOXED_PIXELS=64 * 48 - 1,
+        ):
             for name, data, kind in (
                 ("a.jpg", make_jpeg(), b"\xff\xda"),
                 ("a.png", make_png(), b"IDAT"),
                 ("a.webp", make_webp(), b"VP8L"),
             ):
                 with self.subTest(name):
-                    out = self._not_decoded(data, name)
+                    out = self._not_decoded(data, name, logged=name != "a.webp")
                     # The picture data is the one that came in: not written again.
                     start = data.index(kind)
                     self.assertIn(data[start : start + 24], out)
             f = _file("a.heic", heic)
             with mock.patch(
-                "origin.views.utils.image_sanitize._clean_heif_picture",
+                "origin.picture_decode.process.decode",
                 side_effect=AssertionError("decoded"),
             ):
-                with self.assertLogs(_LOGGER, level="INFO"):
-                    self.assertTrue(strip_image_metadata(f))
+                self.assertTrue(strip_image_metadata(f))
             self.assertEqual(len(_read(f)), len(heic))
 
     def test_a_picture_of_that_size_exactly_is_written_again(self):
@@ -541,21 +545,137 @@ class AboveTheDecodingSizeTests(_Case):
         with Image.open(io.BytesIO(_read(f))) as im:
             self.assertEqual(im.size, (48, 64))  # the pixels are turned
 
-    def test_one_whose_blocks_cannot_be_taken_out_is_written_again(self):
-        data = make_jpeg()
-        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_PIXELS", 1):
+    def test_one_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
+        side = 10_400
+        claimed = claim_jpeg_size(make_jpeg(), side=side)
+        for label, name, data in (
+            # A segment whose length is too short to be one.
+            ("JPEG", "a.jpg", claimed[:2] + b"\xff\xfe\x00\x00" + claimed[2:]),
+            # No end chunk.
+            ("PNG", "a.png", claim_png_size(make_png(), side=side)[:-12]),
+        ):
+            with self.subTest(label):
+                self.assertIsNone(image_sanitize._WITHOUT_DECODING[label](data))
+                self._kept_without_decoding(data, name)
+
+    def test_a_heic_whose_blocks_cannot_be_taken_out_is_kept_as_uploaded(self):
+        data = make_heic(1, primary=0)
+        with (
+            mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_BOXED_PIXELS", 1),
+            mock.patch("origin.views.utils.image_sanitize.blank_heif_metadata", return_value=None),
+        ):
             with mock.patch.dict(
                 "origin.views.utils.image_sanitize._WITHOUT_DECODING",
-                {"JPEG": mock.Mock(return_value=None)},
+                {"HEIF": mock.Mock(return_value=None)},
             ):
-                out = self._strip_quietly(data)
+                with mock.patch(
+                    "origin.picture_decode.process.decode",
+                    side_effect=AssertionError("decoded"),
+                ) as decode:
+                    self._kept_without_decoding(data, "a.heic")
+        decode.assert_not_called()
+
+    def _kept_without_decoding(self, data: bytes, name: str) -> None:
+        f = _file(name, data)
+        load = ImageFile.ImageFile.load
+        with mock.patch.object(
+            ImageFile.ImageFile, "load", autospec=True, side_effect=load
+        ) as seen:
+            with self.assertLogs(_LOGGER, level="WARNING") as said:
+                self.assertFalse(strip_image_metadata(f))
+        seen.assert_not_called()
+        self.assertIn("_TooLargeToDecode", said.output[0])
+        self.assertEqual(_read(f), data)
+
+
+def _two_colours(orientation: int | None = None, **kwargs) -> bytes:
+    """A 64x32 WebP, red on the left and blue on the right."""
+    picture = Image.new("RGB", (64, 32), (220, 0, 0))
+    picture.paste((0, 0, 220), (32, 0, 64, 32))
+    return _save(picture, "WEBP", exif=_exif(orientation), xmp=_XMP, **kwargs)
+
+
+def _picture_chunks(data: bytes) -> list[bytes]:
+    chunks = image_chunks._webp_file_chunks(data)
+    return [bytes(c) for kind, c in chunks if kind in (b"VP8 ", b"VP8L", b"ALPH")]
+
+
+class WebpTests(SimpleTestCase):
+    """A WebP takes far more memory to decode than the other formats."""
+
+    def _clean(self, data: bytes) -> bytes:
+        f = _file("a.webp", data)
+        self.assertTrue(strip_image_metadata(f))
+        out = _read(f)
         for secret in _SECRETS:
             self.assertNotIn(secret, out)
+        self.assertEqual(f.size, len(out))
+        return out
 
-    def _strip_quietly(self, data: bytes) -> bytes:
-        f = _file("a.jpg", data)
-        self.assertTrue(strip_image_metadata(f))
-        return _read(f)
+    def _not_decoded(self, data: bytes) -> bytes:
+        with mock.patch.object(Image, "open", side_effect=AssertionError("decoded")):
+            return self._clean(data)
+
+    def test_an_upright_one_is_not_decoded(self):
+        see_through = Image.new("RGBA", (64, 32), (220, 0, 0, 90))
+        for label, data in (
+            ("lossy", _two_colours()),
+            ("lossless", _two_colours(lossless=True)),
+            ("tagged upright", _two_colours(1)),
+            ("with alpha", _save(see_through, "WEBP", exif=_exif(), xmp=_XMP)),
+            ("large", claim_webp_size(make_webp(), side=7_000)),
+        ):
+            with self.subTest(label):
+                out = self._not_decoded(data)
+                self.assertEqual(_picture_chunks(out), _picture_chunks(data))
+                self.assertNotIn(b"EXIF", out)
+                self.assertNotIn(b"XMP ", out)
+
+    def test_a_turned_one_is_written_upright(self):
+        # Browsers do not apply the orientation tag of a WebP.
+        out = self._clean(_two_colours(6, lossless=True))
+        with Image.open(io.BytesIO(out)) as im:
+            self.assertEqual(im.size, (32, 64))
+            self.assertNotIn(_ORIENTATION, im.getexif())
+            red, _, blue = im.convert("RGB").getpixel((16, 4))
+            self.assertGreater(red, 150)
+            self.assertLess(blue, 100)
+
+    def test_a_large_turned_one_is_not_decoded_and_keeps_the_tag(self):
+        data = _two_colours(6)
+        with mock.patch("origin.views.utils.image_sanitize._MAX_DECODED_WEBP_PIXELS", 64 * 32 - 1):
+            with mock.patch.object(
+                ImageFile.ImageFile, "load", side_effect=AssertionError("decoded")
+            ):
+                with self.assertLogs(_LOGGER, level="INFO"):
+                    out = self._clean(data)
+        self.assertEqual(_picture_chunks(out), _picture_chunks(data))
+        self.assertEqual(_tags(out), {_ORIENTATION: 6})
+
+    def test_the_size_that_is_still_written_anew(self):
+        # A 12 megapixel camera picture is, one of 16 megapixels is not.
+        self.assertGreaterEqual(image_sanitize._MAX_DECODED_WEBP_PIXELS, 4096 * 3072)
+        self.assertLess(image_sanitize._MAX_DECODED_WEBP_PIXELS, 4608 * 3456)
+
+    def test_one_whose_chunks_do_not_parse_is_written_anew(self):
+        with mock.patch("origin.views.utils.image_sanitize.strip_webp", return_value=None):
+            out = self._clean(_two_colours())
+        self.assertNotIn(b"EXIF", out)
+
+    def test_a_large_one_whose_chunks_do_not_parse_is_not_decoded(self):
+        data = _two_colours()
+        f = _file("a.webp", data)
+        with mock.patch("origin.views.utils.image_sanitize.strip_webp", return_value=None):
+            with mock.patch(
+                "origin.views.utils.image_sanitize._MAX_DECODED_WEBP_PIXELS", 64 * 32 - 1
+            ):
+                with mock.patch.object(
+                    ImageFile.ImageFile, "load", side_effect=AssertionError("decoded")
+                ):
+                    with self.assertLogs(_LOGGER, level="WARNING") as said:
+                        self.assertFalse(strip_image_metadata(f))
+        self.assertIn("_TooLargeToDecode", said.output[0])
+        self.assertEqual(_read(f), data)
 
 
 @override_settings(MEDIA_ROOT=_MEDIA_ROOT)

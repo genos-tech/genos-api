@@ -90,7 +90,8 @@ from functools import reduce
 from operator import or_
 from typing import Any
 
-from django.db.models import CharField, Exists, Max, OuterRef, Q, Value
+from django.db.models import CharField, Exists, JSONField, Max, OuterRef, Q, Value
+from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Concat
 from django.utils import timezone
 
@@ -185,6 +186,20 @@ _RANK = {
 # so both spellings are passed. A chip that carries no `taskId` never matches.
 _CHIP_PATH = '$.** ? (@.type == "hashTask" && ($ids[*] == @.props.taskId))'
 
+# "This body holds some chip": the predicate of the partial indexes of migration 0347, which
+# keep only such rows. A test pins the two to the same expression; if they drift, the indexes
+# are no longer used and every body of a window is walked again.
+HAS_CHIP_SQL = """jsonb_path_exists({column}, '$.** ? (@.type == "hashTask")'::jsonpath)"""
+_CHIP_INDEXED = {
+    ("origin_taskcomments", "comment_body"),
+    ("origin_noteversionmaster", "body"),
+    ("origin_message", "body"),
+}
+# Every chip node of a body, and nothing else of it.
+_CHIP_NODES_SQL = (
+    """jsonb_path_query_array("{table}"."{column}", '$.** ? (@.type == "hashTask")')"""
+)
+
 
 # --------------------------------------------------------------------------- #
 # The window                                                                   #
@@ -271,10 +286,18 @@ def _chip_filter(qs, column: str, task_ids, table: str | None = None) -> Any:
     for i in sorted(task_ids):
         values += [i, str(i)]
     table = table or qs.model._meta.db_table
-    return qs.extra(
-        where=[f'jsonb_path_exists("{table}"."{column}", %s::jsonpath, %s::jsonb)'],
-        params=[_CHIP_PATH, json.dumps({"ids": values})],
-    )
+    where = [f'jsonb_path_exists("{table}"."{column}", %s::jsonpath, %s::jsonb)']
+    if (table, column) in _CHIP_INDEXED:
+        where.insert(0, HAS_CHIP_SQL.format(column=f'"{table}"."{column}"'))
+    return qs.extra(where=where, params=[_CHIP_PATH, json.dumps({"ids": values})])
+
+
+def _chips_only(qs, column: str) -> Any:
+    """`qs` without the body in `column`, with its chip nodes as `chip_nodes` instead: for a
+    reader that only asks which tasks a body points at (`chip_task_ids` answers the same for
+    the nodes as for the whole body). A note version can be a very large body."""
+    sql = _CHIP_NODES_SQL.format(table=qs.model._meta.db_table, column=column)
+    return qs.defer(column).annotate(chip_nodes=RawSQL(sql, [], output_field=JSONField()))
 
 
 def _uuid_text(value: Any) -> str | None:
@@ -374,6 +397,10 @@ class _Reader:
     # The note rule: `(ctx, candidates, exceeded) -> (notes, capped)` (see `_readable_notes`).
     # The line keeps the briefing's rule; a reader of another surface may pass its own.
     readable_notes: Any = None
+    # False for a reader that only counts events (MIP-3854): no text, mention or name is made,
+    # and no body is read unless its chips decide which task an event belongs to. Which events
+    # there are, and whose, is the same either way (a test pins it).
+    words: bool = True
     # `note_id -> task_id` of the notes that belong to `tasks` (found by `_read_task_notes`,
     # used by the marker reader to name them).
     task_notes: dict[int, int] = field(default_factory=dict)
@@ -407,8 +434,7 @@ class _Reader:
 
 def _read_history(rd: _Reader) -> None:
     """1. The task's own history rows (a comment's rows are told once, from the comment)."""
-    activities = rd.pooled(
-        "history",
+    rows = (
         TaskActivity.objects.filter(
             team_id=rd.team,
             task_id__in=rd.ids,
@@ -418,8 +444,31 @@ def _read_history(rd: _Reader) -> None:
         .exclude(action_type__in=_COMMENT_ACTIONS)
         # Nobody to credit for "created it": automation and imports, not news.
         .exclude(actor__isnull=True, action_type=TaskActivityActionType.CREATED)
-        .order_by("-ts_created_at", "-pk"),
+        .order_by("-ts_created_at", "-pk")
     )
+    if not rd.words:
+        columns = ("activity_id", "task_id", "actor_id", "action_type", "ts_created_at")
+        columns += ("new_value",)
+        for row in rd.pooled("history", rows.values_list(*columns, named=True)):
+            kind = briefing._KIND_OF_ACTION.get(row.action_type, "change")
+            if row.action_type == TaskActivityActionType.ASSIGNEE and str(row.new_value) == rd.me:
+                kind = "assigned_to_you"
+            rd.add(
+                row.task_id,
+                Ev(
+                    at=row.ts_created_at,
+                    source="activity",
+                    key=("activity", row.activity_id),
+                    what=kind,
+                    summary="",
+                    actor=row.actor_id,
+                    automated=row.actor_id is None,
+                    via="task",
+                    action=row.action_type,
+                ),
+            )
+        return
+    activities = briefing.history_rows(rows, lambda qs: rd.pooled("history", qs))
     words = briefing.activity_words(rd.ctx, activities, viewer_id=rd.me)
     for row in activities:
         shaped = briefing.activity_event(row, rd.me, words)
@@ -445,38 +494,38 @@ def _read_history(rd: _Reader) -> None:
 def _read_comments(rd: _Reader) -> None:
     """1. The task's comments, and (5) the comments elsewhere that point at it with a chip."""
     ids = rd.ids
-    comment_rows = rd.pooled(
-        "comments",
-        TaskComments.objects.filter(
-            task_id__in=ids,
-            is_deleted=False,
-            ts_sent_at__gte=rd.since,
-            ts_sent_at__lt=rd.until,
-        ).order_by("-ts_sent_at", "-pk"),
+    own_comments = TaskComments.objects.filter(
+        task_id__in=ids,
+        is_deleted=False,
+        ts_sent_at__gte=rd.since,
+        ts_sent_at__lt=rd.until,
     )
+    if not rd.words:
+        own_comments = own_comments.defer("comment_body")
+    comment_rows = rd.pooled("comments", own_comments.order_by("-ts_sent_at", "-pk"))
     # The container of a referencing comment is the task it sits on: the member must open it.
     # That is part of the query, so the pool is cut after it and a comment on a task they
     # cannot open can neither take a slot nor tip the flag (MIP-1195).
-    chip_comments = rd.pooled(
-        "comment_chips",
-        _chip_filter(
-            TaskComments.objects.filter(
-                readable_task_q(rd.ctx, "task__"),
-                is_deleted=False,
-                ts_sent_at__gte=rd.since,
-                ts_sent_at__lt=rd.until,
-            ),
-            "comment_body",
-            ids,
-        ).order_by("-ts_sent_at", "-pk"),
+    pointing = _chip_filter(
+        TaskComments.objects.filter(
+            readable_task_q(rd.ctx, "task__"),
+            is_deleted=False,
+            ts_sent_at__gte=rd.since,
+            ts_sent_at__lt=rd.until,
+        ),
+        "comment_body",
+        ids,
     )
-    source_tasks = rd.access.tasks({c.task_id for c in chip_comments})
+    if not rd.words:
+        pointing = _chips_only(pointing, "comment_body")
+    chip_comments = rd.pooled("comment_chips", pointing.order_by("-ts_sent_at", "-pk"))
+    source_tasks = rd.access.tasks({c.task_id for c in chip_comments}, listing=True)
     # The filter above is the rule of `access`; this keeps the two from ever disagreeing in
     # what is shown.
     chip_comments = [c for c in chip_comments if c.task_id in source_tasks]
     all_comments = comment_rows + chip_comments
     comment_mentions: dict[tuple[int, int], list[str]] = {}
-    if all_comments:
+    if all_comments and rd.words:
         for m in TaskCommentMentionFact.objects.filter(
             task_id__in={c.task_id for c in all_comments},
             comment_id__in={c.comment_id for c in all_comments},
@@ -502,13 +551,13 @@ def _read_comments(rd: _Reader) -> None:
                 what="comment",
                 summary="commented",
                 actor=c.sender_id,
-                text=_snippet(body_text(c.comment_body)),
+                text=_snippet(body_text(c.comment_body)) if rd.words else "",
                 via="task",
                 mentions=comment_mentions.get((c.task_id, c.comment_id), []),
             ),
         )
     for c in chip_comments:
-        for target in chip_task_ids(c.comment_body) & set(ids):
+        for target in chip_task_ids(c.comment_body if rd.words else c.chip_nodes) & set(ids):
             rd.add(
                 target,
                 Ev(
@@ -518,7 +567,7 @@ def _read_comments(rd: _Reader) -> None:
                     what="comment",
                     summary="commented on another task and pointed at this one",
                     actor=c.sender_id,
-                    text=_snippet(body_text(c.comment_body)),
+                    text=_snippet(body_text(c.comment_body)) if rd.words else "",
                     via="chip",
                     mentions=comment_mentions.get((c.task_id, c.comment_id), []),
                     extra={"from_task": source_tasks[c.task_id].display_id},
@@ -597,12 +646,11 @@ def _read_task_notes(rd: _Reader) -> None:
     newest first, the member's notes among them are kept (at most `MAX_NOTES_CHECKED`), and only
     then are their versions read, so no note they cannot open takes a slot or a flag."""
     ids = rd.ids
-    task_notes = {
-        n.note_id: n.task_id
-        for n in TaskNoteMaster.objects.filter(team_id=rd.team, task_id__in=ids).only(
+    task_notes = dict(
+        TaskNoteMaster.objects.filter(team_id=rd.team, task_id__in=ids).values_list(
             "note_id", "task_id"
         )
-    }
+    )
     rd.task_notes = task_notes
     in_window = NoteVersionMaster.objects.filter(
         team_id=rd.team, ts_updated_at__gte=rd.since, ts_updated_at__lt=rd.until
@@ -631,17 +679,17 @@ def _read_task_notes(rd: _Reader) -> None:
     if notes:
         of_those = reduce(or_, (Q(note_type=t, note_id=i) for t, i in notes))
         if task_notes:
-            for v in rd.pooled(
-                "note_versions",
-                in_window.filter(of_those, note_type=2, note_id__in=list(task_notes)).order_by(
-                    "-ts_updated_at", "-pk"
-                ),
-            ):
+            of_tasks = in_window.filter(of_those, note_type=2, note_id__in=list(task_notes))
+            if not rd.words:
+                of_tasks = of_tasks.defer("body")
+            for v in rd.pooled("note_versions", of_tasks.order_by("-ts_updated_at", "-pk")):
                 versions.append((v, "note_task", {task_notes[v.note_id]}))
-        for v in rd.pooled(
-            "note_chips", chip_versions.filter(of_those).order_by("-ts_updated_at", "-pk")
-        ):
-            versions.append((v, "chip", chip_task_ids(v.body) & set(ids)))
+        pointing = chip_versions.filter(of_those)
+        if not rd.words:
+            pointing = _chips_only(pointing, "body")
+        for v in rd.pooled("note_chips", pointing.order_by("-ts_updated_at", "-pk")):
+            found = chip_task_ids(v.body if rd.words else v.chip_nodes)
+            versions.append((v, "chip", found & set(ids)))
     for v, via, targets in sorted(
         versions, key=lambda t: (t[0].ts_updated_at, t[0].pk), reverse=True
     ):
@@ -666,7 +714,7 @@ def _read_task_notes(rd: _Reader) -> None:
                     via=via,
                     # What the version says, bounded like a comment's text: read now, through
                     # the access check above, never stored. The renderer fences it.
-                    text=_snippet(body_text(v.body)),
+                    text=_snippet(body_text(v.body)) if rd.words else "",
                     extra={
                         "note": wrap_workspace_content(note.title or ""),
                         "note_type": _NOTE_NAMES[v.note_type],
@@ -722,7 +770,7 @@ def _read_messages(rd: _Reader) -> None:
     message_ids = {m.pk for m, _via, _t in messages}
     message_mentions: dict[Any, list[str]] = {}
     message_reactions: list[MessageReaction] = []
-    if message_ids:
+    if message_ids and rd.words:
         for mm in MessageMention.objects.filter(message_id__in=message_ids).order_by(
             "ts_created_at", "pk"
         ):
@@ -733,6 +781,7 @@ def _read_messages(rd: _Reader) -> None:
                 message_mentions[m.pk] = keep(
                     message_mentions[m.pk], team_id=m.channel.team_id, body=m.body
                 )
+    if message_ids:
         message_reactions = rd.pooled(
             "message_reactions",
             MessageReaction.objects.filter(
@@ -759,7 +808,7 @@ def _read_messages(rd: _Reader) -> None:
                     else "mentioned this task in a message"
                 ),
                 actor=m.sender_id,
-                text=_snippet(message_text(m)),
+                text=_snippet(message_text(m)) if rd.words else "",
                 via=via,
                 mentions=message_mentions.get(m.pk, []),
                 extra={"chat": wrap_workspace_content(m.channel.title or "")}
@@ -804,6 +853,7 @@ def _read_tasks(
     since: datetime,
     until: datetime,
     skip: frozenset[str] = frozenset(),
+    words: bool = True,
 ) -> _Read:
     """Every event of every source for `tasks` (all of them already openable by the member),
     keyed by task. One query per source for the whole set. The sources are read in this order
@@ -818,6 +868,7 @@ def _read_tasks(
         since=since,
         until=until,
         read=_Read(events={i: {} for i in tasks}),
+        words=words,
     )
     _read_history(rd)
     _read_comments(rd)
@@ -838,13 +889,14 @@ def read_events(
     since: datetime,
     until: datetime,
     skip: frozenset[str] = frozenset(),
+    words: bool = True,
 ) -> tuple[dict[int, list[Ev]], bool]:
     """Every event of every source for `tasks` in `[since, until)`, by task, under the rules of
     a line (MIP-1084 counts them per day with the very same attachment and access rules, so the
     two cannot drift). `tasks` must already be ones the member may open (`access.tasks`).
     The second value is True when a source hit its read cap: the events are then a floor.
-    `skip`: see `_read_tasks`."""
-    read = _read_tasks(ctx, access, tasks, since, until, skip)
+    `skip`: see `_read_tasks`. `words=False` is for a caller that only counts (`_Reader.words`)."""
+    read = _read_tasks(ctx, access, tasks, since, until, skip, words)
     return (
         {task_id: list(found.values()) for task_id, found in read.events.items()},
         read.pool_capped or read.notes_capped,

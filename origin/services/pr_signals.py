@@ -10,14 +10,12 @@ the PR's AUTHOR what happened to their PR, through the same existing surfaces (a
                       failure / error, on the head commit of an open PR
   approved and green  an approval and settled green CI on the head commit, whichever came last
 
-This module decides; `pr_needs_you` writes. Only the App webhook sends these events (the legacy
-per-repo hook subscribes to `pull_request`, `issue_comment` and `pull_request_review_comment`), and
-the endpoint has already verified the signature, resolved the installation and passed the TEAMS
+This module decides; `pr_needs_you` writes. The App webhook sends these events, and the endpoint has already verified the signature, resolved the installation and passed the TEAMS
 LINKED to it as `team_ids`: an unlinked team is never in that list, so it gets nothing. Whatever a
 payload says about people or repositories is used only inside those teams.
 
 NO GITHUB READER, NO LOOKUP. `reader` is `pr_signal_reader.InstallationReader` (installation token
-narrowed to the repo, read only). Without one (the legacy hook), review signals are still written
+narrowed to the repo, read only). Without one, review signals are still written
 from the payload, but nothing that needs GitHub is: no "ready" and no CI signals.
 
 COST. A CI event does nothing at all, and makes no GitHub call, unless the repo has an open PR linked

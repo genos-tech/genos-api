@@ -32,7 +32,7 @@ from origin.models.common.team_models import TeamMembers
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
-from origin.models.project.prj_models import ProjectLabel, ProjectMembers
+from origin.models.project.prj_models import ProjectLabel, ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import (
     MilestoneAssignees,
     MilestoneFolder,
@@ -48,6 +48,7 @@ from origin.search_engine.agent.acl import (
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.services.channel_scope import can_read_chat
+from origin.services.task_fields import TASK_BODY_FIELDS
 from origin.views.utils.note_folder_role import get_folder_role
 from origin.views.utils.note_role import NOTE_TYPE_CHAT, NOTE_TYPE_PERSONAL, NOTE_TYPE_TASK
 from origin.views.utils.scope_guards import (
@@ -72,7 +73,12 @@ class LabelAccess:
     caller's project memberships so a bulk card costs one query, not one per
     row."""
 
-    def __init__(self, ctx: ToolContext) -> None:
+    def __init__(self, ctx: ToolContext, *, remember_tasks: bool = False) -> None:
+        # `remember_tasks`: a task row read with `listing=True` is read once for this object's
+        # life. Only for one read that writes no task (the briefing): a long-lived caller would
+        # keep a row that has since changed.
+        self._listed: dict[int, TaskMaster | None] | None = {} if remember_tasks else None
+        self._listed_projects: dict[int, ProjectMaster] = {}
         self.team_id = str(ctx.team_id or "")
         self.user_id = str(ctx.user_id or "")
         self._member_project_ids: set[int] | None = None
@@ -147,19 +153,47 @@ class LabelAccess:
             or self._owns_project(task.project)
         )
 
-    def tasks(self, raw_ids: Iterable[Any]) -> dict[int, TaskMaster]:
+    def tasks(self, raw_ids: Iterable[Any], *, listing: bool = False) -> dict[int, TaskMaster]:
         """`task_id → task` for the ids in `raw_ids` the caller may read, in
-        one query. Junk and unreadable ids are left out."""
+        one query. Junk and unreadable ids are left out.
+
+        `listing` is for a caller that reads many tasks and shows none of `TASK_BODY_FIELDS`:
+        those columns are not read, and neither is the milestone row. Who may read what is the
+        same."""
         ids = {i for i in map(_as_int, raw_ids) if i is not None}
         if not ids or not self.usable:
             return {}
-        return {
-            t.task_id: t
-            for t in TaskMaster.objects.select_related("project", "milestone").filter(
-                task_id__in=ids
-            )
-            if self.task_readable(t)
-        }
+        if listing and self._listed is not None:
+            missing = ids - set(self._listed)
+            if missing:
+                # Remembered only once the read has worked: a failed one that a caller survives
+                # must not leave the tasks looking unreadable for the rest of its life.
+                found = self._read_tasks(missing, listing=True)
+                self._listed.update(dict.fromkeys(missing) | found)
+            return {i: task for i in ids if (task := self._listed[i]) is not None}
+        return self._read_tasks(ids, listing=listing)
+
+    def _read_tasks(self, ids: set[int], *, listing: bool) -> dict[int, TaskMaster]:
+        rows = TaskMaster.objects.filter(task_id__in=ids)
+        if listing and self._listed is not None:
+            rows = self._with_shared_projects(rows.defer(*TASK_BODY_FIELDS))
+        elif listing:
+            rows = rows.select_related("project").defer(*TASK_BODY_FIELDS)
+        else:
+            rows = rows.select_related("project", "milestone")
+        return {t.task_id: t for t in rows if self.task_readable(t)}
+
+    def _with_shared_projects(self, rows) -> list[TaskMaster]:
+        """`rows` with one project object per project, not one per task: a briefing names
+        thousands of tasks in a handful of projects (MIP-3854)."""
+        rows = list(rows)
+        held = self._listed_projects
+        if missing := {t.project_id for t in rows if t.project_id} - set(held):
+            held.update(ProjectMaster.objects.in_bulk(missing))
+        for task in rows:
+            if task.project_id in held:
+                task.project = held[task.project_id]
+        return rows
 
     def task(self, raw: Any) -> TaskMaster | None:
         return self.tasks([raw]).get(_as_int(raw))

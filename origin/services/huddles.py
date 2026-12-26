@@ -44,6 +44,7 @@ from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import (
     BigIntegerField,
@@ -66,11 +67,11 @@ from origin.models.chat.huddle_models import (
     HuddleParticipant,
     HuddleUsage,
 )
-from origin.models.chat.unified_models import Channel, ChannelDirectPair
+from origin.models.chat.unified_models import Channel, ChannelDirectPair, ChannelKind
 from origin.models.common.team_models import TeamMaster
-from origin.services import huddle_connections, livekit
+from origin.services import block_effects, huddle_connections, huddle_notices, livekit
 from origin.services.livekit import LEAST_SECONDS, MAX_PARTICIPANTS
-from origin.services.realtime_push import push_huddle
+from origin.services.realtime_push import push_huddle, push_huddle_dismissed
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,28 @@ def enabled() -> bool:
 
 
 # --- Who may be in ---------------------------------------------------------------------------
+#
+# A pilot can limit huddles to some teams (`HUDDLES_ONLY_TEAMS`, MIP-3703): a chat of one of those
+# teams, for a member of one of them. It limits who is let in and who is shown the calls, nothing
+# else: what LiveKit tells us and the repair count and end every call as before.
+
+
+def team_has_huddles(team_id) -> bool:
+    only = settings.HUDDLES_ONLY_TEAMS
+    return only is None or team_id in only
+
+
+def has_huddles(user_id) -> bool:
+    """Whether this person has huddles at all. While they are limited to some teams, only the members
+    and owners of those have them: a guest from another team does not."""
+    only = settings.HUDDLES_ONLY_TEAMS
+    if only is None:
+        return True
+    # Imported here for the reason given in `_member_q`.
+    from origin.views.utils.scope_guards import on_team_q  # noqa: PLC0415
+
+    teams = TeamMaster.objects.filter(pk__in=only, is_deleted=False)
+    return teams.filter(on_team_q(OuterRef("pk"), user_id)).exists()
 
 
 def chats_with_calls():
@@ -158,8 +181,12 @@ def describe(huddle, people) -> dict:
 
 def live_huddles(user_id) -> list[dict]:
     """The huddles with someone in them, in the chats `user_id` is a member of. Two queries, however
-    many chats, huddles or people."""
+    many chats, huddles or people. The caller has checked `has_huddles`.
+
+    `ageSeconds` is by the server's clock, so a page knows how much ringing is left (MIP-3895)."""
     chats = chats_with_calls().filter(_member_q(user_id))
+    if settings.HUDDLES_ONLY_TEAMS is not None:
+        chats = chats.filter(team_id__in=settings.HUDDLES_ONLY_TEAMS)
     present = HuddleParticipant.objects.filter(present=True).order_by("joined_at", "pk")
     rows = (
         Huddle.objects.filter(
@@ -169,7 +196,105 @@ def live_huddles(user_id) -> list[dict]:
         .prefetch_related(Prefetch("participants", queryset=present, to_attr="now_in"))
         .order_by("started_at", "pk")
     )
-    return [describe(h, [_person(p) for p in h.now_in]) for h in rows if h.now_in]
+    now = timezone.now()
+    return [
+        {
+            **describe(h, [_person(p) for p in h.now_in]),
+            "ageSeconds": max(0, int((now - h.started_at).total_seconds())),
+        }
+        for h in rows
+        if h.now_in
+    ]
+
+
+# --- Ringing (MIP-3895) ------------------------------------------------------------------------
+#
+# A huddle in a direct message rings the other person. One that they did not come into is "missed":
+# read from the rows there are, so nothing new is stored. What a person declined or closed is kept
+# in the cache: losing it shows a missed notice once more.
+
+MISSED_FOR = timedelta(hours=24)
+MISSED_LIMIT = 5
+DISMISSED_SECONDS = 48 * 60 * 60
+
+
+def _dismissed_key(huddle_id, user_id) -> str:
+    return f"huddle-dismissed:{huddle_id}:{user_id}"
+
+
+def dismissed_ids(user_id, huddle_ids) -> list[str]:
+    """Those of these huddles that the person declined, or closed the notice of."""
+    keys = {_dismissed_key(huddle_id, user_id): str(huddle_id) for huddle_id in huddle_ids}
+    return [keys[key] for key in cache.get_many(list(keys))] if keys else []
+
+
+def been_in(user_id, huddle_ids) -> list[str]:
+    """Those of these running huddles that the person was in together with somebody who is still
+    there: it is not calling them, and they did not miss it."""
+    with_somebody = HuddleParticipant.objects.filter(
+        huddle_id=OuterRef("huddle_id"), present=True, connected_at__lte=OuterRef("left_at")
+    )
+    rows = HuddleParticipant.objects.filter(
+        Exists(with_somebody),
+        user_id=user_id,
+        huddle_id__in=list(huddle_ids),
+        present=False,
+        left_at__isnull=False,
+    )
+    return [str(huddle_id) for huddle_id in rows.values_list("huddle_id", flat=True)]
+
+
+def dismiss(huddle_id, user_id, device_id=None) -> bool:
+    """ "Not now", or closing a missed notice. False when the person may not see this huddle."""
+    huddle = Huddle.objects.filter(pk=huddle_id).first()
+    if huddle is None or not team_has_huddles(huddle.team_id):
+        return False
+    if not chats_with_calls().filter(_member_q(user_id), pk=huddle.channel_id).exists():
+        return False
+    cache.set(_dismissed_key(huddle.pk, user_id), 1, DISMISSED_SECONDS)
+    push_huddle_dismissed(user_id, huddle.pk)
+    huddle_notices.acted_on(huddle.pk, user_id, device_id)
+    huddle_notices.declined(huddle.pk, user_id)
+    return True
+
+
+def missed_huddles(user_id) -> list[dict]:
+    """The direct-message huddles of the last day that ended without `user_id`, newest first. Never
+    one from a person they block.
+
+    One that everybody has left counts as ended: LiveKit keeps its room a moment, and a page that
+    opens then must not find nothing."""
+    chats = chats_with_calls().filter(_member_q(user_id), kind=ChannelKind.DM)
+    if settings.HUDDLES_ONLY_TEAMS is not None:
+        chats = chats.filter(team_id__in=settings.HUDDLES_ONLY_TEAMS)
+    came = HuddleParticipant.objects.filter(huddle_id=OuterRef("pk"), joined_at__isnull=False)
+    theirs = came.exclude(user_id=user_id)
+    if blocked := block_effects.blocked_ids(user_id):
+        theirs = theirs.exclude(user_id__in=blocked)
+    somebody = HuddleParticipant.objects.filter(huddle_id=OuterRef("pk"), present=True)
+    rows = list(
+        Huddle.objects.filter(
+            Q(ended_at__isnull=False) | ~Exists(somebody),
+            ~Exists(came.filter(user_id=user_id)),
+            Exists(theirs),
+            started_at__gte=timezone.now() - MISSED_FOR,
+            channel_id__in=chats.values("id"),
+        )
+        .annotate(caller=Subquery(theirs.order_by("joined_at", "pk").values("user_id")[:1]))
+        .order_by("-started_at", "pk")
+        .values("pk", "channel_id", "caller", "ended_at")[:MISSED_LIMIT]
+    )
+    hidden = set(dismissed_ids(user_id, [row["pk"] for row in rows]))
+    return [
+        {
+            "huddleId": str(row["pk"]),
+            "channelId": str(row["channel_id"]),
+            "callerId": str(row["caller"]),
+            "endedAt": row["ended_at"] or timezone.now(),
+        }
+        for row in rows
+        if str(row["pk"]) not in hidden
+    ]
 
 
 # --- Limits ----------------------------------------------------------------------------------
@@ -353,6 +478,16 @@ def _open_huddle(channel) -> Huddle | None:
     return Huddle.objects.filter(channel=channel, ended_at__isnull=True).first()
 
 
+def _close_emptied_call(channel) -> None:
+    """A direct message called again after everybody left is a new call, with its own huddle: it
+    rings, and it can be missed. LiveKit keeps the old room a moment, and closes it itself."""
+    if channel.kind != ChannelKind.DM:
+        return
+    huddle = _open_huddle(channel)
+    if huddle and huddle.started_at and not huddle.participants.filter(present=True).exists():
+        end_huddle(huddle.pk, at=timezone.now())
+
+
 def _open_or_new(channel) -> Huddle | None:
     """The chat's huddle, made when there is none. Of two people who start at once, the database lets
     one row in and the other person reads it. None when that one ended in between."""
@@ -380,6 +515,7 @@ def join(channel, user) -> Joined:
             "huddle_too_many_connections", "You joined too often. Try again in a minute.", 429
         )
     _check_minutes(channel.team)
+    _close_emptied_call(channel)
     for _ in range(3):  # a huddle can end between reading it and joining it
         huddle = _open_or_new(channel)
         if huddle is None:
@@ -419,6 +555,27 @@ def join(channel, user) -> Joined:
             people=_people(huddle),
         )
     raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
+
+
+# --- Staying ---------------------------------------------------------------------------------
+
+
+@transaction.atomic
+def stay(huddle_id, user_id) -> bool:
+    """ "Stay", from somebody who is alone: the time until `huddle_repair` ends the call for that
+    starts again (MIP-3704). False when they are not in this call. Only `alone_since` moves: how long
+    a call may run and the month's minutes are counted as before."""
+    huddle = _locked(huddle_id)
+    if huddle is None or not team_has_huddles(huddle.team_id):
+        return False
+    mine = huddle.participants.filter(user_id=user_id, present=True)
+    if not with_allowed(mine).filter(allowed=True).exists():
+        return False
+    # Only when we count one person as in: a time written on a call of several would end it later.
+    if huddle.alone_since:
+        huddle.alone_since = timezone.now()
+        huddle.save(update_fields=["alone_since"])
+    return True
 
 
 # --- What LiveKit tells us -------------------------------------------------------------------
@@ -591,7 +748,14 @@ def apply_connection(
         huddle.started_at = since
     huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
     if row.present != was_in:
-        _told(huddle, STARTED if first else UPDATED, _people(huddle), until or since)
+        people = _people(huddle)
+        _told(huddle, STARTED if first else UPDATED, people, until or since)
+        if first:
+            huddle_notices.started(huddle.pk, row.user_id)
+        elif row.present:
+            huddle_notices.answered(huddle.pk, row.user_id)
+        elif not people:
+            huddle_notices.nobody_left(huddle.pk)
     _save_spent(spent)
     if too_often:
         _stop_after_commit(row.user_id)
@@ -633,6 +797,7 @@ def end_huddle(huddle_id, *, at, room_sid=None, alone_since_before=None) -> bool
     huddle.save(update_fields=["ended_at", "alone_since", "participant_seconds"])
     if huddle.started_at:
         push_huddle(ENDED, huddle, [])
+        huddle_notices.nobody_left(huddle.pk)
     _save_spent(spent)
     return True
 

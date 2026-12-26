@@ -94,8 +94,15 @@ class RetentionTests(HuddleMixin, BaseAPITestCase):
         ended = timezone.now() - timedelta(days=days)
         Huddle.objects.update(**{"created_at": ended, "ended_at": ended, **fields})
 
-    def test_no_period_is_approved_so_everything_is_kept(self):
-        self.assertIsNone(self.policy.approved_days)
+    def test_the_approved_period_is_ninety_days_after_the_huddle_ended(self):
+        self.assertEqual(self.policy.approved_days, 90)
+        self._ended(89)
+        self.assertEqual(self._run(self.policy.approved_days).changed, 0)
+        self._ended(91)
+        self.assertEqual(self._run(self.policy.approved_days).changed, 1)
+
+    def test_without_the_variable_everything_is_kept(self):
+        """The approved period is never a default: only `RETENTION_HUDDLES_DAYS` deletes."""
         self._ended(5000)
         with mock.patch.dict("os.environ"):
             __import__("os").environ.pop("RETENTION_HUDDLES_DAYS", None)

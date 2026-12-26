@@ -1,4 +1,3 @@
-
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -153,9 +152,7 @@ class TestProjectViews(TestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 201)
-        self.assertTrue(
-            ProjectMembers.objects.filter(project=project, attendee=self.user).exists()
-        )
+        self.assertTrue(ProjectMembers.objects.filter(project=project, attendee=self.user).exists())
 
     def test_join_project_duplicate(self):
         project = ProjectMaster.objects.create(

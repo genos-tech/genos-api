@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import io
 
+import pillow_heif
 from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand
 from PIL import Image
 
-from origin.views.utils import image_sanitize  # noqa: F401  (registers the HEIC opener)
+from origin.services.media_storage import SMALL_ROOT
 
 _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
 _GPS_IFD = 0x8825
@@ -37,6 +38,9 @@ def _walk(storage, path: str = ""):
     for name in files:
         yield f"{path}/{name}" if path else name
     for name in dirs:
+        # The smaller copies of pictures are not uploads, and carry no metadata.
+        if not path and name == SMALL_ROOT:
+            continue
         yield from _walk(storage, f"{path}/{name}" if path else name)
 
 
@@ -53,6 +57,7 @@ class Command(BaseCommand):
         parser.add_argument("--limit", type=int, default=_DEFAULT_LIMIT)
 
     def handle(self, *args, **options):
+        pillow_heif.register_heif_opener()  # this command reads HEIC files itself
         limit = max(1, options["limit"])
         scanned = with_gps = unreadable = 0
         truncated = False

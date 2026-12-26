@@ -320,7 +320,9 @@ class TestChatChunker(BaseAPITestCase):
 
     def test_soft_deleted_message_excluded(self):
         self._msg(seq=1, body=_bn("kept"))
-        self._msg(seq=2, body=_bn("gone"), deleted_at=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
+        self._msg(
+            seq=2, body=_bn("gone"), deleted_at=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+        )
         chunks = list(iter_dm_chunks())[0].chunks
         self.assertEqual([c.search_text for c in chunks], ["kept"])
 
@@ -356,7 +358,8 @@ class TestChatChunker(BaseAPITestCase):
         self.assertEqual(types.count("chat_thread_window"), 1)
 
         anchor = next(
-            c for c in thread_batch.chunks
+            c
+            for c in thread_batch.chunks
             if c.chunk_type == "chat_message" and c.chat_message_id == str(root.id)
         )
         self.assertEqual(
@@ -394,9 +397,7 @@ class TestChatChunker(BaseAPITestCase):
         project = ProjectMaster.objects.create(
             team=self.team, project_name="LinkProj", owner=self.user
         )
-        task = TaskMaster.objects.create(
-            team=self.team, project=project, title="T", status="open"
-        )
+        task = TaskMaster.objects.create(team=self.team, project=project, title="T", status="open")
         self._msg(seq=1, body=_bn("see task"), task=task)
         c = list(iter_dm_chunks())[0].chunks[0]
         self.assertEqual(c.related_entity_ids, [f"task:{task.task_id}"])
@@ -525,9 +526,7 @@ class TestTaskChunker(BaseAPITestCase):
             chat_type=CHAT_TYPE_DM,
             chat_id="chan-uuid",
         )
-        child_batch = next(
-            b for b in iter_task_chunks() if b.entity_id == f"task:{child.task_id}"
-        )
+        child_batch = next(b for b in iter_task_chunks() if b.entity_id == f"task:{child.task_id}")
         related = child_batch.chunks[0].related_entity_ids
         self.assertIn("dm:chan-uuid", related)
         self.assertIn(f"task:{parent.task_id}", related)
@@ -641,9 +640,7 @@ class TestMilestoneChunker(BaseAPITestCase):
         old = self._ms(title="Old MS")
         new = self._ms(title="New MS")
         stale_ts = dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc)
-        MilestoneMaster.objects.filter(milestone_id=old.milestone_id).update(
-            ts_updated_at=stale_ts
-        )
+        MilestoneMaster.objects.filter(milestone_id=old.milestone_id).update(ts_updated_at=stale_ts)
         since = dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc)
         ids = {b.entity_id for b in iter_milestone_chunks(since=since)}
         self.assertIn(f"milestone:{new.milestone_id}", ids)
@@ -722,9 +719,7 @@ class TestThreadSummaryChunker(BaseAPITestCase):
         c = batches[0].chunks[0]
         self.assertEqual(c.entity_type, "thread_summary")
         self.assertEqual(c.chunk_type, "thread_summary")
-        self.assertEqual(
-            c.entity_id, f"thread_summary:{ts.chat_type}:{ts.chat_id}:{ts.thread_id}"
-        )
+        self.assertEqual(c.entity_id, f"thread_summary:{ts.chat_type}:{ts.chat_id}:{ts.thread_id}")
         self.assertEqual(c.search_text, "A concise summary.")
         self.assertEqual(c.acl_user_ids, [str(self.user.id)])
         self.assertEqual(c.chat_type, "dm")
@@ -817,8 +812,11 @@ class TestNoteChunker(BaseAPITestCase):
             team=self.team, owner=self.user, title="Shared", body=_bn("x")
         )
         NotePermissionMaster.objects.create(
-            team=self.team, user=self.user2, note_id=note.note_id,
-            note_type=NOTE_TYPE_PERSONAL, role_id=3,
+            team=self.team,
+            user=self.user2,
+            note_id=note.note_id,
+            note_type=NOTE_TYPE_PERSONAL,
+            role_id=3,
         )
         c = list(iter_personal_note_chunks())[0].chunks[0]
         self.assertEqual(set(c.acl_user_ids), {str(self.user.id), str(self.user2.id)})
@@ -849,12 +847,14 @@ class TestNoteChunker(BaseAPITestCase):
             team=self.team, project_name="TN chunk proj", owner=self.user
         )
         ProjectMembers.objects.create(team=self.team, project=project, attendee=self.user2)
-        task = TaskMaster.objects.create(
-            team=self.team, project=project, title="T", status="open"
-        )
+        task = TaskMaster.objects.create(team=self.team, project=project, title="T", status="open")
         note = TaskNoteMaster.objects.create(
-            team=self.team, owner=self.user, project=project, task=task,
-            title="Task note", body=_bn("body"),
+            team=self.team,
+            owner=self.user,
+            project=project,
+            task=task,
+            title="Task note",
+            body=_bn("body"),
         )
         c = list(iter_task_note_chunks())[0].chunks[0]
         self.assertEqual(c.note_type, "task")
@@ -919,12 +919,14 @@ class TestNoteSummaryChunker(BaseAPITestCase):
             team=self.team, project_name="NSTaskProj", owner=self.user
         )
         ProjectMembers.objects.create(team=self.team, project=project, attendee=self.user)
-        task = TaskMaster.objects.create(
-            team=self.team, project=project, title="T", status="open"
-        )
+        task = TaskMaster.objects.create(team=self.team, project=project, title="T", status="open")
         note = TaskNoteMaster.objects.create(
-            team=self.team, owner=self.user, project=project, task=task,
-            title="Task summary note", body=_bn("x"),
+            team=self.team,
+            owner=self.user,
+            project=project,
+            task=task,
+            title="Task summary note",
+            body=_bn("x"),
         )
         NoteSummary.objects.create(
             team_id=str(self.team.team_id),
@@ -944,8 +946,14 @@ class TestNoteSummaryChunker(BaseAPITestCase):
         ChannelMember.objects.create(channel=dm, user=self.user)
         thread_root = uuid.uuid4()
         note = ChatNoteMaster.objects.create(
-            team=self.team, owner=self.user, chat_type=CHAT_TYPE_DM, channel=dm,
-            is_thread=True, thread_root_id=thread_root, title="Chat summary note", body=_bn("x"),
+            team=self.team,
+            owner=self.user,
+            chat_type=CHAT_TYPE_DM,
+            channel=dm,
+            is_thread=True,
+            thread_root_id=thread_root,
+            title="Chat summary note",
+            body=_bn("x"),
         )
         NoteSummary.objects.create(
             team_id=str(self.team.team_id),
@@ -1043,8 +1051,12 @@ class TestCitationResolver(BaseAPITestCase):
         )
         ProjectMembers.objects.create(team=self.team, project=project, attendee=self.user2)
         task = TaskMaster.objects.create(
-            team=self.team, project=project, title="Hidden", status="open",
-            assignee=self.user2, reporter=self.user2,
+            team=self.team,
+            project=project,
+            title="Hidden",
+            status="open",
+            assignee=self.user2,
+            reporter=self.user2,
         )
         out = self._resolve(f"[task:{task.task_id}]")
         self.assertEqual(out, [])
@@ -1113,12 +1125,14 @@ class TestCitationResolver(BaseAPITestCase):
             team=self.team, project_name="CitTaskNoteProj", owner=self.user
         )
         ProjectMembers.objects.create(team=self.team, project=project, attendee=self.user)
-        task = TaskMaster.objects.create(
-            team=self.team, project=project, title="T", status="open"
-        )
+        task = TaskMaster.objects.create(team=self.team, project=project, title="T", status="open")
         note = TaskNoteMaster.objects.create(
-            team=self.team, owner=self.user, project=project, task=task,
-            title="Task note", body=_bn("x"),
+            team=self.team,
+            owner=self.user,
+            project=project,
+            task=task,
+            title="Task note",
+            body=_bn("x"),
         )
         out = self._resolve(f"[note:task:{note.note_id}]")
         self.assertEqual(len(out), 1)
@@ -1133,8 +1147,14 @@ class TestCitationResolver(BaseAPITestCase):
         ChannelMember.objects.create(channel=dm, user=self.user)
         thread_root = uuid.uuid4()
         note = ChatNoteMaster.objects.create(
-            team=self.team, owner=self.user, chat_type=CHAT_TYPE_DM, channel=dm,
-            is_thread=True, thread_root_id=thread_root, title="Chat note", body=_bn("x"),
+            team=self.team,
+            owner=self.user,
+            chat_type=CHAT_TYPE_DM,
+            channel=dm,
+            is_thread=True,
+            thread_root_id=thread_root,
+            title="Chat note",
+            body=_bn("x"),
         )
         out = self._resolve(f"[note:chat:{note.note_id}]")
         self.assertEqual(len(out), 1)
@@ -1149,8 +1169,13 @@ class TestCitationResolver(BaseAPITestCase):
         dm = Channel.objects.create(team=self.team, kind=CHAT_TYPE_DM)
         ChannelMember.objects.create(channel=dm, user=self.user2)  # not self.user
         note = ChatNoteMaster.objects.create(
-            team=self.team, owner=self.user2, chat_type=CHAT_TYPE_DM, channel=dm,
-            is_thread=False, title="Hidden chat note", body=_bn("x"),
+            team=self.team,
+            owner=self.user2,
+            chat_type=CHAT_TYPE_DM,
+            channel=dm,
+            is_thread=False,
+            title="Hidden chat note",
+            body=_bn("x"),
         )
         out = self._resolve(f"[note:chat:{note.note_id}]")
         self.assertEqual(out, [])
@@ -1269,9 +1294,7 @@ class TestCitationResolver(BaseAPITestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["kind"], "milestone")
         # No backing task -> task_id resolves to None.
-        self.assertEqual(
-            out[0]["args"], (m.milestone_id, "Assigned MS", project.project_id, None)
-        )
+        self.assertEqual(out[0]["args"], (m.milestone_id, "Assigned MS", project.project_id, None))
 
     def test_milestone_not_visible_filtered_out(self):
         project = ProjectMaster.objects.create(

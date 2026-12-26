@@ -33,7 +33,13 @@ from origin.models.chat.unified_models import (
     Pin,
     ReadCursor,
 )
-from origin.services import inbox_via, message_mention_view, message_tombstone, message_via
+from origin.services import (
+    direct_chat_host,
+    inbox_via,
+    message_mention_view,
+    message_tombstone,
+    message_via,
+)
 from origin.services.member_roles import channel_role_to_member_role
 from origin.services.mention_extractor import extract_mention_group_ids
 
@@ -295,7 +301,9 @@ class MessageSerializer(serializers.ModelSerializer):
         )
         meta = data.get("metadata")
         if isinstance(meta, dict) and message_via.KEY in meta:
-            data["metadata"] = message_via.for_wire(meta)
+            meta = data["metadata"] = message_via.for_wire(meta)
+        if isinstance(meta, dict) and direct_chat_host.AWAY_KEY in meta:
+            data["metadata"] = {k: v for k, v in meta.items() if k != direct_chat_host.AWAY_KEY}
         if instance.deleted_at is not None:
             # A deleted message is a tombstone with no text (MIP-1784). The delete clears the
             # stored text; this is the second defence, for a row deleted before that did and
@@ -516,6 +524,10 @@ class ChannelSerializer(serializers.ModelSerializer):
         with the team already in hand) the owning team is named for any
         external chat.
         """
+        # A direct chat is its two people's, not a team's room: a list of another team they
+        # share has it as its own (MIP-3721).
+        if obj.kind == ChannelKind.DM:
+            return None
         viewer_team_id = self.context.get("viewer_team_id")
         if viewer_team_id:
             if str(obj.team_id) == str(viewer_team_id):
@@ -801,6 +813,10 @@ class ActivitySerializer(serializers.ModelSerializer):
             meta = data["meta"] = {k: v for k, v in meta.items() if k != _TASK_URL}
         if instance.id in links:
             data["meta"] = {**(meta or {}), _TASK_URL: links[instance.id]}
+        # A list of one team's feed: a direct chat's row is filed under the team the chat was
+        # started in, and is this team's here (MIP-3721).
+        if feed_team_id := self.context.get("feed_team_id"):
+            data["teamId"] = feed_team_id
         return data
 
 

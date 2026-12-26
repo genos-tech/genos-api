@@ -283,8 +283,7 @@ class Command(CronCommand):
                     f"Means over {ok} scored: "
                     f"faith={score_sums['faithfulness'] / ok:.2f}  "
                     f"cite={score_sums['citation_precision'] / ok:.2f}  "
-                    f"compl={score_sums['completeness'] / ok:.2f}"
-                    + prose_part
+                    f"compl={score_sums['completeness'] / ok:.2f}" + prose_part
                 )
             )
 

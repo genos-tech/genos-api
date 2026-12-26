@@ -111,15 +111,11 @@ class RollingSummaryTests(SimpleTestCase):
 
     @ROLLING_ON
     def test_a_later_turn_folds_instead_of_rebuilding(self):
-        ctx, rec = self._run(
-            _turns(10), prior_summary="EARLIER SUMMARY", summarised_through=6
-        )
+        ctx, rec = self._run(_turns(10), prior_summary="EARLIER SUMMARY", summarised_through=6)
         prompt = rec.prompts[0]
         self.assertIn("EARLIER SUMMARY", prompt, "the fold must carry the old summary")
         self.assertIn("question 7", prompt, "and the turns that newly aged out")
-        self.assertNotIn(
-            "question 1", prompt, "but NOT turns the carried summary already covers"
-        )
+        self.assertNotIn("question 1", prompt, "but NOT turns the carried summary already covers")
         self.assertEqual(ctx.summarised_through, 7)
 
     @ROLLING_ON

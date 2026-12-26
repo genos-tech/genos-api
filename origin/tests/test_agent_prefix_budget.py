@@ -131,7 +131,10 @@ from origin.search_engine.agent.prompts import AGENT_SYSTEM_PROMPT, agent_system
 # 147,500 (209 left) and `ALL_ON_BUDGET_CHARS` to 149,000. Production does not send these characters while the flag is
 # off (the fingerprint golden). Measured by the tests; the grouped eval run is the master's (MIP-3275).
 # MIP-3356: `list_note_folders` find/page arguments, +~450: 147,600 all-on, so 148,000 (400 left).
-BUDGET_CHARS = 148_000
+# MIP-3522: the all-on union now holds the two chat-write switches (three tools): 149,993 all-on, and
+# `test_agent_all_flags_on` holds the union to this number too, so 150,500 (507 left). Production does not send these
+# characters while the switches are off. Not measured by a paid eval.
+BUDGET_CHARS = 150_500
 
 
 def _declared_chars() -> int:

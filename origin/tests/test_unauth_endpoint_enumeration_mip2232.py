@@ -102,13 +102,13 @@ class TestSignupAnswersTheSameForARegisteredAddress(_Base):
         self.assertEqual(a, "x@example.com")
         self.assertEqual(b, "TEST@example.com")
 
-    def test_an_unverified_owner_gets_a_fresh_verification_link_instead(self):
+    def test_an_unverified_owner_gets_a_link_to_choose_a_password_instead(self):
         self.user.is_email_verified = False
         self.user.save(update_fields=["is_email_verified"])
         mail.outbox.clear()
         self.client.post(SIGNUP, _body("test@example.com"), format="json")
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("verify-email?token=", mail.outbox[0].body)
+        self.assertIn("reset-password?token=", mail.outbox[0].body)
 
     def test_a_refusal_for_terms_is_still_first(self):
         res = self.client.post(

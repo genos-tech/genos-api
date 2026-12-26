@@ -79,7 +79,12 @@ def forget_threads(*, channel_id, thread_ids) -> int:
 
 
 def forget_message_thread(message) -> int:
-    """Drop the summary of the thread `message` is in: its root, or its own thread when it is one."""
+    """Drop the summary of the thread `message` is in: its root, or its own thread when it is one.
+
+    A withheld message is in no digest the chat's people share (its sender's is kept apart), so
+    its edit or delete leaves theirs alone (MIP-3687)."""
+    if message.withheld:
+        return 0
     return forget_thread(
         channel_id=message.channel_id, thread_id=message.thread_root_id or message.id
     )

@@ -12,6 +12,7 @@ becomes a stale README with a `.json` extension.
 import json
 import re
 
+from django.test import override_settings
 from django.urls import get_resolver
 
 from origin.tests.test_base import BaseAPITestCase
@@ -90,6 +91,14 @@ class PublicOpenApiTests(BaseAPITestCase):
         res = self.client.get(SPEC_URL)
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["openapi"], "3.0.3")
+
+    def test_the_upload_route_is_listed_only_while_its_switch_is_on(self):
+        self.client.credentials()
+        for on in (False, True, False):
+            with self.subTest(on=on), override_settings(HTML_NOTE_UPLOAD=on):
+                paths = self.client.get(SPEC_URL).data["paths"]
+                self.assertEqual("/api/public/v1/mcp/html-upload" in paths, on)
+                self.assertIn("/api/public/v1/mcp", paths)
 
     def test_the_spec_is_valid_json_and_self_consistent(self):
         """Every `$ref` resolves. A dangling ref renders as a blank box in

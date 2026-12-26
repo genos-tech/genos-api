@@ -1,6 +1,5 @@
 """A small thread pool for the work a save causes but its response need not wait for (MIP-2731):
-the live-update posts to genos-sockets, Web Push gating, the Google Calendar sync and the GitHub
-webhook registration.
+the live-update posts to genos-sockets, Web Push gating and the Google Calendar sync.
 
 Submit from inside a `transaction.on_commit` callback, so a rolled-back write queues nothing and
 jobs are queued in commit order.
@@ -44,8 +43,9 @@ logger = logging.getLogger(__name__)
 LIVE = "live"
 WEBPUSH = "webpush"
 CALENDAR = "calendar"
-REINDEX = "reindex"  # a long search-index refresh (MIP-3295); a lane of its own, so it holds up no other
-GITHUB = "github"  # webhook registration for a task's PR links (MIP-3615)
+REINDEX = (
+    "reindex"  # a long search-index refresh (MIP-3295); a lane of its own, so it holds up no other
+)
 
 
 class Lane(NamedTuple):
@@ -59,8 +59,6 @@ LANES = {
     WEBPUSH: Lane(threads=1, queue_size=500, max_age_s=None),
     CALENDAR: Lane(threads=1, queue_size=500, max_age_s=None),
     REINDEX: Lane(threads=1, queue_size=20, max_age_s=None),
-    # Two, with jobs keyed by team: a team whose calls are slow holds up only its own thread.
-    GITHUB: Lane(threads=2, queue_size=200, max_age_s=None),
 }
 
 # How long a worker that is exiting waits for queued work. Kept short: with one gunicorn

@@ -84,9 +84,7 @@ class LoaderTests(SimpleTestCase):
 
     def test_caps_are_derived_per_class_for_every_model(self):
         cat = _load(GOOD)
-        self.assertEqual(
-            cat.model_daily["free"], {"g-cheap": 20, "g-mid": 10, "g-top": 0}
-        )
+        self.assertEqual(cat.model_daily["free"], {"g-cheap": 20, "g-mid": 10, "g-top": 0})
         self.assertEqual(cat.model_daily["pro"], {"g-cheap": 250, "g-mid": 25, "g-top": 4})
 
     def test_unlimited_tier_gets_no_entries(self):
@@ -94,7 +92,11 @@ class LoaderTests(SimpleTestCase):
         self.assertNotIn("enterprise", _load(GOOD).model_daily)
 
     def test_per_model_override_beats_the_class_cap(self):
-        cat = _load(GOOD.replace("          note: Balanced.", "          note: Balanced.\n          caps: {free: 0}"))
+        cat = _load(
+            GOOD.replace(
+                "          note: Balanced.", "          note: Balanced.\n          caps: {free: 0}"
+            )
+        )
         self.assertEqual(cat.model_daily["free"]["g-mid"], 0)
         self.assertEqual(cat.model_daily["pro"]["g-mid"], 25, "override must be tier-scoped")
 
@@ -145,7 +147,9 @@ class LoaderRejectsTests(SimpleTestCase):
         # would keep the class cap and the intended exception would
         # simply never apply.
         self.assertRejects(
-            GOOD.replace("          note: Fast.", "          note: Fast.\n          caps: {fre: 0}"),
+            GOOD.replace(
+                "          note: Fast.", "          note: Fast.\n          caps: {fre: 0}"
+            ),
             "unknown tier",
         )
 
@@ -157,7 +161,11 @@ class LoaderRejectsTests(SimpleTestCase):
 
     def test_rejects_a_model_with_no_price(self):
         self.assertRejects(
-            GOOD.replace("          price: {input: 1.50, output: 7.50, cached_input: 0.15, cache_write: 0}\n", ""), "missing `price`"
+            GOOD.replace(
+                "          price: {input: 1.50, output: 7.50, cached_input: 0.15, cache_write: 0}\n",
+                "",
+            ),
+            "missing `price`",
         )
 
     def test_rejects_a_missing_file(self):
@@ -251,9 +259,7 @@ class EffortRejectsTests(SimpleTestCase):
         )
 
     def test_rejects_a_missing_profile_field(self):
-        self.assertRejects(
-            GOOD.replace("rung: 0, max_steps: 6, ", "rung: 0, "), "missing"
-        )
+        self.assertRejects(GOOD.replace("rung: 0, max_steps: 6, ", "rung: 0, "), "missing")
 
     def test_rejects_a_negative_thinking_budget(self):
         self.assertRejects(
@@ -279,7 +285,9 @@ class EffortRejectsTests(SimpleTestCase):
         """A planning model pricier than the synthesis model inverts the
         split's premise — the cap makes that mis-edit unexpressible."""
         self.assertRejects(
-            GOOD.replace("thinking_budget: null, loop_rung: 0", "thinking_budget: null, loop_rung: 2"),
+            GOOD.replace(
+                "thinking_budget: null, loop_rung: 0", "thinking_budget: null, loop_rung: 2"
+            ),
             "loop_rung",
         )
 
@@ -352,7 +360,9 @@ class ShippedCatalogTests(SimpleTestCase):
         """
         cfg = settings.SEARCH_ENGINE
         provider = cfg["LLM_PROVIDER"]
-        default = cfg[{"claude": "CLAUDE_MODEL", "openai": "OPENAI_MODEL"}.get(provider, "GEMINI_MODEL")]
+        default = cfg[
+            {"claude": "CLAUDE_MODEL", "openai": "OPENAI_MODEL"}.get(provider, "GEMINI_MODEL")
+        ]
         for tier, caps in settings.LLM_CATALOG.model_daily.items():
             umbrella = cfg["TIER_QUOTAS"][tier]["llm_ask_daily"]
             if default not in caps or umbrella is None:
@@ -609,9 +619,7 @@ class ShippedRateCardTests(SimpleTestCase):
             # claude-sonnet-5-5, whose own prices are pinned in
             # test_claude_catalog_models.
             self.skipTest("claude-sonnet-5 is no longer in the catalog")
-        self.assertEqual(
-            (p.input, p.output, p.cached_input, p.cache_write), (2.0, 10.0, 0.2, 2.5)
-        )
+        self.assertEqual((p.input, p.output, p.cached_input, p.cache_write), (2.0, 10.0, 0.2, 2.5))
 
     def test_the_shipped_rate_card_is_complete(self):
         rc = self.cat.rate_card
@@ -781,7 +789,9 @@ class UnitPricesTests(SimpleTestCase):
         self.assertIn("unit_prices", str(cm.exception))
 
     def test_rejects_a_duplicate_triple(self):
-        text = GOOD + "    - {unit: search, provider: tavily, model: advanced, usd_per_unit: 0.01}\n"
+        text = (
+            GOOD + "    - {unit: search, provider: tavily, model: advanced, usd_per_unit: 0.01}\n"
+        )
         with self.assertRaises(CatalogError) as cm:
             _load(text)
         self.assertIn("duplicate", str(cm.exception))
@@ -793,9 +803,7 @@ class UnitPricesTests(SimpleTestCase):
             _load(GOOD.replace("usd_per_unit: 0.008", 'usd_per_unit: "0.008"'))
 
     def test_rejects_an_unknown_key(self):
-        text = GOOD.replace(
-            "usd_per_unit: 0.008}", "usd_per_unit: 0.008, per_call: 2}"
-        )
+        text = GOOD.replace("usd_per_unit: 0.008}", "usd_per_unit: 0.008, per_call: 2}")
         with self.assertRaises(CatalogError) as cm:
             _load(text)
         self.assertIn("unknown key", str(cm.exception))

@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import sys
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -184,6 +185,9 @@ CORS_ALLOWED_ORIGINS = [
 CORS_ALLOW_CREDENTIALS = True
 
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+# Response headers a page on an allowed origin may read. The conversation of an assistant answer is
+# told at its start (`agent_views.SESSION_HEADER`).
+CORS_EXPOSE_HEADERS = ["X-Genos-Session"]
 
 # CORS_ALLOW_HEADERS = [
 #     "content-type",
@@ -274,8 +278,14 @@ def db_timeout_options(
     options = dict(base or {})
     if connect_s > 0:
         options.setdefault("connect_timeout", connect_s)
-    if under_gunicorn and statement_ms > 0 and "statement_timeout" not in options.get("options", ""):
-        options["options"] = (options.get("options", "") + f" -c statement_timeout={statement_ms}").strip()
+    if (
+        under_gunicorn
+        and statement_ms > 0
+        and "statement_timeout" not in options.get("options", "")
+    ):
+        options["options"] = (
+            options.get("options", "") + f" -c statement_timeout={statement_ms}"
+        ).strip()
     return options
 
 
@@ -384,7 +394,11 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"
+STORAGES = {
+    # Uploads, on disk under MEDIA_ROOT. Deleting one also deletes the smaller copies of it.
+    "default": {"BACKEND": "origin.services.media_storage.MediaStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field
@@ -518,6 +532,21 @@ WEBPUSH_ALLOWED_HOSTS = [
 # "http://localhost:8890/media". When unset, push cards use the app icon.
 WEBPUSH_MEDIA_BASE_URL = os.environ.get("WEBPUSH_MEDIA_BASE_URL", "")
 
+# Push for the Genos iPhone app (MIP-3487), sent to Apple directly (APNs) with a token key.
+# Off until all three are set: no phone is offered notifications and nothing is sent.
+# APNS_PRIVATE_KEY is the text of the `.p8` file Apple lets you download once (a secret; line
+# breaks may be written as `\n`), APNS_KEY_ID that key's 10-character id, APNS_TEAM_ID the
+# Apple developer team's.
+APNS_PRIVATE_KEY = os.environ.get("APNS_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+APNS_KEY_ID = os.environ.get("APNS_KEY_ID", "").strip()
+APNS_TEAM_ID = os.environ.get("APNS_TEAM_ID", "").strip()
+# The bundle ids of the app (`app.config.ts` in genos-mobile): the release and the local build.
+APNS_TOPICS = ("dev.genosai.app", "dev.genosai.app.dev")
+APNS_HOSTS = {
+    "production": "https://api.push.apple.com",
+    "sandbox": "https://api.sandbox.push.apple.com",
+}
+
 # GIF search (the chat composers' GIF picker) via the GIPHY API.
 # Create an app at https://developers.giphy.com to get a key.
 # Set GIPHY_API_KEY in .env (local) and Railway env vars (production);
@@ -535,9 +564,7 @@ REST_FRAMEWORK = {
     # else (MIP-718). The public API names the key authenticator itself
     # (`v1_views.PublicApiView`), so a key now works there and nowhere
     # else; `test_api_keys.TestKeysAreConfinedToThePublicApi` pins it.
-    "DEFAULT_AUTHENTICATION_CLASSES": (
-        "origin.services.session_auth.SessionJWTAuthentication",
-    ),
+    "DEFAULT_AUTHENTICATION_CLASSES": ("origin.services.session_auth.SessionJWTAuthentication",),
     # DRF's own default is AllowAny, so a view that forgot to say
     # otherwise was public. Every view today names its permissions
     # (`AuthenticatedAPIView`, or an explicit `AllowAny` on the sign-in,
@@ -702,8 +729,9 @@ def _validate_prod_secrets(
     jwt_signing_key: str,
     database_url: str | None,
     secret_key_fallbacks: list[str] | None = None,
+    on_railway: bool = False,
 ) -> None:
-    """Refuse to boot a production process on the known dev fallbacks.
+    """Refuse to boot a production process on the known dev fallbacks, or in debug mode.
 
     Runs in EVERY process — web, crons, `manage.py` — so it only asks for
     what every one of them needs. The web server's extra requirements are
@@ -722,10 +750,14 @@ def _validate_prod_secrets(
     Extracted as a function so tests can exercise it without re-importing
     the settings module.
     """
-    if debug:
-        return
     from django.core.exceptions import ImproperlyConfigured
 
+    if debug and on_railway:
+        raise ImproperlyConfigured(
+            "DJANGO_DEBUG is on in a deployed service. Remove it: it opens CORS and shows errors."
+        )
+    if debug:
+        return
     if not secret_key or secret_key.startswith("django-insecure-"):
         raise ImproperlyConfigured(
             "DJANGO_SECRET_KEY is unset (or the public dev fallback) with "
@@ -753,6 +785,7 @@ _validate_prod_secrets(
     jwt_signing_key=SIMPLE_JWT["SIGNING_KEY"],
     database_url=DATABASE_URL,
     secret_key_fallbacks=SECRET_KEY_FALLBACKS,
+    on_railway=bool(_private_domain),
 )
 
 
@@ -865,6 +898,7 @@ def validate_web_config(
     field_encryption_keys: list[str],
     blind_index_keys: list[str],
     search_engine: dict,
+    switches: dict[str, tuple[bool, str]] | None = None,
 ) -> None:
     """What the HTTP server additionally needs before it takes traffic.
 
@@ -896,11 +930,16 @@ def validate_web_config(
       || echo`, so without this the server would start and fail every
       search instead of failing the deploy. The crons hit the client's own
       check when they first connect.
+    - switches: a check that is switched on (`GENOS_EDGE_ENFORCE`,
+      `TURNSTILE_ENFORCE`) and has no secret would check nothing, silently.
     """
     if debug:
         return
     from django.core.exceptions import ImproperlyConfigured
 
+    for switch, (on, secret) in (switches or {}).items():
+        if on and not secret:
+            raise ImproperlyConfigured(f"{switch} is on and its secret is unset.")
     hosts = [h for h in allowed_hosts if h != "healthcheck.railway.app"]
     if not hosts or hosts == ["localhost"]:
         raise ImproperlyConfigured(
@@ -2128,6 +2167,24 @@ SEARCH_ENGINE["AGENT_INAPP_TIMELINE_TOOL"] = (
     os.environ.get("AGENT_INAPP_TIMELINE_TOOL", "true").lower() == "true"
 )
 
+# MIP-3770 / MIP-3835 (model-visible, default OFF): three facts added to tool results of the in-app agent. MCP is not
+# changed. Each is read at call time; off, the result is byte-identical. The first three are measured together by the
+# eval arm `tool-facts`.
+# Rollback: unset or `false`.
+#   AGENT_FETCH_TASK_NAMES: `fetch_task` carries `assignee_name`, `reporter_name` and each comment's `sender_name`, for
+#     the people `get_team_members` would list to the caller.
+#   AGENT_SEARCH_TASK_STATUS: a task hit of `search_knowledge_base` carries `status`, for a task the caller may read.
+#   AGENT_TIMELINE_USER_IDS: each named person of `get_timeline` carries `user_id`, which a mention link takes.
+#   AGENT_LOCAL_TIMES (its own arm, `local-times`): the times the in-app model reads are in the asking person's own
+#     time zone, with the offset (`agent/local_times.py`).
+for _flag in (
+    "AGENT_FETCH_TASK_NAMES",
+    "AGENT_SEARCH_TASK_STATUS",
+    "AGENT_TIMELINE_USER_IDS",
+    "AGENT_LOCAL_TIMES",
+):
+    SEARCH_ENGINE[_flag] = os.environ.get(_flag, "false").lower() == "true"
+
 # MIP-1671 (model-visible, dark-shipped OFF, NOT yet evaluated): publish `comment_on_note` to the in-app agent, the
 # twin of the MCP tool of MIP-1644. ON = one more tool declaration (a write: the member answers an approval card
 # before a comment is posted under their name) that starts a comment thread on a passage of a note, by the same
@@ -3005,6 +3062,17 @@ SECURITY_READ_CHARS_PER_DAY = int(os.environ.get("SECURITY_READ_CHARS_PER_DAY", 
 # Refusals (429) of one key or app within an hour that raise an alert. Hitting the daily plan limit
 # alerts at once.
 SECURITY_READ_REFUSALS_PER_HOUR = int(os.environ.get("SECURITY_READ_REFUSALS_PER_HOUR", "30"))
+
+# What a signed-in person's own apps read in an hour and a day before the operator is told
+# (MIP-3813, `origin/services/session_read_volume`). Alert only; 0 is off.
+SECURITY_SESSION_CALLS_PER_HOUR = int(os.environ.get("SECURITY_SESSION_CALLS_PER_HOUR", "15000"))
+SECURITY_SESSION_CALLS_PER_DAY = int(os.environ.get("SECURITY_SESSION_CALLS_PER_DAY", "100000"))
+SECURITY_SESSION_MB_PER_HOUR = int(os.environ.get("SECURITY_SESSION_MB_PER_HOUR", "1000"))
+SECURITY_SESSION_MB_PER_DAY = int(os.environ.get("SECURITY_SESSION_MB_PER_DAY", "5000"))
+
+# All callers together, a UTC day (MIP-3826, `origin/services/daily_totals`). 0 is off.
+DEMO_SIGNINS_PER_DAY = int(os.environ.get("DEMO_SIGNINS_PER_DAY", "500"))
+CONTACT_MAILS_PER_DAY = int(os.environ.get("CONTACT_MAILS_PER_DAY", "200"))
 # Log, without alerting, when a key or app is used from an address not seen for it in 30 days, so
 # the noise can be counted before an alert is built.
 SECURITY_NEW_ADDRESS_SHADOW = (
@@ -3085,17 +3153,6 @@ GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GITHUB_OAUTH_CLIENT_ID = os.environ.get("GITHUB_OAUTH_CLIENT_ID", "")
 GITHUB_OAUTH_CLIENT_SECRET = os.environ.get("GITHUB_OAUTH_CLIENT_SECRET", "")
-
-# Legacy shared secret for GitHub repo webhook payload verification.
-# Each repo's hook now signs with a secret of its own, generated when it
-# is registered and stored encrypted on its `GithubWebhookRegistration`
-# (MIP-618). This one only verifies hooks registered before that, until
-# each is given its own (`manage.py rekey_github_webhooks`, or the next
-# save linking the repo); once that command reports none left, it can
-# be unset. A hook made by hand in GitHub's settings page writes nothing
-# until Genos adopts it (a repo admin links one of its PRs), and
-# adopting it gives it its own secret too.
-GITHUB_WEBHOOK_SECRET = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
 
 # --- GitHub App (MIP-2057 design, MIP-2086 PR 1) ---
 # Repository access through a GitHub App (read-only, per-repository installs) replaces the
@@ -3197,6 +3254,33 @@ LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "").strip().rstrip("/")
 LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "").strip()
 # Signs join tokens and our calls, and verifies LiveKit's webhooks. Never logged, never defaulted.
 LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+
+
+def _huddle_only_teams(value: str, *, name: str) -> frozenset[uuid.UUID] | None:
+    """Team ids, comma separated, or None for every team: only for an empty value (on Railway a
+    reference to a variable that is not set arrives empty). Any other value that is not one or more
+    ids refuses the start, huddles on or off: a limit that cannot be read must never mean "everyone".
+    """
+    if value == "":
+        return None
+    parts = [part for part in (part.strip() for part in value.split(",")) if part]
+    try:
+        teams = [uuid.UUID(part) for part in parts]
+    except ValueError:
+        teams = []
+    # `uuid.UUID` also reads braces, "urn:uuid:" and stray hyphens. Only the usual form passes.
+    if teams and [str(team) for team in teams] == [part.lower() for part in parts]:
+        return frozenset(teams)
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(f"{name} must be team ids (UUIDs) separated by commas, or empty.")
+
+
+# A pilot (MIP-3703): when set, only these teams have huddles, and only their members see or join
+# one. Empty: every team. LiveKit's webhooks and the repair job are not limited by it.
+HUDDLES_ONLY_TEAMS = _huddle_only_teams(
+    os.environ.get("HUDDLES_ONLY_TEAMS", ""), name="HUDDLES_ONLY_TEAMS"
+)
 
 
 def _huddle_number(
@@ -3434,6 +3518,11 @@ GENOS_SKILLS_PUBLIC_REVIEW = (
 # answers 404, so the catalog a client sees is what it was. Dark-shipped for the team's own use
 # first (the viewer is a later task). Off by default.
 HTML_NOTES = os.environ.get("HTML_NOTES", "false").lower() == "true"
+
+# HTML_NOTE_UPLOAD adds saving an HTML note from a file (MIP-3440): the MCP tool `upload_html_note`
+# and the one-time upload address it hands out. Off (the default) neither exists. Needs HTML_NOTES,
+# and API_PUBLIC_BASE_URL for the address.
+HTML_NOTE_UPLOAD = HTML_NOTES and _env_on("HTML_NOTE_UPLOAD")
 
 # --- Agent track record (MIP-2834) ---
 # AGENT_TRACK_RECORD lists the MCP tool `get_my_agent_track_record`: per AI app, how the member's

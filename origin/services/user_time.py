@@ -41,6 +41,8 @@ from zoneinfo import ZoneInfo, available_timezones
 from django.conf import settings
 from django.utils import timezone
 
+from origin.services import read_scope
+
 logger = logging.getLogger(__name__)
 
 
@@ -77,6 +79,19 @@ def resolve_zone(name: str | None) -> ZoneInfo:
     return ZoneInfo(settings.TIME_ZONE)
 
 
+def reported_zone(user) -> str | None:
+    """The zone to write a time in, in a text the server composes for `user`: the one their browser
+    reported (`timezone`), which is what stamps their messages, else the one they picked in their
+    profile. None when neither is known."""
+    return next((z for z in (user.timezone, user.current_location) if is_valid_timezone(z)), None)
+
+
+def stamp_for(user, moment: datetime) -> tuple[str, str]:
+    """`(YYYY-MM-DD HH:MM, zone)` of `moment` in `reported_zone(user)`, else in UTC."""
+    zone = reported_zone(user) or "UTC"
+    return moment.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M"), zone
+
+
 def user_zone(user) -> ZoneInfo:
     """The zone to interpret dates in for `user`.
 
@@ -101,7 +116,10 @@ def zone_for_user_id(user_id) -> ZoneInfo:
     # model modules, and a top-level model import would be circular.
     from origin.models.common.user_models import CustomUser
 
-    name = CustomUser.objects.filter(pk=user_id).values_list("timezone", flat=True).first()
+    name = read_scope.once(
+        ("timezone", str(user_id)),
+        lambda: CustomUser.objects.filter(pk=user_id).values_list("timezone", flat=True).first(),
+    )
     return resolve_zone(name)
 
 

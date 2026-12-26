@@ -1,0 +1,9 @@
+# MIP-3770 / MIP-3835 (flags AGENT_FETCH_TASK_NAMES, AGENT_SEARCH_TASK_STATUS, AGENT_TIMELINE_USER_IDS, all default
+# off): names in `fetch_task`, status on task search hits, user ids for `get_timeline` people. One arm for the three.
+# No case requires it: compare it with arm0 over a selection, `--full-arms tool-facts`. See RUNBOOK.md.
+arm: tool-facts
+overrides:
+    AGENT_FETCH_TASK_NAMES: true
+    AGENT_SEARCH_TASK_STATUS: true
+    AGENT_TIMELINE_USER_IDS: true
+requires: []

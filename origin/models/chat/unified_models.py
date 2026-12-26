@@ -190,6 +190,9 @@ class ChannelDirectPair(models.Model):
     )
     user_lo = models.UUIDField()
     user_hi = models.UUIDField()
+    #: The team the chat was started in gets nothing written from this time on: the earliest time
+    #: stored for one of the two leaving it (`services/direct_chat_host`). Null: none stored.
+    host_left_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -648,6 +651,10 @@ class ReadCursor(models.Model):
     )
     last_read_at = models.DateTimeField(auto_now=True)
     ts_updated_at = models.DateTimeField(auto_now=True)
+    # When the user marked the chat unread by hand; null when it is not marked. Main-timeline
+    # cursor only. It leaves `last_read_message` where it is, and is cleared when the chat is
+    # opened (`ChannelUnreadView`).
+    marked_unread_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [

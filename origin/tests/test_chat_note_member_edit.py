@@ -48,9 +48,7 @@ class ChatNoteMemberEditTests(BaseAPITestCase):
     def test_non_member_still_denied(self):
         ChannelMember.objects.filter(channel=self.dm, user=self.user2).delete()
         self.assertIsNone(get_effective_role(self.user2.id, NOTE_TYPE_CHAT, self.note.note_id))
-        self.assertIsNotNone(
-            require_write_role(self.user2.id, NOTE_TYPE_CHAT, self.note.note_id)
-        )
+        self.assertIsNotNone(require_write_role(self.user2.id, NOTE_TYPE_CHAT, self.note.note_id))
 
     def test_explicit_viewer_grant_still_wins(self):
         """An explicit row must keep overriding the implicit role, or

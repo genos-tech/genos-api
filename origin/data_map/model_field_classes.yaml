@@ -120,6 +120,12 @@ origin.CreateCorrelation:
   kind: none
   item_id: none
   ts_created_at: none
+origin.KnownBrowser:
+  id: none
+  user: none
+  token_hash: none
+  ts_first_seen_at: none
+  ts_last_seen_at: none
 origin.TaskQuestion:
   id: none
   team: none
@@ -193,6 +199,7 @@ origin.ChannelDirectPair:
   channel: none
   user_lo: none
   user_hi: none
+  host_left_at: none
 origin.ChannelMember:
   id: none
   channel: none
@@ -383,24 +390,6 @@ origin.GithubAppWebhookDelivery:
   delivery_id: none
   event: none
   ts_received_at: none
-origin.GithubUnregisteredDelivery:
-  id: none
-  repo_key: none
-  owner: none
-  repo: none
-  event_count: none
-  last_event: none
-  ts_first_seen_at: none
-  ts_last_seen_at: none
-origin.GithubWebhookRegistration:
-  id: none
-  owner: none
-  repo: none
-  hook_id: none
-  registered_by: none
-  ts_created_at: none
-  secret: none
-  accepts_shared_secret: none
 origin.InboxItems:
   team: none
   sender: none
@@ -1063,6 +1052,20 @@ origin.ProjectTaskTemplate:
   created_by: none
   ts_created_at: none
   ts_updated_at: none
+origin.AppPushDevice:
+  id: none
+  user: none
+  session: none
+  token: none
+  environment: none
+  topic: none
+  key: none
+  device_id: none
+  language: none
+  team_id: none
+  is_active: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.PublicProfile:
   user: none
   handle: none
@@ -1077,6 +1080,7 @@ origin.PushSubscription:
   user_agent: pii
   device_id: none
   is_active: none
+  session_family: none
   ts_created_at: none
   ts_updated_at: none
 origin.ReadCursor:
@@ -1087,6 +1091,7 @@ origin.ReadCursor:
   last_read_message: none
   last_read_at: none
   ts_updated_at: none
+  marked_unread_at: none
 origin.SampleDataMarker:
   marker_id: none
   team: none

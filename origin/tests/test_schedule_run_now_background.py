@@ -312,7 +312,9 @@ class TheChildTests(BackgroundBase):
         with self.assertLogs("origin.schedules", level="WARNING"):
             self.run_child()
         sched.refresh_from_db()
-        self.assertEqual((sched.last_status, sched.last_error), ("failed", "RuntimeError"))
+        self.assertEqual(
+            (sched.last_status, sched.last_error), ("failed", schedules.RUN_ERROR_SENTENCE)
+        )
         self.assertIsNone(sched.claimed_at)
 
     def test_a_run_past_its_time_limit_says_so(self):

@@ -24,7 +24,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 
@@ -374,6 +374,7 @@ class TestOAuthSignIn(SecurityEventCase):
             else {}
         )
         return OAuthCallbackView()._handle_login(
+            request=RequestFactory().get("/"),
             **consent,
             provider_name="google",
             profile=ProviderProfile(
@@ -939,9 +940,10 @@ class TestLogLinesCarryNoAddress(SecurityEventCase):
 
     def test_a_security_event_line_has_no_ip_but_the_row_does(self):
         for address in ("203.0.113.7", "2001:db8:85a3::8a2e:370:7334"):
-            with self.subTest(address=address), self.assertLogs(
-                "origin.services.security_events", "INFO"
-            ) as logs:
+            with (
+                self.subTest(address=address),
+                self.assertLogs("origin.services.security_events", "INFO") as logs,
+            ):
                 self.client.post(
                     SIGNIN,
                     {"email": "nobody@example.com", "password": "wrong-password"},
@@ -959,7 +961,7 @@ class TestLogLinesCarryNoAddress(SecurityEventCase):
     def test_a_security_alert_line_has_no_ip_but_the_alert_row_does(self):
         self.authenticate(self.user)
         with self.assertLogs("origin.services.security_events", "INFO") as logs:
-            self.client.get("/api/v2/user/account/export/", REMOTE_ADDR="198.51.100.23")
+            self.download_account(REMOTE_ADDR="198.51.100.23")
         text = "\n".join(logs.output)
         self.assertIn("security.alert", text)
         self._assert_no_address(text, "198.51.100.23")
@@ -990,7 +992,7 @@ class TestExport(SecurityEventCase):
     def test_an_export_raises_an_alert(self):
         self.authenticate(self.user)
         with self.assertLogs("origin.services.security_events", "WARNING") as logs:
-            res = self.client.get("/api/v2/user/account/export/")
+            res = self.download_account()
         self.assertEqual(res.status_code, 200)
         export = self.one(SecurityAction.EXPORT)
         alert = self.one(SecurityAction.ALERT_EXPORT)
@@ -1002,7 +1004,7 @@ class TestExport(SecurityEventCase):
         """ERROR on the origin logger is what fails a cron run."""
         self.authenticate(self.user)
         with self.assertLogs("origin.services.security_events", "WARNING") as logs:
-            self.client.get("/api/v2/user/account/export/")
+            self.download_account()
         self.assertFalse([r for r in logs.records if r.levelname == "ERROR"])
 
 
@@ -1143,7 +1145,6 @@ class TestForbiddenBurst(MidMinute, SecurityEventCase):
 
     def test_anonymous_refusals_are_not_counted(self):
         from django.contrib.auth.models import AnonymousUser
-        from django.test import RequestFactory
 
         request = RequestFactory().get("/api/v2/anything/")
         request.user, request.auth = AnonymousUser(), None

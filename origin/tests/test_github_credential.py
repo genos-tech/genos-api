@@ -39,6 +39,7 @@ from origin.services.github_credential import (
 )
 from origin.services.oauth.base import TokenResponse
 from origin.services.oauth.github_app import GitHubAppOAuthProvider
+from origin.tests.github_app_support import link_app_repo
 from origin.views.common import github_views
 
 User = get_user_model()
@@ -379,14 +380,13 @@ class TestViewsAndToolsUseTheSeam(SeamBase):
 
 @override_settings(**ON)
 class TestAWalkMixesTheTwoTokens(SeamBase):
-    """The PR column walks every registered repo: a repo the App covers is read with the App
+    """The PR column walks every repo the App lists: one the person reaches through the App is read with the App
     token, another with the legacy token, in the same request, and the pulls walk finds the
     task's branch through each repo's pulls list (no branches call)."""
 
     def test_each_repo_is_read_with_its_own_credential(self):
         from rest_framework.test import APIClient
 
-        from origin.models.common.user_models import GithubWebhookRegistration
         from origin.models.project.prj_models import ProjectMaster, ProjectMembers
         from origin.models.task.task_models import TaskMaster
         from origin.tests.github_pull_fakes import pull, pulls_response
@@ -411,10 +411,9 @@ class TestAWalkMixesTheTwoTokens(SeamBase):
             status="Open",
             project_task_number=42,
         )
-        for owner, repo, hook in (("acme", "rocket", 1), ("other", "thing", 2)):
-            GithubWebhookRegistration.objects.create(
-                owner=owner, repo=repo, hook_id=hook, registered_by=self.user
-            )
+        link_app_repo(self.team, "acme/rocket")
+        # The team's installation lists it, but this person cannot reach it through the App.
+        link_app_repo(self.team, "other/thing")
         seen = {}
 
         def fake_get(url, headers=None, params=None, timeout=None):
@@ -427,7 +426,10 @@ class TestAWalkMixesTheTwoTokens(SeamBase):
 
         client = APIClient()
         client.force_authenticate(user=self.user)
-        with patch.object(github_views.requests, "get", fake_get):
+        with (
+            patch("origin.services.github_credential._installation_repo_names", return_value=set()),
+            patch.object(github_views.requests, "get", fake_get),
+        ):
             body = client.get(f"/api/v2/github/pulls/for-task/?task_id={task.task_id}").json()
         self.assertEqual(
             seen,
@@ -489,7 +491,6 @@ class TestADeadAppGrant(SeamBase):
     def _body(self, route):
         from rest_framework.test import APIClient
 
-        from origin.models.common.user_models import GithubWebhookRegistration
         from origin.models.project.prj_models import ProjectMaster, ProjectMembers
         from origin.models.task.task_models import TaskMaster
 
@@ -511,9 +512,7 @@ class TestADeadAppGrant(SeamBase):
                 status="Open",
                 project_task_number=42,
             )
-            GithubWebhookRegistration.objects.create(
-                owner="acme", repo="rocket", hook_id=1, registered_by=self.user
-            )
+            link_app_repo(self.team, "acme/rocket")
         client = APIClient()
         client.force_authenticate(user=self.user)
         return client.get(route.format(task=self._task.task_id))
@@ -600,73 +599,3 @@ class TestInstallationToken(SeamBase):
         self.installation()
         self.assertIsNone(installation_token("acme", "rocket", [self.team.team_id]))
         mint.assert_not_called()
-
-
-@override_settings(**ON)
-class TestThePrHeadRefLookupUsesAnInstallationTokenFirst(SeamBase):
-    """The webhook's `issue_comment` follow-up reads a PR with the registrar's identity today;
-    with an installation linked to the registrar's team it reads with a one-repo installation
-    token instead (design section 5: background work never holds a person's token)."""
-
-    def setUp(self):
-        super().setUp()
-        from origin.models.common.user_models import GithubWebhookRegistration
-
-        GithubWebhookRegistration.objects.create(
-            owner="acme", repo="rocket", hook_id=1, registered_by=self.user
-        )
-
-    def _ok(self):
-        resp = MagicMock(spec=requests.Response)
-        resp.ok = True
-        resp.status_code = 200
-        resp.json.return_value = {"head": {"ref": "feature/GEN-1-x"}}
-        return resp
-
-    @patch.object(github_views, "_github_get_with_token")
-    @patch("origin.views.common.github_views.installation_token", return_value="ghs_install")
-    def test_installation_token_when_one_is_linked(self, _tok, get_with_token):
-        get_with_token.return_value = self._ok()
-        self.legacy()
-        self.assertEqual(github_views._fetch_pr_head_ref("acme", "rocket", 3), "feature/GEN-1-x")
-        self.assertEqual(get_with_token.call_args.args[0], "ghs_install")
-
-    @patch.object(github_views, "_github_get")
-    @patch("origin.views.common.github_views.installation_token", return_value=None)
-    def test_the_registrars_credential_otherwise(self, _tok, get):
-        get.return_value = self._ok()
-        legacy = self.legacy()
-        self.assertEqual(github_views._fetch_pr_head_ref("acme", "rocket", 4), "feature/GEN-1-x")
-        self.assertEqual(get.call_args.args[0].pk, legacy.pk)
-
-    def test_nothing_without_any_connection(self):
-        self.assertIsNone(github_views._fetch_pr_head_ref("acme", "rocket", 5))
-
-    @patch.object(github_views, "_github_get")
-    @patch.object(github_views, "_github_get_with_token")
-    @patch("origin.views.common.github_views.installation_token", return_value="ghs_install")
-    def test_a_failing_installation_read_falls_back_to_the_registrars_credential(
-        self, _tok, with_token, get
-    ):
-        with_token.return_value = MagicMock(ok=False, status_code=404)
-        get.return_value = self._ok()
-        legacy = self.legacy()
-        self.assertEqual(github_views._fetch_pr_head_ref("acme", "rocket", 6), "feature/GEN-1-x")
-        self.assertEqual(get.call_args.args[0].pk, legacy.pk)
-
-    @patch.object(github_views, "_github_get")
-    @patch.object(github_views, "_github_get_with_token", side_effect=requests.Timeout("slow"))
-    @patch("origin.views.common.github_views.installation_token", return_value="ghs_install")
-    def test_an_installation_read_that_raises_falls_back_too(self, _tok, _with_token, get):
-        get.return_value = self._ok()
-        self.legacy()
-        self.assertEqual(github_views._fetch_pr_head_ref("acme", "rocket", 7), "feature/GEN-1-x")
-
-    @override_settings(GITHUB_APP_ENABLED=False)
-    @patch.object(github_views, "_github_get")
-    @patch("origin.views.common.github_views.installation_token")
-    def test_no_installation_lookup_while_the_switch_is_off(self, tok, get):
-        get.return_value = self._ok()
-        self.legacy()
-        github_views._fetch_pr_head_ref("acme", "rocket", 8)
-        tok.assert_not_called()

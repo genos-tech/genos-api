@@ -64,9 +64,7 @@ class TestLlmModelPreference(_Base):
         seen = set()
         for entry in catalog:
             provider, model = entry["provider"], entry["model"]
-            resp = self.client.patch(
-                URL, {"provider": provider, "model": model}, format="json"
-            )
+            resp = self.client.patch(URL, {"provider": provider, "model": model}, format="json")
             self.assertEqual(
                 resp.status_code,
                 200,
@@ -88,9 +86,7 @@ class TestLlmModelPreference(_Base):
         the save path, the preference would persist and then be silently
         ignored at ask time.
         """
-        self.client.patch(
-            URL, {"provider": "openai", "model": "gpt-5.6-terra"}, format="json"
-        )
+        self.client.patch(URL, {"provider": "openai", "model": "gpt-5.6-terra"}, format="json")
         self.user.refresh_from_db()
         choice = resolve_user_choice(
             self.user.preferred_llm_provider, self.user.preferred_llm_model
@@ -145,7 +141,9 @@ class TestHeldBackProviders(_Base):
         self.user.save()
 
         legacy = resolve_user_choice("claude", "claude-opus-5-5")
-        self.assertEqual((legacy.provider, legacy.model), ("gemini", settings.SEARCH_ENGINE["GEMINI_MODEL"]))
+        self.assertEqual(
+            (legacy.provider, legacy.model), ("gemini", settings.SEARCH_ENGINE["GEMINI_MODEL"])
+        )
 
         # On effort levels the member keeps the rung their saved model stood for.
         effort = resolve_user_effort("claude", "", "claude-opus-5-5")

@@ -40,7 +40,7 @@ from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import held_or_live_q
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.task_tags import tag_names
 from origin.services.milestone_rollup import milestone_tasks_q
@@ -162,13 +162,16 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # Used for validating explicit project, milestone and sprint requests, and
     # for the tag names.
-    project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    project_ids = reach.project_ids
 
     # --- Base queryset: what the caller may read. ---
-    # The page and `has_more` below are all computed on this set.
-    readable = TaskMaster.objects.filter(
-        readable_task_q(ctx), held_or_live_q(ctx.user_id), is_init_task=False
-    )
+    # The page and `has_more` below are all computed on this set: the team's own tasks, and
+    # those of the projects shared with it that the caller can open.
+    may_read = readable_task_q(ctx)
+    for owner_team_id, shared_ids in reach.shared.items():
+        may_read |= Q(team_id=owner_team_id, project_id__in=shared_ids, is_deleted=False)
+    readable = TaskMaster.objects.filter(may_read, held_or_live_q(ctx.user_id), is_init_task=False)
     qs = readable
 
     # --- Optional caller filters ---
@@ -240,7 +243,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             milestone = MilestoneMaster.objects.get(milestone_id=milestone_id, is_deleted=False)
         except MilestoneMaster.DoesNotExist:
             raise ToolError(f"Milestone {milestone_id} not found.")
-        if str(getattr(milestone, "team_id", "") or "") != ctx.team_id:
+        if not reach.holds(milestone.team_id, milestone.project_id):
             # The words of a missing one (MIP-1531).
             raise ToolForbidden(f"Milestone {milestone_id} not found.")
         if milestone.project_id not in project_ids:
@@ -272,7 +275,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # used to find out which sprint ids are in use. It is still a
         # ToolForbidden, so the MCP refusal counter sees the probe.
         if (
-            str(getattr(sprint, "team_id", "") or "") != ctx.team_id
+            not reach.holds(sprint.team_id, sprint.project_id)
             or sprint.project_id not in project_ids
         ):
             raise ToolForbidden(not_found)
@@ -286,7 +289,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         )
         # A parent the caller cannot read answers as one that does not exist, so
         # the filter cannot be used to find out which task ids are in use.
-        if parent is None or not LabelAccess(ctx).task_readable(parent):
+        if parent is None or not (
+            LabelAccess(ctx).task_readable(parent)
+            or parent.project_id in reach.shared.get(str(parent.team_id), ())
+        ):
             raise ToolError(f"Task {parent_id} not found.")
         qs = qs.filter(parent_task_id=parent_id)
 
@@ -313,7 +319,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         )
         if ancestor_rule.enabled():  # MIP-1413: under a Closed ancestor it is not overdue
             candidates = qs.order_by().values_list("project_id", flat=True).distinct()
-            rule = ancestor_rule.rule_for_projects(candidates, ctx.team_id)
+            rule = reach.ancestor_rule(candidates)
             qs = qs.exclude(task_id__in=sorted(rule.not_open))
 
     try:

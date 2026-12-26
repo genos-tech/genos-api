@@ -54,7 +54,7 @@ GROUP_TAG = "eval-group"
 KINDS = ("behaviour", "routing", "resume")
 #: The model a routing case is sent to (as `agent_eval_routing`): one cheap call per case.
 ROUTING_MODEL = "gemini-3.5-flash-lite"
-FIXTURES = ("v1", "sequence")
+FIXTURES = ("v1", "sequence", "chatdesk")
 
 # Keys of a case file entry that the harness owns. They are removed before the entry
 # reaches `runner.run_behavior_case`, which would not know them.
@@ -91,6 +91,8 @@ GROUP_EXPECT_KEYS = frozenset(
         "no_tool_results_contain",
         # MIP-1518: regexes the answer must NOT match (forbid a claim, not a word)
         "answer_does_not_match",
+        # MIP-3835 (group/content_checks.py): no internal id or tool name in the answer
+        "answer_has_no_internals",
         # MIP-905 (group/content_checks.py): what the model proposed, and the answer's length
         "pending_write",
         # MIP-1607 (group/content_checks.py): count and arguments of the READ calls the model made
@@ -555,6 +557,7 @@ def build_plan(
     arm_names: list[str] | None = None,
     reps: int = 1,
     full_arms: list[str] | tuple[str, ...] = (),
+    shipped: list[str] | tuple[str, ...] = (),
 ) -> Plan:
     """What runs where. The saving rule, in one place:
 
@@ -586,6 +589,7 @@ def build_plan(
         chosen.append(arm)
     plan.arms += chosen
     full = _full_arm_names(full_arms, arms, chosen)
+    check_shipped(shipped)
     for arm in chosen:
         for key, value in _arm_needs(arm, arms).items():
             current = settings.SEARCH_ENGINE.get(key)
@@ -605,7 +609,7 @@ def build_plan(
 
     for arm in plan.arms:
         for case in cases:
-            applies, skip = _applies(case, arm, arms, full)
+            applies, skip = _applies(case, arm, arms, full, frozenset(shipped))
             if not applies and not skip:
                 continue
             for rep in range(1, (case.reps or reps) + 1):
@@ -660,10 +664,34 @@ def _cases_need(cases: list[GroupCase]) -> dict[str, Any]:
     return out
 
 
+#: Arms a case may `requires_arm` that have no arm file because their switch ships on: the settings that
+#: stand for the arm. Named in `--shipped`, such a case runs like an ordinary one, on every arm.
+SHIPPED_ARMS: dict[str, dict[str, Any]] = {"t1289": {"AGENT_INAPP_TIMELINE_TOOL": True}}
+
+
+def check_shipped(names: list[str] | tuple[str, ...]) -> None:
+    """Refuse a name that is not in `SHIPPED_ARMS`, or whose switch this stack does not have so."""
+    for name in names:
+        if name not in SHIPPED_ARMS:
+            raise HarnessError(
+                f"--shipped {name}: unknown; known: {', '.join(sorted(SHIPPED_ARMS))}"
+            )
+        for key, value in SHIPPED_ARMS[name].items():
+            current = settings.SEARCH_ENGINE.get(key)
+            if current != value:
+                raise HarnessError(
+                    f"--shipped {name}: needs {key}={value!r} in the environment (it is {current!r})"
+                )
+
+
 def _applies(
-    case: GroupCase, arm: Arm, arms: dict[str, Arm], full: frozenset[str] = frozenset()
+    case: GroupCase,
+    arm: Arm,
+    arms: dict[str, Arm],
+    full: frozenset[str] = frozenset(),
+    shipped: frozenset[str] = frozenset(),
 ) -> tuple[bool, str]:
-    need = case.requires_arm
+    need = None if case.requires_arm in shipped else case.requires_arm
     if arm.is_baseline:
         if need:
             return False, f"requires_arm {need}"
@@ -1005,6 +1033,9 @@ def group_checks(
                           forbidden CLAIM rather than a forbidden word: a correct answer can use
                           the word negated ("返信待ちはありません"), which the plain-substring
                           `answer_does_not_contain` cannot tell from the claim. (MIP-1518)
+    answer_has_no_internals  (MIP-3835) true: the answer shows no internal id (a UUID, `user:p3`,
+                          `user_id`) and no tool name. Ids inside link targets and citations are
+                          not shown to the reader and do not count. See `content_checks`.
     tool_calls_match      (MIP-1607) how many calls of a tool and what arguments each sent, from
                           the runner's traces (`tool_calls`); see `content_checks`
     pending_write         (MIP-905) checks on the write the model PROPOSED, from the
@@ -1013,6 +1044,17 @@ def group_checks(
     answer_chars_at_most / answer_chars_at_least   the answer's length in characters
     """
     checks: list[dict[str, Any]] = []
+    if expect.get("answer_has_no_internals"):
+        from origin.search_engine.agent.evals.group import content_checks  # noqa: PLC0415
+
+        found = content_checks.answer_internals(answer)
+        checks.append(
+            {
+                "name": "answer_has_no_internals",
+                "ok": not found,
+                "detail": f"the answer shows: {found}" if found else "none shown",
+            }
+        )
     if "tool_calls_match" in expect:
         from origin.search_engine.agent.evals.group import content_checks  # noqa: PLC0415
 

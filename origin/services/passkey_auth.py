@@ -207,9 +207,11 @@ def verify(credential, challenge_id, purpose: str, *, user=None, request=None) -
     if new > 0:
         changes["sign_count"] = new
         # Atomic: a concurrent request that carried the same or a higher count wins.
-        won = UserPasskey.objects.filter(pk=passkey.pk).filter(
-            Q(sign_count=0) | Q(sign_count__lt=new)
-        ).update(**changes)
+        won = (
+            UserPasskey.objects.filter(pk=passkey.pk)
+            .filter(Q(sign_count=0) | Q(sign_count__lt=new))
+            .update(**changes)
+        )
         if not won:
             # Two uses can arrive out of order, so this refuses without pausing the passkey.
             raise AuthRefused("counter_race", passkey)

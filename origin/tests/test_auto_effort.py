@@ -35,9 +35,7 @@ def _fake_client(reply: str):
 
 class RouterTests(SimpleTestCase):
     def _route(self, reply):
-        with mock.patch.object(
-            effort_router, "get_model_client", return_value=_fake_client(reply)
-        ):
+        with mock.patch.object(effort_router, "get_model_client", return_value=_fake_client(reply)):
             return effort_router.route_effort("why is the beta milestone blocked?", "claude")
 
     def test_each_verdict_passes_through(self):
@@ -130,15 +128,11 @@ class PreferenceEndpointAutoTests(BaseAPITestCase):
         self.client.force_authenticate(user=self.user)
 
     def test_auto_is_accepted_even_while_the_flag_is_off(self):
-        resp = self.client.patch(
-            self.URL, {"provider": "claude", "effort": "auto"}, format="json"
-        )
+        resp = self.client.patch(self.URL, {"provider": "claude", "effort": "auto"}, format="json")
         self.assertEqual(resp.status_code, 200)
         self.user.refresh_from_db()
         self.assertEqual(self.user.preferred_llm_effort, "auto")
 
     def test_unknown_effort_is_still_rejected(self):
-        resp = self.client.patch(
-            self.URL, {"provider": "claude", "effort": "turbo"}, format="json"
-        )
+        resp = self.client.patch(self.URL, {"provider": "claude", "effort": "turbo"}, format="json")
         self.assertEqual(resp.status_code, 400)

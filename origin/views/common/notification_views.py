@@ -11,6 +11,7 @@ from origin.serializers.common.notification_serializers import (
 )
 from origin.services import linked_app, presence
 from origin.services.external_grants import presence_team_ids_for_user
+from origin.services.session_tokens import family_of
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.roster_fields import shown_location
 
@@ -53,6 +54,13 @@ class PushSubscriptionView(AuthenticatedAPIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
+        from origin.views.common.auth_views import _family_revoked  # noqa: PLC0415 - a heavy module
+
+        family = family_of(request)
+        # Signed out, with an access token that still has some minutes: the pushes of this sign-in
+        # were ended by the sign-out, and nothing would end one that is made now.
+        if _family_revoked(family):
+            return Response({"error": "This session has ended."}, status=status.HTTP_403_FORBIDDEN)
         PushSubscription.objects.update_or_create(
             endpoint=data["endpoint"],
             defaults={
@@ -63,6 +71,7 @@ class PushSubscriptionView(AuthenticatedAPIView):
                 # Ties this subscription to the device whose heartbeat
                 # decides whether to suppress its pushes.
                 "device_id": data.get("device_id", ""),
+                "session_family": family,
                 "is_active": True,
             },
         )

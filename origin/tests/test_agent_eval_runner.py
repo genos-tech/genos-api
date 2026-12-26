@@ -66,9 +66,7 @@ class InfraFailureTests(SimpleTestCase):
 class AnyOfExpectationTests(SimpleTestCase):
     def test_tools_used_contains_any_passes_on_either_route(self):
         expect = {"tools_used_contains_any": ["list_tasks", "get_my_focus_tasks"]}
-        self.assertEqual(
-            _check_behavior_expectations([_tool("get_my_focus_tasks")], expect), []
-        )
+        self.assertEqual(_check_behavior_expectations([_tool("get_my_focus_tasks")], expect), [])
         self.assertEqual(_check_behavior_expectations([_tool("list_tasks")], expect), [])
 
     def test_tools_used_contains_any_fails_when_none_ran(self):
@@ -78,9 +76,7 @@ class AnyOfExpectationTests(SimpleTestCase):
         self.assertIn("tools_used_contains_any", reasons[0])
 
     def test_tool_call_errors_contain_any_accepts_either_phrasing(self):
-        expect = {
-            "tool_call_errors_contain_any": ["not authorized", "not found or has no members"]
-        }
+        expect = {"tool_call_errors_contain_any": ["not authorized", "not found or has no members"]}
         denial = [_tool_err("fetch_chat_thread", "Chat pm:1 not found or has no members.")]
         self.assertEqual(_check_behavior_expectations(denial, expect), [])
 

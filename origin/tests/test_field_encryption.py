@@ -156,7 +156,10 @@ class TestEncryptedPushKeys(_FreshKeyring, BaseAPITestCase):
         bulk = PushSubscription.objects.bulk_create(
             [
                 PushSubscription(
-                    user=self.user, endpoint="https://fcm.googleapis.com/fcm/send/b", p256dh=P256DH, auth=AUTH
+                    user=self.user,
+                    endpoint="https://fcm.googleapis.com/fcm/send/b",
+                    p256dh=P256DH,
+                    auth=AUTH,
                 )
             ]
         )[0]
@@ -247,7 +250,10 @@ class TestRotateFieldKeys(_FreshKeyring, BaseAPITestCase):
         self._switch(OLD)
 
         self.sub = PushSubscription.objects.create(
-            user=self.user, endpoint="https://fcm.googleapis.com/fcm/send/r", p256dh=P256DH, auth=AUTH
+            user=self.user,
+            endpoint="https://fcm.googleapis.com/fcm/send/r",
+            p256dh=P256DH,
+            auth=AUTH,
         )
         self.account = ConnectedAccount.objects.create(
             user=self.user,

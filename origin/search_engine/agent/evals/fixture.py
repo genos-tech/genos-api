@@ -175,9 +175,7 @@ _CONTEXT_BOUNDARY_NOTES: list[tuple[str, list[tuple[str, bool]]]] = [
 ]
 
 
-def _seed_context_boundary_notes(
-    team: TeamMaster, owner: CustomUser
-) -> list[NotePermissionMaster]:
+def _seed_context_boundary_notes(team: TeamMaster, owner: CustomUser) -> list[NotePermissionMaster]:
     """Create the A2 Phase-A notes + owner permission rows (same
     contract as `_seed_multilingual_notes`)."""
     permissions: list[NotePermissionMaster] = []

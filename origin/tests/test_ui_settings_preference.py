@@ -75,9 +75,7 @@ class TestUiSettingsPreference(TestCase):
         self.assertEqual(resp.json()["ui_settings"]["pinned"], ["a", "b"])
 
     def test_patch_rejects_nested_object(self):
-        resp = self.client.patch(
-            URL, {"deep": {"a": {"b": 1}}}, format="json"
-        )
+        resp = self.client.patch(URL, {"deep": {"a": {"b": 1}}}, format="json")
         self.assertEqual(resp.status_code, 400)
 
     def test_patch_empty_body_is_400(self):

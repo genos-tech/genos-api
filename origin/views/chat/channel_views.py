@@ -292,6 +292,18 @@ def _main_cursor_seq(user, channel_ref):
     ).values("last_read_message__seq")[:1]
 
 
+def _marked_unread(user, channel_ref):
+    """Whether `user` marked the chat `channel_ref` unread by hand."""
+    return Exists(
+        ReadCursor.objects.filter(
+            user=user,
+            channel=channel_ref,
+            thread_root__isnull=True,
+            marked_unread_at__isnull=False,
+        )
+    )
+
+
 def _history_cutoff(user):
     """When the reader's history window starts (`_retention_cutoff`), or None for no window.
     Asked once a request. While no plan has a window at all there is nothing to ask about the
@@ -348,14 +360,15 @@ def _annotate_unread(qs, user, cutoff, blocked=frozenset()):
 
 def _reader_fields(channels, user, cutoff, blocked=frozenset()) -> dict:
     """`{channel_id: {...}}`, what only a chat list row says about its reader and the room
-    (MIP-3585), in two queries however many chats there are. The channels carry `_unread_count`
-    and `_last_read_seq`.
+    (MIP-3585), in two queries however many chats there are. The channels carry `_unread_count`,
+    `_last_read_seq` and `_marked_unread`.
 
     * `lastReadSeq`: the `seq` of the last message read in the main timeline, or null.
     * `unreadMentionSeq`: the `seq` of the newest unread message that names the reader, or null.
       "Unread" is what `unreadCount` counts, without the reader's own messages. Looked for
       among the reader's newest `RECENT_MENTIONS_READ` mentions.
     * `memberCount`: how many people the roster lists. Null for a direct message.
+    * `markedUnread`: whether the reader marked the chat unread by hand.
     """
     # The newest mention per chat, compared with the cursor here: a cursor lookup inside this
     # query would run once per mention (see `_annotate_unread`).
@@ -398,6 +411,7 @@ def _reader_fields(channels, user, cutoff, blocked=frozenset()) -> dict:
             "lastReadSeq": c._last_read_seq,
             "unreadMentionSeq": mention,
             "memberCount": None if c.kind == ChannelKind.DM else member_counts.get(c.id, 0),
+            "markedUnread": c._marked_unread,
         }
     return fields
 
@@ -513,7 +527,7 @@ class ChannelListView(AuthenticatedAPIView):
 
     Each row carries a denormalized `latestMessage` and `unreadCount` so
     the chat-list sidebar renders in a single round-trip, and `lastReadSeq`,
-    `unreadMentionSeq` and `memberCount` (see `_reader_fields`).
+    `unreadMentionSeq`, `memberCount` and `markedUnread` (see `_reader_fields`).
 
     `?team_id=` narrows to one team, and the chat sidebar now sends it.
 
@@ -541,7 +555,8 @@ class ChannelListView(AuthenticatedAPIView):
         cutoff = _history_cutoff(user)
         blocked = block_effects.blocked_ids(user.id)
         qs = _annotate_unread(channels_qs, user, cutoff, blocked).annotate(
-            _last_read_seq=Subquery(_main_cursor_seq(user, OuterRef("pk")))
+            _last_read_seq=Subquery(_main_cursor_seq(user, OuterRef("pk"))),
+            _marked_unread=_marked_unread(user, OuterRef("pk")),
         )
         qs, team_id = _listed_channels(request, qs)
         if qs is None:
@@ -2184,4 +2199,4 @@ class ChannelInlineUploadView(AuthenticatedAPIView):
         # SECURE_PROXY_SSL_HEADER.
         if request.headers.get("X-Forwarded-Proto") == "https" and url.startswith("http://"):
             url = "https://" + url[len("http://") :]
-        return Response({"url": url}, status=status.HTTP_201_CREATED)
+        return Response({"url": url, **upload.said()}, status=status.HTTP_201_CREATED)

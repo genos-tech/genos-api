@@ -3,6 +3,9 @@
 `GET /api/v2/search/tasks/` replaces "load every open task, filter in the browser". It is a
 plain database query (no OpenSearch, no model call), paged, and scoped the way
 `search/teamTasks` is: only projects the caller is a live member of (or was granted).
+
+`assignee_id` and `milestone_id` narrow it to one person's tasks or to one milestone's, whatever
+their status: a client that pages through the answer cannot do that itself.
 """
 
 import re
@@ -78,6 +81,20 @@ class SearchTasksView(AuthenticatedAPIView):
         if statuses:
             tasks = tasks.filter(status__in=statuses)
 
+        raw_assignee = request.GET.get("assignee_id")
+        raw_milestone = request.GET.get("milestone_id")
+        if raw_assignee:
+            assignee_id = as_uuid(raw_assignee)
+            if assignee_id is None:
+                return Response({"error": "assignee_id must be a valid id."}, status=400)
+            tasks = tasks.filter(assignee=assignee_id)
+        if raw_milestone:
+            milestone_id = as_int(raw_milestone)
+            if milestone_id is None:
+                return Response({"error": "milestone_id must be an integer."}, status=400)
+            # Its tasks, not its own row.
+            tasks = tasks.filter(milestone=milestone_id, is_milestone=False)
+
         rank = Value(1)
         if query:
             match = Q(title__icontains=query)
@@ -124,5 +141,10 @@ def _row(task) -> dict:
         },
         "assigneeId": str(task.assignee_id) if task.assignee_id else None,
         "assigneeName": task.assignee.username if task.assignee else None,
+        "customStatusId": task.custom_status_id,
+        "priority": task.priority,
+        "dueDate": task.due_date,
+        "parentTaskId": task.parent_task_id,
+        "milestoneId": task.milestone_id,
         "tsUpdated": task.ts_updated_at,
     }

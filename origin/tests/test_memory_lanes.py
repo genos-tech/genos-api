@@ -92,9 +92,7 @@ class BuildFilterExcludeLanesTests(SimpleTestCase):
             mode="typeahead",
             exclude_lanes=frozenset({"spotlight_answer"}),
         )
-        self.assertEqual(
-            sorted(_must_not_entity_types(filt)), ["conversation", "spotlight_answer"]
-        )
+        self.assertEqual(sorted(_must_not_entity_types(filt)), ["conversation", "spotlight_answer"])
 
 
 _MEMORY_QUOTAS = {
@@ -122,12 +120,8 @@ class MemoryExcludeLanesMappingTests(BaseAPITestCase):
             "team": frozenset(),
         }
         for level, expected in expectations.items():
-            with override_settings(
-                SEARCH_ENGINE=_search_engine_with_quotas(_MEMORY_QUOTAS[level])
-            ):
-                self.assertEqual(
-                    memory_exclude_lanes(str(self.user.id)), expected, level
-                )
+            with override_settings(SEARCH_ENGINE=_search_engine_with_quotas(_MEMORY_QUOTAS[level])):
+                self.assertEqual(memory_exclude_lanes(str(self.user.id)), expected, level)
 
     @override_settings(SEARCH_ENGINE=_search_engine_with_quotas(TEST_QUOTAS))
     def test_missing_key_excludes_nothing(self):
@@ -136,20 +130,14 @@ class MemoryExcludeLanesMappingTests(BaseAPITestCase):
         self.assertEqual(memory_exclude_lanes(str(self.user.id)), frozenset())
 
     def test_memory_disabled_tools(self):
-        with override_settings(
-            SEARCH_ENGINE=_search_engine_with_quotas(_MEMORY_QUOTAS["none"])
-        ):
+        with override_settings(SEARCH_ENGINE=_search_engine_with_quotas(_MEMORY_QUOTAS["none"])):
             self.assertEqual(
                 tool_tiers.memory_disabled_tools(str(self.user.id)),
                 {"search_past_conversations"},
             )
         for level in ("own", "team"):
-            with override_settings(
-                SEARCH_ENGINE=_search_engine_with_quotas(_MEMORY_QUOTAS[level])
-            ):
-                self.assertEqual(
-                    tool_tiers.memory_disabled_tools(str(self.user.id)), set()
-                )
+            with override_settings(SEARCH_ENGINE=_search_engine_with_quotas(_MEMORY_QUOTAS[level])):
+                self.assertEqual(tool_tiers.memory_disabled_tools(str(self.user.id)), set())
 
     def test_disabled_tools_for_user_unions_the_pillars(self):
         rigged = {
@@ -177,9 +165,7 @@ class EntryPointWiringTests(SimpleTestCase):
         from origin.search_engine.agent.tools import search_past_conversations as spc
 
         ctx = ToolContext(team_id="t1", user_id="u1")
-        with mock.patch.object(
-            spc, "search", return_value={"results": []}
-        ) as fake_search:
+        with mock.patch.object(spc, "search", return_value={"results": []}) as fake_search:
             REGISTRY["search_past_conversations"].run({"query": "q"}, ctx)
         kwargs = fake_search.call_args.kwargs
         self.assertEqual(kwargs["entity_types"], ["conversation"])
@@ -189,9 +175,7 @@ class EntryPointWiringTests(SimpleTestCase):
         from origin.search_engine.agent.tools import search_kb
 
         ctx = ToolContext(team_id="t1", user_id="u1")
-        with mock.patch.object(
-            search_kb, "search", return_value={"results": []}
-        ) as fake_search:
+        with mock.patch.object(search_kb, "search", return_value={"results": []}) as fake_search:
             REGISTRY["search_knowledge_base"].run({"query": "q"}, ctx)
         self.assertEqual(
             fake_search.call_args.kwargs["exclude_lanes"],

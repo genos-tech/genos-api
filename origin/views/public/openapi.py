@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 
+from django.conf import settings
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -518,6 +519,47 @@ OPENAPI = {
                 },
             }
         },
+        "/api/public/v1/mcp/html-upload": {
+            "post": {
+                "tags": ["mcp"],
+                "summary": "Send an HTML note's page as a file",
+                "description": (
+                    "The second step of the MCP tool `upload_html_note`, which answers with "
+                    "this URL and a one-time token. The request body is the page's file, as it "
+                    "is (`curl --data-binary @page.html`), sent with `Authorization: Upload "
+                    "<token>`. The token works once, for 10 minutes, for the note it was made "
+                    "for. Available only where the tool is."
+                ),
+                "security": [],
+                "parameters": [
+                    {
+                        "name": "Authorization",
+                        "in": "header",
+                        "required": True,
+                        "schema": {"type": "string"},
+                        "description": "`Upload <token>`.",
+                    }
+                ],
+                "requestBody": {
+                    "required": True,
+                    "content": {"text/html": {"schema": {"type": "string"}}},
+                },
+                "responses": {
+                    "200": {
+                        "description": "The saved note and its warnings, as text.",
+                        "content": {"text/plain": {"schema": {"type": "string"}}},
+                    },
+                    "400": {"description": "Not saved; the text says why."},
+                    "401": {"description": "The token is unknown, used or expired."},
+                    "403": {"description": "Plan or team access, or a disallowed Origin."},
+                    "404": {"description": "File upload is not available."},
+                    "411": {"description": "No Content-Length."},
+                    "413": {"description": "Larger than any plan's page size."},
+                    "415": {"description": "Sent as a form instead of as the body."},
+                    "429": {"description": "Too many requests."},
+                },
+            }
+        },
     },
 }
 
@@ -535,6 +577,17 @@ for _segment in surfaces.SURFACE_SEGMENTS:
     OPENAPI["paths"][f"/api/public/v1/mcp/{_segment}"] = _surface_path
 
 
+_HTML_UPLOAD_PATH = "/api/public/v1/mcp/html-upload"
+
+
+def _published() -> dict:
+    """`OPENAPI` without the routes whose switch is off."""
+    if settings.HTML_NOTE_UPLOAD:
+        return OPENAPI
+    paths = {path: item for path, item in OPENAPI["paths"].items() if path != _HTML_UPLOAD_PATH}
+    return {**OPENAPI, "paths": paths}
+
+
 class OpenApiSchemaView(APIView):
     """`GET /api/public/v1/openapi.json` — the spec itself.
 
@@ -546,4 +599,4 @@ class OpenApiSchemaView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        return Response(OPENAPI, status=status.HTTP_200_OK)
+        return Response(_published(), status=status.HTTP_200_OK)

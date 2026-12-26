@@ -502,12 +502,8 @@ def _parse_rate_card(
 
     payload = {
         "fx": float(fx),
-        "prices": {
-            model: _fingerprint_row(p) for model, p in sorted(prices.items())
-        },
-        "unit_prices": {
-            "/".join(key): rate for key, rate in sorted(unit_prices.items())
-        },
+        "prices": {model: _fingerprint_row(p) for model, p in sorted(prices.items())},
+        "unit_prices": {"/".join(key): rate for key, rate in sorted(unit_prices.items())},
     }
     # `display_fx_per_usd` is deliberately absent from `payload`: see the
     # field docstring. Adding a currency to read a report in must not
@@ -716,9 +712,7 @@ def load_llm_catalog(path: str | Path) -> LlmCatalog:
         prices=prices,
         unit_prices=unit_prices,
         rate_card=_parse_rate_card(raw, prices, unit_prices),
-        _provider_models={
-            p: [e["model"] for e in entries] for p, entries in providers.items()
-        },
+        _provider_models={p: [e["model"] for e in entries] for p, entries in providers.items()},
     )
 
 
@@ -775,10 +769,7 @@ def _parse_efforts(raw: dict) -> dict[str, EffortProfile]:
             # A planning model pricier than the synthesis model would
             # invert the split's whole premise, so the rung is capped
             # at the effort's own.
-            _fail(
-                f"efforts.{name}.loop_rung must be null or an integer in "
-                f"[0, rung={p['rung']}]"
-            )
+            _fail(f"efforts.{name}.loop_rung must be null or an integer in [0, rung={p['rung']}]")
         profiles[name] = EffortProfile(
             name=name,
             rung=p["rung"],

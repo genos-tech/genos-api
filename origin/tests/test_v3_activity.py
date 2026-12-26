@@ -237,18 +237,24 @@ class CreateThreadReplyActivityTests(BaseAPITestCase):
         # Replying to your own thread root pings nobody.
         parent = self._msg(self.user, 1)
         reply = self._msg(self.user, 2)
-        self.assertEqual(create_thread_reply_activity(reply=reply, parent=parent, actor=self.user), [])
+        self.assertEqual(
+            create_thread_reply_activity(reply=reply, parent=parent, actor=self.user), []
+        )
 
     def test_parent_none_is_noop(self):
         reply = self._msg(self.user, 1)
-        self.assertEqual(create_thread_reply_activity(reply=reply, parent=None, actor=self.user), [])
+        self.assertEqual(
+            create_thread_reply_activity(reply=reply, parent=None, actor=self.user), []
+        )
 
     def test_parent_with_hard_deleted_sender_is_noop(self):
         parent = self._msg(self.user2, 1)
         Message.objects.filter(pk=parent.pk).update(sender=None)  # sender hard-deleted
         parent.refresh_from_db()
         reply = self._msg(self.user, 2)
-        self.assertEqual(create_thread_reply_activity(reply=reply, parent=parent, actor=self.user), [])
+        self.assertEqual(
+            create_thread_reply_activity(reply=reply, parent=parent, actor=self.user), []
+        )
 
 
 class CreateReactionActivityTests(BaseAPITestCase):

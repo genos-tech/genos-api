@@ -96,8 +96,10 @@ from origin.services import (
     message_via,
     realtime_push,
     report_memory,
+    report_words,
     schedule_audience,
     schedule_message,
+    schedule_strings,
 )
 from origin.services.mcp_oauth import clean_name
 from origin.services.report_ai import llm
@@ -136,8 +138,8 @@ MAX_SIGNATURE_CHARS = 130
 REPORT_VERSION = 2
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PUSH_BODY_CHARS = 140
-DEFAULT_SUMMARY = "Nothing to report."
-POINTER_TEXT = "Dashboard page"
+# What a report with no summary says, in English.
+DEFAULT_SUMMARY = report_words.Words()("nothing_to_report")
 
 _APP_PATH_PREFIX = "/workspace/"
 _ENCODED_ESCAPE = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
@@ -279,7 +281,7 @@ def clean_stats(value: Any) -> list[dict[str, Any]]:
     return out
 
 
-def clean_report(report: Report, fallback_title: str) -> dict[str, Any]:
+def clean_report(report: Report, fallback_title: str, locale: str = "en") -> dict[str, Any]:
     """The report as it is stored: `{title, text, sections}`, every part checked."""
     raw_sections = report.get("sections")
     sections: list[dict[str, Any]] = []
@@ -315,8 +317,8 @@ def clean_report(report: Report, fallback_title: str) -> dict[str, Any]:
     )
     body: dict[str, Any] = {
         "version": REPORT_VERSION,
-        "title": title or "Genos report",
-        "text": summary or DEFAULT_SUMMARY,
+        "title": title or report_words.Words(locale)("genos_report"),
+        "text": summary or report_words.Words(locale)("nothing_to_report"),
         "sections": sections,
     }
     if stats := clean_stats(report.get("stats")):
@@ -324,15 +326,16 @@ def clean_report(report: Report, fallback_title: str) -> dict[str, Any]:
     return body
 
 
-def pointer_body(title: str, link: str) -> dict[str, Any]:
+def pointer_body(title: str, link: str, locale: str = "en") -> dict[str, Any]:
     """The Inbox item of a run that saved a page (MIP-2419): the dashboard's name and one link to
     the page. No summary, numbers, lists or written text: the page holds them. `text` is what a
     push and an older reader show. The section has no heading, so a card draws only the link."""
-    item = {"text": POINTER_TEXT, "link": link, "kind": "note"}
+    said = report_words.Words(locale)("dash_page")
+    item = {"text": said, "link": link, "kind": "note"}
     return {
         "version": REPORT_VERSION,
         "title": title,
-        "text": POINTER_TEXT,
+        "text": said,
         "sections": [{"heading": "", "items": [item]}],
     }
 
@@ -368,16 +371,16 @@ def _ai_part(schedule: MemberSchedule, report: Report) -> tuple[dict[str, Any] |
     return None, _text(report["ai_skipped"], 40)
 
 
-def cost_line(ai: dict[str, Any]) -> str:
+def cost_line(ai: dict[str, Any], locale: str = "en") -> str:
     """The cost of a run as the one line a chat message carries, in the credits Plan & usage
     shows. Built from the stored cost block only (numbers), never from text a person wrote."""
+    words = schedule_strings.words(locale)
     milli = max(int(ai.get("credits_milli") or 0), 0)
     # As the Inbox card says it: a cost under 0.005 credits with unpriced calls is "not measured".
     if not ai.get("metered") or (milli < 5 and ai.get("lower_bound")):
-        return "AI usage of this run was not measured."
-    credits = f"{milli / 1000:.2f}"
-    prefix = "at least " if ai.get("lower_bound") else ""
-    return f"AI usage: {prefix}{credits} credits."
+        return words["not_measured"]
+    key = "usage_at_least" if ai.get("lower_bound") else "usage"
+    return words[key].format(credits=f"{milli / 1000:.2f}")
 
 
 def _note_quiet(schedule: MemberSchedule, body: dict[str, Any]) -> None:
@@ -391,7 +394,7 @@ def _note_quiet(schedule: MemberSchedule, body: dict[str, Any]) -> None:
 CHAT_MARKER = "scheduleReport"
 
 
-def chat_blocks(body: dict[str, Any]) -> list[dict[str, Any]]:
+def chat_blocks(body: dict[str, Any], locale: str = "en") -> list[dict[str, Any]]:
     """The report as the BlockNote blocks of a chat message: a heading, the summary, the
     headline counts, then each section as a bold line and its items as a bullet list (an item
     with a link is a link). Built from `clean_report`'s output only, so every string has passed
@@ -412,7 +415,12 @@ def chat_blocks(body: dict[str, Any]) -> list[dict[str, Any]]:
 
     blocks = [block("heading", [text(body["title"])]), block("paragraph", [text(body["text"])])]
     if stats := body.get("stats"):
-        line = " · ".join(f"{s['emoji']} {s['key'].replace('_', ' ')} {s['count']}" for s in stats)
+        words = report_words.Words(locale)
+
+        def named(key: str) -> str:
+            return words(f"stat_{key}") if words.has(f"stat_{key}") else key.replace("_", " ")
+
+        line = " · ".join(f"{s['emoji']} {named(s['key'])} {s['count']}" for s in stats)
         blocks.append(block("paragraph", [text(line, italic=True)]))
     for section in body["sections"]:
         label = f"{section.get('emoji', '')} {section['heading']}".strip()
@@ -654,11 +662,13 @@ def _file_cost(
     delivery's transaction, after the message, so the two stand or fall together; a repeat of a
     tick's run never reaches it (the message's key stops it first). No push: it is bookkeeping."""
     where = _text(channel.title or (channel.project.project_name if channel.project_id else ""), 80)
+    locale = schedule_strings.owner_locale(schedule.user_id)
+    words = schedule_strings.words(locale)
     cost_body = {
         "version": REPORT_VERSION,
         "title": body["title"],
         "text": _text(
-            f"Posted in {where or 'a chat'}. Only you see this cost. {cost_line(ai)}",
+            words["posted_in"].format(where=where or words["a_chat"], cost=cost_line(ai, locale)),
             MAX_SUMMARY_CHARS,
         ),
         "sections": [],
@@ -705,7 +715,8 @@ def deliver_to_chat(
 
     channel = check_chat_target(schedule)
 
-    body = clean_report(report, schedule.name)
+    locale = schedule_strings.owner_locale(schedule.user_id)
+    body = clean_report(report, schedule.name, locale=locale)
     if is_quiet_tick(report, run_at) and not _ai_unaccounted(schedule, report):
         _note_quiet(schedule, body)
         return None
@@ -740,7 +751,7 @@ def deliver_to_chat(
                     body, note_id, note_kind=_notice_note_kind(schedule, channel, note_id)
                 )
                 if note_id is not None
-                else chat_blocks(body)
+                else chat_blocks(body, locale)
             ),
             body_text=body["title"],
             parent_id=None,
@@ -789,13 +800,14 @@ def deliver(
             log.info("schedule_chat_refused_after_run schedule=%s: filed in the Inbox", schedule.id)
         else:
             return deliver_to_chat(schedule, report, run_at=run_at)
-    body = clean_report(report, schedule.name)
+    locale = schedule_strings.owner_locale(schedule.user_id)
+    body = clean_report(report, schedule.name, locale=locale)
     if is_quiet_tick(report, run_at) and not _ai_unaccounted(schedule, report):
         _note_quiet(schedule, body)
         return None
     # The Inbox only: a chat's notice is built from the whole report (`deliver_to_chat`).
     if link := clean_link(report.get("page_link")):
-        body = pointer_body(body["title"], link)
+        body = pointer_body(body["title"], link, locale)
     delivered = sum(len(section["items"]) for section in body["sections"])
     result = {"title": body["title"], "items": delivered}
     optionals: dict[str, Any] = {

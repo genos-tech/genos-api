@@ -8,8 +8,9 @@
 * THE DELETION, for the author of what was deleted (`tell_author`): a notice of type 0 with what it
   was, why, and how to object. It does not say that there was a report, so it has no report id
   either. It is the only thing the reported person ever gets. Only somebody our own records name as
-  the author is told: of a comment inside a note or a task's text only the document says who wrote
-  it, so nobody is.
+  the author is told: of a comment inside a note or a task's text, only where genos-collab's record
+  confirms who wrote it (MIP-3644); else only the document says so, and nobody is. Its time is part of the stored text, so it is in the author's time zone as it
+  was when the item was deleted.
 
 All of them go out as push and email too, with the title only, and no title says who reported, who
 was reported, or a word of the item. None has a sender: a row's sender is shown, and a block hides
@@ -21,6 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from origin.models.common.content_report_models import (
     ContentReport,
@@ -33,6 +35,7 @@ from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
 from origin.services.contact_form import support_address
 from origin.services.inbox_rows import update_inbox_rows
+from origin.services.user_time import reported_zone
 from origin.views.utils.scope_guards import is_guest, is_team_member, team_ids_for_user
 
 # `item_optionals["kind"]`, by which a client tells the rows apart.
@@ -101,8 +104,8 @@ _DELETED = {
             ReportKind.NOTE_COMMENT: "Your comment was deleted",
         },
         "named": "Its title was “{title}”.",
-        "when": "You wrote it on {when} UTC.",
-        "when_team": "You wrote it on {when} UTC in the team “{team}”.",
+        "when": "You wrote it on {when}.",
+        "when_team": "You wrote it on {when} in the team “{team}”.",
         "by_team": "The team's owner or an editor decided this.",
         "by_support": "Genos support decided this.",
         "why": "Why: {reason}",
@@ -117,8 +120,8 @@ _DELETED = {
             ReportKind.NOTE_COMMENT: "あなたのコメントは削除されました",
         },
         "named": "タイトル：「{title}」",
-        "when": "{when}（UTC）に書かれたものです。",
-        "when_team": "{when}（UTC）にチーム「{team}」で書かれたものです。",
+        "when": "{when}に書かれたものです。",
+        "when_team": "{when}にチーム「{team}」で書かれたものです。",
         "by_team": "チームのオーナーまたは編集者が判断しました。",
         "by_support": "Genos サポートが判断しました。",
         "why": "理由：{reason}",
@@ -273,12 +276,27 @@ def tell_reporter(report: ContentReport) -> None:
     )
 
 
-def _written_at(copy: dict) -> str:
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _written_at(copy: dict, author, language: str) -> str:
+    """When the item was written, as its author's own app shows it (`reported_zone`). With no zone
+    known, UTC, and it says so."""
+    zone = reported_zone(author)
     try:
         when = datetime.fromisoformat(copy.get("sentAt") or "")
-    except (TypeError, ValueError):
+        local = when.astimezone(ZoneInfo(zone) if zone else UTC)
+    except (TypeError, ValueError, OverflowError):
+        # Not a time, or one no calendar here can show in that zone.
         return ""
-    return f"{when.astimezone(UTC):%Y-%m-%d %H:%M}"
+    if language == "ja":
+        stamp = f"{local:%Y/%m/%d %H:%M}"
+        return stamp if zone else f"{stamp}（UTC）"
+    stamp = (
+        f"{_MONTHS[local.month - 1]} {local.day}, {local.year}, "
+        f"{local.hour % 12 or 12}:{local:%M} {'AM' if local.hour < 12 else 'PM'}"
+    )
+    return stamp if zone else f"{stamp} UTC"
 
 
 def tell_author(report: ContentReport, *, by_support: bool) -> bool:
@@ -297,7 +315,7 @@ def tell_author(report: ContentReport, *, by_support: bool) -> bool:
     title = " ".join(str(copy.get("title") or "").split())[:_MAX_TITLE]
     if title:
         lines.append(words["named"].format(title=title))
-    if when := _written_at(copy):
+    if when := _written_at(copy, author, language):
         team = report.team
         lines.append(
             words["when_team"].format(when=when, team=team.team_name)

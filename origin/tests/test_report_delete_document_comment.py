@@ -3,6 +3,7 @@ holds the document, so it is stubbed at `requests.post`; what its endpoint does 
 is tested there (`threadsDelete.test.js`)."""
 
 import json
+import uuid
 from unittest import mock
 
 import jwt
@@ -41,8 +42,9 @@ DELETED = {"ok": True, "deleted": True}
 GONE = {"ok": True, "deleted": False}
 
 
-@override_settings(COLLAB_INTERNAL_URL=COLLAB, COLLAB_INTERNAL_SECRET=SECRET)
-class DocumentCommentTests(DeleteBase):
+class _ReportedComment(DeleteBase):
+    """A report of a comment in a document, with genos-collab stubbed."""
+
     def setUp(self):
         super().setUp()
         patcher = mock.patch("origin.services.collab_push.requests.post")
@@ -50,13 +52,18 @@ class DocumentCommentTests(DeleteBase):
         self.addCleanup(patcher.stop)
         self.post.return_value = answer(body=DELETED)
 
-    def reported(self, item, comment_id="c1", reporter=None):
+    def reported(self, item, comment_id="c1", reporter=None, **said_by_collab):
         """A report of a reply in a thread, sent through the API."""
         thread = {
             "id": "t1",
             "comments": [
                 {"id": "c0", "userId": str(self.mika.pk), "body": paragraph("Question")},
-                {"id": comment_id, "userId": str(self.viktor.pk), "body": paragraph("Nasty")},
+                {
+                    "id": comment_id,
+                    "userId": str(self.viktor.pk),
+                    "body": paragraph("Nasty"),
+                    **said_by_collab,
+                },
             ],
         }
         self.post.return_value = answer(body={"threads": [thread]})
@@ -65,6 +72,9 @@ class DocumentCommentTests(DeleteBase):
         self.post.return_value = answer(body=DELETED)
         return report
 
+
+@override_settings(COLLAB_INTERNAL_URL=COLLAB, COLLAB_INTERNAL_SECRET=SECRET)
+class DocumentCommentTests(_ReportedComment):
     def in_a_task(self, comment_id="c1", reporter=None):
         item = {"kind": "task_body_comment", "taskId": self.task.task_id}
         return self.reported(item, comment_id, reporter)
@@ -287,3 +297,44 @@ class DocumentCommentTests(DeleteBase):
     def test_support_who_is_an_editor_of_the_team_is_still_support(self):
         TeamMembers.objects.create(team=self.team, attendee=self.support, member_role="editor")
         self.assertEqual(self.delete(self.support, self.in_a_note()).status_code, 200)
+
+
+@override_settings(COLLAB_INTERNAL_URL=COLLAB, COLLAB_INTERNAL_SECRET=SECRET)
+class ConfirmedAuthorTests(_ReportedComment):
+    """A comment whose writer genos-collab's own record confirms is a report like any other
+    (MIP-3644). Without the confirmation only the document names somebody, and support answers."""
+
+    def confirmed(self, **said_by_collab):
+        item = {"kind": "task_body_comment", "taskId": self.task.task_id}
+        return self.reported(item, **{"confirmed": True, **said_by_collab})
+
+    def test_the_team_answers_deletes_and_the_author_is_told(self):
+        report = self.confirmed()
+        self.assertEqual((report.audience, report.reported_user), ("team", self.viktor))
+        InboxItems.objects.all().delete()
+        self.assertEqual(self.delete(self.editor, report).status_code, 200)
+        kinds = {r.receiver: r.item_optionals["kind"] for r in InboxItems.objects.all()}
+        self.assertEqual(kinds[self.viktor], "content_deleted")
+        event = SecurityEvent.objects.get(action="report.answered", target_id=str(report.pk))
+        self.assertEqual(event.metadata, {"outcome": "item_deleted", "author": "told"})
+
+    def test_a_note_comment_too(self):
+        note = self.note()
+        item = {"kind": "note_comment", "noteType": 1, "noteId": note.note_id}
+        report = self.reported(item, confirmed=True)
+        self.assertEqual((report.audience, report.reported_user), ("team", self.viktor))
+
+    def test_anything_less_goes_to_support_and_names_nobody(self):
+        stranger = str(uuid.uuid4())
+        for said in ({"confirmed": "true"}, {"confirmed": False}, {"userId": stranger}):
+            report = self.confirmed(**said)
+            self.assertEqual((report.audience, report.reported_user), ("support", None), said)
+            report.delete()
+
+    def test_nobody_reports_their_own(self):
+        comment = {"id": "c1", "userId": str(self.mika.pk), "confirmed": True}
+        thread = {"id": "t1", "comments": [{**comment, "body": paragraph("Mine")}]}
+        self.post.return_value = answer(body={"threads": [thread]})
+        item = {"kind": "task_body_comment", "taskId": self.task.task_id, "commentId": "c1"}
+        res = self.send(self.mika, item)
+        self.assertEqual((res.status_code, res.data["code"]), (400, "own_item"))

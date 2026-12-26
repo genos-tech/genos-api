@@ -52,7 +52,7 @@ def _row(version: NoteVersionMaster) -> dict[str, Any]:
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, reading=True)
     title = getattr(ref.note, "title", "") or "Untitled"
     versions = NoteVersionMaster.objects.filter(note_type=ref.code, note_id=ref.note_id)
 

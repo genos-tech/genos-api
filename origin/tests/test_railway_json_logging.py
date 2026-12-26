@@ -22,8 +22,13 @@ from apis.logging_formatters import RailwayJSONFormatter
 
 def _record(level, msg, name="origin.test", exc_info=None):
     return logging.LogRecord(
-        name=name, level=level, pathname=__file__, lineno=1,
-        msg=msg, args=(), exc_info=exc_info,
+        name=name,
+        level=level,
+        pathname=__file__,
+        lineno=1,
+        msg=msg,
+        args=(),
+        exc_info=exc_info,
     )
 
 
@@ -76,10 +81,13 @@ class RailwayJSONFormatterTests(SimpleTestCase):
         self.assertEqual(obj["message"], "こんにちは")
 
     def test_railway_context_fields_included_when_env_present(self):
-        with mock.patch.dict("os.environ", {
-            "RAILWAY_SERVICE_NAME": "backend-django",
-            "RAILWAY_DEPLOYMENT_ID": "dep_123",
-        }):
+        with mock.patch.dict(
+            "os.environ",
+            {
+                "RAILWAY_SERVICE_NAME": "backend-django",
+                "RAILWAY_DEPLOYMENT_ID": "dep_123",
+            },
+        ):
             obj = json.loads(self.fmt.format(_record(logging.INFO, "m")))
         self.assertEqual(obj["service"], "backend-django")
         self.assertEqual(obj["deployment"], "dep_123")

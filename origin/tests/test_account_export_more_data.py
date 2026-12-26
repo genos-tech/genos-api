@@ -84,7 +84,9 @@ NEW_KEYS = [
     "agent_calls",  # MIP-2006
     "skills",  # MIP-2040
     "skill_tags",  # MIP-2211
+    "public_profile",  # MIP-3714
     "huddles",  # MIP-3530
+    "skill_reports",  # MIP-3733
     "content_reports",  # MIP-3627
     "blocked_people",
     "allowed_words",

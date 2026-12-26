@@ -116,12 +116,8 @@ class ImmutabilityTests(_ClearsBalanceCache):
 class ExactlyOnceTests(_ClearsBalanceCache):
     def test_one_charge_per_request_by_constraint(self):
         rid = str(uuid.uuid4())
-        first = credit_ledger.post_charge(
-            request_id=rid, user_id="u1", credits_milli=1500
-        )
-        second = credit_ledger.post_charge(
-            request_id=rid, user_id="u1", credits_milli=1500
-        )
+        first = credit_ledger.post_charge(request_id=rid, user_id="u1", credits_milli=1500)
+        second = credit_ledger.post_charge(request_id=rid, user_id="u1", credits_milli=1500)
         self.assertTrue(first)
         self.assertFalse(second, "a re-close or resumed leg must not double-bill")
         self.assertEqual(
@@ -158,9 +154,7 @@ class EntitlementGrantTests(_ClearsBalanceCache):
     def test_an_upgrade_posts_a_delta_grant_not_an_edit(self):
         credit_ledger.ensure_monthly_grant("u1", "core")  # 30
         credit_ledger.ensure_monthly_grant("u1", "pro")  # -> +40 delta
-        grants = list(
-            AiCreditEntry.objects.filter(entry_type="grant").order_by("created_at")
-        )
+        grants = list(AiCreditEntry.objects.filter(entry_type="grant").order_by("created_at"))
         self.assertEqual([g.credits_milli for g in grants], [30_000, 40_000])
         self.assertEqual([g.plan for g in grants], ["core", "pro"])
         self.assertEqual(credit_ledger.balance_milli("u1", "pro"), 70_000)
@@ -168,9 +162,7 @@ class EntitlementGrantTests(_ClearsBalanceCache):
     def test_a_downgrade_grants_nothing_and_takes_nothing(self):
         credit_ledger.ensure_monthly_grant("u1", "max")  # 150
         credit_ledger.ensure_monthly_grant("u1", "free")
-        self.assertEqual(
-            AiCreditEntry.objects.filter(entry_type="grant").count(), 1
-        )
+        self.assertEqual(AiCreditEntry.objects.filter(entry_type="grant").count(), 1)
         self.assertEqual(credit_ledger.balance_milli("u1", "free"), 150_000)
 
     def test_enterprise_is_unlimited_no_accounting(self):
@@ -191,12 +183,8 @@ class EntitlementGrantTests(_ClearsBalanceCache):
 class BalanceTests(_ClearsBalanceCache):
     def test_balance_is_grants_minus_charges(self):
         credit_ledger.ensure_monthly_grant("u1", "core")  # 30_000
-        credit_ledger.post_charge(
-            request_id=str(uuid.uuid4()), user_id="u1", credits_milli=1_500
-        )
-        credit_ledger.post_charge(
-            request_id=str(uuid.uuid4()), user_id="u1", credits_milli=2_500
-        )
+        credit_ledger.post_charge(request_id=str(uuid.uuid4()), user_id="u1", credits_milli=1_500)
+        credit_ledger.post_charge(request_id=str(uuid.uuid4()), user_id="u1", credits_milli=2_500)
         self.assertEqual(credit_ledger.balance_milli("u1", "core"), 26_000)
 
     def test_periods_do_not_mix(self):
@@ -214,9 +202,7 @@ class BalanceTests(_ClearsBalanceCache):
         self.assertEqual(AiCreditEntry.objects.count(), 0)
         balance = credit_ledger.balance_milli("u9", "max")
         self.assertEqual(balance, 150_000)
-        self.assertEqual(
-            AiCreditEntry.objects.filter(user_id="u9", entry_type="grant").count(), 1
-        )
+        self.assertEqual(AiCreditEntry.objects.filter(user_id="u9", entry_type="grant").count(), 1)
 
 
 class ManualCommandTests(_ClearsBalanceCache):
@@ -232,9 +218,7 @@ class ManualCommandTests(_ClearsBalanceCache):
         self.assertEqual(entry.credits_milli, 20_000)
         self.assertEqual(entry.actor, "kentaro")
 
-        call_command(
-            "ai_credit_grant", reverse=entry.id, reason="wrong user", actor="kentaro"
-        )
+        call_command("ai_credit_grant", reverse=entry.id, reason="wrong user", actor="kentaro")
         self.assertEqual(
             AiCreditEntry.objects.filter(entry_type="reversal", ref_id=entry.id).count(), 1
         )
@@ -298,9 +282,7 @@ class RebuildGuardTests(_RestoresRecorder, _ClearsBalanceCache):
         self.assertEqual(before, after, "rebuild must not add, remove or restate any entry")
         # And the rollup WAS re-derived (same policy, same numbers —
         # but freshly written).
-        self.assertGreater(
-            AiRequestCost.objects.get(request_id=rid).finished_at, row.finished_at
-        )
+        self.assertGreater(AiRequestCost.objects.get(request_id=rid).finished_at, row.finished_at)
 
     @METER_ON
     def test_the_ledger_survives_a_rollup_reclose_under_a_new_policy(self):
@@ -338,10 +320,6 @@ class LedgerHygieneTests(_ClearsBalanceCache):
 
     def test_manual_entries_require_reason_and_actor(self):
         with self.assertRaises(ValueError):
-            credit_ledger.post_manual(
-                user_id="u1", credits_milli=1000, reason="  ", actor="op"
-            )
+            credit_ledger.post_manual(user_id="u1", credits_milli=1000, reason="  ", actor="op")
         with self.assertRaises(ValueError):
-            credit_ledger.post_manual(
-                user_id="u1", credits_milli=1000, reason="r", actor=""
-            )
+            credit_ledger.post_manual(user_id="u1", credits_milli=1000, reason="r", actor="")

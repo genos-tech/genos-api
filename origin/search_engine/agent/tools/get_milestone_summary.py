@@ -34,7 +34,7 @@ from origin.search_engine.agent.tools import ancestor_rule, custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.milestone_order import order_of_work
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import open_from_here, read_reach
 from origin.search_engine.agent.tools.task_enums import blank_to_none
 from origin.search_engine.agent.tools.template_prompts import has_written_body
 from origin.services.hidden_scope import project_hidden_from
@@ -65,7 +65,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except MilestoneMaster.DoesNotExist:
         raise ToolError(f"Milestone {milestone_id} not found.")
 
-    if str(getattr(m, "team_id", "") or "") != ctx.team_id:
+    if not open_from_here(ctx, m.team_id, m.project_id):
         # The words of a missing one (MIP-1531).
         raise ToolForbidden(f"Milestone {milestone_id} not found.")
     if in_deleted_project(m):
@@ -77,7 +77,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         # A milestone of a hidden project reads as a missing one to a non-member (MIP-1947).
         raise ToolForbidden(f"Milestone {milestone_id} not found.")
 
-    if m.project_id not in member_or_owned_project_ids(ctx, with_deleted=True):
+    if m.project_id not in read_reach(ctx, with_deleted=True).project_ids:
         raise ToolForbidden(
             f"Not authorized to access milestone {milestone_id}. "
             "You are not a member of that project."
@@ -92,7 +92,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # counted, apart, in the `Deleted` row of `status_breakdown`.
     # MIP-1413: with the flag, the tasks are read by their effective status (see `ancestor_rule`).
     rule = (
-        ancestor_rule.rule_for_projects([m.project_id], ctx.team_id)
+        ancestor_rule.rule_for_projects([m.project_id], m.team_id)
         if ancestor_rule.enabled()
         else None
     )
@@ -159,7 +159,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     overdue_n = agg.get("overdue_count", 0) or 0
     total = agg.get("total_tasks", 0) or 0
 
-    member_project_ids = member_or_owned_project_ids(ctx, with_deleted=True)
+    member_project_ids = read_reach(ctx, with_deleted=True).project_ids
     order = order_of_work(
         m, member_project_ids, skip_ids=rule.not_open if rule is not None else frozenset()
     )

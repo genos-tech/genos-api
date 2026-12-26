@@ -20,14 +20,15 @@ from django.db.models import Case, Count, When
 
 from origin.models.task.milestone_models import MilestoneAssignees
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
-from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
+from origin.search_engine.agent.tools.project_scope import read_reach
 
 _MAX_LIMIT = 50
 _OPEN_STATUSES = ["Open", "WIP", "Blocked", "Pending"]
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    member_project_ids = member_or_owned_project_ids(ctx)
+    reach = read_reach(ctx)
+    member_project_ids = reach.project_ids
 
     raw_project_id = args.get("project_id")
     scoped_project_ids: set[int] = member_project_ids
@@ -51,7 +52,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     qs = (
         MilestoneAssignees.objects.filter(
-            team_id=ctx.team_id,
+            reach.rows("milestone__"),
             milestone__project_id__in=scoped_project_ids,
             milestone__is_deleted=False,
             user__is_deleted=False,
