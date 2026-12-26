@@ -916,6 +916,7 @@ urlpatterns = [
     ),
     path("api/v2/team/exist/", CheckTeamExistsView.as_view(), name="exist_team"),
     path("api/v2/team/join/", TeamMembersView.as_view(), name="exist_team"),
+    path("api/v2/team/join/requests/", TeamJoinRequestsView.as_view(), name="team_join_requests"),
     path("api/v2/team/leave/", LeaveTeamView.as_view(), name="leave_team"),
     path(
         "api/v2/team/join/fromInbox/",
