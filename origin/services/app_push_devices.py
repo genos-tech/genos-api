@@ -42,8 +42,17 @@ def unregister(session_id) -> None:
 
 def reachable(user_id) -> list[AppPushDevice]:
     """The phones of this person a notification may go to now: in a session that is still open."""
+    return _open(user_id=user_id)
+
+
+def reachable_device(pk) -> AppPushDevice | None:
+    """That phone, by the same rule. None when it is signed out or no longer registered."""
+    return next(iter(_open(pk=pk)), None)
+
+
+def _open(**which) -> list[AppPushDevice]:
     devices = AppPushDevice.objects.filter(
-        user_id=user_id,
+        **which,
         is_active=True,
         user__is_active=True,
         user__is_deleted=False,

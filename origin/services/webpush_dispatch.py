@@ -30,7 +30,14 @@ from origin.models.chat.unified_models import ActivityType, ChannelKind
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
 from origin.models.common.notification_models import PushSubscription
 from origin.models.common.team_models import TeamMaster
-from origin.services import after_save, app_push_devices, block_effects, linked_app, presence
+from origin.services import (
+    after_save,
+    app_push_devices,
+    block_effects,
+    linked_app,
+    presence,
+    push_replies,
+)
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     minimal_title,
@@ -615,6 +622,7 @@ def _queue_push(
             name_team=not _is_direct(message),
             silent=bool((card or {}).get("silent")),
             ttl=(delivery or {}).get("ttl"),
+            message=message,
         )
     held = []
     for sub in subs:
@@ -661,8 +669,11 @@ def _with_team(subtitle: str, team: str) -> str:
     return f"{subtitle} ({team})" if subtitle and team else subtitle or team
 
 
-def _queue_app_pushes(phones, *, subtitle, team_id=None, name_team=True, ttl=None, **words) -> None:
-    """The same notification for each phone, sealed with that phone's key.
+def _queue_app_pushes(
+    phones, *, subtitle, team_id=None, name_team=True, ttl=None, message=None, **words
+) -> None:
+    """The same notification for each phone, sealed with that phone's key. One about a `message`
+    the person can answer brings what is needed for that (`push_replies`).
 
     `team_id` is the team it is about: the app changes to it when it is tapped (MIP-3903). A phone
     that has another team open also says its name, unless `name_team` is False."""
@@ -676,6 +687,7 @@ def _queue_app_pushes(phones, *, subtitle, team_id=None, name_team=True, ttl=Non
     # The number the app itself would show (MIP-3487), of the team the app is signed in to,
     # whatever team the push is about. Counted once for a person's phones in one team.
     badges: dict = {}
+    answerable = _can_answer(phones, message, words["category"]) if words.get("direct") else False
     for phone in phones:
         try:
             whose = (phone.user_id, phone.team_id)
@@ -688,6 +700,7 @@ def _queue_app_pushes(phones, *, subtitle, team_id=None, name_team=True, ttl=Non
                 badge=badge,
                 subtitle=_with_team(subtitle, team_name if phone.pk in elsewhere else ""),
                 team_id=team_id,
+                reply=push_replies.offer(phone, message) if answerable else None,
                 **words,
             )
         except Exception as exc:  # noqa: BLE001 — one phone's bad row stops no other push
@@ -704,6 +717,15 @@ def _queue_app_pushes(phones, *, subtitle, team_id=None, name_team=True, ttl=Non
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
+
+
+def _can_answer(phones, message, category: str) -> bool:
+    """Whether the notification gets a Reply. A failure costs the Reply, not the notification."""
+    try:
+        return bool(phones) and push_replies.can_answer(phones[0].user, message, category)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[apns] could not offer a reply: %s", type(exc).__name__)
+        return False
 
 
 def _submit(fn, *, _pool=None, **kwargs) -> None:

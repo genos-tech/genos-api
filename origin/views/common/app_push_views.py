@@ -4,6 +4,7 @@
   POST   /api/v2/app/push/   {token, environment, bundle_id, key, device_id?, language?, team_id?,
                               calls?}
   DELETE /api/v2/app/push/   this phone gets no more notifications
+  POST   /api/v2/app/push/reply/   {pass, text}: an answer typed inside a notification
 
 For the app's own session: a web session or a key has no phone to register. A registration ends
 with its session (`services/app_push_devices`). While the server has no APNs key, `enabled` is
@@ -11,13 +12,17 @@ false, the app asks nobody for permission and a registration answers 404.
 """
 
 from rest_framework import status
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from origin.serializers.common.notification_serializers import AppPushDeviceSerializer
-from origin.services import app_push_devices
+from origin.services import app_push_devices, push_replies
 from origin.services.apns_sender import apns_configured
 from origin.services.session_auth import APP_GENERATION_CLAIM, FAMILY_CLAIM
+from origin.services.throttles import AuthThrottle
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.common.object_body import ObjectBodyMixin
 
 
 def _app_session_id(request) -> str:
@@ -60,3 +65,27 @@ class AppPushView(AuthenticatedAPIView):
             return _app_only()
         app_push_devices.unregister(session_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppPushReplyThrottle(AuthThrottle):
+    """By address, and many phones can be behind one."""
+
+    rate = "600/hour"
+    scope = "app_push_reply"
+
+
+class AppPushReplyView(ObjectBodyMixin, APIView):
+    """An answer typed inside a notification. The pass in the notification says for whom, where and
+    for how long (`services/push_replies`): the closed app has no session at hand. Whatever is not
+    taken here, the app sends itself when it is opened, with the same id."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [AppPushReplyThrottle]
+
+    def post(self, request):
+        try:
+            answer = push_replies.send(request.data.get("pass"), request.data.get("text"))
+        except push_replies.ReplyRefused as refused:
+            return Response(refused.payload, status=refused.status)
+        return Response(answer, status=status.HTTP_201_CREATED)

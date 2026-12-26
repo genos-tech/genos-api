@@ -146,6 +146,41 @@ def mark_main_timeline_read(*, user, channel) -> None:
     )
 
 
+def advance_cursor(*, user, channel, target, thread_root_id):
+    """Move `user`'s cursor to `target` and clear the activities that covers. Returns the cursor and
+    the ids of those activities.
+
+    Forward-only advance: if the existing cursor's last_read seq is higher, leave it alone.
+    Compared by seq (not by ts) because seq is a monotonic per-channel id; ts could regress with
+    clock skew or backdated edits."""
+    cursor, _ = ReadCursor.objects.get_or_create(
+        user=user,
+        channel=channel,
+        thread_root_id=thread_root_id,
+        defaults={"last_read_message": target},
+    )
+    existing_seq = cursor.last_read_message.seq if cursor.last_read_message_id else -1
+    if target.seq > existing_seq:
+        cursor.last_read_message = target
+        cursor.save(update_fields=["last_read_message", "last_read_at", "ts_updated_at"])
+
+    # Clear the recipient's unread activities up to the cursor's FINAL
+    # position (the just-set target, or the existing higher seq on a
+    # no-op rewind). Reading `cursor.last_read_message` — not `target` —
+    # is deliberate: it also covers the get_or_create first-advance case,
+    # where the row is created with `target` via defaults and the
+    # forward-only block above is skipped (target.seq == existing_seq).
+    # Idempotent (filters is_read=False), so a rewind no-op re-clears an
+    # already-cleared subset harmlessly and self-heals a prior failure.
+    cleared = _clear_activities_up_to(
+        user=user,
+        channel=channel,
+        target=cursor.last_read_message,
+        thread_root_id=thread_root_id,
+    )
+    return cursor, cleared
+
+
 class ReadCursorView(AuthenticatedAPIView):
     """PUT /api/v3/channels/{channel_id}/read_cursor/
 
@@ -211,33 +246,10 @@ class ReadCursorView(AuthenticatedAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        # Forward-only advance: if the existing cursor's last_read seq
-        # is higher, leave it alone. Compared by seq (not by ts) because
-        # seq is a monotonic per-channel id; ts could regress with clock
-        # skew or backdated edits.
-        cursor, _ = ReadCursor.objects.get_or_create(
+        cursor, read_activity_ids = advance_cursor(
             user=request.user,
             channel=channel,
-            thread_root_id=thread_root_id,
-            defaults={"last_read_message": target},
-        )
-        existing_seq = cursor.last_read_message.seq if cursor.last_read_message_id else -1
-        if target.seq > existing_seq:
-            cursor.last_read_message = target
-            cursor.save(update_fields=["last_read_message", "last_read_at", "ts_updated_at"])
-
-        # Clear the recipient's unread activities up to the cursor's FINAL
-        # position (the just-set target, or the existing higher seq on a
-        # no-op rewind). Reading `cursor.last_read_message` — not `target` —
-        # is deliberate: it also covers the get_or_create first-advance case,
-        # where the row is created with `target` via defaults and the
-        # forward-only block above is skipped (target.seq == existing_seq).
-        # Idempotent (filters is_read=False), so a rewind no-op re-clears an
-        # already-cleared subset harmlessly and self-heals a prior failure.
-        read_activity_ids = _clear_activities_up_to(
-            user=request.user,
-            channel=channel,
-            target=cursor.last_read_message,
+            target=target,
             thread_root_id=thread_root_id,
         )
 

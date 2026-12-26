@@ -644,6 +644,10 @@ REGISTRY = {
     "origin.views.common.app_push_views.AppPushView": self_only(
         "the registration of the caller's own app session (AppSession filtered on user=request.user)"
     ),
+    "origin.views.common.app_push_views.AppPushReplyView": public(
+        "the signed pass of one notification to one registered phone: writes one message as its "
+        "person, through chat_messages.send_message; ends with the registration"
+    ),
     "origin.views.common.app_session_views.AppSessionRenewView": public(
         "the renewal token is the credential; works once, a used one ends the session"
     ),
