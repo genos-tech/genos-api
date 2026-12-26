@@ -85,7 +85,7 @@ class JoinAnswerTests(HuddleBase):
                 "canSubscribe": True,
                 "canPublish": True,
                 "canPublishSources": ["microphone", "camera", "screen_share"],
-                "canPublishData": False,
+                "canPublishData": True,
                 "canUpdateOwnMetadata": False,
             },
         )
