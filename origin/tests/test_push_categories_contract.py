@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from origin.services import webpush_dispatch, webpush_gating
+from origin.services import ai_app_switches, webpush_dispatch, webpush_gating
 
 PUSHED = {
     "agent_run_done",
@@ -51,7 +51,40 @@ PUSHED = {
 }
 
 
+# Pushed, but with no switch of that name in the web app. Each says why (MIP-4120).
+NO_SWITCH = {
+    "mention_task": "coarse name: `MENTION_SWITCHES` has one switch for each kind of place",
+    "mention_note": "coarse name: `MENTION_SWITCHES` has one switch for each kind of place",
+    "ai_app": "a change of 10 or more items: the switch of its group (`enable_ai_apps`)",
+}
+# The switch is that of the group: the web app shows no row for the category itself.
+GROUP_SWITCH = {"chats", "thread_replies", "task_comments", "comments"}
+# A row of its own in Settings > Notifications, or in Settings > Huddles.
+OWN_SWITCH = {
+    "agent_run_done",
+    "huddle_ring",
+    "huddle_start",
+    "inbox",
+    "mention_chat",
+    "mention_thread",
+    "message_reminder",
+    "reactions",
+    "task_closed",
+    "task_reminder",
+    "todo_reminder",
+    *ai_app_switches.KEYS,
+}
+
+
 class PushCategoriesContractTests(SimpleTestCase):
+    def test_every_push_has_a_switch_or_a_written_reason(self):
+        groups = [OWN_SWITCH, GROUP_SWITCH, set(NO_SWITCH)]
+        self.assertEqual(set(webpush_gating._PUSH_DEFAULTS), set().union(*groups))
+        self.assertEqual(sum(map(len, groups)), len(set().union(*groups)), "listed twice")
+        self.assertTrue(all(NO_SWITCH.values()))
+        for category in GROUP_SWITCH:
+            self.assertIn(category, webpush_gating._COARSE_FIELD)
+
     def test_the_page_knows_every_category_that_is_pushed(self):
         self.assertEqual(set(webpush_gating._PUSH_DEFAULTS), PUSHED)
 

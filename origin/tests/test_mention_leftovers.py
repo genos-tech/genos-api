@@ -231,14 +231,17 @@ class NoteMentionCards(PrivateNotes):
         self.assertIn(f"/notes/my/{self.personal.note_id}", emails[gid][0].url)
 
     def test_the_owner_who_mentions_themselves_and_a_grantee_get_the_full_card(self):
-        wire, pushes, _ = self.note_mention(PERSONAL, [self.user, self.grantee])
+        wire, pushes, emails = self.note_mention(PERSONAL, [self.user, self.grantee])
 
         for who in (self.user, self.grantee):
             self.assertNotIn("noAccess", wire[str(who.id)]["meta"])
             self.assertEqual(wire[str(who.id)]["meta"]["noteTitle"], PERSONAL_TITLE)
-            self.assertEqual(
-                pushes[str(who.id)]["title"], f"{self.user.username} mentioned you in a note"
-            )
+        self.assertEqual(
+            pushes[str(self.grantee.id)]["title"], f"{self.user.username} mentioned you in a note"
+        )
+        # They typed it: in their feed, and nothing announces it (MIP-4120).
+        self.assertNotIn(str(self.user.id), pushes)
+        self.assertFalse(emails.get(str(self.user.id)))
 
     def test_a_stranger_to_a_chat_note_gets_the_minimal_card_everywhere(self):
         wire, pushes, emails = self.note_mention(
