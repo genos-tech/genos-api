@@ -23,7 +23,7 @@ from origin.views.utils.scope_guards import can_access_task
 
 
 def _refused(exc: task_repeats.RepeatRefused) -> Response:
-    return Response({"error": str(exc), "code": exc.code}, status=exc.status)
+    return Response({"error": exc.message, "code": exc.code}, status=exc.status)
 
 
 class TaskRepeatView(AuthenticatedAPIView):
