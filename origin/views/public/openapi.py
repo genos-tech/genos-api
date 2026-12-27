@@ -128,6 +128,7 @@ _ERROR = {
 # The framework's refusals (the key, the scope, a rate limit) name their sentence `detail`.
 _DETAIL = {
     "type": "object",
+    "required": ["detail"],
     "properties": {"detail": {"type": "string"}},
 }
 
@@ -165,6 +166,17 @@ def _error(description):
 
 def _refused(description):
     return {"description": description, **_json(_DETAIL)}
+
+
+def _write_forbidden():
+    """A write's 403: the key's scope says `detail`; View only on the project says `error`."""
+    return {
+        "description": "This key is read-only, or you have View only access to the project.",
+        **_json({"anyOf": [_DETAIL, _ERROR]}),
+    }
+
+
+_ARCHIVED = "The project is archived."
 
 
 OPENAPI = {
@@ -428,6 +440,7 @@ OPENAPI = {
                     "401": _refused("Missing or invalid key."),
                     "403": _refused("This key is read-only."),
                     "404": _error("Project not found, or not one you belong to."),
+                    "409": _error(_ARCHIVED),
                     "429": {
                         "description": (
                             "Either the monthly task limit or a rate limit. With "
@@ -530,8 +543,9 @@ OPENAPI = {
                         "`reason` over 1000 characters (`field: reason`)."
                     ),
                     "401": _refused("Missing or invalid key."),
-                    "403": _refused("This key is read-only."),
+                    "403": _write_forbidden(),
                     "404": _error("No such task, or not one you can see."),
+                    "409": _error(_ARCHIVED),
                 },
             },
         },

@@ -9,6 +9,7 @@ import uuid
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 from origin.models.chat.unified_models import Activity, ActivityType
 from origin.models.common.api_key_models import (
@@ -210,6 +211,28 @@ class ErrorBodyTests(Base):
         self.client.credentials(HTTP_AUTHORIZATION=f"ApiKey {generate_key()}")
         self._assert_shape(self._post(), 401, "detail")
 
+    def test_the_patch_of_a_view_only_person_says_error(self):
+        task = TaskMaster.objects.create(
+            team=self.team, project=self.project, title="t", status="Open", reporter=self.user
+        )
+        with mock.patch("origin.services.share_roles.is_view_only_project", return_value=True):
+            res = self.client.patch(f"{URL}{task.task_id}/", {"title": "new"}, format="json")
+
+        self.assertEqual(res.status_code, 403, res.data)
+        self.assertIn("error", res.data)
+        schema = OPENAPI["paths"][URL + "{task_id}/"]["patch"]["responses"]["403"]
+        shapes = schema["content"]["application/json"]["schema"]["anyOf"]
+        self.assertEqual([list(s["properties"]) for s in shapes], [["detail"], ["error"]])
+
+    def test_an_archived_project_is_a_documented_409(self):
+        ProjectMaster.objects.filter(pk=self.project.pk).update(archived_at=timezone.now())
+
+        res = self._post()
+
+        self.assertEqual(res.status_code, 409, res.data)
+        self.assertIn("error", res.data)
+        self.assertIn("409", OPENAPI["paths"][URL]["post"]["responses"])
+
     def test_a_rate_limit_says_detail(self):
         with (
             mock.patch(
@@ -222,6 +245,8 @@ class ErrorBodyTests(Base):
 
         self.assertEqual(res.status_code, 429)
         self.assertEqual(set(res.data), {"detail"})
+        # `oneOf`: the two shapes must not both fit one body.
+        self.assertEqual(OPENAPI["components"]["schemas"]["Detail"]["required"], ["detail"])
         options = OPENAPI["paths"][URL]["post"]["responses"]["429"]["content"]["application/json"][
             "schema"
         ]["oneOf"]
