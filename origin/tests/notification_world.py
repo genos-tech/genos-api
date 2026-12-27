@@ -504,7 +504,13 @@ class NotificationWorld(HuddleMixin, _AppBase):
         """Genos is the active window of Mika's browser on a computer, with this team open."""
         answer = self.as_(self.mika).post(
             BEAT,
-            {"device_id": "browser-1", "surface": "", "computer": True, "team_id": str(team_id)},
+            {
+                "device_id": "browser-1",
+                "surface": "",
+                "computer": True,
+                "team_id": str(team_id),
+                "all_teams": True,
+            },
             format="json",
             HTTP_USER_AGENT=CHROME_MAC,
         )

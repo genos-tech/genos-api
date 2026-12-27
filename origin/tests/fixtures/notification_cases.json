@@ -68,13 +68,6 @@
       "silenced_by": [
         "chat"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in #Design",
@@ -121,13 +114,6 @@
         "chat",
         "thread"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in #Design",
@@ -157,13 +143,6 @@
       "silenced_by": [
         "chat"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
@@ -194,13 +173,6 @@
         "chat",
         "thread"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Project • Website",
@@ -237,11 +209,8 @@
           "chat",
           "thread"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -288,11 +257,8 @@
           "chat",
           "thread"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -331,11 +297,8 @@
           "chat",
           "thread"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -374,11 +337,8 @@
           "chat",
           "thread"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -410,13 +370,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Chat",
@@ -445,13 +398,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Chat",
@@ -488,13 +434,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi left a comment",
@@ -523,13 +462,6 @@
       "silenced_by": [
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Note",
@@ -556,13 +488,6 @@
       "silenced_by": [
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Note",
@@ -597,13 +522,6 @@
       "silenced_by": [
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi left a comment",
@@ -631,13 +549,6 @@
         "task",
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Note",
@@ -667,13 +578,6 @@
         "task",
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Note",
@@ -711,13 +615,6 @@
         "task",
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi left a comment",
@@ -751,11 +648,8 @@
         "silenced_outside_by": [
           "note"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -789,11 +683,8 @@
         "silenced_outside_by": [
           "note"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -835,11 +726,8 @@
         "silenced_outside_by": [
           "note"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -868,13 +756,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude mentioned you in Project • Website",
@@ -904,13 +785,6 @@
         "task",
         "note"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude mentioned you in Note",
@@ -946,11 +820,8 @@
           "chat",
           "thread"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1254,13 +1125,6 @@
       "silenced_by": [
         "chat"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi reacted 👍",
@@ -1310,11 +1174,9 @@
         "silenced_in_genos_by": [
           "task"
         ],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
-          "MIP-4151",
-          "MIP-4154"
+          "MIP-4151"
         ]
       },
       "words": {
@@ -1346,13 +1208,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi closed a task",
@@ -1397,13 +1252,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Genos closed a task",
@@ -1437,11 +1285,8 @@
         "silenced_outside_by": [
           "chat"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1494,11 +1339,8 @@
         "silenced_outside_by": [
           "chat"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1535,11 +1377,8 @@
         "silenced_outside_by": [
           "chat"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1576,11 +1415,8 @@
         "silenced_outside_by": [
           "chat"
         ],
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1629,12 +1465,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1666,12 +1499,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1703,12 +1533,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1737,13 +1564,6 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude commented on note Ideas for spring",
@@ -1773,12 +1593,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1810,12 +1627,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1847,12 +1661,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1884,12 +1695,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -1918,13 +1726,6 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude created note Ideas for spring",
@@ -1951,13 +1752,6 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude edited note Ideas for spring",
@@ -1984,13 +1778,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude deleted note Ideas for spring",
@@ -2017,13 +1804,6 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude added to-do Call the printer",
@@ -2050,13 +1830,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude deleted to-do Call the printer",
@@ -2083,13 +1856,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude shared a note with someone",
@@ -2116,13 +1882,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude added someone to project WEB Website",
@@ -2149,13 +1908,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude was refused many requests in a minute",
@@ -2179,13 +1931,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude was connected to your account",
@@ -2215,12 +1960,9 @@
         "task"
       ],
       "today": {
-        "other_team": "nothing",
         "silenced_in_genos_by": [],
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
+          "MIP-4150"
         ]
       },
       "words": {
@@ -2250,12 +1992,9 @@
       "email": null,
       "silenced_by": [],
       "today": {
-        "other_team": "nothing",
         "other_window": "two cards",
-        "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4151",
-          "MIP-4154"
+          "MIP-4151"
         ]
       },
       "words": {
@@ -3059,6 +2798,7 @@
       "silenced_by": [],
       "today": {
         "in_genos": "message",
+        "other_team": "message",
         "other_window": "card",
         "mac_app": "card",
         "tracked_by": [
@@ -3150,12 +2890,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Reminder about Aoi's message",
@@ -3182,12 +2916,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Reminder about your to-do",
@@ -3214,12 +2942,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
-      },
       "words": {
         "message": {
           "title": "Reminder about your task",
