@@ -78,6 +78,10 @@ def _visible_entries(user_id, device_id) -> dict:
 # last, so a beat writes it with its other keys and reads nothing for it, and a
 # computer with no push subscription (no permission given, the Mac app) counts.
 #
+# With it, the team that computer has open, when its page says so (MIP-4122): the
+# page shows some news of the person's other teams and not the rest
+# (`webpush_dispatch._maybe_not_on_that_screen`).
+#
 # When the phone starts again, with the web client's timing (`presenceReporter`):
 #   * another window or program: about 4 seconds; a hidden or closed tab: at once
 #     (0.3 seconds), both by `clear_visible`;
@@ -90,7 +94,8 @@ def _visible_entries(user_id, device_id) -> dict:
 # A browser on Windows or a Chromebook, and Chrome, Edge, Firefox or the Mac app
 # on a Mac. Left out, because their names do not tell a computer from a tablet:
 # Safari on a "Macintosh" (what an iPad says too) and "Linux" (an Android tablet
-# that asks for desktop pages). There the phone rings as before.
+# that asks for desktop pages). There the page has to say it (`PresenceHeartbeatView`);
+# one that does not leaves the phone ringing.
 _COMPUTER = re.compile(r"Windows NT|\bCrOS\b")
 _MAC_ONLY_BROWSER = re.compile(r"\b(?:Chrome|Firefox)/")
 
@@ -107,16 +112,23 @@ def _computer_key(user_id) -> str:
     return f"presence:computer:{user_id}"
 
 
+def computer_in_use(user_id) -> dict | None:
+    """The computer on which Genos is this person's active window: `{"device", "team"}`, the team
+    being the one it has open, "" from a page that does not say. None when there is none."""
+    said = cache.get(_computer_key(user_id))
+    # A bare device id is from before the team was kept: gone 90 seconds after the release.
+    return {"device": said, "team": ""} if isinstance(said, str) else said
+
+
 def is_computer_in_use(user_id) -> bool:
     """True when Genos is the active window on a computer of this person."""
-    return cache.get(_computer_key(user_id)) is not None
+    return computer_in_use(user_id) is not None
 
 
 def _leave_computer(user_id, device_id) -> None:
-    key = _computer_key(user_id)
     # Another computer that spoke since keeps it.
-    if cache.get(key) == device_id:
-        cache.delete(key)
+    if (computer_in_use(user_id) or {}).get("device") == device_id:
+        cache.delete(_computer_key(user_id))
 
 
 def forget_computer(user_id) -> None:
@@ -243,16 +255,18 @@ def mark_viewing(user_id, surface: str, device_id: str = "") -> None:
         cache.set_many(entries, timeout=VIEWING_TTL_SECONDS)
 
 
-def mark_beat(user_id, surface: str, device_id: str = "", *, computer: bool = False) -> None:
+def mark_beat(
+    user_id, surface: str, device_id: str = "", *, computer: bool = False, team_id=None
+) -> None:
     """One heartbeat: `mark_visible` and `mark_viewing`, with every key it
     refreshes written together (MIP-2756). Every open tab beats about once a
     minute, and each cache command is a network hop on a held API thread.
 
     `computer`: the device is one. Without an id it could not be withdrawn, so
-    it then does not count."""
+    it then does not count. `team_id`: the team it has open."""
     entries = _visible_entries(user_id, device_id)
     if computer and device_id:
-        entries[_computer_key(user_id)] = device_id
+        entries[_computer_key(user_id)] = {"device": device_id, "team": str(team_id or "")}
     entries.update(_viewing_entries(user_id, surface, device_id))
     cache.set_many(entries, timeout=PRESENCE_TTL_SECONDS)
 
