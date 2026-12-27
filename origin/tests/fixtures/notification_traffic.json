@@ -1064,28 +1064,28 @@
   "ai_answer_done.genos": {
     "live": [],
     "push": [
-      {"title": "Your AI answer is ready", "body": "", "url": "/workspace/genos", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your AI answer is ready", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer is ready", "body": "", "url": "/workspace/genos", "icon": null, "messageId": null}
+      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer is ready", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your AI answer is ready", "subtitle": "", "body": "", "url": "/workspace/genos", "category": "agent_run_done", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your AI answer is ready", "subtitle": "", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "category": "agent_run_done", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
   "ai_answer_failed.genos": {
     "live": [],
     "push": [
-      {"title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos", "icon": null, "messageId": null}
+      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your AI answer didn't finish", "subtitle": "", "body": "", "url": "/workspace/genos", "category": "agent_run_done", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your AI answer didn't finish", "subtitle": "", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "category": "agent_run_done", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },

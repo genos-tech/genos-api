@@ -12,6 +12,7 @@ it wraps is already covered by `test_webpush.py`; what matters here is
 whether the run-close path decides to call it at all.
 """
 
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
@@ -20,7 +21,8 @@ from django.utils import timezone
 
 from origin.models.common.notification_models import NotificationPreference
 from origin.search_engine import agent_views
-from origin.search_engine.models import AgentRun
+from origin.search_engine.agent import session_scope
+from origin.search_engine.models import AgentRun, AgentSession
 from origin.services.webpush_gating import should_push
 from origin.tests.test_base import BaseAPITestCase
 
@@ -74,17 +76,14 @@ class RunCompleteUrlTests(BaseAPITestCase):
         )
         self.assertEqual(agent_views._run_complete_url(session), "/workspace/notes/my/42")
 
-    def test_plain_genos_run_deep_links_to_the_genos_page(self):
-        # A plain (non-entity-scoped) run now has a real surface: the
-        # Genos page, which restores its turns from localStorage on
-        # landing.
+    def test_a_run_without_a_session_links_to_the_genos_page(self):
         self.assertEqual(agent_views._run_complete_url(None), "/workspace/genos")
 
     def test_unknown_chat_type_falls_back_rather_than_building_a_broken_link(self):
-        session = SimpleNamespace(
-            chat_type=99, chat_id="x", thread_id=None, note_type=None, note_id=None
-        )
-        self.assertEqual(agent_views._run_complete_url(session), "/workspace/genos")
+        session = AgentSession(chat_type=99, chat_id=uuid.uuid4())
+        with mock.patch.object(session_scope, "object_readable", return_value=True):
+            url = agent_views._run_complete_url(session)
+        self.assertEqual(url, f"/workspace/genos?session={session.session_id}")
 
 
 class PushRunCompleteTests(BaseAPITestCase):

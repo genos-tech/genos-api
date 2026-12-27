@@ -2193,11 +2193,11 @@
         },
         "card": {
           "title": "Your AI answer is ready",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         },
         "phone": {
           "title": "Your AI answer is ready",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         }
       }
     },
@@ -2217,11 +2217,11 @@
         },
         "card": {
           "title": "Your AI answer didn't finish",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         },
         "phone": {
           "title": "Your AI answer didn't finish",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         }
       }
     },

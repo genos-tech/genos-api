@@ -30,6 +30,7 @@ from origin.search_engine.agent.tools.create_task import CREATE_TASK
 from origin.search_engine.agent.tools.update_comment import UPDATE_COMMENT
 from origin.search_engine.agent.tools.update_note import UPDATE_NOTE
 from origin.search_engine.agent.tools.update_task import UPDATE_TASK
+from origin.search_engine.models import AgentSession
 from origin.services import (
     ai_app_switches,
     content_reports,
@@ -480,7 +481,7 @@ def _run():
         team_id=str(TEAM),
         query="What is late?",
         started_at=timezone.now() - timedelta(minutes=2),
-        session=None,
+        session=AgentSession(session_id=fixed(42)),
     )
 
 
