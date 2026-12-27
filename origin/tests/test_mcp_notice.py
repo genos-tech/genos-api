@@ -638,6 +638,9 @@ class EveryWriteToolIsDecidedTests(NoticeBase):
     SILENT = {
         # MIP-3285: the answer is a short comment the tool posts itself, which already notifies.
         "record_question_answer",
+        # MIP-4107: the person asked for it, on their own task; the app's feed has no wording for a
+        # repeat yet. Each task it makes later is in the person's own name.
+        "manage_task_repeat",
         # MIP-3440: hands out an upload address and changes nothing. The upload runs
         # `save_html_note`, whose rule tells the member.
         "upload_html_note",

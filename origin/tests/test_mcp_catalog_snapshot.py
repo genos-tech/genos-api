@@ -94,5 +94,6 @@ class TestMcpCatalogSnapshot(SimpleTestCase):
                 "AGENT_TRACK_RECORD",
                 "AGENT_QUESTIONS",
                 "CHAT_DRAFTS_ENABLED",
+                "TASK_REPEATS_ENABLED",
             }
         )
