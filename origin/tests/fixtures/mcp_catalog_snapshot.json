@@ -712,5 +712,11 @@
     "write": true,
     "destructive": false,
     "switch": "CHAT_DRAFTS_ENABLED"
+  },
+  {
+    "name": "manage_task_repeat",
+    "write": true,
+    "destructive": false,
+    "switch": "TASK_REPEATS_ENABLED"
   }
 ]

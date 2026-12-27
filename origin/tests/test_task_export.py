@@ -2,12 +2,14 @@
 
 What these pin: who may export (a member on the team, not a guest); Deleted tasks and everything
 under them are left out; a cell a spreadsheet would run as a formula is quoted, and the importer
-undoes exactly that; the file round-trips through the importer (text, dates, tags, assignee,
+undoes exactly that, also where a spreadsheet splits the file at ";" or a tab (MIP-4113); the file
+round-trips through the importer (text, dates, tags, assignee,
 hierarchy); the number of queries does not grow with the number of tasks inside a chunk.
 """
 
 import csv
 import io
+import random
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -29,6 +31,61 @@ EXPORT = "/api/v2/task/export/"
 COMMIT = "/api/v2/task/import/"
 
 
+# What a spreadsheet would compute at the start of a cell.
+FORMULA_LEADS = tuple("=+-@＝＋－＠")
+
+
+def split_like_excel(text, delimiter):
+    """The cells of `text` as Excel reads them: a quote quotes only at the start of a cell, what
+    follows the closing quote up to the next delimiter or line break stays in the cell, and a line
+    break outside quotes ends the record."""
+    cells, cell, quoted, at_start, i = [], [], False, True, 0
+    while i < len(text):
+        char = text[i]
+        if quoted:
+            if char != '"':
+                cell.append(char)
+            elif text[i + 1 : i + 2] == '"':
+                cell.append('"')
+                i += 1
+            else:
+                quoted = False
+        elif char == delimiter or char in "\r\n":
+            cells.append("".join(cell))
+            cell, at_start = [], True
+            i += 1
+            continue
+        elif char == '"' and at_start:
+            quoted = True
+        else:
+            cell.append(char)
+        at_start = False
+        i += 1
+    cells.append("".join(cell))
+    return cells
+
+
+def computed(cells):
+    return [c for c in cells if c.lstrip("\t\r\n").startswith(FORMULA_LEADS)]
+
+
+NASTY = [
+    "x;=1+1",
+    "line one\n=1+2;",
+    "line one\r\n+1+3",
+    "a\r-1+4",
+    'say "hi";=1+5;b',
+    'a;"=1+6',
+    'a\n"=1+7',
+    'a;""\'=1+8',
+    "tab\t@SUM(1;2)",
+    "a;\n;＝1+9",
+    "ends;",
+    'ends;"',
+    "=1;=2;=3",
+]
+
+
 class CellTests(BaseAPITestCase):
     def test_restore_is_the_exact_inverse_of_neutralise(self):
         values = ["", "plain", "'quoted'", "a=b", " =x"]
@@ -38,6 +95,54 @@ class CellTests(BaseAPITestCase):
             cell = task_export.neutralise(value)
             self.assertEqual(task_export.restore(cell), value, repr(value))
             self.assertNotIn(cell[:1], tuple("=+-@\t\r\n＝＋－＠"), repr(value))
+
+    def test_no_cell_starts_a_formula_where_the_file_is_split_elsewhere(self):
+        # Without the apostrophes these rows do compute there, so the check below can fail.
+        plain = io.StringIO(newline="")
+        csv.writer(plain, quoting=csv.QUOTE_ALL).writerow(["t", "a;=1+1;", "b\n=1+2"])
+        self.assertEqual(len(computed(split_like_excel(plain.getvalue(), ";"))), 2)
+
+        rows = [[value, value, "SRC-1"] for value in NASTY]
+        rows += [[a, "", b] for a in NASTY for b in NASTY]
+        data = task_export._lines(rows).decode("utf-8")
+        for delimiter in (";", "\t", ","):
+            self.assertEqual(computed(split_like_excel(data, delimiter)), [], repr(delimiter))
+        back = list(csv.reader(io.StringIO(data, newline="")))
+        self.assertEqual([[task_export.restore(c) for c in row] for row in back], rows)
+
+    def test_any_mix_of_separators_quotes_and_formula_characters(self):
+        random_ = random.Random(4113)
+        alphabet = ["a", " ", ",", ";", "\t", "\r", "\n", '"', "'", "=", "+", "-", "@", "＝"]
+        for _ in range(3000):
+            row = [
+                "".join(random_.choices(alphabet, k=random_.randrange(9)))
+                for _ in range(random_.randrange(1, 5))
+            ]
+            data = task_export._lines([row, row]).decode("utf-8")
+            for delimiter in (";", "\t", ","):
+                self.assertEqual(computed(split_like_excel(data, delimiter)), [], repr(row))
+            back = list(csv.reader(io.StringIO(data, newline="")))
+            self.assertEqual([[task_export.restore(c) for c in r] for r in back], [row, row])
+
+    def test_bullets_written_with_an_asterisk_read_back_the_same(self):
+        def blocks(markdown):
+            def bare(block):
+                return {
+                    **{k: v for k, v in block.items() if k != "id"},
+                    "children": [bare(c) for c in block.get("children") or []],
+                }
+
+            return [bare(b) for b in task_body_blocks(markdown)]
+
+        bodies = [
+            BODY,
+            "- a\n  - nested\n    - [ ] deeper\n\n---\n\ntext",
+            "- **bold** first\n- *italic* first\n- ~~gone~~",
+            "- **\n- * *\n- \\[ ] not a box\n- [x]\n\n\\- not a list\n\n* * *",
+        ]
+        for body in bodies:
+            written = blocks_to_markdown(task_body_blocks(body), bullet="*")
+            self.assertEqual(blocks(written), blocks(body), written)
 
     def test_tags_keep_their_separators(self):
         names = ["a,b", "x;y", "設計、実装", "back\\slash", "end\\", "Q&A"]
@@ -169,6 +274,12 @@ x = 1
 
 class RoundTripTests(ExportCase):
     def test_the_file_imports_back(self):
+        self.import_back(",")
+
+    def test_the_file_saved_with_semicolons_imports_back(self):
+        self.import_back(";")
+
+    def import_back(self, delimiter):
         self.user2.email = "dev1@example.com"
         self.user2.save()
         ProjectTags.objects.create(
@@ -194,8 +305,17 @@ class RoundTripTests(ExportCase):
         self.task("'=already quoted", status="Rejected", priority="Critical")
         self.task('日本語, "quotes"\nand a line', status="Blocked", priority="Low")
         self.task("-", status="Pending", priority="Normal")
+        self.task("x;=1+1", content=task_body_blocks("a;=1+2;\n\n```\n-old\n=1+3\n```"))
 
         data = b"".join(self.export().streaming_content)
+        if delimiter != ",":
+            # The file as a spreadsheet writes it again, with its own list separator.
+            saved = io.StringIO(newline="")
+            text = data.decode("utf-8-sig")
+            csv.writer(saved, delimiter=delimiter).writerows(
+                csv.reader(io.StringIO(text, newline=""))
+            )
+            data = saved.getvalue().encode("utf-8-sig")
         target = self.make_project("Target", "TGT")
         ProjectMembers.objects.filter(project=target, attendee=self.user2).update(
             member_role="editor"
@@ -210,7 +330,7 @@ class RoundTripTests(ExportCase):
             format="multipart",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["created"], 6)
+        self.assertEqual(response.data["created"], 7)
         self.assertEqual([e for e in response.data["report"] if e["outcome"] != "created"], [])
 
         def snapshot(project):
@@ -234,6 +354,13 @@ class RoundTripTests(ExportCase):
         self.assertEqual(sorted(before), sorted(after))
         for title, values in before.items():
             self.assertEqual(after[title], values, title)
+
+    def test_an_ordinary_description_gets_no_apostrophe(self):
+        self.task("Plan", content=task_body_blocks(BODY + "\n\n---\n\n- last"))
+        [row] = self.rows(self.export())
+        self.assertIn("* [ ] first", row["Description"])
+        self.assertIn("***", row["Description"])
+        self.assertNotIn("'", row["Description"])
 
     def test_a_very_long_description_does_not_refuse_the_file(self):
         self.task("Log", content=task_body_blocks("x" * 200_000))

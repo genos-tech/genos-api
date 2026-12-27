@@ -43,6 +43,8 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.db import transaction
@@ -234,6 +236,14 @@ def _team_required():
     )
 
 
+def _next_month_start() -> str:
+    """When a monthly limit starts over: the 1st of next month, 00:00 UTC, as ISO 8601. The month is
+    the one `quota.get_used_month` sums."""
+    first = timezone.now().astimezone(dt_timezone.utc).date().replace(day=1)
+    after = (first + timedelta(days=32)).replace(day=1)
+    return datetime(after.year, after.month, after.day, tzinfo=dt_timezone.utc).isoformat()
+
+
 def _serialize_project(p: ProjectMaster) -> dict:
     return {
         "id": p.project_id,
@@ -421,8 +431,17 @@ class TaskListCreateView(PublicApiView):
         if message := status_value_error(request.data.get("status") or "Open"):
             return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
 
+        # MIP-4115: the key's owner's monthly number of tasks, as in the app. After the input checks,
+        # so a wrong argument is a 400 also at the limit. No `Retry-After`: the wait can be weeks,
+        # and many HTTP clients sleep for that header by themselves. `resets_at` says it instead.
+        try:
+            permit.check_limit()
+        except CreateRefused as refused:
+            refused.response.data["resets_at"] = _next_month_start()
+            return refused.response
+
         # A key has no browser to send the "task created" card the app would (MIP-1462): it is
-        # posted with the task. A create through this API does not count in the monthly number.
+        # posted with the task.
         task = create_task(
             permit,
             {
@@ -435,7 +454,6 @@ class TaskListCreateView(PublicApiView):
                 # drop the task out of `can_access_task` for its own author.
                 "reporter": request.user,
             },
-            counted=False,
         )
         return Response(_serialize_task(task), status=status.HTTP_201_CREATED)
 

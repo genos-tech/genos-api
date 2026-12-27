@@ -20,7 +20,13 @@ from rest_framework.views import APIView
 from apis.request_id import error_response
 from origin.models.common.team_models import TeamMaster
 from origin.search_engine import credit_ledger, quota
-from origin.services import first_month_trial, html_note_limits, schedules, stripe_billing
+from origin.services import (
+    first_month_trial,
+    html_note_limits,
+    schedules,
+    stripe_billing,
+    task_repeats,
+)
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import (
     as_uuid,
@@ -354,6 +360,15 @@ class BillingPlansView(AuthenticatedAPIView):
                 minutes = quota.get_tier_huddle_minutes(tier)
                 limits["huddle_start_enabled"] = minutes != 0
                 limits["huddle_minutes_month"] = minutes
+            # Repeating project tasks (MIP-4106): the active repeats a project may have, 0 on a plan without
+            # them. The plans that have scheduled reports have these too (`task_repeats.plan_allows`). Left out
+            # while the switch is off, so that the page does not offer what is not there.
+            if task_repeats.enabled():
+                limits["repeats_per_project_max"] = (
+                    0
+                    if tier in schedules.tiers_without_schedules()
+                    else task_repeats.MAX_ACTIVE_PER_PROJECT
+                )
             # HTML pages (MIP-2362): read off `html_note_limits.HTML_NOTE_LIMITS`, the one table the
             # save path enforces, so the comparison can never show a number the server does not apply.
             # `None` = the plan has no HTML pages (Free). The number of pages is not limited, so
