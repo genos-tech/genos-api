@@ -1710,7 +1710,9 @@ CATALOG: tuple[McpTool, ...] = (
             "{task_id, display_id, title}. They are guesses from the title: "
             "act on one only if it is right (`update_task` with "
             "`parent_task_id`, `update_task_dependencies`), or say why the "
-            "task has none. Requires a "
+            "task has none. With or without a parent, `suggestions` may also "
+            "hold `duplicate` (very likely the same work, open or closed "
+            "lately: do what its message says) and `today_in_project`. Requires a "
             "write-scoped API key."
         ),
         write=True,
@@ -1800,7 +1802,8 @@ CATALOG: tuple[McpTool, ...] = (
             "new milestone and no `parent_task_id` also gets `suggestions` "
             "({kind, message, candidates}: likely parents and related open "
             "tasks, as for `create_task`): act on them only if they are right. "
-            "Requires a write-scoped API key."
+            "Any plan may also get `duplicate` and `today_in_project`, as for "
+            "`create_task`. Requires a write-scoped API key."
         ),
         write=True,
         task_ref_args=("parent_task_id",),
@@ -2069,7 +2072,8 @@ CATALOG: tuple[McpTool, ...] = (
             "Create or change a milestone, or manage a project's milestone "
             "folders; `action` says which. 'create' makes a milestone with no "
             "tasks yet (`project_id`, `title`; for a milestone together with its "
-            "tasks use `create_task_plan`). 'update' changes the milestone in "
+            "tasks use `create_task_plan`; the reply's `suggestions` may name a "
+            "`duplicate`: do what its message says). 'update' changes the milestone in "
             "`milestone_id`: send only what changes: `title`, "
             "`description_markdown` (replaces the whole description), "
             "`start_date` / `due_date` (YYYY-MM-DD, '' clears), `priority`, "

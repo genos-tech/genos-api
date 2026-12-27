@@ -87,6 +87,7 @@ from origin.services.task_card_post import post_milestone_created_card, post_tas
 from origin.services.task_organize_suggestions import (
     no_dependencies_suggestion,
     suggestions_for_new_plan,
+    tidy_hints,
 )
 from origin.views.utils.scope_guards import is_team_member
 
@@ -698,6 +699,28 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # is one hint for the whole batch (what was probably forgotten), never a refusal. The bodies are
     # what the model wrote (`own_tasks`), not the template text `fill_plan_task_bodies` added.
     suggestions: list[dict[str, Any]] = []
+    duplicates: list[int] = []
+    # MIP-4096: a likely duplicate of the new milestone or of any new task, wherever it hangs.
+    if ctx.surface == "mcp":
+        try:
+            new_items = [(t.task_id, t.display_id, t.title) for t in created]
+            new_milestone_task_id = None
+            if milestone_spec is not None:
+                new_milestone_task_id = milestone.task_id
+                new_items.insert(0, (milestone.task_id, "the new milestone", milestone.title))
+            suggestions, duplicates = tidy_hints(
+                project_id=project_id,
+                team_id=ctx.team_id,
+                user_id=ctx.user_id,
+                new_items=new_items,
+                under_task_ids=[
+                    parent_task.task_id if parent_task is not None else None,
+                    milestone.task_id if milestone is not None else None,
+                ],
+                new_milestone_task_id=new_milestone_task_id,
+            )
+        except Exception as e:  # noqa: BLE001 — the plan exists; the hint is best effort
+            log_failure("create_task_plan duplicate check failed", e)
     if ctx.surface == "mcp" and milestone_spec is None and parent_task is None:
         parentless = [
             (
@@ -716,6 +739,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                     parentless=parentless,
                     all_task_ids=[t.task_id for t in created],
                     in_milestone=existing_milestone is not None,
+                    exclude_task_ids=duplicates,
                 )
             )
         except Exception as e:  # noqa: BLE001 — the plan exists; the hint is best effort
