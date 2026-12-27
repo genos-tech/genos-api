@@ -648,6 +648,10 @@ REGISTRY = {
         "the signed pass of one notification to one registered phone: writes one message as its "
         "person, through chat_messages.send_message; ends with the registration"
     ),
+    "origin.views.common.app_push_views.AppPushRingView": public(
+        "the signed pass of one call to one registered phone, for two minutes: says whether it still "
+        "rings, or declines it as its person; ends with the registration"
+    ),
     "origin.views.common.app_session_views.AppSessionRenewView": public(
         "the renewal token is the credential; works once, a used one ends the session"
     ),
@@ -682,6 +686,9 @@ REGISTRY = {
     "origin.views.common.app_signin_views.AppSignInStartView": public(
         "starts a sign-in for an app on a fixed list; needs its PKCE challenge or a signed ticket; "
         "throttled per IP"
+    ),
+    "origin.views.common.app_signin_views.AppSignInReturnAddressView": public(
+        "one fixed address or null, the same for everyone (MIP-4061); throttled per IP"
     ),
     "origin.views.common.app_signin_views.AppSignInPendingView": public(
         "what this browser is asked: named by its own httpOnly cookie; same-site only; throttled"

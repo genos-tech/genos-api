@@ -175,6 +175,9 @@ class AppPushDevice(models.Model):
     team_id = models.UUIDField(null=True, blank=True)
     # The app can join a huddle, so it is told about calls (MIP-4003). An app from before that is not.
     calls = models.BooleanField(default=False, db_default=False)
+    # Apple's other token for this install, for calls: iOS shows its own call screen for what comes
+    # with it (MIP-4046). "" for an app, a build or a country without that.
+    voip_token = models.CharField(max_length=200, blank=True, default="", db_default="")
     # False when Apple refused the token for this app; registering again turns it back on.
     is_active = models.BooleanField(default=True)
     ts_created_at = models.DateTimeField(auto_now_add=True)

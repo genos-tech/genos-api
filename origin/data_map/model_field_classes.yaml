@@ -1069,6 +1069,7 @@ origin.AppPushDevice:
   user: none
   session: none
   token: none
+  voip_token: none
   environment: none
   topic: none
   key: none

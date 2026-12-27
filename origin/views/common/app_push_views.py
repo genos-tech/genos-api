@@ -2,9 +2,10 @@
 
   GET    /api/v2/app/push/   {"enabled": bool}: whether this server sends to iPhones at all
   POST   /api/v2/app/push/   {token, environment, bundle_id, key, device_id?, language?, team_id?,
-                              calls?}
+                              calls?, voip_token?}
   DELETE /api/v2/app/push/   this phone gets no more notifications
   POST   /api/v2/app/push/reply/   {pass, text}: an answer typed inside a notification
+  POST   /api/v2/app/push/ring/    {pass, decline?}: what became of a call the phone's screen shows
 
 For the app's own session: a web session or a key has no phone to register. A registration ends
 with its session (`services/app_push_devices`). While the server has no APNs key, `enabled` is
@@ -17,7 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.serializers.common.notification_serializers import AppPushDeviceSerializer
-from origin.services import app_push_devices, push_replies
+from origin.services import app_push_devices, push_replies, push_rings
 from origin.services.apns_sender import apns_configured
 from origin.services.session_auth import APP_GENERATION_CLAIM, FAMILY_CLAIM
 from origin.services.throttles import AuthThrottle
@@ -89,3 +90,29 @@ class AppPushReplyView(ObjectBodyMixin, APIView):
         except push_replies.ReplyRefused as refused:
             return Response(refused.payload, status=refused.status)
         return Response(answer, status=status.HTTP_201_CREATED)
+
+
+class AppPushRingThrottle(AuthThrottle):
+    """By address. A phone that rings asks every two seconds for half a minute, and an office with
+    many phones is one address. Refused, a phone rings on until its time is over."""
+
+    rate = "6000/hour"
+    scope = "app_push_ring"
+
+
+class AppPushRingView(ObjectBodyMixin, APIView):
+    """What became of the call on the phone's own call screen (`services/push_rings`):
+    `{"state": "rings" | "answered" | "declined" | "over"}`. With `decline: true` it is declined
+    first. The pass in the push says which call and whose phone; a wrong or an old one is "over"."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [AppPushRingThrottle]
+
+    def post(self, request):
+        given = request.data.get("pass")
+        if request.data.get("decline") is True:
+            state = push_rings.DECLINED if push_rings.decline(given) else push_rings.OVER
+        else:
+            state = push_rings.state(given)
+        return Response({"state": state}, status=status.HTTP_200_OK)

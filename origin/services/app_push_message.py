@@ -19,6 +19,10 @@ answered inside the notification (`push_replies.offer`, MIP-4040). One whose ans
 comment is under `commentReply` instead (MIP-4049): an app from before would take a `reply`
 without a chat for a payload it cannot read. They are sealed like the words, and an app from
 before a field passes over it.
+
+A call for the phone's own call screen (`compose_ring`, MIP-4046) is sealed the same way, with the
+additional data `genos.ring.v1`: `{name, chat, huddle, channel, url, pass}`. Apple reads nothing
+of it but that it is a call.
 """
 
 import base64
@@ -30,6 +34,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 VERSION = 1
 CONTEXT = b"genos.push.v1"
+RING_CONTEXT = b"genos.ring.v1"
 # Shown when the phone cannot open the seal, in the app's languages.
 FALLBACK_BODY = {
     "en": "You have a new notification",
@@ -59,11 +64,13 @@ def _cut(text, most: int) -> str:
     return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
-def seal(key_b64: str, content: dict, *, nonce: bytes | None = None) -> str:
+def seal(
+    key_b64: str, content: dict, *, nonce: bytes | None = None, context: bytes = CONTEXT
+) -> str:
     """`content` sealed with the phone's key. `nonce`: for a test's fixed sample only."""
     nonce = nonce or os.urandom(12)
     plain = json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()
-    sealed = AESGCM(base64.b64decode(key_b64)).encrypt(nonce, plain, CONTEXT)
+    sealed = AESGCM(base64.b64decode(key_b64)).encrypt(nonce, plain, context)
     return base64.b64encode(nonce + sealed).decode()
 
 
@@ -83,11 +90,13 @@ def compose(
     direct: bool = False,
     team_id=None,
     silent: bool = False,
+    unseen: bool = False,
     reply: dict | None = None,
 ) -> tuple[bytes, str]:
     """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
     as on the web; those of one address are grouped. `who`, `app` and `direct`: see above.
-    `silent`: it is shown without a sound."""
+    `silent`: it is shown without a sound. `unseen`: it goes to the list of notifications and nowhere
+    else, for what the phone shows in another way already."""
     content = {
         "title": _cut(title, _TITLE_MAX),
         "subtitle": _cut(subtitle, _TITLE_MAX),
@@ -107,7 +116,8 @@ def compose(
         },
         # Lets the app's extension open the seal and write the words before they are shown.
         "mutable-content": 1,
-        **({} if silent else {"sound": "default"}),
+        **({} if silent or unseen else {"sound": "default"}),
+        **({"interruption-level": "passive"} if unseen else {}),
         "thread-id": digest(url),
         **({"badge": badge} if badge is not None else {}),
     }
@@ -116,3 +126,21 @@ def compose(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(),
         digest(tag) if tag else "",
     )
+
+
+def compose_ring(
+    *, key_b64: str, name: str, chat: str, huddle_id, channel_id, url: str, call_pass: str
+) -> bytes:
+    """The payload of a call. `chat` is the chat's name, "" in a direct message. `call_pass` lets
+    the phone ask whether it still rings, and decline (`push_rings`)."""
+    content = {
+        "name": _cut(name, _TITLE_MAX),
+        "chat": _cut(chat, _TITLE_MAX),
+        "huddle": str(huddle_id),
+        "channel": str(channel_id),
+        "url": url if len(url or "") <= _URL_MAX else "",
+        "pass": call_pass,
+    }
+    sealed = seal(key_b64, content, context=RING_CONTEXT)
+    payload = {"aps": {}, "genos": {"v": VERSION, "sealed": sealed}}
+    return json.dumps(payload, separators=(",", ":")).encode()

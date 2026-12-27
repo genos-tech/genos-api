@@ -21,6 +21,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -37,6 +38,7 @@ from origin.services import (
     linked_app,
     presence,
     push_replies,
+    push_rings,
 )
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
@@ -44,9 +46,9 @@ from origin.services.activity_minimal_card import (
     minimal_url,
     task_links_failing_open,
 )
-from origin.services.apns_sender import apns_configured, send_app_push
+from origin.services.apns_sender import apns_configured, send_app_push, send_ring
 from origin.services.app_badge import app_badge_total
-from origin.services.app_push_message import compose
+from origin.services.app_push_message import compose, compose_ring
 from origin.services.direct_chat_membership import openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
@@ -474,6 +476,7 @@ def _queue_push(
     delivery=None,
     skip_device=None,
     is_call=False,
+    ring=None,
     direct=False,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
@@ -525,7 +528,8 @@ def _queue_push(
     `skip_device` is one device that is not told: the one the person just acted on.
     `is_call`: it is about a huddle, so only a phone whose app can join one is told; an iPhone with
     an older app and the installed web app is then told by the web app. `card["silent"]` and
-    `delivery["ttl"]` hold for the phones too.
+    `delivery["ttl"]` hold for the phones too. `ring` (`{huddle_id, channel_id, name, chat}`): it
+    rings, so a phone that can shows it on its own call screen (`push_rings`).
 
     The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
     and stays in the computer's own list, like the cards the open page raises.
@@ -623,6 +627,7 @@ def _queue_push(
             silent=bool((card or {}).get("silent")),
             ttl=(delivery or {}).get("ttl"),
             message=message,
+            ring=ring,
         )
     held = []
     for sub in subs:
@@ -670,10 +675,11 @@ def _with_team(subtitle: str, team: str) -> str:
 
 
 def _queue_app_pushes(
-    phones, *, subtitle, team_id=None, name_team=True, ttl=None, message=None, **words
+    phones, *, subtitle, team_id=None, name_team=True, ttl=None, message=None, ring=None, **words
 ) -> None:
     """The same notification for each phone, sealed with that phone's key. One about a `message`
-    the person can answer brings what is needed for that (`push_replies`).
+    the person can answer brings what is needed for that (`push_replies`). A `ring` comes on the
+    call screen of a phone that has one, and its notification then only waits in the list.
 
     `team_id` is the team it is about: the app changes to it when it is tapped (MIP-3903). A phone
     that has another team open also says its name, unless `name_team` is False."""
@@ -694,7 +700,8 @@ def _queue_app_pushes(
             if whose not in badges:
                 badges[whose] = app_badge_total(*whose)
             badge = badges[whose]
-            payload, collapse_id = compose(
+            compose_it = partial(
+                compose,
                 key_b64=phone.key,
                 language=phone.language,
                 badge=badge,
@@ -703,11 +710,13 @@ def _queue_app_pushes(
                 reply=push_replies.offer(phone, message) if answerable else None,
                 **words,
             )
+            payload, collapse_id = compose_it()
+            call = _ring_of(phone, ring, words["url"], compose_it) if ring else None
         except Exception as exc:  # noqa: BLE001 — one phone's bad row stops no other push
             logger.warning("[apns] could not prepare device %s: %s", phone.pk, type(exc).__name__)
             continue
         _submit(
-            send_app_push,
+            partial(_ring_first, **call) if call else send_app_push,
             _pool=_app_executor,
             device_pk=phone.pk,
             token=phone.token,
@@ -717,6 +726,29 @@ def _queue_app_pushes(
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
+
+
+def _ring_of(phone, ring: dict, url: str, compose_it) -> dict | None:
+    """What `_ring_first` needs for this phone. None: it gets the notification only."""
+    try:
+        if not push_rings.may_ring(phone):
+            return None
+        call_pass = push_rings.offer(phone, ring["huddle_id"])
+        return {
+            "voip_token": phone.voip_token,
+            "call": compose_ring(key_b64=phone.key, url=url, call_pass=call_pass, **ring),
+            "unseen": compose_it(unseen=True)[0],
+        }
+    except Exception as exc:  # noqa: BLE001 — the notification rings instead
+        logger.warning("[apns] could not prepare a call: %s", type(exc).__name__)
+        return None
+
+
+def _ring_first(*, voip_token: str, call: bytes, unseen: bytes, payload: bytes, **send) -> None:
+    """The call, then its notification: with its sound only when Apple did not take the call."""
+    phone = {key: send[key] for key in ("device_pk", "environment", "topic")}
+    rings = send_ring(voip_token=voip_token, payload=call, **phone)
+    send_app_push(payload=unseen if rings else payload, **send)
 
 
 def _can_answer(phones, message, category: str) -> bool:

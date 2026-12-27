@@ -16,7 +16,7 @@ from origin.views.common.app_apple_views import (
     AppleNonceView,
     AppleSignInView,
 )
-from origin.views.common.app_push_views import AppPushReplyView, AppPushView
+from origin.views.common.app_push_views import AppPushReplyView, AppPushRingView, AppPushView
 from origin.views.common.app_session_views import (
     AppMfaView,
     AppPasskeyOptionsView,
@@ -33,6 +33,7 @@ from origin.views.common.app_signin_views import (
     AppSignInDecisionView,
     AppSignInExchangeView,
     AppSignInPendingView,
+    AppSignInReturnAddressView,
     AppSignInStartView,
 )
 from origin.views.common.app_version_views import AppVersionsView
@@ -395,6 +396,11 @@ urlpatterns = [
     # Sign-in for the phone and desktop apps through the normal browser (MIP-3495).
     # 404 while APP_BROWSER_SIGNIN_ENABLED is off.
     path(
+        "api/v2/oauth/app/return-address/",
+        AppSignInReturnAddressView.as_view(),
+        name="app_signin_return_address",
+    ),
+    path(
         "api/v2/oauth/app/pending/",
         AppSignInPendingView.as_view(),
         name="app_signin_pending",
@@ -566,6 +572,7 @@ urlpatterns = [
     # Apple push for the phone app (MIP-3487): for an app session only.
     path("api/v2/app/push/", AppPushView.as_view(), name="app_push"),
     path("api/v2/app/push/reply/", AppPushReplyView.as_view(), name="app_push_reply"),
+    path("api/v2/app/push/ring/", AppPushRingView.as_view(), name="app_push_ring"),
     path(
         "api/v2/user/push-subscriptions/",
         PushSubscriptionView.as_view(),
