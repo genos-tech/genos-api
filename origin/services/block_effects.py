@@ -52,6 +52,17 @@ def blocked_ids(viewer_id) -> frozenset:
     )
 
 
+def any_blocks(viewer_ids) -> bool:
+    """Whether any of these people blocks somebody. One query; none while the switch is off."""
+    return enabled() and UserBlock.objects.filter(blocker_id__in=viewer_ids).exists()
+
+
+def blocked_by(viewer, person: str) -> Exists:
+    """Whether `viewer` (an expression) blocks the person in the column `person` of the query this
+    is used in: for a query over many viewers, where `blocked_ids` would be one each."""
+    return Exists(UserBlock.objects.filter(blocker_id=viewer, blocked_id=OuterRef(person)))
+
+
 class BlockedMark:
     """`{"fromBlocked": True}` for what a person `viewer_id` blocks wrote, `{}` for the rest. One
     query for a whole answer, when the first row by somebody else comes."""
@@ -135,6 +146,12 @@ def shown_inbox(queryset, viewer_id):
     return queryset if shown is None else queryset.filter(shown)
 
 
+def shown_inbox_of_each(queryset):
+    """`shown_inbox` for rows of many receivers, each held to their own blocks. No query of its
+    own."""
+    return queryset.filter(_shown_q(Q(blocked_by(OuterRef("receiver_id"), "sender_id"))))
+
+
 def with_hidden(queryset, viewer_id):
     """For a sync of what changed: every row, each with `hidden_by_block`, so that a device takes
     off what it holds. `touch_inbox` makes the rows of a new block, or of one that ended, part of
@@ -159,15 +176,19 @@ def touch_inbox(viewer_id, person_id) -> bool:
 def _shown_inbox_q(viewer_id) -> Q | None:
     """Which Inbox rows are shown; None for all of them."""
     people = blocked_ids(viewer_id)
-    if not people:
-        return None
-    owned = TeamMaster.objects.filter(owner_id__in=people)
-    by_the_owner = Exists(owned.filter(team_id=OuterRef("team_id"), owner_id=OuterRef("sender_id")))
+    return _shown_q(Q(sender_id__in=people)) if people else None
+
+
+def _shown_q(from_blocked: Q) -> Q:
+    """Which Inbox rows are shown, `from_blocked` being those a blocked person sent."""
+    by_the_owner = Exists(
+        TeamMaster.objects.filter(team_id=OuterRef("team_id"), owner_id=OuterRef("sender_id"))
+    )
     # What stays, spelled out: `NOT` over a column that may be null would lose rows.
     return (
         ~Q(item_type=_NOTICE)
         | Q(sender_id__isnull=True)
-        | ~Q(sender_id__in=people)
+        | ~from_blocked
         | Q(item_optionals__has_key=ANSWER_KEY)
         | Q(by_the_owner)
     )
