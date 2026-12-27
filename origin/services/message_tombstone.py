@@ -148,8 +148,7 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
         message.deleted_at = now
     # Which pictures the text showed, so that they are not served any more (MIP-3671).
     deleted_message_files.remember_files(message)
-    if newly_deleted:
-        deleted_message_files.release_files(message)
+    files = deleted_message_files.files_of(message) if newly_deleted else []
     message.body = []
     message.body_text = ""
     message.metadata = tombstone_metadata(message.metadata)
@@ -160,6 +159,7 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
         fields.append("undelivered")
     message.save(update_fields=fields)
     MessageMention.objects.filter(message=message).delete()
+    deleted_message_files.release_files(message, files)  # MIP-4075
     # A deleted message is not pinned any more (MIP-2487).
     MessagePin.objects.filter(message=message).delete()
     MessageAttachment.all_rows.filter(message=message).exclude(original_name="").update(

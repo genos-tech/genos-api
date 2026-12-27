@@ -38,7 +38,7 @@ from origin.models.chat.unified_models import Channel, ChannelKind, Message, Mes
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import ExternalGrant, ShareStatus
-from origin.services import huddles, thread_summary_cleanup
+from origin.services import huddles, stored_files, thread_summary_cleanup
 from origin.services.channel_scope import chat_member_rows
 from origin.services.chat_note_access import revoke_membership_roles
 from origin.services.external_grants import lock_shares, revoke_grant
@@ -128,6 +128,7 @@ def delete_group_chat(channel: Channel, *, mode: str = SOFT, request=None) -> Ch
         # they hold its text and key it by a bare uuid, so nothing cascades to them (MIP-1802). A
         # restored chat writes a fresh one on the next ask. Their search chunks go on commit.
         thread_summary_cleanup.forget_channels([channel_id])
+        stored_files.release_chats([channel_id])
 
         if hard:
             files = _hard_delete(channel, report, shares)

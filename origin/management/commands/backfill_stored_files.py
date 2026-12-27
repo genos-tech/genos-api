@@ -16,6 +16,7 @@ Who uploaded a file:
     the task's history; the picture of a team, project or chat: its owner;
   * a picture pasted into a chat (no row): the sender of the first message that shows it, or that
     showed it before it was deleted. Such a picture is recorded as already released;
+  * a file of a deleted chat is recorded as already released too;
   * otherwise nobody: the file is recorded, and counts in no person's total.
 """
 
@@ -28,8 +29,14 @@ from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q, TextField
 from django.db.models.functions import Cast
+from django.utils import timezone
 
-from origin.models.chat.unified_models import Message, MessageAttachment, MessageMovedAway
+from origin.models.chat.unified_models import (
+    Channel,
+    Message,
+    MessageAttachment,
+    MessageMovedAway,
+)
 from origin.models.common.stored_file_models import StoredFile
 from origin.models.common.team_emoji_models import TeamEmojiMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
@@ -169,6 +176,8 @@ class Command(BaseCommand):
             raise CommandError("--apply writes to the database: add --yes.")
         self.stdout.write("APPLY" if apply else "DRY RUN (nothing is written; add --apply --yes)")
         self.apply = apply
+        live = Channel.objects.filter(is_deleted=False).values_list("pk", flat=True)
+        self.live_chats = {str(pk) for pk in live.iterator(chunk_size=CHUNK)}
         self.totals = dict.fromkeys(("new", "bytes", "nobody", "released", "missing"), 0)
         for kind in KINDS:
             self._one_kind(kind.label, _rows_of(kind))
@@ -196,6 +205,10 @@ class Command(BaseCommand):
         for key, value in counts.items():
             self.totals[key] += value
 
+    def _of_a_deleted_chat(self, path) -> bool:
+        folder, _, rest = path.partition("/")
+        return folder == "chats" and rest.partition("/")[0] not in self.live_chats
+
     def _batch(self, files, counts):
         known = set(
             StoredFile.objects.filter(path__in=[path for path, *_ in files]).values_list(
@@ -213,6 +226,8 @@ class Command(BaseCommand):
             except (OSError, SuspiciousFileOperation):
                 counts["missing"] += 1
                 continue
+            if released_at is None and self._of_a_deleted_chat(path):
+                released_at = timezone.now()
             counts["new"] += 1
             counts["bytes"] += size
             counts["nobody"] += owner_id is None

@@ -131,23 +131,22 @@ def remember_files(message: Message, kept_body=None) -> None:
     )
 
 
-def release_files(message: Message) -> None:
-    """The files of a message that is being deleted no longer count in its sender's storage
-    (`stored_files`), though they stay on the disk. Asked before its text is emptied.
+def files_of(message: Message) -> list[str]:
+    """The files of a message that count in its sender's storage (`stored_files`), those pasted into
+    its text too. Asked before the text is emptied, for `release_files`."""
+    if message.sender_id is None:
+        return []
+    paths = {path for _, path in inline_paths([message.body, message.undelivered])}
+    paths.update(MessageAttachment.all_rows.filter(message=message).values_list("file", flat=True))
+    return stored_files.held_by(message.sender_id, paths) if paths else []
 
-    A pasted picture that another of the sender's messages in this chat shows still counts."""
+
+def release_files(message: Message, files: list[str]) -> None:
+    """The message is deleted: its `files_of` no longer count in its sender's storage, though they
+    stay on the disk. One that something else still shows them (a note, another message) still
+    counts: it can still be opened."""
     sender = message.sender_id
-    if sender is None:
-        return
-    files = MessageAttachment.all_rows.filter(message=message).values_list("file", flat=True)
-    pasted = {path for _, path in inline_paths([message.body, message.undelivered])}
-    if pasted:
-        others = Message.all_rows.filter(
-            channel_id=message.channel_id, sender_id=sender, deleted_at__isnull=True
-        ).exclude(pk=message.pk)
-        mine = stored_files.held_by(sender, pasted)
-        pasted = {path for path in mine if not showing(others, "body", path).exists()}
-    stored_files.release([*files, *pasted], sender)
+    stored_files.release([path for path in files if not still_shown_to(sender, path)], sender)
 
 
 def showing(rows: QuerySet, field, path: str) -> QuerySet:

@@ -27,6 +27,7 @@ from origin.models.chat.unified_models import (
 from origin.models.common.ops_models import OpsAlert
 from origin.models.common.stored_file_models import StoredFile
 from origin.models.common.team_emoji_models import TeamEmojiMaster
+from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
@@ -34,8 +35,9 @@ from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskAttachments, TaskMaster
 from origin.search_engine import quota
-from origin.services import media_disk, message_tombstone, stored_files
+from origin.services import media_disk, message_tombstone, stored_files, team_purge
 from origin.services.account_deletion import delete_account
+from origin.services.channel_delete import HARD, SOFT, delete_group_chat
 from origin.views.utils.note_role import ROLE_OWNER
 
 from .test_base import BaseAPITestCase
@@ -331,6 +333,11 @@ class TheTotalTests(StoredFilesBase):
         self.assertEqual(res.status_code, 413)
         self.assertEqual(res.data["category"], "upload_storage_deleted")
         self.assertIn("30 days", res.data["error"])
+        # What was uploaded long ago is not a loop: a person who moved to a smaller plan makes room.
+        loop.created_at = timezone.now() - timedelta(days=31)
+        loop.save()
+        self._paste()
+        loop.created_at = timezone.now()
         # Later it is not held against them, though the files are still there.
         loop.released_at = timezone.now() - timedelta(days=31)
         loop.save()
@@ -382,6 +389,44 @@ class ItGoesDownTests(StoredFilesBase):
         message_tombstone.tombstone_message(first)
         self.assertGreater(self._used(), 0)
         message_tombstone.tombstone_message(second)
+        self.assertEqual(self._used(), 0)
+
+    def test_a_picture_their_note_still_shows_counts(self):
+        path = self._paste()
+        note = PersonalNoteMaster.objects.create(
+            team=self.team, owner=self.user, title="Kept", body=self._image(path)
+        )
+        NotePermissionMaster.objects.create(
+            team=self.team, user=self.user, note_id=note.note_id, note_type=1, role_id=ROLE_OWNER
+        )
+        message_tombstone.tombstone_message(self._message(self._image(path)))
+        self.assertGreater(self._used(), 0)
+
+    def test_deleting_a_chat_frees_what_everybody_sent_to_it(self):
+        for mode in (SOFT, HARD):
+            with self.subTest(mode=mode):
+                chat = Channel.objects.create(
+                    team=self.team, kind=ChannelKind.GM, title="Gone", owner=self.user
+                )
+                for person in (self.user, self.user2):
+                    StoredFile.objects.create(
+                        path=f"chats/{chat.id}/inline/{person.id}.png", owner=person, size_bytes=5
+                    )
+                stays = self._paste()
+                before = self._used()
+                delete_group_chat(chat, mode=mode)
+                self.assertEqual(self._used(), before - 5)
+                self.assertEqual(self._used(self.user2), 0)
+                self.assertEqual(stored_files.held_by(self.user.id, [stays]), [stays])
+
+    def test_purging_a_team_frees_what_was_pasted_there(self):
+        path = f"chats/{self.chat.id}/inline/a.png"
+        StoredFile.objects.create(path=path, owner=self.user, size_bytes=5)
+        TeamMembers.objects.filter(team=self.team).update(is_deleted=True)
+        TeamMaster.objects.filter(pk=self.team.pk).update(
+            is_deleted=True, ts_updated_at=timezone.now() - timedelta(days=400)
+        )
+        self.assertTrue(team_purge.purge_team(self.team.team_id).purged)
         self.assertEqual(self._used(), 0)
 
     def test_somebody_else_deleting_a_message_that_shows_it_changes_nothing(self):
@@ -559,6 +604,16 @@ class BackfillTests(StoredFilesBase):
         for row in StoredFile.objects.all():
             self.assertEqual(row.size_bytes, default_storage.size(row.path))
         self.assertIn("TOTAL: 0 recorded", self._run("--apply", "--yes"))
+
+    def test_a_file_of_a_deleted_chat_counts_for_nobody(self):
+        files = self._older()
+        Channel.objects.filter(pk=self.chat.pk).update(is_deleted=True)
+        self._run("--apply", "--yes")
+        released = StoredFile.objects.filter(released_at__isnull=False)
+        self.assertEqual(
+            set(released.values_list("path", flat=True)),
+            {path for path in files if path.startswith("chats/")},
+        )
 
     def test_a_file_that_is_gone_is_counted_as_missing(self):
         self._older()
