@@ -271,6 +271,17 @@ class SealTests(SimpleTestCase):
         self.assertEqual(json.loads(first[0])["aps"]["badge"], 4)
         self.assertNotIn("badge", json.loads(self.compose(badge=None)[0])["aps"])
 
+    def test_the_comments_of_one_task_group_together(self):
+        """Each opens the task at its own comment (MIP-4127)."""
+
+        def group(url):
+            return json.loads(self.compose(url=url)[0])["aps"]["thread-id"]
+
+        task = "/workspace/tasks/project/1/task/7"
+        self.assertEqual(group(f"{task}/comment/3"), group(f"{task}/comment/41"))
+        self.assertEqual(group(f"{task}/comment/3"), group(task))
+        self.assertNotEqual(group(f"{task}/comment/3"), group(f"{task}1/comment/3"))
+
     def test_the_longest_one_fits_what_apple_takes(self):
         # Four bytes a character, and the characters JSON writes longest.
         for text in ("🙂", "\x01", '"'):

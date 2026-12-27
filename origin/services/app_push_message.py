@@ -29,6 +29,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -50,6 +51,8 @@ FALLBACK_TITLE = "Genos"
 _TITLE_MAX = 120
 _BODY_MAX = 180
 _URL_MAX = 300
+# The comment a task's address ends with (`activity_minimal_card.notice_links`).
+_COMMENT_IN_TASK = re.compile(r"/comment/\d+$")
 
 
 def digest(value) -> str:
@@ -94,7 +97,8 @@ def compose(
     reply: dict | None = None,
 ) -> tuple[bytes, str]:
     """`(payload, apns-collapse-id)`. A notification with the same `tag` replaces the one before,
-    as on the web; those of one address are grouped. `who`, `app` and `direct`: see above.
+    as on the web; those of one address are grouped, all comments of one task too. `who`, `app` and
+    `direct`: see above.
     `silent`: it is shown without a sound. `unseen`: it goes to the list of notifications and nowhere
     else, for what the phone shows in another way already."""
     content = {
@@ -118,7 +122,7 @@ def compose(
         "mutable-content": 1,
         **({} if silent or unseen else {"sound": "default"}),
         **({"interruption-level": "passive"} if unseen else {}),
-        "thread-id": digest(url),
+        "thread-id": digest(_COMMENT_IN_TASK.sub("", url or "")),
         **({"badge": badge} if badge is not None else {}),
     }
     payload = {"aps": aps, "genos": {"v": VERSION, "sealed": seal(key_b64, content)}}
