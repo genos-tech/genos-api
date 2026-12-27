@@ -492,6 +492,23 @@ def get_schedules_enabled(user_id: str) -> bool:
     return v
 
 
+def tier_can_start_huddles(tier: str) -> bool:
+    """May a person on `tier` start a huddle? (Core and up; not Free; MIP-4071.) A MISSING or malformed
+    value is the tier's own default, for the reason given in `get_schedules_enabled`."""
+    paid = _TIER_RANK.get(tier, 0) > _TIER_RANK["free"]
+    v = _tier_cfg(tier).get("huddle_start_enabled", paid)
+    if not isinstance(v, bool):
+        log.warning("TIER_QUOTAS huddle_start_enabled=%r is not a bool; using the tier default", v)
+        return paid
+    return v
+
+
+def can_start_huddles(user_id: str) -> bool:
+    """May this person start a huddle? Their EFFECTIVE tier decides: their own plan, a paying team of
+    theirs, or the first-month trial. Joining one is not limited by plan."""
+    return tier_can_start_huddles(get_effective_tier(user_id))
+
+
 # --- Tier plan v2 counts (MIP-1960) ------------------------------------
 #
 # Webhook endpoints per TEAM and scheduled reports per PERSON. A cap only ever refuses NEW rows:

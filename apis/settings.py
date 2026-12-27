@@ -1825,6 +1825,8 @@ SEARCH_ENGINE = {
             "mcp_enabled": False,
             # Scheduled jobs and Genos reports are Core and up (MIP-1213), a reason to upgrade.
             "schedules_enabled": False,
+            # Starting a huddle is Core and up (MIP-4071, Ken 2026-12-27). Joining one is on every plan.
+            "huddle_start_enabled": False,
             # Tier plan v2 (MIP-1960, decided 2026-11-22): webhook endpoints per TEAM and scheduled reports per
             # PERSON. New ones over the cap are refused; existing ones are kept. None = unlimited.
             "webhooks_max": 0,
@@ -1910,6 +1912,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_start_enabled": True,
             "webhooks_max": 3,
             "schedules_max": 5,
             "mcp_calls_per_min": 60,
@@ -1940,6 +1943,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_start_enabled": True,
             "webhooks_max": 10,
             "schedules_max": 20,
             "mcp_calls_per_min": 120,
@@ -1971,6 +1975,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_start_enabled": True,
             "webhooks_max": 25,
             "schedules_max": 20,
             "mcp_calls_per_min": 240,
@@ -2001,6 +2006,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_start_enabled": True,
             "webhooks_max": None,
             "schedules_max": 20,
             "mcp_calls_per_min": None,
