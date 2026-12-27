@@ -511,7 +511,8 @@ class DiskAlertTests(StoredFilesBase):
 
     def test_the_probe_opens_and_closes_the_alerts(self):
         self.assertEqual(self._probe(5000, 4400), set())
-        self.assertEqual(self._probe(5000, 1000), {"media_disk:filling"})
+        self.assertEqual(self._probe(5000, 1550), set())  # 69%
+        self.assertEqual(self._probe(5000, 1500), {"media_disk:filling"})
         self.assertEqual(self._probe(5000, 200), {"media_disk:filling", "media_disk:full"})
         # Room for a small file only: a large one is still refused, so it stays open.
         self.assertEqual(self._probe(5000, 260), {"media_disk:filling", "media_disk:full"})

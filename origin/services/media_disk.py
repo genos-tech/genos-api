@@ -25,7 +25,7 @@ from origin.services import ops_alerts
 
 logger = logging.getLogger(__name__)
 
-WARN_PERCENT = 80
+WARN_PERCENT = 70
 #: Kept free: this share of the disk, and never more than `RESERVE_MAX_BYTES`, so that a large disk
 #: does not refuse uploads with many gigabytes left.
 RESERVE_PERCENT = 5
