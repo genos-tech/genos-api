@@ -3,8 +3,7 @@
 `TaskMaster.chat_id` / `thread_id` say which chat thread a task was made from. The create
 form, the finalize PUT and the milestone POST took both ids from the body as they came, so
 a project member who was not in a chat could name that chat's thread: the stranger's thread
-then showed a task nobody there put on it, and a real task could no longer be made from the
-thread (one live task per thread). The three REST writers now refuse a link to a chat the
+then showed a task nobody there put on it. The three REST writers now refuse a link to a chat the
 writer cannot read, with the words of a thread that is not there, whatever the reason.
 
 The in-app agent's `create_task` / `update_task` and the MCP tools of the same name never
@@ -245,9 +244,7 @@ class TestFinalizeRefusesAThreadTheWriterCannotRead(LinkAccessBase):
         task.refresh_from_db()
         self.assertEqual(task.chat_id, str(self.mine.id))
 
-    def test_refusal_comes_before_the_one_task_per_thread_answer(self):
-        """The "already linked" 400 names the other task: it must not be given to someone who
-        cannot read the thread."""
+    def test_the_refusal_does_not_name_a_task_already_on_the_thread(self):
         TaskMaster.objects.create(
             team=self.team,
             project=self.project,
@@ -259,7 +256,7 @@ class TestFinalizeRefusesAThreadTheWriterCannotRead(LinkAccessBase):
         )
         resp = self.put_task(self.scaffold(), **self.link(self.theirs, self.theirs_root))
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND, resp.data)
-        self.assertNotIn("existing_task_id", resp.data)
+        self.assertEqual(resp.data, NOT_FOUND)
 
     def test_their_own_thread_can_be_claimed(self):
         task = self.scaffold()
@@ -292,7 +289,7 @@ class TestMilestoneRefusesAThreadTheWriterCannotRead(LinkAccessBase):
         self.assertEqual(resp.data, NOT_FOUND)
         self.assertNothingLinked()
 
-    def test_refusal_comes_before_the_one_task_per_thread_answer(self):
+    def test_the_refusal_does_not_name_a_task_already_on_the_thread(self):
         TaskMaster.objects.create(
             team=self.team,
             project=self.project,
@@ -304,7 +301,7 @@ class TestMilestoneRefusesAThreadTheWriterCannotRead(LinkAccessBase):
         )
         resp = self.post_milestone(**self.link(self.theirs, self.theirs_root))
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND, resp.data)
-        self.assertNotIn("existing_task_id", resp.data)
+        self.assertEqual(resp.data, NOT_FOUND)
 
     def test_a_milestone_from_their_own_thread_keeps_the_link(self):
         resp = self.post_milestone(**self.link(self.mine, self.mine_root))

@@ -1,12 +1,13 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from django.db.models import Q
+from django.db.models import BooleanField, ExpressionWrapper, Q
 from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine.agent.tools.task_closes import LAST_CLOSE_Q
 from origin.services import description_edit_runs
 from origin.services.activity_minimal_card import task_reader_pairs
 from origin.services.archive import archived_task_response
@@ -17,12 +18,8 @@ from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.public.mcp.via_privacy import via_for_viewer
 from origin.views.utils.scope_guards import can_access_task
 
-# Closed or Deleted: neither is work still to do, which is what a burndown
-# counts down. (Milestone PROGRESS is different: Deleted is gone, not done, and
-# is not counted as closed there; see `services/milestone_rollup.py`.)
-# Velocity and the activity feed's "closed": completed work only. A rejection (MIP-2494) is no close.
-_CLOSED_STATUSES = {"Closed", "Deleted"}
-# Burndown: what is no longer remaining work, so a rejected task burns down on the day it was rejected.
+# Burndown: what is no longer remaining work, so a rejected or deleted task burns down on the day it
+# became one. (That is not a close: velocity's `closed` and milestone progress leave both out.)
 _NOT_REMAINING_STATUSES = set(FINISHED_STATUSES)
 
 
@@ -393,9 +390,12 @@ class TaskVelocityView(AuthenticatedAPIView):
     Category rules (all keyed off the `TaskActivity` audit log):
       - created: a `CREATED` row
       - started: a `STATUS` row whose `new_value` is `_WIP_STATUS`
-      - closed:  a `CLOSED` row, OR a `STATUS` row whose `new_value` is a
-                 closed status (mirrors the burndown close detection)
+      - closed:  a finished task's last close (`task_closes.LAST_CLOSE_Q`), not every
+                 close it ever had. Unlike the dashboards, a milestone's own row counts
+                 here, as it does in the other three series
       - updated: ANY audit row (the task was touched at all)
+
+    A deleted task counts as neither created nor closed.
 
     Read-only over existing rows — no model change. `granularity`
     defaults to `day`; `week` buckets by the activity date's ISO Monday.
@@ -490,7 +490,11 @@ class TaskVelocityView(AuthenticatedAPIView):
                 ts_created_at__date__gte=start_day,
                 ts_created_at__date__lte=last_day,
             )
-            .values_list("task_id", "action_type", "new_value", "ts_created_at")
+            # Asked per row in the same query: `updated` needs every row, `closed` only these.
+            .annotate(is_close=ExpressionWrapper(LAST_CLOSE_Q, output_field=BooleanField()))
+            .values_list(
+                "task_id", "action_type", "new_value", "ts_created_at", "task__status", "is_close"
+            )
         )
 
         # Distinct task_ids per (bucket, category).
@@ -498,18 +502,16 @@ class TaskVelocityView(AuthenticatedAPIView):
         started: dict[date, set[int]] = defaultdict(set)
         closed: dict[date, set[int]] = defaultdict(set)
         updated: dict[date, set[int]] = defaultdict(set)
-        for tid, action, new_value, ts in rows:
+        for tid, action, new_value, ts, task_status, is_close in rows:
             b = bucket_of(ts.date())
             updated[b].add(tid)
-            if action == TaskActivityActionType.CREATED:
-                created[b].add(tid)
-            elif action == TaskActivityActionType.CLOSED:
+            if is_close:
                 closed[b].add(tid)
-            elif action == TaskActivityActionType.STATUS:
-                if new_value == _WIP_STATUS:
-                    started[b].add(tid)
-                elif new_value in _CLOSED_STATUSES:
-                    closed[b].add(tid)
+            elif action == TaskActivityActionType.CREATED:
+                if task_status != "Deleted":
+                    created[b].add(tid)
+            elif action == TaskActivityActionType.STATUS and new_value == _WIP_STATUS:
+                started[b].add(tid)
 
         # Dense series: every bucket from start to last_day, zero-filled.
         series: list[dict[str, object]] = []

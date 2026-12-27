@@ -53,6 +53,8 @@ from origin.models.task.task_models import TaskMaster
 logger = logging.getLogger("origin.task_close_notice")
 
 NOTICE_KIND = "task_closed"
+# How the line's `correlation_id` starts: CLOSE_NOTICE + "<task>:<activity>".
+CLOSE_NOTICE = "task-closed:"
 _KINDS = (ChannelKind.DM, ChannelKind.GM, ChannelKind.MDM)
 
 
@@ -109,7 +111,7 @@ def post_close_notice(task: TaskMaster, closing_activity_id: int) -> Message | N
             body_text=text,
             parent_id=root.id,
             metadata={"systemNotice": NOTICE_KIND, "closedTaskDisplayId": task.display_id},
-            correlation_id=f"task-closed:{task.task_id}:{closing_activity_id}",
+            correlation_id=f"{CLOSE_NOTICE}{task.task_id}:{closing_activity_id}",
         )
     except Exception:  # noqa: BLE001 - the notice is an observer of the close, never its failure
         logger.warning("close notice failed for task=%s", getattr(task, "pk", None), exc_info=True)

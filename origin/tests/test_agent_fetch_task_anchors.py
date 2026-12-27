@@ -290,53 +290,13 @@ class AnchorTests(Base):
 
     # -- the thread claim rule -------------------------------------------- #
 
-    def test_a_thread_two_live_tasks_claim_is_attached_to_neither_but_the_chat_stays(self):
+    def test_every_task_made_from_a_thread_lists_it(self):
+        """MIP-653: a second task on the thread takes it from neither."""
         second = self.other_task()
-        self.assertEqual(self.anchors(self.seq.b), [self.chat, self.note])
+        self.assertEqual(self.anchors(self.seq.b), [self.thread, self.chat, self.note])
         with on():
             seen = REGISTRY["fetch_task"].run({"task_id": second.task_id}, self.ctx(self.seq.b))
-        self.assertEqual(seen["anchors"], [self.chat])
-
-    def test_a_deleted_second_claimant_does_not_count(self):
-        self.other_task(is_deleted=True)
-        self.assertIn(self.thread, self.anchors(self.seq.b))
-
-    def test_an_init_task_claiming_the_thread_does_not_count(self):
-        self.other_task(is_init_task=True)
-        self.assertIn(self.thread, self.anchors(self.seq.b))
-
-    def test_another_teams_task_with_the_same_thread_id_does_not_count(self):
-        other = type(self.team).objects.create(
-            team_name="Other", team_email="o@example.com", owner=self.user2
-        )
-        self.other_task(team=other, project=None)
-        self.assertIn(self.thread, self.anchors(self.seq.b))
-
-    def test_the_claim_check_is_item_lines_claims_over_every_kind_of_second_row(self):
-        from origin.search_engine.agent.tools.task_anchors import _sole_claimant  # noqa: PLC0415
-        from origin.services.item_lines import _claims  # noqa: PLC0415
-
-        thread = str(self.seq.thread_root.id)
-        team = str(self.team.team_id)
-        task_id = self.seq.task.task_id
-
-        def agree():
-            expected = _claims(team, [thread]).get(thread) == [task_id]
-            self.assertEqual(_sole_claimant(team, thread, task_id), expected)
-            return expected
-
-        self.assertTrue(agree())
-        second = self.other_task(is_deleted=True)
-        self.assertTrue(agree())
-        TaskMaster.objects.filter(pk=second.pk).update(is_deleted=False, is_init_task=True)
-        self.assertTrue(agree())
-        TaskMaster.objects.filter(pk=second.pk).update(is_init_task=False)
-        self.assertFalse(agree())
-        other = type(self.team).objects.create(
-            team_name="Other", team_email="o@example.com", owner=self.user2
-        )
-        TaskMaster.objects.filter(pk=second.pk).update(team=other)
-        self.assertTrue(agree())
+        self.assertEqual(seen["anchors"], [self.thread, self.chat])
 
     # -- what is a thread -------------------------------------------------- #
 
