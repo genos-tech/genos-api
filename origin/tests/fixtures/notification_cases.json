@@ -70,6 +70,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -122,6 +123,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -157,6 +159,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -193,6 +196,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -234,6 +238,7 @@
           "thread"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -284,6 +289,7 @@
           "thread"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -326,6 +332,7 @@
           "thread"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -368,6 +375,7 @@
           "thread"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -404,6 +412,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -438,6 +447,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -480,6 +490,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -514,6 +525,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -546,6 +558,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -586,6 +599,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -619,6 +633,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -654,6 +669,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -697,6 +713,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -735,6 +752,7 @@
           "note"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -772,6 +790,7 @@
           "note"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -817,6 +836,7 @@
           "note"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -850,6 +870,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -885,6 +906,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -925,6 +947,7 @@
           "thread"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1229,6 +1252,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1282,9 +1306,11 @@
         "silenced_in_genos_by": [
           "task"
         ],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
-          "MIP-4151"
+          "MIP-4151",
+          "MIP-4154"
         ]
       },
       "words": {
@@ -1318,6 +1344,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1368,6 +1395,7 @@
       ],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1406,6 +1434,7 @@
           "chat"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1462,6 +1491,7 @@
           "chat"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1502,6 +1532,7 @@
           "chat"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1542,6 +1573,7 @@
           "chat"
         ],
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1595,6 +1627,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1631,6 +1664,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1667,6 +1701,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1700,6 +1735,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1735,6 +1771,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1771,6 +1808,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1807,6 +1845,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1843,6 +1882,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -1876,6 +1916,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1908,6 +1949,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1940,6 +1982,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -1972,6 +2015,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -2004,6 +2048,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -2036,6 +2081,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -2068,6 +2114,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -2100,6 +2147,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -2129,6 +2177,7 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4154"
         ]
@@ -2164,6 +2213,7 @@
       "today": {
         "other_team": "nothing",
         "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4150",
           "MIP-4154"
@@ -2198,6 +2248,7 @@
       "today": {
         "other_team": "nothing",
         "other_window": "two cards",
+        "phone_while_in_other_team": "notification",
         "tracked_by": [
           "MIP-4151",
           "MIP-4154"
@@ -2411,13 +2462,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Join team request",
@@ -2442,13 +2486,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Join team request",
@@ -2481,13 +2518,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Join project request",
@@ -2512,13 +2542,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Join group request",
@@ -2543,13 +2566,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Note access request",
@@ -2574,13 +2590,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Team ownership requested",
@@ -2605,13 +2614,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New inbox item",
@@ -2636,13 +2638,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New inbox item",
@@ -2667,13 +2662,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New inbox item",
@@ -2698,13 +2686,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New activity",
@@ -2729,13 +2710,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New activity",
@@ -2760,13 +2734,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New activity",
@@ -2791,13 +2758,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New activity",
@@ -2822,13 +2782,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "New activity",
@@ -2853,13 +2806,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Your report of a message was answered",
@@ -2884,13 +2830,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Your message was deleted",
@@ -2915,13 +2854,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Your free month of Core ends in 5 days",
@@ -2948,13 +2880,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "CI failed",
@@ -2981,13 +2906,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Your skill /weekly was taken down",
@@ -3012,13 +2930,6 @@
       "on_at_first": true,
       "email": "inbox",
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "The skill /weekly was removed as harmful",
@@ -3082,13 +2993,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "words": {
         "message": {
           "title": "Your day",
@@ -3123,19 +3027,16 @@
         "in_genos": {
           "shows": "nothing",
           "why": "You pressed \"Run now\" and the page shows the result."
+        },
+        "other_team": {
+          "shows": "nothing",
+          "why": "You pressed \"Run now\" in Genos. The report is in the Inbox of its team."
         }
       },
       "switch": "inbox",
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_team": "nothing",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4139"
-        ]
-      },
       "ask": {
         "question": "You press \"Run now\" on a report and leave Genos before it is ready. Should a notification say that it is ready?",
         "recommended": "Yes, as today: you asked for it, and you are not looking."

@@ -429,19 +429,24 @@ class NotificationWorld(HuddleMixin, _AppBase):
             # The page reads this list to know who calls.
             answer = self.as_(self.mika).get("/api/v3/huddles/live/")
             events.insert(0, {"event": "huddles.read", "data": answer.json()})
-        if any(path == realtime_push.INBOX_PATH for path, _ in self.told):
-            events += self._inbox()
+        changed = [
+            body.get("teamId") for path, body in self.told if path == realtime_push.INBOX_PATH
+        ]
+        for team_id in dict.fromkeys(changed):
+            events.append(
+                {
+                    "event": "inbox.changed",
+                    "data": {"teamId": team_id, "items": self._new_in_inbox(team_id)},
+                }
+            )
         return events
 
-    def _inbox(self) -> list[dict]:
-        """`inbox.changed` names no item: the page reads the Inbox, and finds these."""
-        rows = []
-        for team_id in (TEAM, OTHER_TEAM):
-            if not TeamMembers.objects.filter(team_id=team_id, attendee=self.mika).exists():
-                continue
-            answer = self.as_(self.mika).get("/api/v2/inbox/", {"team_id": str(team_id)})
-            rows += [r for r in answer.json()["data"]["items"] if r["itemId"] not in self.before]
-        return [{"event": "inbox.changed", "data": row} for row in rows]
+    def _new_in_inbox(self, team_id) -> list[dict]:
+        """`inbox.changed` names the team, no item: the page reads that Inbox, and finds these."""
+        if not TeamMembers.objects.filter(team_id=team_id, attendee=self.mika).exists():
+            return []
+        answer = self.as_(self.mika).get("/api/v2/inbox/", {"team_id": str(team_id)})
+        return [r for r in answer.json()["data"]["items"] if r["itemId"] not in self.before]
 
     def happen(self, case_id: str) -> SimpleNamespace:
         """The event of this case, and what left the server for Mika because of it."""
@@ -495,18 +500,19 @@ class NotificationWorld(HuddleMixin, _AppBase):
             transaction.set_rollback(True)
         cache.clear()
 
-    def works_in_genos(self):
-        """Genos is the active window of Mika's browser on a computer."""
+    def works_in_genos(self, team_id=TEAM):
+        """Genos is the active window of Mika's browser on a computer, with this team open."""
         answer = self.as_(self.mika).post(
             BEAT,
-            {"device_id": "browser-1", "surface": ""},
+            {"device_id": "browser-1", "surface": "", "computer": True, "team_id": str(team_id)},
             format="json",
             HTTP_USER_AGENT=CHROME_MAC,
         )
         self.assertEqual(answer.status_code, 204)
 
-    def is_on_two_teams(self):
+    def works_in_another_team(self):
         self.new_team(OPEN_TEAM, "Book club", self.aoi, self.mika)
+        self.works_in_genos(OPEN_TEAM)
 
     def chooses(self, **fields):
         NotificationPreference.objects.update_or_create(user=self.mika, defaults=fields)

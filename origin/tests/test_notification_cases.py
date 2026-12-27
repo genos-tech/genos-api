@@ -210,7 +210,7 @@ class NotificationCaseTests(NotificationWorld):
         def check(case):
             out = self.out(case)
             busy = self.out(case, before=[self.works_in_genos])
-            other = self.out(case, before=[self.is_on_two_teams, self.works_in_genos])
+            other = self.out(case, before=[self.works_in_another_team])
             traffic[case["id"]] = {
                 "live": out.live,
                 "push": out.push,
@@ -219,6 +219,8 @@ class NotificationCaseTests(NotificationWorld):
                 "phone": out.phone,
                 "email": out.email,
             }
+            if other.live != out.live:
+                traffic[case["id"]]["live_in_other_team"] = other.live
             said = {"message": m} if (m := case.pop("words", {}).get("message")) else {}
             if out.push or out.phone:
                 said["card"] = words(out.push[0]) if out.push else None
@@ -372,6 +374,6 @@ class ListTests(SimpleTestCase):
         }
         self.assertEqual(surfaces - {row["surfaceType"] for row in activities}, set())
         retired = {ITEM_TYPE_GENOS_DIGEST}
-        items = {row["itemType"] for row in self.rows("inbox.changed")}
+        items = {i["itemType"] for row in self.rows("inbox.changed") for i in row["items"]}
         known = set(APP_REQUEST_TYPES) | ACTIVITY_INBOX_ITEM_TYPES
         self.assertEqual(known - items - retired, set())
