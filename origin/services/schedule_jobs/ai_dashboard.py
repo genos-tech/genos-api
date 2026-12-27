@@ -29,7 +29,6 @@ from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
-from django.db.models import Case, Count, When
 from django.db.models.functions import TruncDay, TruncWeek
 from django.utils import timezone
 
@@ -43,7 +42,13 @@ from origin.search_engine.agent.tools.get_milestone_summary import GET_MILESTONE
 from origin.search_engine.agent.tools.get_my_throughput import GET_MY_THROUGHPUT
 from origin.search_engine.agent.tools.get_project_summary import GET_PROJECT_SUMMARY
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
-from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q, THROUGHPUT_Q
+from origin.search_engine.agent.tools.task_closes import (
+    CLOSE_Q,
+    CLOSED_COUNT,
+    CREATED_COUNT,
+    THROUGHPUT_Q,
+    throughput_of,
+)
 from origin.services import dashboard_links, dashboard_strings, report_words, schedule_audience
 from origin.services.dashboard_page import Dashboard, DashPoint, DashRow, row_text
 from origin.services.milestone_rollup import milestone_work_q
@@ -164,8 +169,8 @@ def _series(task_ids, since, period: str, zone) -> list[DashPoint]:
         .annotate(bucket_start=trunc("ts_created_at", tzinfo=zone))
         .values("bucket_start")
         .annotate(
-            created=Count(Case(When(CREATED_Q, then=1))),
-            closed=Count(Case(When(CLOSE_Q, then=1))),
+            created=CREATED_COUNT,
+            closed=CLOSED_COUNT,
         )
         .order_by("bucket_start")
     )
@@ -196,15 +201,11 @@ def _locale(user_id: Any) -> str:
 def _recently_closed(
     ctx: ToolContext, task_ids, since, readers: set[str] | None = None
 ) -> list[DashRow]:
-    rows = list(
+    seen = list(
         TaskActivity.objects.filter(CLOSE_Q, task_id__in=task_ids, ts_created_at__gte=since)
         .order_by("-ts_created_at")
         .values_list("task_id", flat=True)[: MAX_LIST * 3]
     )
-    seen: list[int] = []
-    for task_id in rows:
-        if task_id not in seen:
-            seen.append(task_id)
     readable = visible_tasks(ctx, seen, readers)
     shown = [readable[i] for i in seen if i in readable][:MAX_LIST]
     return [_task_row(t.display_id, t.title, t.task_id) for t in shown]
@@ -239,16 +240,14 @@ def _mine(ctx: ToolContext, days: int, bucket: str, readers: set[str]) -> dict[s
     projects = schedule_audience.common_project_ids(readers, ctx.team_id)
     trunc = TruncDay if bucket == "day" else TruncWeek
     base = TaskActivity.objects.filter(
-        THROUGHPUT_Q,
+        throughput_of(ctx.user_id),
         ts_created_at__gte=timezone.now() - timedelta(days=days),
-        actor_id=ctx.user_id,
         task__team_id=ctx.team_id,
         task__project_id__in=projects,
         task__is_deleted=False,
         task__is_init_task=False,
     )
-    created, closed = Count(Case(When(CREATED_Q, then=1))), Count(Case(When(CLOSE_Q, then=1)))
-    totals = base.aggregate(created=created, closed=closed)
+    totals = base.aggregate(created=CREATED_COUNT, closed=CLOSED_COUNT)
     buckets = [
         {
             "bucket_start": r["b"].date().isoformat() if r["b"] is not None else None,
@@ -257,17 +256,14 @@ def _mine(ctx: ToolContext, days: int, bucket: str, readers: set[str]) -> dict[s
         }
         for r in base.annotate(b=trunc("ts_created_at", tzinfo=zone_for_user_id(ctx.user_id)))
         .values("b")
-        .annotate(created=created, closed=closed)
+        .annotate(created=CREATED_COUNT, closed=CLOSED_COUNT)
         .order_by("b")
     ]
-    ids: list[int] = []
-    for task_id in (
+    ids = list(
         base.filter(CLOSE_Q)
         .order_by("-ts_created_at")
         .values_list("task_id", flat=True)[: MAX_LIST * 3]
-    ):
-        if task_id not in ids:
-            ids.append(task_id)
+    )
     readable = visible_tasks(ctx, ids, readers)
     return {
         "created_total": totals["created"] or 0,

@@ -1235,8 +1235,9 @@ CATALOG: tuple[McpTool, ...] = (
         name="get_my_throughput",
         registry_name="get_my_throughput",
         description=(
-            "How many tasks the caller created and closed in the last `days` "
-            "days (default 7), with `net` and up to 10 recent closes. `bucket` "
+            "How many tasks the caller created, and how many assigned to them "
+            "were closed, in the last `days` days (default 7), with `net` and up "
+            "to 10 recent closes. A finished task counts once. `bucket` "
             "`day` or `week` adds a series; periods with no activity are left "
             "out, so treat a missing bucket as zero. Use it for 'what did I "
             "ship this week?'."
@@ -1257,8 +1258,9 @@ CATALOG: tuple[McpTool, ...] = (
         name="get_top_task_closers",
         registry_name="get_top_task_closers",
         description=(
-            "Who closed the most tasks in the last `days` days (required), as "
-            "`{user_id, username, closed_count}`, most first. `project_id` "
+            "Who finished the most tasks in the last `days` days (required), as "
+            "`{user_id, username, closed_count}`, most first. A closed task "
+            "counts once, for its assignee. `project_id` "
             "narrows it to one project and `limit` caps the list (default 10)."
         ),
     ),
