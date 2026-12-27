@@ -11,10 +11,13 @@ becomes a stale README with a `.json` extension.
 
 import json
 import re
+from unittest import mock
 
 from django.test import override_settings
 from django.urls import get_resolver
 
+from origin.models.common.api_key_models import SCOPE_WRITE, ApiKey, generate_key, hash_key
+from origin.models.project.prj_models import ProjectMaster
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.public.openapi import OPENAPI
 
@@ -49,6 +52,26 @@ def _public_routes():
 
 
 class PublicOpenApiTests(BaseAPITestCase):
+    def _create_with_a_key(self):
+        project = ProjectMaster.objects.create(
+            team=self.team, project_name="Spec", code="SPE", owner=self.user
+        )
+        key = generate_key()
+        ApiKey.objects.create(
+            user=self.user,
+            team=self.team,
+            name="k",
+            key_hash=hash_key(key),
+            prefix=key[:11],
+            scope=SCOPE_WRITE,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"ApiKey {key}")
+        return self.client.post(
+            "/api/public/v1/tasks/",
+            {"title": "New", "project_id": project.project_id},
+            format="json",
+        )
+
     def test_every_public_route_is_documented(self):
         documented = set(OPENAPI["paths"])
         for path in _public_routes():
@@ -129,3 +152,14 @@ class PublicOpenApiTests(BaseAPITestCase):
             ("/api/public/v1/tasks/{task_id}/", "patch"),
         ):
             self.assertIn("403", OPENAPI["paths"][path][method]["responses"], f"{method} {path}")
+
+    def test_the_create_documents_the_monthly_limit(self):
+        """The one 429 a client must not simply send again (MIP-4115)."""
+        create = OPENAPI["paths"]["/api/public/v1/tasks/"]["post"]
+        self.assertIn("limit_reached", create["responses"]["429"]["description"])
+        with mock.patch("origin.search_engine.quota.get_quota", return_value=0):
+            res = self._create_with_a_key()
+        self.assertEqual(res.status_code, 429)
+        schema = OPENAPI["components"]["schemas"]["MonthlyLimit"]
+        self.assertEqual(set(res.data), set(schema["required"]))
+        self.assertEqual(set(res.data), set(schema["properties"]))
