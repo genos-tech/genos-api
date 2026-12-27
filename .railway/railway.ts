@@ -365,6 +365,9 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      // The cache of the web service: the check of open huddles marks there which connections were
+      // counted (MIP-4079). Without it a connection's minutes can count twice.
+      REDIS_URL: "${{Redis.REDIS_URL}}",
       REPORT_AND_BLOCK_ENABLED: preserve(),
       WEBPUSH_MEDIA_BASE_URL: preserve(),
       WEBPUSH_VAPID_ADMIN_EMAIL: preserve(),
