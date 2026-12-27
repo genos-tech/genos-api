@@ -1,0 +1,3242 @@
+{
+  "about": [
+    "Every notification of Genos: what happened, who did it, and what a person sees of it, wherever they are.",
+    "genos-api owns this file. genos-frontend, genos-desktop and genos-mobile have a copy, and each tests its own code against it.",
+    "The case ids end with who did it: person (somebody else), self, own_app (your own AI app), genos (Genos, or a rule somebody set).",
+    "shows: the pattern in `patterns`. differs: the places with another answer. Silence always has a reason (why).",
+    "today: where the code still does something else than it should, and the tasks that will change it. The tests hold it to that; when the task is done, delete the entry.",
+    "ask: no answer yet. Ken decides; until then the code stays as it is.",
+    "switch: what turns it off in Settings. on_at_first, email_at_first: false where a person has to switch it on. silenced_by: what silences it when muted. words: recorded by the tests.",
+    "To add or change a case: README.md of genos-api, Notifications."
+  ],
+  "places": {
+    "in_genos": "You work in Genos on a computer: its window is active, and you touched the computer in the last 3 minutes",
+    "other_window": "Genos is open on the computer, but you look at another window, or you are away",
+    "closed": "Genos is not open. The browser still runs",
+    "mac_app": "The Mac app is open and you look at another window",
+    "other_team": "You work in Genos on a computer, with another of your teams open",
+    "phone": "The iPhone, while you do not work in Genos on a computer",
+    "phone_while_in_genos": "The iPhone, while you work in Genos on a computer",
+    "phone_while_in_other_team": "The iPhone, while you work in Genos on a computer with another team open"
+  },
+  "patterns": {
+    "everywhere": {
+      "in_genos": "message",
+      "other_window": "card",
+      "closed": "card",
+      "mac_app": "card",
+      "other_team": "message",
+      "phone": "notification",
+      "phone_while_in_genos": {
+        "shows": "nothing",
+        "why": "You see it in Genos on the computer. The phone stays quiet (decision of 2026-12-24)."
+      },
+      "phone_while_in_other_team": {
+        "shows": "nothing",
+        "why": "You see it in Genos on the computer. The phone stays quiet (decision of 2026-12-24)."
+      }
+    },
+    "urgent": {
+      "in_genos": "message",
+      "other_window": "card",
+      "closed": "card",
+      "mac_app": "card",
+      "other_team": "message",
+      "phone": "notification",
+      "phone_while_in_genos": "notification",
+      "phone_while_in_other_team": "notification"
+    },
+    "nowhere": {
+      "in_genos": "nothing",
+      "other_window": "nothing",
+      "closed": "nothing",
+      "mac_app": "nothing",
+      "other_team": "nothing",
+      "phone": "nothing",
+      "phone_while_in_genos": "nothing",
+      "phone_while_in_other_team": "nothing"
+    }
+  },
+  "cases": [
+    {
+      "id": "chat_mention.person",
+      "what": "Somebody mentions you in a chat",
+      "shows": "everywhere",
+      "switch": "mention_chat",
+      "on_at_first": true,
+      "email": "mention_chat",
+      "silenced_by": [
+        "chat"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in #Design",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Design",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        }
+      }
+    },
+    {
+      "id": "chat_mention.self",
+      "what": "You mention yourself in a chat",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "chat_mention.own_app",
+      "what": "Genos's AI sends a message that mentions you, in your name",
+      "shows": "nowhere",
+      "why": "You read and approved the message before it was sent.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "thread_mention.person",
+      "what": "Somebody mentions you in a thread",
+      "shows": "everywhere",
+      "switch": "mention_thread",
+      "on_at_first": true,
+      "email": "mention_thread",
+      "silenced_by": [
+        "chat",
+        "thread"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in #Design",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Design",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        }
+      }
+    },
+    {
+      "id": "project_chat_mention.person",
+      "what": "Somebody mentions you in a project chat",
+      "shows": "everywhere",
+      "switch": "mention_chat",
+      "on_at_first": true,
+      "email": "mention_chat",
+      "silenced_by": [
+        "chat"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Website",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "project_thread_mention.person",
+      "what": "Somebody mentions you in a thread of a project chat",
+      "shows": "everywhere",
+      "switch": "mention_thread",
+      "on_at_first": true,
+      "email": "mention_thread",
+      "silenced_by": [
+        "chat",
+        "thread"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Project • Website",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Website",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
+        }
+      }
+    },
+    {
+      "id": "task_comment_mention.person",
+      "what": "Somebody mentions you in a comment of a task",
+      "shows": "everywhere",
+      "switch": "mention_task_comment",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "chat",
+        "thread",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat",
+          "thread"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        }
+      }
+    },
+    {
+      "id": "task_comment_mention.self",
+      "what": "You mention yourself in a comment of a task",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_comment_mention.own_app",
+      "what": "Your own AI app mentions you in a comment of a task",
+      "shows": "everywhere",
+      "switch": "mention_task_comment",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "chat",
+        "thread",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat",
+          "thread"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "card": {
+          "title": "Claude mentioned you",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "phone": {
+          "title": "Claude mentioned you",
+          "place": "Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        }
+      }
+    },
+    {
+      "id": "task_comment_edited_mention.person",
+      "what": "Somebody adds a mention of you to a comment of a task",
+      "shows": "everywhere",
+      "switch": "mention_task_comment",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "chat",
+        "thread",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat",
+          "thread"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        }
+      }
+    },
+    {
+      "id": "task_comment_edited_mention.own_app",
+      "what": "Your own AI app adds a mention of you to a comment of a task",
+      "shows": "everywhere",
+      "switch": "mention_task_comment",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "chat",
+        "thread",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat",
+          "thread"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "card": {
+          "title": "Claude mentioned you",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "phone": {
+          "title": "Claude mentioned you",
+          "place": "Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        }
+      }
+    },
+    {
+      "id": "task_body_mention.person",
+      "what": "Somebody mentions you in a task's description",
+      "shows": "everywhere",
+      "switch": "mention_task_body",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Chat",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "task_body_comment_mention.person",
+      "what": "Somebody mentions you in a comment left in a task's description",
+      "shows": "everywhere",
+      "switch": "mention_task_body",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Chat",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a comment",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a comment",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "task_body_mention.self",
+      "what": "You mention yourself in a task's description",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_body_comment.person",
+      "what": "Somebody leaves a comment in a task's description",
+      "shows": "everywhere",
+      "switch": "comments",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Aoi commented",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Aoi commented",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "my_note_mention.person",
+      "what": "Somebody mentions you in one of My notes",
+      "shows": "everywhere",
+      "switch": "mention_note_my",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a note",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a note",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "my_note_comment_mention.person",
+      "what": "Somebody mentions you in a comment left in one of My notes",
+      "shows": "everywhere",
+      "switch": "mention_note_my",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a comment",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a comment",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "my_note_mention.self",
+      "what": "You mention yourself in one of My notes",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "my_note_comment.person",
+      "what": "Somebody leaves a comment in one of My notes",
+      "shows": "everywhere",
+      "switch": "comments",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Aoi commented",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Aoi commented",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "task_note_mention.person",
+      "what": "Somebody mentions you in a note of a task",
+      "shows": "everywhere",
+      "switch": "mention_note_task",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "task",
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/task/900302"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        }
+      }
+    },
+    {
+      "id": "task_note_comment_mention.person",
+      "what": "Somebody mentions you in a comment left in a note of a task",
+      "shows": "everywhere",
+      "switch": "mention_note_task",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "task",
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/task/900302"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a comment",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a comment",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        }
+      }
+    },
+    {
+      "id": "task_note_mention.self",
+      "what": "You mention yourself in a note of a task",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_note_comment.person",
+      "what": "Somebody leaves a comment in a note of a task",
+      "shows": "everywhere",
+      "switch": "comments",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task",
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/task/900302"
+        },
+        "card": {
+          "title": "Aoi commented",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        },
+        "phone": {
+          "title": "Aoi commented",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        }
+      }
+    },
+    {
+      "id": "chat_note_mention.person",
+      "what": "Somebody mentions you in a note of a chat",
+      "shows": "everywhere",
+      "switch": "mention_note_chat",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "chat",
+        "note"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "note"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/chat/900303"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a note",
+          "opens": "/workspace/notes"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a note",
+          "opens": "/workspace/notes"
+        }
+      }
+    },
+    {
+      "id": "chat_note_comment_mention.person",
+      "what": "Somebody mentions you in a comment left in a note of a chat",
+      "shows": "everywhere",
+      "switch": "mention_note_chat",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "chat",
+        "note"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "note"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/chat/900303"
+        },
+        "card": {
+          "title": "Aoi mentioned you in a comment",
+          "opens": "/workspace/notes"
+        },
+        "phone": {
+          "title": "Aoi mentioned you in a comment",
+          "opens": "/workspace/notes"
+        }
+      }
+    },
+    {
+      "id": "chat_note_mention.self",
+      "what": "You mention yourself in a note of a chat",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "chat_note_comment.person",
+      "what": "Somebody leaves a comment in a note of a chat",
+      "shows": "everywhere",
+      "switch": "comments",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "chat",
+        "note"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "note"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/chat/900303"
+        },
+        "card": {
+          "title": "Aoi commented",
+          "opens": "/workspace/notes"
+        },
+        "phone": {
+          "title": "Aoi commented",
+          "opens": "/workspace/notes"
+        }
+      }
+    },
+    {
+      "id": "task_body_mention.own_app",
+      "what": "Your own AI app mentions you in a task's description",
+      "shows": "everywhere",
+      "switch": "mention_task_body",
+      "on_at_first": true,
+      "email": "mention_task",
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude mentioned you in Project • Website",
+          "text": "Mentioned in the task body: Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Claude mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "task_note_mention.own_app",
+      "what": "Your own AI app mentions you in a note of a task",
+      "shows": "everywhere",
+      "switch": "mention_note_task",
+      "on_at_first": true,
+      "email": "mention_note",
+      "silenced_by": [
+        "task",
+        "note"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude mentioned you in Note",
+          "text": "Mentioned in the task note: Login plan",
+          "opens": "/workspace/notes/task/900302"
+        },
+        "card": {
+          "title": "Claude mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        },
+        "phone": {
+          "title": "Claude mentioned you in a task",
+          "text": "WEB-7",
+          "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
+        }
+      }
+    },
+    {
+      "id": "task_comment.person",
+      "what": "Somebody comments on your task",
+      "shows": "everywhere",
+      "switch": "task_comments",
+      "on_at_first": true,
+      "email": "task_comments",
+      "silenced_by": [
+        "chat",
+        "thread",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat",
+          "thread"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi commented on a task",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "card": {
+          "title": "Aoi commented on a task",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "phone": {
+          "title": "Aoi commented on a task",
+          "place": "Website",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        }
+      }
+    },
+    {
+      "id": "task_comment.self",
+      "what": "You comment on your task",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_comment.own_app",
+      "what": "Your own AI app comments on your task",
+      "shows": "nowhere",
+      "why": "Your own AI app wrote it, on your word. Only its @mention of you is news (decision of 2026-12-27).",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "note_comment.own_app",
+      "what": "Your own AI app comments in your note",
+      "shows": "nowhere",
+      "why": "Your own AI app wrote it, on your word. Only its @mention of you is news (decision of 2026-12-27).",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "thread_reply.person",
+      "what": "Somebody replies in a thread you are in",
+      "shows": "everywhere",
+      "switch": "thread_replies",
+      "on_at_first": true,
+      "email": "thread_replies",
+      "silenced_by": [
+        "chat",
+        "thread"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi replied in #Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
+        "card": {
+          "title": "Aoi replied in a thread",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
+        "phone": {
+          "title": "Aoi replied in a thread",
+          "place": "Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        }
+      }
+    },
+    {
+      "id": "thread_reply_also_in_chat.person",
+      "what": "Somebody replies in a thread you are in, and sends it to the chat too",
+      "shows": "everywhere",
+      "switch": "thread_replies",
+      "on_at_first": true,
+      "email": "thread_replies",
+      "silenced_by": [
+        "chat",
+        "thread"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi replied in #Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
+        "card": {
+          "title": "Aoi replied in a thread",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
+        "phone": {
+          "title": "Aoi replied in a thread",
+          "place": "Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        }
+      }
+    },
+    {
+      "id": "thread_reply.self",
+      "what": "You reply in a thread",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "message_in_direct_chat.person",
+      "what": "Somebody writes in a direct chat",
+      "shows": "everywhere",
+      "switch": "chats",
+      "on_at_first": true,
+      "email": "chats",
+      "email_at_first": false,
+      "silenced_by": [
+        "chat"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        },
+        "card": {
+          "title": "Aoi",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        },
+        "phone": {
+          "title": "Aoi",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        }
+      }
+    },
+    {
+      "id": "message_in_group.person",
+      "what": "Somebody writes in a group chat",
+      "shows": "everywhere",
+      "switch": "chats",
+      "on_at_first": true,
+      "email": "chats",
+      "email_at_first": false,
+      "silenced_by": [
+        "chat"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi • #Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "card": {
+          "title": "Aoi in Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "phone": {
+          "title": "Aoi in Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        }
+      }
+    },
+    {
+      "id": "message_in_multi_person_chat.person",
+      "what": "Somebody writes in a chat of several people",
+      "shows": "everywhere",
+      "switch": "chats",
+      "on_at_first": true,
+      "email": "chats",
+      "email_at_first": false,
+      "silenced_by": [
+        "chat"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi • Group DM",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"
+        },
+        "card": {
+          "title": "Aoi in a chat",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"
+        },
+        "phone": {
+          "title": "Aoi in a chat",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"
+        }
+      }
+    },
+    {
+      "id": "message_in_project_chat.person",
+      "what": "Somebody writes in a project chat",
+      "shows": "everywhere",
+      "switch": "chats",
+      "on_at_first": true,
+      "email": "chats",
+      "email_at_first": false,
+      "silenced_by": [
+        "chat"
+      ],
+      "words": {
+        "message": {
+          "title": "Project • Website",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "card": {
+          "title": "Aoi in Website",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "phone": {
+          "title": "Aoi in Website",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "message.self",
+      "what": "You write in a chat",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "message.own_app",
+      "what": "Genos's AI sends a message in your name",
+      "shows": "nowhere",
+      "why": "You read and approved the message before it was sent.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "message.genos",
+      "what": "A scheduled report is posted in a chat",
+      "shows": "nowhere",
+      "why": "The chat shows it as unread. A report that should call you goes to your Inbox.",
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "in_genos": "message",
+        "other_team": "message",
+        "other_window": "card",
+        "mac_app": "card",
+        "tracked_by": [
+          "MIP-4152"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Someone • #Reports",
+          "text": "Your day",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000026"
+        }
+      }
+    },
+    {
+      "id": "message_cost.genos",
+      "what": "What a report posted in a chat cost: a line in your Inbox",
+      "shows": "nowhere",
+      "why": "It is bookkeeping. The report itself is in the chat.",
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "in_genos": "message",
+        "other_team": "message",
+        "other_window": "card",
+        "mac_app": "card",
+        "tracked_by": [
+          "MIP-4152"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Someone • #Reports",
+          "text": "Your day",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000026"
+        }
+      }
+    },
+    {
+      "id": "reaction.person",
+      "what": "Somebody reacts to your message",
+      "shows": "everywhere",
+      "switch": "reactions",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "chat"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi reacted 👍",
+          "text": "Which blue do we use?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "card": {
+          "title": "Aoi reacted 👍",
+          "text": "Which blue do we use?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "phone": {
+          "title": "Aoi reacted 👍",
+          "place": "Design",
+          "text": "Which blue do we use?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        }
+      }
+    },
+    {
+      "id": "reaction.self",
+      "what": "You react to your own message",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_comment_reaction.person",
+      "what": "Somebody reacts to your comment on a task",
+      "shows": "everywhere",
+      "switch": "reactions",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "chat",
+        "thread",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat",
+          "thread"
+        ],
+        "other_window": "two cards",
+        "mac_app": "two cards",
+        "silenced_in_genos_by": [
+          "task"
+        ],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4151",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi reacted 👍",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Aoi reacted 👍",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
+        "phone": {
+          "title": "Aoi reacted 👍",
+          "place": "Website",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        }
+      }
+    },
+    {
+      "id": "task_closed.person",
+      "what": "Somebody closes your task",
+      "shows": "everywhere",
+      "switch": "task_closed",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi closed a task",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Aoi closed a task",
+          "text": "WEB-7 Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Aoi closed a task",
+          "text": "WEB-7 Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "task_closed.self",
+      "what": "You close your task",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_closed.own_app",
+      "what": "Your own AI app closes your task",
+      "shows": "nowhere",
+      "why": "Your own AI app did it. \"What my AI apps do\" has a switch for it.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_closed.genos",
+      "what": "A merged pull request or a rule closes your task",
+      "shows": "everywhere",
+      "switch": "task_closed",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Genos closed a task",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Genos closed a task",
+          "text": "WEB-7 Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Genos closed a task",
+          "text": "WEB-7 Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "task_assigned.person",
+      "what": "Somebody gives you a task",
+      "shows": "everywhere",
+      "switch": "mention_chat",
+      "on_at_first": true,
+      "email": "mention_chat",
+      "silenced_by": [
+        "chat",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "card": {
+          "title": "Aoi assigned you a task",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "phone": {
+          "title": "Aoi assigned you a task",
+          "place": "Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "task_assigned.self",
+      "what": "You give yourself a task",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_assigned.own_app",
+      "what": "Your own AI app gives you a task",
+      "shows": "nowhere",
+      "why": "Your own AI app did it. \"What my AI apps do\" has a switch for it.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "task_moved.genos",
+      "what": "A rule moves your task",
+      "shows": "everywhere",
+      "switch": "mention_chat",
+      "on_at_first": true,
+      "email": "mention_chat",
+      "silenced_by": [
+        "chat",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "card": {
+          "title": "A rule moved your task",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "phone": {
+          "title": "A rule moved your task",
+          "place": "Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "milestone_assigned.person",
+      "what": "Somebody gives you a milestone",
+      "shows": "everywhere",
+      "switch": "mention_chat",
+      "on_at_first": true,
+      "email": "mention_chat",
+      "silenced_by": [
+        "chat",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Launch",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "card": {
+          "title": "Aoi assigned you a task",
+          "text": "Launch",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "phone": {
+          "title": "Aoi assigned you a task",
+          "place": "Website",
+          "text": "Launch",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "new_task.person",
+      "what": "Somebody makes a new task for you",
+      "shows": "everywhere",
+      "switch": "mention_chat",
+      "on_at_first": true,
+      "email": "mention_chat",
+      "silenced_by": [
+        "chat",
+        "task"
+      ],
+      "today": {
+        "silenced_outside_by": [
+          "chat"
+        ],
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Write the text",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "card": {
+          "title": "Aoi mentioned you",
+          "text": "Write the text",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
+        "phone": {
+          "title": "Aoi mentioned you",
+          "place": "Website",
+          "text": "Write the text",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "new_task.self",
+      "what": "You make a new task for yourself",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "new_task.own_app",
+      "what": "Your own AI app makes a new task for you",
+      "shows": "nowhere",
+      "why": "Your own AI app did it. \"What my AI apps do\" has a switch for it.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "ai_app_task_created.own_app",
+      "what": "What my AI apps do: an app creates a task",
+      "shows": "everywhere",
+      "switch": "ai_app_task_created",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude created task WEB-7 Fix the login page",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Claude created task WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude created task WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "ai_app_task_status.own_app",
+      "what": "What my AI apps do: an app changes the status of a task",
+      "shows": "everywhere",
+      "switch": "ai_app_task_status",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude made a change",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Claude changed the status of WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude changed the status of WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "ai_app_task_commented.own_app",
+      "what": "What my AI apps do: an app comments on a task",
+      "shows": "everywhere",
+      "switch": "ai_app_task_commented",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude commented on WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Claude commented on WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude commented on WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "ai_app_note_commented.own_app",
+      "what": "What my AI apps do: an app comments in a note",
+      "shows": "everywhere",
+      "switch": "ai_app_note_commented",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude commented on note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Claude commented on note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Claude commented on note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "ai_app_comment_deleted.own_app",
+      "what": "What my AI apps do: an app deletes a comment",
+      "shows": "everywhere",
+      "switch": "ai_app_comment_deleted",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude deleted a comment on WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Claude deleted comment WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude deleted comment WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "ai_app_milestone_created.own_app",
+      "what": "What my AI apps do: an app creates a milestone",
+      "shows": "everywhere",
+      "switch": "ai_app_milestone_created",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude created milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
+        "card": {
+          "title": "Claude created milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
+        "phone": {
+          "title": "Claude created milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        }
+      }
+    },
+    {
+      "id": "ai_app_milestone_status.own_app",
+      "what": "What my AI apps do: an app changes the status of a milestone",
+      "shows": "everywhere",
+      "switch": "ai_app_milestone_status",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude set milestone Launch to ",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
+        "card": {
+          "title": "Claude changed the status of Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
+        "phone": {
+          "title": "Claude changed the status of Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        }
+      }
+    },
+    {
+      "id": "ai_app_milestone_deleted.own_app",
+      "what": "What my AI apps do: an app deletes a milestone",
+      "shows": "everywhere",
+      "switch": "ai_app_milestone_deleted",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude deleted milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/chat"
+        },
+        "card": {
+          "title": "Claude deleted milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace"
+        },
+        "phone": {
+          "title": "Claude deleted milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace"
+        }
+      }
+    },
+    {
+      "id": "ai_app_note_created.own_app",
+      "what": "What my AI apps do: an app creates a note",
+      "shows": "everywhere",
+      "switch": "ai_app_note_created",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude created note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Claude created note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Claude created note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "ai_app_note_edited.own_app",
+      "what": "What my AI apps do: an app edits a note",
+      "shows": "everywhere",
+      "switch": "ai_app_note_edited",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude edited note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Claude edited note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Claude edited note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "ai_app_note_deleted.own_app",
+      "what": "What my AI apps do: an app deletes a note",
+      "shows": "everywhere",
+      "switch": "ai_app_note_deleted",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude deleted note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/chat"
+        },
+        "card": {
+          "title": "Claude deleted note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace"
+        },
+        "phone": {
+          "title": "Claude deleted note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace"
+        }
+      }
+    },
+    {
+      "id": "ai_app_todo_created.own_app",
+      "what": "What my AI apps do: an app creates a to-do",
+      "shows": "everywhere",
+      "switch": "ai_app_todo_created",
+      "on_at_first": false,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude added to-do Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        },
+        "card": {
+          "title": "Claude created todo Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        },
+        "phone": {
+          "title": "Claude created todo Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        }
+      }
+    },
+    {
+      "id": "ai_app_todo_deleted.own_app",
+      "what": "What my AI apps do: an app deletes a to-do",
+      "shows": "everywhere",
+      "switch": "ai_app_todo_deleted",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude deleted to-do Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        },
+        "card": {
+          "title": "Claude deleted todo Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        },
+        "phone": {
+          "title": "Claude deleted todo Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        }
+      }
+    },
+    {
+      "id": "ai_app_note_sharing.own_app",
+      "what": "What my AI apps do: an app shares a note",
+      "shows": "everywhere",
+      "switch": "ai_app_note_sharing",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude shared a note with someone",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "card": {
+          "title": "Claude shared note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
+        "phone": {
+          "title": "Claude shared note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        }
+      }
+    },
+    {
+      "id": "ai_app_project_members.own_app",
+      "what": "What my AI apps do: an app changes who is in a project",
+      "shows": "everywhere",
+      "switch": "ai_app_project_members",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude added someone to project WEB Website",
+          "text": "Website",
+          "opens": "/workspace/tasks/project/900201"
+        },
+        "card": {
+          "title": "Claude added someone to project WEB",
+          "text": "Website",
+          "opens": "/workspace/tasks/project/900201"
+        },
+        "phone": {
+          "title": "Claude added someone to project WEB",
+          "text": "Website",
+          "opens": "/workspace/tasks/project/900201"
+        }
+      }
+    },
+    {
+      "id": "ai_app_refusal_burst.own_app",
+      "what": "What my AI apps do: an app is refused many times in a short time",
+      "shows": "everywhere",
+      "switch": "ai_app_refusal_burst",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude was refused many requests in a minute",
+          "opens": "/workspace/chat"
+        },
+        "card": {
+          "title": "Claude was refused many requests in a minute",
+          "opens": "/workspace"
+        },
+        "phone": {
+          "title": "Claude was refused many requests in a minute",
+          "opens": "/workspace"
+        }
+      }
+    },
+    {
+      "id": "ai_app_app_connected.own_app",
+      "what": "What my AI apps do: an app is connected to your account",
+      "shows": "everywhere",
+      "switch": "ai_app_app_connected",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude was connected to your account",
+          "text": "Claude Code",
+          "opens": "/workspace/chat"
+        },
+        "card": {
+          "title": "Claude was connected to your account",
+          "text": "Claude Code",
+          "opens": "/workspace"
+        },
+        "phone": {
+          "title": "Claude was connected to your account",
+          "text": "Claude Code",
+          "opens": "/workspace"
+        }
+      }
+    },
+    {
+      "id": "ai_app_many_at_once.own_app",
+      "what": "What my AI apps do: an app changes 10 or more things at once",
+      "shows": "everywhere",
+      "switch": "ai_app",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Claude created 12 tasks",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Claude created 12 tasks",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude created 12 tasks",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "api_key_leaked.genos",
+      "what": "One of your API keys was found in a public place",
+      "shows": "everywhere",
+      "switch": "ai_app",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "other_window": "two cards",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4151",
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
+          "text": "My script",
+          "opens": "/workspace/chat"
+        },
+        "card": {
+          "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
+          "text": "My script",
+          "opens": "/workspace"
+        },
+        "phone": {
+          "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
+          "text": "My script",
+          "opens": "/workspace"
+        }
+      }
+    },
+    {
+      "id": "ai_answer_done.genos",
+      "what": "The answer of Genos's AI is ready",
+      "shows": "everywhere",
+      "switch": "agent_run_done",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your AI answer is ready • Spotlight",
+          "text": "What is late?",
+          "opens": "the answer"
+        },
+        "card": {
+          "title": "Your AI answer is ready",
+          "opens": "/workspace/genos"
+        },
+        "phone": {
+          "title": "Your AI answer is ready",
+          "opens": "/workspace/genos"
+        }
+      }
+    },
+    {
+      "id": "ai_answer_failed.genos",
+      "what": "The answer of Genos's AI did not finish",
+      "shows": "everywhere",
+      "switch": "agent_run_done",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your AI answer didn't finish • Spotlight",
+          "text": "What is late?",
+          "opens": "the answer"
+        },
+        "card": {
+          "title": "Your AI answer didn't finish",
+          "opens": "/workspace/genos"
+        },
+        "phone": {
+          "title": "Your AI answer didn't finish",
+          "opens": "/workspace/genos"
+        }
+      }
+    },
+    {
+      "id": "huddle_call.person",
+      "what": "Somebody calls you in a direct chat",
+      "shows": "urgent",
+      "switch": "huddle_ring",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "chat"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi · is calling you"
+        },
+        "card": {
+          "title": "Aoi is calling you",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        },
+        "phone": {
+          "title": "Aoi is calling you",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        }
+      }
+    },
+    {
+      "id": "huddle_call.self",
+      "what": "You start a call",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "huddle_missed.person",
+      "what": "A call in a direct chat ended without you",
+      "shows": "urgent",
+      "switch": "huddle_ring",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "chat"
+      ],
+      "after": "huddle_call.person",
+      "today": {
+        "mac_app": "nothing",
+        "tracked_by": [
+          "MIP-4153"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi · Missed huddle"
+        },
+        "card": {
+          "title": "Missed huddle from Aoi",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        },
+        "phone": {
+          "title": "Missed huddle from Aoi",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        }
+      }
+    },
+    {
+      "id": "huddle_started.person",
+      "what": "Somebody starts a huddle in a group chat",
+      "shows": "everywhere",
+      "today": {
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4125"
+        ]
+      },
+      "ask": {
+        "question": "Somebody starts a huddle in a group while you work in Genos on a computer. Should the phone stay quiet?",
+        "recommended": "Yes. Nobody calls you, and Genos shows it on the computer."
+      },
+      "switch": "huddle_start",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "chat"
+      ],
+      "words": {
+        "message": {
+          "title": "Aoi started a huddle",
+          "text": "Design",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "card": {
+          "title": "Aoi started a huddle",
+          "text": "Design",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "phone": {
+          "title": "Aoi started a huddle",
+          "text": "Design",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        }
+      }
+    },
+    {
+      "id": "huddle_rung_in.person",
+      "what": "Somebody calls you into a running huddle",
+      "shows": "urgent",
+      "switch": "huddle_ring",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "chat"
+      ],
+      "today": {
+        "other_window": "two cards",
+        "tracked_by": [
+          "MIP-4151"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Aoi · is calling you into Design"
+        },
+        "card": {
+          "title": "Aoi is calling you",
+          "text": "Design",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
+        "phone": {
+          "title": "Aoi is calling you",
+          "text": "Design",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        }
+      }
+    },
+    {
+      "id": "join_team_request.person",
+      "what": "Somebody asks to join your team",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Join team request",
+          "text": "@Sora wants to join Acme team. Waiting for your approval...",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Sora asked to join your team",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Sora asked to join your team",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "join_team_request_older_app.person",
+      "what": "Somebody asks to join your team, with an older app",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Join team request",
+          "text": "@Sora asks to join",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Sora asked to join your team",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Sora asked to join your team",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "join_team_request_sent.self",
+      "what": "You asked to join a team: the line in your own Inbox",
+      "shows": "nowhere",
+      "why": "You did it yourself.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "join_project_request.person",
+      "what": "Somebody asks to join your project",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Join project request",
+          "text": "@Ren asks to join",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Ren asked to join your project",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Ren asked to join your project",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "join_group_request.person",
+      "what": "Somebody asks to join your group chat",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Join group request",
+          "text": "@Ren asks to join",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Ren asked to join your group chat",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Ren asked to join your group chat",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "note_access_request.person",
+      "what": "Somebody asks to open your note",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Note access request",
+          "text": "@Ren is requesting access to the note - Ideas for spring . Waiting for your approval...",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Ren requested access to your note",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Ren requested access to your note",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_claim.person",
+      "what": "Somebody asks to become the owner of your team",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Team ownership requested",
+          "text": "Aoi is requesting ownership of the team Acme . If you do not respond within 30 days, they will be able to take ownership without your appro…",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Aoi is requesting ownership of Acme",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Aoi is requesting ownership of Acme",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_given.person",
+      "what": "The owner gives you the team you asked for",
+      "shows": "everywhere",
+      "today": {
+        "in_genos": "nothing",
+        "other_team": "nothing",
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4158"
+        ]
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "You are now the owner of Acme",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "You are now the owner of Acme",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_declined.person",
+      "what": "The owner declines your request to become the owner",
+      "shows": "everywhere",
+      "today": {
+        "in_genos": "nothing",
+        "other_team": "nothing",
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4158"
+        ]
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "Your ownership request for Acme was declined",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your ownership request for Acme was declined",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_taken.person",
+      "what": "Somebody becomes the owner of your team, because the owner did not answer",
+      "shows": "everywhere",
+      "today": {
+        "in_genos": "nothing",
+        "other_team": "nothing",
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4158"
+        ]
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "Ownership of Acme was transferred to a team editor",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Ownership of Acme was transferred to a team editor",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "team_connection_request.person",
+      "what": "Another team asks to connect with yours",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New inbox item",
+          "text": "Garden club would like to connect with Acme . Connecting on its own gives them access to nothing. It only lets the two teams share a specif…",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Garden club would like to connect with your team",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Garden club would like to connect with your team",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "team_share_offer.person",
+      "what": "Another team shares something with yours",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New inbox item",
+          "text": "Garden club shared a item with your team. Accepting admits nobody by itself. Once you accept, your owner and editors choose which of your o…",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Garden club shared something with your team",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Garden club shared something with your team",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "content_report.person",
+      "what": "Somebody reports a message in your team",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New inbox item",
+          "text": "Somebody reported a message Please look at it within 24 hours. After that, Genos support looks at it too.",
+          "opens": "/workspace/inbox/requests/900501"
+        },
+        "card": {
+          "title": "Somebody reported a message",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Somebody reported a message",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "request_approved.person",
+      "what": "Your request was approved",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Request has been approved to join the project: Website",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Your request to join Website was approved",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your request to join Website was approved",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "request_declined.person",
+      "what": "Your request was declined",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Request has been rejected to join the project.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Aoi sent you a message",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Aoi sent you a message",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "inbox_line.person",
+      "what": "Somebody added you to a chat or a project",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New activity",
+          "text": "@Aoi added you to the group chat Design",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Aoi sent you a message",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Aoi sent you a message",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "team_connection_answer.person",
+      "what": "Another team answers your request to connect",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Garden club accepted your connection request. You can now share a chat, project, or note folder with them.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Garden club accepted your connection request.",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Garden club accepted your connection request.",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "team_share_answer.person",
+      "what": "Another team answers what you shared",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Garden club accepted the item you shared . Their owner and editors decide which of their people join, so who is in it can change without as…",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Garden club accepted the item you shared",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Garden club accepted the item you shared",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "content_report_result.genos",
+      "what": "What you reported was looked at",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your report of a message was answered",
+          "text": "It was looked at, and nothing had to change.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Your report of a message was answered",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your report of a message was answered",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "content_deleted.genos",
+      "what": "A message of yours was deleted after a report",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your message was deleted",
+          "text": "You wrote it on Jan 4, 2027, 9:00 AM UTC in the team “Acme”. The team's owner or an editor decided this. Why: spam or scam Do you think thi…",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Your message was deleted",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your message was deleted",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "trial_ends.genos",
+      "what": "Your free month ends soon",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your free month of Core ends in 5 days",
+          "text": "Your free month of Core ends on January 4, 2027. After that your account returns to the Free plan. Your data stays, and connected apps paus…",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Your free month of Core ends in 5 days",
+          "text": "Your free month of Core ends on January 4, 2027.",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your free month of Core ends in 5 days",
+          "text": "Your free month of Core ends on January 4, 2027.",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "pull_request_needs_you.genos",
+      "what": "A pull request of your task needs you",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "CI failed",
+          "text": "web #12: the checks failed (WEB-7).",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "CI failed",
+          "text": "web #12: the checks failed (WEB-7).",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "CI failed",
+          "text": "web #12: the checks failed (WEB-7).",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "skill_review.genos",
+      "what": "Your skill was reviewed",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your skill /weekly was taken down",
+          "text": "An operator stopped it for everybody else. You can still read and edit it. You cannot share it again until an operator restores it.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Your skill /weekly was taken down",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your skill /weekly was taken down",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "skill_harmful.genos",
+      "what": "A skill you used was removed as harmful",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "The skill /weekly was removed as harmful",
+          "text": "You installed or ran this skill. Genos stopped it, and it can no longer be run. Check what it created or changed for you. If you ran it in …",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "The skill /weekly was removed as harmful",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "The skill /weekly was removed as harmful",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "repeating_task_stopped.genos",
+      "what": "Your repeating task was paused",
+      "shows": "nowhere",
+      "why": "It is not urgent: the line waits in the Inbox (decision of 2026-12-27).",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "repeating_task_made.self",
+      "what": "Your repeating task made its next task",
+      "shows": "nowhere",
+      "why": "It comes on the days you chose, and would call you every time.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "repeating_task_made.person",
+      "what": "Somebody's repeating task made its next task, for you",
+      "shows": "nowhere",
+      "why": "It comes on fixed days, and would call you every time.",
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "in_genos": "message",
+        "other_window": "card",
+        "mac_app": "card",
+        "tracked_by": [
+          "MIP-4152"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        }
+      }
+    },
+    {
+      "id": "scheduled_report.genos",
+      "what": "Your scheduled report is ready, and its notification is on",
+      "shows": "everywhere",
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "words": {
+        "message": {
+          "title": "Your day",
+          "text": "Two tasks are late.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
+        "card": {
+          "title": "Your day",
+          "text": "Two tasks are late.",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your day",
+          "text": "Two tasks are late.",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "scheduled_report_without_notice.genos",
+      "what": "Your scheduled report is ready, and its notification is off",
+      "shows": "nowhere",
+      "why": "You switched the notification of this schedule off.",
+      "email": null,
+      "silenced_by": []
+    },
+    {
+      "id": "scheduled_report_run_now.self",
+      "what": "The report you started with \"Run now\" is ready",
+      "shows": "everywhere",
+      "differs": {
+        "in_genos": {
+          "shows": "nothing",
+          "why": "You pressed \"Run now\" and the page shows the result."
+        },
+        "other_team": {
+          "shows": "nothing",
+          "why": "You pressed \"Run now\" in Genos. The report is in the Inbox of its team."
+        }
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "ask": {
+        "question": "You press \"Run now\" on a report and leave Genos before it is ready. Should a notification say that it is ready?",
+        "recommended": "Yes, as today: you asked for it, and you are not looking."
+      },
+      "words": {
+        "card": {
+          "title": "Your day",
+          "text": "Two tasks are late.",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your day",
+          "text": "Two tasks are late.",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "message_reminder.self",
+      "what": "The reminder you set on a message",
+      "shows": "urgent",
+      "switch": "message_reminder",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Reminder about Aoi's message",
+          "text": "The meeting is at three",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033"
+        },
+        "card": {
+          "title": "Reminder about Aoi's message",
+          "text": "The meeting is at three",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033"
+        },
+        "phone": {
+          "title": "Reminder about Aoi's message",
+          "text": "The meeting is at three",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033"
+        }
+      }
+    },
+    {
+      "id": "todo_reminder.self",
+      "what": "The reminder you set on a to-do",
+      "shows": "urgent",
+      "switch": "todo_reminder",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Reminder about your to-do",
+          "text": "Call the printer",
+          "opens": "/workspace/todo/2027-01-04/item/900601"
+        },
+        "card": {
+          "title": "Reminder about your to-do",
+          "text": "Call the printer",
+          "opens": "/workspace/todo/2027-01-04/item/900601"
+        },
+        "phone": {
+          "title": "Reminder about your to-do",
+          "text": "Call the printer",
+          "opens": "/workspace/todo/2027-01-04/item/900601"
+        }
+      }
+    },
+    {
+      "id": "task_reminder.self",
+      "what": "The reminder you set on a task",
+      "shows": "urgent",
+      "switch": "task_reminder",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
+      "words": {
+        "message": {
+          "title": "Reminder about your task",
+          "text": "WEB-7 · Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "card": {
+          "title": "Reminder about your task",
+          "text": "WEB-7 · Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Reminder about your task",
+          "text": "WEB-7 · Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    }
+  ]
+}
