@@ -74,13 +74,13 @@ _REQUEST = {
         "Please look at it within 24 hours. After that, Genos support looks at it too.",
     ),
     "ja": (
-        "{item}が報告されました",
+        "{item}が通報されました",
         "24時間以内に確認してください。それを過ぎると、Genos サポートも確認します。",
     ),
 }
 _RESULT_TITLE = {
     "en": "Your report of {item} was answered",
-    "ja": "{item}の報告に回答がありました",
+    "ja": "{item}の通報に回答がありました",
 }
 _RESULT = {
     "en": {
@@ -91,7 +91,7 @@ _RESULT = {
     "ja": {
         ReportOutcome.KEPT: "確認の結果、変更の必要はありませんでした。",
         ReportOutcome.HANDLED: "確認し、対応しました。",
-        ReportOutcome.ITEM_DELETED: "報告された内容は削除されました。",
+        ReportOutcome.ITEM_DELETED: "通報された内容は削除されました。",
     },
 }
 _DELETED = {

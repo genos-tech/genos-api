@@ -53,3 +53,14 @@ class RailwayEnvValuesTests(SimpleTestCase):
         read = [n for s in service_names(self.source) for n in env_values(self.source, s)]
         self.assertGreater(len(read), 300)
         self.assertEqual(len(read), len(lines))
+
+    def test_every_service_that_runs_this_code_keeps_the_report_and_block_switch(self):
+        # MIP-3634: a job that sends mail or notifications leaves out what a block hides only where
+        # the switch is on, and an apply deletes a variable the file does not declare.
+        missing = [
+            name
+            for name in service_names(self.source)
+            if "REPORT_AND_BLOCK_ENABLED" not in env_values(self.source, name)
+        ]
+        # The first runs genos-collab's code; the second only calls backend-django.
+        self.assertEqual(missing, ["collab-orphan-sweep", "file-purge"])
