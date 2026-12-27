@@ -12,6 +12,9 @@ indefinitely, which is the opposite of what a phone is for. The heartbeat
 and the push subscription now both carry a `device_id`, so suppression
 applies only to the device actually being looked at.
 
+One exception, across devices: while Genos is in use on a COMPUTER, the
+person's iPhone stays quiet (MIP-4121; see `is_computer_in_use`).
+
 Fed by a heartbeat the frontend sends ONLY while Genos is in use: the page
 is visible AND has the focus (POST /api/v2/user/presence/heartbeat; a tab
 that is only visible beside another program is not in use, MIP-3654). The
@@ -31,6 +34,8 @@ the existing socket `presence.ping`. A later iteration can fold this into
 the socket layer (Flask writing the same Redis key on ping) to drop the
 extra request.
 """
+
+import re
 
 from django.core.cache import cache
 
@@ -66,6 +71,56 @@ def _visible_entries(user_id, device_id) -> dict:
     return entries
 
 
+# ── Genos is in use on a computer ──────────────────────────────────────
+#
+# The person's iPhone then stays quiet (MIP-4121): what happens is already on
+# the screen in front of them. One key per person holds the computer that spoke
+# last, so a beat writes it with its other keys and reads nothing for it, and a
+# computer with no push subscription (no permission given, the Mac app) counts.
+#
+# When the phone starts again, with the web client's timing (`presenceReporter`):
+#   * another window or program: about 4 seconds; a hidden or closed tab: at once
+#     (0.3 seconds), both by `clear_visible`;
+#   * signed out: at once (`forget_computer`);
+#   * a closed lid, a crash, no network: PRESENCE_TTL_SECONDS after the last beat.
+# With two computers in use, leaving the one that spoke last also starts the
+# phone, until the other one's next beat (45 seconds). A doubled notice is the
+# safe direction: a missed one is not.
+
+# A browser on Windows or a Chromebook, and Chrome, Edge, Firefox or the Mac app
+# on a Mac. Left out, because their names do not tell a computer from a tablet:
+# Safari on a "Macintosh" (what an iPad says too) and "Linux" (an Android tablet
+# that asks for desktop pages). There the phone rings as before.
+_COMPUTER = re.compile(r"Windows NT|\bCrOS\b|Macintosh.*\b(?:Chrome|Firefox)/")
+
+
+def is_computer(user_agent: str | None) -> bool:
+    """True when this User-Agent can only be a computer's."""
+    return bool(_COMPUTER.search((user_agent or "")[:512]))
+
+
+def _computer_key(user_id) -> str:
+    return f"presence:computer:{user_id}"
+
+
+def is_computer_in_use(user_id) -> bool:
+    """True when Genos is the active window on a computer of this person."""
+    return cache.get(_computer_key(user_id)) is not None
+
+
+def _leave_computer(user_id, device_id) -> None:
+    key = _computer_key(user_id)
+    # Another computer that spoke since keeps it.
+    if cache.get(key) == device_id:
+        cache.delete(key)
+
+
+def forget_computer(user_id) -> None:
+    """A sign-in of this person ended. Which computer it was is not known, so
+    one that is still in use counts again from its next beat."""
+    cache.delete(_computer_key(user_id))
+
+
 def clear_visible(user_id, device_id: str = "") -> None:
     """Drop this device's presence immediately (tab hidden / app closed).
 
@@ -80,6 +135,7 @@ def clear_visible(user_id, device_id: str = "") -> None:
     """
     if device_id:
         cache.delete(_device_key(user_id, device_id))
+        _leave_computer(user_id, device_id)
     else:
         cache.delete(_key(user_id))
 
@@ -183,11 +239,16 @@ def mark_viewing(user_id, surface: str, device_id: str = "") -> None:
         cache.set_many(entries, timeout=VIEWING_TTL_SECONDS)
 
 
-def mark_beat(user_id, surface: str, device_id: str = "") -> None:
+def mark_beat(user_id, surface: str, device_id: str = "", *, computer: bool = False) -> None:
     """One heartbeat: `mark_visible` and `mark_viewing`, with every key it
     refreshes written together (MIP-2756). Every open tab beats about once a
-    minute, and each cache command is a network hop on a held API thread."""
+    minute, and each cache command is a network hop on a held API thread.
+
+    `computer`: the device is one. Without an id it could not be withdrawn, so
+    it then does not count."""
     entries = _visible_entries(user_id, device_id)
+    if computer and device_id:
+        entries[_computer_key(user_id)] = device_id
     entries.update(_viewing_entries(user_id, surface, device_id))
     cache.set_many(entries, timeout=PRESENCE_TTL_SECONDS)
 

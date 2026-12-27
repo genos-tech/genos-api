@@ -18,7 +18,7 @@ class PresenceBeatCost(SimpleTestCase):
         cache.clear()
         self.addCleanup(cache.clear)
 
-    def trips(self, *args):
+    def trips(self, *args, **more):
         """The cache calls `mark_beat(*args)` makes. LocMem builds its `*_many` from the single
         calls, so only the outermost call of each is counted."""
         calls, depth = [], [0]
@@ -39,7 +39,7 @@ class PresenceBeatCost(SimpleTestCase):
         for p in patches:
             p.start()
         try:
-            presence.mark_beat(*args)
+            presence.mark_beat(*args, **more)
         finally:
             for p in reversed(patches):
                 p.stop()
@@ -64,6 +64,10 @@ class PresenceBeatCost(SimpleTestCase):
         self.assertFalse(presence.is_viewing("u", "channel:a"))
         self.assertEqual(self.trips("u", "", "d"), ["get", "set_many"])
         self.assertTrue(presence.is_device_visible("u", "d"))
+
+    def test_a_beat_from_a_computer_costs_nothing_more(self):
+        self.assertEqual(self.trips("u", "channel:a", "d", computer=True), ["get", "set_many"])
+        self.assertTrue(presence.is_computer_in_use("u"))
 
     def test_without_a_device_id_one_write(self):
         self.assertEqual(self.trips("u", "channel:a", ""), ["set_many"])

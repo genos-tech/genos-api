@@ -48,7 +48,7 @@ from origin.services.activity_minimal_card import (
 )
 from origin.services.apns_sender import apns_configured, send_app_push, send_ring
 from origin.services.app_badge import app_badge_total
-from origin.services.app_push_message import compose, compose_ring
+from origin.services.app_push_message import compose, compose_number, compose_ring
 from origin.services.direct_chat_membership import openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
@@ -58,6 +58,7 @@ from origin.services.v3_activity import (
     SURFACE_PERSONAL_NOTE,
     SURFACE_TASK_BODY,
     SURFACE_TASK_NOTE,
+    message_surface,
 )
 from origin.services.webpush_gating import is_activity_muted, is_chat_muted, should_push
 from origin.services.webpush_sender import send_web_push, vapid_configured
@@ -74,6 +75,9 @@ _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="webpush")
 _app_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apns")
 
 _PREVIEW_MAX = 140
+
+# The number on a phone's icon, sent alone: one that comes late would bring back what was read since.
+_NUMBER_TTL_SECONDS = 10 * 60
 
 # What the Mac app's page does not raise by itself, so a running app is handed it with no linked
 # browser (MIP-3666): reactions, the Inbox items the server files, and an AI answer asked for
@@ -489,13 +493,16 @@ def _queue_push(
     A phone with the app is not skipped for being looked at: the app is told
     what arrives while it is open and shows nothing for what is on its screen,
     as the web app's own notices do. An iPhone that has both the app and the
-    installed web app gets the app's only. `place` (where it happened) and
+    installed web app gets the app's only. While Genos is in use on a computer,
+    neither gets anything but the number on the app's icon (MIP-4121), unless the
+    app is in front too; a call and ``"ignore"`` come as always. `place` (where it happened) and
     `message` (for a reply's thread) are for the phones.
 
     `presence_scope` chooses how a tab in use (Genos is the active window there, MIP-3654)
     silences this push:
 
-    * ``"device"`` (default) — skip only the devices being looked at.
+    * ``"device"`` (default) — skip only the devices being looked at (and
+      the iPhone while one of them is a computer, as above).
       News about what someone ELSE did arrives at an unpredictable
       moment, so the phone in your pocket is the whole point: keyed per
       user instead, one laptop left open silenced every other device
@@ -574,6 +581,21 @@ def _queue_push(
         subs = [s for s in subs if not _is_iphone_web_push(s)]
     if skip_device:
         phones = [p for p in phones if p.device_id != skip_device]
+    if (
+        presence_scope != "ignore"
+        and not is_call
+        and (phones or any(_is_iphone_web_push(s) for s in subs))
+        and presence.is_computer_in_use(recipient_id)
+    ):
+        # The phone in their hand still gets it: the open app shows it as its own banner.
+        in_hand = [
+            p
+            for p in phones
+            if p.device_id and presence.is_device_visible(recipient_id, p.device_id)
+        ]
+        _queue_app_numbers(recipient_id, [p for p in phones if p not in in_hand], message)
+        phones = in_hand
+        subs = [s for s in subs if not _is_iphone_web_push(s)]
     apps = _apps_for_card(recipient_id, category, presence_scope)
     if not subs and not apps and not phones:
         return False
@@ -726,6 +748,36 @@ def _queue_app_pushes(
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
+
+
+def _queue_app_numbers(user_id: str, phones, message) -> None:
+    """Only the number on the app's icon, for phones that stay quiet. Never raises."""
+    try:
+        # Read as it arrives: counted now, it would stay on the icon as unread.
+        if message is not None and presence.is_viewing(user_id, message_surface(message)):
+            return
+        badges: dict = {}
+        for phone in phones:
+            if phone.team_id not in badges:
+                badges[phone.team_id] = app_badge_total(user_id, phone.team_id)
+            badge = badges[phone.team_id]
+            if badge is None:
+                continue
+            payload, collapse_id = compose_number(badge)
+            _submit(
+                send_app_push,
+                _pool=_app_executor,
+                device_pk=phone.pk,
+                token=phone.token,
+                environment=phone.environment,
+                topic=phone.topic,
+                payload=payload,
+                collapse_id=collapse_id,
+                ttl=_NUMBER_TTL_SECONDS,
+                urgent=False,
+            )
+    except Exception as exc:  # noqa: BLE001 — a number is not worth the computer's card
+        logger.warning("[apns] could not send the number: %s", type(exc).__name__)
 
 
 def _ring_of(phone, ring: dict, url: str, compose_it) -> dict | None:
