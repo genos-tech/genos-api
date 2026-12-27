@@ -65,7 +65,7 @@ class ArchiveTaskCreateOrderTests(BaseAPITestCase):
 
     def test_member_still_gets_409_and_is_not_charged(self):
         self.authenticate(self.user)
-        with mock.patch("origin.views.task.task_views.check_monthly_creation_quota") as quota:
+        with mock.patch("origin.services.task_create.check_monthly_creation_quota") as quota:
             res = self._create(self.project.project_id)
         self.assertEqual(res.status_code, 409, res.data)
         quota.assert_not_called()

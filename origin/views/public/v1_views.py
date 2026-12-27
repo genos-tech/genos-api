@@ -60,7 +60,7 @@ from origin.services.archive import archived_project_response
 from origin.services.milestone_service import sync_backing_task
 from origin.services.project_statuses import custom_status_ref
 from origin.services.session_auth import SessionJWTAuthentication
-from origin.services.task_card_post import post_task_created_card
+from origin.services.task_create import CreateRefused, create_task, permit_create
 from origin.services.task_status_reason import (
     locked_status_change,
     post_status_change_comment,
@@ -80,7 +80,6 @@ from origin.views.public.permissions import (
 )
 from origin.views.utils.scope_guards import (
     can_access_task,
-    is_project_member,
     member_project_ids,
 )
 
@@ -408,34 +407,36 @@ class TaskListCreateView(PublicApiView):
         # to. Membership alone let a key bound to team A file a task into
         # its owner's project in team B — written with `team=A` over a
         # team-B project, a row neither team's views agree on.
-        in_team = ProjectMaster.objects.filter(
-            project_id=raw_project, team_id=team.team_id, is_deleted=False
-        ).exists()
-        if not in_team or not is_project_member(raw_project, request.user.id):
-            # 404 rather than 403: project ids are sequential integers.
-            return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-        if res := archived_project_response(raw_project, request.user.id):
-            return res
+        try:
+            permit = permit_create(
+                ProjectMaster.objects.filter(
+                    project_id=raw_project, team_id=team.team_id, is_deleted=False
+                ).first(),
+                request.user.id,
+            )
+        except CreateRefused as refused:
+            return refused.response
 
         # MIP-2391: the same six values on create as on PATCH.
         if message := status_value_error(request.data.get("status") or "Open"):
             return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
 
-        task = TaskMaster.objects.create(
-            team=team,
-            project_id=raw_project,
-            title=title[:255],
-            status=request.data.get("status") or "Open",
-            priority=request.data.get("priority"),
-            # The KEY's user is the reporter. Attribution has to name a
-            # real person: "created by an integration" is not something
-            # the task surfaces can render, and a null reporter would
-            # drop the task out of `can_access_task` for its own author.
-            reporter=request.user,
+        # A key has no browser to send the "task created" card the app would (MIP-1462): it is
+        # posted with the task. A create through this API does not count in the monthly number.
+        task = create_task(
+            permit,
+            {
+                "title": title[:255],
+                "status": request.data.get("status") or "Open",
+                "priority": request.data.get("priority"),
+                # The KEY's user is the reporter. Attribution has to name a
+                # real person: "created by an integration" is not something
+                # the task surfaces can render, and a null reporter would
+                # drop the task out of `can_access_task` for its own author.
+                "reporter": request.user,
+            },
+            counted=False,
         )
-        # A key has no browser to send the "task created" card the app would, so the task
-        # would be missing from the project chat (MIP-1462). Best effort: the task is saved.
-        post_task_created_card(task, actor_id=request.user.id)
         return Response(_serialize_task(task), status=status.HTTP_201_CREATED)
 
 

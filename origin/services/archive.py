@@ -305,13 +305,19 @@ def restore_group_chat(channel: Channel, *, request=None, actor=None) -> None:
     _set_channel_archived(channel, archived=False, request=request, actor=actor)
 
 
+def project_read_only_response(project, user_id=None) -> Response | None:
+    """`archived_project_response` for a loaded `ProjectMaster`: it does not read the project again.
+    Call it after the membership check, so a stranger learns nothing about a project's state."""
+    if getattr(project, "archived_at", None) is not None:
+        return _archived_response()
+    return view_only_project_response(getattr(project, "project_id", None), user_id)
+
+
 def archived_refusal(project, user_id=None) -> str | None:
     """The words that refuse new work in a project (a loaded `ProjectMaster`) that is archived or
     that the person may only view, else None. For the agent and MCP create tools, which run after
     the membership check so a stranger learns nothing about a project's state."""
-    if getattr(project, "archived_at", None) is not None:
-        return ARCHIVED_MESSAGE
-    response = view_only_project_response(getattr(project, "project_id", None), user_id)
+    response = project_read_only_response(project, user_id)
     return refusal_text(response) if response is not None else None
 
 
