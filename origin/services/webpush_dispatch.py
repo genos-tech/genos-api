@@ -52,7 +52,7 @@ from origin.services.app_push_message import compose, compose_number, compose_ri
 from origin.services.direct_chat_membership import only_team_id, openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_NAMES, APP_VIA_KINDS
-from origin.services.unread_badge import unread_badge_total
+from origin.services.unread_badge import BadgeCounts, unread_badge_total
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
     SURFACE_PERSONAL_NOTE,
@@ -518,6 +518,7 @@ def _queue_push(
     is_call=False,
     ring=None,
     direct=False,
+    badges: BadgeCounts | None = None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, the phones with the app,
@@ -566,7 +567,8 @@ def _queue_push(
     `services/unread_badge`; the Activity feed is left to the app).
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
-    It never affects WHO is pushed.
+    It never affects WHO is pushed. A caller that pushes to several people hands
+    them all in with `badges`, which counts them together (MIP-4129).
 
     `card` adds to or replaces what the service worker is given (a huddle's buttons), and
     `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
@@ -643,7 +645,8 @@ def _queue_push(
     # The service worker can't compute an unread total with the app
     # closed, which is exactly when the icon badge matters. Omitted when
     # unavailable; the client then increments locally.
-    badge_count = unread_badge_total(recipient_id, team_id=team_id) if subs else None
+    count = badges.of if badges is not None else unread_badge_total
+    badge_count = count(recipient_id, team_id=team_id) if subs else None
     mark = APP_MARKS.get(app_family) if isinstance(app_family, str) else None
     payload = {
         "title": title,
@@ -921,6 +924,13 @@ def activity_pushes_held():
             _off_request("activities", dispatch_push_for_activities, activities)
 
 
+def _badges_of(readers) -> BadgeCounts | None:
+    """The icon numbers of `readers`, `(user id, team id)`, counted together. One alone needs none
+    of it."""
+    readers = list(readers)
+    return BadgeCounts(readers) if len(readers) > 1 else None
+
+
 def dispatch_push_for_activities(activities) -> None:
     """Send a Web Push for each eligible activity. Never raises.
 
@@ -934,6 +944,7 @@ def dispatch_push_for_activities(activities) -> None:
         len(activities),
         [(a.activity_type, str(getattr(a, "message_id", ""))[:8]) for a in activities],
     )
+    badges = _badges_of((a.recipient_id, getattr(a, "team_id", None)) for a in activities)
     minimal = minimal_card_ids_failing_closed(activities)
     links = task_links_failing_open(activities, skip=minimal)
     for act in activities:
@@ -969,6 +980,7 @@ def dispatch_push_for_activities(activities) -> None:
                 if act.id in links or act.id in minimal
                 else getattr(act, "message", None),
                 direct=spec.get("direct", False),
+                badges=badges,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -1233,6 +1245,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
     body = _words_of(message)
     url = _chat_url(channel)
     tag = f"chats:{channel.id}"
+    badges = _badges_of((rid, getattr(channel, "team_id", None)) for rid in recipient_ids)
     for rid in recipient_ids:
         try:
             rid = str(rid)
@@ -1251,6 +1264,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 place=_place(channel),
                 message=message,
                 direct=True,
+                badges=badges,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)

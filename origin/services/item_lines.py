@@ -90,7 +90,7 @@ from functools import reduce
 from operator import or_
 from typing import Any
 
-from django.db.models import CharField, Exists, JSONField, Max, OuterRef, Q, Value
+from django.db.models import CharField, Exists, F, JSONField, Max, OuterRef, Q, Value
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, Coalesce, Concat
 from django.utils import timezone
@@ -332,18 +332,27 @@ def readable_task_q(ctx: ToolContext, prefix: str = "") -> Q:
     `prefix` reaches the task from another model (`"task__"`). It is a second statement of that
     rule, here so that a pool can be cut AFTER the access filter (MIP-1195); a test pins the two
     equal over every way a task can be readable or not."""
-    me = str(ctx.user_id)
-    projects = ProjectMembers.objects.filter(attendee_id=me).values("project_id")
+    return _readable_task_q(ctx.team_id, str(ctx.user_id), str(ctx.user_id), prefix)
+
+
+def task_readable_by_q(team_id, column: str, prefix: str = "") -> Q:
+    """`readable_task_q` for a query whose rows each have their own reader, named by `column`."""
+    return _readable_task_q(team_id, F(column), OuterRef(column), prefix)
+
+
+def _readable_task_q(team_id, me, me_inside, prefix: str) -> Q:
+    """`me_inside`: the reader as a subquery of the query names them."""
+    projects = ProjectMembers.objects.filter(attendee_id=me_inside).values("project_id")
     # The owner has no member row, and counts only while on the project's team (a live member
     # row, or the team's owner): `acl.active_project_owners` (MIP-1591, MIP-1609).
     owner = Q(**{f"{prefix}project__owner_id": me}) & on_team_q(
-        OuterRef(f"{prefix}project__team_id"), me
+        OuterRef(f"{prefix}project__team_id"), me_inside
     )
     holder = (Q(**{f"{prefix}assignee_id": me}) | Q(**{f"{prefix}reporter_id": me})) & on_team_q(
-        Coalesce(OuterRef(f"{prefix}project__team_id"), OuterRef(f"{prefix}team_id")), me
+        Coalesce(OuterRef(f"{prefix}project__team_id"), OuterRef(f"{prefix}team_id")), me_inside
     )
     return (
-        Q(**{f"{prefix}team_id": ctx.team_id, f"{prefix}is_deleted": False})
+        Q(**{f"{prefix}team_id": team_id, f"{prefix}is_deleted": False})
         & (Q(**{f"{prefix}project_id__in": projects}) | holder | owner)
         # A task of a soft-deleted project is nobody's to read (MIP-1621; `Q()` while the flag
         # `AGENT_PARITY_FOLLOWUPS` is off): the same rule `LabelAccess.task_readable` states.

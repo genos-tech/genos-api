@@ -50,7 +50,13 @@ from origin.models.chat.unified_models import (
 )
 from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
 from origin.models.common.notification_models import PushSubscription
-from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.team_models import (
+    ExternalGrant,
+    ShareStatus,
+    TeamConnection,
+    TeamMaster,
+    TeamMembers,
+)
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.services import unread_badge, webpush_dispatch
 from origin.services.message_reminders import ITEM_TYPE_MESSAGE_REMINDER
@@ -160,11 +166,26 @@ class _Fixture(BaseAPITestCase):
             defaults={"last_read_message": message},
         )
 
+    def share(self, channel):
+        """`channel`, of team B, is shared with team A."""
+        lo, hi = sorted((self.team_a, self.team_b), key=lambda team: team.team_id)
+        connection = TeamConnection.objects.create(
+            team_lo=lo, team_hi=hi, requested_by_team=lo, status=ShareStatus.ACTIVE
+        )
+        ExternalGrant.objects.create(
+            connection=connection,
+            owner_team=self.team_b,
+            guest_team=self.team_a,
+            object_type=ExternalGrant.ObjectType.CHANNEL,
+            object_id=str(channel.id),
+            status=ShareStatus.ACTIVE,
+        )
+
     # -- activity (only to show it is NOT counted) -------------------------
     def activity(self, activity_type=ActivityType.MESSAGE, *, channel=None, message=None, **kw):
         return Activity.objects.create(
             team=self.team_a,
-            recipient=self.me,
+            recipient=kw.pop("recipient", self.me),
             actor=self.other,
             activity_type=activity_type,
             channel=channel,
@@ -356,14 +377,8 @@ class ChatTermTests(_Fixture):
         hosted = self.chat(team=self.team_b)
         self.say(hosted, 1)
         self.assertEqual(self.badge("a"), 0)
-        shared = {str(hosted.id): object()}
-        with mock.patch(
-            "origin.services.channel_scope.external_objects_by_type",
-            side_effect=lambda kinds, team, user: {
-                kind: shared if kind == "channel" else {} for kind in kinds
-            },
-        ):
-            self.assertEqual(self.badge("a"), 1)
+        self.share(hosted)
+        self.assertEqual(self.badge("a"), 1)
 
 
 class ChatParityTests(_Fixture):
