@@ -13,8 +13,9 @@ Two ways in:
   cron would need a copy of it.
 
 Stripe's message can quote the key (masked, with its last characters). The body of a 401 is
-replaced before the SDK reads it, so no log line, alert or traceback carries that message. A
-network error or a Stripe outage is not a rejected key and raises nothing.
+replaced before the SDK reads it, and a key quoted in any other error is masked, so no log line,
+alert or traceback carries one. A network error or a Stripe outage is not a rejected key and raises
+nothing.
 """
 
 from __future__ import annotations
@@ -22,12 +23,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from datetime import timedelta
 
+from django.db import connection
 from django.utils import timezone
 
 from apis.request_id import describe_exception
-from origin.models.common.ops_models import CronHeartbeat, OpsAlertKind
+from origin.models.common.ops_models import CronHeartbeat, OpsAlert, OpsAlertKind
 from origin.services import ops_alerts
 
 log = logging.getLogger(__name__)
@@ -37,11 +40,15 @@ ALERT_KEY = "stripe:secret_key"
 # so nothing reads it as a cron.
 CHECK_ROW = "stripe-key-check"
 CHECK_EVERY = timedelta(days=1)
-# While Stripe doesn't accept the key or can't be asked.
+# While the alert is open, or Stripe couldn't be asked.
 RETRY_AFTER = timedelta(hours=1)
+# The longest a billing request waits for the alert to be written beside its transaction.
+_WRITE_WAIT_SECONDS = 5
 
 # Stripe's error codes are lower-case words. Anything else is not passed on.
 _CODE = re.compile(r"[a-z_]{1,64}")
+# A secret or restricted key, whole or as Stripe masks it.
+_KEY = re.compile(rb"\b(?:sk|rk)_[A-Za-z0-9_*]{4,}")
 
 _logged = False
 
@@ -79,6 +86,9 @@ def note_response(body, status: int):
     # 403: the key is good and lacks a permission (a restricted key).
     if 200 <= status < 300 or status == 403:
         _accepted()
+    if status >= 400:
+        raw = body.encode() if isinstance(body, str) else body
+        return _KEY.sub(b"[key]", raw)
     return body
 
 
@@ -87,9 +97,30 @@ def _rejected(code: str, sentence: str) -> None:
     if not _logged:
         _logged = True
         log.error(sentence)
-    ops_alerts.raise_alert(
-        OpsAlertKind.STRIPE_KEY, ALERT_KEY, sentence, {"error": code or "authentication_error"}
+    detail = {"error": code or "authentication_error"}
+    _beside_the_transaction(
+        lambda: ops_alerts.raise_alert(OpsAlertKind.STRIPE_KEY, ALERT_KEY, sentence, detail)
     )
+
+
+def _beside_the_transaction(write) -> None:
+    """Run `write` so that the caller's rollback can't take it back. A team's seat sync and the
+    last member leaving call Stripe inside a transaction that rolls back when Stripe refuses, so
+    there the write goes on a thread, which has its own database connection."""
+    if not connection.in_atomic_block:
+        write()
+        return
+
+    def run():
+        try:
+            write()
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=run, name="stripe-key-alert", daemon=True)
+    thread.start()
+    # Bounded: the write could wait on a row this very transaction holds.
+    thread.join(_WRITE_WAIT_SECONDS)
 
 
 def _accepted() -> None:
@@ -99,8 +130,8 @@ def _accepted() -> None:
 
 
 def check(*, now=None) -> None:
-    """One cheap read call, once a day (once an hour while it fails). With no usable key set it
-    calls nothing. Never raises."""
+    """One cheap read call, once a day (once an hour while the alert is open or Stripe can't be
+    asked). With no usable key set it calls nothing. Never raises."""
     from origin.services import stripe_billing  # noqa: PLC0415 - it imports this module
 
     try:
@@ -117,19 +148,20 @@ def check(*, now=None) -> None:
             pass
         except Exception as exc:  # noqa: BLE001 - a rejection is already reported by the client
             log.warning("stripe key check failed: %s", describe_exception(exc))
-            CronHeartbeat.objects.filter(name=CHECK_ROW).update(
-                last_started_at=now - CHECK_EVERY + RETRY_AFTER
-            )
+            CronHeartbeat.objects.filter(name=CHECK_ROW).update(last_failed_at=now)
     except Exception as exc:  # noqa: BLE001 - the caller's request goes on
         log.warning("stripe key check could not run: %s", describe_exception(exc))
 
 
 def _claim(now) -> bool:
     """True if the check is due, and marks it taken, so two requests don't both ask."""
-    _, created = CronHeartbeat.objects.get_or_create(
+    row, created = CronHeartbeat.objects.get_or_create(
         name=CHECK_ROW, defaults={"first_seen_at": now, "last_started_at": now}
     )
     if created:
         return True
-    due = CronHeartbeat.objects.filter(name=CHECK_ROW, last_started_at__lte=now - CHECK_EVERY)
+    unanswered = row.last_failed_at is not None and row.last_failed_at >= row.last_started_at
+    broken = unanswered or OpsAlert.objects.filter(key=ALERT_KEY, resolved_at__isnull=True).exists()
+    every = RETRY_AFTER if broken else CHECK_EVERY
+    due = CronHeartbeat.objects.filter(name=CHECK_ROW, last_started_at__lte=now - every)
     return bool(due.update(last_started_at=now))

@@ -7,7 +7,8 @@ from unittest import mock
 
 import stripe
 from django.conf import settings
-from django.test import TestCase, override_settings
+from django.db import transaction
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert, OpsAlertKind
@@ -33,7 +34,9 @@ OK = _answer(200, {"object": "balance", "available": []})
 
 
 @override_settings(STRIPE={**settings.STRIPE, "SECRET_KEY": KEY})
-class StripeKeyCase(TestCase):
+class StripeKeyCase(TransactionTestCase):
+    # Not TestCase: the alert written beside a transaction is on another connection.
+
     def setUp(self):
         stripe_key._logged = False
         # A client built by an earlier test is rebuilt, and dropped again afterwards.
@@ -113,6 +116,42 @@ class TestRejectedKey(StripeKeyCase):
             self.call()
         self.assertTrue(self.open_alerts().exists())
 
+    def test_the_alert_survives_the_callers_rollback(self):
+        self.wire.return_value = _rejected()
+        with self.assertLogs("origin", "ERROR"), self.assertRaises(stripe.AuthenticationError):
+            with transaction.atomic():
+                self.call()
+        self.assertTrue(self.open_alerts().exists())
+
+    def test_rejected_again_after_it_worked_is_a_new_alert_to_send(self):
+        self.wire.return_value = _rejected()
+        with self.assertLogs("origin", "ERROR"), self.assertRaises(stripe.AuthenticationError):
+            self.call()
+        self.open_alerts().update(notified_at=timezone.now())
+        self.wire.return_value = OK
+        self.call()
+        self.wire.return_value = _rejected()
+        with self.assertLogs("origin", "ERROR"), self.assertRaises(stripe.AuthenticationError):
+            self.call()
+        self.assertIsNone(self.open_alerts().get().notified_at)
+
+    def test_a_key_quoted_by_another_error_is_masked(self):
+        error = {"type": "invalid_request_error", "message": f"The key '{MASKED}' lacks rights."}
+        self.wire.return_value = _answer(403, {"error": error})
+        with self.assertRaises(stripe.PermissionError) as raised:
+            self.call()
+        self.assertIn("The key '[key]' lacks rights.", str(raised.exception))
+        self.assertNotIn("WXYZ", str(raised.exception) + raised.exception.http_body)
+
+    def test_a_line_break_around_the_key_is_dropped_and_one_inside_is_refused(self):
+        with override_settings(STRIPE={**settings.STRIPE, "SECRET_KEY": f" {KEY}\n"}):
+            self.call()
+            self.assertEqual(stripe.api_key, KEY)
+        with override_settings(STRIPE={**settings.STRIPE, "SECRET_KEY": f"{KEY}\nWXYZ"}):
+            with self.assertRaises(stripe_billing.BillingError) as raised:
+                self.call()
+        self.assertNotIn("WXYZ", str(raised.exception))
+
     def test_a_missing_permission_means_the_key_was_accepted(self):
         OpsAlert.objects.create(
             key=stripe_key.ALERT_KEY, kind=OpsAlertKind.STRIPE_KEY, summary="old"
@@ -168,6 +207,16 @@ class TestDailyCheck(StripeKeyCase):
         stripe_key.check(now=now + timedelta(hours=3))
         self.assertEqual(self.wire.call_count, 2)
 
+    def test_a_key_a_customer_call_found_dead_is_asked_about_within_the_hour(self):
+        now = timezone.now()
+        stripe_key.check(now=now)
+        self.wire.return_value = _rejected()
+        with self.assertLogs("origin", "ERROR"), self.assertRaises(stripe.AuthenticationError):
+            self.call()
+        self.wire.return_value = OK
+        stripe_key.check(now=now + timedelta(hours=1))
+        self.assertFalse(self.open_alerts().exists())
+
     def test_stripe_down_raises_nothing_and_is_asked_again_in_an_hour(self):
         now = timezone.now()
         self.wire.side_effect = stripe.APIConnectionError("no route", should_retry=False)
@@ -177,6 +226,9 @@ class TestDailyCheck(StripeKeyCase):
         self.assertFalse(OpsAlert.objects.exists())
         self.wire.side_effect = None
         stripe_key.check(now=now + timedelta(hours=1))
+        self.assertEqual(self.wire.call_count, 2)
+        # It answered, so the next ask is a day later.
+        stripe_key.check(now=now + timedelta(hours=3))
         self.assertEqual(self.wire.call_count, 2)
 
     def test_no_key_or_a_publishable_one_calls_and_writes_nothing(self):

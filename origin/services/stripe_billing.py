@@ -137,6 +137,9 @@ def _secret_key_error(secret: str) -> str | None:
     """None if `secret` looks like a server-side key, else the reason."""
     if not secret:
         return "Stripe billing is not configured."
+    if not secret.isascii() or not secret.isprintable() or " " in secret:
+        # Sent as a header, such a value is quoted whole in the error that gets logged.
+        return "STRIPE_SECRET_KEY has a space, a line break or another stray character in it."
     if not secret.startswith(_SECRET_KEY_PREFIXES):
         # Not the prefix itself: this text is logged, and shown to a user
         # who clicks Upgrade (MIP-622).
@@ -148,6 +151,11 @@ def _secret_key_error(secret: str) -> str | None:
     return None
 
 
+def _secret_key() -> str:
+    # A pasted value often ends in a line break.
+    return (settings.STRIPE.get("SECRET_KEY") or "").strip()
+
+
 def _stripe():
     """Return the configured `stripe` module, or raise BillingError.
 
@@ -155,7 +163,7 @@ def _stripe():
     app boots fine without the package; the failure surfaces only when
     a billing endpoint is actually hit.
     """
-    secret = settings.STRIPE.get("SECRET_KEY") or ""
+    secret = _secret_key()
     error = _secret_key_error(secret)
     if error:
         raise BillingError(error)
@@ -174,7 +182,7 @@ def _stripe():
 
 def billing_enabled() -> bool:
     global _bad_key_warned
-    secret = settings.STRIPE.get("SECRET_KEY") or ""
+    secret = _secret_key()
     if not secret:
         return False
     error = _secret_key_error(secret)
