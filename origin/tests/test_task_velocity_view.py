@@ -165,11 +165,16 @@ class TaskVelocityViewTests(BaseAPITestCase):
         self.assertEqual(self._series("closed", "2026-05-04", "2026-05-05"), [0, 0])
         self.assertEqual(self._series("started", "2026-05-04", "2026-05-05"), [0, 1])
 
-    def test_a_milestones_own_row_is_not_a_closed_task(self):
+    def test_a_milestones_own_row_counts_as_created_and_closed(self):
+        # The web sends these rows on purpose: a milestone's own activity is sprint flow. Left
+        # out of `closed` alone, a finished one would stay "created, never closed".
         TaskMaster.objects.filter(pk=self.task_a.pk).update(is_milestone=True)
-        self._status(self.task_a, "Closed", on=date(2026, 5, 4))
+        d = date(2026, 5, 4)
+        self._activity(self.task_a, TaskActivityActionType.CREATED, on=d)
+        self._status(self.task_a, "Closed", on=d)
 
-        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-04"), [0])
+        self.assertEqual(self._series("created", "2026-05-04", "2026-05-04"), [1])
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-04"), [1])
 
     def test_dense_series_zero_fills_gaps(self):
         self._activity(self.task_a, TaskActivityActionType.CREATED, on=date(2026, 5, 4))

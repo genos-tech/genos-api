@@ -7,7 +7,7 @@ from rest_framework.response import Response
 
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
-from origin.search_engine.agent.tools.task_closes import CLOSE_Q
+from origin.search_engine.agent.tools.task_closes import LAST_CLOSE_Q
 from origin.services import description_edit_runs
 from origin.services.activity_minimal_card import task_reader_pairs
 from origin.services.archive import archived_task_response
@@ -390,8 +390,9 @@ class TaskVelocityView(AuthenticatedAPIView):
     Category rules (all keyed off the `TaskActivity` audit log):
       - created: a `CREATED` row
       - started: a `STATUS` row whose `new_value` is `_WIP_STATUS`
-      - closed:  a finished task's last close (`task_closes.CLOSE_Q`, the rule the
-                 dashboards and agent tools count by), not every close it ever had
+      - closed:  a finished task's last close (`task_closes.LAST_CLOSE_Q`), not every
+                 close it ever had. Unlike the dashboards, a milestone's own row counts
+                 here, as it does in the other three series
       - updated: ANY audit row (the task was touched at all)
 
     A deleted task counts as neither created nor closed.
@@ -490,7 +491,7 @@ class TaskVelocityView(AuthenticatedAPIView):
                 ts_created_at__date__lte=last_day,
             )
             # Asked per row in the same query: `updated` needs every row, `closed` only these.
-            .annotate(is_close=ExpressionWrapper(CLOSE_Q, output_field=BooleanField()))
+            .annotate(is_close=ExpressionWrapper(LAST_CLOSE_Q, output_field=BooleanField()))
             .values_list(
                 "task_id", "action_type", "new_value", "ts_created_at", "task__status", "is_close"
             )
