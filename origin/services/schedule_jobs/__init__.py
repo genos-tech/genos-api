@@ -86,7 +86,17 @@ EMOJI = {
     "new_members": "🆕",
     "top": "🏆",
     "chats": "🗨️",
+    # What can be tidied (MIP-4097): the two lists, then one count per rule.
+    "tidy_first": "🧹",
+    "tidy_rest": "📋",
+    "tidy_same": "👯",
+    "tidy_status": "🚦",
+    "tidy_dates": "📅",
+    "tidy_quiet": "💤",
+    "tidy_no_place": "🧭",
 }
+# Which rule put a line in a tidy report (`services/project_tidy.RULES`).
+TIDY_RULES = ("same", "status", "dates", "quiet", "no_place")
 
 
 class ReportStat(TypedDict):
@@ -98,6 +108,14 @@ class ReportProject(TypedDict):
     id: int
     name: str
     code: NotRequired[str]
+
+
+class ReportOther(TypedDict):
+    task_id: int
+    display_id: str
+    title: str
+    status: str
+    link: str
 
 
 class ReportItem(TypedDict):
@@ -126,6 +144,10 @@ class ReportItem(TypedDict):
     task_id: NotRequired[int]
     why: NotRequired[str]
     can_answer: NotRequired[bool]
+    # A tidy report only (MIP-4097): the rule that put the line there (`TIDY_RULES`), and for two
+    # tasks that look like the same work the second one. The card then offers "Not the same".
+    tidy: NotRequired[str]
+    other: NotRequired[ReportOther]
 
 
 class ReportSection(TypedDict):
@@ -168,6 +190,10 @@ class Report(TypedDict):
     # The saved page's address, set by the delivery step that saved it (never by a job): the Inbox
     # item is then only a pointer to the page (`schedule_delivery.pointer_body`, MIP-2419).
     page_link: NotRequired[str]
+    # A tidy report only (MIP-4097): how many things it counted (the next one compares), the one
+    # project it is about, and the skill "Look deeper" opens with its estimated cost in thousandths
+    # of an AI credit.
+    tidy: NotRequired[dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -300,6 +326,7 @@ from origin.services.schedule_jobs import (  # noqa: E402, F401
     run_skill,
     scheduled_message,
     team_activity,
+    tidy_check,
     what_is_left,
     what_to_do_today,
     what_you_did,

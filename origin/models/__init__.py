@@ -63,3 +63,4 @@ from .task.task_progress_models import *
 from .task.task_question_models import *
 from .task.task_recent_models import *
 from .task.task_reminder_models import *
+from .task.tidy_models import *

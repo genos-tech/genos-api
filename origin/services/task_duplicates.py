@@ -236,6 +236,19 @@ def title_key(title: str) -> TitleKey:
     )
 
 
+def different_jobs(a: TitleKey, b: TitleKey) -> bool:
+    """Something in the two titles says they are two jobs, however alike the rest is: other
+    numbers, a thing and its tests, add and remove, import and export."""
+    return bool(
+        (a.numbers and b.numbers and a.numbers != b.numbers)
+        or a.about != b.about
+        or (a.intents and b.intents and not (a.intents & b.intents))
+        or ("remove" in a.intents) != ("remove" in b.intents)
+        or a.negated != b.negated
+        or any((n, 1 - side) in b.sides and (n, side) not in b.sides for n, side in a.sides)
+    )
+
+
 def same_work(a: TitleKey, b: TitleKey) -> float:
     """How surely `a` and `b` are the same job: 0.0 when they are not a strong match, else the
     share of their words in common (up to 1.0), for ordering."""
@@ -243,15 +256,7 @@ def same_work(a: TitleKey, b: TitleKey) -> float:
         return 0.0
     if a.plain == b.plain:
         return 1.0
-    if a.numbers and b.numbers and a.numbers != b.numbers:
-        return 0.0
-    if a.about != b.about:
-        return 0.0
-    if a.intents and b.intents and not (a.intents & b.intents):
-        return 0.0
-    if ("remove" in a.intents) != ("remove" in b.intents) or a.negated != b.negated:
-        return 0.0
-    if any((n, 1 - side) in b.sides and (n, side) not in b.sides for n, side in a.sides):
+    if different_jobs(a, b):
         return 0.0
     common = a.weights.keys() & b.weights.keys()
     shared = sum(min(a.weights[w], b.weights[w]) for w in common)

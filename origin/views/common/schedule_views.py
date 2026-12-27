@@ -297,8 +297,9 @@ class ScheduleListView(_Base):
                         "params": d["params"],
                         "frequency": d["frequency"],
                         "timeOfDay": d["time_of_day"],
+                        **({"weekdays": d["weekdays"]} if "weekdays" in d else {}),
                     }
-                    for d in (schedule_defaults.suggestions_for(rows) if allowed else [])
+                    for d in (schedule_defaults.offers_for(rows) if allowed else [])
                 ],
             }
         )

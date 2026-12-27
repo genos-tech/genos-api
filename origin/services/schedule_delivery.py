@@ -110,6 +110,7 @@ from origin.services.schedule_jobs import (
     JOBS,
     TASK_PRIORITIES,
     TASK_STATUSES,
+    TIDY_RULES,
     Report,
 )
 from origin.services.webpush_dispatch import dispatch_push_for_inbox_item
@@ -244,6 +245,46 @@ def clean_typed_fields(entry: dict[str, Any]) -> dict[str, Any]:
         out["why"] = why
     if entry.get("can_answer") is True:
         out["can_answer"] = True
+    if tidy := _enum(entry.get("tidy"), TIDY_RULES):
+        out["tidy"] = tidy
+    if other := clean_other(entry.get("other")):
+        out["other"] = other
+    return out
+
+
+def clean_other(value: Any) -> dict[str, Any] | None:
+    """The second task of a line about two (MIP-4097), or None unless it has an id and a name."""
+    if not isinstance(value, dict):
+        return None
+    task_id = _int(value.get("task_id"), 1, MAX_TASK_ID)
+    display_id = _text(value.get("display_id"), MAX_DISPLAY_ID_CHARS)
+    title = _text(value.get("title"), MAX_TEXT_CHARS)
+    if task_id is None or not (display_id or title):
+        return None
+    out: dict[str, Any] = {"task_id": task_id, "display_id": display_id, "title": title}
+    if status := _enum(value.get("status"), TASK_STATUSES):
+        out["status"] = status
+    if link := clean_link(value.get("link")):
+        out["link"] = link
+    return out
+
+
+def clean_tidy(value: Any) -> dict[str, Any] | None:
+    """What a tidy report says about itself (MIP-4097): `{total, project?, deeper?}`."""
+    if not isinstance(value, dict):
+        return None
+    total = _int(value.get("total"), 0, MAX_COUNT)
+    if total is None:
+        return None
+    out: dict[str, Any] = {"total": total}
+    if project := clean_project(value.get("project")):
+        out["project"] = project
+    deeper = value.get("deeper")
+    if isinstance(deeper, dict):
+        skill = _text(deeper.get("skill"), MAX_PROJECT_NAME_CHARS)
+        low, high = (_int(deeper.get(k), 0, MAX_COUNT) for k in ("from", "to"))
+        if skill and low is not None and high is not None:
+            out["deeper"] = {"skill": skill, "from": low, "to": high}
     return out
 
 
@@ -323,6 +364,8 @@ def clean_report(report: Report, fallback_title: str, locale: str = "en") -> dic
     }
     if stats := clean_stats(report.get("stats")):
         body["stats"] = stats
+    if tidy := clean_tidy(report.get("tidy")):
+        body["tidy"] = tidy
     return body
 
 
