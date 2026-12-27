@@ -34,8 +34,9 @@ from django.db import transaction
 from origin.models.chat.unified_models import ActivityType, ChannelKind, Message
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.services.activity_minimal_card import (
+    NoticeLink,
     minimal_card_ids_failing_closed,
-    task_links_failing_open,
+    notice_links_failing_open,
 )
 from origin.services.email_gating import should_email
 from origin.services.emoji_words import said_by_name
@@ -44,6 +45,7 @@ from origin.services.webpush_dispatch import (
     _inbox_title,
     _push_spec,
     _task_url,
+    _thread_url,
     _truncate,
     actor_name_of,
     genos_inbox_lines,
@@ -83,11 +85,11 @@ _EMAIL_CATEGORY_OF_SWITCH = {
 }
 
 
-def _email_spec(act, *, minimal: bool = False, task_link: str | None = None) -> dict | None:
+def _email_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = None) -> dict | None:
     """Map an Activity to its email (category, title, body, url).
 
-    `minimal`: the recipient cannot open the task or note this @mention is in, `task_link`: they
-    can open the task but not the chat its comment sits in (`activity_minimal_card`).
+    `minimal`: the recipient cannot open the task or note this @mention is in, `task_link`: where
+    a task comment opens for someone who can open the task (`activity_minimal_card.notice_links`).
     Reuses `_push_spec` wholesale, plus the one branch push deliberately
     lacks: `ActivityType.TASK_ASSIGN`. Nothing PRODUCES task_assign rows
     yet (`create_self_assign_activity` deliberately emits MENTION so the
@@ -118,7 +120,7 @@ def enqueue_email_for_activities(activities) -> None:
     if not _enabled() or not activities:
         return
     minimal = minimal_card_ids_failing_closed(activities)
-    links = task_links_failing_open(activities, skip=minimal)
+    links = notice_links_failing_open(activities, skip=minimal)
     rows = []
     for act in activities:
         try:
@@ -225,7 +227,7 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
             title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
         text = getattr(message, "body_text", "")
         body = _truncate(said_by_name(text, getattr(message, "body", None)))
-        url = _chat_url(channel)
+        url = _thread_url(_chat_url(channel), message)
         rows = []
         for rid in recipient_ids:
             rid = str(rid)

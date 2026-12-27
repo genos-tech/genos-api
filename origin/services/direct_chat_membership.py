@@ -199,6 +199,21 @@ def notice_team_id(channel, user_id):
     return oldest or channel.team_id
 
 
+def openable_team_ids(user_ids, team_id) -> dict:
+    """`{user id: openable_team_id(user id, team_id)}`: one query, two more when somebody left."""
+    ids = [str(uid) for uid in user_ids]
+    left = {uid for uid, _ in departures(ids, [team_id])}
+    teams = _live_teams(left) if left else {}
+    return {
+        uid: team_id
+        if uid not in left
+        else next(iter(teams[uid]))
+        if len(teams[uid]) == 1
+        else None
+        for uid in ids
+    }
+
+
 def openable_team_id(user_id, team_id):
     """`team_id`, unless the person has left it: then their one live team, or None when they are
     on several or none (a count across every team of theirs)."""

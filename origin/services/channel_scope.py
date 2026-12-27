@@ -43,7 +43,7 @@ from origin.models.chat.unified_models import (
 )
 from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMembers
-from origin.services.external_grants import external_objects_by_type
+from origin.services.external_grants import external_objects_by_type, offered_object_ids
 from origin.services.live_projects import not_in_gone_project
 from origin.views.utils.scope_guards import on_team_q
 
@@ -100,6 +100,32 @@ def team_scope_q(team_id, user_id) -> Q:
     shared_projects = reach[ExternalGrant.ObjectType.PROJECT]
     if shared_projects:
         scope |= Q(kind=ChannelKind.PM, project_id__in=list(shared_projects.keys()))
+    return scope
+
+
+def team_scope_of_reader_q(team_id, reader) -> Q:
+    """`team_scope_q` for a query over many readers at once: `reader` is an `OuterRef` that names
+    the reader from inside a subquery of the `Channel` query. One query, for what is shared with
+    the team."""
+    offered = offered_object_ids(
+        (ExternalGrant.ObjectType.CHANNEL, ExternalGrant.ObjectType.PROJECT), team_id
+    )
+    # `team_direct_chat_ids`: the reader is one of the two, and both are on the team.
+    direct = ChannelDirectPair.objects.filter(
+        Q(user_lo=reader) | Q(user_hi=reader),
+        on_team_q(team_id, OuterRef("user_lo")),
+        on_team_q(team_id, OuterRef("user_hi")),
+        Exists(TeamMaster.objects.filter(team_id=team_id, is_deleted=False)),
+    ).values("channel_id")
+    scope = Q(team_id=team_id) | Q(kind=ChannelKind.DM, id__in=direct)
+    if shared := offered[ExternalGrant.ObjectType.CHANNEL]:
+        held = ChannelMember.objects.filter(
+            channel_id=OuterRef("pk"), user_id=reader, is_deleted=False
+        )
+        scope |= Q(id__in=shared) & Q(Exists(held))
+    if shared := offered[ExternalGrant.ObjectType.PROJECT]:
+        held = ProjectMembers.objects.filter(project_id=OuterRef("project_id"), attendee_id=reader)
+        scope |= Q(kind=ChannelKind.PM, project_id__in=shared) & Q(Exists(held))
     return scope
 
 

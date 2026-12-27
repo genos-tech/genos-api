@@ -40,16 +40,17 @@ chat's (`task_row_ids`):
 
 The recipient may not be able to open the project chat although they can open the TASK (the
 assignee or reporter who is not on the project). For them the feed keeps the row
-(`task_readable_row_ids`) and the feed, the push and the email link to the task (`task_links`),
-only while they can still open it. Nothing else of the chat is opened by that: not the chat, not
-its messages. A row of any other kind of chat follows that chat's rule, whatever its message
-names.
+(`task_readable_row_ids`) and links it to the task (`task_links`), only while they can still open
+it. Nothing else of the chat is opened by that: not the chat, not its messages. The push and the
+email link a comment row to the task for everyone who can open it, at the comment (`notice_links`,
+MIP-4127), as the web app's own message does. A row of any other kind of chat follows that chat's
+rule, whatever its message names.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 from django.db.models import Case, F, Q, When
 
@@ -361,19 +362,53 @@ def task_readable_row_ids(user_id: Any, rows, *, limit: int) -> set:
     return {act_id for act_id, task in candidates if (str(user_id), _as_int(task)) in readable}
 
 
+class NoticeLink(NamedTuple):
+    """Where a notification about a task row opens. `chat_open`: its reader can open the chat too."""
+
+    url: str
+    chat_open: bool
+
+
 def task_links(activities: Iterable[Any], *, skip: Iterable[Any] = ()) -> dict:
     """`{activity id: link to the task}` for the task rows (`task_row_ids`) whose recipient can
     open the task and not the project chat the row is in (a project chat is read by a project
     member row: the assignee or reporter who is not on the project, or the project's owner with
-    no row, cannot open it). The push, the email and the feed link there, not to the chat, which
-    answers 404 for them.
+    no row, cannot open it). The feed links there, not to the chat, which answers 404 for them.
 
     Only for someone who can open the task NOW (`task_reader_pairs`): a row is stored for good,
     and a person who has since lost the task is given no link into it. `skip`: the ids already
     shown the minimal card (they link to nothing). A fixed number of queries however many rows:
     none when no row could be a task row, one when every recipient is on the chat's project."""
+    return {i: url for i, (url, _) in _links_of(activities, skip, members=False).items()}
+
+
+def notice_links(activities: Iterable[Any], *, skip: Iterable[Any] = ()) -> dict:
+    """`{activity id: NoticeLink}` for the push and the email: the rows of `task_links`, and every
+    comment row whose recipient is in the project chat and can open the task (MIP-4127). A comment
+    row's link is the task at that comment. A project member's row of a reply typed under a card
+    has none: the reply is read in the chat.
+
+    The rule and the arguments are `task_links`'. Two queries when every recipient is on the
+    project that both the chat and the task are in."""
+    activities = [a for a in activities if a is not None]
+    links = _links_of(activities, skip, members=True)
+    comments = {
+        a.id: a.message.metadata["taskCommentId"]
+        for a in activities
+        if a.id in links and _has_comment_number(a.message)
+    }
+    return {
+        i: NoticeLink(f"{url}/comment/{comments[i]}" if comments.get(i) else url, chat_open)
+        for i, (url, chat_open) in links.items()
+    }
+
+
+def _links_of(activities: Iterable[Any], skip: Iterable[Any], *, members: bool) -> dict:
+    """`{activity id: (link to the task, whether the recipient is in the project chat)}`. `members`:
+    also the comment rows of the people who are in it."""
     from origin.models.project.prj_models import ProjectMembers
     from origin.models.task.task_models import TaskMaster
+    from origin.services.live_projects import not_in_gone_project
 
     skip = set(skip)
     rows = [a for a in activities if _may_be_task_row(a) and a.id not in skip]
@@ -383,30 +418,37 @@ def task_links(activities: Iterable[Any], *, skip: Iterable[Any] = ()) -> dict:
     rows = [a for a in rows if _is_project_chat(channels, a)]
     if not rows:
         return {}
-    on_chat = {
+    pairs = {
         (str(attendee), project)
         for attendee, project in ProjectMembers.objects.filter(
             attendee_id__in={a.recipient_id for a in rows},
             project_id__in={channels[a.channel_id][1] for a in rows},
         ).values_list("attendee_id", "project_id")
     }
-    rows = [a for a in rows if (str(a.recipient_id), channels[a.channel_id][1]) not in on_chat]
+    in_chat = {a.id for a in rows if (str(a.recipient_id), channels[a.channel_id][1]) in pairs}
+    rows = [a for a in rows if a.id not in in_chat or (members and _has_comment_number(a.message))]
     if not rows:
         return {}
     tasks_of = _tasks_of(rows, channels)
     if not tasks_of:
         return {}
     projects = dict(
-        TaskMaster.objects.filter(task_id__in=set(tasks_of.values()), is_deleted=False).values_list(
-            "task_id", "project_id"
-        )
+        TaskMaster.objects.filter(
+            not_in_gone_project(), task_id__in=set(tasks_of.values()), is_deleted=False
+        ).values_list("task_id", "project_id")
     )
     who = {a.id: str(a.recipient_id) for a in rows}
-    readable = task_reader_pairs({who[i] for i in tasks_of}, set(tasks_of.values()))
+    chat_project = {a.id: channels[a.channel_id][1] for a in rows}
+    # A member of the task's own project opens it: the rule is asked for everyone else.
+    opened = {
+        i for i, task in tasks_of.items() if i in in_chat and projects.get(task) == chat_project[i]
+    }
+    asked = {i: task for i, task in tasks_of.items() if i not in opened}
+    readable = task_reader_pairs({who[i] for i in asked}, set(asked.values())) if asked else set()
     return {
-        act_id: f"/workspace/tasks/project/{projects[task]}/task/{task}"
-        for act_id, task in tasks_of.items()
-        if projects.get(task) is not None and (who[act_id], task) in readable
+        i: (f"/workspace/tasks/project/{projects[task]}/task/{task}", i in in_chat)
+        for i, task in tasks_of.items()
+        if projects.get(task) is not None and (i in opened or (who[i], task) in readable)
     }
 
 
@@ -431,6 +473,16 @@ def task_links_failing_open(activities: Iterable[Any], *, skip: Iterable[Any] = 
     activities = [a for a in activities if a is not None]
     try:
         return task_links(activities, skip=skip)
+    except Exception:  # noqa: BLE001 — a notification path never breaks its writer
+        logger.warning("task-link check failed; keeping the chat link", exc_info=True)
+        return {}
+
+
+def notice_links_failing_open(activities: Iterable[Any], *, skip: Iterable[Any] = ()) -> dict:
+    """`notice_links`, for a caller that must not raise. See `task_links_failing_open`."""
+    activities = [a for a in activities if a is not None]
+    try:
+        return notice_links(activities, skip=skip)
     except Exception:  # noqa: BLE001 — a notification path never breaks its writer
         logger.warning("task-link check failed; keeping the chat link", exc_info=True)
         return {}

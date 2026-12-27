@@ -718,10 +718,13 @@ class ParticipantRowOfAHolder(Cards):
         self.assertEqual(set(self.rep_wire), {self.rid})
 
     def test_the_push_and_the_email_link_to_the_task_not_to_a_chat_they_cannot_open(self):
-        rep_url = f"/workspace/tasks/project/{self.project.project_id}/task/{self.rep_task.task_id}"
+        rep_task = (
+            f"/workspace/tasks/project/{self.project.project_id}/task/{self.rep_task.task_id}"
+        )
+        rep_url = f"{rep_task}/comment/2"
 
-        self.assertEqual(self.pushes[self.aid]["url"], self.url)
-        self.assertEqual(self.emails[self.aid][0].url, self.url)
+        self.assertEqual(self.pushes[self.aid]["url"], f"{self.url}/comment/1")
+        self.assertEqual(self.emails[self.aid][0].url, f"{self.url}/comment/1")
         self.assertEqual(self.rep_pushes[self.rid]["url"], rep_url)
         self.assertEqual(self.rep_emails[self.rid][0].url, rep_url)
         # what else the push says is as before: its group, its title, the comment's own text
@@ -731,7 +734,7 @@ class ParticipantRowOfAHolder(Cards):
         )
         self.assertIn(COMMENT_TEXT, self.pushes[self.aid]["body"])
 
-    def test_a_project_member_keeps_the_link_to_the_chat(self):
+    def test_a_project_member_is_linked_to_the_task_too(self):
         mine = TaskMaster.objects.create(
             team=self.team,
             project=self.project,
@@ -744,8 +747,9 @@ class ParticipantRowOfAHolder(Cards):
         _, pushes, emails = self.plain_comment(mine)
 
         cid = str(self.colleague.id)
-        self.assertIn("/workspace/chat/pm/", pushes[cid]["url"])
-        self.assertIn("/workspace/chat/pm/", emails[cid][0].url)
+        url = f"/workspace/tasks/project/{self.project.project_id}/task/{mine.task_id}/comment/1"
+        self.assertEqual(pushes[cid]["url"], url)
+        self.assertEqual(emails[cid][0].url, url)
 
     def test_the_chat_and_its_messages_stay_closed_to_them(self):
         self.authenticate(self.assignee)
