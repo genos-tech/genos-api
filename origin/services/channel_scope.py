@@ -110,13 +110,7 @@ def team_scope_of_reader_q(team_id, reader) -> Q:
     offered = offered_object_ids(
         (ExternalGrant.ObjectType.CHANNEL, ExternalGrant.ObjectType.PROJECT), team_id
     )
-    # `team_direct_chat_ids`: the reader is one of the two, and both are on the team.
-    direct = ChannelDirectPair.objects.filter(
-        Q(user_lo=reader) | Q(user_hi=reader),
-        on_team_q(team_id, OuterRef("user_lo")),
-        on_team_q(team_id, OuterRef("user_hi")),
-        Exists(TeamMaster.objects.filter(team_id=team_id, is_deleted=False)),
-    ).values("channel_id")
+    direct = _direct_chats_of_reader(team_id, reader)
     scope = Q(team_id=team_id) | Q(kind=ChannelKind.DM, id__in=direct)
     if shared := offered[ExternalGrant.ObjectType.CHANNEL]:
         held = ChannelMember.objects.filter(
@@ -127,6 +121,17 @@ def team_scope_of_reader_q(team_id, reader) -> Q:
         held = ProjectMembers.objects.filter(project_id=OuterRef("project_id"), attendee_id=reader)
         scope |= Q(kind=ChannelKind.PM, project_id__in=shared) & Q(Exists(held))
     return scope
+
+
+def _direct_chats_of_reader(team_id, reader):
+    """`team_direct_chat_ids` for a query over many readers: the reader is one of the two, and
+    both are on the team."""
+    return ChannelDirectPair.objects.filter(
+        Q(user_lo=reader) | Q(user_hi=reader),
+        on_team_q(team_id, OuterRef("user_lo")),
+        on_team_q(team_id, OuterRef("user_hi")),
+        Exists(TeamMaster.objects.filter(team_id=team_id, is_deleted=False)),
+    ).values("channel_id")
 
 
 def team_direct_chat_ids(team_id, user_id):
@@ -171,6 +176,12 @@ def team_activity_q(team_id, user_id) -> Q:
     own rows.
     """
     return Q(team_id=team_id) | Q(channel_id__in=team_direct_chat_ids(team_id, user_id))
+
+
+def team_activity_of_reader_q(team_id, reader) -> Q:
+    """`team_activity_q` for a query over many readers at once: `reader` is an `OuterRef` that
+    names the reader from inside a subquery of the `Activity` query."""
+    return Q(team_id=team_id) | Q(channel_id__in=_direct_chats_of_reader(team_id, reader))
 
 
 def chat_member_q(user_id) -> Q:

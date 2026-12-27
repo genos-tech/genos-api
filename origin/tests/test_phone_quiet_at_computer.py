@@ -190,6 +190,23 @@ class PhoneQuietAtComputerTests(PhonePushBase):
             with self.subTest(category):
                 self.assertQuiet(category=category, team_id=other)
 
+    def test_activity_of_every_team_is_quiet_when_the_page_shows_it(self):
+        # MIP-4154. A page from before it says nothing: the test above.
+        other, stranger = self.other_team(), self.other_team("Night Bakery", member=False)
+        home = str(self.team.team_id)
+        self.beat(team_id=home, all_teams=True)
+        for category in ("mention_chat", "mention_task", "comments", "task_closed", "ai_app"):
+            with self.subTest(category):
+                self.assertQuiet(category=category, team_id=home)
+                self.assertQuiet(category=category, team_id=other)
+                # A click could not open that team, so the page shows nothing.
+                self.assertRings(category=category, team_id=stranger)
+        self.assertRings(category="todo_reminder", team_id=other, presence_scope="ignore")
+        for said in (False, None, "true", 1):
+            with self.subTest(said=said):
+                self.beat(team_id=home, all_teams=said)
+                self.assertRings(category="comments", team_id=other)
+
     def test_an_inbox_notice_with_no_item_behind_it_rings(self):
         # Such as "You are now the owner of ...": the page has nothing to show for it.
         team_id = self.team.team_id

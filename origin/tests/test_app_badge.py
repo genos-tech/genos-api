@@ -72,15 +72,16 @@ class _Account(_Questions):
         return json.loads(sent[0]["payload"])["aps"].get("badge")
 
     # -- the app's own number, from the routes it reads ---------------------
-    def app_terms(self):
-        self.authenticate(self.me)
+    def app_terms(self, user=None):
+        user = user or self.me
+        self.authenticate(user)
         team = str(self.team_a.team_id)
 
         channels = self.client.get("/api/v3/channels/", {"team_id": team}).data["channels"]
         chats = 0
         for chat in channels:
             latest = chat["latestMessage"]
-            own = bool(latest) and (latest["sender"] or {}).get("userId") == str(self.me.id)
+            own = bool(latest) and (latest["sender"] or {}).get("userId") == str(user.id)
             # genos-mobile `isUnread`: something new, or the person's own mark.
             marked = chat["markedUnread"] and bool(latest)
             chats += bool((chat["unreadCount"] > 0 and not own) or marked)

@@ -49,6 +49,11 @@ def reachable(user_id) -> list[AppPushDevice]:
     return _open(user_id=user_id)
 
 
+def reachable_of(user_ids) -> list[AppPushDevice]:
+    """`reachable` for many people, in one query."""
+    return _open(user_id__in=user_ids)
+
+
 def reachable_device(pk) -> AppPushDevice | None:
     """That phone, by the same rule. None when it is signed out or no longer registered."""
     return next(iter(_open(pk=pk)), None)

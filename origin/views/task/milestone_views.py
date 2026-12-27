@@ -11,6 +11,7 @@ from origin.models.task.milestone_models import (
     MilestoneMaster,
 )
 from origin.models.task.sprint_models import Sprint
+from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.services import automation_engine, mention_extractor
 from origin.services.archive import archived_project_response
 from origin.services.custom_fields import sanitize_custom_field_values
@@ -50,6 +51,7 @@ from origin.services.task_collaborators import (
     refuse_new_milestone_people,
     sync_task_collaborators,
 )
+from origin.services.task_create import unused_draft
 from origin.services.task_progress import progress_at
 from origin.services.task_status_values import status_value_error
 from origin.services.thread_link import (
@@ -62,6 +64,7 @@ from origin.views.utils.mention_handler import (
     mentions_in_tables,
     resolve_mentions,
 )
+from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
     refuse_unsafe_link_urls,
     validate_request_data,
@@ -459,6 +462,13 @@ class MilestoneView(AuthenticatedAPIView):
         # An archived project is read-only (MIP-1887); after the membership gate.
         if res := archived_project_response(project.project_id):
             return res
+        # A milestone is one of the person's monthly tasks (MIP-4131), as one an AI app makes is:
+        # the same check as a task's POST, at the same point, and the same 429. The create form's
+        # draft has counted already, so a milestone made from it takes that count over.
+        draft = unused_draft(request.data.get("draft_task_id"), request.user.id)
+        if not draft.exists():
+            if res := check_monthly_creation_quota(request.user.id, TASK_CREATE_KEY, "task_create"):
+                return res
 
         # MIP-2391: the status has to be one of the six (the default is Open).
         if message := status_value_error(request.data.get("status") or "Open"):
@@ -521,6 +531,8 @@ class MilestoneView(AuthenticatedAPIView):
                 return Response({"error": THREAD_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
 
         with transaction.atomic():
+            # One statement, so two requests can't both take the same draft's count.
+            paid_by_draft = draft.update(is_milestone=True) == 1
             milestone = create_milestone(
                 project,
                 reporter_id=request.data.get("reporter_id") or request.user.id,
@@ -565,6 +577,9 @@ class MilestoneView(AuthenticatedAPIView):
                 backing = _ensure_backing_task(milestone)
                 sync_task_collaborators(backing, request.data.get("collaborators"))
 
+        # Charged after the write: a refused or failed create costs nothing.
+        if not paid_by_draft:
+            increment_usage(str(request.user.id), TASK_CREATE_KEY)
         # Creating a milestone always writes a backing TaskMaster row,
         # which the project task table renders alongside regular tasks.
         invalidate_project_tasks_cache(milestone.team_id, milestone.project_id)

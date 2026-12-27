@@ -219,14 +219,17 @@ def blocking_owned_teams(user) -> list[TeamMaster]:
     """Teams this user owns that OTHER active members still depend on.
 
     A team where they are the last one standing is not blocking — it
-    goes away with them.
+    goes away with them. So is a demo workspace whose only other members are
+    its seeded sample accounts, which nobody can sign in to (MIP-4162).
     """
+    from origin.services.team_purge import sample_teammates
+
     blocking = []
     for team in TeamMaster.objects.filter(owner=user, is_deleted=False):
-        others = (
-            TeamMembers.objects.filter(team=team, is_deleted=False).exclude(attendee=user).exists()
-        )
-        if others:
+        others = TeamMembers.objects.filter(team=team, is_deleted=False).exclude(attendee=user)
+        if team.is_demo:
+            others = others.exclude(pk__in=sample_teammates(team.team_id).values("pk"))
+        if others.exists():
             blocking.append(team)
     return blocking
 
@@ -572,6 +575,7 @@ def delete_account(user) -> dict:
             # Their shares to other teams end with the team (MIP-2713), and so do their guests'
             # project seats and group chat memberships (MIP-3697).
             from origin.services.team_purge import (
+                queue_demo_workspace,
                 remove_guest_chats,
                 remove_guest_seats,
                 revoke_owned_grants,
@@ -581,6 +585,7 @@ def delete_account(user) -> dict:
                 revoke_owned_grants(team_id)
                 remove_guest_seats(team_id)
                 remove_guest_chats(team_id)
+                queue_demo_workspace(team_id)
             huddles.end_after_commit(team_id__in=list(solo_team_ids))
 
         # Memberships end, so the person stops appearing in member
