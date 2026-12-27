@@ -116,6 +116,7 @@ class ReportOther(TypedDict):
     title: str
     status: str
     link: str
+    custom_status_id: NotRequired[int]
 
 
 class ReportItem(TypedDict):

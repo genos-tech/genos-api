@@ -264,6 +264,8 @@ def clean_other(value: Any) -> dict[str, Any] | None:
     out: dict[str, Any] = {"task_id": task_id, "display_id": display_id, "title": title}
     if status := _enum(value.get("status"), TASK_STATUSES):
         out["status"] = status
+    if (custom := _int(value.get("custom_status_id"), 1, MAX_TASK_ID)) is not None:
+        out["custom_status_id"] = custom
     if link := clean_link(value.get("link")):
         out["link"] = link
     return out

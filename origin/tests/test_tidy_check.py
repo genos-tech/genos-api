@@ -5,6 +5,7 @@ answer changes, and that nothing of it is there while the switch is off.
 from __future__ import annotations
 
 import json
+import tracemalloc
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -15,7 +16,7 @@ from django.test.utils import CaptureQueriesContext, override_settings
 from rest_framework.test import APIClient
 
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
-from origin.models.project.prj_models import ProjectMaster
+from origin.models.project.prj_models import ProjectMaster, ProjectStatus
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.repeat_models import TaskRepeat
 from origin.models.task.task_activity_models import TaskActivity
@@ -392,6 +393,36 @@ class TestTheReport(TidyBase):
         self.assertEqual(
             same["detail"], f"Looks like the same work as {old.display_id} {old.title}"
         )
+
+    def test_the_second_task_keeps_its_custom_status(self):
+        old = self.make_task("Fix the login page on Safari")
+        custom = ProjectStatus.objects.create(
+            team=self.team, project=self.project, name="In QA", category="WIP"
+        )
+        TaskMaster.objects.filter(pk=old.pk).update(status="WIP", custom_status=custom)
+        self.make_task("Login page fix for Safari")
+        body = schedule_delivery.clean_report(self.run_tidy(project_id=self.pid), "tidy_check")
+        other = body["sections"][0]["items"][0]["other"]
+        self.assertEqual((other["status"], other["custom_status_id"]), ("WIP", custom.pk))
+
+    def test_a_very_long_chain_of_parents_takes_little_memory(self):
+        n = 6000
+        chain = [(i, None, i - 1 if i > 1 else None, False, "Open") for i in range(1, n + 1)]
+        tracemalloc.start()
+        try:
+            parents = project_tidy._parents(chain)
+            near = project_tidy._is_above(n - 50, n, parents)
+            far = project_tidy._is_above(n, 1, parents)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual((near, far), (True, False))
+        self.assertLess(peak, 20_000_000)
+
+    def test_a_loop_of_parents_ends(self):
+        parents = project_tidy._parents([(1, None, 2, False, "Open"), (2, None, 1, False, "Open")])
+        self.assertTrue(project_tidy._is_above(1, 2, parents))
+        self.assertFalse(project_tidy._is_above(3, 2, parents))
 
     def test_the_stored_report_keeps_what_the_card_needs(self):
         self.make_task("Fix the login page on Safari")

@@ -23,6 +23,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
+from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.label_acl import LabelAccess
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_scope import member_or_owned_projects
@@ -180,6 +181,13 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         display = readable[task.task_id].display_id
         return f"{display} {clip(task.title, 60)}" if task.title else display
 
+    custom_status = dict(
+        TaskMaster.objects.filter(
+            task_id__in=[f.other.task_id for f in findings if f.rule == SAME],
+            custom_status_id__isnull=False,
+        ).values_list("task_id", "custom_status_id")
+    )
+
     def line(finding: Finding) -> ReportItem:
         said = _said(finding, words, name_of)
         task = readable[finding.task.task_id]
@@ -197,6 +205,8 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
                 "status": other.status,
                 "link": links.task(other.task_id) or "",
             }
+            if (custom := custom_status.get(other.task_id)) is not None:
+                out["other"]["custom_status_id"] = custom
         return out
 
     total = len(findings)

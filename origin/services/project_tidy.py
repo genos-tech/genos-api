@@ -180,36 +180,41 @@ def _candidate_pairs(keys: dict[int, TitleKey]) -> Iterable[tuple[int, int]]:
                 yield other, task_id
 
 
-def _related(a: Row, b: Row, above: dict[int, set[int]]) -> bool:
+def _is_above(high: int, low: int, parents: dict[int, list[int]]) -> bool:
+    """`high` is somewhere above `low`. One walk per question and nothing kept: the ancestors of
+    every task of one long chain would take memory with the square of its length."""
+    seen: set[int] = set()
+    level = parents.get(low, [])
+    for _depth in range(task_ancestry.MAX_DEPTH):
+        if high in level:
+            return True
+        seen.update(level)
+        level = [p for task_id in level for p in parents.get(task_id, ()) if p not in seen]
+        if not level:
+            return False
+    return False
+
+
+def _related(a: Row, b: Row, parents: dict[int, list[int]]) -> bool:
     """One is somewhere above the other: a milestone and its first task often share a title."""
-    return b.task_id in above[a.task_id] or a.task_id in above[b.task_id]
+    return _is_above(a.task_id, b.task_id, parents) or _is_above(b.task_id, a.task_id, parents)
 
 
-def _above(rows: Iterable[tuple]) -> dict[int, set[int]]:
-    """Every task above each task, by the links `task_ancestry` walks."""
+def _parents(rows: Iterable[tuple]) -> dict[int, list[int]]:
+    """What stands directly above each task, by the links `task_ancestry` walks."""
     rows = list(rows)
-    parents: dict[int, list[int]] = {}
     backing = {r[1]: r[0] for r in rows if r[3] and r[1] is not None}
+    parents: dict[int, list[int]] = {}
     for task_id, milestone_id, parent_id, is_milestone, _status in rows:
         links = [parent_id, None if is_milestone else backing.get(milestone_id)]
         parents[task_id] = [p for p in links if p is not None]
-    out: dict[int, set[int]] = {}
-    for task_id in parents:
-        seen: set[int] = set()
-        stack = list(parents[task_id])
-        while stack:
-            above = stack.pop()
-            if above not in seen:
-                seen.add(above)
-                stack.extend(parents.get(above, ()))
-        out[task_id] = seen
-    return out
+    return parents
 
 
 def _same(
     rows: list[Row],
     open_ids: set[int],
-    above: dict[int, set[int]],
+    parents: dict[int, list[int]],
     closed_at: dict[int, datetime],
     meaning: float,
 ) -> list[Finding]:
@@ -247,11 +252,14 @@ def _same(
                 other.task_id not in open_ids or other.ts_created_at < closed_at[one.task_id]
             ):
                 return False
-        if _related(a, b, above):
+        if (
+            a.parent_task_id
+            and b.parent_task_id
+            and a.parent_task_id != b.parent_task_id
+            and min(keys[new].total, keys[old].total) < OTHER_PARENT_WORDS
+        ):
             return False
-        if a.parent_task_id and b.parent_task_id and a.parent_task_id != b.parent_task_id:
-            return min(keys[new].total, keys[old].total) >= OTHER_PARENT_WORDS
-        return True
+        return not _related(a, b, parents)
 
     kept = {pair: score for pair, score in scores.items() if counts(*pair)}
     if kept:
@@ -433,7 +441,7 @@ def check(
         _same(
             [r for r in rows if r.task_id in working_ids or r.status == "Closed"],
             working_ids,
-            _above(tree),
+            _parents(tree),
             closed_at,
             settings.TIDY_MEANING_MIN_SCORE if meaning is None else meaning,
         ),
