@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import timedelta
+from unittest import mock
 
 from django.core.cache import cache
 from django.test import override_settings
@@ -135,6 +136,22 @@ class WhoStartedTests(StarterBase):
         self.post_hook(webhook("participant_joined", rows[1].huddle, rows[1], sid="PA_again"))
         self.assertEqual(self.starter(chat), self.user.id)
 
+    def test_the_news_that_they_left_can_be_the_first_that_comes(self):
+        chat = self.make_chat(self.user, self.core)
+        answer = self.join(self.user, chat)
+        row = HuddleParticipant.objects.get(pk=answer.json()["participantId"])
+        now = int(time.time())
+        self.leave(row, joined=now - 20, at=now)
+        self.assertEqual(self.starter(chat), self.user.id)
+        self.assertEqual(HuddleStarterUsage.objects.get().seconds, 20)
+
+    def test_a_call_that_nobody_is_known_to_have_started_is_not_continued(self):
+        chat = self.make_chat(self.user, self.core)
+        self.everybody_left(self.enter(self.user, chat), self.enter(self.core, chat), seconds_ago=5)
+        Huddle.objects.filter(channel=chat).update(starter=None)
+        self.enter(self.core, chat, sid="PA_back", at=int(time.time()))
+        self.assertEqual(self.starter(chat), self.core.id)
+
     def test_after_a_minute_who_starts_again_is_the_starter(self):
         for kind in BOTH:
             with self.subTest(kind):
@@ -244,6 +261,26 @@ class LimitTests(StarterBase):
         self.assertFalse(self.open_huddles(chat).exists())
         self.leave(row)
         self.assertEqual(HuddleStarterUsage.objects.filter(starter=self.user2).count(), 0)
+
+    def test_a_call_somebody_else_started_again_during_the_pass_goes_on(self):
+        huddle = self.enter(self.user).huddle
+        self.spend(110)
+        self.runs(huddle, *((p, p.connection_sid, NOW) for p in huddle.participants.all()))
+        over = huddles.huddles_over_their_minutes
+
+        def then_another_starts_it(starters):
+            found = over(starters)
+            Huddle.objects.filter(pk=huddle.pk).update(starter=self.core)
+            return found
+
+        with mock.patch.object(
+            huddles, "huddles_over_their_minutes", side_effect=then_another_starts_it
+        ):
+            huddle_repair.repair()
+        self.assertTrue(self.open_huddles(self.chat).exists())
+        Huddle.objects.filter(pk=huddle.pk).update(starter=self.user)
+        huddle_repair.repair()
+        self.assertFalse(self.open_huddles(self.chat).exists())
 
     @override_settings(HUDDLES_TOTAL_MONTHLY_MINUTES=0)
     def test_the_total_is_still_the_last_limit(self):

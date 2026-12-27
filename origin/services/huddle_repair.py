@@ -132,11 +132,13 @@ def _repair(now, done: Repaired) -> None:
     # Read once, here: the age of a call and the use of a month only grow.
     too_long = now - timedelta(hours=settings.HUDDLES_MAX_CALL_HOURS)
     over = huddles.huddles_over_their_minutes({h.pk: starters[h.pk] for h in running})
-    to_end = {h.pk for h in running if h.started_at and h.started_at <= too_long} | over
+    too_old = {h.pk for h in running if h.started_at and h.started_at <= too_long}
+    to_end = too_old | over
 
     # Everything that takes a call to LiveKit, in no order: a pass that runs out of time does not
     # always skip the same rooms.
-    work = [lambda pk=pk: _close(pk, now, done) for pk in {*(set(rooms) - may_run), *to_end}]
+    work = [lambda pk=pk: _close(pk, now, done) for pk in {*(set(rooms) - may_run), *too_old}]
+    work += [lambda pk=pk: _close_if_still_over(pk, now, done) for pk in over - too_old]
     work += [
         lambda h=h: _check(h, rooms[h.pk], people.get(h.pk, {}), now, done)
         for h in running
@@ -161,6 +163,13 @@ def _close(huddle_id, now, done: Repaired) -> None:
     done.ended += had_one
     livekit.delete_room(f"{huddles.ROOM_PREFIX}{huddle_id}")
     done.rooms_closed += not had_one
+
+
+def _close_if_still_over(huddle_id, now, done: Repaired) -> None:
+    """Somebody else may have started the same huddle again since the pass began."""
+    whose = dict(Huddle.objects.filter(pk=huddle_id).values_list("pk", "starter_id"))
+    if huddles.huddles_over_their_minutes(whose):
+        _close(huddle_id, now, done)
 
 
 def _people_of(known) -> dict:

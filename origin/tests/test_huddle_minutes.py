@@ -215,15 +215,24 @@ class OutlivesTests(MinutesBase):
         self.assertFalse(HuddleStarterUsage.objects.exists())
         self.assertIsNone(Huddle.objects.get().starter_id)
 
-    def test_a_new_month_takes_the_persons_earlier_ones(self):
+    def test_deleting_the_starters_account_while_the_call_runs_leaves_nothing_of_them(self):
+        self.enter(self.user2)
+        row = self.enter(self.user)
+        delete_account(self.user2)
+        self.finish(row.huddle, at=NOW + 60)
+        self.assertIsNone(Huddle.objects.get().starter_id)
+        self.assertFalse(HuddleStarterUsage.objects.exists())
+        self.assertGreaterEqual(sum(self.used().values()), 60)
+
+    def test_a_new_month_takes_everybodys_earlier_ones(self):
         HuddleStarterUsage.objects.create(starter=self.user, month=date(2026, 5, 1), seconds=9)
         HuddleStarterUsage.objects.create(starter=self.user2, month=date(2026, 5, 1), seconds=9)
         now = int(time.time())
         with self.captureOnCommitCallbacks(execute=True):
             self.leave(self.enter(self.user, at=now), joined=now, at=now + 60)
         self.assertEqual(
-            list(HuddleStarterUsage.objects.values_list("starter", "month").order_by("month")),
-            [(self.user2.id, date(2026, 5, 1)), (self.user.id, huddles.month_start().date())],
+            list(HuddleStarterUsage.objects.values_list("starter", "month")),
+            [(self.user.id, huddles.month_start().date())],
         )
 
     def test_the_retention_period_of_huddles_keeps_it(self):

@@ -394,7 +394,7 @@ def _more_data(user) -> dict:
         },
     )
 
-    # What the calls they started used of their month (MIP-4074): one row, earlier months are not kept.
+    # What the calls they started used of their month (MIP-4074): one row; earlier months are not kept for long.
     huddle_minutes_used = [
         {"month": str(month), "seconds": seconds}
         for month, seconds in HuddleStarterUsage.objects.filter(starter=user).values_list(

@@ -239,9 +239,9 @@ def _anonymise_summaries(user_ids: list[str]) -> int:
 
 
 def _anonymise_huddles(user_ids: list[str], *, apply: bool = True) -> int:
-    """Ended calls no longer say that they started them (MIP-4074). One that still runs keeps its
-    starter, whose minutes limit it. That one, and a row somebody holds, is left to `prune`."""
-    theirs = Huddle.objects.filter(starter_id__in=user_ids, ended_at__isnull=False)
+    """Their calls no longer say who started them (MIP-4074). One that still runs goes on, and counts
+    for the total only. A row somebody holds is left to `prune`."""
+    theirs = Huddle.objects.filter(starter_id__in=user_ids)
     if not apply:
         return theirs.count()
     with transaction.atomic():

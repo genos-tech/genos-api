@@ -106,7 +106,7 @@ class HuddleUsage(models.Model):
 class HuddleStarterUsage(models.Model):
     """The seconds everybody spent, in one calendar month (UTC), in the huddles one person started, once
     they left: what that person's plan limits (MIP-4074). In any team. No chat and nobody else is named.
-    Earlier months are deleted when a new one begins (`huddles._forget_earlier_months`)."""
+    Earlier months go with the first call of a new one (`huddles._forget_earlier_months`)."""
 
     starter = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="huddle_starter_usage"

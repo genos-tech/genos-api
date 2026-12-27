@@ -512,15 +512,13 @@ def _save_spent(spent: Counter) -> None:
             model.objects.bulk_create([model(**{whose: pk}, month=month)], ignore_conflicts=True)
             row.update(seconds=F("seconds") + seconds)
             if model is HuddleStarterUsage:
-                _forget_earlier_months(pk)
+                _forget_earlier_months()
 
 
-def _forget_earlier_months(starter_id) -> None:
-    """How long somebody called in a month that is over is needed for nothing. After the commit, so that
-    no other row is locked with it."""
-    earlier = HuddleStarterUsage.objects.filter(
-        starter_id=starter_id, month__lt=month_start().date()
-    )
+def _forget_earlier_months() -> None:
+    """How long anybody's calls took in a month that is over is needed for nothing. After the commit, so
+    that no other row is locked with it."""
+    earlier = HuddleStarterUsage.objects.filter(month__lt=month_start().date())
     transaction.on_commit(lambda: earlier.delete(), robust=True)
 
 
@@ -567,7 +565,9 @@ def _whose_call(channel, user) -> tuple[uuid.UUID | None, bool]:
         return starter_id, False
     if not can_start(user.pk):
         raise _needs_plan()
-    was_in = calls.filter(user=user, left_at__gte=timezone.now() - COMES_BACK).order_by("-left_at")
+    since = timezone.now() - COMES_BACK
+    was_in = calls.filter(user=user, left_at__gte=since, huddle__starter__isnull=False)
+    was_in = was_in.order_by("-left_at")
     for starter_id in was_in.values_list("huddle__starter_id", flat=True)[:1]:
         # A call that ended because its starter's minutes did can go on at once, on somebody else's.
         if _has_minutes(starter_id):
@@ -842,6 +842,11 @@ def apply_connection(
         # A new connection. It took the call over from the one before, if that was still open.
         if row.present:
             spent += _spent(huddle, row, since)
+        # Before the time is counted: the news that they left can be the first that comes.
+        if row.starts:
+            if not huddle.participants.filter(present=True).exists():
+                huddle.starter_id = row.user_id
+            row.starts = False
         row.connection_sid, row.connected_at = sid, since
         row.joined_at = row.joined_at or since
         too_often = huddle_connections.came_too_often(row.user_id, since)
@@ -853,10 +858,6 @@ def apply_connection(
         spent += _spent(huddle, row, until)
     elif room_sid:
         huddle.room_sid = room_sid  # the room this person is in is the one that is open
-    if came and row.starts:
-        if not huddle.participants.filter(present=True).exists():
-            huddle.starter_id = row.user_id
-        row.starts = False
     row.present, row.left_at = came, until
     # Named fields: a row that account deletion removed meanwhile must not come back.
     row.save(
