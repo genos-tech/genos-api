@@ -380,18 +380,22 @@ class AClientCannotPlantOne(_Fixture):
             surface_type=5,
             entity_key="task:9",
             newly_mentioned_user_ids=[str(self.user3.id)],
-            meta={"taskId": self.task.task_id, "via": self.PLANTED},
+            meta={"taskId": self.task.task_id, "via": self.PLANTED, "quiet": True},
         )
         self.assertNotIn("via", Activity.objects.get(pk=row.pk).meta)
+        # Nor that nothing announces the row (MIP-4152).
+        self.assertNotIn("quiet", Activity.objects.get(pk=row.pk).meta)
         TaskMaster.objects.filter(task_id=self.task.task_id).update(assignee=self.user2)
         (row,) = v3_activity.create_surface_comment_activities(
             team_id=self.team.team_id,
             actor=self.user,
             surface_type=5,
             entity_key="comment-participant:9",
-            meta={"taskId": self.task.task_id, "via": self.PLANTED},
+            meta={"taskId": self.task.task_id, "via": self.PLANTED, "quiet": True},
         )
         self.assertNotIn("via", Activity.objects.get(pk=row.pk).meta)
+        # Nor that nothing announces the row (MIP-4152).
+        self.assertNotIn("quiet", Activity.objects.get(pk=row.pk).meta)
 
     def test_a_planted_via_is_dropped_even_when_the_real_write_is_a_connected_apps(self):
         # The write's own source wins over the client's claim.

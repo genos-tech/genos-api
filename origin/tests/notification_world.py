@@ -71,7 +71,6 @@ CHROME_MAC = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/143.0.0.0 Safari/537.36"
 )
-OLDER_PATH = "socket.io/message"
 BEAT = "/api/v2/user/presence/heartbeat/"
 CLAUDE = {"kind": "oauth", "app": "claude", "client_name": "Claude Code", "connection_id": "c1"}
 PASSWORD = "pass-12345-word"
@@ -370,45 +369,6 @@ class NotificationWorld(HuddleMixin, _AppBase):
                 (realtime_push.ACTIVITY_PATH, {"userId": row["recipientUserId"], "activity": row})
             )
 
-    def relay_task_reaction(self, answer) -> None:
-        """A reaction on a task comment is the one notification that genos-sockets still sends in
-        its older shape, to everybody on the project (`task_comment_reaction_handlers`)."""
-        self.assertEqual(answer.status_code, 201, answer.content)
-        row = json.loads(answer.content)
-        project, comment = int(row["projectId"]), int(row["comment_id"])
-        who = {"userId": str(AOI), "userName": row["senderName"], "avatarImgPath": ""}
-        reaction = {"emoji": row["reaction_emoji"], "sender": who, "tsSent": NOW}
-        words = "".join(p.get("text", "") for p in row["commentBody"][0]["content"])
-        self.told.append(
-            (
-                OLDER_PATH,
-                {
-                    "wsType": "activity",
-                    "activityId": f"2-4-{project}-0-{row['task']}{comment}",
-                    "activityType": 2,
-                    "chatType": 4,
-                    "chatId": project,
-                    "chatName": row.get("projectName") or "",
-                    "isThread": False,
-                    "threadId": 0,
-                    "messageId": comment,
-                    "messageUniqueKey": f"{project}-{row['task']}",
-                    "threadMessageUniqueKey": "",
-                    "taskId": int(row["task"]),
-                    "displayId": row.get("displayId"),
-                    "projectId": project,
-                    "projectName": row.get("projectName") or "",
-                    "firstLineContent": words,
-                    "latestReaction": reaction,
-                    "senderId": row["commentSenderId"],
-                    "senderName": row["senderName"],
-                    "reactions": [{"id": int(row["reaction_id"]), **reaction}],
-                    "tsSent": NOW,
-                    "isRead": False,
-                },
-            )
-        )
-
     def _live(self) -> list[dict]:
         """The live events that reach Mika's open page, by the names genos-sockets gives them."""
         events, mine = [], str(MIKA)
@@ -423,8 +383,6 @@ class NotificationWorld(HuddleMixin, _AppBase):
             elif path == realtime_push.HUDDLE_PATH:
                 data = {k: v for k, v in body.items() if k != "event"}
                 events.append({"event": body["event"], "data": data})
-            elif path == OLDER_PATH:
-                events.append({"event": "message", "data": body})
             elif path == realtime_push.HUDDLE_RING_PATH:
                 events.append({"event": "huddle.ring", "data": {"huddleId": body["huddleId"]}})
         if any(event["event"].startswith("huddle.") for event in events):
