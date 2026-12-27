@@ -54,14 +54,18 @@ from rest_framework.exceptions import APIException, Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.services import agent_calls
 from origin.services.archive import archived_project_response
+from origin.services.custom_fields import parse_stored_date
+from origin.services.hidden_scope import project_hidden_from
 from origin.services.milestone_service import sync_backing_task
 from origin.services.project_statuses import custom_status_ref
 from origin.services.session_auth import SessionJWTAuthentication
+from origin.services.task_collaborators import may_name_person
 from origin.services.task_create import CreateRefused, create_task, permit_create
 from origin.services.task_status_reason import (
     locked_status_change,
@@ -255,6 +259,16 @@ def _serialize_project(p: ProjectMaster) -> dict:
     }
 
 
+def _may_assign(project: ProjectMaster, user_id: str) -> bool:
+    """May this person be the assignee of a task in `project`? The app's own bar (its members, or
+    its team's: `may_name_person`), for a person who exists and can see the project."""
+    return (
+        CustomUser.objects.filter(id=user_id, is_deleted=False).exists()
+        and may_name_person(project, user_id)
+        and not project_hidden_from(project, user_id)
+    )
+
+
 def _serialize_task(t: TaskMaster) -> dict:
     return {
         "id": t.task_id,
@@ -431,6 +445,31 @@ class TaskListCreateView(PublicApiView):
         if message := status_value_error(request.data.get("status") or "Open"):
             return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
 
+        # MIP-4130: optional; absent, null and "" all mean none.
+        due_date = None
+        if request.data.get("due_date") not in (None, ""):
+            due_date = parse_stored_date(request.data.get("due_date"))
+            if due_date is None:
+                return Response(
+                    {"error": "due_date must be a date as YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        assignee_id = None
+        if request.data.get("assignee_id") not in (None, ""):
+            try:
+                assignee_id = str(uuid.UUID(str(request.data.get("assignee_id"))))
+            except ValueError:
+                return Response(
+                    {"error": "assignee_id must be a user id (a UUID)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # One answer for every reason, so a guessed id does not say whose account exists.
+            if not _may_assign(permit.project, assignee_id):
+                return Response(
+                    {"error": "assignee_id is not someone who can be assigned in this project."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         # MIP-4115: the key's owner's monthly number of tasks, as in the app. After the input checks,
         # so a wrong argument is a 400 also at the limit. No `Retry-After`: the wait can be weeks,
         # and many HTTP clients sleep for that header by themselves. `resets_at` says it instead.
@@ -453,6 +492,8 @@ class TaskListCreateView(PublicApiView):
                 # the task surfaces can render, and a null reporter would
                 # drop the task out of `can_access_task` for its own author.
                 "reporter": request.user,
+                "assignee_id": assignee_id,
+                "due_date": due_date,
             },
         )
         return Response(_serialize_task(task), status=status.HTTP_201_CREATED)

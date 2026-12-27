@@ -500,6 +500,15 @@ class BatchReadThrottle(WindowRateThrottle):
     scope = "batch_read"
 
 
+class TitleHintThrottle(WindowRateThrottle):
+    """`POST /api/v2/task/titleHint/`: one call each time somebody stops typing in the title of a
+    new task (MIP-4098). A title takes a few; over the limit the hint just does not come. The rate
+    is here for the reason `ClientPerfThrottle` gives."""
+
+    scope = "title_hint"
+    rate = "60/min"
+
+
 class ChangeFeedThrottle(WindowRateThrottle):
     """`GET /api/v2/changes/`, the "what changed?" poll (MIP-970).
 

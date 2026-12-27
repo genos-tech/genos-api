@@ -86,6 +86,114 @@ class TaskImportPureTests(BaseAPITestCase):
         self.assertEqual(ctx.exception.code, "too_many_rows")
 
 
+class TaskImportEncodingTests(BaseAPITestCase):
+    """MIP-4124: a file that is not UTF-8 comes in as written, or is refused. Never changed."""
+
+    def assert_intact(self, encoding, *texts):
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertEqual(task_import.decode(text.encode(encoding)), text)
+
+    def assert_refused(self, data):
+        with self.assertRaises(task_import.ImportError_) as ctx:
+            task_import.decode(data)
+        self.assertEqual(ctx.exception.code, "bad_encoding")
+
+    def test_a_european_excel_file_keeps_its_text(self):
+        # Shift-JIS reads several of these without an error, as kanji or half-width kana.
+        self.assert_intact(
+            "cp1252",
+            "title;due\nGröße für alle;x\n",
+            "title\nÄrger\n",
+            "title\nStraße\n",
+            "title\n§ 5\n",
+            "title\n€ 5\n",
+            "title\na\xa0b\n",
+            "title\nélément\n",
+            "title\nça va\n",
+            "title\nÄÖÜ\n",
+            "title\n„Gruß“ Fuß»\n",
+            "title\nPéter für\n",
+            "title,a\ndon’t,“Hello” – ‚Test‘\n",
+        )
+
+    def test_letters_the_two_european_code_pages_read_differently_are_refused(self):
+        for encoding, text in (
+            ("cp1252", "très"),
+            ("cp1252", "Jusqu’à 10"),
+            ("cp1252", "élève"),
+            ("cp1252", "naïve"),
+            ("cp1252", "mañana"),
+            ("cp1252", "Ångström"),
+            ("cp1250", "Příliš žluťoučký kůň"),
+            ("cp1250", "Łódź"),
+            ("cp1251", "Привет мир"),
+            ("cp1253", "Καλημέρα"),
+        ):
+            with self.subTest(text=text):
+                self.assert_refused(f"title\n{text}\n".encode(encoding))
+
+    def test_japanese_files_import_as_before(self):
+        self.assert_intact(
+            "cp932",
+            "タイトル,担当\n設計,a\n",
+            "title,priority\nA,高\nB,中\nC,低\n",
+            "title\nAPIの設計\n",
+            "title\n担当\n",
+            "title\nﾃｽﾄ結果\n",
+            "title\n① ～\n",
+            "title\nＡＢＣ\n",
+            "title\n髙橋さん\n",
+            "title\nAPIとWebhook\n",
+            "title\nWeb版\n",
+            "title\nA社\n",
+            "title\nX線\n",
+            "title\n1日超過\n",
+            "title,priority\nA,中\n",
+        )
+
+    def test_a_file_that_reads_two_ways_is_refused(self):
+        for encoding, text in (
+            ("cp1252", "‚Über uns"),  # also a kana
+            ("cp1252", "don’t"),  # also a kanji after `don`
+            ("cp932", "にDM"),  # also `‚ÉDM`
+            ("cp932", "PC用"),  # also `PC—p`
+            ("cp932", "A中"),  # also `A’†`
+        ):
+            with self.subTest(text=text):
+                self.assert_refused(f"title\n{text}\n".encode(encoding))
+
+    def test_utf8_with_a_broken_byte_is_refused(self):
+        for text in ("für alle", "“ok” ’s", "5 °C"):
+            with self.subTest(text=text):
+                self.assert_refused(f"title\n{text}\n".encode() + b"\xfc \n")
+
+
+class TaskImportDateOrderTests(BaseAPITestCase):
+    """MIP-4124: the day/month order of a `;` file's dates."""
+
+    def read(self, text, *others):
+        proven = task_import.proven_orders([text, *others])
+        value, warning = task_import.parse_date(
+            text, task_import.semicolon_file_order(text, proven)
+        )
+        return value.isoformat() if value else warning
+
+    def test_dotted_dates_are_day_first(self):
+        self.assertEqual(self.read("04.03.2026"), "2026-03-04")
+        self.assertEqual(self.read("4.3.26 09:00"), "2026-03-04")
+
+    def test_the_other_dates_of_the_file_settle_the_order(self):
+        self.assertEqual(self.read("04/03/2026", "25/03/2026"), "2026-03-04")
+        self.assertEqual(self.read("04/03/2026", "03/25/2026"), "2026-04-03")
+        self.assertEqual(self.read("04.03.2026", "03.25.2026"), "2026-04-03")
+
+    def test_what_nothing_settles_stays_ambiguous(self):
+        self.assertEqual(self.read("04/03/2026"), "date_ambiguous")
+        self.assertEqual(self.read("04-03-2026"), "date_ambiguous")
+        self.assertEqual(self.read("04.03.2026", "25.03.2026", "03.25.2026"), "date_ambiguous")
+
+
 class TaskImportApiCase(BaseAPITestCase):
     def setUp(self):
         super().setUp()
@@ -234,6 +342,59 @@ class TaskImportCommitTests(TaskImportApiCase):
         with mock.patch("origin.services.task_import.increment_usage") as inc:
             self.commit()
         self.assertEqual(inc.call_args.args[2], 5)
+
+
+class TaskImportEuropeanExcelTests(TaskImportApiCase):
+    """MIP-4124: `;`, a Windows code page and day-first dates, through the API."""
+
+    FILE = "title;due date;start date\nGröße prüfen;04.03.2026;01.03.2026\n".encode("cp1252")
+
+    def commit(self, content):
+        with mock.patch("origin.services.task_import.invalidate_project_tasks_cache"):
+            return self.post(COMMIT, "eu.csv", content=content)
+
+    def test_text_and_dates_arrive(self):
+        resp = self.commit(self.FILE)
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
+        task = TaskMaster.objects.get(project=self.project)
+        self.assertEqual(task.title, "Größe prüfen")
+        self.assertEqual(str(task.due_date), "2026-03-04")
+        self.assertEqual(str(task.start_date), "2026-03-01")
+
+    def test_a_comma_file_still_leaves_an_ambiguous_date_empty(self):
+        resp = self.post(PREVIEW, "a.csv", content=b"title,due date\nA,04.03.2026\n")
+        row = resp.data["rows"][0]
+        self.assertIsNone(row["due_date"])
+        self.assertEqual(row["warnings"][0]["code"], "date_ambiguous")
+
+    def test_an_unreadable_file_is_refused(self):
+        resp = self.post(PREVIEW, "fr.csv", content="title;x\ntrès;1\n".encode("cp1252"))
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.data["code"], "bad_encoding")
+
+    def test_reimport_creates_nothing(self):
+        self.commit(self.FILE)
+        self.assertEqual(self.commit(self.FILE).data["created"], 0)
+
+    def test_a_shorter_copy_of_the_file_creates_nothing(self):
+        self.commit(b"title;due date\nA;25/03/2026\nB;04/03/2026\n")
+        resp = self.commit(b"title;due date\nB;04/03/2026\n")
+        self.assertEqual((resp.data["created"], resp.data["skipped"]), (0, 1))
+
+    def test_rows_that_differ_only_in_an_ambiguous_date_are_two_rows(self):
+        self.commit(b"title;due date\nReport;04.03.2026\n")
+        self.assertEqual(self.commit(b"title;due date\nReport;05.04.2026\n").data["created"], 1)
+
+    def test_a_dated_row_is_not_taken_for_the_same_row_without_a_date(self):
+        self.commit(b"title;due date\nReport;\n")
+        self.assertEqual(self.commit(b"title;due date\nReport;05.04.2026\n").data["created"], 1)
+
+    def test_a_row_imported_when_its_date_was_left_empty_is_not_created_again(self):
+        content = b"title;due date\nA;04.03.2026\n"
+        with mock.patch.object(task_import, "semicolon_file_order", return_value=None):
+            self.commit(content)
+        resp = self.commit(content)
+        self.assertEqual((resp.data["created"], resp.data["skipped"]), (0, 1))
 
 
 class TaskImportGuardTests(TaskImportApiCase):

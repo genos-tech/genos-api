@@ -2840,6 +2840,9 @@ REPORT_AND_BLOCK_ENABLED = _env_on("REPORT_AND_BLOCK_ENABLED")
 # no task payload names a repeat, the runtime config does not name the feature and the tick makes no
 # task. Read by the web service and by `schedule-tick`; set both.
 TASK_REPEATS_ENABLED = _env_on("TASK_REPEATS_ENABLED")
+# The hint under the title of a new task that a very similar task exists (MIP-4098). Off until
+# TASK_TITLE_HINT_ENABLED: its route answers 404 and the runtime config does not name it.
+TASK_TITLE_HINT_ENABLED = _env_on("TASK_TITLE_HINT_ENABLED")
 # A report with one of these reasons (`ReportReason`) goes to Genos support at once, not to the
 # team's owner and editors: threats and sexual content (MIP-3629). Not an environment variable.
 REPORT_REASONS_TO_SUPPORT = ("hate", "sexual")
