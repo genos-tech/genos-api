@@ -26,11 +26,9 @@ from origin.services.v3_activity import (
 )
 
 # Push-specific defaults when the user has no explicit override. Every
-# activity-feed category defaults ON (the product intent is "all
-# activities web-notify"); presence + the per-category opt-out below are
-# what keep it from being noise. `reactions` has no coarse-group column
-# yet (no `enable_reactions` on NotificationPreference), so it is
-# fine-category-only — still default ON.
+# activity-feed category but `reactions` defaults ON (the product intent is
+# "all activities web-notify"); presence + the per-category opt-out below are
+# what keep it from being noise.
 _PUSH_DEFAULTS = {
     "mention_chat": True,
     "mention_thread": True,
@@ -45,7 +43,9 @@ _PUSH_DEFAULTS = {
     # A task or milestone you are assigned or reported was closed (MIP-3057), with a switch of
     # its own (MIP-3072) under the same group as the task's comments.
     "task_closed": True,
-    "reactions": True,
+    # Off until the person turns it on, as the web app's message for it is (MIP-4120): one switch
+    # for both, in Settings > Notifications. The Activity feed has the reaction either way.
+    "reactions": False,
     "inbox": True,
     # Plain (non-mention) messages in any chat. Default ON per the product
     # decision to notify on all messages; presence + per-chat mute
@@ -82,8 +82,7 @@ _PUSH_DEFAULTS = {
 # (back-compat with an older client that flipped the whole group off).
 # Surface mentions (task body / notes) are still "mentions" and ride the
 # same `enable_mentions` coarse toggle. `reactions` is intentionally
-# absent — no coarse column exists, so it falls through to the
-# fine-category / default check only.
+# absent: its own switch is the only one above it.
 _COARSE_FIELD = {
     "mention_chat": "enable_mentions",
     "mention_thread": "enable_mentions",

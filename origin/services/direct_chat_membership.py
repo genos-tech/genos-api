@@ -204,6 +204,11 @@ def openable_team_id(user_id, team_id):
     on several or none (a count across every team of theirs)."""
     if not departures([user_id], [team_id]):
         return team_id
+    return only_team_id(user_id)
+
+
+def only_team_id(user_id) -> str | None:
+    """The one live team of a person who is on one; None for several or none."""
     teams = _live_teams([user_id])[str(user_id)]
     return next(iter(teams)) if len(teams) == 1 else None
 

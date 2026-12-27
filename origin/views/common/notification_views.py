@@ -102,11 +102,20 @@ class PresenceHeartbeatView(AuthenticatedAPIView):
     skip a sidebar row for someone already reading it. Sent on the same
     beat, plus an extra beat whenever the surface changes, so navigating
     between chats retracts the old claim promptly.
+
+    A beat from a computer also keeps the person's iPhone quiet (MIP-4121).
+    A browser linked to the Mac app is one, also Safari, whose name alone
+    does not tell a Mac from an iPad.
     """
 
     def post(self, request):
         device_id = str(request.data.get("device_id") or "")[:64]
-        presence.mark_beat(request.user.id, request.data.get("surface") or "", device_id)
+        computer = presence.is_computer(
+            request.META.get("HTTP_USER_AGENT")
+        ) or device_id in linked_app.links_of(request.user)
+        presence.mark_beat(
+            request.user.id, request.data.get("surface") or "", device_id, computer=computer
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def delete(self, request):

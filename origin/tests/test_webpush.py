@@ -78,8 +78,24 @@ class ShouldPushTests(BaseAPITestCase):
         self.assertTrue(should_push(self.user2.id, "mention_chat"))
 
     def test_new_categories_default_on(self):
-        for cat in ("mention_task", "mention_note", "task_comments", "comments", "reactions"):
+        for cat in ("mention_task", "mention_note", "task_comments", "comments"):
             self.assertTrue(should_push(self.user2.id, cat), cat)
+
+    def test_reactions_are_off_until_the_person_turns_them_on(self):
+        self.assertFalse(should_push(self.user2.id, "reactions"))
+        prefs = NotificationPreference.objects.create(user=self.user2)
+        self.assertFalse(should_push(self.user2.id, "reactions"))
+        # A choice that was stored before the default changed is kept.
+        for choice in (True, False):
+            prefs.category_settings = {"reactions": choice}
+            prefs.save()
+            self.assertIs(should_push(self.user2.id, "reactions"), choice)
+
+    def test_the_email_switch_for_reactions_does_not_turn_the_push_on(self):
+        NotificationPreference.objects.create(
+            user=self.user2, category_settings={"email:reactions": True}
+        )
+        self.assertFalse(should_push(self.user2.id, "reactions"))
 
     def test_task_comments_coarse_gate(self):
         NotificationPreference.objects.create(user=self.user2, enable_task_comments=False)
@@ -103,7 +119,9 @@ class ShouldPushTests(BaseAPITestCase):
     def test_reactions_have_no_coarse_gate(self):
         # No `enable_reactions` column exists; only the fine category /
         # default applies (master + push_enabled still hard-gate).
-        NotificationPreference.objects.create(user=self.user2, enable_mentions=False)
+        NotificationPreference.objects.create(
+            user=self.user2, enable_mentions=False, category_settings={"reactions": True}
+        )
         self.assertTrue(should_push(self.user2.id, "reactions"))
 
 
@@ -624,6 +642,9 @@ class DispatchTests(BaseAPITestCase):
         # Reactions now push (they used to be dropped by the MENTION-only
         # filter — the gap this backbone closes).
         self._sub(self.user2)
+        NotificationPreference.objects.create(
+            user=self.user2, category_settings={"reactions": True}
+        )
         act = self._activity(self.user2, ActivityType.REACTION, meta={"emoji": "👍"})
         send = self._run([act])
         send.assert_called_once()
