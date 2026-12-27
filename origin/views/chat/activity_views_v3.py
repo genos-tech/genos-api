@@ -33,8 +33,8 @@ import json
 import uuid
 from datetime import datetime, timedelta
 
-from django.db.models import Prefetch, Q, TextField
-from django.db.models.functions import Cast
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery, TextField, Value
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -59,8 +59,14 @@ from origin.services.activity_minimal_card import (
 from origin.services.activity_surface_access import (
     COVERED_SURFACES,
     unreadable_surface_activity_ids,
+    unreadable_surface_activity_ids_of,
 )
-from origin.services.channel_scope import chat_member_q, team_activity_q
+from origin.services.channel_scope import (
+    chat_member_q,
+    team_activity_of_reader_q,
+    team_activity_q,
+)
+from origin.services.unread_badge import reader_ref
 from origin.services.v3_activity import (
     LINE_EDITED_TS,
     SURFACE_CHAT_NOTE,
@@ -386,12 +392,17 @@ def _readable_channel_ids(user_id):
     return Channel.objects.filter(chat_member_q(user_id), is_deleted=False).values("id")
 
 
+def _open_to_reader_q(readable, task_kept) -> Q:
+    """A row of no chat, of a chat its reader may read, or of a task they may open."""
+    return Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept)
+
+
 def _held_rows(user_id, narrowing, *, readable, task_kept, lost_ids, blocked, start):
     """Every row the feed lists from `start` on, under its access rules."""
     return block_effects.not_from(
         Activity.objects.filter(
             narrowing,
-            Q(channel_id__isnull=True) | Q(channel_id__in=readable) | Q(id__in=task_kept),
+            _open_to_reader_q(readable, task_kept),
             recipient_id=user_id,
             ts_created_at__gte=start,
         ),
@@ -400,36 +411,60 @@ def _held_rows(user_id, narrowing, *, readable, task_kept, lost_ids, blocked, st
     ).exclude(id__in=lost_ids)
 
 
-def unread_feed_count(user_id, team_id: str) -> int:
-    """The unread rows of `user_id`'s feed for `team_id` as the phone app counts them: the
+def unread_feed_counts(user_ids, team_id: str, *, blocks: bool) -> dict[str, int]:
+    """The unread rows of each user's feed for `team_id` as the phone app counts them: the
     `unread_ids` of `?read_state=1`, without the plain chat messages (the app drops them, its chat
     list counts those). The access rules are judged over the unread rows only. (The list names no
-    ids above `_MAX_LISTED_IDS`; this still counts.)"""
-    narrowing = team_activity_q(team_id, user_id)
+    ids above `_MAX_LISTED_IDS`; this still counts.) `blocks`: whether any of them blocks
+    somebody.
+
+    The number of queries does not depend on the number of rows or people."""
     start = timezone.now() - timedelta(days=_DEFAULT_SINCE_DAYS)
+    # What is lost or kept is looked for first, over everybody's unread rows; the count below
+    # narrows them to the team's feed (`team_activity_q`).
     unread = Activity.objects.filter(
-        narrowing, recipient_id=user_id, is_read=False, ts_created_at__gte=start
+        recipient_id__in=user_ids, is_read=False, ts_created_at__gte=start
     )
-    readable = _readable_channel_ids(user_id)
-    lost_ids = unreadable_surface_activity_ids(
-        user_id,
-        unread.filter(surface_type__in=COVERED_SURFACES).values_list("id", "surface_type", "meta"),
+    # An activity row has one recipient, so what is lost or kept can be one set for everybody.
+    lost_ids = unreadable_surface_activity_ids_of(
+        # A row of a task or a note has no chat, so it is of the team it is filed under.
+        unread.filter(team_id=team_id, surface_type__in=COVERED_SURFACES).values_list(
+            "id", "recipient_id", "surface_type", "meta"
+        )
+    )
+    in_readable_chat = Exists(
+        _readable_channel_ids(OuterRef(OuterRef("recipient_id"))).filter(pk=OuterRef("channel_id"))
     )
     task_kept = task_readable_row_ids(
-        user_id,
-        unread.filter(~Q(channel_id__in=readable), channel_id__isnull=False),
+        user_ids,
+        # Task rows are of project chats, which are listed by the team they are filed under.
+        unread.filter(~in_readable_chat, team_id=team_id, channel_id__isnull=False),
         limit=_MAX_TOMBSTONES,
     )
-    rows = _held_rows(
-        user_id,
-        narrowing,
-        readable=readable,
-        task_kept=task_kept,
-        lost_ids=lost_ids,
-        blocked=block_effects.blocked_ids(user_id),
-        start=start,
+    # `_held_rows`, of the user of the query around it.
+    rows = Activity.objects.filter(
+        team_activity_of_reader_q(team_id, reader_ref(2)),
+        _open_to_reader_q(_readable_channel_ids(reader_ref(3)), task_kept),
+        recipient_id=reader_ref(1),
+        is_read=False,
+        ts_created_at__gte=start,
+    ).exclude(id__in=lost_ids)
+    if blocks:
+        rows = rows.exclude(block_effects.blocked_by(reader_ref(2), "actor_id"))
+    total = (
+        rows.exclude(activity_type=ActivityType.MESSAGE)
+        .order_by()
+        .values(_all=Value(1))
+        .annotate(_total=Count("pk"))
+        .values("_total")
     )
-    return rows.filter(is_read=False).exclude(activity_type=ActivityType.MESSAGE).count()
+    counts = (
+        CustomUser.objects.filter(id__in=user_ids)
+        .annotate(_feed=Coalesce(Subquery(total), 0))
+        .order_by()
+        .values_list("id", "_feed")
+    )
+    return {str(user_id): n for user_id, n in counts}
 
 
 class ActivityListView(AuthenticatedAPIView):
@@ -549,7 +584,7 @@ class ActivityListView(AuthenticatedAPIView):
         # such a chat is kept. Over the feed's whole window on every page: a delta's later page
         # re-serves rows older than `since` (below).
         task_kept = task_readable_row_ids(
-            request.user.id,
+            [request.user.id],
             Activity.objects.filter(
                 narrowing,
                 ~Q(channel_id__in=readable),
