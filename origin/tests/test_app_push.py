@@ -951,13 +951,13 @@ class PhonePushTests(PhonePushBase):
         words = self.of_team(left, kind=ChannelKind.DM)
         self.assertEqual((words["team"], words["subtitle"]), (str(self.team.team_id), ""))
 
-    def test_a_reply_opens_its_thread_on_the_phone_only(self):
+    def test_a_reply_opens_its_thread_on_the_phone_and_in_the_browser(self):
         root = uuid.UUID(int=9)
         self.browser("https://fcm.googleapis.com/x")
         self.push(self.message(root=root))
-        chat = f"/workspace/chat/gm/{uuid.UUID(int=7)}"
-        self.assertEqual(opened(self.phones[0]["payload"])["url"], f"{chat}/thread/{root}")
-        self.assertEqual(self.web[0]["payload"]["url"], chat)
+        thread = f"/workspace/chat/gm/{uuid.UUID(int=7)}/thread/{root}"
+        self.assertEqual(opened(self.phones[0]["payload"])["url"], thread)
+        self.assertEqual(self.web[0]["payload"]["url"], thread)
 
     def test_the_icon_says_what_the_server_counts(self):
         # The app's number for the phone, the web app's for the browser (MIP-3487).

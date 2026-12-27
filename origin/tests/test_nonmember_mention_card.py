@@ -292,7 +292,8 @@ class CommentMentionTests(Cards):
         self.assertEqual(message["metadata"]["taskCommentId"], 1)
         self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you")
         self.assertIn(COMMENT_TEXT, pushes[cid]["body"])
-        self.assertIn("/workspace/chat/pm/", pushes[cid]["url"])
+        task = f"/workspace/tasks/project/{self.project.project_id}/task/{self.task.task_id}"
+        self.assertEqual(pushes[cid]["url"], f"{task}/comment/1")
         self.assertEqual(emails[cid][0].url, pushes[cid]["url"])
 
     def test_an_assignee_who_is_not_on_the_project_gets_the_full_card(self):
