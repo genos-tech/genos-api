@@ -3,7 +3,7 @@
   In the browser
     GET  /api/v2/oauth/app/{provider}/start/     open the provider (login: the app's parameters in
                                                  the query; connect: a `ticket`)
-    GET  /api/v2/oauth/app/return-address/       which https return the Mac app may use (MIP-4061)
+    GET  /api/v2/oauth/app/return-address/       which https return each app may use (MIP-4061)
     GET  /api/v2/oauth/app/pending/              what the page `/oauth/app` has to ask
     POST /api/v2/oauth/app/decision/             Continue or Cancel; answers the app's address
 
@@ -72,8 +72,8 @@ CONNECT_PROVIDERS = ("google", "github")
 
 # The page's own words for "this link cannot start anything".
 BAD_REQUEST_REASON = "app_request_invalid"
-# A Mac app that does not use the https return yet, while it is required (MIP-4061).
-UPDATE_MAC_REASON = "update_mac_app"
+# An app that does not use the https return yet, while it is required (MIP-4061, MIP-4112).
+UPDATE_REASONS = {app_signin.DESKTOP: "update_mac_app", app_signin.PHONE: "update_phone_app"}
 
 
 class AppSignInStartThrottle(AuthThrottle):
@@ -214,9 +214,9 @@ def _record_login_failed(request: Request, grant, reason: str) -> None:
 # ---- in the browser ----------------------------------------------------------------------------
 
 
-def _refuse_old_mac_return(request: Request, app: app_signin.AppRequest) -> None:
-    if app_signin.is_old_mac_return(app, request.META.get("HTTP_USER_AGENT", "")):
-        raise app_signin.AppRequestError(UPDATE_MAC_REASON)
+def _refuse_old_return(request: Request, app: app_signin.AppRequest) -> None:
+    if app_signin.is_old_return(app, request.META.get("HTTP_USER_AGENT", "")):
+        raise app_signin.AppRequestError(UPDATE_REASONS[app.client_id])
 
 
 class AppSignInStartView(AnonymousAppSignInView):
@@ -236,7 +236,8 @@ class AppSignInStartView(AnonymousAppSignInView):
                 url = self._login_url(request, provider_name, bind)
         except app_signin.AppRequestError as exc:
             logger.warning("app sign-in not started: %s", exc.reason)
-            reason = UPDATE_MAC_REASON if exc.reason == UPDATE_MAC_REASON else BAD_REQUEST_REASON
+            shown = exc.reason in UPDATE_REASONS.values()
+            reason = exc.reason if shown else BAD_REQUEST_REASON
             return HttpResponseRedirect(app_page_url(reason=reason))
         except github_app_link.LinkError:
             return HttpResponseRedirect(app_page_url(reason="team_not_allowed"))
@@ -247,7 +248,7 @@ class AppSignInStartView(AnonymousAppSignInView):
     @staticmethod
     def _login_url(request: Request, provider_name: str, bind: str) -> str:
         app = app_signin.parse_app_request(request.GET)
-        _refuse_old_mac_return(request, app)
+        _refuse_old_return(request, app)
         if _session_maker(app.client_id) is None:
             raise app_signin.AppRequestError("app_not_available")
         if provider_name not in LOGIN_PROVIDERS or not _provider_ready(provider_name):
@@ -277,7 +278,7 @@ class AppSignInStartView(AnonymousAppSignInView):
         if user is None or not _provider_ready(provider_name):
             raise app_signin.AppRequestError("ticket_invalid")
         app = app_signin.AppRequest(**ticket["app"])
-        _refuse_old_mac_return(request, app)
+        _refuse_old_return(request, app)
         team = None
         if provider_name == "github_app":
             team = github_app_link.resolve_link_team(user, ticket.get("team_id"))
@@ -379,13 +380,18 @@ def _shown_provider(provider_name: str) -> str:
 
 
 class AppSignInReturnAddressView(AnonymousAppSignInView):
-    """Which https return the Mac app may use: null while it is switched off, and the app then
-    uses its own address form. The same answer for everyone."""
+    """Which https return the Mac app and the phone app may use: null while it is switched off, and
+    the app then uses its own address form. The same answer for everyone."""
 
     throttle_classes = [AppSignInPageThrottle]
 
     def get(self, request: Request):
-        return Response({"mac": app_signin.MAC_RETURN_URI if app_signin.mac_return() else None})
+        return Response(
+            {
+                "mac": app_signin.offered_return(app_signin.DESKTOP),
+                "phone": app_signin.offered_return(app_signin.PHONE),
+            }
+        )
 
 
 class AppSignInExchangeView(AnonymousAppSignInView):

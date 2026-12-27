@@ -39,7 +39,7 @@ class _Mac(_Base):
 class OffTests(_Mac):
     def test_off_is_the_default(self):
         response = self.offered()
-        self.assertEqual((response.status_code, response.data), (200, {"mac": None}))
+        self.assertEqual((response.status_code, response.data), (200, {"mac": None, "phone": None}))
         self.assertEqual(response["Cache-Control"], "no-store")
 
     def test_off_the_https_address_is_not_accepted(self):
@@ -50,14 +50,14 @@ class OffTests(_Mac):
 
     @override_settings(APP_SIGNIN_MAC_RETURN="yes please")
     def test_an_unknown_value_is_off(self):
-        self.assertEqual(self.offered().data, {"mac": None})
+        self.assertEqual(self.offered().data, {"mac": None, "phone": None})
         self.assertNotStarted(self.browse(Attempt(OVER_HTTPS), MAC))
 
 
 @override_settings(APP_SIGNIN_MAC_RETURN="on")
 class OfferedTests(_Mac):
     def test_the_address_is_named_to_anyone(self):
-        self.assertEqual(self.offered().data, {"mac": HTTPS})
+        self.assertEqual(self.offered().data, {"mac": HTTPS, "phone": None})
 
     def test_a_sign_in_returns_over_https_and_opens_a_session(self):
         attempt = Attempt(OVER_HTTPS)
@@ -106,7 +106,7 @@ class RequiredTests(_Mac):
         self.assertToldToUpdate(self.browse(Attempt(), MAC))
 
     def test_a_mac_app_that_uses_https_signs_in(self):
-        self.assertEqual(self.offered().data, {"mac": HTTPS})
+        self.assertEqual(self.offered().data, {"mac": HTTPS, "phone": None})
         self.assertStarted(self.browse(Attempt(OVER_HTTPS), MAC))
 
     def test_windows_and_linux_keep_the_address_form(self):
