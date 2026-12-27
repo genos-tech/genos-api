@@ -817,6 +817,10 @@ def deliver(
     }
     if run_at is not None:
         optionals["run_at"] = _run_key(run_at)
+        if schedule.deliver_push:
+            # The open app shows its message on the same choice as the push (MIP-4120). Not for a
+            # run by hand: "Run now" says itself that the report is ready.
+            optionals["notify"] = True
     # What this report showed, for the next one to hold back what did not change (MIP-1211).
     # In `item_optionals`, not `item_body`: it is bookkeeping, and the body is what a model reads.
     if seen := clean_seen(report.get("seen")):

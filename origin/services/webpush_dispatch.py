@@ -75,9 +75,10 @@ _app_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apns")
 
 _PREVIEW_MAX = 140
 
-# What the Mac app's page does not raise by itself, so a running app is handed it with no linked
-# browser (MIP-3666): reactions, the Inbox items the server files, and an AI answer asked for
-# elsewhere. The page hears the rest live and raises its own card.
+# What a running Mac app is handed with no linked browser (MIP-3666), because its page may not raise
+# it by itself: an AI answer asked for elsewhere, and, in a page from before MIP-4120, reactions and
+# the Inbox items the server files. A page that raised the card already knows it by its tag or its
+# activity and stays quiet. The page hears the rest live.
 APP_CARD_CATEGORIES = frozenset({"reactions", "inbox", "agent_run_done"})
 
 

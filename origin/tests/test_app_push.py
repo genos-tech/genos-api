@@ -780,8 +780,8 @@ class PhonePushTests(_AppBase):
     def test_where_is_said_when_the_title_does_not(self):
         webpush_dispatch._queue_push(
             recipient_id=self.user.id,
-            category="reactions",
-            title="Aoi reacted",
+            category="task_comments",
+            title="Aoi commented",
             body="",
             url="/",
             tag="x",
@@ -915,8 +915,8 @@ class PhonePushTests(_AppBase):
         self.assertEqual((direct["team"], direct["subtitle"]), (str(other.team_id), ""))
         webpush_dispatch._queue_push(
             recipient_id=self.user.id,
-            category="reactions",
-            title="Aoi reacted",
+            category="task_comments",
+            title="Aoi commented",
             body="",
             url="/",
             tag="x",
