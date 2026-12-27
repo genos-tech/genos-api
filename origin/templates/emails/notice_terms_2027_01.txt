@@ -1,0 +1,41 @@
+{# DRAFT: not approved by Ken. Nothing sends it unless `send_service_notice --apply` is run. #}Genos をご利用いただきありがとうございます。
+
+利用規約とプライバシーポリシーを改定し、コミュニティルールを新しく設けます。2027年1月3日から適用します。
+
+主な変更
+
+・メッセージ、コメント、ノート、他の利用者、AIアシスタントの回答を通報できるようになります。他の利用者をブロックすることもできます。
+
+・メッセージやコメントが送信される前に、詐欺ページへのリンク、危険な種類のファイル、短いリストに定めた語句が含まれていないかを、当社のサーバーで自動で確認します。保存するのは件数のみで、本文は保存しません。
+
+・通報された内容の写しは、対応の完了から90日後に削除します。
+
+・本サービスを利用できるのは、16歳以上の方です。
+
+利用規約 https://genosai.dev/terms
+プライバシーポリシー https://genosai.dev/privacy
+コミュニティルール https://genosai.dev/community-rules
+
+ご質問は genos.support@genosai.dev までご連絡ください。
+
+----------------------------------------
+
+Thank you for using Genos.
+
+We are changing our Terms of Service and Privacy Policy, and adding Community Rules. They apply from January 3, 2027.
+
+What changes
+
+- You can report a message, a comment, a note, another user or an answer of the AI assistant. You can also block another user.
+
+- Before a message or comment is sent, our server checks it automatically for links to scam pages, dangerous types of files and the words on a short list. We store only a count, not the text.
+
+- The copy of something reported is deleted 90 days after the report was answered.
+
+- You must be at least 16 years old to use Genos.
+
+Terms https://genosai.dev/terms
+Privacy Policy https://genosai.dev/privacy
+Community Rules https://genosai.dev/community-rules
+
+Questions? Write to genos.support@genosai.dev.
