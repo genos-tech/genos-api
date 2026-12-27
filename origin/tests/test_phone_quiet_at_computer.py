@@ -8,6 +8,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from origin.models.common.notification_models import AppPushDevice, PushSubscription
+from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import (
     app_push_message,
     presence,
@@ -132,7 +133,6 @@ class PhoneQuietAtComputerTests(PhonePushBase):
             "mention_task",
             "thread_replies",
             "comments",
-            "inbox",
             "ai_app_task_created",
         ):
             with self.subTest(category):
@@ -140,6 +140,20 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         self.phones.clear()
         self.push()
         self.assertEqual(self.notified(), 0)
+
+    def test_an_inbox_item_is_held_back_only_when_the_computer_surely_shows_it(self):
+        # The page lists the Inbox of the team it has open, and a person on one team has that one.
+        self.beat()
+        mine = {"category": "inbox", "team_id": self.team.team_id}
+        self.assertQuiet(**mine)
+        self.assertRings(category="inbox")
+        other = TeamMaster.objects.create(
+            team_name="Kiosk Works", team_email="kiosk@example.com", owner=self.user2
+        )
+        self.assertRings(category="inbox", team_id=other.team_id)
+        TeamMembers.objects.create(team=other, attendee=self.user)
+        self.assertRings(**mine)
+        self.assertQuiet(category="comments", team_id=other.team_id)
 
     def test_a_phone_or_an_ipad_in_use_does_not(self):
         for user_agent in NOT_SURELY_COMPUTERS.values():

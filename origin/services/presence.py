@@ -91,12 +91,16 @@ def _visible_entries(user_id, device_id) -> dict:
 # on a Mac. Left out, because their names do not tell a computer from a tablet:
 # Safari on a "Macintosh" (what an iPad says too) and "Linux" (an Android tablet
 # that asks for desktop pages). There the phone rings as before.
-_COMPUTER = re.compile(r"Windows NT|\bCrOS\b|Macintosh.*\b(?:Chrome|Firefox)/")
+_COMPUTER = re.compile(r"Windows NT|\bCrOS\b")
+_MAC_ONLY_BROWSER = re.compile(r"\b(?:Chrome|Firefox)/")
 
 
 def is_computer(user_agent: str | None) -> bool:
     """True when this User-Agent can only be a computer's."""
-    return bool(_COMPUTER.search((user_agent or "")[:512]))
+    said = (user_agent or "")[:512]
+    if "Macintosh" in said:
+        return bool(_MAC_ONLY_BROWSER.search(said))
+    return bool(_COMPUTER.search(said))
 
 
 def _computer_key(user_id) -> str:

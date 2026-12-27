@@ -49,7 +49,7 @@ from origin.services.activity_minimal_card import (
 from origin.services.apns_sender import apns_configured, send_app_push, send_ring
 from origin.services.app_badge import app_badge_total
 from origin.services.app_push_message import compose, compose_number, compose_ring
-from origin.services.direct_chat_membership import openable_team_id
+from origin.services.direct_chat_membership import only_team_id, openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
@@ -495,8 +495,10 @@ def _queue_push(
     as the web app's own notices do. An iPhone that has both the app and the
     installed web app gets the app's only. While Genos is in use on a computer,
     neither gets anything but the number on the app's icon (MIP-4121), unless the
-    app is in front too; a call and ``"ignore"`` come as always. `place` (where it happened) and
-    `message` (for a reply's thread) are for the phones.
+    app is in front too, or the computer may not show it
+    (`_maybe_not_on_that_screen`); a call and ``"ignore"`` come as always.
+    `place` (where it happened) and `message` (for a reply's thread) are for the
+    phones.
 
     `presence_scope` chooses how a tab in use (Genos is the active window there, MIP-3654)
     silences this push:
@@ -586,6 +588,7 @@ def _queue_push(
         and not is_call
         and (phones or any(_is_iphone_web_push(s) for s in subs))
         and presence.is_computer_in_use(recipient_id)
+        and not _maybe_not_on_that_screen(recipient_id, category, team_id)
     ):
         # The phone in their hand still gets it: the open app shows it as its own banner.
         in_hand = [
@@ -748,6 +751,12 @@ def _queue_app_pushes(
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
+
+
+def _maybe_not_on_that_screen(user_id: str, category: str, team_id) -> bool:
+    """The page shows a new Inbox item only of the team it has open, and does not say which one that
+    is. So for somebody on several teams the phone keeps telling about Inbox items."""
+    return category == "inbox" and (not team_id or only_team_id(user_id) != str(team_id))
 
 
 def _queue_app_numbers(user_id: str, phones, message) -> None:
