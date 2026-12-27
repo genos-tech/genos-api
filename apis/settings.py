@@ -599,6 +599,7 @@ REST_FRAMEWORK = {
         "agent_summary": os.environ.get("THROTTLE_AGENT_SUMMARY", "60/min"),
         "agent_undo": os.environ.get("THROTTLE_AGENT_UNDO", "30/min"),
         "export": os.environ.get("THROTTLE_EXPORT", "5/hour"),
+        "task_export": os.environ.get("THROTTLE_TASK_EXPORT", "5/hour"),
         "automation_dry_run": os.environ.get("THROTTLE_AUTOMATION_DRY_RUN", "30/min"),
         # In addresses, not requests: one request can carry 50.
         "invite": os.environ.get("THROTTLE_INVITE", "200/hour"),
@@ -2824,6 +2825,10 @@ APP_BROWSER_SIGNIN_ENABLED = _env_on("APP_BROWSER_SIGNIN_ENABLED")
 #   so an older Mac app is told to update. Windows and Linux are not affected.
 # Any other value is off.
 APP_SIGNIN_MAC_RETURN = os.environ.get("APP_SIGNIN_MAC_RETURN", "").strip().lower()
+# The same for the phone app, on its own (MIP-4112). "required" refuses the phone app's own address
+# form in every browser: an app that cannot use https (iOS before 17.4, or an older build) is told
+# to update.
+APP_SIGNIN_PHONE_RETURN = os.environ.get("APP_SIGNIN_PHONE_RETURN", "").strip().lower()
 # Chat drafts from connected apps (MIP-3525). Off until CHAT_DRAFTS_ENABLED: the draft routes
 # answer 404 and the runtime config does not name the feature. Erasing runs either way.
 CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")

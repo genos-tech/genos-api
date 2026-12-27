@@ -423,6 +423,18 @@ def project_layout(
     return blocks, work.hidden
 
 
+def my_tasks(ctx: ToolContext, projects: Iterable[int]):
+    """The tasks assigned to the member in `projects`."""
+    return TaskMaster.objects.filter(
+        team_id=ctx.team_id,
+        project_id__in=projects,
+        assignee_id=ctx.user_id,
+        is_deleted=False,
+        is_init_task=False,
+        is_milestone=False,
+    )
+
+
 def mine_layout(
     ctx: ToolContext,
     summary: dict[str, Any],
@@ -458,14 +470,7 @@ def mine_layout(
         "unit": trend["unit"],
         "points": [{"label": p["label"], "closed": p["closed"]} for p in trend["points"]],
     }
-    mine = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
-        project_id__in=projects,
-        assignee_id=ctx.user_id,
-        is_deleted=False,
-        is_init_task=False,
-        is_milestone=False,
-    )
+    mine = my_tasks(ctx, projects)
     work = Open(ctx, statuses_of(mine, rule_of(projects, ctx.team_id)), readers)
     blocks: list[dict[str, Any]] = [headline]
     if work.tasks:

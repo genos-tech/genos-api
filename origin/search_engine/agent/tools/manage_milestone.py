@@ -91,6 +91,7 @@ from origin.services.task_milestone_conversion import (
     convert_milestone_to_task,
     convert_task_to_milestone,
 )
+from origin.services.task_organize_suggestions import tidy_hints
 from origin.services.task_project_move import (
     milestone_move_task_count,
     move_report_clauses,
@@ -430,10 +431,26 @@ def _create(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     payload = _milestone_payload(milestone.milestone_id)
     custom_status.add_to_milestones([payload])
+    suggestions: list[dict[str, Any]] = []
+    # MIP-4096: over MCP, name a likely duplicate. A hint only: the milestone is made.
+    if ctx.surface == "mcp" and milestone.task_id:
+        try:
+            suggestions, _duplicates = tidy_hints(
+                project_id=milestone.project_id,
+                team_id=ctx.team_id,
+                user_id=ctx.user_id,
+                new_items=[(milestone.task_id, _label(payload), payload["title"])],
+                new_milestone_task_id=milestone.task_id,
+                count_today=False,
+            )
+        except Exception as e:  # noqa: BLE001 — the milestone exists; the hint is best effort
+            log_failure("manage_milestone duplicate check failed", e)
+    if choice.suggestion:
+        suggestions.append(choice.suggestion)
     return {
         "action": "create",
         **payload,
-        **({"suggestions": [choice.suggestion]} if choice.suggestion else {}),
+        **({"suggestions": suggestions} if suggestions else {}),
         "__summary__": f'Created milestone {_label(payload)} "{payload["title"]}"',
     }
 
