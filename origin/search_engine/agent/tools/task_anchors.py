@@ -26,15 +26,13 @@ open"):
     column (informational only, per its model comment). A chat anchor needs a chat the task
     names AND the caller can read.
   * thread, besides: a live root message (a top-level one: a reply id is not a thread), not in
-    a project chat (those threads are task comments, and the timeline refuses them), and ONE
-    live task of the team claiming it. A thread two live tasks claim is attached to neither,
-    the rule the task timeline uses (`item_lines._claims`; a test pins the two equal).
+    a project chat (those threads are task comments, and the timeline refuses them). Several
+    tasks can come from one thread (MIP-653): each of them lists it, as the task timeline does.
   * note: the task's own note(s) in this team, each one `fetch_note` opens (the task-note ACL
     set) AND `may_read_note` (the rule `update_note` and the other note tools use) allows.
 
-A chat anchor is kept when the thread is dropped for being claimed twice (the chat is the
-task's own stored key; the claim rule is about which task a THREAD's messages belong to) and
-the other way round never happens (a thread needs a readable chat).
+A thread anchor never comes without its chat being readable; a chat anchor can come without a
+thread (the root message is gone).
 """
 
 from __future__ import annotations
@@ -69,19 +67,6 @@ def _uuid_text(value: Any) -> str | None:
         return None
 
 
-def _sole_claimant(team_id: str, thread_id: str, task_id: int) -> bool:
-    """True when `task_id` is the one live task of the team that claims `thread_id`.
-
-    The rule of `item_lines._claims` (same team, not deleted, not an init task), written as one
-    query for one thread; `test_task_anchors` pins it equal to that function."""
-    claimants = list(
-        TaskMaster.objects.filter(
-            team_id=team_id, thread_id=thread_id, is_deleted=False, is_init_task=False
-        ).values_list("task_id", flat=True)[:2]
-    )
-    return claimants == [task_id]
-
-
 def _readable_channel(raw: Any, ctx: ToolContext) -> Channel | None:
     channel_id = _uuid_text(raw)
     if channel_id is None:
@@ -105,8 +90,6 @@ def _thread_anchor(task: TaskMaster, ctx: ToolContext) -> dict[str, str] | None:
     if root is None or root.channel.is_deleted or root.channel.kind == ChannelKind.PM:
         return None
     if not can_read_chat(root.channel, ctx.team_id, ctx.user_id):
-        return None
-    if not _sole_claimant(str(ctx.team_id), thread_id, task.task_id):
         return None
     return {"anchor_type": "thread", "anchor_id": thread_id}
 

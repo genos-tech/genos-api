@@ -24,8 +24,8 @@ stays UNATTACHED, it is never guessed):
   2. a PR delivery of the task that merged (`TaskDelivery`);
   3. a task note (`TaskNoteMaster.task`): the note's versions;
   4. the chat thread linked to the task (`TaskMaster.thread_id`): the thread's messages and
-     the reactions on them. A thread claimed by more than one live task is ambiguous and
-     attaches to none of them;
+     the reactions on them. A thread can be the origin of several tasks (MIP-653): its
+     messages are on the line of each of them;
   5. a `#` task chip (`hashTask` with a `taskId`) inside a chat message, a task comment or a
      note version. A chip with only a display id is not followed: display ids are renumbered
      when a task moves project, so resolving one would be a guess;
@@ -740,15 +740,15 @@ def _read_messages(rd: _Reader) -> None:
     said = (
         Message.seen_by(rd.me).filter(**message_filter).exclude(metadata__has_key="taskCommentId")
     )
-    thread_of: dict[str, int] = {}
+    thread_of: dict[str, list[int]] = {}
     wanted = {tid: _uuid_text(t.thread_id) for tid, t in rd.tasks.items() if t.thread_id}
     wanted = {tid: th for tid, th in wanted.items() if th}
     if wanted:
+        # A thread several tasks were made from is told to each of them (MIP-653).
         claims = _claims(rd.team, sorted(set(wanted.values())))
         for tid, th in wanted.items():
-            # One live task per thread. A thread two tasks claim is not told to either.
-            if claims.get(th) == [tid]:
-                thread_of[th] = tid
+            if tid in claims.get(th, ()):
+                thread_of.setdefault(th, []).append(tid)
     messages: list[tuple[Message, int, str]] = []
     if thread_of:
         roots = list(thread_of)
@@ -758,9 +758,8 @@ def _read_messages(rd: _Reader) -> None:
             .select_related("channel")
             .order_by("-ts_sent_at", "-pk"),
         ):
-            root = str(m.thread_root_id or m.id)
-            if root in thread_of:
-                messages.append((m, "thread", thread_of[root]))
+            for target in thread_of.get(str(m.thread_root_id or m.id), ()):
+                messages.append((m, "thread", target))
     for m in rd.pooled(
         "message_chips",
         _chip_filter(said, "body", ids).select_related("channel").order_by("-ts_sent_at", "-pk"),
@@ -841,9 +840,10 @@ def _read_task_markers(rd: _Reader) -> None:
         "app_markers",
         _own_markers_of(rd.me, rd.team, rd.tasks, rd.task_notes, rd.since, rd.until),
     )
-    for marker, task_id in _resolve_markers(rd.team, markers).items():
-        if task_id in rd.read.events:
-            rd.add(task_id, _marker_event(marker, rd.me))
+    for marker, task_ids in _resolve_markers(rd.team, markers).items():
+        for task_id in task_ids:
+            if task_id in rd.read.events:
+                rd.add(task_id, _marker_event(marker, rd.me))
 
 
 def _read_tasks(
@@ -926,7 +926,7 @@ def _own_markers_of(
     """The member's own markers in `[since, until)` that can name one of `tasks`, newest first:
     by the task, its milestone row, its task notes and its linked thread (alone or as
     `<chat>:<thread>`). Which of them really belong to a task is `_resolve_markers`' decision
-    (a thread two tasks claim, a deleted task); this only narrows the read to the items asked
+    (a thread claimed by a task, a deleted task); this only narrows the read to the items asked
     about, so a pool over it can only be cut by markers of those items."""
     ids = list(tasks)
     milestones = MilestoneMaster.objects.filter(
@@ -956,10 +956,11 @@ def _other_items_q(milestone_oids: Any, note_oids: Any, threads: list[str]) -> Q
     return named
 
 
-def _resolve_markers(team: str, markers: list) -> dict[Any, int | None]:
-    """`marker -> live task id or None`: the item a marker names, by the ids it holds. A marker
-    that names no live task of the team (a project, a chat, a personal note, a type this code
-    does not know, a thing since deleted) maps to None: it is not guessed onto an item."""
+def _resolve_markers(team: str, markers: list) -> dict[Any, list[int]]:
+    """`marker -> live task ids`: the items a marker names, by the ids it holds. Only a thread can
+    name more than one (every task made from it, MIP-653). A marker that names no live task of the
+    team (a project, a chat, a personal note, a type this code does not know, a thing since
+    deleted) maps to an empty list: it is not guessed onto an item."""
     direct: set[int] = set()
     milestones: set[int] = set()
     task_notes: set[int] = set()
@@ -1001,7 +1002,7 @@ def _resolve_markers(team: str, markers: list) -> dict[Any, int | None]:
         direct
         | {t for t in milestone_task.values() if t}
         | {t for t in note_task.values() if t}
-        | {ids[0] for ids in claims.values() if len(ids) == 1}
+        | {i for ids in claims.values() for i in ids}
     )
     live = (
         set(
@@ -1013,25 +1014,21 @@ def _resolve_markers(team: str, markers: list) -> dict[Any, int | None]:
         else set()
     )
 
-    def live_or_none(task_id: Any) -> int | None:
-        return task_id if task_id in live else None
-
-    out: dict[Any, int | None] = {}
+    out: dict[Any, list[int]] = {}
     for m in markers:
         oid = m.object_id
-        task_id: int | None = None
+        named: list[int | None] = []
         if m.object_type == "task" and oid.isdigit():
-            task_id = live_or_none(int(oid))
+            named = [int(oid)]
         elif m.object_type == "milestone" and oid.isdigit():
-            task_id = live_or_none(milestone_task.get(int(oid)))
+            named = [milestone_task.get(int(oid))]
         elif m.object_type == "note":
             family, _, raw = oid.partition(":")
             if family == "task" and raw.isdigit():
-                task_id = live_or_none(note_task.get(int(raw)))
+                named = [note_task.get(int(raw))]
         elif m.object_type == "chat_thread":
-            found = claims.get(_thread_of_marker(oid) or "", [])
-            task_id = live_or_none(found[0]) if len(found) == 1 else None
-        out[m] = task_id
+            named = list(claims.get(_thread_of_marker(oid) or "", []))
+        out[m] = [i for i in named if i in live]
     return out
 
 
@@ -1248,9 +1245,10 @@ def seen_at_checked(ctx: ToolContext, task_ids: Any) -> tuple[dict[int, datetime
     )
     newest_left_out = others[SEEN_POOL].ts if len(others) > SEEN_POOL else None
     del others[SEEN_POOL:]
-    for marker, task_id in _resolve_markers(team, others).items():
-        if task_id in wanted and (task_id not in out or marker.ts > out[task_id]):
-            out[task_id] = marker.ts
+    for marker, task_ids in _resolve_markers(team, others).items():
+        for task_id in task_ids:
+            if task_id in wanted and (task_id not in out or marker.ts > out[task_id]):
+                out[task_id] = marker.ts
     capped = newest_left_out is not None and any(
         t not in out or out[t] < newest_left_out for t in wanted
     )
@@ -1301,7 +1299,7 @@ def _unattached(
     if len(markers) > POOL:
         cut.append("app_markers")
         del markers[POOL:]
-    lost_markers = sum(1 for t in _resolve_markers(team, markers).values() if t is None)
+    lost_markers = sum(1 for ids in _resolve_markers(team, markers).values() if not ids)
 
     claimed_threads = live.filter(thread_id__isnull=False).values("thread_id")
     own = list(
@@ -1543,8 +1541,8 @@ def _connected_work(root: TaskMaster, sibling_ids: list[int]) -> set[int]:
       * a parent / child chain longer than the direct ones (`_kin`).
 
     A direct parent, child or dependency has its own relation and is not asked here. A shared
-    thread is no connection: a thread two tasks claim is told to neither (rule 4). A task note
-    belongs to one task. Two tasks that only share a parent are not connected by it. A fixed
+    thread is no connection: several tasks made from one thread may have nothing else to do with
+    each other. A task note belongs to one task. Two tasks that only share a parent are not connected by it. A fixed
     number of reads, however many tasks are asked about."""
     ids = set(sibling_ids)
     if not ids:

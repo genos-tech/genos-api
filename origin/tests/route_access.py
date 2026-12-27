@@ -1073,7 +1073,7 @@ REGISTRY = {
     "origin.views.task.task_views.ChildTaskView": checked("is_project_member"),
     "origin.views.task.task_views.GetMyAssignedTasksView": checked("is_team_member"),
     "origin.views.task.task_views.GetProjectTasksView": checked("is_project_member"),
-    "origin.views.task.task_views.GetTaskByThreadIdView": checked("can_access_task"),
+    "origin.views.task.task_views.GetTaskByThreadIdView": checked("readable_tasks_q"),
     "origin.views.task.task_views.GetTaskView": checked("can_access_task"),
     "origin.views.task.task_views.GetTeamTasksPageView": checked("require_team_member_or_response"),
     "origin.views.task.task_views.GetTeamTasksView": checked("require_team_member_or_response"),

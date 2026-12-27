@@ -34,16 +34,17 @@ and ids, never from text. A `#` chip's label is never copied: only its numeric t
 
 **The audience rule (a thread, and the task made from it).** The people in a chat may know that
 "a task was made from this thread" and that it moved on, without being allowed to open it. On a
-THREAD anchor, the task that claims the thread contributes rows by what the member may do:
+THREAD anchor, each task made from the thread (there can be several, MIP-653) contributes rows
+by what the member may do with THAT task:
 
   * a member who CAN open the task gets the headline of it: created, status, assignee, due date,
     merged PRs (the title fenced) and a link to the task's own timeline;
   * a member who cannot gets `created` and `status` only, no title, no person, nothing else (its
     anchor is the numeric `task:<id>`, not the display id, which carries the project code), and
     a status change only when both of its words are in the known vocabulary;
-  * the rule applies only when the task is live, is the ONLY live task claiming this thread in
-    the member's team, was made in this very chat, and the task, the chat and the member are in
-    one team, and the chat is not a project chat. Otherwise: no task rows at all.
+  * the rule applies only when the task is live, was made in this very chat, and the task, the
+    chat and the member are in one team, and the chat is not a project chat. Otherwise: no rows
+    of that task at all.
 """
 
 from __future__ import annotations
@@ -792,10 +793,10 @@ def _comment_reactions(sc: Scope, kinds: frozenset[str], count: bool, *, task: T
 
 
 def _deliveries(
-    sc: Scope, kinds: frozenset[str], count: bool, *, task: TaskMaster, own: bool
+    sc: Scope, kinds: frozenset[str], count: bool, *, tasks: dict[int, TaskMaster], own: bool
 ) -> Any:
     qs = TaskDelivery.objects.filter(
-        task_id=task.task_id, state=TaskDeliveryState.MERGED, merged_at__isnull=False
+        task_id__in=list(tasks), state=TaskDeliveryState.MERGED, merged_at__isnull=False
     )
     if count:
         return _count_rows(sc, qs, time="merged_at")
@@ -814,7 +815,7 @@ def _deliveries(
                 label="github",
                 text=sc.snippet(d.pr_title or ""),
                 via=None if own else "claim",
-                anchor=None if own else _task_anchor_name(task),
+                anchor=None if own else _task_anchor_name(tasks[d.task_id]),
                 extra=extra,
                 ident=f"d:{d.pk}",
             )
@@ -1050,13 +1051,13 @@ def _message_reactions(sc: Scope, kinds: frozenset[str], count: bool, sets: list
 
 
 def _claim_of(ctx: ToolContext, task: TaskMaster) -> str | None:
-    """The thread root `task` is made from, when it is the ONLY live task of the team that claims
-    it (a thread two tasks claim is attached to none), and the thread id is a real id."""
+    """The thread root `task` is made from, when it is a live task of the member's team and the
+    thread id is a real id. Other tasks may come from the same thread (MIP-653)."""
     thread = item_lines._uuid_text(task.thread_id) if task.thread_id else None
     if not thread:
         return None
     claims = item_lines._claims(str(ctx.team_id), [thread])
-    return thread if claims.get(thread) == [task.task_id] else None
+    return thread if task.task_id in claims.get(thread, ()) else None
 
 
 def _task_messages(sc: Scope, task: TaskMaster):
@@ -1134,33 +1135,38 @@ def _markers(
 # --------------------------------------------------------------------------- #
 
 
-def _claiming_task(sc: Scope) -> TaskMaster | None:
-    """The task that may speak on this THREAD, or None: see the module docstring."""
+def _claiming_tasks(sc: Scope) -> list[TaskMaster]:
+    """The tasks that may speak on this THREAD, oldest first: see the module docstring."""
     root = sc.anchor.root
     channel = sc.anchor.channel
     if root is None or channel is None or channel.kind == ChannelKind.PM:
-        return None
-    claims = item_lines._claims(sc.team, [str(root.id)])
-    ids = claims.get(str(root.id)) or []
-    if len(ids) != 1:
-        return None
-    task = TaskMaster.objects.filter(
-        live_tasks_q(), task_id=ids[0], team_id=sc.team, is_deleted=False, is_init_task=False
-    ).first()
-    if (
-        task is None
-        or str(task.chat_id or "") != str(channel.id)
-        or str(task.team_id) != sc.team
-        or str(channel.team_id) != sc.team
-    ):
-        return None
-    return task
+        return []
+    if str(channel.team_id) != sc.team:
+        return []
+    ids = item_lines._claims(sc.team, [str(root.id)]).get(str(root.id))
+    if not ids:
+        return []
+    return list(
+        TaskMaster.objects.filter(
+            live_tasks_q(),
+            task_id__in=ids,
+            team_id=sc.team,
+            chat_id=str(channel.id),
+            is_deleted=False,
+            is_init_task=False,
+        )
+        .select_related("project")
+        .order_by("task_id")
+    )
 
 
-def _claim_events(sc: Scope, kinds: frozenset[str], count: bool, task: TaskMaster) -> Any:
-    """The task's rows on a thread's timeline, by what the member may do (see the docstring)."""
-    can_open = sc.access.task_readable(task)
-    qs = TaskActivity.objects.filter(team_id=sc.team, task_id=task.task_id).exclude(
+def _claim_events(
+    sc: Scope, kinds: frozenset[str], count: bool, tasks: dict[int, TaskMaster], can_open: bool
+) -> Any:
+    """The rows of `tasks` on the timeline of the thread they were made from, by what the member
+    may do (see the docstring): all of them tasks the member can open, or none of them. One read
+    for all, so a thread with many tasks costs what a thread with one does."""
+    qs = TaskActivity.objects.filter(team_id=sc.team, task_id__in=list(tasks)).exclude(
         actor__isnull=True, action_type=TaskActivityActionType.CREATED
     )
     if can_open:
@@ -1191,13 +1197,14 @@ def _claim_events(sc: Scope, kinds: frozenset[str], count: bool, task: TaskMaste
     if count:
         n = _count_rows(sc, qs, time="ts_created_at")
         if can_open and "pr_merged" in kinds:
-            n += _deliveries(sc, kinds, True, task=task, own=False)
+            n += _deliveries(sc, kinds, True, tasks=tasks, own=False)
         return n
     out: list[TEv] = []
     page = _page_rows(sc, qs, time="ts_created_at", tie=("pk",), rank=RANK_ACTIVITY)
     # A headline of a task the caller cannot open carries no words (below), so none are looked up.
     words = briefing.activity_words(sc.ctx, page if can_open else [], viewer_id=sc.me)
     for row in page:
+        task = tasks[row.task_id]
         ev = _activity_event(sc, row, task=task, own=False, words=words)
         if ev is None:
             continue
@@ -1214,7 +1221,7 @@ def _claim_events(sc: Scope, kinds: frozenset[str], count: bool, task: TaskMaste
             ev.text = sc.snippet(task.title or "")
         out.append(ev)
     if can_open and "pr_merged" in kinds:
-        out += _deliveries(sc, kinds, False, task=task, own=False)
+        out += _deliveries(sc, kinds, False, tasks=tasks, own=False)
     return out
 
 
@@ -1250,7 +1257,7 @@ def _sources(sc: Scope, kinds: frozenset[str]) -> list[Source]:
             Source(
                 "deliveries",
                 frozenset({"pr_merged"}),
-                lambda s, k, c: _deliveries(s, k, c, task=task, own=True),
+                lambda s, k, c: _deliveries(s, k, c, tasks={task.task_id: task}, own=True),
             ),
             Source(
                 "notes", frozenset({"note_edit"}), lambda s, k, c: _task_notes(s, k, c, task=task)
@@ -1283,13 +1290,15 @@ def _sources(sc: Scope, kinds: frozenset[str]) -> list[Source]:
         said = _said(sc).filter(channel_id=anchor.channel.id)
         in_thread = said.filter(Q(id=root.id, is_thread_reply=False) | Q(thread_root_id=root.id))
         in_chat = str(anchor.channel.id)
-        claim = _claiming_task(sc)
-        if claim is not None and "status" in sc.asked:
-            # The closing notice a close also posts here (`correlation_id` task-closed:<task>:<row>)
-            # says what the task's own status row says: told once, as the status row.
-            in_thread = in_thread.exclude(
-                correlation_id__startswith=f"task-closed:{claim.task_id}:"
-            )
+        claims = _claiming_tasks(sc)
+        if "status" in sc.asked:
+            for claim in claims:
+                # The closing notice a close also posts here (`correlation_id`
+                # task-closed:<task>:<row>) says what the task's own status row says: told once,
+                # as the status row.
+                in_thread = in_thread.exclude(
+                    correlation_id__startswith=f"task-closed:{claim.task_id}:"
+                )
         lead = sc.lead_in_ids
         out += [
             Source(
@@ -1319,14 +1328,17 @@ def _sources(sc: Scope, kinds: frozenset[str]) -> list[Source]:
                     lambda s, k, c: _messages(s, k, c, lead_qs, via="lead_in", in_chat=in_chat),
                 )
             )
-        if claim is not None:
-            out.append(
-                Source(
-                    "claim",
-                    frozenset({"created", "status", "assignee", "change", "pr_merged"}),
-                    lambda s, k, c: _claim_events(s, k, c, claim),
+        openable = {t.task_id: t for t in claims if sc.access.task_readable(t)}
+        closed = {t.task_id: t for t in claims if t.task_id not in openable}
+        for tasks, can_open in ((openable, True), (closed, False)):
+            if tasks:
+                out.append(
+                    Source(
+                        "claim",
+                        frozenset({"created", "status", "assignee", "change", "pr_merged"}),
+                        lambda s, k, c, t=tasks, o=can_open: _claim_events(s, k, c, t, o),
+                    )
                 )
-            )
     elif anchor.type == "note":
         out.append(Source("versions", frozenset({"note_edit"}), _note_versions))
     elif anchor.type == "chat":
@@ -1537,9 +1549,10 @@ def _links(sc: Scope) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
                 "why": "message.channel",
             }
         )
-        claim = _claiming_task(sc)
-        # A link to the task only for a member who can open it: the others met it as a headline.
-        if claim is not None and sc.access.task_readable(claim):
+        for claim in _claiming_tasks(sc):
+            # A link to the task only for a member who can open it: the others met it as a headline.
+            if not sc.access.task_readable(claim):
+                continue
             links.append(
                 {
                     "from": anchor.name,

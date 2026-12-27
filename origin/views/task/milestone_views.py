@@ -54,7 +54,6 @@ from origin.services.task_progress import progress_at
 from origin.services.task_status_values import status_value_error
 from origin.services.thread_link import (
     THREAD_NOT_FOUND,
-    find_thread_link_conflict,
     thread_link_is_unreadable,
 )
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -510,27 +509,16 @@ class MilestoneView(AuthenticatedAPIView):
             return res
 
         # Chat-thread origin (milestone created from a DM/GM/MDM thread).
-        # Stored on the backing TaskMaster row — same columns and same
-        # one-task-per-thread rule as regular task creation, since the
-        # backing row IS a task row.
+        # Stored on the backing TaskMaster row, the same columns as a
+        # regular task: the backing row IS a task row. A thread can have
+        # any number of either (MIP-653).
         chat_type = request.data.get("chat_type")
         chat_id = request.data.get("chat_id")
         thread_id = request.data.get("thread_id")
         if chat_id and thread_id:
-            # Readable by the writer first (MIP-1314), so the answer below, which names the
-            # other task, is never given to someone outside the chat.
+            # It has to be a chat the writer can read (MIP-1314).
             if thread_link_is_unreadable(request.user.id, project.team_id, chat_id, thread_id):
                 return Response({"error": THREAD_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
-            conflict_task_id = find_thread_link_conflict(project.team_id, chat_id, thread_id)
-            if conflict_task_id is not None:
-                return Response(
-                    {
-                        "error": "This thread is already linked to a task.",
-                        "code": "thread_already_has_task",
-                        "existing_task_id": conflict_task_id,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         with transaction.atomic():
             milestone = create_milestone(
