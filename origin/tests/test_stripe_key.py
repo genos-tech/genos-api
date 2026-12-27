@@ -8,11 +8,12 @@ from unittest import mock
 import stripe
 from django.conf import settings
 from django.db import transaction
-from django.test import TransactionTestCase, override_settings
+from django.test import override_settings
 from django.utils import timezone
 
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert, OpsAlertKind
 from origin.services import stripe_billing, stripe_key
+from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
 # Not a real key. Its last characters stand for the ones Stripe's message quotes back.
 KEY = "sk_" + "test_stubkey0000WXYZ"
@@ -34,7 +35,7 @@ OK = _answer(200, {"object": "balance", "available": []})
 
 
 @override_settings(STRIPE={**settings.STRIPE, "SECRET_KEY": KEY})
-class StripeKeyCase(TransactionTestCase):
+class StripeKeyCase(CheapFlushTransactionTestCase):
     # Not TestCase: the alert written beside a transaction is on another connection.
 
     def setUp(self):
