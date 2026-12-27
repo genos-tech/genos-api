@@ -1426,6 +1426,8 @@ origin.TaskMaster:
   ts_created_at: none
   ts_updated_at: none
   last_progress_at: none
+  repeat: none
+  repeat_date: none
   collaborators: none
 origin.TaskNoteAttachmentFact:
   note: none
@@ -1479,6 +1481,21 @@ origin.TaskReminder:
   cancelled_at: none
   ts_created_at: none
   ts_updated_at: none
+origin.TaskRepeat:
+  id: none
+  project: none
+  owner: none
+  frequency: none
+  weekdays: none
+  month_day: none
+  days_before: none
+  time_zone: none
+  state: none
+  paused_reason: none
+  next_date: none
+  next_run_at: none
+  ts_created_at: none
+  ts_changed_at: none
 origin.TaskTags:
   id: none
   project: none

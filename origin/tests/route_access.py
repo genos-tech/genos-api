@@ -1045,6 +1045,7 @@ REGISTRY = {
     "origin.views.task.task_activity_views.TaskVelocityView": checked("task_reader_pairs"),
     "origin.views.task.task_change_reads_views.TaskChangeReadsView": checked("can_access_task"),
     "origin.views.task.task_presence_views.TaskAgentPresenceView": checked("readable_tasks_q"),
+    "origin.views.task.task_repeat_views.TaskRepeatView": checked("can_access_task"),
     # views.task.task_delivery_views
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
         "only the caller's own open questions (decider = request.user)"

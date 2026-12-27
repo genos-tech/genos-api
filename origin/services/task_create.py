@@ -161,6 +161,7 @@ def create_task(
     counted: bool = True,
     claim=None,
     tell_mentioned: bool = False,
+    self_assign: bool = False,
 ) -> TaskMaster:
     """Make the task in the permit's project and do what follows every create.
 
@@ -168,7 +169,8 @@ def create_task(
     `collaborator_ids` are people the caller has checked (None: none). `counted` adds one to the
     person's monthly number. `claim` (`create_correlation.Claim`) is written with the task, in one
     transaction, and may raise to undo it. `tell_mentioned` tells the people an `@` in the body
-    names, for a caller whose client does not.
+    names, for a caller whose client does not. `self_assign` gives the person an Inbox line for a
+    task assigned to themselves, which they did not see being made.
 
     The chat card is what tells the assignee. The create form's scaffold row gets none: its card
     comes when the form's PUT finishes the task. Only the row and its people can fail the call."""
@@ -192,7 +194,7 @@ def create_task(
 
         notify_task_body_mentions(task, actor_id=permit.user_id)
     if not task.is_init_task:
-        post_task_created_card(task, actor_id=permit.user_id)
+        post_task_created_card(task, actor_id=permit.user_id, self_assign=self_assign)
     return task
 
 

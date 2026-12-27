@@ -790,6 +790,20 @@ def _off_request(key: str, fn, *args, **kwargs) -> None:
     after_save.submit(after_save.WEBPUSH, key, lambda: fn(*args, **kwargs))
 
 
+_quiet: ContextVar[bool] = ContextVar("webpush_quiet", default=False)
+
+
+@contextmanager
+def no_push():
+    """What is written in the block reaches the Inbox and the open app, but rings no phone and
+    sends no email: for a job that writes at night (a repeating task, MIP-4105)."""
+    token = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(token)
+
+
 # The activity pushes waiting for `activity_pushes_held` to end; None outside such a block.
 _held: ContextVar[list | None] = ContextVar("webpush_held", default=None)
 
@@ -883,7 +897,7 @@ def schedule_push_for_activities(activities) -> None:
     `email_enqueue`'s module docstring for the cycle.)
     """
     acts = [a for a in (activities or []) if a is not None]
-    if not acts:
+    if not acts or _quiet.get():
         return
 
     def _run():
@@ -974,7 +988,7 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
 def schedule_push_for_inbox_item(item, *, title: str | None = None) -> None:
     """Defer the inbox notification fan-out (push + email enqueue) until
     the current transaction commits."""
-    if item is None or block_effects.inbox_item_is_quiet(item):
+    if item is None or _quiet.get() or block_effects.inbox_item_is_quiet(item):
         return
 
     def _run():
@@ -1149,7 +1163,7 @@ def schedule_push_for_message(message, recipient_ids) -> None:
     """Defer the plain-message fan-out (push + email enqueue) until the
     transaction commits."""
     ids = [str(r) for r in (recipient_ids or [])]
-    if message is None or not ids:
+    if message is None or not ids or _quiet.get():
         return
 
     def _run():

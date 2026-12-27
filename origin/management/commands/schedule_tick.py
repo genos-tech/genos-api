@@ -24,7 +24,13 @@ import time
 from django.utils import timezone
 
 from origin.management.cron_command import CronCommand
-from origin.services import apple_signin, automation_engine, schedule_defaults, schedules
+from origin.services import (
+    apple_signin,
+    automation_engine,
+    schedule_defaults,
+    schedules,
+    task_repeats,
+)
 
 log = logging.getLogger("origin.schedules")
 
@@ -67,6 +73,13 @@ class Command(CronCommand):
         # Sign in with Apple grants of deleted accounts that Apple has not taken yet.
         if ended := apple_signin.retry_revocations():
             self.stdout.write(f"schedule_tick: {ended} Apple grant(s) ended")
+        # Repeating tasks (MIP-4105), before the reports: a date that is due must not wait for one.
+        # Their own budget, which with the reports' stays under the cron interval.
+        try:
+            if (made := task_repeats.run_due(now=now)).due or made.resumed:
+                self.stdout.write(f"schedule_tick: repeating tasks: {made}")
+        except Exception:  # noqa: BLE001 - the reports still run; ERROR turns the run red
+            log.exception("schedule_tick: the repeating tasks failed")
         started = time.monotonic()
         # Schedules follow the plan (MIP-1213): pause Free members', resume the ones paused for
         # the plan whose member has it again. Before the run, so nothing runs that should not.

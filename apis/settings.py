@@ -2836,6 +2836,10 @@ CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
 # REPORT_AND_BLOCK_ENABLED: every route of it then answers 404 and the runtime config does not name
 # the feature. The nightly clean-up and account deletion run either way.
 REPORT_AND_BLOCK_ENABLED = _env_on("REPORT_AND_BLOCK_ENABLED")
+# Repeating project tasks (MIP-4105). Off until TASK_REPEATS_ENABLED: the repeat routes answer 404,
+# no task payload names a repeat, the runtime config does not name the feature and the tick makes no
+# task. Read by the web service and by `schedule-tick`; set both.
+TASK_REPEATS_ENABLED = _env_on("TASK_REPEATS_ENABLED")
 # A report with one of these reasons (`ReportReason`) goes to Genos support at once, not to the
 # team's owner and editors: threats and sexual content (MIP-3629). Not an environment variable.
 REPORT_REASONS_TO_SUPPORT = ("hate", "sexual")
