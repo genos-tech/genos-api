@@ -323,7 +323,11 @@ class RenderTests(SimpleTestCase):
             self.assertEqual(extra, set(), locale)
             for key in table:
                 dashboard_strings.text(
-                    locale, key, n=2, days=3, date="d", done=1, total=2, text="t"
+                    locale,
+                    key,
+                    **{"n": 2, "days": 3, "date": "d", "done": 1, "total": 2, "text": "t"},
+                    **{"q": 3, "year": 2026, "quarter": "Q3", "start": "a", "end": "b"},
+                    **{"mine": 1, "large": 1, "other": 2},
                 )
 
     def test_a_written_summary_is_cut_to_two_sentences(self):

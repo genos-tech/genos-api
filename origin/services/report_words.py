@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from origin.services import schedule_strings
+from origin.services import dashboard_strings, schedule_strings
 
 LOCALES = ("en", "ja", "es", "fr", "zh", "ar", "hi")
 
@@ -312,6 +312,13 @@ _ROWS: dict[str, tuple[str | None, ...]] = {
     "st_closed this month": ("closed this month", "今月の完了", "cerradas este mes", "fermées ce mois-ci", "本月关闭", "أُغلقت هذا الشهر", "इस महीने बंद"),
     "st_closed this quarter": ("closed this quarter", "今四半期の完了", "cerradas este trimestre", "fermées ce trimestre", "本季度关闭", "أُغلقت هذا الربع", "इस तिमाही बंद"),
     "st_closed this year": ("closed this year", "今年の完了", "cerradas este año", "fermées cette année", "今年关闭", "أُغلقت هذا العام", "इस साल बंद"),
+    "dash_quarter": ("{quarter}, as of {date}", "{quarter}({date}時点)", "{quarter}, a fecha de {date}", "{quarter}, au {date}", "{quarter}（截至 {date}）", "{quarter}، حتى {date}", "{quarter}, {date} तक"),
+    "h_milestones_finished": ("Milestones finished", "完了したマイルストーン", "Hitos terminados", "Jalons terminés", "已完成的里程碑", "المعالم المكتملة", "पूरे माइलस्टोन"),
+    "h_large_finished": ("Large tasks finished", "完了した大きなタスク", "Tareas grandes terminadas", "Grandes tâches terminées", "已完成的大型任务", "المهام الكبيرة المنجزة", "पूरे किए गए बड़े टास्क"),
+    "h_not_finished": ("Due, not finished", "締切が来て未完了", "Con fecha límite, sin terminar", "À échéance, non terminé", "到期但未完成", "مستحقة ولم تكتمل", "देय, पूरे नहीं"),
+    "st_milestones finished": ("milestones finished", "完了マイルストーン", "hitos terminados", "jalons terminés", "完成的里程碑", "المعالم المكتملة", "पूरे माइलस्टोन"),
+    "st_large tasks finished": ("large tasks finished", "完了した大きなタスク", "tareas grandes terminadas", "grandes tâches terminées", "完成的大型任务", "المهام الكبيرة المنجزة", "पूरे किए गए बड़े टास्क"),
+    "st_closed last quarter": ("closed last quarter", "前四半期の完了", "cerradas el trimestre pasado", "fermées le trimestre dernier", "上季度关闭", "أُغلقت الربع الماضي", "पिछली तिमाही बंद"),
     "dash_page": ("Dashboard page", "ダッシュボードのページ", "Página del panel", "Page du tableau de bord", "看板页面", "صفحة لوحة المعلومات", "डैशबोर्ड पेज"),
     "dash_open": ("Open the dashboard page", "ダッシュボードのページを開く", "Abrir la página del panel", "Ouvrir la page du tableau de bord", "打开看板页面", "افتح صفحة لوحة المعلومات", "डैशबोर्ड पेज खोलें"),
     # ── delivery ─────────────────────────────────────────────────────────────────────────────
@@ -397,6 +404,9 @@ def dashboard_head(dashboard: Mapping[str, Any], words: Words) -> tuple[str, str
         title = words("dash_mine")
     elif kind in ("milestone", "project") and dashboard.get("name"):
         title = words(f"dash_{kind}", name=dashboard["name"])
+    if isinstance(quarter := dashboard.get("quarter"), dict):
+        said = dashboard_strings.quarter(words.locale, quarter["year"], quarter["number"])
+        return title, words("dash_quarter", quarter=said, date=today)
     return title, words("dash_days", n=dashboard.get("days"), date=today)
 
 

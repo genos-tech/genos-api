@@ -9,7 +9,8 @@ other with a link to the note.
 
 * `kind` is `milestone`, `project` or `mine` (my progress). `period` is the data window
   (week 7 days, month 30, quarter 91, year 365 days): a window on the existing frequencies, not a
-  new recurrence (D4).
+  new recurrence (D4). `this_quarter` and `last_quarter` are calendar quarters (MIP-661): with them
+  "my progress" and a project are drawn as a look back (`dashboard_recap`), not as today's work.
 * The plain page needs no model. `ai_sentences` (off by default, an opt-in as everywhere) adds
   ONE short summary written by the model; the page is never model-written (D3).
 * What the page names is limited to what EVERY reader of the saved note may open (MIP-2354): the
@@ -29,6 +30,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
+from django.db.models import Q
 from django.db.models.functions import TruncDay, TruncWeek
 from django.utils import timezone
 
@@ -54,7 +56,15 @@ from origin.services.dashboard_page import Dashboard, DashPoint, DashRow, row_te
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.report_ai.llm import DASHBOARD_PURPOSE
 from origin.services.report_words import Words
-from origin.services.schedule_jobs import AUDIENCE_KEY, Job, Report, dashboard_blocks, register_job
+from origin.services.schedule_jobs import (
+    AUDIENCE_KEY,
+    Job,
+    Report,
+    dashboard_blocks,
+    dashboard_recap,
+    quarter,
+    register_job,
+)
 from origin.services.schedule_jobs.report_kit import (
     AI_SUMMARY_PARAM,
     SUMMARY_EFFORT_DEFAULT,
@@ -81,6 +91,7 @@ SOURCES = ("template", "skill")
 _TEMPLATE_ONLY = ("kind", "milestone_id", "project_id", "period", "focus", "ai_sentences")
 _SKILL_ONLY = ("skill_id", "version_no", "input")
 PERIOD_DAYS = {"week": 7, "month": 30, "quarter": 91, "year": 365}
+PERIODS = (*PERIOD_DAYS, *quarter.PERIODS)
 MAX_FOCUS_CHARS = 200
 MAX_LIST = 10
 # A member keeps at most this many dashboard schedules (MIP-2359). Each run saves a note, and an AI
@@ -156,16 +167,20 @@ NOT_EVERYONE_ON_PROJECT = (
 )
 
 
-def _period_name(period: str) -> str:
-    return {"week": "week", "month": "month", "quarter": "quarter", "year": "year"}[period]
+def _closed_in(period: str) -> str:
+    """The label of "closed in this window" (`report_words` has each in the page's language)."""
+    if period in quarter.PERIODS:
+        return f"closed {period.replace('_', ' ')}"
+    return f"closed this {period}"
 
 
-def _series(task_ids, since, period: str, zone) -> list[DashPoint]:
+def _series(task_ids, since, period: str, zone, until=None) -> list[DashPoint]:
     """Closed and created tasks per day (week, month) or per week (quarter, year), the days and
     weeks of `zone` (the schedule owner's, as the page's `today` is)."""
     trunc = TruncDay if period in _DAILY else TruncWeek
+    window = Q(ts_created_at__gte=since) & (Q(ts_created_at__lt=until) if until else Q())
     rows = (
-        TaskActivity.objects.filter(THROUGHPUT_Q, task_id__in=task_ids, ts_created_at__gte=since)
+        TaskActivity.objects.filter(THROUGHPUT_Q, window, task_id__in=task_ids)
         .annotate(bucket_start=trunc("ts_created_at", tzinfo=zone))
         .values("bucket_start")
         .annotate(
@@ -199,10 +214,11 @@ def _locale(user_id: Any) -> str:
 
 
 def _recently_closed(
-    ctx: ToolContext, task_ids, since, readers: set[str] | None = None
+    ctx: ToolContext, task_ids, since, readers: set[str] | None = None, until=None
 ) -> list[DashRow]:
+    window = Q(ts_created_at__gte=since) & (Q(ts_created_at__lt=until) if until else Q())
     seen = list(
-        TaskActivity.objects.filter(CLOSE_Q, task_id__in=task_ids, ts_created_at__gte=since)
+        TaskActivity.objects.filter(CLOSE_Q, window, task_id__in=task_ids)
         .order_by("-ts_created_at")
         .values_list("task_id", flat=True)[: MAX_LIST * 3]
     )
@@ -278,15 +294,121 @@ def _mine(ctx: ToolContext, days: int, bucket: str, readers: set[str]) -> dict[s
     }
 
 
+def _project_tasks(ctx: ToolContext, project_id: int):
+    return TaskMaster.objects.filter(
+        live_tasks_q(),
+        team_id=ctx.team_id,
+        project_id=project_id,
+        is_deleted=False,
+        is_init_task=False,
+        is_milestone=False,
+    )
+
+
+def _quarter_line(q: quarter.Quarter, today: date) -> str:
+    return f"Q{q.number} {q.year}, as of {today.isoformat()}"
+
+
+def _look_back(
+    ctx: ToolContext,
+    params: dict[str, Any],
+    q: quarter.Quarter,
+    zone,
+    now,
+    readers: set[str],
+) -> Report:
+    """A calendar quarter of the member's own work or of a project (MIP-661)."""
+    kind, today = params["kind"], now.astimezone(zone).date()
+    name = note_key = note = ""
+    if kind == "project":
+        if params.get("project_id") is None:
+            raise _public("This dashboard needs a project: choose one in the schedule.")
+        try:
+            # The summary tool's own checks decide whether the member may read this project.
+            summary = GET_PROJECT_SUMMARY.run(
+                {"project_id": params["project_id"]}, replace(ctx, own_team_only=True)
+            )
+        except ToolError as exc:
+            raise _public(str(exc)[:200]) from None
+        projects = {summary["project_id"]}
+        tasks = _project_tasks(ctx, summary["project_id"])
+        name = summary.get("project_name") or "Project"
+    else:
+        alone = readers <= {str(ctx.user_id)}
+        projects = (
+            dashboard_blocks.member_projects(ctx)
+            if alone
+            else set(schedule_audience.common_project_ids(readers, ctx.team_id))
+        )
+        tasks = dashboard_blocks.my_tasks(ctx, projects)
+        if not alone:
+            note_key = "note_common"
+            note = "Only projects everyone who reads this page is on are counted here."
+    blocks, hidden = dashboard_recap.layout(
+        ctx, q, zone, readers, project_ids=projects, tasks=tasks, mine=kind == "mine"
+    )
+    if hidden and not note:
+        note_key = "note_hidden"
+        note = "Some tasks are not named here because not everyone can open them."
+    by_type = {b["type"]: b for b in blocks}
+    recap = by_type["recap"]
+    lists = [
+        {
+            "heading": heading,
+            "rows": [{k: r[k] for k in ("text", "ref")} for r in by_type[block]["rows"][:MAX_LIST]],
+        }
+        for heading, block in (
+            ("Milestones finished", "won"),
+            ("Large tasks finished", "large"),
+            ("Due, not finished", "missed"),
+        )
+        if by_type.get(block, {}).get("rows")
+    ]
+    dashboard: Dashboard = {
+        "title": f"Project dashboard: {name}" if kind == "project" else "My progress",
+        "kind": kind,
+        "subtitle": _quarter_line(q, today),
+        "stats": [
+            {"label": "milestones finished", "value": str(recap["milestones"])},
+            {"label": "large tasks finished", "value": str(recap["large"])},
+            {"label": "closed", "value": str(recap["closed"])},
+        ],
+        "lists": lists,
+        "blocks": blocks,
+        "locale": _locale(ctx.user_id),
+        "today": today.isoformat(),
+        "days": q.days,
+        "quarter": q.as_data(),
+    }
+    if name:
+        dashboard["name"] = name
+        dashboard["subject"] = {
+            "ref": {"kind": dashboard_links.KIND_PROJECT, "id": params["project_id"]}
+        }
+    if note:
+        dashboard["note_key"], dashboard["note"] = note_key, note
+    if focus := _focus(params):
+        dashboard["focus"] = focus
+    dashboard_links.link_page(dashboard, ctx, readers)
+    return report_of(dashboard)
+
+
 def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
     kind, period = params.get("kind"), params.get("period", "month")
     readers = audience(ctx, params)
     if (why := audience_problem(params, readers, ctx.team_id)) is not None:
         raise _public(why)
-    days = PERIOD_DAYS[period]
     now = timezone.now()
-    since = now - timedelta(days=days)
     zone = zone_for_user_id(ctx.user_id)
+    if period in quarter.PERIODS:
+        q = quarter.quarter_of(period, now, zone)
+        if kind in ("mine", "project"):
+            return _look_back(ctx, params, q, zone, now, readers)
+        days, since, until = q.days, q.since, q.until
+    else:
+        q = until = None
+        days = PERIOD_DAYS[period]
+        since = now - timedelta(days=days)
     today: date = now.astimezone(zone).date()
     focus = _focus(params)
     lists: list[dict[str, Any]] = []
@@ -336,14 +458,7 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
             summary = GET_PROJECT_SUMMARY.run(
                 {"project_id": params["project_id"]}, replace(ctx, own_team_only=True)
             )
-            work = TaskMaster.objects.filter(
-                live_tasks_q(),
-                team_id=ctx.team_id,
-                project_id=summary["project_id"],
-                is_deleted=False,
-                is_init_task=False,
-                is_milestone=False,
-            ).values("task_id")
+            work = _project_tasks(ctx, summary["project_id"]).values("task_id")
             name = summary.get("project_name") or "Project"
             title = f"Project dashboard: {name}"
             subject = {"kind": dashboard_links.KIND_PROJECT, "id": summary["project_id"]}
@@ -366,11 +481,11 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         raise _public(str(exc)[:200]) from None
 
     if work is not None:
-        series = _series(work, since, period, zone)
-        closed_rows = _recently_closed(ctx, work, since, readers)
+        series = _series(work, since, period, zone, until)
+        closed_rows = _recently_closed(ctx, work, since, readers, until)
         stats.append(
             {
-                "label": f"closed this {_period_name(period)}",
+                "label": _closed_in(period),
                 "value": str(sum(p["closed"] for p in series)),
             }
         )
@@ -446,6 +561,9 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
         "today": today.isoformat(),
         "days": days,
     }
+    if q is not None:
+        dashboard["quarter"] = q.as_data()
+        dashboard["subtitle"] = _quarter_line(q, today)
     if name:
         dashboard["name"] = name
     if note_key:
@@ -478,6 +596,9 @@ def report_of(dashboard: Dashboard) -> Report:
             "Waiting on blockers": "h_waiting_on_blockers",
             "Ready to start": "h_ready",
             "Recently closed": "h_recently_closed",
+            "Milestones finished": "h_milestones_finished",
+            "Large tasks finished": "h_large_finished",
+            "Due, not finished": "h_not_finished",
         }.get(text)
         return words(key) if ours and key else text
 
@@ -758,13 +879,16 @@ register_job(
         title="Dashboard page",
         description=(
             "One living dashboard page for a milestone, a project or your own progress: counts by "
-            "status, what was closed and created over the last week, month, quarter or year, and "
-            "what is ready or blocked. The page is saved as one note and replaced each run."
+            "status, what was closed and created over the last week, month, 91 days or year, and "
+            "what is ready or blocked, or a look back at a calendar quarter. The page is saved as "
+            "one note and replaced each run."
         ),
         agent_note=(
             "`kind` is `milestone`, `project` or `mine`; give `milestone_id` (from `list_milestones`) "
             "or `project_id` (from `list_projects`) with it. `period` is a data window, not how "
-            "often it runs. For a page made by one of the member's skills, give `source` `skill` and "
+            "often it runs: `quarter` is the last 91 days, `this_quarter` and `last_quarter` are "
+            "calendar quarters, which for `mine` and `project` make a review page (finished "
+            "milestones and large tasks first). For a page made by one of the member's skills, give `source` `skill` and "
             "`skill_id` (a skill's `id` from `list_my_skills`), plus `input` if the skill needs words, "
             "and no `kind`, `milestone_id`, `project_id`, `period`, `focus` or `ai_sentences`; "
             "prefer a skill whose `tags` in `list_my_skills` include `dashboard` (made for this), "
@@ -783,7 +907,7 @@ register_job(
                 "kind": {"type": "string", "enum": list(KINDS)},
                 "milestone_id": {"type": "integer", "minimum": 1},
                 "project_id": {"type": "integer", "minimum": 1},
-                "period": {"type": "string", "enum": list(PERIOD_DAYS)},
+                "period": {"type": "string", "enum": list(PERIODS)},
                 "focus": {"type": "string"},
                 "save_to": {"type": "string", "enum": ["me", "personal_folder", "team_folder"]},
                 "folder_id": {"type": "integer", "minimum": 1},

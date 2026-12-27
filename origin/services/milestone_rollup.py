@@ -23,6 +23,7 @@ the full set (the milestone's own dependency edges, the order of work, the
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import NamedTuple
 
 from django.db.models import Q
 
@@ -94,11 +95,36 @@ def milestone_work_counts(milestones, *, ancestor_rule: bool = False) -> dict[in
     `ancestor_rule=False` until the December eval (what the model sees must not move).
     """
     counts = {m.milestone_id: [0, 0] for m in milestones}
-    for owner, _status, closed in _milestone_work_rows(milestones, ancestor_rule=ancestor_rule):
+    for owner, _status, closed, _who in _milestone_work_rows(
+        milestones, ancestor_rule=ancestor_rule
+    ):
         counts[owner][0] += 1
         if closed:
             counts[owner][1] += 1
     return {milestone_id: (total, closed) for milestone_id, (total, closed) in counts.items()}
+
+
+class MilestoneShare(NamedTuple):
+    """A milestone's work, and one person's part in it."""
+
+    total: int = 0
+    closed: int = 0
+    mine: int = 0
+    mine_closed: int = 0
+
+
+def milestone_shares(milestones, user_id) -> dict[int, MilestoneShare]:
+    """`{milestone_id: MilestoneShare}` in ONE query: `milestone_work_counts`, with how many of the
+    tasks are assigned to `user_id` (none for None)."""
+    shares = {m.milestone_id: MilestoneShare() for m in milestones}
+    person = str(user_id) if user_id is not None else None
+    for owner, _status, closed, who in _milestone_work_rows(milestones, ancestor_rule=False):
+        mine = person is not None and str(who) == person
+        was = shares[owner]
+        shares[owner] = MilestoneShare(
+            was.total + 1, was.closed + closed, was.mine + mine, was.mine_closed + (mine and closed)
+        )
+    return shares
 
 
 def milestone_status_counts(milestones) -> dict[int, dict[str, int]]:
@@ -109,13 +135,13 @@ def milestone_status_counts(milestones) -> dict[int, dict[str, int]]:
     own status says, so the "Closed" figure and the sum equal that bar's closed and total.
     """
     counts: dict[int, dict[str, int]] = {m.milestone_id: defaultdict(int) for m in milestones}
-    for owner, task_status, closed in _milestone_work_rows(milestones, ancestor_rule=True):
+    for owner, task_status, closed, _who in _milestone_work_rows(milestones, ancestor_rule=True):
         counts[owner]["Closed" if closed else task_status or "Open"] += 1
     return {milestone_id: dict(by_status) for milestone_id, by_status in counts.items()}
 
 
 def _milestone_work_rows(milestones, *, ancestor_rule: bool):
-    """`(owner milestone id, status, reads as closed)` for each task of each milestone, by the
+    """`(owner milestone id, status, reads as closed, assignee id)` for each task of each milestone, by the
     rules `milestone_work_counts` describes. One query (none for no milestones)."""
     by_id = {m.milestone_id: m for m in milestones}
     if not by_id:
@@ -137,10 +163,12 @@ def _milestone_work_rows(milestones, *, ancestor_rule: bool):
     else:
         rows = rows.filter(matches).exclude(status__in=UNCOUNTED_STATUSES)
     rows = list(
-        rows.values_list("task_id", "milestone_id", "parent_task_id", "is_milestone", "status")
+        rows.values_list(
+            "task_id", "milestone_id", "parent_task_id", "is_milestone", "status", "assignee_id"
+        )
     )
-    verdicts = ancestor_verdicts(rows) if ancestor_rule else {}
-    for task_id, milestone_id, parent_task_id, is_milestone, task_status in rows:
+    verdicts = ancestor_verdicts([row[:5] for row in rows]) if ancestor_rule else {}
+    for task_id, milestone_id, parent_task_id, is_milestone, task_status, assignee_id in rows:
         reads = effective(task_status, verdicts.get(task_id)).status
         if reads in UNCOUNTED_STATUSES:
             continue  # deleted or rejected: not progress either way
@@ -158,4 +186,5 @@ def _milestone_work_rows(milestones, *, ancestor_rule: bool):
                 reads == "Closed"
                 # a milestone without a backing row yet has no ancestor to read
                 or (ancestor_rule and by_id[owner].status == "Closed"),
+                assignee_id,
             )
