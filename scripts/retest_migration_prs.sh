@@ -3,16 +3,18 @@
 # Re-tests every open PR into <base>, merged into <base> as it is now, and posts the
 # `migration-leaf` status on each PR's head (MIP-1098).
 #
-# A PR that adds or changes a migration is merged into <base> and its migration graph checked.
-# A PR that touches none can't create a second leaf, so it is posted green without a merge: that
+# A PR that adds or changes a migration is merged into <base> and both migration checks run on
+# it (run_migration_checks.sh): leaving one out here would post its failure green (MIP-4089).
+# The files of the PR are only read, never run: this job can post statuses.
+# A PR that touches none can't fail either check, so it is posted green without a merge: that
 # also gives a PR that was opened before the guard existed (and so has no status) the one it
 # needs, since the status is a required check.
 set -u
 base="$1"
 git fetch -q origin "$base"
 prs=$(gh pr list --base "$base" --state open --limit 200 \
-  --json number,headRefOid,files \
-  --jq '.[] | "\(.number) \(.headRefOid) \(any(.files[]?; .path | test("/migrations/[0-9]")))"')
+  --json number,headRefOid,files,changedFiles \
+  --jq '.[] | "\(.number) \(.headRefOid) \(any(.files[]?; .path | test("/migrations/[0-9]")) or .changedFiles > (.files | length))"')
 if [ -z "$prs" ]; then echo "no open PR into $base"; exit 0; fi
 
 status=0
@@ -32,7 +34,8 @@ while read -r number sha touches; do
     out="CONFLICT: #${number} no longer merges cleanly into ${base}; rebase it first."
     code=1
   else
-    out=$(python3 scripts/check_migration_leaves.py "$work" 2>&1); code=$?
+    # HEAD in the worktree is <base>: what the merge added to it is the PR's.
+    out=$(bash scripts/run_migration_checks.sh "$work" HEAD 2>&1); code=$?
   fi
   printf '#%s %s\n%s\n' "$number" "${sha:0:9}" "$out"
   bash scripts/post_migration_status.sh "$sha" "$code" "$out"
