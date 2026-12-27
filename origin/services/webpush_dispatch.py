@@ -647,7 +647,7 @@ def _queue_push(
         and (phones or any(_is_iphone_web_push(s) for s in subs))
         and (computer := presence.computer_in_use(recipient_id))
         and not _maybe_not_on_that_screen(
-            recipient_id, category, team_id, computer["team"], tag, message, actor
+            recipient_id, category, team_id, computer, tag, message, actor
         )
     ):
         # The phone in their hand still gets it: the open app shows it as its own banner.
@@ -820,14 +820,16 @@ _HEARD_FROM_EVERY_TEAM = frozenset({"chats", "thread_replies", "agent_run_done"}
 
 
 def _maybe_not_on_that_screen(
-    user_id: str, category: str, team_id, open_team: str, tag="", message=None, actor=None
+    user_id: str, category: str, team_id, computer: dict, tag="", message=None, actor=None
 ) -> bool:
-    """May this be missing on the computer in use, which has `open_team` open? Then the phone tells.
+    """May this be missing on the `computer` in use? Then the phone tells.
 
-    Of another team the page shows chat messages and, when the person is on that team, Inbox items
-    (MIP-4139); it leaves out the rest of the Activity feed, but not for a direct chat that it
-    lists: one with somebody of the open team. A page from before it said its team (`open_team` "")
-    lists only the Inbox of a team that is not known here."""
+    Of another team than the open one the page shows chat messages and, when the person is on that
+    team, Inbox items (MIP-4139) and the rest of the Activity feed (MIP-4154). A page from before
+    that (no `all_teams`) shows of the feed only a direct chat that it lists: one with somebody of
+    the open team. One from before it said its team ("") lists only the Inbox of a team that is not
+    known here."""
+    open_team = computer["team"]
     if category == "inbox":
         # The page finds the item. A notice with none behind it (`tag`) is nowhere but in its push.
         if not team_id or not tag.partition("inbox:")[2].isdigit():
@@ -838,6 +840,8 @@ def _maybe_not_on_that_screen(
     if category in _HEARD_FROM_EVERY_TEAM or not (open_team and team_id):
         return False
     if str(team_id) == open_team:
+        return False
+    if computer.get("all_teams") and is_live_team_member(team_id, user_id):
         return False
     in_its_list = _is_direct(message) and actor and is_live_team_member(open_team, actor.id)
     return not in_its_list
