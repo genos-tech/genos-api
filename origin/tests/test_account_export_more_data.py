@@ -92,6 +92,7 @@ NEW_KEYS = [
     "blocked_people",
     "allowed_words",
     "task_repeats",  # MIP-4105
+    "tasks_not_the_same",  # MIP-4097
     "more_counts",
     "export_limits",
 ]

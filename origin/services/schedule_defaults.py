@@ -77,6 +77,21 @@ SUGGESTED: tuple[dict[str, Any], ...] = (
     },
 )
 
+# Offered on the Schedules page and never made for anyone (Ken, 2026-12-27, MIP-4097): it starts
+# with the member's own tap. Not offered to a member who has a schedule of that report already,
+# whatever its time or project.
+OFFERED: tuple[dict[str, Any], ...] = (
+    {
+        "key": "tidy_check",
+        "name": "Tidy check",
+        "job": "tidy_check",
+        "params": {},
+        "frequency": "weekly",
+        "weekdays": [0],
+        "time_of_day": "09:00",
+    },
+)
+
 
 def _same(suggestion: dict[str, Any], sched: MemberSchedule) -> bool:
     return (
@@ -97,6 +112,20 @@ def suggestions_for(existing: list[MemberSchedule]) -> list[dict[str, Any]]:
         if s["job"] in JOBS
         and schedules._name_key(s["name"]) not in taken
         and not any(_same(s, sched) for sched in existing)
+    ]
+
+
+def offers_for(existing: list[MemberSchedule]) -> list[dict[str, Any]]:
+    """What the Schedules page and `list_my_schedules` offer: the suggestions, then `OFFERED`."""
+    taken = {schedules._name_key(sched.name) for sched in existing}
+    have = {sched.job for sched in existing}
+    return suggestions_for(existing) + [
+        dict(o)
+        for o in OFFERED
+        if o["job"] in JOBS
+        and schedules._offered(JOBS[o["job"]])
+        and o["job"] not in have
+        and schedules._name_key(o["name"]) not in taken
     ]
 
 
