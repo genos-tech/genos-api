@@ -90,11 +90,14 @@ def _prepare(request, project):
     data = upload.read()
     jira_json = _looks_like_json(getattr(upload, "name", "") or "", data)
     extras = None
+    semicolon = False
     try:
         if jira_json:
             headers, rows, extras = task_import_jira.parse_jira_json(data)
         else:
-            headers, rows = task_import.parse(task_import.decode(data))
+            text = task_import.decode(data)
+            headers, rows = task_import.parse(text)
+            semicolon = task_import.delimiter_of(text) == ";"
     except task_import.ImportError_ as exc:
         extra = {"limit": task_import.MAX_ROWS} if exc.code == "too_many_rows" else {}
         return None, _refuse(exc.code, exc.status, **extra)
@@ -115,6 +118,7 @@ def _prepare(request, project):
         status_map=_lower_keys(_json_field(request, "status_map")),
         priority_map=_lower_keys(_json_field(request, "priority_map")),
         exported=not jira_json and task_export.is_export(headers),
+        semicolon=semicolon,
     )
     if extras is not None:
         for r, extra in zip(resolved["rows"], extras, strict=True):

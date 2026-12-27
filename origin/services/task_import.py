@@ -91,14 +91,72 @@ class ImportError_(Exception):
 
 # ── the file ────────────────────────────────────────────────────────────────
 
+# Shift-JIS "reads" these out of other bytes without failing: controls (`€`) and private-use
+# characters (`ö` before `ß`, a no-break space).
+_NOT_TEXT = re.compile("[\x80-\x9f\ue000-\uf8ff]")
+# First bytes of what Japanese text is mostly made of: punctuation, kana, full-width forms,
+# circled digits and the common (JIS level 1) kanji. A European accented small letter (E0-FF)
+# never gives one, so `élément` read as Shift-JIS is not taken for two kanji.
+_JAPANESE_LEADS = frozenset({0x81, 0x82, 0x83, 0x87, *range(0x88, 0x99)})
+_KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa]")
+
+
+def _kind(ch: str) -> str:
+    """a: ASCII letter, .: other ASCII, h: half-width katakana, J: common Japanese, x: the rest."""
+    if ch.isascii():
+        return "a" if ch.isalpha() else "."
+    if "\uff61" <= ch <= "\uff9f":
+        return "h"
+    return "J" if ch.encode("cp932")[0] in _JAPANESE_LEADS else "x"
+
+
+def _shift_jis(data: bytes) -> str | None:
+    """The Shift-JIS (cp932) reading, or None when the bytes do not give one that is all text."""
+    try:
+        text = data.decode("cp932")
+    except UnicodeDecodeError:
+        return None
+    return None if _NOT_TEXT.search(text) else text
+
+
+def _surely_japanese(text: str) -> bool:
+    """A Japanese word, or else only lone common characters that are not inside a Latin word."""
+    kinds = text.translate({ord(c): _kind(c) for c in set(text)})
+    return "JJ" in kinds or "hhh" in kinds or not re.search("[hx]|aJ|Ja", kinds)
+
+
+def _european(data: bytes) -> str | None:
+    """The text of a European Windows file, only when nothing has to be chosen: Western (cp1252)
+    and Central European (cp1250) read the same characters."""
+    if not data.decode("utf-8", "ignore").isascii():
+        return None  # UTF-8 with a broken byte in it
+    try:
+        western, central = data.decode("cp1252"), data.decode("cp1250")
+    except UnicodeDecodeError:
+        return None
+    return western if western == central else None
+
 
 def decode(data: bytes) -> str:
-    """UTF-8 (with or without a BOM), then Shift-JIS (cp932), the two a Japanese Excel writes."""
-    for encoding in ("utf-8-sig", "cp932"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
+    """The file's text as it was written, or a refusal (the person saves it as CSV UTF-8).
+
+    UTF-8 (with or without a BOM) first. Else it is a Windows code page, and the bytes do not say
+    which: Shift-JIS (a Japanese Excel) when it reads as Japanese, or a European one when the two
+    likely pages agree (German, and any file whose letters they share). A lone kana in a file
+    that also reads as European is neither, so it is refused."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    japanese = _shift_jis(data)
+    if japanese is not None and _surely_japanese(japanese):
+        return japanese
+    european = _european(data)
+    kana = japanese is not None and _KANA.search(japanese)
+    if european is not None and not kana:
+        return european
+    if european is None and kana:
+        return japanese
     raise ImportError_("bad_encoding")
 
 
@@ -107,15 +165,18 @@ def decode(data: bytes) -> str:
 csv.field_size_limit(max(csv.field_size_limit(), MAX_BYTES))
 
 
+def delimiter_of(text: str) -> str:
+    """The separator, sniffed from the header line."""
+    first = text.split("\n", 1)[0]
+    if first.count(",") + first.count(";") + first.count("\t"):
+        return max(",;\t", key=first.count)
+    return ","
+
+
 def parse(text: str) -> tuple[list[str], list[list[str]]]:
     """(headers, rows) as lists, so a repeated header (Jira's `Labels`) keeps every column.
-    Blank rows are dropped. The delimiter is sniffed from the header line."""
-    first = text.split("\n", 1)[0]
-    delimiter = (
-        max(",;\t", key=first.count)
-        if first.count(",") + first.count(";") + first.count("\t")
-        else ","
-    )
+    Blank rows are dropped."""
+    delimiter = delimiter_of(text)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     records: list[list[str]] = []
     seen = 0
@@ -320,9 +381,38 @@ def _make_date(y: int, m: int, d: int) -> date | None:
         return None
 
 
-def parse_date(raw: str) -> tuple[date | None, str | None]:
-    """(date, warning code). Day-first vs month-first is never guessed: `03/12/2026` is a
-    warning and no date, `25/12/2026` and `12/25/2026` are not ambiguous."""
+# `04.03.2026`, `4/3/26`: which of the two first numbers is the day is not in the cell.
+_NUMERIC_DATE = re.compile(r"^(\d{1,2})([/.-])(\d{1,2})[/.-](\d{2,4})(?!\d)")
+
+
+def proven_orders(values) -> set[str]:
+    """The day/month orders these cells prove: "dmy" by `25.03.2026`, "mdy" by `03.25.2026`."""
+    found = set()
+    for value in values:
+        m = _NUMERIC_DATE.match(value.strip())
+        if m:
+            a, b = int(m[1]), int(m[3])
+            if a > 12 >= b:
+                found.add("dmy")
+            elif b > 12 >= a:
+                found.add("mdy")
+    return found
+
+
+def semicolon_file_order(raw: str, proven: set[str]) -> str | None:
+    """The order for an ambiguous date of a `;` file (a spreadsheet of a decimal-comma locale):
+    the one the file's other dates prove; else day first for the dotted form, which such locales
+    write as day.month.year. Dates proving both, or `04/03/2026` alone, stay ambiguous."""
+    if proven:
+        return next(iter(proven)) if len(proven) == 1 else None
+    m = _NUMERIC_DATE.match(raw.strip())
+    return "dmy" if m and m[2] == "." else None
+
+
+def parse_date(raw: str, order: str | None = None) -> tuple[date | None, str | None]:
+    """(date, warning code). Day-first vs month-first is never guessed: without an `order` from
+    the file (`semicolon_file_order`), `03/12/2026` is a warning and no date. `25/12/2026` and
+    `12/25/2026` are not ambiguous."""
     text = (raw or "").strip()
     if not text:
         return None, None
@@ -349,15 +439,17 @@ def parse_date(raw: str) -> tuple[date | None, str | None]:
         if m:
             found = build(m.groups())
             return (found, None) if found else (None, "date_unparsable")
-    m = re.match(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?!\d)", text)
+    m = _NUMERIC_DATE.match(text)
     if m:
-        a, b, y = (int(x) for x in m.groups())
+        a, b, y = int(m[1]), int(m[3]), int(m[4])
         if a > 12 and b <= 12:
             found = _make_date(y, b, a)
         elif b > 12 and a <= 12:
             found = _make_date(y, a, b)
-        elif a == b:
+        elif a == b or order == "mdy":
             found = _make_date(y, a, b)
+        elif order == "dmy":
+            found = _make_date(y, b, a)
         else:
             return None, "date_ambiguous"
         return (found, None) if found else (None, "date_unparsable")
@@ -424,11 +516,13 @@ def resolve_rows(
     status_map: dict | None = None,
     priority_map: dict | None = None,
     exported: bool = False,
+    semicolon: bool = False,
 ) -> dict:
     """Every row of the file resolved against `project`; reads, writes nothing.
 
     `exported` is a file of our own CSV export: its cells lose the apostrophe the export put
-    there, and a title keeps the characters it really starts with.
+    there, and a title keeps the characters it really starts with. `semicolon` is a `;` separated
+    CSV, whose ambiguous dates can be read (`semicolon_file_order`).
 
     Returns {"rows": [...], "new_tags": [...], "status_values": [...], "priority_values": [...]}.
     A row is {"row": n (file record number, the header is 1), "title", "errors", "warnings",
@@ -464,6 +558,15 @@ def resolve_rows(
                 email_cache[key] = (user, None)
         return email_cache[key]
 
+    proven = (
+        proven_orders(cell(row, f) for row in rows for f in ("due_date", "start_date"))
+        if semicolon
+        else set()
+    )
+
+    def read_date(raw: str) -> tuple[date | None, str | None]:
+        return parse_date(raw, semicolon_file_order(raw, proven) if semicolon else None)
+
     out: list[dict] = []
     ext_index: dict[str, int] = {}
     title_index: dict[str, list[int]] = {}
@@ -471,6 +574,7 @@ def resolve_rows(
     priority_values: Counter = Counter()
     new_tags: dict[str, str] = {}
     seen_values: Counter = Counter()
+    seen_before: Counter = Counter()
     seen_ext: set[str] = set()
 
     for i, row in enumerate(rows):
@@ -505,10 +609,10 @@ def resolve_rows(
         if w:
             warnings.append({"code": w, "value": raw_priority})
 
-        due, w = parse_date(cell(row, "due_date"))
+        due, w = read_date(cell(row, "due_date"))
         if w:
             warnings.append({"code": w, "field": "due_date", "value": cell(row, "due_date")})
-        start, w = parse_date(cell(row, "start_date"))
+        start, w = read_date(cell(row, "start_date"))
         if w:
             warnings.append({"code": w, "field": "start_date", "value": cell(row, "start_date")})
 
@@ -537,24 +641,39 @@ def resolve_rows(
         title_index.setdefault(title.lower(), []).append(number)
         parent_ref = _strip_url_suffix(cell(row, "parent"))
 
+        old_key = None
         if ext:
             key = _sha(profile, "ext", ext)
             if key in seen_ext:
                 errors.append({"code": "duplicate_in_file"})
             seen_ext.add(key)
         else:
-            values = _sha(
-                profile,
-                title,
-                description,
-                raw_status,
-                raw_priority,
-                raw_assignee,
-                str(due),
-                parent_ref,
-            )
+
+            def values_of(when):
+                return _sha(
+                    profile,
+                    title,
+                    description,
+                    raw_status,
+                    raw_priority,
+                    raw_assignee,
+                    str(when),
+                    parent_ref,
+                )
+
+            # The key must not depend on the file's other rows, or a shorter copy of a `;` file
+            # would create its rows again: an ambiguous date there is keyed by its text.
+            raw_due = cell(row, "due_date")
+            unordered, why = parse_date(raw_due)
+            by_text = semicolon and why == "date_ambiguous"
+            values = values_of(raw_due if by_text else unordered)
             seen_values[values] += 1
             key = _sha(values, str(seen_values[values]))
+            # The key an import made before MIP-4124 gave such a row (its date left empty).
+            before = values_of(unordered)
+            seen_before[before] += 1
+            if by_text:
+                old_key = _sha(before, str(seen_before[before]))
 
         out.append(
             {
@@ -576,17 +695,19 @@ def resolve_rows(
                 "warnings": warnings,
                 "already_imported": False,
                 "_key": key,
+                "_old_key": old_key,
             }
         )
 
     # parents: by external id in the file, else by a unique title (Notion), else an earlier import
     known_keys = set(
         TaskImportRow.objects.filter(
-            project_id=project.project_id, row_key__in=[r["_key"] for r in out]
+            project_id=project.project_id,
+            row_key__in=[k for r in out for k in (r["_key"], r["_old_key"]) if k],
         ).values_list("row_key", flat=True)
     )
     for r in out:
-        r["already_imported"] = r["_key"] in known_keys
+        r["already_imported"] = r["_key"] in known_keys or r["_old_key"] in known_keys
         ref = r["parent_ref"]
         if not ref:
             continue
