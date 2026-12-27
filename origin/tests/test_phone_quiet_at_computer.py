@@ -87,8 +87,8 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         self.counted = counted.start()
         self.addCleanup(counted.stop)
 
-    def beat(self, user_agent=CHROME_MAC, device_id="mac-1", surface=""):
-        body = {"device_id": device_id, "surface": surface}
+    def beat(self, user_agent=CHROME_MAC, device_id="mac-1", surface="", **said):
+        body = {"device_id": device_id, "surface": surface, **said}
         answer = self.client.post(BEAT, body, format="json", HTTP_USER_AGENT=user_agent)
         self.assertEqual(answer.status_code, 204)
 
@@ -154,6 +154,81 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         TeamMembers.objects.create(team=other, attendee=self.user)
         self.assertRings(**mine)
         self.assertQuiet(category="comments", team_id=other.team_id)
+
+    # ── the page says which team it has open (MIP-4122) ──
+
+    def other_team(self, name="Kiosk Works", *, member=True):
+        team = TeamMaster.objects.create(
+            team_name=name, team_email=f"{uuid.uuid4()}@example.com", owner=self.user2
+        )
+        if member:
+            TeamMembers.objects.create(team=team, attendee=self.user)
+        return team.team_id
+
+    def test_an_inbox_item_is_quiet_in_every_team_the_page_can_show(self):
+        other, stranger = self.other_team(), self.other_team("Night Bakery", member=False)
+        self.beat(team_id=str(self.team.team_id))
+        self.assertQuiet(category="inbox", team_id=self.team.team_id)
+        self.assertQuiet(category="inbox", team_id=other)
+        # Its Inbox cannot be opened: a request that a team they are not on has refused.
+        self.assertRings(category="inbox", team_id=stranger)
+        self.assertRings(category="inbox")
+
+    def test_activity_of_a_team_that_is_not_open_rings(self):
+        other = self.other_team()
+        self.beat(team_id=str(self.team.team_id))
+        for category in ("mention_chat", "mention_task", "comments", "task_closed"):
+            with self.subTest(category):
+                self.assertQuiet(category=category, team_id=self.team.team_id)
+                self.assertRings(category=category, team_id=other)
+        # The page hears these from every team.
+        for category in ("chats", "thread_replies"):
+            with self.subTest(category):
+                self.assertQuiet(category=category, team_id=other)
+
+    def test_the_team_follows_the_page(self):
+        other = self.other_team()
+        self.beat(team_id=str(self.team.team_id))
+        self.beat(team_id=str(other))
+        self.assertQuiet(category="comments", team_id=other)
+        self.assertRings(category="comments", team_id=self.team.team_id)
+        self.leave()
+        self.assertRings(category="comments", team_id=other)
+
+    def test_a_team_that_is_no_id_is_a_page_that_does_not_say(self):
+        other = self.other_team()
+        for said in ("nonsense", "", 7, None, ["x"]):
+            with self.subTest(said):
+                self.beat(team_id=said)
+                self.assertQuiet(category="comments", team_id=other)
+                self.assertRings(category="inbox", team_id=other)
+
+    def test_a_beat_from_before_the_release_still_counts_and_can_be_left(self):
+        cache.set(presence._computer_key(self.user.id), "mac-1", timeout=90)
+        self.assertQuiet()
+        self.leave()
+        self.assertRings()
+
+    # ── the page says that it is on a computer (MIP-4122) ──
+
+    def test_a_page_that_says_it_is_a_computer_is_one(self):
+        for name in ("Safari on a Mac or an iPad", "Linux, or an Android tablet, desktop pages"):
+            with self.subTest(name):
+                self.beat(NOT_SURELY_COMPUTERS[name], "pc-1", computer=True)
+                self.assertQuiet()
+                self.leave("pc-1")
+                self.assertRings()
+
+    def test_an_ipad_or_an_android_tablet_that_says_it_is_none_is_none(self):
+        for user_agent in NOT_SURELY_COMPUTERS.values():
+            for said in (False, None, "true", 1):
+                with self.subTest(user_agent, said=said):
+                    self.beat(user_agent, "other-1", computer=said)
+                    self.assertRings()
+
+    def test_a_windows_laptop_with_a_touch_screen_stays_a_computer(self):
+        self.beat(EDGE_WINDOWS, "pc-1", computer=False)
+        self.assertQuiet()
 
     def test_a_phone_or_an_ipad_in_use_does_not(self):
         for user_agent in NOT_SURELY_COMPUTERS.values():

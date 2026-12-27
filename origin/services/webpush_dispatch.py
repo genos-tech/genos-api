@@ -64,6 +64,7 @@ from origin.services.webpush_gating import is_activity_muted, is_chat_muted, sho
 from origin.services.webpush_sender import send_web_push, vapid_configured
 from origin.views.public.mcp.via_privacy import via_for_viewer
 from origin.views.utils.request_validators import as_uuid
+from origin.views.utils.scope_guards import is_live_team_member
 
 logger = logging.getLogger(__name__)
 
@@ -623,8 +624,8 @@ def _queue_push(
         presence_scope != "ignore"
         and not is_call
         and (phones or any(_is_iphone_web_push(s) for s in subs))
-        and presence.is_computer_in_use(recipient_id)
-        and not _maybe_not_on_that_screen(recipient_id, category, team_id)
+        and (computer := presence.computer_in_use(recipient_id))
+        and not _maybe_not_on_that_screen(recipient_id, category, team_id, computer["team"])
     ):
         # The phone in their hand still gets it: the open app shows it as its own banner.
         in_hand = [
@@ -789,10 +790,25 @@ def _queue_app_pushes(
         )
 
 
-def _maybe_not_on_that_screen(user_id: str, category: str, team_id) -> bool:
-    """The page shows a new Inbox item only of the team it has open, and does not say which one that
-    is. So for somebody on several teams the phone keeps telling about Inbox items."""
-    return category == "inbox" and (not team_id or only_team_id(user_id) != str(team_id))
+# A page hears the messages of every chat of the person, whichever team it has open.
+_HEARD_FROM_EVERY_TEAM = frozenset({"chats", "thread_replies"})
+
+
+def _maybe_not_on_that_screen(user_id: str, category: str, team_id, open_team: str) -> bool:
+    """May this be missing on the computer in use, which has `open_team` open? Then the phone tells.
+
+    Of another team the page shows chat messages and, when the person is on that team, Inbox items
+    (MIP-4139); it leaves out the rest of the Activity feed. A page from before it said its team
+    (`open_team` "") lists only the Inbox of a team that is not known here."""
+    if category in _HEARD_FROM_EVERY_TEAM or (open_team and str(team_id) == open_team):
+        return False
+    if category != "inbox":
+        return bool(open_team and team_id)
+    if not team_id:
+        return True
+    if open_team:
+        return not is_live_team_member(team_id, user_id)
+    return only_team_id(user_id) != str(team_id)
 
 
 def _queue_app_numbers(user_id: str, phones, message) -> None:
