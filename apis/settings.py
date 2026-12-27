@@ -2843,6 +2843,13 @@ TASK_REPEATS_ENABLED = _env_on("TASK_REPEATS_ENABLED")
 # The hint under the title of a new task that a very similar task exists (MIP-4098). Off until
 # TASK_TITLE_HINT_ENABLED: its route answers 404 and the runtime config does not name it.
 TASK_TITLE_HINT_ENABLED = _env_on("TASK_TITLE_HINT_ENABLED")
+# The weekly tidy report (MIP-4097). Off until TIDY_REPORT_ENABLED: the report is not offered or
+# listed, "not the same" answers 404 and the runtime config does not name the feature. Read by the
+# web service and by `schedule-tick`; set both.
+TIDY_REPORT_ENABLED = _env_on("TIDY_REPORT_ENABLED")
+# From this score (0 to 1) two tasks with like meaning values in the search index count as the same
+# work. 0 = compare words only. Choose it with `manage.py measure_tidy_pairs`.
+TIDY_MEANING_MIN_SCORE = float(os.environ.get("TIDY_MEANING_MIN_SCORE") or 0)
 # A report with one of these reasons (`ReportReason`) goes to Genos support at once, not to the
 # team's owner and editors: threats and sexual content (MIP-3629). Not an environment variable.
 REPORT_REASONS_TO_SUPPORT = ("hate", "sexual")

@@ -1429,6 +1429,12 @@ origin.TaskMaster:
   repeat: none
   repeat_date: none
   collaborators: none
+origin.TaskNotSame:
+  id: none
+  task_low: none
+  task_high: none
+  said_by: none
+  ts_created_at: none
 origin.TaskNoteAttachmentFact:
   note: none
   uploader: none
