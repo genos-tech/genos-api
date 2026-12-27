@@ -624,6 +624,7 @@ _PUBLIC_DRF = {
     # APP_BROWSER_SIGNIN_ENABLED; throttled per IP. Start needs an app on the fixed list, the
     # page's two calls the browser's own cookie, the exchange a one-time code and its secret.
     "api/v2/oauth/app/<str:provider_name>/start/",
+    "api/v2/oauth/app/return-address/",
     "api/v2/oauth/app/pending/",
     "api/v2/oauth/app/decision/",
     "api/v2/oauth/app/exchange/",
