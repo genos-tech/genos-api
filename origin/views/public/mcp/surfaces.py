@@ -108,6 +108,9 @@ CORE_TOOLS: tuple[str, ...] = (
     # MIP-3520: exists only while `CHAT_DRAFTS_ENABLED` is on (`McpTool.setting`). The one chat
     # write; apps on `core` find a chat by search, unread, mentions or a pasted link.
     "create_chat_draft",
+    # MIP-4107: exists only while `TASK_REPEATS_ENABLED` is on (`McpTool.setting`). A client that
+    # reads `repeat` on `get_task` here must be able to change it.
+    "manage_task_repeat",
 )
 
 # Domain endpoints. Each name here is in exactly one domain, and every catalog tool is in one.
@@ -138,6 +141,8 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "resolve_task_body_comment",
         "add_task_delivery",
         "remove_task_delivery",
+        # MIP-4107: exists only while `TASK_REPEATS_ENABLED` is on.
+        "manage_task_repeat",
     ),
     "notes": (
         "get_note",

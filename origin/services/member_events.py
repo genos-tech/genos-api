@@ -96,6 +96,7 @@ SUBJECTS: dict[str, tuple[str, str]] = {
     "get_progress_history": ("task", "task_id"),
     "get_change_reads": ("task", "task_id"),
     "record_question_answer": ("task", "task_id"),
+    "manage_task_repeat": ("task", "task_id"),
     "get_item_line": ("task", "task_id"),
     "get_timeline": ("timeline", "anchor_id"),
     "update_task": ("task", "task_id"),
