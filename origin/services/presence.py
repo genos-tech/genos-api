@@ -79,8 +79,8 @@ def _visible_entries(user_id, device_id) -> dict:
 # computer with no push subscription (no permission given, the Mac app) counts.
 #
 # With it, the team that computer has open, when its page says so (MIP-4122): the
-# page shows some news of the person's other teams and not the rest
-# (`webpush_dispatch._maybe_not_on_that_screen`).
+# page shows some news of the person's other teams and not the rest, or all of it
+# when it says so (MIP-4154; `webpush_dispatch._maybe_not_on_that_screen`).
 #
 # When the phone starts again, with the web client's timing (`presenceReporter`):
 #   * another window or program: about 4 seconds; a hidden or closed tab: at once
@@ -114,7 +114,8 @@ def _computer_key(user_id) -> str:
 
 def computer_in_use(user_id) -> dict | None:
     """The computer on which Genos is this person's active window: `{"device", "team"}`, the team
-    being the one it has open, "" from a page that does not say. None when there is none."""
+    being the one it has open, "" from a page that does not say. `"all_teams": True` when the page
+    also shows the Activity news of the person's other teams. None when there is none."""
     said = cache.get(_computer_key(user_id))
     # A bare device id is from before the team was kept: gone 90 seconds after the release.
     return {"device": said, "team": ""} if isinstance(said, str) else said
@@ -256,17 +257,27 @@ def mark_viewing(user_id, surface: str, device_id: str = "") -> None:
 
 
 def mark_beat(
-    user_id, surface: str, device_id: str = "", *, computer: bool = False, team_id=None
+    user_id,
+    surface: str,
+    device_id: str = "",
+    *,
+    computer: bool = False,
+    team_id=None,
+    all_teams: bool = False,
 ) -> None:
     """One heartbeat: `mark_visible` and `mark_viewing`, with every key it
     refreshes written together (MIP-2756). Every open tab beats about once a
     minute, and each cache command is a network hop on a held API thread.
 
     `computer`: the device is one. Without an id it could not be withdrawn, so
-    it then does not count. `team_id`: the team it has open."""
+    it then does not count. `team_id`: the team it has open. `all_teams`: see `computer_in_use`."""
     entries = _visible_entries(user_id, device_id)
     if computer and device_id:
-        entries[_computer_key(user_id)] = {"device": device_id, "team": str(team_id or "")}
+        entries[_computer_key(user_id)] = {
+            "device": device_id,
+            "team": str(team_id or ""),
+            **({"all_teams": True} if all_teams else {}),
+        }
     entries.update(_viewing_entries(user_id, surface, device_id))
     cache.set_many(entries, timeout=PRESENCE_TTL_SECONDS)
 

@@ -16,13 +16,24 @@ leak channel existence.
 """
 
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Count, Exists, IntegerField, Max, OuterRef, Prefetch, Q, Subquery
+from django.db.models import (
+    Count,
+    Exists,
+    IntegerField,
+    Max,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Value,
+)
 from django.db.models.functions import Coalesce, Lower
 from django.http import Http404
 from django.utils import timezone
@@ -57,6 +68,7 @@ from origin.services.channel_scope import (
     chat_member_counts,
     chat_member_rows,
     is_chat_member,
+    team_scope_of_reader_q,
     team_scope_q,
     user_channels_qs,
 )
@@ -108,6 +120,7 @@ from origin.services.realtime_push import (
 from origin.services.security_events import record_security_event, user_label
 from origin.services.share_roles import is_view_only_channel, view_only_channel_response
 from origin.services.team_connection import normalize_team_pair
+from origin.services.unread_badge import by_history_window, reader_ref
 from origin.views.chat.message_views import _retention_cutoff
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import (
@@ -339,13 +352,15 @@ def _annotate_unread(qs, user, cutoff, blocked=frozenset()):
     return qs.annotate(_unread_count=_RowCount(unread))
 
 
-def _unread_messages(user, cutoff, blocked=frozenset()):
-    """The messages `_annotate_unread` counts, as a subquery of a `Channel` query."""
+def _unread_messages(user, cutoff, blocked=frozenset(), *, cursor_user=None):
+    """The messages `_annotate_unread` counts, as a subquery of a `Channel` query. `cursor_user`:
+    for a count over many readers, where `user` is an `OuterRef` and the cursor, one query
+    deeper, needs its own."""
     # The user's main-timeline read cursor seq for THE CHANNEL: `OuterRef(OuterRef("pk"))` is the Channel
     # (two levels out), so the cursor is read once per channel. It used to be correlated to the unread
     # subquery's Message row (`OuterRef("channel")`), which made Postgres look the cursor up again for
     # every message it counted: 200 chats of 5,000 messages took 3.1 s here and 0.29 s now (MIP-2729).
-    read_cursor_seq = _main_cursor_seq(user, OuterRef(OuterRef("pk")))
+    read_cursor_seq = _main_cursor_seq(cursor_user or user, OuterRef(OuterRef("pk")))
 
     return block_effects.not_from(
         _shown_messages(user, cutoff).filter(seq__gt=Coalesce(Subquery(read_cursor_seq), 0)),
@@ -356,7 +371,7 @@ def _unread_messages(user, cutoff, blocked=frozenset()):
 def _shown_messages(user, cutoff):
     """The main-timeline messages `user` is shown of a chat, as a subquery of a `Channel` query.
     A list row's `latestMessage` is the newest of them."""
-    return Message.seen_by(user.id).filter(
+    return Message.seen_by(getattr(user, "id", user)).filter(
         main_timeline_q(),
         _inside_window(cutoff),
         channel=OuterRef("pk"),
@@ -364,25 +379,52 @@ def _shown_messages(user, cutoff):
     )
 
 
-def unread_chat_count(user, team_id: str) -> int:
-    """The chats the phone app counts on its icon: the rows `ChannelListView` lists for `team_id`
-    with an `unreadCount` above 0 and a newest message that is not the reader's own (the app reads
-    those as seen: `fromServer` in genos-mobile `shared/chats.ts`), and the rows the reader marked
-    unread by hand that have a message (`isUnread` there). One query, and none more for more
-    chats."""
-    cutoff = _history_cutoff(user)
-    blocked = block_effects.blocked_ids(user.id)
-    shown = _shown_messages(user, cutoff)
+def unread_chat_counts(user_ids, team_id: str, *, blocks: bool) -> dict[str, int]:
+    """The chats the phone app counts on its icon, for each of `user_ids` signed in to `team_id`:
+    the rows `ChannelListView` lists for them with an `unreadCount` above 0 and a newest message
+    that is not the reader's own (the app reads those as seen: `fromServer` in genos-mobile
+    `shared/chats.ts`), and the rows the reader marked unread by hand that have a message
+    (`isUnread` there). `blocks`: whether any of them blocks somebody.
+
+    One query for the people who share a history window, and none more for more chats or people:
+    every condition is a correlated subquery."""
+    scope = team_scope_of_reader_q(team_id, reader_ref(2))
+    totals: dict[str, int] = {}
+    for days, users in by_history_window(user_ids).items():
+        cutoff = None if days is None else timezone.now() - timedelta(days=days)
+        chats = _counted_chats(team_id, scope, cutoff, blocks)
+        totals |= {
+            str(user_id): n
+            for user_id, n in User.objects.filter(id__in=users)
+            .annotate(_chats=Coalesce(Subquery(chats), 0))
+            .order_by()
+            .values_list("id", "_chats")
+        }
+    return totals
+
+
+def _counted_chats(team_id, scope: Q, cutoff, blocks: bool):
+    """`unread_chat_counts` of the user of the query around this one (`reader_ref`): a subquery of
+    one row. The depth of each part: 1 the chats, 2 their messages, 3 what is asked of a
+    message."""
+    shown = _shown_messages(reader_ref(2), cutoff)
+    unread = _unread_messages(reader_ref(2), cutoff, cursor_user=reader_ref(3))
+    if blocks:
+        unread = unread.exclude(block_effects.blocked_by(reader_ref(3), "sender_id"))
     newest_sender = shown.order_by("-seq").values("sender_id")[:1]
+    mine = _user_channels_qs(reader_ref(2)).select_related(None)
+    # The sender test sits in the aggregate, so the newest message is looked up only for the
+    # chats that have something new.
+    not_mine = Q(_newest_sender__isnull=True) | ~Q(_newest_sender=reader_ref(1))
     return (
-        _narrow_to_listed(_user_channels_qs(user).select_related(None), user, team_id)
-        .annotate(_marked=_marked_unread(user, OuterRef("pk")))
-        .filter(
-            Exists(_unread_messages(user, cutoff, blocked)) | (Q(_marked=True) & Q(Exists(shown)))
-        )
+        _narrow_to_listed(mine, reader_ref(2), team_id, scope=scope)
+        .annotate(_marked=_marked_unread(reader_ref(2), OuterRef("pk")))
+        .filter(Exists(unread) | (Q(_marked=True) & Q(Exists(shown))))
         .annotate(_newest_sender=Subquery(newest_sender))
-        .filter(Q(_marked=True) | Q(_newest_sender__isnull=True) | ~Q(_newest_sender=user.id))
-        .count()
+        .order_by()
+        .values(_all=Value(1))
+        .annotate(_total=Count("pk", filter=Q(_marked=True) | not_mine))
+        .values("_total")
     )
 
 
@@ -524,15 +566,19 @@ def _listed_channels(request, qs):
     return qs, team_id
 
 
-def _narrow_to_listed(qs, user, team_id, *, include_archived=False, include_hidden=False):
-    """`_listed_channels` without the request: `team_id` is a parsed team id, or empty."""
+def _narrow_to_listed(
+    qs, user, team_id, *, include_archived=False, include_hidden=False, scope=None
+):
+    """`_listed_channels` without the request: `team_id` is a parsed team id, or empty. A count
+    over many readers passes their `OuterRef` as `user` and its own `scope`
+    (`team_scope_of_reader_q`)."""
     if team_id:
         # Narrowing only — `_user_channels_qs` has already restricted
         # this to the caller's own memberships, so naming a team you
         # are not in yields nothing rather than anything new. The scope
         # (the team's own chats, chats shared with it, a shared
         # project's PM chat) is `channel_scope.team_scope_q`.
-        qs = qs.filter(team_scope_q(team_id, user.id))
+        qs = qs.filter(team_scope_q(team_id, user.id) if scope is None else scope)
 
     # Archived group chats, and the chats of archived projects, leave the list unless the caller
     # asks for them (MIP-1693).

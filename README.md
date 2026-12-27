@@ -132,6 +132,33 @@ flags on, the schedule plan gate shut for Free users), so tests run on them fail
 sees. Every other command keeps `apis.settings`. A test run with live model/billing keys in the
 environment is refused; use `genos-platform/docker/dt.sh` (key-free).
 
+### Notifications: every case is in one list
+
+`origin/tests/fixtures/notification_cases.json` lists every notification of Genos: what happened, who
+did it, and what a person sees of it while they work in Genos, look at another window, have Genos
+closed, use the Mac app, have another team open, or hold their phone. "Nothing" has a written reason.
+Its `about` explains the fields. This repo owns it. genos-frontend, genos-desktop and genos-mobile keep
+a copy, run their own code against it, and their CI fails when the copy is old.
+
+`origin/tests/test_notification_cases.py` makes each event happen (`notification_events.py`), and
+compares what leaves the server with the list. What leaves is written to
+`notification_traffic.json`, which is what the web, Mac and phone tests are fed with.
+
+**A change to a notification, an Activity row or an Inbox item starts in the list.** A new category, a
+new kind of row, or a new place that sends something fails the tests until its cases are there:
+
+1. Add or change the case in the list: every person it can come from is a case of its own.
+2. A new case gets its event in `notification_events.py`.
+3. `UPDATE_NOTIFICATION_CASES=1 python manage.py test origin.tests.test_notification_cases` writes the
+   words and the traffic, never what should show. Read the diff.
+4. In genos-frontend, `npm run notification-cases -- ../genos-api` and
+   `UPDATE_NOTIFICATION_CASES=1 npx vitest run src/__tests__/notificationCases`: the page adds its own
+   words. Copy the list back here.
+5. Merge this repo first. Then `npm run notification-cases` in genos-frontend, genos-desktop and
+   genos-mobile, one pull request each.
+
+Fixed something that the list has under `today`? Delete that entry: it says what is still wrong.
+
 ### Re-recording the model-visible goldens (one command)
 
 Changing what the in-app agent's model is sent (a tool description or schema, a prompt line, a cap, a

@@ -51,7 +51,7 @@ from origin.services.activity_minimal_card import (
     notice_links_failing_open,
 )
 from origin.services.apns_sender import apns_configured, send_app_push, send_ring
-from origin.services.app_badge import app_badge_total
+from origin.services.app_badge import AppBadgeCounts, app_badge_total
 from origin.services.app_push_message import compose, compose_number, compose_ring
 from origin.services.direct_chat_membership import only_team_id, openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
@@ -545,6 +545,7 @@ def _queue_push(
     ring=None,
     direct=False,
     badges: BadgeCounts | None = None,
+    app_badges: AppBadgeCounts | None = None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, the phones with the app,
@@ -594,7 +595,8 @@ def _queue_push(
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
     It never affects WHO is pushed. A caller that pushes to several people hands
-    them all in with `badges`, which counts them together (MIP-4129).
+    them all in with `badges`, which counts them together (MIP-4129), and `app_badges` for the
+    phones (MIP-4149): see `badges_of`.
 
     `card` adds to or replaces what the service worker is given (a huddle's buttons), and
     `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
@@ -653,7 +655,7 @@ def _queue_push(
         and (phones or any(_is_iphone_web_push(s) for s in subs))
         and (computer := presence.computer_in_use(recipient_id))
         and not _maybe_not_on_that_screen(
-            recipient_id, category, team_id, computer["team"], tag, message, actor
+            recipient_id, category, team_id, computer, tag, message, actor
         )
     ):
         # The phone in their hand still gets it: the open app shows it as its own banner.
@@ -662,7 +664,9 @@ def _queue_push(
             for p in phones
             if p.device_id and presence.is_device_visible(recipient_id, p.device_id)
         ]
-        _queue_app_numbers(recipient_id, [p for p in phones if p not in in_hand], message)
+        _queue_app_numbers(
+            recipient_id, [p for p in phones if p not in in_hand], message, app_badges
+        )
         phones = in_hand
         subs = [s for s in subs if not _is_iphone_web_push(s)]
     apps = _apps_for_card(recipient_id, category, presence_scope)
@@ -722,6 +726,7 @@ def _queue_push(
             ttl=(delivery or {}).get("ttl"),
             message=message,
             ring=ring,
+            badges=app_badges,
         )
     held = []
     for sub in subs:
@@ -769,7 +774,16 @@ def _with_team(subtitle: str, team: str) -> str:
 
 
 def _queue_app_pushes(
-    phones, *, subtitle, team_id=None, name_team=True, ttl=None, message=None, ring=None, **words
+    phones,
+    *,
+    subtitle,
+    team_id=None,
+    name_team=True,
+    ttl=None,
+    message=None,
+    ring=None,
+    badges: AppBadgeCounts | None = None,
+    **words,
 ) -> None:
     """The same notification for each phone, sealed with that phone's key. One about a `message`
     the person can answer brings what is needed for that (`push_replies`). A `ring` comes on the
@@ -786,14 +800,15 @@ def _queue_app_pushes(
         team_name = names.first() or ""
     # The number the app itself would show (MIP-3487), of the team the app is signed in to,
     # whatever team the push is about. Counted once for a person's phones in one team.
-    badges: dict = {}
+    count = badges.of if badges is not None else app_badge_total
+    counted: dict = {}
     answerable = _can_answer(phones, message, words["category"]) if words.get("direct") else False
     for phone in phones:
         try:
             whose = (phone.user_id, phone.team_id)
-            if whose not in badges:
-                badges[whose] = app_badge_total(*whose)
-            badge = badges[whose]
+            if whose not in counted:
+                counted[whose] = count(*whose)
+            badge = counted[whose]
             compose_it = partial(
                 compose,
                 key_b64=phone.key,
@@ -828,14 +843,16 @@ _HEARD_FROM_EVERY_TEAM = frozenset({"chats", "thread_replies", "agent_run_done"}
 
 
 def _maybe_not_on_that_screen(
-    user_id: str, category: str, team_id, open_team: str, tag="", message=None, actor=None
+    user_id: str, category: str, team_id, computer: dict, tag="", message=None, actor=None
 ) -> bool:
-    """May this be missing on the computer in use, which has `open_team` open? Then the phone tells.
+    """May this be missing on the `computer` in use? Then the phone tells.
 
-    Of another team the page shows chat messages and, when the person is on that team, Inbox items
-    (MIP-4139); it leaves out the rest of the Activity feed, but not for a direct chat that it
-    lists: one with somebody of the open team. A page from before it said its team (`open_team` "")
-    lists only the Inbox of a team that is not known here."""
+    Of another team than the open one the page shows chat messages and, when the person is on that
+    team, Inbox items (MIP-4139) and the rest of the Activity feed (MIP-4154). A page from before
+    that (no `all_teams`) shows of the feed only a direct chat that it lists: one with somebody of
+    the open team. One from before it said its team ("") lists only the Inbox of a team that is not
+    known here."""
+    open_team = computer["team"]
     if category == "inbox":
         # The page finds the item. A notice with none behind it (`tag`) is nowhere but in its push.
         if not team_id or not tag.partition("inbox:")[2].isdigit():
@@ -847,21 +864,24 @@ def _maybe_not_on_that_screen(
         return False
     if str(team_id) == open_team:
         return False
+    if computer.get("all_teams") and is_live_team_member(team_id, user_id):
+        return False
     in_its_list = _is_direct(message) and actor and is_live_team_member(open_team, actor.id)
     return not in_its_list
 
 
-def _queue_app_numbers(user_id: str, phones, message) -> None:
+def _queue_app_numbers(user_id: str, phones, message, badges: AppBadgeCounts | None = None) -> None:
     """Only the number on the app's icon, for phones that stay quiet. Never raises."""
     try:
         # Read as it arrives: counted now, it would stay on the icon as unread.
         if message is not None and presence.is_viewing(user_id, message_surface(message)):
             return
-        badges: dict = {}
+        count = badges.of if badges is not None else app_badge_total
+        counted: dict = {}
         for phone in phones:
-            if phone.team_id not in badges:
-                badges[phone.team_id] = app_badge_total(user_id, phone.team_id)
-            badge = badges[phone.team_id]
+            if phone.team_id not in counted:
+                counted[phone.team_id] = count(user_id, phone.team_id)
+            badge = counted[phone.team_id]
             if badge is None:
                 continue
             payload, collapse_id = compose_number(badge)
@@ -977,11 +997,17 @@ def activity_pushes_held():
             _off_request("activities", dispatch_push_for_activities, activities)
 
 
-def _badges_of(readers) -> BadgeCounts | None:
-    """The icon numbers of `readers`, `(user id, team id)`, counted together. One alone needs none
-    of it."""
+def badges_of(readers) -> dict:
+    """What `_queue_push` takes so that the icon numbers of `readers`, `(user id, team id)`, are
+    counted together: the browsers' (MIP-4129) and the phones' (MIP-4149). Nothing for one alone,
+    who needs none of it."""
     readers = list(readers)
-    return BadgeCounts(readers) if len(readers) > 1 else None
+    if len(readers) <= 1:
+        return {}
+    return {
+        "badges": BadgeCounts(readers),
+        "app_badges": AppBadgeCounts(user_id for user_id, _ in readers),
+    }
 
 
 def dispatch_push_for_activities(activities) -> None:
@@ -997,7 +1023,7 @@ def dispatch_push_for_activities(activities) -> None:
         len(activities),
         [(a.activity_type, str(getattr(a, "message_id", ""))[:8]) for a in activities],
     )
-    badges = _badges_of((a.recipient_id, getattr(a, "team_id", None)) for a in activities)
+    together = badges_of((a.recipient_id, getattr(a, "team_id", None)) for a in activities)
     minimal = minimal_card_ids_failing_closed(activities)
     links = notice_links_failing_open(activities, skip=minimal)
     # Who is not given the chat's link is given nothing else of the chat (a Reply, its thread).
@@ -1032,7 +1058,7 @@ def dispatch_push_for_activities(activities) -> None:
                 place=spec.get("place", ""),
                 message=None if act.id in closed else getattr(act, "message", None),
                 direct=spec.get("direct", False),
-                badges=badges,
+                **together,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -1304,7 +1330,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
     body = _words_of(message)
     url = _thread_url(_chat_url(channel), message)
     tag = f"chats:{channel.id}"
-    badges = _badges_of((rid, getattr(channel, "team_id", None)) for rid in recipient_ids)
+    together = badges_of((rid, getattr(channel, "team_id", None)) for rid in recipient_ids)
     for rid in recipient_ids:
         try:
             rid = str(rid)
@@ -1323,7 +1349,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 place=_place(channel),
                 message=message,
                 direct=True,
-                badges=badges,
+                **together,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)
