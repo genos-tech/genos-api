@@ -105,6 +105,19 @@ class SwitchOnTests(_Base):
         self.assertIn("read-only", self._refused("set", frequency="daily"))
         self.assertFalse(TaskRepeat.objects.exists())
 
+    def test_what_get_task_costs(self):
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                self._get()
+            return len(captured)
+
+        self._get()  # what only a first call does is done
+        with override_settings(TASK_REPEATS_ENABLED=False):
+            off = queries()
+        self.assertEqual(queries(), off + 1)  # a task that does not repeat: one read of its row
+        self._monthly()
+        self.assertLessEqual(queries(), off + 5)
+
     def test_set_and_get_task_shows_it(self):
         self.assertNotIn("repeat", self._get())
         set_ = self._monthly()
