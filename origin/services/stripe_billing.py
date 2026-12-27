@@ -138,7 +138,7 @@ def _secret_key_error(secret: str) -> str | None:
     if not secret:
         return "Stripe billing is not configured."
     if not secret.isascii() or not secret.isprintable() or " " in secret:
-        # Sent as a header, such a value is quoted whole in the error that gets logged.
+        # Refused here, before it is sent: it goes out as a header.
         return "STRIPE_SECRET_KEY has a space, a line break or another stray character in it."
     if not secret.startswith(_SECRET_KEY_PREFIXES):
         # Not the prefix itself: this text is logged, and shown to a user
