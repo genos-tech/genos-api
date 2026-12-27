@@ -96,6 +96,7 @@ from origin.search_engine.agent.tools.task_enums import VALID_STATUSES
 from origin.services import briefing, item_lines, member_events, note_scope, plain_text
 from origin.services.channel_scope import can_read_chat, readable_chats_qs
 from origin.services.history_words import HistoryWords
+from origin.services.task_close_notice import CLOSE_NOTICE
 from origin.services.task_number_alias import with_display_id
 from origin.views.utils.mention_handler import mention_reader
 
@@ -140,13 +141,15 @@ DEFAULT_WINDOW_DAYS = 7
 # Notes that point at a task with a chip are looked at through this many candidates.
 CHIP_NOTE_CANDIDATES = 200
 CHIP_NOTE_SCAN = 1000
+# The tasks made from one thread that its timeline links to, as many as a task's dependencies.
+THREAD_TASK_LINKS = 20
 
 # A message with NO sender and one of these words in `metadata.systemNotice` is a system notice.
 # A person cannot forge one: a person's message has a sender. (An account deleted afterwards
 # leaves its messages without one; a notice is told as a FIXED sentence, never the message's text,
 # so even that forges nothing but the sentence.)
 SYSTEM_NOTICES = {
-    "task_closed": "the task made from this thread was closed",
+    "task_closed": "a task made from this thread was closed",
     "task_created": "a task was made from this thread",
     "task_moved_by_rule": "a project rule moved a task to another project",
 }
@@ -1068,6 +1071,11 @@ def _task_messages(sc: Scope, task: TaskMaster):
     in_thread = Message.objects.none()
     if thread:
         in_thread = said.filter(Q(id=thread, is_thread_reply=False) | Q(thread_root_id=thread))
+        # That another task of the thread closed is not this task's news.
+        in_thread = in_thread.exclude(
+            Q(sender_id__isnull=True, correlation_id__startswith=CLOSE_NOTICE)
+            & ~Q(correlation_id__startswith=f"{CLOSE_NOTICE}{task.task_id}:")
+        )
     chips = item_lines._chip_filter(said, "body", [task.task_id])
     if thread:
         chips = chips.exclude(Q(id=thread) | Q(thread_root_id=thread))
@@ -1297,7 +1305,7 @@ def _sources(sc: Scope, kinds: frozenset[str]) -> list[Source]:
                 # task-closed:<task>:<row>) says what the task's own status row says: told once,
                 # as the status row.
                 in_thread = in_thread.exclude(
-                    correlation_id__startswith=f"task-closed:{claim.task_id}:"
+                    correlation_id__startswith=f"{CLOSE_NOTICE}{claim.task_id}:"
                 )
         lead = sc.lead_in_ids
         out += [
@@ -1549,10 +1557,12 @@ def _links(sc: Scope) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
                 "why": "message.channel",
             }
         )
-        for claim in _claiming_tasks(sc):
-            # A link to the task only for a member who can open it: the others met it as a headline.
-            if not sc.access.task_readable(claim):
-                continue
+        # A link to the task only for a member who can open it: the others met it as a headline.
+        # The newest ones: links are not part of what the size budget trims.
+        claims = [c for c in _claiming_tasks(sc) if sc.access.task_readable(c)]
+        if len(claims) > THREAD_TASK_LINKS:
+            sc.capped.add("links")
+        for claim in claims[-THREAD_TASK_LINKS:]:
             links.append(
                 {
                     "from": anchor.name,

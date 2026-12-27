@@ -707,6 +707,37 @@ class TestWhatEachAnchorHolds(TimelineBase):
         TaskMaster.objects.filter(pk=two.pk).update(is_deleted=True)
         self.assertEqual(self.claim_links(self.tl("thread", str(root.id))), [str(one.task_id)])
 
+    def test_the_closing_line_of_one_task_is_not_told_to_the_others(self):
+        root = self.thread(replies=1)
+        done, open_one = self.make_task("Done"), self.make_task("Still open")
+        for task in (done, open_one):
+            self.link_thread(task, root)
+        self.message(
+            self.gm,
+            None,
+            15,
+            text="Task is now Closed.",
+            root=root,
+            metadata={"systemNotice": "task_closed"},
+            correlation_id=f"task-closed:{done.task_id}:1",
+        )
+        told = {
+            task.title: [e["kind"] for e in self.tl("task", task.task_id)["events"]]
+            for task in (done, open_one)
+        }
+        self.assertEqual(
+            told, {"Done": ["message", "reply", "notice"], "Still open": ["message", "reply"]}
+        )
+
+    def test_the_links_of_a_thread_with_many_tasks_are_cut_and_it_says_so(self):
+        root = self.thread(replies=0)
+        tasks = [self.make_task(f"T{n}") for n in range(timeline.THREAD_TASK_LINKS + 1)]
+        for task in tasks:
+            self.link_thread(task, root)
+        out = self.tl("thread", str(root.id))
+        self.assertEqual(self.claim_links(out), [str(t.task_id) for t in tasks[1:]])
+        self.assertTrue(out["capped"]["links"])
+
     def test_each_task_of_a_thread_speaks_by_what_the_member_may_do_with_that_task(self):
         root = self.thread(replies=0)
         mine, hidden = self.make_task("Mine"), self.hidden_task("Secret plans")
@@ -846,7 +877,7 @@ class TestWhatEachAnchorHolds(TimelineBase):
         self.assertIn("forged", kinds[f"m{forged.seq}"]["text"])
         self.assertEqual(kinds[f"m{notice.seq}"]["kind"], "notice")
         self.assertEqual(kinds[f"m{notice.seq}"]["by"], "system")
-        self.assertIn("the task made from this thread was closed", kinds[f"m{notice.seq}"]["text"])
+        self.assertIn("a task made from this thread was closed", kinds[f"m{notice.seq}"]["text"])
         self.assertNotIn("DELETE", json.dumps(out))
         self.assertEqual(kinds[f"m{orphan.seq}"]["kind"], "reply")
         only = self.tl("thread", str(root.id), kinds=["notice"])

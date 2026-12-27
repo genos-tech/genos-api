@@ -181,7 +181,12 @@ from origin.views.utils.scope_guards import (
 )
 from origin.views.utils.upload_validation import check_attachment_upload
 
-from .common_color import EFFORT_LEVEL_COLOR_MAP, PRIORITY_COLOR_MAP, status_color
+from .common_color import (
+    DEFAULT_STATUS_COLOR,
+    EFFORT_LEVEL_COLOR_MAP,
+    PRIORITY_COLOR_MAP,
+    status_color,
+)
 
 # Columns of a task that `PUT /task/` never takes from the body (MIP-1018).
 # The app's full save and the partial callers (diagram, board) send none of
@@ -2142,6 +2147,7 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
         # base64 disk inlining in favour of `file_url` entries.
         attachments_meta_only = request.GET.get("attachments") == "meta"
 
+        # One odd row (no project, a priority of its own) must not hide the others.
         response_data = []
         for t in task_attachments:
             attached_files = _serialize_task_attachments(
@@ -2152,12 +2158,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                 {
                     "id": t.task_id,
                     "displayId": t.display_id,
-                    "project": {
-                        "projectId": t.project.project_id,
-                        "projectName": t.project.project_name,
-                        "projectCode": t.project.code,
-                        "systemUserId": t.project.project_system_user_id,
-                    },
+                    "project": (
+                        {
+                            "projectId": t.project.project_id,
+                            "projectName": t.project.project_name,
+                            "projectCode": t.project.code,
+                            "systemUserId": t.project.project_system_user_id,
+                        }
+                        if t.project
+                        else None
+                    ),
                     "title": t.title,
                     "body": t.content,
                     "assignee": (
@@ -2223,12 +2233,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                         "code": 0,
                         "priority": t.priority,
                         "color": (
-                            PRIORITY_COLOR_MAP[t.priority.lower()]["chipColor"]
+                            PRIORITY_COLOR_MAP.get(t.priority.lower(), DEFAULT_STATUS_COLOR)[
+                                "chipColor"
+                            ]
                             if t.priority
                             else None
                         ),
                         "textColor": (
-                            PRIORITY_COLOR_MAP[t.priority.lower()]["textColor"]
+                            PRIORITY_COLOR_MAP.get(t.priority.lower(), DEFAULT_STATUS_COLOR)[
+                                "textColor"
+                            ]
                             if t.priority
                             else None
                         ),
@@ -2237,12 +2251,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                         "code": 0,
                         "level": t.effort_level,
                         "color": (
-                            EFFORT_LEVEL_COLOR_MAP[t.effort_level.lower()]["chipColor"]
+                            EFFORT_LEVEL_COLOR_MAP.get(
+                                t.effort_level.lower(), DEFAULT_STATUS_COLOR
+                            )["chipColor"]
                             if t.effort_level
                             else None
                         ),
                         "textColor": (
-                            EFFORT_LEVEL_COLOR_MAP[t.effort_level.lower()]["textColor"]
+                            EFFORT_LEVEL_COLOR_MAP.get(
+                                t.effort_level.lower(), DEFAULT_STATUS_COLOR
+                            )["textColor"]
                             if t.effort_level
                             else None
                         ),

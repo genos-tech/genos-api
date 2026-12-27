@@ -631,6 +631,20 @@ class TestLinkedThread(LineBase):
         out = item_lines.unattached(self.ctx, self.at(0), timezone.now())
         self.assertEqual(out["chat_messages"], 0)
 
+    def test_the_closing_line_of_one_task_is_not_told_to_the_other(self):
+        twin = self.make_task()
+        self.link_thread(twin, self.root)
+        self.message(
+            self.chat,
+            None,
+            10,
+            text="Task is now Closed.",
+            root=self.root,
+            correlation_id=f"task-closed:{twin.task_id}:1",
+        )
+        self.assertEqual(len(self.events(twin)), 2)
+        self.assertEqual(len(self.events(self.task)), 1)
+
     def test_a_thread_id_that_is_a_reply_links_nothing(self):
         reply = self.message(self.chat, self.user, 10, text="a reply", root=self.root)
         task = self.make_task()

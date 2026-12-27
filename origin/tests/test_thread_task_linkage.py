@@ -273,6 +273,16 @@ class MilestoneThreadLinkageTests(ThreadLinkTestBase):
 
 
 class GetTaskByThreadIdHygieneTests(ThreadLinkTestBase):
+    def test_one_odd_row_does_not_hide_the_others(self):
+        """The columns are free text, and a task can have lost its project."""
+        good = self.make_task(title="Good", thread=self.thread_root)
+        odd = self.make_task(
+            title="Odd", thread=self.thread_root, priority="Urgent", effort_level="Huge"
+        )
+        rows = self.by_thread().data
+        self.assertEqual([row["id"] for row in rows], [good.task_id, odd.task_id])
+        self.assertEqual(rows[1]["priority"]["priority"], "Urgent")
+
     def by_thread(self):
         query = (
             f"team_id={self.team.team_id}&chat_type={self.channel.kind}"

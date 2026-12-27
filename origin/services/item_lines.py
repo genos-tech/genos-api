@@ -135,6 +135,7 @@ from origin.services.description_edit_runs import (
 )
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.plain_text import body_text, chip_task_ids, message_text
+from origin.services.task_close_notice import CLOSE_NOTICE
 from origin.services.user_time import zone_for_user_id
 from origin.views.utils.mention_handler import mention_reader
 from origin.views.utils.scope_guards import on_team_q
@@ -758,7 +759,13 @@ def _read_messages(rd: _Reader) -> None:
             .select_related("channel")
             .order_by("-ts_sent_at", "-pk"),
         ):
+            closed = "" if m.sender_id else str(m.correlation_id or "")
             for target in thread_of.get(str(m.thread_root_id or m.id), ()):
+                # That another task of the thread closed is not this task's news.
+                if closed.startswith(CLOSE_NOTICE) and not closed.startswith(
+                    f"{CLOSE_NOTICE}{target}:"
+                ):
+                    continue
                 messages.append((m, "thread", target))
     for m in rd.pooled(
         "message_chips",
