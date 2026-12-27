@@ -71,6 +71,7 @@ ROW_LIMITS = {
     "blocked_people": 2000,
     "allowed_words": 5000,
     "task_repeats": 2000,  # MIP-4105
+    "tasks_not_the_same": 5000,  # MIP-4097
 }
 
 # Task-history fields whose old/new values are the person's own plain words or enum values. Any other
@@ -115,6 +116,7 @@ def _more_data(user) -> dict:
     from origin.models.task.repeat_models import TaskRepeat
     from origin.models.task.task_activity_models import TaskActivity
     from origin.models.task.task_models import TaskBodyAttachmentFact
+    from origin.models.task.tidy_models import TaskNotSame
     from origin.search_engine.models import AgentRun, AgentRunFeedback
     from origin.services import agent_calls
 
@@ -463,6 +465,17 @@ def _more_data(user) -> dict:
         },
     )
 
+    # The pairs of tasks they said are not the same work.
+    tasks_not_the_same = _capped(
+        "tasks_not_the_same",
+        TaskNotSame.objects.filter(said_by=user).order_by("-ts_created_at", "-pk"),
+        limits,
+        lambda p: {
+            "task_ids": [p.task_low_id, p.task_high_id],
+            "created_at": _iso(p.ts_created_at),
+        },
+    )
+
     data = {
         "ai_questions": ai_questions,
         "ai_feedback": ai_feedback,
@@ -486,6 +499,7 @@ def _more_data(user) -> dict:
         "blocked_people": blocked_people,
         "allowed_words": allowed_words,
         "task_repeats": task_repeats,
+        "tasks_not_the_same": tasks_not_the_same,
     }
     data["more_counts"] = {k: len(v) for k, v in data.items()}
     data["export_limits"] = limits
