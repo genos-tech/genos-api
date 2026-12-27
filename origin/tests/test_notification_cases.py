@@ -219,11 +219,12 @@ class NotificationCaseTests(NotificationWorld):
                 "phone": out.phone,
                 "email": out.email,
             }
+            said = {"message": m} if (m := case.pop("words", {}).get("message")) else {}
             if out.push or out.phone:
-                case["words"] = case.get("words", {}) | {
-                    "card": words(out.push[0]) if out.push else None,
-                    "phone": words(out.phone[0]) if out.phone else None,
-                }
+                said["card"] = words(out.push[0]) if out.push else None
+                said["phone"] = words(out.phone[0]) if out.phone else None
+            if said:
+                case["words"] = said
             found = {}
             for place, something, sent in (
                 ("closed", "card", out.push),

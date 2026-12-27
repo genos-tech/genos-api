@@ -68,7 +68,18 @@
       "silenced_by": [
         "chat"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in #Design",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "Mika Can you look at this?",
@@ -79,18 +90,7 @@
           "place": "Design",
           "text": "Mika Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
-        },
-        "message": {
-          "title": "Aoi mentioned you in #Design",
-          "text": "Mika Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -120,29 +120,29 @@
         "chat",
         "thread"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in #Design",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "Mika Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         },
         "phone": {
           "title": "Aoi mentioned you",
           "place": "Design",
           "text": "Mika Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
-        },
-        "message": {
-          "title": "Aoi mentioned you in #Design",
-          "text": "Mika Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -155,7 +155,18 @@
       "silenced_by": [
         "chat"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "Mika Can you look at this?",
@@ -166,18 +177,7 @@
           "place": "Website",
           "text": "Mika Can you look at this?",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "message": {
-          "title": "Mentioned you in Project • Website",
-          "text": "Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -191,29 +191,29 @@
         "chat",
         "thread"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Project • Website",
+          "text": "Mika Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
         },
         "phone": {
           "title": "Aoi mentioned you",
           "place": "Website",
           "text": "Mika Can you look at this?",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Project • Website",
-          "text": "Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -240,19 +240,19 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
           "title": "Aoi mentioned you",
           "place": "Website",
-          "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Project • Website",
           "text": "@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         }
@@ -290,19 +290,19 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Claude mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
         "card": {
           "title": "Claude mentioned you",
           "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
           "title": "Claude mentioned you",
           "place": "Website",
-          "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Claude mentioned you in Project • Website",
           "text": "@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         }
@@ -332,19 +332,19 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
           "title": "Aoi mentioned you",
           "place": "Website",
-          "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Project • Website",
           "text": "@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         }
@@ -374,19 +374,19 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Claude mentioned you in Project • Website",
+          "text": "@Mika Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
         "card": {
           "title": "Claude mentioned you",
           "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
           "title": "Claude mentioned you",
           "place": "Website",
-          "text": "@Mika Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Claude mentioned you in Project • Website",
           "text": "@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         }
@@ -402,7 +402,18 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Chat",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Aoi mentioned you in a task",
           "text": "WEB-7",
@@ -412,18 +423,7 @@
           "title": "Aoi mentioned you in a task",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Chat",
-          "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -436,7 +436,18 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Chat",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Aoi mentioned you in a comment",
           "text": "WEB-7",
@@ -446,18 +457,7 @@
           "title": "Aoi mentioned you in a comment",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Chat",
-          "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -478,7 +478,18 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Aoi commented",
           "text": "WEB-7",
@@ -488,18 +499,7 @@
           "title": "Aoi commented",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Aoi left a comment",
-          "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -512,7 +512,18 @@
       "silenced_by": [
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Aoi mentioned you in a note",
           "opens": "/workspace/notes/my/900301"
@@ -520,18 +531,7 @@
         "phone": {
           "title": "Aoi mentioned you in a note",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Note",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -544,7 +544,18 @@
       "silenced_by": [
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Aoi mentioned you in a comment",
           "opens": "/workspace/notes/my/900301"
@@ -552,18 +563,7 @@
         "phone": {
           "title": "Aoi mentioned you in a comment",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Note",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -584,7 +584,18 @@
       "silenced_by": [
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Aoi commented",
           "opens": "/workspace/notes/my/900301"
@@ -592,18 +603,7 @@
         "phone": {
           "title": "Aoi commented",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Aoi left a comment",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -617,7 +617,18 @@
         "task",
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/task/900302"
+        },
         "card": {
           "title": "Aoi mentioned you in a task",
           "text": "WEB-7",
@@ -627,18 +638,7 @@
           "title": "Aoi mentioned you in a task",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Note",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/task/900302"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -652,7 +652,18 @@
         "task",
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/task/900302"
+        },
         "card": {
           "title": "Aoi mentioned you in a comment",
           "text": "WEB-7",
@@ -662,18 +673,7 @@
           "title": "Aoi mentioned you in a comment",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Note",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/task/900302"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -695,7 +695,18 @@
         "task",
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/task/900302"
+        },
         "card": {
           "title": "Aoi commented",
           "text": "WEB-7",
@@ -705,18 +716,7 @@
           "title": "Aoi commented",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
-        },
-        "message": {
-          "title": "Aoi left a comment",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/task/900302"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -741,6 +741,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/chat/900303"
+        },
         "card": {
           "title": "Aoi mentioned you in a note",
           "opens": "/workspace/notes"
@@ -748,11 +753,6 @@
         "phone": {
           "title": "Aoi mentioned you in a note",
           "opens": "/workspace/notes"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Note",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/chat/900303"
         }
       }
     },
@@ -778,6 +778,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi mentioned you in Note",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/chat/900303"
+        },
         "card": {
           "title": "Aoi mentioned you in a comment",
           "opens": "/workspace/notes"
@@ -785,11 +790,6 @@
         "phone": {
           "title": "Aoi mentioned you in a comment",
           "opens": "/workspace/notes"
-        },
-        "message": {
-          "title": "Aoi mentioned you in Note",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/chat/900303"
         }
       }
     },
@@ -823,6 +823,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi left a comment",
+          "text": "Can you look at this?",
+          "opens": "/workspace/notes/chat/900303"
+        },
         "card": {
           "title": "Aoi commented",
           "opens": "/workspace/notes"
@@ -830,11 +835,6 @@
         "phone": {
           "title": "Aoi commented",
           "opens": "/workspace/notes"
-        },
-        "message": {
-          "title": "Aoi left a comment",
-          "text": "Can you look at this?",
-          "opens": "/workspace/notes/chat/900303"
         }
       }
     },
@@ -848,7 +848,18 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude mentioned you in Project • Website",
+          "text": "Mentioned in the task body: Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude mentioned you in a task",
           "text": "WEB-7",
@@ -858,18 +869,7 @@
           "title": "Claude mentioned you in a task",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude mentioned you in Project • Website",
-          "text": "Mentioned in the task body: Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -883,7 +883,18 @@
         "task",
         "note"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude mentioned you in Note",
+          "text": "Mentioned in the task note: Login plan",
+          "opens": "/workspace/notes/task/900302"
+        },
         "card": {
           "title": "Claude mentioned you in a task",
           "text": "WEB-7",
@@ -893,18 +904,7 @@
           "title": "Claude mentioned you in a task",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
-        },
-        "message": {
-          "title": "Claude mentioned you in Note",
-          "text": "Mentioned in the task note: Login plan",
-          "opens": "/workspace/notes/task/900302"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -931,19 +931,19 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi commented on a task",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
+        },
         "card": {
           "title": "Aoi commented on a task",
           "text": "Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
           "title": "Aoi commented on a task",
           "place": "Website",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Aoi commented on a task",
           "text": "Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         }
@@ -985,19 +985,19 @@
         "thread"
       ],
       "words": {
+        "message": {
+          "title": "Aoi replied in #Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
         "card": {
           "title": "Aoi replied in a thread",
           "text": "Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         },
         "phone": {
           "title": "Aoi replied in a thread",
           "place": "Design",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
-        },
-        "message": {
-          "title": "Aoi replied in #Design",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         }
@@ -1015,19 +1015,19 @@
         "thread"
       ],
       "words": {
+        "message": {
+          "title": "Aoi replied in #Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
+        },
         "card": {
           "title": "Aoi replied in a thread",
           "text": "Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         },
         "phone": {
           "title": "Aoi replied in a thread",
           "place": "Design",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
-        },
-        "message": {
-          "title": "Aoi replied in #Design",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         }
@@ -1052,17 +1052,17 @@
         "chat"
       ],
       "words": {
+        "message": {
+          "title": "Aoi",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
+        },
         "card": {
           "title": "Aoi",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
         },
         "phone": {
-          "title": "Aoi",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
-        },
-        "message": {
           "title": "Aoi",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
@@ -1080,6 +1080,11 @@
         "chat"
       ],
       "words": {
+        "message": {
+          "title": "Aoi • #Design",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
         "card": {
           "title": "Aoi in Design",
           "text": "Can you look at this?",
@@ -1087,11 +1092,6 @@
         },
         "phone": {
           "title": "Aoi in Design",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
-        },
-        "message": {
-          "title": "Aoi • #Design",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
         }
@@ -1108,6 +1108,11 @@
         "chat"
       ],
       "words": {
+        "message": {
+          "title": "Aoi • Group DM",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"
+        },
         "card": {
           "title": "Aoi in a chat",
           "text": "Can you look at this?",
@@ -1115,11 +1120,6 @@
         },
         "phone": {
           "title": "Aoi in a chat",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"
-        },
-        "message": {
-          "title": "Aoi • Group DM",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"
         }
@@ -1136,6 +1136,11 @@
         "chat"
       ],
       "words": {
+        "message": {
+          "title": "Project • Website",
+          "text": "Can you look at this?",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
         "card": {
           "title": "Aoi in Website",
           "text": "Can you look at this?",
@@ -1143,11 +1148,6 @@
         },
         "phone": {
           "title": "Aoi in Website",
-          "text": "Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "message": {
-          "title": "Project • Website",
           "text": "Can you look at this?",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         }
@@ -1227,7 +1227,18 @@
       "silenced_by": [
         "chat"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi reacted 👍",
+          "text": "Which blue do we use?",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
         "card": {
           "title": "Aoi reacted 👍",
           "text": "Which blue do we use?",
@@ -1238,18 +1249,7 @@
           "place": "Design",
           "text": "Which blue do we use?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
-        },
-        "message": {
-          "title": "Aoi reacted 👍",
-          "text": "Which blue do we use?",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1288,21 +1288,21 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Aoi reacted 👍",
+          "text": "Can you look at this?",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Aoi reacted 👍",
           "text": "Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
           "title": "Aoi reacted 👍",
           "place": "Website",
           "text": "Can you look at this?",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
-        },
-        "message": {
-          "title": "Aoi reacted 👍",
-          "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         }
       }
     },
@@ -1316,7 +1316,18 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi closed a task",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Aoi closed a task",
           "text": "WEB-7 Fix the login page",
@@ -1326,18 +1337,7 @@
           "title": "Aoi closed a task",
           "text": "WEB-7 Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Aoi closed a task",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1366,7 +1366,18 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Genos closed a task",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Genos closed a task",
           "text": "WEB-7 Fix the login page",
@@ -1376,18 +1387,7 @@
           "title": "Genos closed a task",
           "text": "WEB-7 Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Genos closed a task",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1412,6 +1412,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
         "card": {
           "title": "Aoi assigned you a task",
           "text": "Fix the login page",
@@ -1420,11 +1425,6 @@
         "phone": {
           "title": "Aoi assigned you a task",
           "place": "Website",
-          "text": "Fix the login page",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "message": {
-          "title": "Mentioned you in Project • Website",
           "text": "Fix the login page",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         }
@@ -1468,6 +1468,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Fix the login page",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
         "card": {
           "title": "A rule moved your task",
           "text": "Fix the login page",
@@ -1476,11 +1481,6 @@
         "phone": {
           "title": "A rule moved your task",
           "place": "Website",
-          "text": "Fix the login page",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "message": {
-          "title": "Mentioned you in Project • Website",
           "text": "Fix the login page",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         }
@@ -1508,6 +1508,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Launch",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
         "card": {
           "title": "Aoi assigned you a task",
           "text": "Launch",
@@ -1516,11 +1521,6 @@
         "phone": {
           "title": "Aoi assigned you a task",
           "place": "Website",
-          "text": "Launch",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "message": {
-          "title": "Mentioned you in Project • Website",
           "text": "Launch",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         }
@@ -1548,6 +1548,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Mentioned you in Project • Website",
+          "text": "Write the text",
+          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
+        },
         "card": {
           "title": "Aoi mentioned you",
           "text": "Write the text",
@@ -1556,11 +1561,6 @@
         "phone": {
           "title": "Aoi mentioned you",
           "place": "Website",
-          "text": "Write the text",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "message": {
-          "title": "Mentioned you in Project • Website",
           "text": "Write the text",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         }
@@ -1571,30 +1571,8 @@
       "what": "You make a new task for yourself",
       "shows": "nowhere",
       "why": "You did it yourself.",
-      "today": {
-        "other_window": "card",
-        "closed": "card",
-        "phone": "notification",
-        "email": "mention_chat",
-        "tracked_by": [
-          "MIP-4141"
-        ]
-      },
       "email": null,
-      "silenced_by": [],
-      "words": {
-        "card": {
-          "title": "Mika assigned you a task",
-          "text": "Mika Write the text",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        },
-        "phone": {
-          "title": "Mika assigned you a task",
-          "place": "Website",
-          "text": "Mika Write the text",
-          "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
-        }
-      }
+      "silenced_by": []
     },
     {
       "id": "new_task.own_app",
@@ -1614,7 +1592,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude created task WEB-7 Fix the login page",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude created task WEB-7",
           "text": "Fix the login page",
@@ -1624,20 +1615,7 @@
           "title": "Claude created task WEB-7",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude created task WEB-7 Fix the login page",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1650,7 +1628,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude made a change",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude changed the status of WEB-7",
           "text": "Fix the login page",
@@ -1660,20 +1651,7 @@
           "title": "Claude changed the status of WEB-7",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude made a change",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1686,7 +1664,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude commented on WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude commented on WEB-7",
           "text": "Fix the login page",
@@ -1696,20 +1687,7 @@
           "title": "Claude commented on WEB-7",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude commented on WEB-7",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1720,7 +1698,18 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude commented on note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Claude commented on note Ideas for spring",
           "text": "Ideas for spring",
@@ -1730,18 +1719,7 @@
           "title": "Claude commented on note Ideas for spring",
           "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Claude commented on note Ideas for spring",
-          "text": "Ideas for spring",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1754,7 +1732,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude deleted a comment on WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude deleted comment WEB-7",
           "text": "Fix the login page",
@@ -1764,20 +1755,7 @@
           "title": "Claude deleted comment WEB-7",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude deleted a comment on WEB-7",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1790,7 +1768,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude created milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
         "card": {
           "title": "Claude created milestone Launch",
           "text": "Launch",
@@ -1800,20 +1791,7 @@
           "title": "Claude created milestone Launch",
           "text": "Launch",
           "opens": "/workspace/tasks/project/900201/milestone/900401"
-        },
-        "message": {
-          "title": "Claude created milestone Launch",
-          "text": "Launch",
-          "opens": "/workspace/tasks/project/900201/milestone/900401"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1826,7 +1804,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude set milestone Launch to ",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
         "card": {
           "title": "Claude changed the status of Launch",
           "text": "Launch",
@@ -1836,20 +1827,7 @@
           "title": "Claude changed the status of Launch",
           "text": "Launch",
           "opens": "/workspace/tasks/project/900201/milestone/900401"
-        },
-        "message": {
-          "title": "Claude set milestone Launch to ",
-          "text": "Launch",
-          "opens": "/workspace/tasks/project/900201/milestone/900401"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1862,7 +1840,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude deleted milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/chat"
+        },
         "card": {
           "title": "Claude deleted milestone Launch",
           "text": "Launch",
@@ -1872,20 +1863,7 @@
           "title": "Claude deleted milestone Launch",
           "text": "Launch",
           "opens": "/workspace"
-        },
-        "message": {
-          "title": "Claude deleted milestone Launch",
-          "text": "Launch",
-          "opens": "/workspace/chat"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1896,7 +1874,18 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude created note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Claude created note Ideas for spring",
           "text": "Ideas for spring",
@@ -1906,18 +1895,7 @@
           "title": "Claude created note Ideas for spring",
           "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Claude created note Ideas for spring",
-          "text": "Ideas for spring",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1928,7 +1906,18 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude edited note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Claude edited note Ideas for spring",
           "text": "Ideas for spring",
@@ -1938,18 +1927,7 @@
           "title": "Claude edited note Ideas for spring",
           "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Claude edited note Ideas for spring",
-          "text": "Ideas for spring",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1960,7 +1938,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude deleted note Ideas for spring",
+          "text": "Ideas for spring",
+          "opens": "/workspace/chat"
+        },
         "card": {
           "title": "Claude deleted note Ideas for spring",
           "text": "Ideas for spring",
@@ -1970,18 +1959,7 @@
           "title": "Claude deleted note Ideas for spring",
           "text": "Ideas for spring",
           "opens": "/workspace"
-        },
-        "message": {
-          "title": "Claude deleted note Ideas for spring",
-          "text": "Ideas for spring",
-          "opens": "/workspace/chat"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -1992,7 +1970,18 @@
       "on_at_first": false,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude added to-do Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        },
         "card": {
           "title": "Claude created todo Call the printer",
           "text": "Call the printer",
@@ -2002,18 +1991,7 @@
           "title": "Claude created todo Call the printer",
           "text": "Call the printer",
           "opens": "/workspace/todo"
-        },
-        "message": {
-          "title": "Claude added to-do Call the printer",
-          "text": "Call the printer",
-          "opens": "/workspace/todo"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2024,7 +2002,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude deleted to-do Call the printer",
+          "text": "Call the printer",
+          "opens": "/workspace/todo"
+        },
         "card": {
           "title": "Claude deleted todo Call the printer",
           "text": "Call the printer",
@@ -2034,18 +2023,7 @@
           "title": "Claude deleted todo Call the printer",
           "text": "Call the printer",
           "opens": "/workspace/todo"
-        },
-        "message": {
-          "title": "Claude deleted to-do Call the printer",
-          "text": "Call the printer",
-          "opens": "/workspace/todo"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2056,7 +2034,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude shared a note with someone",
+          "text": "Ideas for spring",
+          "opens": "/workspace/notes/my/900301"
+        },
         "card": {
           "title": "Claude shared note Ideas for spring",
           "text": "Ideas for spring",
@@ -2066,18 +2055,7 @@
           "title": "Claude shared note Ideas for spring",
           "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
-        },
-        "message": {
-          "title": "Claude shared a note with someone",
-          "text": "Ideas for spring",
-          "opens": "/workspace/notes/my/900301"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2088,7 +2066,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude added someone to project WEB Website",
+          "text": "Website",
+          "opens": "/workspace/tasks/project/900201"
+        },
         "card": {
           "title": "Claude added someone to project WEB",
           "text": "Website",
@@ -2098,18 +2087,7 @@
           "title": "Claude added someone to project WEB",
           "text": "Website",
           "opens": "/workspace/tasks/project/900201"
-        },
-        "message": {
-          "title": "Claude added someone to project WEB Website",
-          "text": "Website",
-          "opens": "/workspace/tasks/project/900201"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2120,7 +2098,17 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude was refused many requests in a minute",
+          "opens": "/workspace/chat"
+        },
         "card": {
           "title": "Claude was refused many requests in a minute",
           "opens": "/workspace"
@@ -2128,17 +2116,7 @@
         "phone": {
           "title": "Claude was refused many requests in a minute",
           "opens": "/workspace"
-        },
-        "message": {
-          "title": "Claude was refused many requests in a minute",
-          "opens": "/workspace/chat"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2149,7 +2127,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude was connected to your account",
+          "text": "Claude Code",
+          "opens": "/workspace/chat"
+        },
         "card": {
           "title": "Claude was connected to your account",
           "text": "Claude Code",
@@ -2159,18 +2148,7 @@
           "title": "Claude was connected to your account",
           "text": "Claude Code",
           "opens": "/workspace"
-        },
-        "message": {
-          "title": "Claude was connected to your account",
-          "text": "Claude Code",
-          "opens": "/workspace/chat"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2183,7 +2161,20 @@
       "silenced_by": [
         "task"
       ],
+      "today": {
+        "other_team": "nothing",
+        "silenced_in_genos_by": [],
+        "tracked_by": [
+          "MIP-4150",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Claude created 12 tasks",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude created 12 tasks",
           "text": "Fix the login page",
@@ -2193,20 +2184,7 @@
           "title": "Claude created 12 tasks",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude created 12 tasks",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2217,7 +2195,20 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "other_window": "two cards",
+        "tracked_by": [
+          "MIP-4151",
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
+          "text": "My script",
+          "opens": "/workspace/chat"
+        },
         "card": {
           "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
           "text": "My script",
@@ -2227,20 +2218,7 @@
           "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
           "text": "My script",
           "opens": "/workspace"
-        },
-        "message": {
-          "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
-          "text": "My script",
-          "opens": "/workspace/chat"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "other_window": "two cards",
-        "tracked_by": [
-          "MIP-4151",
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -2252,6 +2230,11 @@
       "email": null,
       "silenced_by": [],
       "words": {
+        "message": {
+          "title": "Your AI answer is ready • Spotlight",
+          "text": "What is late?",
+          "opens": "the answer"
+        },
         "card": {
           "title": "Your AI answer is ready",
           "opens": "/workspace/genos"
@@ -2259,11 +2242,6 @@
         "phone": {
           "title": "Your AI answer is ready",
           "opens": "/workspace/genos"
-        },
-        "message": {
-          "title": "Your AI answer is ready • Spotlight",
-          "text": "What is late?",
-          "opens": "the answer"
         }
       }
     },
@@ -2276,6 +2254,11 @@
       "email": null,
       "silenced_by": [],
       "words": {
+        "message": {
+          "title": "Your AI answer didn't finish • Spotlight",
+          "text": "What is late?",
+          "opens": "the answer"
+        },
         "card": {
           "title": "Your AI answer didn't finish",
           "opens": "/workspace/genos"
@@ -2283,11 +2266,6 @@
         "phone": {
           "title": "Your AI answer didn't finish",
           "opens": "/workspace/genos"
-        },
-        "message": {
-          "title": "Your AI answer didn't finish • Spotlight",
-          "text": "What is late?",
-          "opens": "the answer"
         }
       }
     },
@@ -2302,6 +2280,9 @@
         "chat"
       ],
       "words": {
+        "message": {
+          "title": "Aoi · is calling you"
+        },
         "card": {
           "title": "Aoi is calling you",
           "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
@@ -2309,9 +2290,6 @@
         "phone": {
           "title": "Aoi is calling you",
           "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
-        },
-        "message": {
-          "title": "Aoi · is calling you"
         }
       }
     },
@@ -2334,7 +2312,16 @@
         "chat"
       ],
       "after": "huddle_call.person",
+      "today": {
+        "mac_app": "nothing",
+        "tracked_by": [
+          "MIP-4153"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi · Missed huddle"
+        },
         "card": {
           "title": "Missed huddle from Aoi",
           "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
@@ -2342,16 +2329,7 @@
         "phone": {
           "title": "Missed huddle from Aoi",
           "opens": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"
-        },
-        "message": {
-          "title": "Aoi · Missed huddle"
         }
-      },
-      "today": {
-        "mac_app": "nothing",
-        "tracked_by": [
-          "MIP-4153"
-        ]
       }
     },
     {
@@ -2376,17 +2354,17 @@
         "chat"
       ],
       "words": {
+        "message": {
+          "title": "Aoi started a huddle",
+          "text": "Design",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
+        },
         "card": {
           "title": "Aoi started a huddle",
           "text": "Design",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
         },
         "phone": {
-          "title": "Aoi started a huddle",
-          "text": "Design",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
-        },
-        "message": {
           "title": "Aoi started a huddle",
           "text": "Design",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
@@ -2403,7 +2381,16 @@
       "silenced_by": [
         "chat"
       ],
+      "today": {
+        "other_window": "two cards",
+        "tracked_by": [
+          "MIP-4151"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Aoi · is calling you into Design"
+        },
         "card": {
           "title": "Aoi is calling you",
           "text": "Design",
@@ -2413,16 +2400,7 @@
           "title": "Aoi is calling you",
           "text": "Design",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
-        },
-        "message": {
-          "title": "Aoi · is calling you into Design"
         }
-      },
-      "today": {
-        "other_window": "two cards",
-        "tracked_by": [
-          "MIP-4151"
-        ]
       }
     },
     {
@@ -2441,6 +2419,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Join team request",
+          "text": "@Sora wants to join Acme team. Waiting for your approval...",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Sora asked to join your team",
           "opens": "/workspace/inbox"
@@ -2448,11 +2431,6 @@
         "phone": {
           "title": "Sora asked to join your team",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Join team request",
-          "text": "@Sora wants to join Acme team. Waiting for your approval...",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2472,6 +2450,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Join team request",
+          "text": "@Sora asks to join",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Sora asked to join your team",
           "opens": "/workspace/inbox"
@@ -2479,11 +2462,6 @@
         "phone": {
           "title": "Sora asked to join your team",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Join team request",
-          "text": "@Sora asks to join",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2511,6 +2489,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Join project request",
+          "text": "@Ren asks to join",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Ren asked to join your project",
           "opens": "/workspace/inbox"
@@ -2518,11 +2501,6 @@
         "phone": {
           "title": "Ren asked to join your project",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Join project request",
-          "text": "@Ren asks to join",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2542,6 +2520,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Join group request",
+          "text": "@Ren asks to join",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Ren asked to join your group chat",
           "opens": "/workspace/inbox"
@@ -2549,11 +2532,6 @@
         "phone": {
           "title": "Ren asked to join your group chat",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Join group request",
-          "text": "@Ren asks to join",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2573,6 +2551,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Note access request",
+          "text": "@Ren is requesting access to the note - Ideas for spring . Waiting for your approval...",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Ren requested access to your note",
           "opens": "/workspace/inbox"
@@ -2580,11 +2563,6 @@
         "phone": {
           "title": "Ren requested access to your note",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Note access request",
-          "text": "@Ren is requesting access to the note - Ideas for spring . Waiting for your approval...",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2604,6 +2582,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Team ownership requested",
+          "text": "Aoi is requesting ownership of the team Acme . If you do not respond within 30 days, they will be able to take ownership without your appro…",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Aoi is requesting ownership of Acme",
           "opens": "/workspace/inbox"
@@ -2611,11 +2594,6 @@
         "phone": {
           "title": "Aoi is requesting ownership of Acme",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Team ownership requested",
-          "text": "Aoi is requesting ownership of the team Acme . If you do not respond within 30 days, they will be able to take ownership without your appro…",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2635,6 +2613,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New inbox item",
+          "text": "Garden club would like to connect with Acme . Connecting on its own gives them access to nothing. It only lets the two teams share a specif…",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Garden club would like to connect with your team",
           "opens": "/workspace/inbox"
@@ -2642,11 +2625,6 @@
         "phone": {
           "title": "Garden club would like to connect with your team",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New inbox item",
-          "text": "Garden club would like to connect with Acme . Connecting on its own gives them access to nothing. It only lets the two teams share a specif…",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2666,6 +2644,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New inbox item",
+          "text": "Garden club shared a item with your team. Accepting admits nobody by itself. Once you accept, your owner and editors choose which of your o…",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Garden club shared something with your team",
           "opens": "/workspace/inbox"
@@ -2673,11 +2656,6 @@
         "phone": {
           "title": "Garden club shared something with your team",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New inbox item",
-          "text": "Garden club shared a item with your team. Accepting admits nobody by itself. Once you accept, your owner and editors choose which of your o…",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2697,6 +2675,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New inbox item",
+          "text": "Somebody reported a message Please look at it within 24 hours. After that, Genos support looks at it too.",
+          "opens": "/workspace/inbox/requests/900501"
+        },
         "card": {
           "title": "Somebody reported a message",
           "opens": "/workspace/inbox"
@@ -2704,11 +2687,6 @@
         "phone": {
           "title": "Somebody reported a message",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New inbox item",
-          "text": "Somebody reported a message Please look at it within 24 hours. After that, Genos support looks at it too.",
-          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2728,6 +2706,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Request has been approved to join the project: Website",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your request to join Website was approved",
           "opens": "/workspace/inbox"
@@ -2735,11 +2718,6 @@
         "phone": {
           "title": "Your request to join Website was approved",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New activity",
-          "text": "Request has been approved to join the project: Website",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2759,6 +2737,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Request has been rejected to join the project.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Aoi sent you a message",
           "opens": "/workspace/inbox"
@@ -2766,11 +2749,6 @@
         "phone": {
           "title": "Aoi sent you a message",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New activity",
-          "text": "Request has been rejected to join the project.",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2790,6 +2768,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New activity",
+          "text": "@Aoi added you to the group chat Design",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Aoi sent you a message",
           "opens": "/workspace/inbox"
@@ -2797,11 +2780,6 @@
         "phone": {
           "title": "Aoi sent you a message",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New activity",
-          "text": "@Aoi added you to the group chat Design",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2821,6 +2799,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Garden club accepted your connection request. You can now share a chat, project, or note folder with them.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Garden club accepted your connection request.",
           "opens": "/workspace/inbox"
@@ -2828,11 +2811,6 @@
         "phone": {
           "title": "Garden club accepted your connection request.",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New activity",
-          "text": "Garden club accepted your connection request. You can now share a chat, project, or note folder with them.",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2852,6 +2830,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "New activity",
+          "text": "Garden club accepted the item you shared . Their owner and editors decide which of their people join, so who is in it can change without as…",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Garden club accepted the item you shared",
           "opens": "/workspace/inbox"
@@ -2859,11 +2842,6 @@
         "phone": {
           "title": "Garden club accepted the item you shared",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "New activity",
-          "text": "Garden club accepted the item you shared . Their owner and editors decide which of their people join, so who is in it can change without as…",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2883,6 +2861,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Your report of a message was answered",
+          "text": "It was looked at, and nothing had to change.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your report of a message was answered",
           "opens": "/workspace/inbox"
@@ -2890,11 +2873,6 @@
         "phone": {
           "title": "Your report of a message was answered",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Your report of a message was answered",
-          "text": "It was looked at, and nothing had to change.",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2914,6 +2892,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Your message was deleted",
+          "text": "You wrote it on Jan 4, 2027, 9:00 AM UTC in the team “Acme”. The team's owner or an editor decided this. Why: spam or scam Do you think thi…",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your message was deleted",
           "opens": "/workspace/inbox"
@@ -2921,11 +2904,6 @@
         "phone": {
           "title": "Your message was deleted",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Your message was deleted",
-          "text": "You wrote it on Jan 4, 2027, 9:00 AM UTC in the team “Acme”. The team's owner or an editor decided this. Why: spam or scam Do you think thi…",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2945,6 +2923,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Your free month of Core ends in 5 days",
+          "text": "Your free month of Core ends on January 4, 2027. After that your account returns to the Free plan. Your data stays, and connected apps paus…",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your free month of Core ends in 5 days",
           "text": "Your free month of Core ends on January 4, 2027.",
@@ -2954,11 +2937,6 @@
           "title": "Your free month of Core ends in 5 days",
           "text": "Your free month of Core ends on January 4, 2027.",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Your free month of Core ends in 5 days",
-          "text": "Your free month of Core ends on January 4, 2027. After that your account returns to the Free plan. Your data stays, and connected apps paus…",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2978,6 +2956,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "CI failed",
+          "text": "web #12: the checks failed (WEB-7).",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "CI failed",
           "text": "web #12: the checks failed (WEB-7).",
@@ -2987,11 +2970,6 @@
           "title": "CI failed",
           "text": "web #12: the checks failed (WEB-7).",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "CI failed",
-          "text": "web #12: the checks failed (WEB-7).",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -3011,6 +2989,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Your skill /weekly was taken down",
+          "text": "An operator stopped it for everybody else. You can still read and edit it. You cannot share it again until an operator restores it.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your skill /weekly was taken down",
           "opens": "/workspace/inbox"
@@ -3018,11 +3001,6 @@
         "phone": {
           "title": "Your skill /weekly was taken down",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Your skill /weekly was taken down",
-          "text": "An operator stopped it for everybody else. You can still read and edit it. You cannot share it again until an operator restores it.",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -3042,6 +3020,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "The skill /weekly was removed as harmful",
+          "text": "You installed or ran this skill. Genos stopped it, and it can no longer be run. Check what it created or changed for you. If you ran it in …",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "The skill /weekly was removed as harmful",
           "opens": "/workspace/inbox"
@@ -3049,11 +3032,6 @@
         "phone": {
           "title": "The skill /weekly was removed as harmful",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "The skill /weekly was removed as harmful",
-          "text": "You installed or ran this skill. Genos stopped it, and it can no longer be run. Check what it created or changed for you. If you ran it in …",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -3112,6 +3090,11 @@
         ]
       },
       "words": {
+        "message": {
+          "title": "Your day",
+          "text": "Two tasks are late.",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your day",
           "text": "Two tasks are late.",
@@ -3121,11 +3104,6 @@
           "title": "Your day",
           "text": "Two tasks are late.",
           "opens": "/workspace/inbox"
-        },
-        "message": {
-          "title": "Your day",
-          "text": "Two tasks are late.",
-          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -3158,6 +3136,10 @@
           "MIP-4139"
         ]
       },
+      "ask": {
+        "question": "You press \"Run now\" on a report and leave Genos before it is ready. Should a notification say that it is ready?",
+        "recommended": "Yes, as today: you asked for it, and you are not looking."
+      },
       "words": {
         "card": {
           "title": "Your day",
@@ -3169,10 +3151,6 @@
           "text": "Two tasks are late.",
           "opens": "/workspace/inbox"
         }
-      },
-      "ask": {
-        "question": "You press \"Run now\" on a report and leave Genos before it is ready. Should a notification say that it is ready?",
-        "recommended": "Yes, as today: you asked for it, and you are not looking."
       }
     },
     {
@@ -3183,7 +3161,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Reminder about Aoi's message",
+          "text": "The meeting is at three",
+          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033"
+        },
         "card": {
           "title": "Reminder about Aoi's message",
           "text": "The meeting is at three",
@@ -3193,18 +3182,7 @@
           "title": "Reminder about Aoi's message",
           "text": "The meeting is at three",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033"
-        },
-        "message": {
-          "title": "Reminder about Aoi's message",
-          "text": "The meeting is at three",
-          "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -3215,7 +3193,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Reminder about your to-do",
+          "text": "Call the printer",
+          "opens": "/workspace/todo/2027-01-04/item/900601"
+        },
         "card": {
           "title": "Reminder about your to-do",
           "text": "Call the printer",
@@ -3225,18 +3214,7 @@
           "title": "Reminder about your to-do",
           "text": "Call the printer",
           "opens": "/workspace/todo/2027-01-04/item/900601"
-        },
-        "message": {
-          "title": "Reminder about your to-do",
-          "text": "Call the printer",
-          "opens": "/workspace/todo/2027-01-04/item/900601"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     },
     {
@@ -3247,7 +3225,18 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
+      "today": {
+        "other_team": "nothing",
+        "tracked_by": [
+          "MIP-4154"
+        ]
+      },
       "words": {
+        "message": {
+          "title": "Reminder about your task",
+          "text": "WEB-7 · Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Reminder about your task",
           "text": "WEB-7 · Fix the login page",
@@ -3257,18 +3246,7 @@
           "title": "Reminder about your task",
           "text": "WEB-7 · Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Reminder about your task",
-          "text": "WEB-7 · Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
         }
-      },
-      "today": {
-        "other_team": "nothing",
-        "tracked_by": [
-          "MIP-4154"
-        ]
       }
     }
   ]
