@@ -36,7 +36,6 @@ from origin.models.task.task_models import TaskAttachments, TaskMaster
 from origin.search_engine import quota
 from origin.services import media_disk, message_tombstone, stored_files
 from origin.services.account_deletion import delete_account
-from origin.tests.media_support import remove_media_root
 from origin.views.utils.note_role import ROLE_OWNER
 
 from .test_base import BaseAPITestCase
@@ -44,7 +43,6 @@ from .test_quota_monthly import TEST_QUOTAS, _search_engine_with_quotas
 from .test_upload_validation import PNG_BYTES, _file
 
 MIB = 1024 * 1024
-_MEDIA_ROOT = tempfile.mkdtemp(prefix="test-stored-files-")
 
 # Free may keep 1 MB in all, Core 2 MB; enterprise has no number, which means no limit.
 QUOTAS = {
@@ -60,15 +58,18 @@ def _disk(total, free):
     )
 
 
-@override_settings(MEDIA_ROOT=_MEDIA_ROOT, SEARCH_ENGINE=_search_engine_with_quotas(QUOTAS))
+@override_settings(SEARCH_ENGINE=_search_engine_with_quotas(QUOTAS))
 class StoredFilesBase(BaseAPITestCase):
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        remove_media_root(_MEDIA_ROOT)
-
     def setUp(self):
         super().setUp()
+        # Each test its own folder: the backfill reads all of it, and the workers of a parallel run
+        # share a folder made at import.
+        folder = tempfile.TemporaryDirectory(prefix="test-stored-files-")
+        self.addCleanup(folder.cleanup)
+        self.media_root = Path(folder.name)
+        media = override_settings(MEDIA_ROOT=folder.name)
+        media.enable()
+        self.addCleanup(media.disable)
         self.authenticate()
         self._forget_plans()
         self.addCleanup(self._forget_plans)
@@ -515,12 +516,6 @@ class BackfillTests(StoredFilesBase):
         call_command("backfill_stored_files", *args, stdout=out)
         return out.getvalue()
 
-    def setUp(self):
-        super().setUp()
-        for entry in Path(_MEDIA_ROOT).glob("**/*"):
-            if entry.is_file():
-                entry.unlink()
-
     def _older(self):
         """Files as they were stored before the table existed; `{path: (owner, released)}`."""
         self._send(*self._uploads()[0][1:])  # the avatar
@@ -568,7 +563,7 @@ class BackfillTests(StoredFilesBase):
     def test_a_file_that_is_gone_is_counted_as_missing(self):
         self._older()
         self.user.refresh_from_db()
-        Path(_MEDIA_ROOT, self.user.profile_image_url.name).unlink()
+        (self.media_root / self.user.profile_image_url.name).unlink()
         self.assertIn("1 missing", self._run())
 
     def test_apply_needs_yes(self):
