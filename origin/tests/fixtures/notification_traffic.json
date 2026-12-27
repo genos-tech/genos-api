@@ -1280,14 +1280,14 @@
   },
   "ownership_given.person": {
     "live": [
-      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": []}}
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "", "title": "You are now the owner of Acme"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "ownership", "event": "granted"}}]}}
     ],
     "push": [
-      {"title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "You are now the owner of Acme", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
@@ -1298,14 +1298,14 @@
   },
   "ownership_declined.person": {
     "live": [
-      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": []}}
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "", "title": "Your ownership request for Acme was declined"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "ownership", "event": "declined"}}]}}
     ],
     "push": [
-      {"title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "Your ownership request for Acme was declined", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
@@ -1316,14 +1316,14 @@
   },
   "ownership_taken.person": {
     "live": [
-      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [], "itemType": 5, "isRead": true, "requestStatus": "approved", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"kind": "team_ownership_claim", "deadline": "2027-01-04T09:00:00Z", "team_name": "Acme", "owner_id_at_request": "00000000-0000-4000-8000-000000000001"}}]}}
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [], "itemType": 5, "isRead": true, "requestStatus": "approved", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"kind": "team_ownership_claim", "deadline": "2027-01-04T09:00:00Z", "team_name": "Acme", "owner_id_at_request": "00000000-0000-4000-8000-000000000001"}}, {"itemId": 900501, "itemBody": {"text": "", "title": "Ownership of Acme was transferred to a team editor"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "ownership", "event": "transferred"}}]}}
     ],
     "push": [
-      {"title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "Ownership of Acme was transferred to a team editor", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
