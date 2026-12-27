@@ -40,6 +40,7 @@ from origin.views.utils.note_role import (
     NOTE_TYPE_CHAT,
     NOTE_TYPE_PERSONAL,
     NOTE_TYPE_TASK,
+    note_reader_pairs,
     readable_note_ids,
     without_skill_bodies,
 )
@@ -87,6 +88,34 @@ def _readable_notes(user_id, surface: int, note_ids: set[int]) -> set[int]:
     return owned | readable_note_ids(user_id, _NOTE_TYPE[surface], note_ids - owned)
 
 
+def _thing_of(surface: int, meta):
+    """The id of the task or note a row of a covered surface is about, or None."""
+    meta = meta if isinstance(meta, dict) else {}
+    return _as_int(meta.get("taskId" if surface == SURFACE_TASK_BODY else "noteId"))
+
+
+def unreadable_surface_activity_ids_of(rows: Iterable[tuple]) -> set:
+    """`unreadable_surface_activity_ids` for the rows of many recipients at once: `rows` are
+    `(activity_id, recipient id, surface_type, meta)`. The task's and the note's rules in their
+    many-people form (`task_reader_pairs`, `note_reader_pairs`), in a fixed number of queries per
+    surface type, however many rows or people."""
+    keyed: dict[int, list[tuple]] = defaultdict(list)  # surface -> [(activity, who, thing)]
+    for activity_id, who, surface, meta in rows:
+        if surface in COVERED_SURFACES:
+            keyed[surface].append((activity_id, str(who), _thing_of(surface, meta)))
+
+    unreadable: set = set()
+    for surface, items in keyed.items():
+        people = {who for _, who, _ in items}
+        wanted = {thing for _, _, thing in items if thing is not None}
+        if surface == SURFACE_TASK_BODY:
+            pairs = task_reader_pairs(people, wanted)
+        else:
+            pairs = note_reader_pairs(people, _NOTE_TYPE[surface], wanted)
+        unreadable |= {aid for aid, who, thing in items if (who, thing) not in pairs}
+    return unreadable
+
+
 def unreadable_surface_activity_ids(user_id, rows: Iterable[tuple]) -> set:
     """The ids, among `rows` (`(activity_id, surface_type, meta)`), of the task-body and note
     rows whose task / note `user_id` can no longer open. Other surfaces are never judged.
@@ -97,9 +126,7 @@ def unreadable_surface_activity_ids(user_id, rows: Iterable[tuple]) -> set:
     for activity_id, surface, meta in rows:
         if surface not in COVERED_SURFACES:
             continue
-        meta = meta if isinstance(meta, dict) else {}
-        key = "taskId" if surface == SURFACE_TASK_BODY else "noteId"
-        keyed[surface].append((activity_id, _as_int(meta.get(key))))
+        keyed[surface].append((activity_id, _thing_of(surface, meta)))
 
     unreadable: set = set()
     for surface, items in keyed.items():
