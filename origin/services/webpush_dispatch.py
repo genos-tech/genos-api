@@ -41,10 +41,11 @@ from origin.services import (
     push_rings,
 )
 from origin.services.activity_minimal_card import (
+    NoticeLink,
     minimal_card_ids_failing_closed,
     minimal_title,
     minimal_url,
-    task_links_failing_open,
+    notice_links_failing_open,
 )
 from origin.services.apns_sender import apns_configured, send_app_push, send_ring
 from origin.services.app_badge import app_badge_total
@@ -109,9 +110,9 @@ def _chat_url(channel) -> str:
 
 
 def chat_id_of_url(url: str) -> uuid.UUID | None:
-    """The id of the chat a `_chat_url` path opens, else None."""
-    head, _, tail = (url or "").rpartition("/")
-    return as_uuid(tail) if head.startswith("/workspace/chat/") else None
+    """The id of the chat a `_chat_url` or `_thread_url` path opens, else None."""
+    parts = (url or "").split("/")
+    return as_uuid(parts[4]) if len(parts) > 4 and parts[1:3] == ["workspace", "chat"] else None
 
 
 def push_configured() -> bool:
@@ -127,10 +128,11 @@ def _place(channel) -> str:
     return str(getattr(channel, "title", "") or "")
 
 
-def _phone_url(url: str, message) -> str:
-    """The address the phone app opens: a reply opens its thread, not only its chat."""
+def _thread_url(url: str, message) -> str:
+    """The address of `message` when `url` is its chat's: a reply opens its thread. Any other
+    address stays."""
     root = getattr(message, "thread_root_id", None) if message is not None else None
-    if root and chat_id_of_url(url) is not None:
+    if root and "/thread/" not in url and chat_id_of_url(url) is not None:
         return f"{url}/thread/{root}"
     return url
 
@@ -252,13 +254,17 @@ def _note_url(meta: dict, surface_type: int) -> str:
     return "/workspace/notes"
 
 
-def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> dict | None:
+def _push_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = None) -> dict | None:
     """`_full_push_spec`, and for an @mention of a task or task note the recipient cannot open
     (`minimal`, decided in batch by `activity_minimal_card`) the minimal card: the same category
     (so the same preferences and mute apply), a title that says so, no display id and no link
     into the project or the note. A comment's own text, which the sender wrote to them, stays.
 
-    `task_link`: a comment mention, a participant's "X commented", or a reaction on a comment, of
+    A task comment opens the task at the comment for everyone who can open the task, and a reply in
+    a thread opens the thread (MIP-4127). `task_link` is that link to the task (`notice_links`).
+
+    `task_link` without `chat_open`, where the chat is not named either:
+    a comment mention, a participant's "X commented", or a reaction on a comment, of
     someone who can open the task but not the project chat it sits in (MIP-1598, MIP-1599,
     MIP-1609): the link is the task's, not the chat's."""
     if _is_typed_to_self(act):
@@ -266,7 +272,7 @@ def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> d
     spec = _full_push_spec(act)
     if spec is not None and getattr(act, "channel", None) is not None:
         # Not for someone who cannot open that chat or what the row is about: see below.
-        if not (minimal or task_link):
+        if not minimal and (task_link is None or task_link.chat_open):
             spec = {**spec, "place": _place(act.channel)}
     if spec is not None and act.activity_type == ActivityType.MENTION:
         if minimal:
@@ -277,13 +283,15 @@ def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> d
                 "url": minimal_url(act.surface_type),
             }
         elif task_link:
-            spec = {**spec, "url": task_link}
+            spec = {**spec, "url": task_link.url}
     elif (
         spec is not None
         and task_link
         and act.activity_type in (ActivityType.THREAD_REPLY, ActivityType.REACTION)
     ):
-        spec = {**spec, "url": task_link}
+        spec = {**spec, "url": task_link.url}
+    if spec is not None and act.message_id:
+        spec = {**spec, "url": _thread_url(spec["url"], act.message)}
     return spec
 
 
@@ -676,7 +684,7 @@ def _queue_push(
             # Not a second time when the title names the place already.
             subtitle="" if place and place in title else place,
             body=body,
-            url=_phone_url(url, message),
+            url=url,
             category=category,
             tag=tag,
             who=str(getattr(actor, "pk", None) or ""),
@@ -935,7 +943,9 @@ def dispatch_push_for_activities(activities) -> None:
         [(a.activity_type, str(getattr(a, "message_id", ""))[:8]) for a in activities],
     )
     minimal = minimal_card_ids_failing_closed(activities)
-    links = task_links_failing_open(activities, skip=minimal)
+    links = notice_links_failing_open(activities, skip=minimal)
+    # Who is not given the chat's link is given nothing else of the chat (a Reply, its thread).
+    closed = minimal | {act_id for act_id, link in links.items() if not link.chat_open}
     for act in activities:
         try:
             spec = _push_spec(act, minimal=act.id in minimal, task_link=links.get(act.id))
@@ -964,10 +974,7 @@ def dispatch_push_for_activities(activities) -> None:
                 app_family=None if act.id in minimal else _app_family(act),
                 message_id=act.message_id if spec["category"] == "thread_replies" else None,
                 place=spec.get("place", ""),
-                # Not turned into the chat's thread for someone who is not given the chat's link.
-                message=None
-                if act.id in links or act.id in minimal
-                else getattr(act, "message", None),
+                message=None if act.id in closed else getattr(act, "message", None),
                 direct=spec.get("direct", False),
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
@@ -1231,7 +1238,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
     else:
         title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
     body = _words_of(message)
-    url = _chat_url(channel)
+    url = _thread_url(_chat_url(channel), message)
     tag = f"chats:{channel.id}"
     for rid in recipient_ids:
         try:
