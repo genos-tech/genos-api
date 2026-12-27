@@ -158,7 +158,6 @@ def create_task(
     fields: dict[str, Any],
     *,
     collaborator_ids=None,
-    counted: bool = True,
     claim=None,
     tell_mentioned: bool = False,
     self_assign: bool = False,
@@ -166,9 +165,9 @@ def create_task(
     """Make the task in the permit's project and do what follows every create.
 
     `fields` are `TaskMaster` values, the place included; the project and team are the permit's.
-    `collaborator_ids` are people the caller has checked (None: none). `counted` adds one to the
-    person's monthly number. `claim` (`create_correlation.Claim`) is written with the task, in one
-    transaction, and may raise to undo it. `tell_mentioned` tells the people an `@` in the body
+    `collaborator_ids` are people the caller has checked (None: none). Every task made here adds one
+    to the person's monthly number. `claim` (`create_correlation.Claim`) is written with the task,
+    in one transaction, and may raise to undo it. `tell_mentioned` tells the people an `@` in the body
     names, for a caller whose client does not. `self_assign` gives the person an Inbox line for a
     task assigned to themselves, which they did not see being made.
 
@@ -185,8 +184,7 @@ def create_task(
             claim.take()
             task = _write(values, collaborator_ids)
             claim.done(task.task_id, task.team_id)
-    if counted:
-        increment_usage(permit.user_id, TASK_CREATE_KEY)
+    increment_usage(permit.user_id, TASK_CREATE_KEY)
     # The save dropped the project's cached list; again now that the collaborators are on the task.
     invalidate_project_tasks_cache(project.team_id, project.project_id)
     if tell_mentioned:

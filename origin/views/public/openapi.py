@@ -125,6 +125,29 @@ _ERROR = {
     "properties": {"error": {"type": "string"}},
 }
 
+# The app's own answer at a monthly limit (`quota_guards`), plus `resets_at`.
+_MONTHLY_LIMIT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["error", "limit_reached", "used", "limit", "category", "resets_at"],
+    "properties": {
+        "error": {
+            "type": "string",
+            "example": "You've created all 50 tasks for this month. Upgrade your plan to keep going.",
+        },
+        "limit_reached": {"type": "boolean", "example": True},
+        "used": {"type": "integer", "example": 50},
+        "limit": {"type": "integer", "example": 50},
+        "category": {"type": "string", "example": "task_create"},
+        "resets_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the count starts over: the 1st of next month, 00:00 UTC.",
+            "example": "2027-01-01T00:00:00+00:00",
+        },
+    },
+}
+
 
 def _json(schema):
     return {"content": {"application/json": {"schema": schema}}}
@@ -165,7 +188,12 @@ OPENAPI = {
                 "description": "`ApiKey <your key>`",
             }
         },
-        "schemas": {"Task": _TASK, "Project": _PROJECT, "Error": _ERROR},
+        "schemas": {
+            "Task": _TASK,
+            "Project": _PROJECT,
+            "Error": _ERROR,
+            "MonthlyLimit": _MONTHLY_LIMIT,
+        },
     },
     "security": [{"ApiKey": []}],
     "tags": [
@@ -341,7 +369,11 @@ OPENAPI = {
             "post": {
                 "tags": ["tasks"],
                 "summary": "Create a task",
-                "description": "Requires a key with `write` scope.",
+                "description": (
+                    "Requires a key with `write` scope. Each task counts toward the monthly "
+                    "task limit of the plan of the person who made the key, as a task made in "
+                    "the app does."
+                ),
                 "requestBody": {
                     "required": True,
                     **_json(
@@ -376,6 +408,16 @@ OPENAPI = {
                     "401": _error("Missing or invalid key."),
                     "403": _error("This key is read-only."),
                     "404": _error("Project not found, or not one you belong to."),
+                    "429": {
+                        "description": (
+                            "Either the monthly task limit or a rate limit. With "
+                            "`limit_reached: true` it is the monthly limit: no task was made, "
+                            "and sending the request again does not help before `resets_at` "
+                            "or a change of plan. Without `limit_reached` it is a rate limit: "
+                            "wait the seconds in the `Retry-After` header."
+                        ),
+                        **_json({"$ref": "#/components/schemas/MonthlyLimit"}),
+                    },
                 },
             },
         },
