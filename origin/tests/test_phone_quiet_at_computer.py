@@ -7,8 +7,10 @@ from unittest import mock
 from django.core.cache import cache
 from django.test import SimpleTestCase
 
+from origin.models.chat.unified_models import Channel, ChannelKind, Message
 from origin.models.common.notification_models import AppPushDevice, PushSubscription
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.models.common.user_models import CustomUser
 from origin.services import (
     app_push_message,
     presence,
@@ -99,6 +101,8 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         self.phones.clear()
         self.web.clear()
         given = dict(category="comments", title="t", body="", url="/", tag="x") | over
+        if given["category"] == "inbox":
+            given["tag"] = over.get("tag", "inbox:7")
         return webpush_dispatch._queue_push(recipient_id=self.user.id, **given)
 
     def notified(self):
@@ -185,6 +189,35 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         for category in ("chats", "thread_replies"):
             with self.subTest(category):
                 self.assertQuiet(category=category, team_id=other)
+
+    def test_an_inbox_notice_with_no_item_behind_it_rings(self):
+        # Such as "You are now the owner of ...": the page has nothing to show for it.
+        team_id = self.team.team_id
+        for said in ({}, {"team_id": str(team_id)}):
+            with self.subTest(said):
+                self.beat(**said)
+                self.assertQuiet(category="inbox", team_id=team_id)
+                self.assertRings(category="inbox", team_id=team_id, tag=f"inbox:{self.user.id}")
+
+    def test_a_direct_chat_with_somebody_of_the_open_team_is_in_its_list(self):
+        other = self.other_team()
+        self.beat(team_id=str(self.team.team_id))
+        stranger = CustomUser.objects.create_user(
+            username="Ren", email="ren@example.com", password="pass-12345-word"
+        )
+        for kind, actor, rings in (
+            (ChannelKind.DM, self.user2, False),
+            (ChannelKind.DM, stranger, True),
+            (ChannelKind.GM, self.user2, True),
+        ):
+            with self.subTest(kind=kind, actor=actor.username):
+                message = Message(channel=Channel(team_id=other, kind=kind), sender=actor)
+                self.queue(category="mention_chat", team_id=other, message=message, actor=actor)
+                self.assertEqual(self.notified(), int(rings))
+
+    def test_the_answer_of_an_ai_is_shown_whichever_team_is_open(self):
+        self.beat(team_id=str(self.team.team_id))
+        self.assertQuiet(category="agent_run_done", team_id=self.other_team())
 
     def test_the_team_follows_the_page(self):
         other = self.other_team()
