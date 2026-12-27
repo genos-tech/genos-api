@@ -28,7 +28,10 @@ from django.conf import settings
 from django.db import transaction
 
 from origin.models.chat.unified_models import ActivityType, ChannelKind
-from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
+from origin.models.common.inbox_models import (
+    ACTIVITY_INBOX_ITEM_TYPES,
+    ITEM_TYPE_GENOS_REPORT,
+)
 from origin.models.common.notification_models import PushSubscription
 from origin.models.common.team_models import TeamMaster
 from origin.services import (
@@ -512,6 +515,9 @@ def _card_of(payload: dict, message_id) -> dict:
     to tell it from the card its page raised for that message: the tag names the chat or an activity.
     """
     card = {key: payload[key] for key in ("tag", "title", "body", "url", "icon")}
+    if team_id := payload.get("team_id"):
+        # In the address, as the service worker puts it there for a browser.
+        card["url"] += f"{'&' if '?' in card['url'] else '?'}team={team_id}"
     card["messageId"] = str(message_id) if message_id else None
     return card
 
@@ -580,8 +586,8 @@ def _queue_push(
     others. That's the fail-open direction this module prefers
     throughout: a redundant card beats a missing one.
 
-    `team_id` is the team the push is about. A phone with the app is told it, to open the thing
-    there (`_queue_app_pushes`). It also decides a browser's icon
+    `team_id` is the team the push is about. A browser, the Mac app and a phone with the app are
+    told it, to open the thing there (for phones: `_queue_app_pushes`). It also decides a browser's icon
     badge (a phone with the app gets `services/app_badge`): the number is the requests and chats
     the web app would show for that team, plus the agents' open questions (see
     `services/unread_badge`; the Activity feed is left to the app).
@@ -675,6 +681,8 @@ def _queue_push(
         "body": body,
         "url": url,
         "tag": tag,
+        # The page changes to it when the card is clicked, if the person is still on it (MIP-4157).
+        **({"team_id": str(team_id)} if team_id else {}),
         **({"badge_count": badge_count} if badge_count is not None else {}),
         # Card customizations (SW reads these). icon = the connected app's mark when the change
         # came from one (MIP-1600), else the sender's avatar when WEBPUSH_MEDIA_BASE_URL is set,
@@ -1093,6 +1101,12 @@ def genos_inbox_lines(item) -> tuple[str, str] | None:
     return title, _truncate(" ".join(text.split()) if isinstance(text, str) else "")
 
 
+def inbox_item_path(item) -> str:
+    """The address of one Inbox item, on the tab it is listed on (`buildInboxIntent` in the app)."""
+    tab = "activities" if item.item_type in ACTIVITY_INBOX_ITEM_TYPES else "requests"
+    return f"/workspace/inbox/{tab}/{item.item_id}"
+
+
 def _inbox_title(item, sender_name: str) -> str:
     own = genos_inbox_lines(item)
     if own:
@@ -1128,7 +1142,7 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
             category="inbox",
             title=title or _inbox_title(item, sender_name),
             body=body or (own[1] if own else ""),
-            url="/workspace/inbox",
+            url=inbox_item_path(item),
             tag=f"inbox:{item.item_id}",
             actor=item.sender,
             team_id=getattr(item, "team_id", None),

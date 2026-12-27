@@ -45,13 +45,13 @@ def _team_or_none(team_id):
 def _notify(recipient_id, title, team_id, item) -> None:
     """The push and the email about an Inbox item of this flow. `team_id` is the team whose
     ownership it is about, which the icon badge is counted for."""
-    from origin.services.webpush_dispatch import schedule_push_to_user
+    from origin.services.webpush_dispatch import inbox_item_path, schedule_push_to_user
 
     schedule_push_to_user(
         recipient_id=recipient_id,
         category="inbox",
         title=title,
-        url="/workspace/inbox",
+        url=inbox_item_path(item),
         team_id=team_id,
         tag=f"inbox:{item.item_id}",
     )
