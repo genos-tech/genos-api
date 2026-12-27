@@ -718,7 +718,9 @@ class ParticipantRowOfAHolder(Cards):
         self.assertEqual(set(self.rep_wire), {self.rid})
 
     def test_the_push_and_the_email_link_to_the_task_not_to_a_chat_they_cannot_open(self):
-        rep_task = f"/workspace/tasks/project/{self.project.project_id}/task/{self.rep_task.task_id}"
+        rep_task = (
+            f"/workspace/tasks/project/{self.project.project_id}/task/{self.rep_task.task_id}"
+        )
         rep_url = f"{rep_task}/comment/2"
 
         self.assertEqual(self.pushes[self.aid]["url"], f"{self.url}/comment/1")
