@@ -466,6 +466,13 @@ class ExportThrottle(WindowRateThrottle):
     scope = "export"
 
 
+class TaskExportThrottle(WindowRateThrottle):
+    """A project's tasks as CSV (MIP-2743). Its own budget: exporting a few projects
+    must not use up the account export's."""
+
+    scope = "task_export"
+
+
 class AutomationDryRunThrottle(WindowRateThrottle):
     """One call reads up to a couple of thousand tasks of a project (MIP-2498)."""
 

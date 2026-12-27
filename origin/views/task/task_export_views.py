@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from origin.models.project.prj_models import ProjectMaster
 from origin.services import task_export
 from origin.services.member_roles import is_guest_role, resolve_project_role
-from origin.services.throttles import ExportThrottle, with_defaults
+from origin.services.throttles import TaskExportThrottle, with_defaults
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import is_project_member, is_team_member
 
@@ -29,7 +29,7 @@ def _refuse(code, http_status):
 
 
 class TaskExportView(AuthenticatedAPIView):
-    throttle_classes = with_defaults(ExportThrottle)
+    throttle_classes = with_defaults(TaskExportThrottle)
 
     def get(self, request):
         project_id = request.query_params.get("project_id")
