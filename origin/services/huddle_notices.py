@@ -217,6 +217,7 @@ def _send(
     urgency=None,
     skip_device=None,
     ring=None,
+    together=None,
 ):
     # Imported here: these load most of the app, and that needs `huddles`, which imports this.
     from origin.services.webpush_dispatch import chat_url, queue_push  # noqa: PLC0415
@@ -250,6 +251,8 @@ def _send(
         # A ring in an app that has no calls could not be joined.
         is_call=True,
         ring=ring,
+        # `badges_of` the people told of one thing: their icon numbers are counted together.
+        **(together or {}),
     )
 
 
@@ -314,6 +317,9 @@ def _tell_started(huddle_id, starter_id) -> None:
     name = getattr(actor, "username", None) or "Someone"
     ids = _others(channel, starter_id)
     rings = channel.kind == ChannelKind.DM
+    from origin.services.webpush_dispatch import badges_of  # noqa: PLC0415 - as in `_send`
+
+    together = badges_of((uid, channel.team_id) for uid in ids)
     for uid, (_, words) in _people(ids).items():
         if rings:
             quiet = huddle_quiet.is_quiet(huddle.pk, uid)
@@ -329,6 +335,7 @@ def _tell_started(huddle_id, starter_id) -> None:
                 actor=actor,
                 card={"silent": True, "actions": [{"action": "join", "title": words["join"]}]},
                 ttl=START_TTL_SECONDS,
+                together=together,
             )
 
 
@@ -355,7 +362,11 @@ def _tell_missed(huddle_id) -> None:
     others = _others(huddle.channel, caller.user_id) if is_direct else []
     # `{caller: who may be told of them now}`.
     may_tell = {}
-    for uid, (_, words) in _people({*others, *rung_list}).items():
+    from origin.services.webpush_dispatch import badges_of  # noqa: PLC0415 - as in `_send`
+
+    told = {*others, *rung_list}
+    together = badges_of((uid, huddle.channel.team_id) for uid in told)
+    for uid, (_, words) in _people(told).items():
         rang = cache.get(_rang_key(huddle.pk, uid))
         if not rang:
             continue
@@ -376,6 +387,7 @@ def _tell_missed(huddle_id) -> None:
             body="",
             actor=actor,
             card={"silent": True},
+            together=together,
         )
 
 
