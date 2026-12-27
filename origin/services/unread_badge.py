@@ -196,13 +196,9 @@ def _unread_inbox(user_ids: list[str], team_id, blocks: bool) -> dict[str, int]:
     return {str(user_id): n for user_id, n in counts.values_list("receiver_id", "n")}
 
 
-def open_question_count(user_id, team_id) -> int:
-    """The agents' open questions the user decides, as the app counts them."""
-    return open_question_counts([user_id], team_id).get(str(user_id), 0)
-
-
 def open_question_counts(user_ids, team_id) -> dict[str, int]:
-    """`open_question_count` of each user who has any."""
+    """The agents' open questions each user decides, as the app counts them; users with none are
+    left out."""
     if not getattr(settings, "AGENT_QUESTIONS", False):
         return {}
     # Imported here: `task_questions` pulls in the agent's tool package.
@@ -243,9 +239,9 @@ def _unread_chats(user_ids: list[str], team_id, blocks: bool) -> dict[str, int]:
     One query for the people who share a history window, no loop over chats:
     every condition is a correlated subquery.
     """
-    scope = team_scope_of_reader_q(team_id, _reader(2)) if team_id else Q()
+    scope = team_scope_of_reader_q(team_id, reader_ref(2)) if team_id else Q()
     totals: dict[str, int] = {}
-    for days, users in _by_history_window(user_ids).items():
+    for days, users in by_history_window(user_ids).items():
         chats = _new_chats(scope, days, blocks)
         totals |= {
             str(user_id): n
@@ -257,7 +253,7 @@ def _unread_chats(user_ids: list[str], team_id, blocks: bool) -> dict[str, int]:
     return totals
 
 
-def _by_history_window(user_ids: list[str]) -> dict[int | None, list[str]]:
+def by_history_window(user_ids: list[str]) -> dict[int | None, list[str]]:
     """`{days: the users whose plan shows them that much history}`; None for all of it."""
     plans = (settings.SEARCH_ENGINE.get("TIER_QUOTAS") or {}).values()
     if all(plan.get("message_retention_days") is None for plan in plans):
@@ -268,7 +264,7 @@ def _by_history_window(user_ids: list[str]) -> dict[int | None, list[str]]:
     return windows
 
 
-def _reader(depth: int):
+def reader_ref(depth: int):
     """The user being counted, as named from `depth` queries below the query over `CustomUser`."""
     ref = OuterRef("pk")
     for _ in range(depth - 1):
@@ -277,37 +273,37 @@ def _reader(depth: int):
 
 
 def _new_chats(scope: Q, days: int | None, blocks: bool):
-    """How many chats have something new for the user of the query around this one (`_reader`): a
-    subquery of one row. The depth of each part: 1 the chats, 2 their messages, 3 what is asked of
-    a message."""
+    """How many chats have something new for the user of the query around this one
+    (`reader_ref`): a subquery of one row. The depth of each part: 1 the chats, 2 their messages,
+    3 what is asked of a message."""
     # The cursor of the CHAT, two queries out: looked up once a chat, not once a message (MIP-2729).
     read_seq = ReadCursor.objects.filter(
-        user_id=_reader(3), channel=OuterRef(OuterRef("pk")), thread_root__isnull=True
+        user_id=reader_ref(3), channel=OuterRef(OuterRef("pk")), thread_root__isnull=True
     ).values("last_read_message__seq")[:1]
     # "Top level" here is the main timeline: a reply also sent to the chat counts (MIP-2486).
-    top_level = Message.seen_by(_reader(2)).filter(
+    top_level = Message.seen_by(reader_ref(2)).filter(
         main_timeline_q(), channel=OuterRef("pk"), deleted_at__isnull=True
     )
     if days is not None:
         top_level = top_level.filter(ts_sent_at__gte=timezone.now() - timedelta(days=days))
     if blocks:
         # What a blocked person wrote is folded in the chat, and nothing to come back for.
-        top_level = top_level.exclude(block_effects.blocked_by(_reader(3), "sender_id"))
+        top_level = top_level.exclude(block_effects.blocked_by(reader_ref(3), "sender_id"))
     beyond_cursor = top_level.filter(seq__gt=Coalesce(Subquery(read_seq), 0))
     newest_sender = top_level.order_by("-seq").values("sender_id")[:1]
     marked = ReadCursor.objects.filter(
-        user_id=_reader(2),
+        user_id=reader_ref(2),
         channel=OuterRef("pk"),
         thread_root__isnull=True,
         marked_unread_at__isnull=False,
     )
     # A sender who has since been deleted is nobody's own message.
-    not_mine = Q(_newest_sender__isnull=True) | ~Q(_newest_sender=_reader(1))
+    not_mine = Q(_newest_sender__isnull=True) | ~Q(_newest_sender=reader_ref(1))
     # The sender test sits in the aggregate, not the WHERE clause, so the newest
     # message is looked up only for the chats that have something new: in a chat
     # with nothing inside the window that lookup would read its whole history.
     return (
-        user_channels_qs(_reader(2))
+        user_channels_qs(reader_ref(2))
         .select_related(None)
         .filter(scope, kind__in=_COUNTED_CHAT_KINDS)
         .annotate(_marked=Exists(marked))

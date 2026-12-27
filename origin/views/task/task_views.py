@@ -666,6 +666,10 @@ class TaskMasterView(AuthenticatedAPIView):
         # An archived project is read-only until its owner restores it (MIP-1693).
         if res := archived_task_response(task_id):
             return res
+        # A create form's draft a milestone was made from (`unused_draft`) is spent: saving it as
+        # a task would make a second thing on one count (MIP-4131).
+        if task.is_init_task and task.is_milestone:
+            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
 
         # After the access check, so a stranger learns nothing about the task;
         # before anything is read or written, so a refused link changes nothing.
