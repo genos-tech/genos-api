@@ -21,11 +21,13 @@ VERBS = ("post", "put", "patch", "delete")
 
 # The guard is in what the handler calls.
 GUARDED_BELOW = {
+    "task_repeat_views.TaskRepeatView put patch delete": "_refusal calls archived_task_response",
     "sprint_views.SprintView post patch delete": "sprint_manage calls ensure_project_writable",
     "task_import_views.TaskImportPreviewView post": "_project_for_write",
     "task_import_views.TaskImportView post": "_project_for_write",
     "task_import_views.TaskImportUndoView post": "_project_for_write",
-    "task_views.TaskMasterView post": "_create calls archived_project_response",
+    "task_views.TaskMasterView post": "_create calls permit_create",
+    "v1_views.TaskListCreateView post": "permit_create",
     "task_views.TaskAttachmentsView post": "_create calls archived_task_response; a replay writes nothing",
     "task_views.TaskCommentsView post": "_create calls archived_task_response; a replay writes nothing",
     "automation_views.AutomationRuleListView post": "_project(write=True)",

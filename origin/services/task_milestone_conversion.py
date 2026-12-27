@@ -32,6 +32,7 @@ from django.db import transaction
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.purge import purge_milestone
+from origin.services import task_repeats
 from origin.services.milestone_service import ensure_backing_task
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_project_move import collect_descendant_task_ids
@@ -129,6 +130,7 @@ def convert_task_to_milestone(task_id: int) -> MilestoneMaster:
         row.milestone = milestone
         row.sprint = None
         row.save(update_fields=["is_milestone", "milestone", "sprint", "ts_updated_at"])
+        task_repeats.stop_for_milestone(row)
 
         # Everything below the row joins the new milestone. The edges between them
         # stay as they are.

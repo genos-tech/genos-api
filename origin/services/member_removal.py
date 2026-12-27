@@ -89,11 +89,14 @@ def unassign_open_work(team_id, user_id, *, project_id=None) -> dict[str, int]:
     from origin.search_engine.acl_dirty import mark_projects_dirty
 
     tasks = 0
+    repeating = set()
     with transaction.atomic():
         for task in open_assigned_tasks(team_id, user_id, project_id=project_id):
             task.assignee = None
             task.save(update_fields=["assignee", "ts_updated_at"])
             tasks += 1
+            if task.repeat_id is not None:
+                repeating.add(task.task_id)
         milestones = 0
         milestone_projects = set()
         for row in list(open_assigned_milestones(team_id, user_id, project_id=project_id)):
@@ -103,6 +106,10 @@ def unassign_open_work(team_id, user_id, *, project_id=None) -> dict[str, int]:
         # The milestone itself is not updated, and `mark_search_acl_dirty` no longer finds the
         # row: ask search to refresh the project here.
         mark_projects_dirty(milestone_projects)
+    if repeating:
+        from origin.services.task_repeats import assignee_left
+
+        assignee_left(repeating)
     return {"tasks": tasks, "milestones": milestones}
 
 

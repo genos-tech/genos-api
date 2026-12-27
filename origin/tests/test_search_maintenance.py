@@ -15,7 +15,7 @@ from unittest import mock
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
-from opensearchpy.exceptions import ConnectionTimeout
+from opensearchpy.exceptions import AuthorizationException, ConnectionTimeout
 
 from origin.search_engine import maintenance
 
@@ -46,6 +46,20 @@ class MaintenanceTestCase(SimpleTestCase):
 
 
 class TestMaintainIndex(MaintenanceTestCase):
+    def test_an_empty_secured_cluster_is_index_missing_not_an_error(self):
+        # MIP-4109: with no index to see, the question with no index named gets a 403.
+        def exists_alias(name, index=None):
+            if index is None:
+                raise AuthorizationException(403, "security_exception")
+            return False
+
+        self.client.indices.exists_alias.side_effect = exists_alias
+
+        report = maintenance.maintain_index()
+
+        self.assertEqual(report["action"], "index_missing")
+        self.client.indices.forcemerge.assert_not_called()
+
     def test_skips_below_threshold(self):
         # 2% deleted < the 5% default — stats only, no merge.
         self.client.indices.stats.return_value = _stats_payload(docs=980, deleted=20)

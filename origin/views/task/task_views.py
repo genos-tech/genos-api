@@ -37,7 +37,6 @@ from origin.models.project.prj_models import *
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import *
 from origin.search_engine.purge import purge_task
-from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.serializers.task.task_serializers import *
 from origin.services import (
     automation_engine,
@@ -47,6 +46,7 @@ from origin.services import (
     task_ancestry,
     task_comment_reactions,
     task_presence,
+    task_repeats,
     unified_writer,
 )
 from origin.services.activity_minimal_card import (
@@ -104,6 +104,12 @@ from origin.services.task_collaborators import people_allowed_on as _people_allo
 from origin.services.task_comment_fanout import fan_out_task_comment, task_team_id
 from origin.services.task_comment_ids import next_task_comment_id
 from origin.services.task_comment_manage import lock_live_comment, soft_delete_comment
+from origin.services.task_create import (
+    CreateRefused,
+    create_task,
+    permit_create,
+    place_task,
+)
 from origin.services.task_dependency_loops import path_along_blocks
 from origin.services.task_milestone_move import (
     bridge_milestone_to_parent as _bridge_milestone_to_parent,
@@ -124,7 +130,6 @@ from origin.services.task_project_move import (
 )
 from origin.services.task_reparent import is_nested_task as _is_nested_task
 from origin.services.task_reparent import normalize_task_id as _normalize_task_id
-from origin.services.task_reparent import parent_implied_milestone as _parent_implied_milestone
 from origin.services.task_reparent import payload_contradicts_tree as _payload_contradicts_tree
 from origin.services.task_reparent import reparent_task as _reparent_task
 from origin.services.task_status_scope import (
@@ -160,7 +165,6 @@ from origin.views.utils.mention_handler import (
     resolve_mentions,
 )
 from origin.views.utils.mention_membership import non_member_mentions
-from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
     as_int,
     as_uuid,
@@ -456,108 +460,32 @@ class TaskMasterView(AuthenticatedAPIView):
         # project; anyone else kept the team they named, and the row was
         # filed into a stranger's project all the same.
         body = body_object(request)
-        project_id = body.get("project")
-        project = None
-        if is_project_member(project_id, request.user.id, live_only=True):
-            project = ProjectMaster.objects.filter(project_id=project_id).first()
-        if project is None:
-            return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        # An archived project takes no new tasks (MIP-1693). After the membership check (MIP-1884:
-        # a stranger must not learn the archive state) and before the quota, so nothing is charged.
-        if res := archived_project_response(project.project_id):
-            return res
-        if res := check_monthly_creation_quota(request.user.id, TASK_CREATE_KEY, "task_create"):
-            return res
+        try:
+            # On the project first (MIP-1884: a stranger must not learn the archive state), then
+            # the archive (MIP-1693), then the quota, so a refusal charges nothing.
+            permit = permit_create(
+                ProjectMaster.objects.filter(
+                    project_id=body.get("project"), is_deleted=False
+                ).first(),
+                request.user.id,
+            )
+            permit.check_limit()
+        except CreateRefused as refused:
+            return refused.response
+        project = permit.project
 
         if res := _refuse_unreachable_task_links(request, project):
             return res
         if res := _refuse_read_only_link_targets(body, request.user.id):
             return res
 
-        # Two-way bridge between `milestone` and `parent_task_id`:
-        #   1. If the client passes a `milestone` id and no
-        #      `parent_task_id`, promote the milestone's backing task
-        #      to be the parent (so the table nests the new task
-        #      beneath the milestone row).
-        #   2. If the client passes a `parent_task_id` that points at a
-        #      milestone's backing task, derive `milestone` from that
-        #      parent so the new task carries its own milestone link
-        #      (used by aggregations / sprint analytics that key off
-        #      `milestone_id`). This is the path the milestone preview
-        #      "+ Task" button takes.
-        from origin.models.task.milestone_models import MilestoneMaster
-
-        milestone_id = request.data.get("milestone")
-        parent_task_id = request.data.get("parent_task_id", None)
-        if milestone_id and parent_task_id in (None, "", "null"):
-            try:
-                m = MilestoneMaster.objects.select_related("task").get(
-                    milestone_id=milestone_id, is_deleted=False
-                )
-                if m.task_id is not None:
-                    parent_task_id = m.task_id
-            except Exception:
-                pass
-        elif parent_task_id not in (None, "", "null") and not milestone_id:
-            try:
-                parent = MilestoneMaster.objects.filter(
-                    task_id=parent_task_id, is_deleted=False
-                ).first()
-                if parent is not None:
-                    milestone_id = parent.milestone_id
-                else:
-                    # Deeper inference: the parent task isn't a
-                    # milestone backing task, but it might itself live
-                    # inside a milestone (e.g. Milestone -> Task A ->
-                    # Sub-task B). Inherit the milestone link so the
-                    # new sub-task still belongs to the milestone for
-                    # filtering / aggregates.
-                    from origin.models.task.task_models import TaskMaster
-
-                    parent_task = (
-                        TaskMaster.objects.filter(task_id=parent_task_id)
-                        .only("milestone_id")
-                        .first()
-                    )
-                    if parent_task is not None and parent_task.milestone_id is not None:
-                        milestone_id = parent_task.milestone_id
-            except Exception:
-                pass
-
-        milestone_overridden = False
-        # A new task cannot be filed in a milestone its parent is not in
-        # (MIP-1168): where it hangs decides, as in the PUT. The form sends the
-        # parent's own milestone, so this only changes a payload that
-        # contradicts itself.
-        if milestone_id and parent_task_id not in (None, "", "null"):
-            parent_found, implied_milestone_id = _parent_implied_milestone(
-                _normalize_task_id(parent_task_id)
-            )
-            if parent_found and implied_milestone_id != _normalize_task_id(milestone_id):
-                milestone_id = implied_milestone_id
-                milestone_overridden = True
-
-        # Derive the sprint from the (possibly inferred) milestone so a
-        # newly created task always lands in the same sprint bucket as
-        # its milestone. The frontend doesn't expose a direct sprint
-        # picker on tasks today; sprint is purely a milestone roll-up
-        # in the current UX, so we ignore any explicit `sprint` in the
-        # payload when a milestone is in scope. When no milestone is
-        # in scope we fall back to whatever the client sent (kept for
-        # any legacy callers), defaulting to None.
-        sprint_id = request.data.get("sprint")
-        if milestone_id:
-            try:
-                m_for_sprint = MilestoneMaster.objects.only("sprint_id").get(
-                    milestone_id=milestone_id, is_deleted=False
-                )
-                sprint_id = m_for_sprint.sprint_id
-            except MilestoneMaster.DoesNotExist:
-                sprint_id = None
-        elif milestone_overridden:
-            # The parent is in no milestone, so the task is in none and has no sprint.
-            sprint_id = None
+        # The milestone, the parent and the sprint decide each other (`place_task`): "+ Task" on a
+        # milestone names only the parent, the form only the milestone.
+        place = place_task(
+            milestone_id=request.data.get("milestone"),
+            parent_task_id=request.data.get("parent_task_id"),
+            sprint_id=request.data.get("sprint"),
+        )
 
         # Build the create payload. A missing required field is a client
         # error: a 400 naming the first one missing, not a KeyError 500. Presence,
@@ -578,9 +506,9 @@ class TaskMasterView(AuthenticatedAPIView):
             "chat_type": request.data.get("chat_type", None),
             "chat_id": request.data.get("chat_id", None),
             "thread_id": request.data.get("thread_id", None),
-            "milestone": milestone_id,
-            "sprint": sprint_id,
-            "parent_task_id": parent_task_id,
+            "milestone": place.milestone_id,
+            "sprint": place.sprint_id,
+            "parent_task_id": place.parent_task_id,
             # Never taken from the client: a task's root is a consequence of
             # where it hangs, and `set_root_task_id` derives it from the
             # parent once the row exists (it skips a row that already has
@@ -691,33 +619,23 @@ class TaskMasterView(AuthenticatedAPIView):
 
         serializer = TaskMasterSerializer(data=data)
         if serializer.is_valid():
-            with correlation.atomic():
-                correlation.take()
-                serializer.save()
-                # Collaborators ride outside the serializer (M2M) — set them
-                # once the row exists. Absent key => no collaborators. Anyone who could not open
-                # the task is left out (MIP-1567): its assignee and reporter can, a teammate who
-                # is not on the project cannot.
-                sync_task_collaborators(
-                    serializer.instance,
-                    _people_allowed_on(
-                        project,
-                        request.data.get("collaborators"),
-                        (request.data.get("assignee"), request.data.get("reporter")),
-                    ),
-                )
-                correlation.done(serializer.instance.task_id, serializer.instance.team_id)
-            increment_usage(str(request.user.id), TASK_CREATE_KEY)
-            # Drop the project-tasks cache so the next sidebar fetch
-            # sees the new row. `data["team"]` / `data["project"]` are
-            # the FK target values (team_id / project_id, given the
-            # `to_field` settings on TaskMaster).
-            invalidate_project_tasks_cache(data.get("team"), data.get("project"))
-            # A one-request create (quick add, diagram sub-task, to-do to task) is the whole
-            # create, so its project-chat card is posted here (MIP-2483). The create form's
-            # scaffold row gets its card when the form's PUT finalizes it.
-            if not serializer.instance.is_init_task:
-                post_task_created_card(serializer.instance, actor_id=request.user.id)
+            # Anyone who could not open the task is left out of its collaborators (MIP-1567): its
+            # assignee and reporter can, a teammate who is not on the project cannot. A one-request
+            # create (quick add, diagram sub-task, to-do to task) is the whole create, so its card
+            # is posted with it (MIP-2483).
+            values = dict(serializer.validated_data)
+            for owned in ("team", "project", "collaborators"):
+                values.pop(owned, None)
+            serializer.instance = create_task(
+                permit,
+                values,
+                collaborator_ids=_people_allowed_on(
+                    project,
+                    request.data.get("collaborators"),
+                    (request.data.get("assignee"), request.data.get("reporter")),
+                ),
+                claim=correlation,
+            )
             return _created_task_response(
                 request,
                 serializer.instance,
@@ -1734,6 +1652,7 @@ def _team_task_row(t) -> dict:
         # output lands.
         "links": t.links or [],
         "customFieldValues": t.custom_field_values or {},
+        **task_repeats.row_fields(t),
     }
 
 
@@ -1743,7 +1662,7 @@ def _with_row_relations(tasks):
     same assignee's email once for every task they hold.
 
     `_base_manager`, as a join does: no default-manager filter may hide an assignee."""
-    return tasks.prefetch_related(
+    return task_repeats.with_repeats(tasks).prefetch_related(
         Prefetch(
             "assignee",
             queryset=CustomUser._base_manager.only(
@@ -1800,7 +1719,7 @@ def _team_task_rows(scope):
     this response, so a deleted task used to come back as a live one."""
     return _with_row_relations(
         TaskMaster.objects.filter(scope, is_init_task=False, is_deleted=False).only(
-            *_TEAM_TASK_ROW_FIELDS
+            *_TEAM_TASK_ROW_FIELDS, *task_repeats.row_columns()
         )
     )
 
@@ -2521,6 +2440,11 @@ class GetTaskView(AuthenticatedAPIView):
                             t.task_id, request.user.id, t.team_id, already_readable=True
                         )
                     ),
+                    **(
+                        {"repeat": task_repeats.detail(t, request.user.id)}
+                        if task_repeats.enabled()
+                        else {}
+                    ),
                 },
             )
 
@@ -2666,7 +2590,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
         # this response never shows. No `task_tags` prefetch either: `tags` here is the JSON column on
         # the task itself, and nothing below reads the related rows.
         qs = _with_row_relations(
-            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS).filter(
+            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS, *task_repeats.row_columns()).filter(
                 team=team_id, project=project_id, is_init_task=False
             )
         )
@@ -2680,7 +2604,11 @@ class GetProjectTasksView(AuthenticatedAPIView):
             # untouched `ts_updated_at` (MIP-1351): without the second arm no
             # browser would ever hear that a parent or milestone moved.
             since_floor = since - self.DELTA_LOOKBACK
-            qs = qs.filter(Q(ts_updated_at__gt=since_floor) | Q(last_progress_at__gt=since_floor))
+            moved = Q(ts_updated_at__gt=since_floor) | Q(last_progress_at__gt=since_floor)
+            # A repeat that was set, changed, paused or stopped leaves its tasks untouched.
+            if repeats := task_repeats.changed_since(project_id, since_floor):
+                moved |= Q(repeat__in=repeats)
+            qs = qs.filter(moved)
 
         response_data = []
         for t in qs:
@@ -2725,6 +2653,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
                     # the client provided ?since= and a soft-deleted row
                     # is being surfaced for eviction.
                     "isDeleted": t.is_deleted,
+                    **task_repeats.row_fields(t),
                 },
             )
 
@@ -2817,8 +2746,8 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
         )
         if wanted is not None:
             mine = TaskMaster.objects.filter(task_id__in=_ids_reading_as(wanted, mine))
-        task_with_tags = mine.select_related("assignee", "team", "project").prefetch_related(
-            "task_tags"
+        task_with_tags = task_repeats.with_repeats(
+            mine.select_related("assignee", "team", "project").prefetch_related("task_tags")
         )
         response_data = []
         for t in task_with_tags:
@@ -2853,6 +2782,7 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                     "projectName": t.project.project_name if t.project else None,
                     "isMilestone": t.is_milestone,
                     "milestoneId": t.milestone_id,
+                    **task_repeats.row_fields(t),
                 },
             )
 

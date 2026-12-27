@@ -47,6 +47,7 @@ from origin.views.task.task_questions_views import (
 )
 from origin.views.task.task_recent_views import RecentTasksView, RecordTaskOpenView
 from origin.views.task.task_reminder_views import TaskReminderListView, TaskReminderView
+from origin.views.task.task_repeat_views import TaskRepeatView
 from origin.views.task.task_views import *
 
 # A view class that serves two routes answers on both with every handler it
@@ -82,6 +83,7 @@ urlpatterns = [
         TaskImportUndoView.as_view(http_method_names=["get", "post", "options"]),
         name="task_import_undo",
     ),
+    path("api/v2/task/<int:task_id>/repeat/", TaskRepeatView.as_view(), name="task_repeat"),
     path("api/v2/task/meta/", TaskMetaView.as_view(), name="task_meta"),
     path("api/v2/task/getTeamTasks/", GetTeamTasksView.as_view(), name="get_team_tasks"),
     path(

@@ -30,7 +30,8 @@ from typing import Optional
 
 from opensearchpy.exceptions import ConnectionTimeout
 
-from origin.search_engine.opensearch_client import get_client, get_index_alias
+from origin.search_engine.alias_check import alias_exists
+from origin.search_engine.opensearch_client import get_client, get_index_alias, get_physical_index
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ def maintain_index(
     client = get_client()
     alias = get_index_alias()
 
-    if not client.indices.exists_alias(name=alias):
+    if not alias_exists(client, alias, get_physical_index()):
         log.warning(
             "Maintenance skipped: alias %r does not exist yet. "
             "The reindexer cron recreates it via opensearch_setup.",
