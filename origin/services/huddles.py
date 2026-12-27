@@ -575,7 +575,9 @@ def join(channel, user) -> Joined:
     _check_may_start(channel, user)
     _check_minutes(channel.team)
     _close_emptied_call(channel)
-    for _ in range(3):  # a huddle can end between reading it and joining it
+    for attempt in range(3):  # a huddle can end between reading it and joining it
+        if attempt:  # the call they came into may be the one that ended: now they would start one
+            _check_may_start(channel, user)
         huddle = _open_or_new(channel)
         if huddle is None:
             continue

@@ -13,6 +13,7 @@ from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.chat.unified_models import ChannelKind
 from origin.models.common.trial_models import CoreTrial
 from origin.search_engine import quota
+from origin.services import huddles
 from origin.tests.huddle_support import LIVE_URL, HuddleMixin
 from origin.tests.test_base import BaseAPITestCase
 
@@ -124,6 +125,18 @@ class HuddleStartPlanTests(HuddleMixin, BaseAPITestCase):
         rows.filter(pk=caller.pk).update(left_at=timezone.now() - timedelta(seconds=61))
         rows.filter(pk=receiver.pk).update(left_at=timezone.now() - timedelta(seconds=5))
         self.assert_refused(self.join(self.user2))
+
+    def test_free_does_not_start_one_when_the_call_they_join_ends_meanwhile(self):
+        running = self.enter(self.user).huddle
+
+        def ends_it(name):
+            huddles.end_huddle(running.pk, at=timezone.now())
+            return self.room_sid
+
+        self.create_room.side_effect = ends_it
+        self.assert_refused(self.join(self.user2))
+        self.assertEqual(Huddle.objects.count(), 1)
+        self.assertFalse(HuddleParticipant.objects.filter(user=self.user2).exists())
 
     def test_one_running_in_another_chat_does_not_count(self):
         self.enter(self.user)
