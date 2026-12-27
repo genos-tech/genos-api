@@ -116,6 +116,15 @@ class HuddleStartPlanTests(HuddleMixin, BaseAPITestCase):
                 HuddleParticipant.objects.update(left_at=timezone.now() - timedelta(seconds=5))
                 self.assertEqual(self.join(self.user2, chat).status_code, 200)
 
+    def test_free_cannot_reopen_a_call_they_were_last_alone_in(self):
+        caller, receiver = self.enter(self.user), self.enter(self.user2)
+        self.leave(caller)
+        self.leave(receiver)
+        rows = HuddleParticipant.objects
+        rows.filter(pk=caller.pk).update(left_at=timezone.now() - timedelta(seconds=61))
+        rows.filter(pk=receiver.pk).update(left_at=timezone.now() - timedelta(seconds=5))
+        self.assert_refused(self.join(self.user2))
+
     def test_one_running_in_another_chat_does_not_count(self):
         self.enter(self.user)
         other = self.make_chat(self.user, self.user2)

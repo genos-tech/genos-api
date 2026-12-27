@@ -493,7 +493,8 @@ def usage_row_deleted(usage) -> None:
 
 
 # A break this short may have taken everybody out at once (the media server restarted): whoever was in
-# comes back, also as the first one. The web app trusts a break for as long (`TRUST_BREAK_MS`).
+# with others comes back, also as the first one. The web app trusts a break for as long
+# (`TRUST_BREAK_MS`).
 COMES_BACK = timedelta(seconds=60)
 
 
@@ -506,9 +507,14 @@ def can_start(user_id) -> bool:
 
 def _check_may_start(channel, user) -> None:
     """Who comes into a chat's call while nobody is in it starts one, and that takes a paid plan. Who
-    comes into a running one, or was in it a moment ago, needs none."""
+    comes into a running one, or was in it with somebody else a moment ago, needs none."""
     running = Q(present=True, huddle__ended_at__isnull=True)
-    was_in = Q(user=user, left_at__gte=timezone.now() - COMES_BACK)
+    since = timezone.now() - COMES_BACK
+    # Somebody else left it just now too: a call one kept open alone does not count.
+    others = HuddleParticipant.objects.filter(
+        huddle_id=OuterRef("huddle_id"), left_at__gte=since
+    ).exclude(user=user)
+    was_in = Q(Exists(others), user=user, left_at__gte=since)
     joins = HuddleParticipant.objects.filter(running | was_in, huddle__channel=channel).exists()
     if joins or can_start(user.pk):
         return
