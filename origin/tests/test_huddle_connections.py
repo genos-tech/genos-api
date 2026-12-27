@@ -70,7 +70,7 @@ class LeastTimeTests(ConnectionsBase):
         months = dict(HuddleUsage.objects.values_list("month", "seconds"))
         self.assertEqual(months, {date(2026, 5, 1): 3, date(2026, 6, 1): 7})
 
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=1, HUDDLES_TOTAL_MONTHLY_MINUTES=1)
+    @override_settings(HUDDLES_TOTAL_MONTHLY_MINUTES=1)
     def test_many_connections_within_a_second_use_up_the_minutes(self):
         row, now = self.joined_row(), int(time.time())
         for i in range(300):
@@ -78,7 +78,9 @@ class LeastTimeTests(ConnectionsBase):
         self.assertEqual(Huddle.objects.get().participant_seconds, 3000)
         self.assertEqual(self.counted(), 3000)
         answer = self.join(self.user2, self.make_chat(self.user, self.user2))
-        self.assertEqual((answer.status_code, answer.json()["code"]), (403, "huddle_minutes_used"))
+        self.assertEqual(
+            (answer.status_code, answer.json()["code"]), (403, "huddle_total_minutes_used")
+        )
 
 
 class NoOpenHuddleTests(ConnectionsBase):

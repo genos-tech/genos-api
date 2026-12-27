@@ -1828,8 +1828,9 @@ SEARCH_ENGINE = {
             "mcp_enabled": False,
             # Scheduled jobs and Genos reports are Core and up (MIP-1213), a reason to upgrade.
             "schedules_enabled": False,
-            # Starting a huddle is Core and up (MIP-4071, Ken 2026-12-27). Joining one is on every plan.
-            "huddle_start_enabled": False,
+            # Minutes a month in the huddles this person starts, added up per person in them (MIP-4074, Ken
+            # 2026-12-27). 0 starts none (MIP-4071); joining one is on every plan. None = unlimited.
+            "huddle_minutes_month": 0,
             # Tier plan v2 (MIP-1960, decided 2026-11-22): webhook endpoints per TEAM and scheduled reports per
             # PERSON. New ones over the cap are refused; existing ones are kept. None = unlimited.
             "webhooks_max": 0,
@@ -1916,7 +1917,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar"],
             "mcp_enabled": True,
             "schedules_enabled": True,
-            "huddle_start_enabled": True,
+            "huddle_minutes_month": 800,
             "webhooks_max": 3,
             "schedules_max": 5,
             "mcp_calls_per_min": 60,
@@ -1948,7 +1949,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
-            "huddle_start_enabled": True,
+            "huddle_minutes_month": 1500,
             "webhooks_max": 10,
             "schedules_max": 20,
             "mcp_calls_per_min": 120,
@@ -1981,7 +1982,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
-            "huddle_start_enabled": True,
+            "huddle_minutes_month": 3000,
             "webhooks_max": 25,
             "schedules_max": 20,
             "mcp_calls_per_min": 240,
@@ -2013,7 +2014,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
-            "huddle_start_enabled": True,
+            "huddle_minutes_month": 3000,
             "webhooks_max": None,
             "schedules_max": 20,
             "mcp_calls_per_min": None,
@@ -3325,46 +3326,9 @@ def _huddle_number(
     raise ImproperlyConfigured(f"{name} must be a whole number from {least} to {most}.")
 
 
-def _huddle_minutes_by_plan(value: str, *, name: str, enabled: bool) -> dict[str, int]:
-    """`free=60,core=3000` as `{"free": 60, "core": 3000}`. Empty is none, and with huddles on
-    anything else refuses the start, both as in `_huddle_number`."""
-    minutes: dict[str, int] = {}
-    for part in filter(None, (part.strip() for part in value.split(","))):
-        plan, _, number = (piece.strip() for piece in part.partition("="))
-        number_ok = number.isascii() and number.isdigit() and len(number) <= 9
-        if plan not in _quota_tiers or plan in minutes or not number_ok:
-            if not enabled:
-                return {}
-            from django.core.exceptions import ImproperlyConfigured
-
-            raise ImproperlyConfigured(
-                f"{name} must look like free=60,core=3000: whole numbers, each plan at most once, "
-                f"from {', '.join(sorted(_quota_tiers))}."
-            )
-        minutes[plan] = int(number)
-    return minutes
-
-
-# Minutes a team's huddles may use in a calendar month (UTC), added up per person: four people for
-# ten minutes is 40. A PLACEHOLDER until the number is decided. Reached: nobody new gets in. 0 lets
-# nobody in and ends what runs.
-HUDDLES_TEAM_MONTHLY_MINUTES = _huddle_number(
-    os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES", ""),
-    3000,
-    name="HUDDLES_TEAM_MONTHLY_MINUTES",
-    enabled=HUDDLES_ENABLED,
-    least=0,
-    most=1_000_000_000,
-)
-# The plans whose teams get another number: "free=60,core=3000". 0 is a plan without huddles. Empty,
-# or a plan that is not named: the number above. The plan is `quota.get_team_tier`.
-HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN = _huddle_minutes_by_plan(
-    os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN", ""),
-    name="HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN",
-    enabled=HUDDLES_ENABLED,
-)
-# The minutes of all teams together in a month. Reached: nobody new gets in, whatever their team has
-# left. 0 as above.
+# Minutes of all huddles together in a calendar month (UTC), added up per person: four people for ten
+# minutes is 40. Reached: nobody new gets in, whatever the person who started has left
+# (`huddle_minutes_month` in TIER_QUOTAS). 0 lets nobody in and ends what runs.
 HUDDLES_TOTAL_MONTHLY_MINUTES = _huddle_number(
     os.environ.get("HUDDLES_TOTAL_MONTHLY_MINUTES", ""),
     5000,
@@ -3383,8 +3347,8 @@ HUDDLES_WARN_AT_PERCENT = _huddle_number(
     most=100,
 )
 # When running calls end (`services/huddle_repair`, on the reminder-tick service, which needs the
-# same values): when a team has used this much of its monthly minutes, or all teams together of the
-# total, in percent. Above 100, so that a call is not cut on the exact minute. Less would end calls
+# same values): when who started them has used this much of their monthly minutes, or all huddles
+# together of the total, in percent. Above 100, so that a call is not cut on the exact minute. Less would end calls
 # that people may still join.
 HUDDLES_END_CALLS_AT_PERCENT = _huddle_number(
     os.environ.get("HUDDLES_END_CALLS_AT_PERCENT", ""),

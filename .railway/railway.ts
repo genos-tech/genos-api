@@ -383,9 +383,9 @@ export default defineRailway(() => {
       // When a running call ends (MIP-3552). Empty is the default, here and on the web service.
       HUDDLES_END_CALLS_AT_PERCENT: "${{backend-django.HUDDLES_END_CALLS_AT_PERCENT}}",
       HUDDLES_MAX_CALL_HOURS: "${{backend-django.HUDDLES_MAX_CALL_HOURS}}",
-      HUDDLES_TEAM_MONTHLY_MINUTES: "${{backend-django.HUDDLES_TEAM_MONTHLY_MINUTES}}",
-      HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN: "${{backend-django.HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN}}",
-      // For all teams together, and when the operator is alerted before it (MIP-3553).
+      // The minutes of each plan are in TIER_QUOTAS (MIP-4074), which this replaces when it is set.
+      TIER_QUOTAS_JSON: "${{backend-django.TIER_QUOTAS_JSON}}",
+      // For all huddles together, and when the operator is alerted before it (MIP-3553).
       HUDDLES_TOTAL_MONTHLY_MINUTES: "${{backend-django.HUDDLES_TOTAL_MONTHLY_MINUTES}}",
       HUDDLES_WARN_AT_PERCENT: "${{backend-django.HUDDLES_WARN_AT_PERCENT}}",
       LIVEKIT_API_KEY: "${{backend-django.LIVEKIT_API_KEY}}",

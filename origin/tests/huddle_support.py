@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from unittest import mock
 
 import jwt
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import override_settings
@@ -40,7 +41,6 @@ ON = {
     "LIVEKIT_URL": "wss://livekit.example.test",
     "LIVEKIT_API_KEY": KEY,
     "LIVEKIT_API_SECRET": SECRET,
-    "HUDDLES_TEAM_MONTHLY_MINUTES": 1_000_000,
     "HUDDLES_TOTAL_MONTHLY_MINUTES": 1_000_000,
 }
 LIVE_URL = "/api/v3/huddles/live/"
@@ -48,6 +48,15 @@ WEBHOOK_URL = "/api/v3/huddles/webhook/"
 # When people came in: a whole second. It is fixed when this module is imported, and a whole suite
 # can reach a test much later, so a test that depends on how recent a time is takes its own.
 NOW = int(time.time()) - 600
+
+
+def plan_minutes(minutes=None, **by_plan) -> override_settings:
+    """The minutes a month of the plans: `minutes` for all of them, or `free=10, core=20`."""
+    table = {
+        plan: {**row, "huddle_minutes_month": by_plan.get(plan, minutes)}
+        for plan, row in settings.SEARCH_ENGINE["TIER_QUOTAS"].items()
+    }
+    return override_settings(SEARCH_ENGINE={**settings.SEARCH_ENGINE, "TIER_QUOTAS": table})
 
 
 def join_url(channel_id) -> str:
