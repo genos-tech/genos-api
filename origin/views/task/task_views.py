@@ -46,6 +46,7 @@ from origin.services import (
     task_ancestry,
     task_comment_reactions,
     task_presence,
+    task_repeats,
     unified_writer,
 )
 from origin.services.activity_minimal_card import (
@@ -1651,6 +1652,7 @@ def _team_task_row(t) -> dict:
         # output lands.
         "links": t.links or [],
         "customFieldValues": t.custom_field_values or {},
+        **task_repeats.row_fields(t),
     }
 
 
@@ -1660,7 +1662,7 @@ def _with_row_relations(tasks):
     same assignee's email once for every task they hold.
 
     `_base_manager`, as a join does: no default-manager filter may hide an assignee."""
-    return tasks.prefetch_related(
+    return task_repeats.with_repeats(tasks).prefetch_related(
         Prefetch(
             "assignee",
             queryset=CustomUser._base_manager.only(
@@ -1717,7 +1719,7 @@ def _team_task_rows(scope):
     this response, so a deleted task used to come back as a live one."""
     return _with_row_relations(
         TaskMaster.objects.filter(scope, is_init_task=False, is_deleted=False).only(
-            *_TEAM_TASK_ROW_FIELDS
+            *_TEAM_TASK_ROW_FIELDS, *task_repeats.row_columns()
         )
     )
 
@@ -2438,6 +2440,11 @@ class GetTaskView(AuthenticatedAPIView):
                             t.task_id, request.user.id, t.team_id, already_readable=True
                         )
                     ),
+                    **(
+                        {"repeat": task_repeats.detail(t, request.user.id)}
+                        if task_repeats.enabled()
+                        else {}
+                    ),
                 },
             )
 
@@ -2583,7 +2590,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
         # this response never shows. No `task_tags` prefetch either: `tags` here is the JSON column on
         # the task itself, and nothing below reads the related rows.
         qs = _with_row_relations(
-            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS).filter(
+            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS, *task_repeats.row_columns()).filter(
                 team=team_id, project=project_id, is_init_task=False
             )
         )
@@ -2597,7 +2604,11 @@ class GetProjectTasksView(AuthenticatedAPIView):
             # untouched `ts_updated_at` (MIP-1351): without the second arm no
             # browser would ever hear that a parent or milestone moved.
             since_floor = since - self.DELTA_LOOKBACK
-            qs = qs.filter(Q(ts_updated_at__gt=since_floor) | Q(last_progress_at__gt=since_floor))
+            moved = Q(ts_updated_at__gt=since_floor) | Q(last_progress_at__gt=since_floor)
+            # A repeat that was set, changed, paused or stopped leaves its tasks untouched.
+            if repeats := task_repeats.changed_since(project_id, since_floor):
+                moved |= Q(repeat__in=repeats)
+            qs = qs.filter(moved)
 
         response_data = []
         for t in qs:
@@ -2642,6 +2653,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
                     # the client provided ?since= and a soft-deleted row
                     # is being surfaced for eviction.
                     "isDeleted": t.is_deleted,
+                    **task_repeats.row_fields(t),
                 },
             )
 
@@ -2734,8 +2746,8 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
         )
         if wanted is not None:
             mine = TaskMaster.objects.filter(task_id__in=_ids_reading_as(wanted, mine))
-        task_with_tags = mine.select_related("assignee", "team", "project").prefetch_related(
-            "task_tags"
+        task_with_tags = task_repeats.with_repeats(
+            mine.select_related("assignee", "team", "project").prefetch_related("task_tags")
         )
         response_data = []
         for t in task_with_tags:
@@ -2770,6 +2782,7 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                     "projectName": t.project.project_name if t.project else None,
                     "isMilestone": t.is_milestone,
                     "milestoneId": t.milestone_id,
+                    **task_repeats.row_fields(t),
                 },
             )
 

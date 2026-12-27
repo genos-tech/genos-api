@@ -168,9 +168,27 @@ class TaskMaster(models.Model):
     # `ts_updated_at` stays put. NULL = nothing recorded yet (no history, or
     # not backfilled).
     last_progress_at = models.DateTimeField(null=True, blank=True)
+    # The repeat this task belongs to, and the date it is for (MIP-4105). Written only by
+    # `origin.services.task_repeats`; `TaskMasterSerializer` neither shows nor takes them.
+    repeat = models.ForeignKey(
+        "origin.TaskRepeat",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tasks",
+        # The constraint below is the index.
+        db_index=False,
+    )
+    repeat_date = models.DateField(null=True, blank=True)
 
     class Meta:
         constraints = [
+            # One task per repeat and date, however often the job runs.
+            models.UniqueConstraint(
+                fields=["repeat", "repeat_date"],
+                name="task_one_per_repeat_date",
+                condition=models.Q(repeat__isnull=False),
+            ),
             models.UniqueConstraint(
                 fields=["project", "project_task_number"],
                 name="task_project_number_unique_per_project",

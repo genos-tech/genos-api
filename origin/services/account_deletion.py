@@ -703,6 +703,10 @@ def delete_account(user) -> dict:
         from origin.services.deleted_account_channel_owners import reassign_owned_channels
 
         reassign_owned_channels(user.pk)
+        # A repeating task goes on for the team; no cascade fires on a soft delete (MIP-4105).
+        from origin.services.task_repeats import hand_over_from
+
+        hand_over_from(user)
 
         # Identity erasure. The email must stay unique and unroutable.
         user.email = f"deleted-{uuid.uuid4().hex[:16]}@{DELETED_EMAIL_DOMAIN}"

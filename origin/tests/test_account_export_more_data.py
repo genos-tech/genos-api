@@ -91,6 +91,7 @@ NEW_KEYS = [
     "content_reports",  # MIP-3627
     "blocked_people",
     "allowed_words",
+    "task_repeats",  # MIP-4105
     "more_counts",
     "export_limits",
 ]
