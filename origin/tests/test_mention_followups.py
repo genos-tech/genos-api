@@ -499,17 +499,19 @@ class CommentMentionOfAHolder(Cards):
         self.assertEqual(item["task_id"], self.held.task_id)
 
     def test_the_push_and_the_email_link_to_the_task_not_to_a_chat_they_cannot_open(self):
-        url = f"/workspace/tasks/project/{self.project.project_id}/task/{self.held.task_id}"
+        task = f"/workspace/tasks/project/{self.project.project_id}/task/{self.held.task_id}"
+        url = f"{task}/comment/1"
 
         self.assertEqual(self.pushes[self.aid]["url"], url)
         self.assertEqual(self.emails[self.aid][0].url, url)
         self.assertIn(COMMENT_TEXT, self.pushes[self.aid]["body"])
         self.assertEqual(self.pushes[self.aid]["category"], "mention_chat")
 
-    def test_a_project_member_keeps_the_link_to_the_chat(self):
+    def test_a_project_member_is_linked_to_the_task_too(self):
         _, _, pushes, _ = self.comment_mention(self.task, [self.colleague])
 
-        self.assertIn("/workspace/chat/pm/", pushes[str(self.colleague.id)]["url"])
+        task = f"/workspace/tasks/project/{self.project.project_id}/task/{self.task.task_id}"
+        self.assertEqual(pushes[str(self.colleague.id)]["url"], f"{task}/comment/1")
 
     def test_the_chat_itself_stays_closed_to_them(self):
         self.authenticate(self.assignee)

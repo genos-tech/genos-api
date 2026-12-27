@@ -121,9 +121,9 @@ class TheCommenterWhoIsNotOnTheProject(ReactionRowBase):
         self.assertEqual(got["tombstones"], [])
 
     def test_the_push_and_the_email_link_to_the_task_not_to_a_chat_that_answers_404(self):
-        self.assertEqual(self.pushes[self.aid]["url"], self.url)
+        self.assertEqual(self.pushes[self.aid]["url"], f"{self.url}/comment/1")
         (mail,) = self.emails[self.aid]
-        self.assertEqual(mail.url, self.url)
+        self.assertEqual(mail.url, f"{self.url}/comment/1")
         # what else they say is as before: the group, the title, the comment's own text
         self.assertEqual(self.pushes[self.aid]["category"], "reactions")
         self.assertEqual(self.pushes[self.aid]["title"], f"{self.user.username} reacted 👍")
@@ -139,7 +139,7 @@ class TheCommenterWhoIsNotOnTheProject(ReactionRowBase):
             self.assertIn(res.status_code, (403, 404))
             self.assertNotIn(COMMENT_TEXT, res.content.decode())
 
-    def test_a_project_member_keeps_the_link_to_the_chat(self):
+    def test_a_project_member_is_linked_to_the_task_too(self):
         mine = TaskMaster.objects.create(
             team=self.team,
             project=self.project,
@@ -148,12 +148,12 @@ class TheCommenterWhoIsNotOnTheProject(ReactionRowBase):
             title="Mine",
             status="WIP",
         )
-        # the colleague is ON the project: their row's link is the chat's, as before
         _, pushes, emails = self.react_to_comment_of(self.colleague, mine)
 
         cid = str(self.colleague.id)
-        self.assertIn("/workspace/chat/pm/", pushes[cid]["url"])
-        self.assertIn("/workspace/chat/pm/", emails[cid][0].url)
+        url = f"/workspace/tasks/project/{self.project.project_id}/task/{mine.task_id}/comment/1"
+        self.assertEqual(pushes[cid]["url"], url)
+        self.assertEqual(emails[cid][0].url, url)
 
     def test_a_reaction_on_a_message_that_is_not_a_task_comment_stays_out(self):
         """The task rule reaches the comment mirror and nothing else of the project chat: a
@@ -286,8 +286,8 @@ class TheProjectOwnerWithNoMemberRow(ReactionRowBase):
         mirror, pushes, emails = self.react_to_comment_of(owner, self.held)
 
         oid = str(owner.id)
-        self.assertEqual(pushes[oid]["url"], self.url)
-        self.assertEqual(emails[oid][0].url, self.url)
+        self.assertEqual(pushes[oid]["url"], f"{self.url}/comment/2")
+        self.assertEqual(emails[oid][0].url, f"{self.url}/comment/2")
         got = self.feed(owner)
         self.assertEqual([a["messageId"] for a in got["activities"]], [str(mirror.id)])
         self.assertEqual(got["tombstones"], [])

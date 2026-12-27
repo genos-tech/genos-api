@@ -990,6 +990,19 @@ def external_objects_for_member(object_type, guest_team_id, user_id) -> dict[str
     return external_objects_by_type([object_type], guest_team_id, user_id)[object_type]
 
 
+def offered_object_ids(object_types, guest_team_id) -> dict[str, list[str]]:
+    """`{object type: ids}` of what other teams share with `guest_team_id` now, in one query. Not
+    who may open it: each person needs a participation row of their own, which the caller asks for
+    (`external_objects_by_type` does both for one person)."""
+    offered: dict[str, list[str]] = {kind: [] for kind in object_types}
+    for kind, object_id in ExternalGrant.objects.filter(
+        status=ShareStatus.ACTIVE, guest_team_id=guest_team_id, object_type__in=list(offered)
+    ).values_list("object_type", "object_id"):
+        if _well_formed_id(kind, object_id):
+            offered[kind].append(canonical_object_id(kind, object_id))
+    return offered
+
+
 def external_objects_by_type(
     object_types, guest_team_id, user_id
 ) -> dict[str, dict[str, ExternalGrant]]:

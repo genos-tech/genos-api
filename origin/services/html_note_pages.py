@@ -79,6 +79,12 @@ LOADED_KEY = "genosHtmlNoteLoaded"
 OPEN_KEY = "genosHtmlNoteOpen"
 # A modifier chord pressed while the page has the focus, for the app's keyboard shortcuts.
 KEY_KEY = "genosHtmlNoteKey"
+#: "Somebody is here": the mouse, the wheel or a finger moved over the page, or a video in it
+#: plays (MIP-4138). The app cannot see any of that inside the frame, and after 3 minutes without
+#: it the person counts as away from the computer.
+HERE_KEY = "genosHtmlNoteHere"
+#: The least time between two of those messages.
+HERE_EVERY_MS = 5_000
 
 #: The script of a server-drawn page's interactive parts: one fixed text, never built from data.
 DASHBOARD_UI = (Path(__file__).with_name("dashboard_ui.js")).read_text(encoding="utf-8")
@@ -259,6 +265,29 @@ _KEYS = (
 )
 
 
+# The presence half of the sentinel (MIP-4138). It says only that somebody is there: no
+# position, no key, nothing about the page or what the person does, at most once in
+# `HERE_EVERY_MS`. A browser may report a mouse move while the mouse lies still and the page moves
+# under it, so a `pointermove` counts only when the pointer is somewhere else on the screen.
+# `timeupdate` is a video or a sound that plays. Only browser-made events count, and the clock and
+# the event getters are taken before any author markup, like the rest of the sentinel.
+_HERE = (
+    "var N=Date.now,M=MouseEvent.prototype,"
+    'X=Object.getOwnPropertyDescriptor(M,"screenX").get,'
+    'S=Object.getOwnPropertyDescriptor(M,"screenY").get,'
+    'O=Object.getOwnPropertyDescriptor(Event.prototype,"type").get,'
+    'w=0,at="";'
+    "var here=function(e){if(!e.isTrusted)return;try{"
+    # A looping video plays for ever with nobody there; other media ends, and then the timer runs.
+    'if(R(O,e,[])==="timeupdate"&&R(Y,e,[]).loop)return;'
+    'if(R(O,e,[])==="pointermove"){var v=R(X,e,[])+","+R(S,e,[]);if(v===at)return;at=v}'
+    "var d=N();if(d-w<" + str(HERE_EVERY_MS) + ")return;w=d;"
+    "p.postMessage({" + HERE_KEY + ':1,nonce:n},"*")}catch(y){}};'
+    '["pointermove","wheel","touchstart","touchmove","timeupdate"].forEach(function(k){'
+    "addEventListener(k,here,{capture:true,passive:true})});"
+)
+
+
 def _sentinel(nonce: str, script_nonce: str = "") -> str:
     """The one script of ours in the page, right before any author markup.
 
@@ -270,7 +299,8 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
     there: the viewer sees a `load` with no matching message and treats the frame as navigated. The
     nonce is the viewer's alone (it comes from the signed-in call that minted the URL), so a look-alike
     page, which has only the URL (spent before any script runs: see the module note), cannot send
-    it. A one-way signal: besides the load message, only the modifier chords of `_KEYS` go out.
+    it. A one-way signal: besides the load message, only the modifier chords of `_KEYS`, the
+    links of `_LINKS` and the bare "somebody is here" of `_HERE` go out.
 
     Two details close ways for the page's own script to fake the signal. `parent` is replaceable
     (`window.parent = {...}`), so the sentinel takes its own reference first, before any author
@@ -288,6 +318,7 @@ def _sentinel(nonce: str, script_nonce: str = "") -> str:
         + ")}catch(x){}});"
         + _KEYS
         + _LINKS
+        + _HERE
         + "})("
         + _js(nonce)
         + ")</script>"

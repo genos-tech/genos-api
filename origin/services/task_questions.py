@@ -41,7 +41,7 @@ from origin.search_engine.agent.tools.base import (
 from origin.search_engine.agent.tools.project_gone import task_is_gone
 from origin.search_engine.text_extraction import extract_text
 from origin.services import app_links, content_filter
-from origin.services.item_lines import readable_task_q
+from origin.services.item_lines import readable_task_q, task_readable_by_q
 from origin.services.task_ancestry import CLOSED, DELETED, REJECTED, effective_statuses
 from origin.services.write_via import recorded_via
 
@@ -460,6 +460,34 @@ def open_for_decider(ctx: ToolContext, limit: int = OPEN_CAP) -> list[TaskQuesti
     )
     closed = closed_task_ids({q.task_id for q in rows}, ctx.team_id)
     return [q for q in rows if q.task_id not in closed][:limit]
+
+
+def open_counts(decider_ids, team_id) -> dict[str, int]:
+    """`{decider id: len(open_for_decider(...))}` for many people of one team, without the rows:
+    one query, and `closed_task_ids`' two when there are any questions."""
+    from django.db.models import F  # noqa: PLC0415
+
+    tasks: dict[str, list[int]] = {}
+    for decider_id, task_id in (
+        _live(
+            TaskQuestion.objects.filter(
+                team_id=team_id, decider_id__in=list(decider_ids), answered_at__isnull=True
+            )
+        )
+        .filter(task_readable_by_q(team_id, "decider_id", "task__"))
+        .order_by(F("due_date").asc(nulls_last=True), "created_at")
+        .values_list("decider_id", "task_id")
+    ):
+        held = tasks.setdefault(str(decider_id), [])
+        if len(held) < OPEN_SCAN_CAP:
+            held.append(task_id)
+    if not tasks:
+        return {}
+    closed = closed_task_ids({t for held in tasks.values() for t in held}, team_id)
+    return {
+        decider: min(sum(t not in closed for t in held), OPEN_CAP)
+        for decider, held in tasks.items()
+    }
 
 
 def closed_when(q: TaskQuestion) -> Any:
