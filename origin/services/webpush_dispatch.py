@@ -209,13 +209,24 @@ def actor_name_of(act) -> str:
 
 def _is_typed_to_self(act) -> bool:
     """An @mention of oneself that no AI app wrote. The Activity feed has it, and nothing announces
-    it: they know, and the open page is silent too (MIP-4120). A task a person assigned to
-    themselves is not one."""
+    it: they know, and the open page is silent too (MIP-4120). A task made for oneself is
+    `_is_own_assignment`."""
     return (
         act.activity_type == ActivityType.MENTION
         and _is_own(act)
         and not _by_ai_app(act)
         and not (getattr(act, "meta", None) or {}).get("taskAssign")
+    )
+
+
+def _is_own_assignment(act) -> bool:
+    """A task made for oneself (`create_self_assign_activity`). The Activity feed has it, and
+    nothing announces it, whoever made the task (MIP-4141): the push read "Ken assigned you a task"
+    to Ken, while the open page said nothing."""
+    return (
+        act.activity_type == ActivityType.MENTION
+        and _is_own(act)
+        and bool((getattr(act, "meta", None) or {}).get("taskAssign"))
     )
 
 
@@ -982,7 +993,8 @@ def schedule_push_for_activities(activities) -> None:
     """Defer the notification fan-out for `activities` — Web Push AND the
     email-outbox enqueue — until the current DB transaction commits (so a
     rollback never notifies). Safe to call from any activity-creating
-    view; no-op on an empty / falsy list.
+    view; no-op on an empty / falsy list. A task made for oneself is not
+    announced (`_is_own_assignment`).
 
     This is the single wiring point every activity producer should use —
     the gaps this fixes came from paths that created Activity rows but
@@ -993,7 +1005,7 @@ def schedule_push_for_activities(activities) -> None:
     not depend on push's transport being set up. (Lazy import — see
     `email_enqueue`'s module docstring for the cycle.)
     """
-    acts = [a for a in (activities or []) if a is not None]
+    acts = [a for a in (activities or []) if a is not None and not _is_own_assignment(a)]
     if not acts or _quiet.get():
         return
 
