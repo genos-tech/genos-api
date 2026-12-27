@@ -200,6 +200,7 @@ from origin.search_engine.quota import (
     get_message_retention_days,
     get_quota,
     get_upload_max_bytes,
+    get_upload_total_bytes,
     get_used_today,
     increment_usage,
     resolve_effective_tier,
@@ -209,7 +210,7 @@ from origin.search_engine.spend_limits import (
     month_spend_usd_micro,
     monthly_limit_reached,
 )
-from origin.services import app_words, automation_engine, webhook_enqueue
+from origin.services import app_words, automation_engine, stored_files, webhook_enqueue
 from origin.services.ai_consent import AppAiConsent
 from origin.services.demo_ai_limits import (
     DEMO_AI_MAX_EFFORT,
@@ -3970,6 +3971,7 @@ class AgentFeaturesView(AuthenticatedAPIView):
             "note_create": {"used": int, "limit": int | null, "period": "month"},
             "message_retention_days": int | null,   # null = unlimited history
             "upload_max_mb":          int | null,   # null = no tier file cap
+            "upload_storage": {"used_bytes": int, "limit_bytes": int | null},  # all their files
 
             # UX-pillar capability dimensions (additive; permissive
             # for every tier until the tier-model flip — see
@@ -4009,6 +4011,11 @@ class AgentFeaturesView(AuthenticatedAPIView):
             "upload_max_mb": (
                 upload_max_bytes // (1024 * 1024) if upload_max_bytes is not None else None
             ),
+            # ADDITIVE (MIP-4075): what the member's own uploads take, of what their plan allows.
+            "upload_storage": {
+                "used_bytes": stored_files.used_bytes(user_id),
+                "limit_bytes": get_upload_total_bytes(user_id),
+            },
             "agent_tool_level": get_agent_tool_level(user_id),
             "max_effort": get_max_effort(user_id),
             "auto_effort": get_auto_effort(user_id),

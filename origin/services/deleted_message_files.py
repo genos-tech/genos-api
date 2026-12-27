@@ -35,13 +35,20 @@ from django.db.models.functions import Cast
 from django.utils.encoding import filepath_to_uri
 
 from origin.models.chat.todo_models import ToDoItem
-from origin.models.chat.unified_models import Channel, Message, MessageMovedAway, seen_q
+from origin.models.chat.unified_models import (
+    Channel,
+    Message,
+    MessageAttachment,
+    MessageMovedAway,
+    seen_q,
+)
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.note_template_models import NoteTemplate
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectTaskTemplate
 from origin.models.task.task_models import TaskComments, TaskMaster
+from origin.services import stored_files
 from origin.services.channel_scope import chat_member_q
 from origin.services.chat_drafts import waiting_drafts
 from origin.views.utils.note_role import (
@@ -75,7 +82,7 @@ def _strings(value) -> Iterator[str]:
             waiting.extend(item)
 
 
-def _inline_paths(body) -> set[tuple[str, str]]:
+def inline_paths(body) -> set[tuple[str, str]]:
     """`(chat id, storage path)` of every inline upload a message body shows, however its address
     is spelled. An address inside a longer text gives its simple name too; a name that is no file
     does no harm."""
@@ -100,7 +107,7 @@ def remember_files(message: Message, kept_body=None) -> None:
     is remembered for the chat it was left in. A link to some other chat's file remembers nothing.
     """
     here = str(message.channel_id)
-    shown = _inline_paths(message.body if kept_body is None else kept_body)
+    shown = inline_paths(message.body if kept_body is None else kept_body)
     mark = [KEPT] if message.withheld or kept_body is not None else []
     files: dict[str, set[str]] = {here: {path for chat, path in shown if chat == here}}
     if any(chat != here for chat, _ in shown):
@@ -122,6 +129,24 @@ def remember_files(message: Message, kept_body=None) -> None:
             if paths
         ]
     )
+
+
+def files_of(message: Message) -> list[str]:
+    """The files of a message that count in its sender's storage (`stored_files`), those pasted into
+    its text too. Asked before the text is emptied, for `release_files`."""
+    if message.sender_id is None:
+        return []
+    paths = {path for _, path in inline_paths([message.body, message.undelivered])}
+    paths.update(MessageAttachment.all_rows.filter(message=message).values_list("file", flat=True))
+    return stored_files.held_by(message.sender_id, paths) if paths else []
+
+
+def release_files(message: Message, files: list[str]) -> None:
+    """The message is deleted: its `files_of` no longer count in its sender's storage, though they
+    stay on the disk. One that something else still shows them (a note, another message) still
+    counts: it can still be opened."""
+    sender = message.sender_id
+    stored_files.release([path for path in files if not still_shown_to(sender, path)], sender)
 
 
 def showing(rows: QuerySet, field, path: str) -> QuerySet:

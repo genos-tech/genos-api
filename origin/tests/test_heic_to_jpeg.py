@@ -98,13 +98,14 @@ def _tiled() -> bytes:
 
 class HeicToJpegTests(SimpleTestCase):
     def setUp(self):
-        # The size limit of a plan is read from the database.
-        sized = mock.patch.object(upload_validation, "check_upload_size", return_value=None)
-        sized.start()
-        self.addCleanup(sized.stop)
+        # The limits of a plan are read from the database.
+        for limit in ("check_upload_size", "check_upload_room"):
+            passed = mock.patch.object(upload_validation, limit, return_value=None)
+            passed.start()
+            self.addCleanup(passed.stop)
 
     def _check(self, data: bytes, name: str = "IMG_1.HEIC"):
-        upload, res = check_attachment_upload(None, _upload(data, name))
+        upload, res = check_attachment_upload(mock.Mock(pk=None), _upload(data, name))
         self.assertIsNone(res)
         upload.file.seek(0)
         return upload, upload.file.read()

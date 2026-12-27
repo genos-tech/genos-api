@@ -28,8 +28,9 @@ in `settings.SEARCH_ENGINE["TIER_QUOTAS"]`; the effective tier is
 cached for 60s per user (see `get_effective_tier`).
 
 Non-counter dimensions resolved from the same table of limits:
-`message_retention_days` (chat history visibility window) and
-`upload_max_mb` (per-file attachment ceiling).
+`message_retention_days` (chat history visibility window),
+`upload_max_mb` (per-file attachment ceiling) and `upload_total_mb`
+(everything one person has uploaded).
 
 Fail-open policy: quota checks and counter writes are best-effort —
 an infra error (DB/Redis hiccup) must never block the user's actual
@@ -341,6 +342,17 @@ def get_upload_max_bytes(user_id: str) -> int | None:
         return int(v) * 1024 * 1024 if v is not None else None
     except Exception:  # noqa: BLE001
         log.exception("get_upload_max_bytes failed for user=%s", user_id)
+        return None
+
+
+def get_upload_total_bytes(user_id: str) -> int | None:
+    """How much one person may have uploaded in all, in bytes, or None = no limit.
+    Fail-open: errors return None."""
+    try:
+        v = _user_cfg(user_id).get("upload_total_mb")
+        return int(v) * 1024 * 1024 if v is not None else None
+    except Exception:  # noqa: BLE001
+        log.exception("get_upload_total_bytes failed for user=%s", user_id)
         return None
 
 

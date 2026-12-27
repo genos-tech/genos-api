@@ -2,8 +2,9 @@
 
 Avatars go through `check_image_upload`; every attachment family (task,
 task body, notes, chat messages, chat inline) goes through
-`check_attachment_upload`. Both apply the tier size check from
-`upload_limits` first, then:
+`check_attachment_upload`. Both apply the limits of `upload_limits` first (the
+size of one file, the person's total, the disk), mark the file with who uploads
+it (`stored_files`), then:
 
 - **Avatars** must sniff as PNG, JPEG, GIF or WebP. SVG is refused:
   avatars are served without auth (`PUBLIC_MEDIA_PREFIXES`) and render
@@ -23,7 +24,7 @@ task would replace each other, a long name overflows the `FileField`
 column, and whatever was typed into it lands in every URL and log line.
 
 Team emoji keep their own rules (a flat size cap, SVG allowed behind an
-active-content scan) but sniff with the same table.
+active-content scan) but sniff with the same table and count in the same total.
 """
 
 from __future__ import annotations
@@ -37,14 +38,14 @@ from dataclasses import dataclass
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.services import content_filter
+from origin.services import content_filter, stored_files
 from origin.views.utils.heif_rebuild import PictureShownInPart
 from origin.views.utils.image_sanitize import (
     PictureNotCleaned,
     heic_to_jpeg,
     strip_image_metadata,
 )
-from origin.views.utils.upload_limits import check_upload_size
+from origin.views.utils.upload_limits import check_upload_room, check_upload_size
 
 # How much of the file the sniffers see. The raster formats only need
 # the first 12 bytes, but SVG is text: its `<svg` root can sit behind an
@@ -209,12 +210,13 @@ def check_image_upload(user, file) -> tuple[CheckedUpload | None, Response | Non
     """Gate an avatar upload.
 
     Returns `(upload, None)` with `file` renamed in place, or
-    `(None, response)` to return as is: 413 over the tier's size limit,
-    400 when the content isn't one of the raster formats, 503 when the picture
+    `(None, response)` to return as is: 413 over the tier's size limit or the
+    person's total, 507 when the disk is full, 400 when the content isn't one of the raster formats, 503 when the picture
     can't be processed just now.
     """
-    if res := check_upload_size(user, file):
+    if res := check_upload_size(user, file) or check_upload_room(user, file):
         return None, res
+    stored_files.mark_owner(file, user)
     head = read_head(file)
     ext = sniff_raster(head)
     if ext is None:
@@ -239,13 +241,17 @@ def check_attachment_upload(
     """Gate an attachment upload.
 
     Returns `(upload, None)` with `file` renamed in place, or
-    `(None, response)` (413 over the size limit, 422 for a file that can start a
+    `(None, response)` (413 over the size limit or the person's total, 507 when the disk
+    is full, 422 for a file that can start a
     program or a cropped photo that cannot be processed, 503 for a picture that can't
     be processed just now). `fallback_bytes` is the endpoint's own cap, as in
     `check_upload_size`.
     """
-    if res := check_upload_size(user, file, fallback_bytes=fallback_bytes):
+    if res := check_upload_size(user, file, fallback_bytes=fallback_bytes) or check_upload_room(
+        user, file
+    ):
         return None, res
+    stored_files.mark_owner(file, user)
     original = display_name(file.name)
     ext = _stored_ext(original)
     if refusal := content_filter.check_file(original, file):

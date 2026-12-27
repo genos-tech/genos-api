@@ -11,7 +11,8 @@ one message, at most once every five minutes. The sources:
 - a burst of server errors (`ServerErrorBurstMiddleware`);
 - the OpenSearch certificates nearing expiry (`check_opensearch_certs`);
 - OpenSearch running short of disk, heap or room in the index (`check_opensearch_capacity`);
-- huddles having used most of the month's minutes of all teams (`huddle_repair`).
+- huddles having used most of the month's minutes of all teams (`huddle_repair`);
+- the disk that holds the uploads filling up (`media_disk`, measured by backend-django).
 
 Uptime, the public certificates and the domain are checked from outside
 Railway by genos-frontend's `uptime.yml`, which also watches this pipeline
@@ -144,6 +145,7 @@ RUNBOOK_ANCHORS = {
     OpsAlertKind.CERT_EXPIRY: "certificate-expiring",
     OpsAlertKind.OPENSEARCH_CAPACITY: "opensearch-capacity",
     OpsAlertKind.HUDDLE_MINUTES: "huddle-minutes",
+    OpsAlertKind.MEDIA_DISK: "uploads-disk",
 }
 
 _SUMMARY_MAX = 255

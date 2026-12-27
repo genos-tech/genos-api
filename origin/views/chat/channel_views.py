@@ -50,7 +50,7 @@ from origin.serializers.chat.unified_serializers import (
     MessageSerializer,
     attachments_prefetch,
 )
-from origin.services import block_effects, group_links, huddles, undelivered
+from origin.services import block_effects, group_links, huddles, stored_files, undelivered
 from origin.services.archive import archived_channel_response
 from origin.services.channel_delete import MODES, SOFT, ChannelDeleteError, delete_group_chat
 from origin.services.channel_scope import (
@@ -2104,6 +2104,8 @@ class ChannelProfileImageView(AuthenticatedAPIView):
         if res:
             return res
 
+        previous = channel.profile_image_file.name if channel.profile_image_file else ""
+
         # Django's storage layer resolves the final on-disk path. Read
         # `.name` after save to capture whatever it actually stored.
         channel.profile_image_file = upload.file
@@ -2113,6 +2115,7 @@ class ChannelProfileImageView(AuthenticatedAPIView):
         )
         channel.profile_image_url = channel.profile_image_file.name
         channel.save(update_fields=["profile_image_url", "ts_updated_at"])
+        stored_files.remove_replaced(previous)
 
         return Response(
             {"channel": ChannelSerializer(channel, context={"request": request}).data},

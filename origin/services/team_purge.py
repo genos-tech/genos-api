@@ -51,7 +51,7 @@ from origin.models.common.team_models import (
     TeamMaster,
     TeamMembers,
 )
-from origin.services import erasure_log, huddles
+from origin.services import erasure_log, huddles, stored_files
 from origin.services.direct_chat_membership import rehome_before_purge
 from origin.services.realtime_push import push_memberships_removed
 from origin.views.utils.scope_guards import on_team_q
@@ -479,6 +479,7 @@ def purge_team(team_id) -> PurgeOutcome:
         _repoint_mcp_connections(team_id)
         _clear_cross_team_links(team_id)
         forget_channels(channel_ids)
+        stored_files.release_chats(channel_ids)
         NoteSummary.objects.filter(team_id=str(team_id)).delete()
         # Search chunks go first inside this call (best-effort, the index is not transactional): if
         # a later database step rolls back, the team is retried by the next run.
