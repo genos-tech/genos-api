@@ -227,7 +227,8 @@ class AppIconPushTests(BaseAPITestCase):
         ]
         for via in bad:
             with self.subTest(via=via):
-                act = self._activity(meta={"via": via}, actor_id=own)
+                # A task: a mention typed to oneself is not pushed at all.
+                act = self._activity(meta={"via": via, "taskAssign": True}, actor_id=own)
                 self.assertIsNone(webpush_dispatch._app_family(act))
                 self._assert_plain(self._payload(act))
         for fam in ("Claude", "claude.ai", ["claude"], None, 1):
@@ -309,6 +310,43 @@ class AppIconPushTests(BaseAPITestCase):
         self.assertEqual((claude["icon"], claude["badge"]), (CLAUDE_ICON, CLAUDE_BADGE))
         self.assertEqual((chatgpt["icon"], chatgpt["badge"]), (CHATGPT_ICON, CHATGPT_BADGE))
         self.assertTrue(claude["title"].startswith("Claude "))
+
+    def test_a_mention_by_the_persons_own_app_names_the_app(self):
+        # MIP-4120: it writes under their account, and "Ken mentioned you" named the reader.
+        own = {"actor_id": self.user2.id}
+        cases = [
+            (CLAUDE_VIA, own, "Claude mentioned you"),
+            (CHATGPT_VIA, own, "ChatGPT mentioned you"),
+            ({"kind": "api_key", "app": "claude"}, own, "Claude mentioned you"),
+            ({"kind": "oauth"}, own, "Your AI app mentioned you"),
+            # A colleague's app: the colleague.
+            (CLAUDE_VIA, {}, "Alice mentioned you"),
+        ]
+        for via, kwargs, title in cases:
+            with self.subTest(via=via, own=bool(kwargs)):
+                act = self._activity(meta={"via": via} if via else {}, **kwargs)
+                self.assertEqual(self._payload(act)["title"], title)
+
+    def test_a_mention_a_person_typed_to_themselves_is_not_announced(self):
+        # By hand, or by Genos's own assistant once they approved it. The email uses the same spec.
+        for via in (None, {"kind": "app"}, {"kind": "agent"}):
+            with self.subTest(via=via):
+                meta = {"via": via} if via else {}
+                own = self._activity(meta=meta, actor_id=self.user2.id)
+                self.assertIsNone(webpush_dispatch._push_spec(own))
+                self.assertIsNotNone(webpush_dispatch._push_spec(self._activity(meta=meta)))
+        assigned = self._activity(meta={"taskAssign": True}, actor_id=self.user2.id)
+        self.assertIsNotNone(webpush_dispatch._push_spec(assigned))
+
+    def test_an_official_apps_notice_uses_its_short_name(self):
+        name = "Claude Code (plugin:genos:genos)"
+        self.assertTrue(
+            self._payload(self._notice(app=name, appFamily="claude"))["title"].startswith(
+                "Claude c"
+            )
+        )
+        # Any other app keeps the name the person knows it by.
+        self.assertTrue(self._payload(self._notice(app="My bot"))["title"].startswith("My bot c"))
 
     def test_ai_app_notice_without_or_with_a_bad_family_is_unchanged(self):
         for fam in (None, "", "Claude", "claude.ai", "other", ["claude"], 3):

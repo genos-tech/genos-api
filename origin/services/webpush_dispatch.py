@@ -51,7 +51,7 @@ from origin.services.app_badge import app_badge_total
 from origin.services.app_push_message import compose, compose_ring
 from origin.services.direct_chat_membership import openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
-from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
+from origin.services.mcp_client_family import APP_FAMILIES, APP_NAMES, APP_VIA_KINDS
 from origin.services.unread_badge import unread_badge_total
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
@@ -183,6 +183,38 @@ def _app_family(act) -> str | None:
     return family if isinstance(family, str) and family in APP_FAMILIES else None
 
 
+def _is_own(act) -> bool:
+    """The row's recipient is also who wrote it: by hand, or their AI app under their account."""
+    actor_id = getattr(act, "actor_id", None)
+    return actor_id is not None and str(actor_id) == str(getattr(act, "recipient_id", None))
+
+
+def _by_ai_app(act) -> bool:
+    via = (getattr(act, "meta", None) or {}).get("via")
+    return isinstance(via, dict) and via.get("kind") in APP_VIA_KINDS
+
+
+def actor_name_of(act) -> str:
+    """Who did it, as the row's recipient is told. An AI app writes under its owner's account, so to
+    the owner themselves "Ken mentioned you" is wrong: the app did it (MIP-4120). Everybody else
+    reads the person, with the app's mark beside it."""
+    if _is_own(act) and _by_ai_app(act):
+        return APP_NAMES.get(_app_family(act) or "", "Your AI app")
+    return getattr(act.actor, "username", None) or "Someone"
+
+
+def _is_typed_to_self(act) -> bool:
+    """An @mention of oneself that no AI app wrote. The Activity feed has it, and nothing announces
+    it: they know, and the open page is silent too (MIP-4120). A task a person assigned to
+    themselves is not one."""
+    return (
+        act.activity_type == ActivityType.MENTION
+        and _is_own(act)
+        and not _by_ai_app(act)
+        and not (getattr(act, "meta", None) or {}).get("taskAssign")
+    )
+
+
 def _task_url(meta: dict) -> str:
     """Deep-link for a task-body surface mention. Best-effort: a precise
     project/task link when `meta` carries both ids, else the task
@@ -225,6 +257,8 @@ def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> d
     `task_link`: a comment mention, a participant's "X commented", or a reaction on a comment, of
     someone who can open the task but not the project chat it sits in (MIP-1598, MIP-1599,
     MIP-1609): the link is the task's, not the chat's."""
+    if _is_typed_to_self(act):
+        return None
     spec = _full_push_spec(act)
     if spec is not None and getattr(act, "channel", None) is not None:
         # Not for someone who cannot open that chat or what the row is about: see below.
@@ -232,10 +266,9 @@ def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> d
             spec = {**spec, "place": _place(act.channel)}
     if spec is not None and act.activity_type == ActivityType.MENTION:
         if minimal:
-            actor_name = getattr(act.actor, "username", None) or "Someone"
             spec = {
                 **spec,
-                "title": minimal_title(actor_name, act.surface_type),
+                "title": minimal_title(actor_name_of(act), act.surface_type),
                 "body": "" if act.surface_type is not None else spec["body"],
                 "url": minimal_url(act.surface_type),
             }
@@ -284,7 +317,7 @@ def _full_push_spec(act) -> dict | None:
       - MENTION + meta.taskAssign         -> mention_chat   ("assigned you a task", MIP-1461;
                                              with meta.ruleMove "A rule moved your task")
     """
-    actor_name = getattr(act.actor, "username", None) or "Someone"
+    actor_name = actor_name_of(act)
     channel = act.channel
     chat_url = _chat_url(channel) if channel else "/workspace/chat"
     body = _words_of(act.message) if act.message_id else ""
@@ -299,7 +332,9 @@ def _full_push_spec(act) -> dict | None:
 
         meta = act.meta or {}
         items = meta.get("items") or []
-        app = meta.get("app") or "Your AI app"
+        # An official app by its short name: "Claude Code (plugin:genos:genos)" filled the line
+        # before it said what happened. The Activity feed has the connection's own name.
+        app = APP_NAMES.get(_app_family(act) or "") or meta.get("app") or "Your AI app"
         # A bulk change (10+) is pushed under the group's own category, not its action's switch
         # (which starts off): the row exists only if the member did not turn that switch off.
         category = "ai_app" if meta.get("bulk") else key_for(meta.get("verb"), meta.get("kind"))
