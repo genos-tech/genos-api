@@ -470,6 +470,29 @@ class DocumentBuilder(PageBase):
                     self.assertNotIn(method, catcher)
                 self.assertLess(sentinel.index("Reflect.apply"), start)
 
+    def test_the_sentinel_says_somebody_is_here_and_nothing_else(self):
+        """MIP-4138: the mouse and the wheel inside the frame reach no listener of the app, so a
+        person reading a long page counted as away from the computer."""
+        for script_nonce in ("", "cd" * 16):
+            with self.subTest(script_nonce=script_nonce):
+                doc = html_note_pages.document(PRE_HEAD, "abc123", script_nonce)
+                sentinel = doc[: doc.index("</script>")]
+                here = sentinel[sentinel.index("var N=Date.now") :]
+                for event in ("pointermove", "wheel", "touchstart", "touchmove", "timeupdate"):
+                    self.assertIn(f'"{event}"', here)
+                # a click or a key is noticed without the page's help, and is nobody's business
+                self.assertNotIn('"keydown"', here)
+                # only a browser-made event, at most once every few seconds, and a mouse that
+                # lies still does not count
+                self.assertIn("if(!e.isTrusted)return", here)
+                self.assertIn(f"if(d-w<{html_note_pages.HERE_EVERY_MS})return", here)
+                self.assertIn("if(v===at)return", here)
+                # a looping video is not somebody watching
+                self.assertIn('==="timeupdate"&&R(Y,e,[]).loop)return', here)
+                # the message holds no position and nothing about the event
+                self.assertIn(f"p.postMessage({{{html_note_pages.HERE_KEY}:1,nonce:n}}", here)
+                self.assertNotIn("parent.postMessage", sentinel)
+
     def test_the_link_catcher_cannot_end_or_reopen_the_script_element(self):
         # It is written straight into a <script> element, as a constant.
         for bad in ("</", "<!--", "<script"):
