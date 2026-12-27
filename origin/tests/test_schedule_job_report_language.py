@@ -272,7 +272,7 @@ class TestPersonalReports(Speaks, JobBase):
 
 class TestTeamReports(Speaks, TeamJobsBase):
     def test_team_activity_in_a_chat_is_in_the_owners_language(self):
-        task = self.make_task("Done one", assignee=self.user2)
+        task = self.make_task("Done one", assignee=self.user2, status="Closed")
         self.activity(
             task, self.user2, "status_changed", "Open", "Closed", at=self.now - timedelta(hours=2)
         )
