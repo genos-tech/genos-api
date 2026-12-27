@@ -15,8 +15,10 @@ only when they apply: `team`, the id of the team it is about, for a person who i
 (MIP-3903); and what the phone picks the notification's picture by (MIP-4010): `who` (the id of
 the person who did it), `app` (`claude` or `chatgpt`) and `direct` (1: something written to
 people, which an iPhone may show as a communication notification); and `reply`, for what can be
-answered inside the notification (`push_replies.offer`, MIP-4040). They are sealed like the words,
-and an app from before a field passes over it.
+answered inside the notification (`push_replies.offer`, MIP-4040). One whose answer is a task
+comment is under `commentReply` instead (MIP-4049): an app from before would take a `reply`
+without a chat for a payload it cannot read. They are sealed like the words, and an app from
+before a field passes over it.
 """
 
 import base64
@@ -29,7 +31,15 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 VERSION = 1
 CONTEXT = b"genos.push.v1"
 # Shown when the phone cannot open the seal, in the app's languages.
-FALLBACK_BODY = {"en": "You have a new notification", "ja": "新しい通知があります"}
+FALLBACK_BODY = {
+    "en": "You have a new notification",
+    "ja": "新しい通知があります",
+    "es": "Tienes una notificación nueva",
+    "fr": "Vous avez une nouvelle notification",
+    "zh": "您有一条新通知",
+    "hi": "आपके लिए एक नई सूचना है",
+    "ar": "لديك إشعار جديد",
+}
 FALLBACK_TITLE = "Genos"
 # Apple refuses a payload over 4096 bytes. These keep the longest one well under it.
 _TITLE_MAX = 120
@@ -88,7 +98,7 @@ def compose(
         **({"app": app} if app else {}),
         **({"direct": 1} if direct else {}),
         **({"team": str(team_id)} if team_id else {}),
-        **({"reply": reply} if reply else {}),
+        **({("commentReply" if "task" in reply else "reply"): reply} if reply else {}),
     }
     aps = {
         "alert": {

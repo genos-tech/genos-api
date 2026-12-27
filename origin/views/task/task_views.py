@@ -55,7 +55,12 @@ from origin.services.activity_minimal_card import (
 from origin.services.archive import archived_project_response, archived_task_response
 from origin.services.channel_scope import chat_member_q
 from origin.services.content_filter import REFUSED_STATUS, check_text
-from origin.services.create_correlation import KIND_ATTACHMENT, KIND_TASK, create_once
+from origin.services.create_correlation import (
+    KIND_ATTACHMENT,
+    KIND_COMMENT,
+    KIND_TASK,
+    create_once,
+)
 from origin.services.custom_fields import refuse_changed_values, sanitize_custom_field_values
 from origin.services.live_projects import not_in_gone_project
 from origin.services.mention_extractor import (
@@ -3089,8 +3094,38 @@ def _refused_comment(request, task_id) -> Response | None:
     return Response(refusal.payload, status=REFUSED_STATUS) if refusal else None
 
 
+def _replay_comment(request, item_id):
+    """The answer for a comment this request's client id has added already (`create_correlation`)."""
+    comment = TaskComments.objects.filter(pk=item_id, is_deleted=False).first()
+    if comment is None or not can_access_task(comment.task_id, request.user.id):
+        return None
+    if str(comment.task_id) != str(request.data.get("task_id")):
+        return Response(
+            {
+                "error": "This correlation_id was used to create something else.",
+                "code": "correlation_id_reused",
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
+    # Nobody is told a second time.
+    return Response(
+        {
+            **TaskCommentsSerializer(comment).data,
+            **_comment_broadcast_context(comment.task_id),
+            "_v3_activities": [],
+            "nonMemberMentions": [],
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
 class TaskCommentsView(AuthenticatedAPIView):
     def post(self, request):
+        """Add a comment. With `correlation_id` (a UUID) the same request can be sent again: the
+        answer is the comment the first one added (`services/create_correlation`)."""
+        return create_once(request, KIND_COMMENT, replay=_replay_comment, create=self._create)
+
+    def _create(self, request, correlation):
         task_id = request.data.get("task_id")
         if task_id in (None, ""):
             return Response(
@@ -3119,7 +3154,11 @@ class TaskCommentsView(AuthenticatedAPIView):
             }
 
             serializer = TaskCommentsSerializer(data=data)
-            comment_obj = serializer.save() if serializer.is_valid() else None
+            comment_obj = None
+            if serializer.is_valid():
+                correlation.take()
+                comment_obj = serializer.save()
+                correlation.done(comment_obj.pk, comment_obj.task.team_id)
         if comment_obj is not None:
             # Webhook, v3 thread mirror, mention + participant activities
             # and web push all live in `task_comment_fanout`, shared with
