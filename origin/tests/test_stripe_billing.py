@@ -2002,6 +2002,26 @@ class PlansViewTests(BillingTestBase):
         pro = next(t for t in res.data["tiers"] if t["tier"] == "pro")
         self.assertEqual(pro["limits"]["schedules_max"], 20)
 
+    def test_plans_payload_names_repeating_tasks_only_while_they_are_on(self):
+        # MIP-4106: the page never offers what the server does not have, and the row follows the plans that
+        # may set a repeat (Core and up).
+        def shown():
+            with self._price_mock():
+                res = self.client.get(PLANS_URL)
+            return {
+                t["tier"]: t["limits"].get("repeats_per_project_max") for t in res.data["tiers"]
+            }
+
+        from django.conf import settings as dj_settings  # noqa: PLC0415
+
+        prod = {**dj_settings.SEARCH_ENGINE, "TIER_QUOTAS": dj_settings.PRODUCTION_TIER_QUOTAS}
+        with override_settings(SEARCH_ENGINE=prod, TASK_REPEATS_ENABLED=False):
+            self.assertEqual(set(shown().values()), {None})
+        with override_settings(SEARCH_ENGINE=prod, TASK_REPEATS_ENABLED=True):
+            self.assertEqual(
+                shown(), {"free": 0, "core": 20, "pro": 20, "max": 20, "enterprise": 20}
+            )
+
     def test_plans_flags_and_prices(self):
         with self._price_mock():
             res = self.client.get(PLANS_URL)
