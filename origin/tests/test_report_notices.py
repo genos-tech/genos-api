@@ -69,7 +69,7 @@ class ManagersAreAskedTests(NoticeBase):
             titles,
             {
                 str(self.owner.pk): "Somebody reported a message",
-                str(self.editor.pk): "メッセージが報告されました",
+                str(self.editor.pk): "メッセージが通報されました",
                 str(self.editor2.pk): "Somebody reported a message",
             },
         )
@@ -164,7 +164,7 @@ class ReporterIsToldTests(NoticeBase):
     def test_in_japanese(self):
         CustomUser.objects.filter(pk=self.mika.pk).update(language="ja")
         content_reports.answer(self.editor, self.report_message().pk, "kept")
-        self.assertIn("メッセージの報告", self.words(self.results(self.mika)[0]))
+        self.assertIn("メッセージの通報", self.words(self.results(self.mika)[0]))
 
     def test_the_reported_person_gets_and_sees_nothing(self):
         for step in ("sent", "answered", "deleted"):
