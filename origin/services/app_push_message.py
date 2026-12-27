@@ -128,6 +128,12 @@ def compose(
     )
 
 
+def compose_number(badge: int) -> tuple[bytes, str]:
+    """`(payload, apns-collapse-id)` of the number for the app's icon alone: the phone shows no
+    notification and makes no sound (MIP-4121). A later number replaces one that still waits."""
+    return json.dumps({"aps": {"badge": badge}}, separators=(",", ":")).encode(), digest("number")
+
+
 def compose_ring(
     *, key_b64: str, name: str, chat: str, huddle_id, channel_id, url: str, call_pass: str
 ) -> bytes:
