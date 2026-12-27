@@ -1,13 +1,10 @@
 """`get_task_throughput_stats` tool — created vs. closed task counts.
 
 Answers "how many tasks were created/closed in the past N days?" with an
-optional day/week breakdown. Backed by `TaskActivity` rows rather than
-`TaskMaster.ts_created_at` so reopen/close cycles are counted correctly
-and the closed timeline matches what users actually saw in the activity
-feed.
+optional day/week breakdown. Backed by `TaskActivity` rows, which know
+when a task was closed.
 
-A close is a `status_changed` row landing on a closed status, not an
-`action_type='closed'` row — see `task_closes.py` for why.
+Each finished task counts once, on its last close: `task_closes.py`.
 
 ACL contract:
   * Tenant guard: scoped to ctx.team_id via `task__team_id`.
@@ -27,14 +24,17 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from django.db.models import Case, Count, When
 from django.db.models.functions import TruncDay, TruncWeek
 from django.utils import timezone
 
 from origin.models.task.task_activity_models import TaskActivity
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
-from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q, THROUGHPUT_Q
+from origin.search_engine.agent.tools.task_closes import (
+    CLOSED_COUNT,
+    CREATED_COUNT,
+    THROUGHPUT_Q,
+)
 from origin.services.user_time import zone_for_user_id
 
 _MAX_DAYS = 365
@@ -90,11 +90,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         task__is_init_task=False,
     )
 
-    created_expr = Count(Case(When(CREATED_Q, then=1)))
-    closed_expr = Count(Case(When(CLOSE_Q, then=1)))
-
     if bucket is None:
-        agg = qs.aggregate(created=created_expr, closed=closed_expr)
+        agg = qs.aggregate(created=CREATED_COUNT, closed=CLOSED_COUNT)
         created_total = agg.get("created") or 0
         closed_total = agg.get("closed") or 0
         net = created_total - closed_total
@@ -114,7 +111,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     rows = (
         qs.annotate(bucket_start=trunc("ts_created_at", tzinfo=zone))
         .values("bucket_start")
-        .annotate(created=created_expr, closed=closed_expr)
+        .annotate(created=CREATED_COUNT, closed=CLOSED_COUNT)
         .order_by("bucket_start")
     )
 
@@ -153,8 +150,8 @@ GET_TASK_THROUGHPUT_STATS = Tool(
     name="get_task_throughput_stats",
     description=(
         "Aggregate count of tasks created and tasks closed within the past "
-        "N days, optionally bucketed by day or week. Sourced from the task "
-        "activity log so reopen/close cycles count correctly. Use for "
+        "N days, optionally bucketed by day or week. Each finished "
+        "task counts once, on its last close; deleted tasks do not count. Use for "
         "'how many tasks were closed last week?', 'task throughput for "
         "the past month', or 'show me the weekly burn-down'. Counts are "
         "scoped to projects the current user is a member of; pass "

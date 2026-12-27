@@ -233,11 +233,11 @@ def workload(work: Open, someone: str) -> dict[str, Any]:
 
 
 def closed_tasks(task_ids, since: datetime, until: datetime | None = None) -> int:
-    """How many DIFFERENT tasks of `task_ids` were closed in the window."""
+    """How many tasks of `task_ids` were finished in the window (`CLOSE_Q` has one row a task)."""
     rows = TaskActivity.objects.filter(CLOSE_Q, task_id__in=task_ids, ts_created_at__gte=since)
     if until is not None:
         rows = rows.filter(ts_created_at__lt=until)
-    return rows.values("task_id").distinct().count()
+    return rows.count()
 
 
 def meters(
@@ -440,7 +440,7 @@ def mine_layout(
     projects = set(projects)
     closes = TaskActivity.objects.filter(
         CLOSE_Q,
-        actor_id=ctx.user_id,
+        task__assignee_id=ctx.user_id,
         task__team_id=ctx.team_id,
         task__project_id__in=projects,
         task__is_deleted=False,

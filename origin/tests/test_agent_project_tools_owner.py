@@ -87,6 +87,10 @@ class OwnedProjectBase(FilterBase):
             ts_updated_at=long_ago, last_progress_at=None
         )
 
+    def finish_mine(self):
+        """The close logged above counts only for a task that is closed (`task_closes`)."""
+        TaskMaster.objects.filter(pk=self.mine.pk).update(status="Closed")
+
     def run_tool(self, tool, user, **args):
         return tool.run(args, self.ctx_of(user))
 
@@ -134,15 +138,16 @@ class OwnerWithNoMemberRow(OwnedProjectBase):
         pid = self.owned.project_id
         stale = self.run_tool(GET_STALE_TASKS, self.owner, stale_days=7, project_id=pid)
         self.assertEqual([t["task_id"] for t in stale["tasks"]], [self.theirs.task_id])
+        load = self.run_tool(GET_WORKLOAD_DISTRIBUTION, self.owner, project_id=pid)
+        self.assertIn(str(self.owner.id), [a["user_id"] for a in load["assignees"]])
+        ranked = self.run_tool(GET_PROJECT_ACTIVITY_RANKING, self.owner, metric="task_count")
+        self.assertEqual([p["project_id"] for p in ranked["projects"]], [pid])
+        self.finish_mine()
         flow = self.run_tool(GET_TASK_THROUGHPUT_STATS, self.owner, days=7, project_id=pid)
         # The two tasks' own "created" rows and the one written here.
         self.assertEqual((flow["created_total"], flow["closed_total"]), (3, 1))
-        load = self.run_tool(GET_WORKLOAD_DISTRIBUTION, self.owner, project_id=pid)
-        self.assertIn(str(self.owner.id), [a["user_id"] for a in load["assignees"]])
         closers = self.run_tool(GET_TOP_TASK_CLOSERS, self.owner, days=7, project_id=pid)
         self.assertEqual([c["user_id"] for c in closers["closers"]], [str(self.owner.id)])
-        ranked = self.run_tool(GET_PROJECT_ACTIVITY_RANKING, self.owner, metric="task_count")
-        self.assertEqual([p["project_id"] for p in ranked["projects"]], [pid])
 
     def test_the_callers_own_work(self):
         summary = self.run_tool(GET_MY_TASK_SUMMARY, self.owner)
@@ -158,6 +163,7 @@ class OwnerWithNoMemberRow(OwnedProjectBase):
             (blockers["blocked_on_me_count"], blockers["redacted_count"]),
             (1, 0),
         )
+        self.finish_mine()
         flow = self.run_tool(GET_MY_THROUGHPUT, self.owner, days=7)
         self.assertEqual((flow["created_total"], flow["closed_total"]), (1, 1))
 

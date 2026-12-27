@@ -112,15 +112,17 @@ def _report(ctx: ToolContext, params: dict[str, Any]) -> Report:
             close_rows.values_list("project_id").annotate(n=Count("activity_id")).order_by()
         )
         closers = {
-            str(actor): n
-            for actor, n in close_rows.filter(
-                actor__isnull=False, actor__is_deleted=False, actor__is_system_user=False
+            str(person): n
+            for person, n in close_rows.filter(
+                task__assignee__isnull=False,
+                task__assignee__is_deleted=False,
+                task__assignee__is_system_user=False,
             )
-            .values_list("actor_id")
+            .values_list("task__assignee_id")
             .annotate(n=Count("activity_id"))
-            .order_by("-n", "actor_id")[: MAX_TOP * 2]
+            .order_by("-n", "task__assignee_id")[: MAX_TOP * 2]
         }
-        # A closer who left the team is not named in a team report.
+        # Counted for the assignee (MIP-4094). Someone who left the team is not named in a team report.
         closers = {a: n for a, n in closers.items() if a in on_team}
 
     active = sorted(
