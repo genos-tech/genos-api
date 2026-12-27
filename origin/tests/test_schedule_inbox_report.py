@@ -338,6 +338,14 @@ class PushTests(ScheduleBase):
         with mock.patch(PUSH) as push, self.captureOnCommitCallbacks(execute=True):
             item = schedule_delivery.deliver(sched, self.REPORT)
         push.assert_called_once_with(item, title="Overdue", body="Two tasks.")
+        self.assertNotIn("notify", item.item_optionals, '"Run now" says itself that it is ready')
+
+    def test_the_open_app_is_told_to_announce_a_run_at_its_time(self):
+        for deliver_push in (True, False):
+            with self.subTest(deliver_push=deliver_push), mock.patch(PUSH):
+                sched = self.make(name=f"Daily {deliver_push}", deliver_push=deliver_push)
+                item = schedule_delivery.deliver(sched, self.REPORT, run_at=SCHEDULED)
+                self.assertEqual(item.item_optionals.get("notify", False), deliver_push)
 
     # The row's own `inbox.changed` push to sockets (MIP-1627) is a second on-commit callback
     # whenever SOCKETS_INTERNAL_URL is set; this test counts the WEB push's, so leave it out.

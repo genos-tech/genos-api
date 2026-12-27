@@ -45,6 +45,7 @@ from origin.services.webpush_dispatch import (
     _push_spec,
     _task_url,
     _truncate,
+    actor_name_of,
     genos_inbox_lines,
 )
 from origin.services.webpush_gating import is_activity_muted, is_chat_muted
@@ -141,7 +142,7 @@ def enqueue_email_for_activities(activities) -> None:
                     title=spec["title"],
                     body=spec["body"] or "",
                     url=spec["url"] or "",
-                    actor_name=getattr(act.actor, "username", "") or "",
+                    actor_name=actor_name_of(act) if act.actor else "",
                     activity_id=act.id,
                 )
             )

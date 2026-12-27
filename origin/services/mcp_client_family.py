@@ -59,6 +59,8 @@ import re
 from typing import Any
 
 APP_FAMILIES: tuple[str, ...] = ("claude", "chatgpt")
+# What a person calls it: short enough for the first line of a card on a phone (MIP-4120).
+APP_NAMES: dict[str, str] = {"claude": "Claude", "chatgpt": "ChatGPT"}
 # The `via` kinds that may carry a family.
 APP_VIA_KINDS: tuple[str, ...] = ("oauth", "api_key")
 
