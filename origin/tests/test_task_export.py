@@ -22,7 +22,7 @@ from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.blocknote_render import blocks_to_markdown
 from origin.services import task_export
 from origin.services.task_import import FIELDS
-from origin.services.throttles import ExportThrottle
+from origin.services.throttles import ExportThrottle, TaskExportThrottle
 from origin.tests.test_base import BaseAPITestCase
 
 EXPORT = "/api/v2/task/export/"
@@ -109,10 +109,14 @@ class ExportAccessTests(ExportCase):
         ProjectMaster.objects.filter(pk=self.project.pk).update(is_deleted=True)
         self.assertEqual(self.export().status_code, 404)
 
-    def test_it_is_rate_limited_as_the_other_exports_are(self):
-        with mock.patch.object(ExportThrottle, "rate", "1/min", create=True):
+    def test_it_is_rate_limited_on_its_own_budget(self):
+        with mock.patch.object(TaskExportThrottle, "rate", "1/min", create=True):
             self.assertEqual(self.export().status_code, status.HTTP_200_OK)
             self.assertEqual(self.export().status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+            # The account export still has its own.
+            with mock.patch.object(ExportThrottle, "rate", "1/min", create=True):
+                response = self.client.post("/api/v2/user/account/export/", {}, format="json")
+                self.assertNotEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     def test_signed_out(self):
         self.client.force_authenticate(None)
@@ -230,6 +234,20 @@ class RoundTripTests(ExportCase):
         self.assertEqual(sorted(before), sorted(after))
         for title, values in before.items():
             self.assertEqual(after[title], values, title)
+
+    def test_a_very_long_description_does_not_refuse_the_file(self):
+        self.task("Log", content=task_body_blocks("x" * 200_000))
+        data = b"".join(self.export().streaming_content)
+        response = self.client.post(
+            COMMIT,
+            {
+                "file": SimpleUploadedFile("SRC-tasks.csv", data),
+                "project_id": str(self.make_project("Target", "TGT").project_id),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["created"], 1)
 
     def test_another_csv_is_read_as_before(self):
         """Only our own headers get the apostrophe taken off and keep a leading `=`."""

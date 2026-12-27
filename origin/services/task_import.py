@@ -102,6 +102,11 @@ def decode(data: bytes) -> str:
     raise ImportError_("bad_encoding")
 
 
+# One cell may be as long as the file. Python stops at 131,072 characters by default and the
+# whole file is refused; an exported description can be longer (DESCRIPTION_MAX cuts it later).
+csv.field_size_limit(max(csv.field_size_limit(), MAX_BYTES))
+
+
 def parse(text: str) -> tuple[list[str], list[list[str]]]:
     """(headers, rows) as lists, so a repeated header (Jira's `Labels`) keeps every column.
     Blank rows are dropped. The delimiter is sniffed from the header line."""
