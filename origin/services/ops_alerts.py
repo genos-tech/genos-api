@@ -12,7 +12,8 @@ one message, at most once every five minutes. The sources:
 - the OpenSearch certificates nearing expiry (`check_opensearch_certs`);
 - OpenSearch running short of disk, heap or room in the index (`check_opensearch_capacity`);
 - huddles having used most of the month's minutes of all teams (`huddle_repair`);
-- the disk that holds the uploads filling up (`media_disk`, measured by backend-django).
+- the disk that holds the uploads filling up (`media_disk`, measured by backend-django);
+- Stripe rejecting `STRIPE_SECRET_KEY` (`stripe_key`, seen by backend-django).
 
 Uptime, the public certificates and the domain are checked from outside
 Railway by genos-frontend's `uptime.yml`, which also watches this pipeline
@@ -24,7 +25,7 @@ one. A cron or certificate that fires again within `REOPEN_WINDOW` of
 resolving reopens the same row, already sent, so a flapping cron doesn't
 mail on every flap. Nothing mails a resolution, so the last word was
 "failing" and stays true. A security alert or error burst after the last
-one went quiet is a new incident, and mails.
+one went quiet, or a Stripe key rejected again, is a new incident, and mails.
 
 **Nothing here raises into its caller.** A request or a cron must not fail
 because an alert couldn't be written; a failed write logs a WARNING (not
@@ -135,6 +136,9 @@ REOPEN_WINDOW = timedelta(hours=6)
 # them over. They resolve after this long without a recurrence.
 QUIET_PERIOD = timedelta(hours=1)
 _POINT_KINDS = (OpsAlertKind.SECURITY, OpsAlertKind.SERVER_ERRORS, OpsAlertKind.HUDDLE_MINUTES)
+# Once resolved these never reopen the same row, so the next one is mailed. A Stripe key doesn't
+# flap: rejected again after it worked is a second fault.
+_NO_REOPEN_KINDS = (*_POINT_KINDS, OpsAlertKind.STRIPE_KEY)
 
 # Runbook section for each kind, under OPS_RUNBOOK_URL.
 RUNBOOK_ANCHORS = {
@@ -146,6 +150,7 @@ RUNBOOK_ANCHORS = {
     OpsAlertKind.OPENSEARCH_CAPACITY: "opensearch-capacity",
     OpsAlertKind.HUDDLE_MINUTES: "huddle-minutes",
     OpsAlertKind.MEDIA_DISK: "uploads-disk",
+    OpsAlertKind.STRIPE_KEY: "stripe-key-rejected",
 }
 
 _SUMMARY_MAX = 255
@@ -166,7 +171,7 @@ def _upsert(kind, key, summary, detail, now, merge=None) -> OpsAlert:
     if merge is not None:
         # Under the row lock above, so a recurrence adds to what the row holds.
         detail = merge((alert.detail if alert else None) or {}, detail)
-    if alert is None and kind in _POINT_KINDS:
+    if alert is None and kind in _NO_REOPEN_KINDS:
         # A new export or burst after the last one went quiet is news.
         return OpsAlert.objects.create(
             key=key,
