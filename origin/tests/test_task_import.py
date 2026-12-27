@@ -111,13 +111,16 @@ class TaskImportEncodingTests(BaseAPITestCase):
             "title\na\xa0b\n",
             "title\nélément\n",
             "title\nça va\n",
-            "title\nPéter\n",
+            "title\nÄÖÜ\n",
+            "title\n„Gruß“ Fuß»\n",
+            "title\nPéter für\n",
             "title,a\ndon’t,“Hello” – ‚Test‘\n",
         )
 
     def test_letters_the_two_european_code_pages_read_differently_are_refused(self):
         for encoding, text in (
             ("cp1252", "très"),
+            ("cp1252", "Jusqu’à 10"),
             ("cp1252", "élève"),
             ("cp1252", "naïve"),
             ("cp1252", "mañana"),
@@ -142,15 +145,28 @@ class TaskImportEncodingTests(BaseAPITestCase):
             "title\nＡＢＣ\n",
             "title\n髙橋さん\n",
             "title\nAPIとWebhook\n",
+            "title\nWeb版\n",
+            "title\nA社\n",
+            "title\nX線\n",
+            "title\n1日超過\n",
+            "title,priority\nA,中\n",
         )
 
     def test_a_file_that_reads_two_ways_is_refused(self):
-        # German `‚Über` is also a kana, and Japanese `にDM` is also `‚ÉDM`.
-        self.assert_refused("title\n‚Über uns\n".encode("cp1252"))
-        self.assert_refused("title\nにDM\n".encode("cp932"))
+        for encoding, text in (
+            ("cp1252", "‚Über uns"),  # also a kana
+            ("cp1252", "don’t"),  # also a kanji after `don`
+            ("cp932", "にDM"),  # also `‚ÉDM`
+            ("cp932", "PC用"),  # also `PC—p`
+            ("cp932", "A中"),  # also `A’†`
+        ):
+            with self.subTest(text=text):
+                self.assert_refused(f"title\n{text}\n".encode(encoding))
 
     def test_utf8_with_a_broken_byte_is_refused(self):
-        self.assert_refused("title\nfür alle\n".encode() + b"\xfc \n")
+        for text in ("für alle", "“ok” ’s", "5 °C"):
+            with self.subTest(text=text):
+                self.assert_refused(f"title\n{text}\n".encode() + b"\xfc \n")
 
 
 class TaskImportDateOrderTests(BaseAPITestCase):
@@ -367,6 +383,10 @@ class TaskImportEuropeanExcelTests(TaskImportApiCase):
 
     def test_rows_that_differ_only_in_an_ambiguous_date_are_two_rows(self):
         self.commit(b"title;due date\nReport;04.03.2026\n")
+        self.assertEqual(self.commit(b"title;due date\nReport;05.04.2026\n").data["created"], 1)
+
+    def test_a_dated_row_is_not_taken_for_the_same_row_without_a_date(self):
+        self.commit(b"title;due date\nReport;\n")
         self.assertEqual(self.commit(b"title;due date\nReport;05.04.2026\n").data["created"], 1)
 
     def test_a_row_imported_when_its_date_was_left_empty_is_not_created_again(self):

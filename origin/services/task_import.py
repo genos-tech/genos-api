@@ -119,16 +119,15 @@ def _shift_jis(data: bytes) -> str | None:
     return None if _NOT_TEXT.search(text) else text
 
 
-def _surely_japanese(text: str) -> bool:
-    """A Japanese word, or else only lone common characters that are not inside a Latin word."""
-    kinds = text.translate({ord(c): _kind(c) for c in set(text)})
-    return "JJ" in kinds or "hhh" in kinds or not re.search("[hx]|aJ|Ja", kinds)
+# UTF-8 punctuation and symbols (`E2 80 xx`, `C2 xx`): no European text holds these bytes, and
+# both code pages below would read them alike, as `â€™`.
+_BROKEN_UTF8 = re.compile(rb"\xe2\x80[\x80-\xbf]|\xc2[\x80-\xbf]")
 
 
 def _european(data: bytes) -> str | None:
     """The text of a European Windows file, only when nothing has to be chosen: Western (cp1252)
     and Central European (cp1250) read the same characters."""
-    if not data.decode("utf-8", "ignore").isascii():
+    if _BROKEN_UTF8.search(data):
         return None  # UTF-8 with a broken byte in it
     try:
         western, central = data.decode("cp1252"), data.decode("cp1250")
@@ -137,27 +136,50 @@ def _european(data: bytes) -> str | None:
     return western if western == central else None
 
 
+# A letter and the apostrophe byte, as in French `qu’à`: not a place for a lone kanji.
+_ELISION = re.compile(rb"[A-Za-z]\x92")
+
+
+def _choose(data: bytes, japanese: str | None, european: str | None) -> str | None:
+    """Which of the two readings is the file's text, or None when neither clearly is."""
+    if japanese is None:
+        return european
+    kinds = japanese.translate({ord(c): _kind(c) for c in set(japanese)})
+    if european is None:
+        # French `très` also "reads" as Japanese: a rare kanji, or one followed by letters.
+        if "JJ" in kinds or "hhh" in kinds or _KANA.search(japanese):
+            return japanese
+        if not re.search("[hx]|Ja", kinds) and not _ELISION.search(data):
+            return japanese
+        return None
+    if "J" not in kinds:
+        return european  # accented letters give only rare kanji and half-width kana
+    # Both can be true. Japanese when it has a word of two common characters, or when its
+    # characters stand apart from Latin letters and the European reading has no letter of its
+    # own (`中` is also `’†`).
+    if "JJ" in kinds:
+        return japanese
+    letters = any(c.isalpha() and not c.isascii() for c in european)
+    if not letters and not re.search("[hx]|aJ|Ja", kinds):
+        return japanese
+    return None
+
+
 def decode(data: bytes) -> str:
     """The file's text as it was written, or a refusal (the person saves it as CSV UTF-8).
 
     UTF-8 (with or without a BOM) first. Else it is a Windows code page, and the bytes do not say
-    which: Shift-JIS (a Japanese Excel) when it reads as Japanese, or a European one when the two
-    likely pages agree (German, and any file whose letters they share). A lone kana in a file
-    that also reads as European is neither, so it is refused."""
+    which: Shift-JIS (a Japanese Excel), or a European one, read only when the two likely pages
+    agree (German, and any file whose letters they share). A file that could be either is
+    refused."""
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         pass
-    japanese = _shift_jis(data)
-    if japanese is not None and _surely_japanese(japanese):
-        return japanese
-    european = _european(data)
-    kana = japanese is not None and _KANA.search(japanese)
-    if european is not None and not kana:
-        return european
-    if european is None and kana:
-        return japanese
-    raise ImportError_("bad_encoding")
+    text = _choose(data, _shift_jis(data), _european(data))
+    if text is None:
+        raise ImportError_("bad_encoding")
+    return text
 
 
 # One cell may be as long as the file. Python stops at 131,072 characters by default and the
@@ -662,14 +684,16 @@ def resolve_rows(
                 )
 
             # The key must not depend on the file's other rows, or a shorter copy of a `;` file
-            # would create its rows again: an ambiguous date there is keyed by its text.
+            # would create its rows again. So where the cell alone gives no date, a `;` file
+            # keys the row by the cell's text (also when empty).
             raw_due = cell(row, "due_date")
-            unordered, why = parse_date(raw_due)
-            by_text = semicolon and why == "date_ambiguous"
+            unordered = parse_date(raw_due)[0]
+            by_text = semicolon and unordered is None
             values = values_of(raw_due if by_text else unordered)
             seen_values[values] += 1
             key = _sha(values, str(seen_values[values]))
             # The key an import made before MIP-4124 gave such a row (its date left empty).
+            # No `;` import stores it any more, so a new row cannot be mistaken for another.
             before = values_of(unordered)
             seen_before[before] += 1
             if by_text:
