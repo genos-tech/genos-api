@@ -367,6 +367,16 @@ class AfterTheRowTests(_Paths):
             self.assertIn("task_id", self.tool())
             self.assertEqual(self.public().status_code, 201)
 
+    def test_a_create_that_fails_leaves_no_task(self):
+        """The tool answers "Failed to create task", and an AI app then tries again."""
+        before = TaskMaster.objects.count()
+        with mock.patch(
+            "origin.services.task_create.sync_task_collaborators", side_effect=RuntimeError
+        ):
+            with self.assertRaises(ToolError):
+                self.tool(collaborators=[str(self.user2.id)])
+        self.assertEqual(TaskMaster.objects.count(), before)
+
     def test_the_app_the_same_request_twice_is_one_task(self):
         same = {"correlation_id": str(uuid.uuid4())}
         first, second = self.web(**same), self.web(**same)
@@ -376,18 +386,19 @@ class AfterTheRowTests(_Paths):
 
 
 class QueryCountTests(_Paths):
-    #: What each create cost before the shared path (2026-12-27, main c83d6230).
+    #: What each create cost before the shared path (2026-12-27, main c83d6230). The tool and the
+    #: public API: one more, the savepoint that keeps a task and its people together.
     CEILING = {
         "web plain": 49,
         "web milestone": 61,
         "web parent in milestone": 64,
         "web parent": 58,
         "web scaffold": 25,
-        "tool plain": 48,
-        "tool milestone": 51,
-        "tool parent in milestone": 61,
-        "tool parent": 59,
-        "public": 43,
+        "tool plain": 49,
+        "tool milestone": 52,
+        "tool parent in milestone": 62,
+        "tool parent": 60,
+        "public": 44,
     }
 
     def test_no_create_costs_more_than_before(self):

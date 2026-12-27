@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -174,7 +175,9 @@ def create_task(
     project = permit.project
     values = {**fields, "project": project, "team_id": project.team_id}
     if claim is None:
-        task = _write(values, collaborator_ids)
+        # Together: a caller that hears of a failure has no task, and may try again.
+        with transaction.atomic():
+            task = _write(values, collaborator_ids)
     else:
         with claim.atomic():
             claim.take()
