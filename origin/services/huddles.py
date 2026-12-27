@@ -24,6 +24,10 @@ of a team that is clearly over it, and a call that has run too long. The limit c
 and a second one is for all teams together (MIP-3553). Who comes in more often than
 `livekit.MAX_CONNECTIONS_A_MINUTE` is put out, and gets no token until that minute is over.
 
+**Starting needs a paid plan (MIP-4071).** The effective plan of the person who starts decides (their
+own, a paid plan of any team of theirs, or the first-month trial), not the plan of the chat's team.
+Whoever comes into a call that somebody is in may be on any plan.
+
 **Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
 functions under "Taking people out", next to its genos-sockets push and never inside it: that push
 does nothing when genos-sockets is not configured. LiveKit is told after the commit, with short
@@ -489,6 +493,31 @@ def usage_row_deleted(usage) -> None:
 # --- Joining ---------------------------------------------------------------------------------
 
 
+def can_start(user_id) -> bool:
+    """May this person start a huddle, by their plan (MIP-4071)?"""
+    from origin.search_engine import quota  # noqa: PLC0415 - search_engine is heavy
+
+    return quota.can_start_huddles(str(user_id))
+
+
+def _check_may_start(channel, user) -> None:
+    """Who comes into a chat's call while nobody is in it starts one, and that takes a paid plan. Who
+    comes into a running one needs none."""
+    running = HuddleParticipant.objects.filter(
+        present=True, huddle__ended_at__isnull=True, huddle__channel=channel
+    )
+    if running.exists() or can_start(user.pk):
+        return
+    # The code and the 0 are what the apps from before this rule read as "not in the plan".
+    raise HuddleRefused(
+        "huddle_minutes_used",
+        "Starting a huddle needs the Core plan or higher. You can join one that somebody else started.",
+        403,
+        monthlyMinutes=0,
+        needsPlan="core",
+    )
+
+
 def is_self_chat(channel) -> bool:
     return ChannelDirectPair.objects.filter(channel=channel, user_lo=F("user_hi")).exists()
 
@@ -533,9 +562,12 @@ def join(channel, user) -> Joined:
         raise HuddleRefused(
             "huddle_too_many_connections", "You joined too often. Try again in a minute.", 429
         )
-    _check_minutes(channel.team)
+    _check_minutes(channel.team)  # first: a plan is not offered when it would not help
+    _check_may_start(channel, user)
     _close_emptied_call(channel)
-    for _ in range(3):  # a huddle can end between reading it and joining it
+    for attempt in range(3):  # a huddle can end between reading it and joining it
+        if attempt:  # the call they came into may be the one that ended: now they would start one
+            _check_may_start(channel, user)
         huddle = _open_or_new(channel)
         if huddle is None:
             continue
@@ -558,6 +590,7 @@ def join(channel, user) -> Joined:
             )
             if huddle is None:
                 continue
+            _check_may_start(channel, user)  # again under the lock, which every leave waits for
             if huddle.room_sid != room_sid:
                 huddle.room_sid = room_sid
                 huddle.save(update_fields=["room_sid"])

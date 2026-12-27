@@ -17,8 +17,8 @@ to whoever is not a member of one of them (the web app then shows no headset), j
 404 in a chat of another team, and live lists only the calls of those teams. The webhook is not
 limited.
 
-Everybody in the chat may start and join, guests and people with a View only share too: a call
-changes nothing in the chat. Somebody who is not in the chat gets the answer of a chat that does not
+Everybody in the chat may join, guests and people with a View only share too: a call changes nothing in
+the chat. Starting one also takes a plan that has it, Core or higher (MIP-4071). Somebody who is not in the chat gets the answer of a chat that does not
 exist. The rules are in `origin/services/huddles.py`.
 
 The demo has no huddles (`huddle_demo`): not in a demo workspace, and not for a demo visitor anywhere.
@@ -120,7 +120,8 @@ class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
     """`huddles`: running now. `missed`: the direct-message ones of the last day that ended without
     me. `dismissed`: those of `huddles` that I declined or was already in, so they do not ring
     (MIP-3895). `quiet`: those of `huddles` that show without ringing (MIP-3953). `rings`: those of
-    `huddles` that somebody is ringing me into (MIP-3965)."""
+    `huddles` that somebody is ringing me into (MIP-3965). `canStart`: whether my plan lets me start
+    one (MIP-4071)."""
 
     def get(self, request):
         user_id = request.user.id
@@ -142,6 +143,7 @@ class LiveHuddlesView(_HuddleSwitch, AuthenticatedAPIView):
                 "dismissed": dismissed,
                 "quiet": huddle_quiet.quiet_ids(user_id, live_ids),
                 "rings": rings,
+                "canStart": huddles.can_start(user_id),
             }
         )
 
