@@ -93,6 +93,15 @@ class FlagGateTests(EnqueueTestBase):
 
 @override_settings(EMAIL_NOTIFICATIONS_ENABLED=True)
 class ActivityEnqueueTests(EnqueueTestBase):
+    def test_a_mention_by_the_persons_own_app_names_the_app(self):
+        # MIP-4120: "Ken mentioned you", in a mail to Ken, was his Claude.
+        act = self._mention_activity(actor=self.user2)
+        act.meta = {**act.meta, "via": {"kind": "oauth", "app": "claude"}}
+        with self.captureOnCommitCallbacks(execute=True):
+            schedule_push_for_activities([act])
+        (row,) = self._rows()
+        self.assertEqual((row.title, row.actor_name), ("Claude mentioned you in a task", "Claude"))
+
     def test_task_mention_writes_row_with_activity_fk(self):
         act = self._mention_activity()
         with self.captureOnCommitCallbacks(execute=True):

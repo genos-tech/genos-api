@@ -138,13 +138,16 @@ def send_app_push(
     payload: bytes,
     collapse_id: str,
     ttl: int = TTL_SECONDS,
+    urgent: bool = True,
 ) -> bool:
-    """Best-effort single notification. Never raises. True when Apple took it."""
+    """Best-effort single notification. Never raises. True when Apple took it. `urgent=False`:
+    Apple may wait for a good moment for the phone's battery."""
     headers = {
         "apns-topic": topic,
         "apns-push-type": "alert",
         "apns-expiration": str(int(time.time()) + ttl),
         **({"apns-collapse-id": collapse_id} if collapse_id else {}),
+        **({} if urgent else {"apns-priority": "5"}),
     }
     reason = _send(environment, token, headers, payload)
     # Only the row that still holds this token: the app may have registered a new one since.
@@ -187,7 +190,7 @@ def _send(environment: str, token: str, headers: dict, payload: bytes) -> str:
     host = settings.APNS_HOSTS.get(environment)
     if not host:
         return ""
-    headers = {**headers, "apns-priority": "10"}
+    headers = {"apns-priority": "10", **headers}
     try:
         url = f"{host}/3/device/{token}"
         with _lock:

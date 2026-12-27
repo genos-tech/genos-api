@@ -389,6 +389,10 @@ class ApnsSenderTests(BaseAPITestCase):
         left = int(self.requests[0].headers["apns-expiration"]) - timezone.now().timestamp()
         self.assertLessEqual(left, 30)
 
+    def test_what_is_not_urgent_may_wait_for_the_battery(self):
+        self.send(urgent=False)
+        self.assertEqual(self.requests[0].headers["apns-priority"], "5")
+
     def test_a_development_build_goes_to_apples_other_host(self):
         self.send(environment="sandbox")
         self.assertEqual(self.requests[0].url.host, "api.sandbox.push.apple.com")
@@ -717,8 +721,8 @@ class RegistrationTests(_AppBase):
         self.assertEqual(app_push_devices.reachable(self.user.id), [])
 
 
-class PhonePushTests(_AppBase):
-    """The same gate as the browser's, and one notification for each phone."""
+class PhonePushBase(_AppBase):
+    """One registered phone; what is sent lands in `self.phones` and `self.web`."""
 
     def setUp(self):
         super().setUp()
@@ -744,6 +748,9 @@ class PhonePushTests(_AppBase):
             sender=SimpleNamespace(username="Aoi", profile_image_file_name=""),
             body_text="Can we start at 3?",
             thread_root_id=root,
+            channel_id=uuid.UUID(int=7),
+            task_id=None,
+            metadata={},
         )
 
     def push(self, message=None):
@@ -766,6 +773,10 @@ class PhonePushTests(_AppBase):
             device_id,
         )
 
+
+class PhonePushTests(PhonePushBase):
+    """The same gate as the browser's, and one notification for each phone."""
+
     def test_the_phone_gets_who_where_and_how_it_starts(self):
         self.push()
         (sent,) = self.phones
@@ -780,8 +791,8 @@ class PhonePushTests(_AppBase):
     def test_where_is_said_when_the_title_does_not(self):
         webpush_dispatch._queue_push(
             recipient_id=self.user.id,
-            category="reactions",
-            title="Aoi reacted",
+            category="task_comments",
+            title="Aoi commented",
             body="",
             url="/",
             tag="x",
@@ -915,8 +926,8 @@ class PhonePushTests(_AppBase):
         self.assertEqual((direct["team"], direct["subtitle"]), (str(other.team_id), ""))
         webpush_dispatch._queue_push(
             recipient_id=self.user.id,
-            category="reactions",
-            title="Aoi reacted",
+            category="task_comments",
+            title="Aoi commented",
             body="",
             url="/",
             tag="x",
