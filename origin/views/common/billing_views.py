@@ -347,7 +347,8 @@ class BillingPlansView(AuthenticatedAPIView):
             )
             # Starting a huddle (MIP-4071), with the same tier default; joining one is on every plan.
             # Left out while huddles are off, so that the page does not offer what is not there.
-            if settings.HUDDLES_ENABLED:
+            # Also while only some teams have huddles: this view does not know who is looking.
+            if settings.HUDDLES_ENABLED and settings.HUDDLES_ONLY_TEAMS is None:
                 limits["huddle_start_enabled"] = quota.tier_can_start_huddles(tier)
             # HTML pages (MIP-2362): read off `html_note_limits.HTML_NOTE_LIMITS`, the one table the
             # save path enforces, so the comparison can never show a number the server does not apply.

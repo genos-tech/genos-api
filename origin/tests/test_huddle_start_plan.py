@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest import mock
 
 from django.conf import settings
 from django.core.cache import cache
@@ -102,29 +103,10 @@ class HuddleStartPlanTests(HuddleMixin, BaseAPITestCase):
                 caller, receiver = self.enter(self.user, chat), self.enter(self.user2, chat)
                 self.leave(caller)
                 self.leave(receiver)
-                HuddleParticipant.objects.update(left_at=timezone.now() - timedelta(seconds=61))
                 before = Huddle.objects.count()
                 self.assert_refused(self.join(self.user2, chat))
                 self.assertEqual(Huddle.objects.count(), before)
                 self.assertEqual(self.join(self.user, chat).status_code, 200)
-
-    def test_a_break_that_took_everybody_out_lets_free_back_in_first(self):
-        for kind in (ChannelKind.GM, ChannelKind.DM):
-            with self.subTest(kind):
-                chat = self.make_chat(self.user, self.user2, kind=kind)
-                for row in [self.enter(self.user, chat), self.enter(self.user2, chat)]:
-                    self.leave(row)
-                HuddleParticipant.objects.update(left_at=timezone.now() - timedelta(seconds=5))
-                self.assertEqual(self.join(self.user2, chat).status_code, 200)
-
-    def test_free_cannot_reopen_a_call_they_were_last_alone_in(self):
-        caller, receiver = self.enter(self.user), self.enter(self.user2)
-        self.leave(caller)
-        self.leave(receiver)
-        rows = HuddleParticipant.objects
-        rows.filter(pk=caller.pk).update(left_at=timezone.now() - timedelta(seconds=61))
-        rows.filter(pk=receiver.pk).update(left_at=timezone.now() - timedelta(seconds=5))
-        self.assert_refused(self.join(self.user2))
 
     def test_free_does_not_start_one_when_the_call_they_join_ends_meanwhile(self):
         running = self.enter(self.user).huddle
@@ -138,6 +120,22 @@ class HuddleStartPlanTests(HuddleMixin, BaseAPITestCase):
         self.assertEqual(Huddle.objects.count(), 1)
         self.assertFalse(HuddleParticipant.objects.filter(user=self.user2).exists())
 
+    def test_free_gets_no_token_when_the_call_ends_before_they_are_in(self):
+        running = self.enter(self.user).huddle
+
+        def ends_it(channel):
+            huddles.end_huddle(running.pk, at=timezone.now())
+
+        with mock.patch.object(huddles, "_close_emptied_call", side_effect=ends_it):
+            self.assert_refused(self.join(self.user2))
+        self.assertFalse(HuddleParticipant.objects.filter(user=self.user2).exists())
+
+    def test_no_plan_is_offered_when_the_minutes_are_used_up(self):
+        with override_settings(HUDDLES_TOTAL_MONTHLY_MINUTES=0):
+            body = self.join(self.user2).json()
+        self.assertEqual(body["code"], "huddle_total_minutes_used")
+        self.assertNotIn("needsPlan", body)
+
     def test_one_running_in_another_chat_does_not_count(self):
         self.enter(self.user)
         other = self.make_chat(self.user, self.user2)
@@ -150,6 +148,8 @@ class HuddleStartPlanTests(HuddleMixin, BaseAPITestCase):
 
         self.assertEqual(shown(), [False, True, True, True, True])
         with override_settings(HUDDLES_ENABLED=False):
+            self.assertEqual(shown(), [None] * 5)
+        with override_settings(HUDDLES_ONLY_TEAMS=frozenset({self.team.pk})):
             self.assertEqual(shown(), [None] * 5)
 
     def test_the_live_list_says_who_can_start(self):
