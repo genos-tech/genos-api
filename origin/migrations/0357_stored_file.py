@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0355_app_push_device_voip_token"),
+        ("origin", "0356_huddle_starter_mip4074"),
     ]
 
     operations = [
