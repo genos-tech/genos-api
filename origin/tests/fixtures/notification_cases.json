@@ -1166,15 +1166,6 @@
       "why": "The chat shows it as unread. A report that should call you goes to your Inbox.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Someone • #Reports",
@@ -1190,15 +1181,6 @@
       "why": "It is bookkeeping. The report itself is in the chat.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Someone • #Reports",
@@ -2970,14 +2952,6 @@
       "why": "It comes on fixed days, and would call you every time.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
