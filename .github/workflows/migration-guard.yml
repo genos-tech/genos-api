@@ -1,14 +1,21 @@
 name: migration-guard
 
+# Two checks on a PR's migrations (scripts/run_migration_checks.sh), both behind one status.
+#
 # Two PRs that each add `0220_*` pass CI alone and only conflict once both are on
 # `main`: `manage.py migrate` then refuses to run and the deploy fails (MIP-873 on
 # 2026-11-01, MIP-1071 on 2026-11-06). CI tests each PR against the `main` of the
 # moment it ran, so the second PR's green check is stale by the time it merges.
 #
+# And the version that is live works on the new tables until the new one is deployed, so a new
+# migration must not remove or rename what it uses, require a column with no database default,
+# or change a type it cannot write (MIP-4089; scripts/check_migration_compat.py says how to
+# pass once the live code has stopped using the thing).
+#
 # The commit status `migration-leaf` on a PR's head commit is the gate, and it is required in
 # the branch ruleset. Two jobs, because they need different power:
 #   * `check` (a pull_request): the PR merged with its base must have exactly one leaf
-#     migration per app (scripts/check_migration_leaves.py). It only RUNS the check and saves
+#     migration per app and no breaking new migration. It only RUNS the checks and saves
 #     the result. `migration-guard-report.yml` posts the status from it, because a pull_request
 #     run by Dependabot or from a fork gets a read-only token and could not post it itself,
 #     which would leave its PR "Expected" forever;
@@ -50,13 +57,16 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The checkout is GitHub's merge of the PR into its base as of now. Two commits deep, so
+      # that the base (`HEAD^1`) is there to tell which migrations the PR adds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
-      # The checkout is GitHub's merge of the PR into its base as of now.
       - name: Test the PR merged with its base
         run: |
           set +e
-          out=$(python3 scripts/check_migration_leaves.py . 2>&1); code=$?
+          out=$(bash scripts/run_migration_checks.sh . 'HEAD^1' --annotate 2>&1); code=$?
           printf '%s\n' "$out"
           mkdir -p result
           python3 -c 'import json,sys; json.dump({"code": int(sys.argv[1]), "message": sys.argv[2]}, open("result/result.json","w"))' "$code" "$out"
