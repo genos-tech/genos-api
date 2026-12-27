@@ -2268,12 +2268,6 @@
         "chat"
       ],
       "after": "huddle_call.person",
-      "today": {
-        "mac_app": "nothing",
-        "tracked_by": [
-          "MIP-4153"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi · Missed huddle"
