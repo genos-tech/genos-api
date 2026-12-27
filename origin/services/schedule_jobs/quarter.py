@@ -44,6 +44,12 @@ class Quarter:
         end = self.until - timedelta(microseconds=1)
         return (end.date() - self.first).days + 1
 
+    @property
+    def due_until(self) -> date:
+        """The last day whose due dates have passed: what is due later in a running quarter, or
+        today, is not late yet."""
+        return self.until.date() - timedelta(days=1) if self.running else self.last
+
     def as_data(self) -> dict[str, Any]:
         """What the page needs to name it."""
         return {

@@ -12,6 +12,7 @@ from django.db import connection
 from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
 
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_models import TaskMaster
@@ -201,6 +202,49 @@ class LookBackTests(RecapBase, JobBase):
         self.assertIn("Due in Q3, not finished", html)
         self.assertIn("1 of 2 done", html)
 
+    def test_a_running_quarter_lists_only_what_was_due_before_today(self):
+        for title, due in (("Late", 4), ("Due today", 5), ("Ahead", 6)):
+            self.make_task(title, due_date=date(2026, 10, due))
+            self.goal(f"{title} goal", due=date(2026, 10, due))
+        missed = self.blocks(self.page("project", "this_quarter"))["missed"]
+        said = [r["text"] for r in missed["rows"]]
+        self.assertEqual((missed["count"], said[0]), (2, "Late goal"))
+        self.assertIn("Late", said[1])
+        # On the first day of a quarter nothing in it can be late.
+        self.now = at(10, 1)
+        self.assertNotIn("missed", self.blocks(self.page("project", "this_quarter")))
+
+    def test_an_open_task_under_a_finished_milestone_counts_as_on_the_progress_bar(self):
+        goal = self.goal("Closed over open work", closed=at(9, 1))
+        self.make_task("still WIP", milestone=goal, status="WIP")
+        row = self.blocks(self.page())["won"]["rows"][0]
+        self.assertEqual((row["mine"], row["total"]), (1, 1))
+
+    def test_a_project_i_own_without_a_member_row_counts(self):
+        project = self.secret_project()
+        self.close("There", at(8, 1), project=project)
+        ProjectMembers.objects.filter(project=project).delete()
+        self.assertEqual(self.blocks(self.page())["recap"]["closed"], 1)
+
+    def test_days_on_which_nothing_happens_cost_no_new_summary(self):
+        self.close("Now", at(10, 2))
+        for day in range(1, 20):
+            self.close(f"before {day}", at(7, day), effort_level="High")
+        first = self.page(period="this_quarter")
+        self.now = NOW + timedelta(days=3)
+        later = self.page(period="this_quarter")
+        self.assertNotEqual(
+            self.blocks(first)["recap"]["closed_before"],
+            self.blocks(later)["recap"]["closed_before"],
+        )
+        self.assertEqual(ai_dashboard.data_fingerprint(first), ai_dashboard.data_fingerprint(later))
+
+    def test_two_quiet_quarters_do_not_share_a_summary(self):
+        self.assertNotEqual(
+            ai_dashboard.data_fingerprint(self.page(period="last_quarter")),
+            ai_dashboard.data_fingerprint(self.page(period="this_quarter")),
+        )
+
     def test_large_tasks_the_biggest_first_with_the_rest_held_back(self):
         for n in range(6):
             self.close(f"High {n}", at(8, 1 + n), effort_level="High")
@@ -242,8 +286,6 @@ class LookBackTests(RecapBase, JobBase):
         self.assertIn("/workspace/tasks/project/", rows[0]["href"])
 
     def secret_project(self):
-        from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-
         project = ProjectMaster.objects.create(
             team=self.team, project_name="Zebra", owner=self.user, project_system_user=self.user
         )
@@ -353,7 +395,8 @@ class LookBackTests(RecapBase, JobBase):
         self.make_task("gone", milestone=goal, status="Deleted")
         share = milestone_shares([goal], self.user.id)[goal.milestone_id]
         self.assertEqual(
-            (share.total, share.closed), milestone_work_counts([goal])[goal.milestone_id]
+            (share.total, share.closed),
+            milestone_work_counts([goal], ancestor_rule=True)[goal.milestone_id],
         )
         self.assertEqual((share.mine, share.mine_closed), (1, 1))
 

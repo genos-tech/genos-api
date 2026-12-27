@@ -114,11 +114,12 @@ class MilestoneShare(NamedTuple):
 
 
 def milestone_shares(milestones, user_id) -> dict[int, MilestoneShare]:
-    """`{milestone_id: MilestoneShare}` in ONE query: `milestone_work_counts`, with how many of the
-    tasks are assigned to `user_id` (none for None)."""
+    """`{milestone_id: MilestoneShare}` in ONE query: the progress bar's own counts
+    (`milestone_work_counts(ancestor_rule=True)`), with how many of the tasks are assigned to
+    `user_id` (none for None)."""
     shares = {m.milestone_id: MilestoneShare() for m in milestones}
     person = str(user_id) if user_id is not None else None
-    for owner, _status, closed, who in _milestone_work_rows(milestones, ancestor_rule=False):
+    for owner, _status, closed, who in _milestone_work_rows(milestones, ancestor_rule=True):
         mine = person is not None and str(who) == person
         was = shares[owner]
         shares[owner] = MilestoneShare(
@@ -141,8 +142,8 @@ def milestone_status_counts(milestones) -> dict[int, dict[str, int]]:
 
 
 def _milestone_work_rows(milestones, *, ancestor_rule: bool):
-    """`(owner milestone id, status, reads as closed, assignee id)` for each task of each milestone, by the
-    rules `milestone_work_counts` describes. One query (none for no milestones)."""
+    """`(owner milestone id, status, reads as closed, assignee id)` for each task of each
+    milestone, by the rules `milestone_work_counts` describes. One query (none for no milestones)."""
     by_id = {m.milestone_id: m for m in milestones}
     if not by_id:
         return

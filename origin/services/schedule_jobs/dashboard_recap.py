@@ -120,7 +120,7 @@ class _Milestones:
         found = list(
             MilestoneMaster.objects.filter(
                 Q(task_id__in=closed_at, status="Closed")
-                | (Q(due_date__range=(q.first, q.last)) & ~Q(status__in=FINISHED_STATUSES)),
+                | (Q(due_date__range=(q.first, q.due_until)) & ~Q(status__in=FINISHED_STATUSES)),
                 team_id=team_id,
                 project_id__in=project_ids,
                 is_deleted=False,
@@ -269,7 +269,7 @@ def layout(
     unfinished = _openable(ctx, goals.unfinished, readers)
     hidden = hidden or len(unfinished) < min(len(goals.unfinished), MAX_NAMED)
     rule = dashboard_blocks.rule_of(projects, ctx.team_id)
-    due = tasks.filter(due_date__range=(q.first, q.last)).exclude(status__in=FINISHED_STATUSES)
+    due = tasks.filter(due_date__range=(q.first, q.due_until)).exclude(status__in=FINISHED_STATUSES)
     work = dashboard_blocks.Open(ctx, dashboard_blocks.statuses_of(due, rule), readers)
     hidden = hidden or work.hidden
     rows = [

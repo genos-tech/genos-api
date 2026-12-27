@@ -44,6 +44,7 @@ from origin.search_engine.agent.tools.get_milestone_summary import GET_MILESTONE
 from origin.search_engine.agent.tools.get_my_throughput import GET_MY_THROUGHPUT
 from origin.search_engine.agent.tools.get_project_summary import GET_PROJECT_SUMMARY
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
+from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
 from origin.search_engine.agent.tools.task_closes import (
     CLOSE_Q,
     CLOSED_COUNT,
@@ -336,7 +337,7 @@ def _look_back(
     else:
         alone = readers <= {str(ctx.user_id)}
         projects = (
-            dashboard_blocks.member_projects(ctx)
+            member_or_owned_project_ids(ctx)
             if alone
             else set(schedule_audience.common_project_ids(readers, ctx.team_id))
         )
@@ -634,7 +635,12 @@ def report_of(dashboard: Dashboard) -> Report:
 # that roll forward. With them every AI dashboard would pay for a new summary each day.
 # `owner` and `more_rows` are what the page's filters and "+N more" hold (MIP-2452): the summary is
 # written from the report's numbers and lists, never from them, so they must move no hash.
-_NOT_FINGERPRINTED = ("ref", "href", "points", "previous", "closed_recently", "owner", "more_rows")
+# The `*_before` counts of a running quarter are the same: they cover as many days of the quarter
+# before, one more each day.
+_NOT_FINGERPRINTED = (
+    *("ref", "href", "points", "previous", "closed_recently", "owner", "more_rows"),
+    *("milestones_before", "large_before", "closed_before"),
+)
 
 
 def _words_only(value: Any) -> Any:
@@ -655,6 +661,9 @@ def data_fingerprint(dashboard: Dashboard) -> str:
     reuses the last summary and makes no model call. The title is in it (another milestone is
     another page); the subtitle is not (it holds today's date)."""
     shown = {k: _words_only(dashboard.get(k)) for k in _FINGERPRINT_KEYS}
+    if q := dashboard.get("quarter"):
+        # Two quiet quarters have the same numbers, and a summary may name its quarter.
+        shown["quarter"] = [q["year"], q["number"], q["running"]]
     raw = json.dumps(shown, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 
