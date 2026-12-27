@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -68,6 +69,27 @@ class CreatePermit:
         """Refuse when the person has made this month's number of tasks."""
         if refusal := check_monthly_creation_quota(self.user_id, TASK_CREATE_KEY, "task_create"):
             raise CreateRefused(LIMIT, refusal)
+
+
+def unused_draft(draft_task_id, user_id):
+    """The create form's draft row `draft_task_id` names, when it is this person's own, of this
+    month, and nothing was made of it yet: a queryset of that one row, or of none.
+
+    The form saves the draft before the person says what to make, and it counted then
+    (`create_task`). A milestone made from the form takes that count over (MIP-4131) and marks the
+    draft `is_milestone`, a flag no save can change, so one draft pays once. The row is not
+    deleted: pictures put into the description are stored under it and are read through it.
+    An older draft counted in an older month, so it pays for nothing."""
+    if not str(draft_task_id).isdecimal():
+        return TaskMaster.objects.none()
+    return TaskMaster.objects.filter(
+        task_id=int(draft_task_id),
+        reporter_id=user_id,
+        is_init_task=True,
+        is_milestone=False,
+        is_deleted=False,
+        ts_created_at__gte=timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0),
+    )
 
 
 def permit_create(
