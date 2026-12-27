@@ -386,7 +386,7 @@ def _created_today(
     }
 
 
-def _with_ancestors(project_id: int, task_ids: Iterable[int | None]) -> set[int]:
+def with_ancestors(project_id: int, task_ids: Iterable[int | None]) -> set[int]:
     """These tasks and every task above them in the project: one query a level, and a tree is a
     few levels deep."""
     seen: set[int] = set()
@@ -423,7 +423,7 @@ def tidy_hints(
         titles=[title for _id, _display, title in new_items],
         exclude_task_ids=[
             *(task_id for task_id, _d, _t in new_items),
-            *_with_ancestors(project_id, under_task_ids),
+            *with_ancestors(project_id, under_task_ids),
         ],
     )
     pairs, candidates, advice, more = [], {}, {}, 0
