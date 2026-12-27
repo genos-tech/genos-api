@@ -16,6 +16,7 @@ from django.core.management.base import BaseCommand, CommandError
 from origin.services import service_notice
 
 _MAX_PER_SECOND = 8.0  # the provider's default limit is 10 requests a second, shared by all mail
+_NO_SEND_BACKENDS = {"console", "dummy", "filebased", "locmem"}
 
 
 class Command(BaseCommand):
@@ -35,7 +36,7 @@ class Command(BaseCommand):
         apply = opts["apply"]
         # A console or in-memory backend "sends" nothing, and the record would say it had.
         backend = settings.EMAIL_BACKEND.rsplit(".", 2)[-2]
-        if apply and backend in {"console", "dummy", "filebased"}:
+        if apply and backend in _NO_SEND_BACKENDS:
             raise CommandError("This shell has no real mail backend (EMAIL_BACKEND): not sending.")
         result = service_notice.run(opts["notice"], apply=apply, per_second=per_second)
         write = self.stdout.write
@@ -54,8 +55,8 @@ class Command(BaseCommand):
                 write(f"{label}, user ids: {', '.join(ids)}")
         if result.stopped:
             write(
-                "STOPPED EARLY: the mail provider gave no answer several times in a row. "
-                "Check it, then run again for the rest."
+                "STOPPED EARLY: several mails in a row failed for a reason that is not one "
+                "address (provider, key, quota or network). Fix it, then run again."
             )
         if apply and (result.failed or result.unknown):
             raise CommandError("Not everyone was mailed: see the counts above.")

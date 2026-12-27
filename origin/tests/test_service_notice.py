@@ -5,14 +5,17 @@ import re
 from io import StringIO
 from unittest import mock
 
-from anymail.exceptions import AnymailRequestsAPIError
+import requests
+from anymail.exceptions import AnymailInvalidAddress, AnymailRequestsAPIError
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ReadTimeoutError
 
+from origin.management.commands import send_service_notice
 from origin.models.common.notification_models import (
     EmailSuppression,
     NotificationPreference,
@@ -52,11 +55,30 @@ def failing(address, status):
     return mock.patch.object(EmailMultiAlternatives, "send", send)
 
 
+def as_anymail(err):
+    """What Anymail raises when `requests` itself fails: both classes, chained."""
+    cls = type("AnymailRequestsAPIError", (AnymailRequestsAPIError, type(err)), {})
+    exc = cls("Error posting to the provider")
+    exc.__cause__ = err
+    return exc
+
+
+def refused_connection():
+    reason = NewConnectionError(None, "name does not resolve")
+    return as_anymail(requests.ConnectionError(MaxRetryError(None, "/emails", reason)))
+
+
+def read_timeout():
+    return as_anymail(requests.ReadTimeout(ReadTimeoutError(None, "/emails", "timed out")))
+
+
 def recipients():
     return sorted(m.to[0] for m in mail.outbox)
 
 
 @mock.patch.object(service_notice.time, "sleep", lambda _s: None)
+# The test run's mail backend is the in-memory one, which the command refuses.
+@mock.patch.object(send_service_notice, "_NO_SEND_BACKENDS", {"console"})
 class SendServiceNoticeTests(TestCase):
     def setUp(self):
         self.ann = make("ann@acme.co.jp")
@@ -177,6 +199,43 @@ class SendServiceNoticeTests(TestCase):
         self.assertEqual(result.unknown, 5)
         self.assertEqual(ServiceNoticeDelivery.objects.count(), 5)
         self.assertIn("sent: 3", run("--apply"))
+
+    def test_a_mail_that_certainly_never_left_is_tried_again(self):
+        for error in (refused_connection(), AnymailInvalidAddress("bad sender")):
+            with mock.patch.object(EmailMultiAlternatives, "send", side_effect=error):
+                with self.assertLogs(service_notice.logger):
+                    result = service_notice.run(KEY, apply=True, sleep=lambda _s: None)
+            self.assertEqual((result.failed, result.unknown), (2, 0))
+            self.assertFalse(ServiceNoticeDelivery.objects.exists())
+        self.assertIn("sent: 2", run("--apply"))
+
+    def test_a_read_timeout_may_have_gone_out(self):
+        with mock.patch.object(EmailMultiAlternatives, "send", side_effect=read_timeout()):
+            with self.assertLogs(service_notice.logger):
+                result = service_notice.run(KEY, apply=True, sleep=lambda _s: None)
+        self.assertEqual((result.failed, result.unknown), (0, 2))
+
+    def test_a_bad_key_stops_the_run_and_bad_addresses_do_not(self):
+        for n in range(6):
+            make(f"p{n}@acme.co.jp")
+        for status, tried, stopped in ((401, 5, True), (422, 8, False)):
+            error = AnymailRequestsAPIError("refused")
+            error.status_code = status
+            with mock.patch.object(EmailMultiAlternatives, "send", side_effect=error) as send:
+                with self.assertLogs(service_notice.logger):
+                    result = service_notice.run(KEY, apply=True, sleep=lambda _s: None)
+            self.assertEqual((send.call_count, result.stopped), (tried, stopped))
+
+    def test_an_account_closed_during_the_run_is_not_mailed(self):
+        later = list(CustomUser.objects.order_by("pk").values_list("pk", flat=True))[1:]
+
+        def send(message, fail_silently=False):
+            CustomUser.objects.filter(pk__in=later).update(is_deleted=True)
+            return _SEND(message, fail_silently)
+
+        with mock.patch.object(EmailMultiAlternatives, "send", send):
+            result = service_notice.run(KEY, apply=True, sleep=lambda _s: None)
+        self.assertEqual((result.sent, len(mail.outbox)), (1, 1))
 
     def test_the_same_address_under_a_new_account_is_not_mailed_again(self):
         run("--apply")

@@ -16,12 +16,18 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from django.core.exceptions import ValidationError
+from anymail.exceptions import (
+    AnymailInvalidAddress,
+    AnymailSerializationError,
+    AnymailUnsupportedFeature,
+)
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.template.loader import get_template
 from django.utils import timezone
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
 from apis.request_id import describe_exception
 from origin.models.common.service_notice_models import ServiceNoticeDelivery
@@ -70,19 +76,29 @@ _DEAD_DOMAINS = {"example.com", "example.net", "example.org"}
 # Waits before trying one mail again when the provider says "too many requests".
 _RATE_LIMIT_WAITS = (2.0, 5.0)
 
-# This many mails in a row with no answer is an outage, not one bad address: stop, so the rest stay
-# unclaimed for a later run instead of each being marked "may have gone out".
-_MAX_UNKNOWN_IN_A_ROW = 5
+# This many failures in a row that are not about one address (no answer, no connection, a bad key,
+# a used-up quota) is an outage: stop, so the rest stay unclaimed for a later run. A refusal of one
+# address (400, 422) does not count: a few bad ones must not keep everyone after them waiting.
+_MAX_OUTAGE_IN_A_ROW = 5
+_OUTAGE_STATUSES = {401, 403, 429}
+
+# Raised while the message is still being built: nothing was posted.
+_NOT_POSTED = (
+    AnymailInvalidAddress,
+    AnymailSerializationError,
+    AnymailUnsupportedFeature,
+    ImproperlyConfigured,
+)
 
 
 @dataclass
 class Result:
     recipients: int = 0  # who would get it (dry run)
     sent: int = 0
-    failed: int = 0  # the provider refused: a later run tries again
+    failed: int = 0  # certainly not sent: a later run tries again
     unknown: int = 0  # no answer: never tried again
     skipped: Counter = field(default_factory=Counter)
-    stopped: bool = False  # gave up after `_MAX_UNKNOWN_IN_A_ROW`; some accounts were not looked at
+    stopped: bool = False  # gave up after `_MAX_OUTAGE_IN_A_ROW`; some accounts were not looked at
     failed_ids: list[str] = field(default_factory=list)
     unknown_ids: list[str] = field(default_factory=list)
 
@@ -151,6 +167,26 @@ def _refused(exc: Exception) -> int | None:
     return status if isinstance(status, int) and 400 <= status < 500 else None
 
 
+def _never_left(exc: BaseException) -> bool:
+    """True when the request certainly never reached the provider: it was not built, or no
+    connection was opened (a name that does not resolve, a refusal, a connect timeout). A read
+    timeout or a dropped connection is not this: the mail may have been taken."""
+    if isinstance(exc, _NOT_POSTED):
+        return True
+    seen: set[int] = set()
+    stack: list = [exc]
+    while stack:
+        item = stack.pop()
+        if not isinstance(item, BaseException) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, (NewConnectionError, ConnectTimeoutError)):
+            return True
+        # requests wraps urllib3's MaxRetryError in `args`, and its cause in `reason`.
+        stack.extend([item.__cause__, item.__context__, getattr(item, "reason", None), *item.args])
+    return False
+
+
 def _send_one(user: CustomUser, notice: Notice, sleep: Callable[[float], None]) -> None:
     waits = iter(_RATE_LIMIT_WAITS)
     while True:
@@ -182,11 +218,15 @@ def run(
     for ext in ("txt", "html"):
         get_template(f"emails/{notice.template_base}.{ext}")
     out = Result()
-    unknown_in_a_row = 0
+    outage_in_a_row = 0
     reviewers = _reviewer_ids()
     attempted = False
-    for user in CustomUser.objects.order_by("pk").iterator(chunk_size=500):
+    for user_id in list(CustomUser.objects.order_by("pk").values_list("pk", flat=True)):
         try:
+            # Read now, not with the list: a long run must see an account deleted meanwhile.
+            user = CustomUser.objects.filter(pk=user_id).first()
+            if user is None:
+                continue
             reason = _skip_reason(user, key, reviewers)
             if reason is None and apply:
                 row = _claim(user, key)
@@ -194,8 +234,8 @@ def run(
                     reason = SKIP_UNCONFIRMED
         except Exception as exc:  # one account must not stop the rest
             out.failed += 1
-            out.failed_ids.append(str(user.pk))
-            logger.error("[notice] user %s: not checked: %s", user.pk, describe_exception(exc))
+            out.failed_ids.append(str(user_id))
+            logger.error("[notice] user %s: not checked: %s", user_id, describe_exception(exc))
             continue
         if reason is not None:
             out.skipped[reason] += 1
@@ -210,27 +250,28 @@ def run(
             _send_one(user, notice, sleep)
         except Exception as exc:  # one failure must not stop the rest
             status = _refused(exc)
-            unknown_in_a_row = unknown_in_a_row + 1 if status is None else 0
-            if status is None:
+            if status is None and not _never_left(exc):
                 # It may have gone out: keep the record, so it is never sent twice.
                 out.unknown += 1
-                out.unknown_ids.append(str(user.pk))
+                out.unknown_ids.append(str(user_id))
             else:
                 out.failed += 1
-                out.failed_ids.append(str(user.pk))
+                out.failed_ids.append(str(user_id))
                 row.delete()
             # The exception's text can quote the address: its class and the status only.
             logger.error(
                 "[notice] user %s: send failed (%s, status %s)",
-                user.pk,
+                user_id,
                 type(exc).__name__,
                 status,
             )
-            if unknown_in_a_row >= _MAX_UNKNOWN_IN_A_ROW:
+            outage = status is None or status in _OUTAGE_STATUSES
+            outage_in_a_row = outage_in_a_row + 1 if outage else 0
+            if outage_in_a_row >= _MAX_OUTAGE_IN_A_ROW:
                 out.stopped = True
                 break
             continue
-        unknown_in_a_row = 0
+        outage_in_a_row = 0
         ServiceNoticeDelivery.objects.filter(pk=row.pk).update(ts_sent=timezone.now())
         out.sent += 1
     return out
