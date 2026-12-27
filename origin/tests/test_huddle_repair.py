@@ -375,6 +375,8 @@ class RailwayTests(SimpleTestCase):
             "LIVEKIT_API_SECRET",
         ):
             self.assertEqual(values.get(name), f'"${{{{backend-django.{name}}}}}"')
+        # The marks of `huddle_connections` are shared with the web service (MIP-4079).
+        self.assertEqual(values.get("REDIS_URL"), '"${{Redis.REDIS_URL}}"')
 
 
 @override_settings(**ON)
