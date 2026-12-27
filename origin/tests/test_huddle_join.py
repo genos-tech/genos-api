@@ -464,6 +464,7 @@ class SwitchedOffTests(HuddleBase):
 
 class QueryCountTests(HuddleBase):
     def test_a_join_costs_the_same_in_a_big_chat(self):
+        self.enter(self.user2)  # both times into a running call
         self.join(self.user)
         with self.assertNumQueries(self._cost()):
             self.join(self.user)

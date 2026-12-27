@@ -16,7 +16,7 @@ from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
 from apis.settings import _huddle_number, _validate_livekit
-from origin.models.chat.huddle_models import Huddle, HuddleParticipant
+from origin.models.chat.huddle_models import Huddle, HuddleParticipant, HuddleUsage
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import livekit, realtime_push, retention, team_purge
 from origin.services.account_deletion import delete_account
@@ -56,6 +56,16 @@ class PersonalDataTests(HuddleMixin, BaseAPITestCase):
             ],
         )
         self.assertNotIn(str(self.user2.id), json.dumps(doc["huddles"]))
+        month = moment(NOW).date().replace(day=1)
+        self.assertEqual(
+            doc["huddle_minutes_used"],
+            [
+                {
+                    "month": str(month),
+                    "seconds": sum(HuddleUsage.objects.values_list("seconds", flat=True)),
+                }
+            ],
+        )
         self.assertEqual(doc["export_limits"]["huddles"]["truncated"], False)
 
     def test_deleting_the_account_removes_the_persons_rows_only(self):

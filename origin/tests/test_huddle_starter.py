@@ -85,16 +85,47 @@ class WhoStartedTests(StarterBase):
 
     def test_after_a_break_it_is_still_the_starters_call_whoever_is_back_first(self):
         for kind in BOTH:
-            for back in (self.user2, self.core):
+            for back in (self.user, self.core):
                 with self.subTest(kind=kind, back=back.username):
-                    chat = self.make_chat(self.user, back, kind=kind)
-                    rows = self.enter(self.user, chat), self.enter(back, chat)
+                    chat = self.make_chat(self.user, self.core, kind=kind)
+                    rows = self.enter(self.user, chat), self.enter(self.core, chat)
                     self.everybody_left(*rows, seconds_ago=5)
                     self.enter(back, chat, sid="PA_back", at=int(time.time()))
                     self.assertEqual(self.starter(chat), self.user.id)
                     self.assertEqual(
                         Huddle.objects.filter(channel=chat).count(), 1 + (kind == ChannelKind.DM)
                     )
+
+    def test_a_free_person_is_never_the_first_one_back(self):
+        for kind in BOTH:
+            with self.subTest(kind):
+                chat = self.make_chat(self.user, self.user2, kind=kind)
+                rows = self.enter(self.user, chat), self.enter(self.user2, chat)
+                self.everybody_left(*rows, seconds_ago=5)
+                self.assertEqual(self.join(self.user2, chat).json()["needsPlan"], "core")
+                self.enter(self.user, chat, sid="PA_back", at=int(time.time()))
+                self.assertEqual(self.join(self.user2, chat).status_code, 200)
+                self.assertEqual(self.starter(chat), self.user.id)
+
+    def test_when_the_call_ends_while_they_join_it_they_start_one_on_their_own_minutes(self):
+        chat = self.make_chat(self.user, self.core)
+        running = self.enter(self.user, chat).huddle
+
+        def ends_it(name):
+            huddles.end_huddle(running.pk, at=timezone.now())
+            return self.room_sid
+
+        self.create_room.side_effect = ends_it
+        self.spend(100, self.core)
+        self.assert_code(self.join(self.core, chat), "you")
+        self.spend(0, self.core)
+        self.create_room.side_effect = lambda name: self.room_sid
+        self.enter(self.core, chat)
+        self.assertEqual(self.starter(chat), self.core.id)
+
+    def assert_code(self, answer, whose):
+        self.assertEqual(answer.status_code, 403, answer.content)
+        self.assertEqual(answer.json()["minutesOf"], whose)
 
     def test_an_app_that_reconnects_by_itself_does_not_take_the_call_over(self):
         chat = self.make_chat(self.user, self.core)
@@ -173,17 +204,20 @@ class LimitTests(StarterBase):
 
     def test_after_the_call_ended_for_it_another_paid_plan_can_go_on_at_once(self):
         for kind in BOTH:
-            for back, status in ((self.user2, 403), (self.core, 200)):
+            for back, status in ((self.user, 403), (self.user2, 403), (self.core, 200)):
                 with self.subTest(kind=kind, back=back.username):
                     self.spend(0)
-                    chat = self.make_chat(self.user, back, kind=kind)
-                    rows = self.enter(self.user, chat), self.enter(back, chat)
+                    other = self.core if back == self.user else back
+                    chat = self.make_chat(self.user, other, kind=kind)
+                    rows = self.enter(self.user, chat), self.enter(other, chat)
                     self.everybody_left(*rows, seconds_ago=5)
                     self.spend(110)
                     answer = self.join(back, chat)
                     self.assertEqual(answer.status_code, status)
-                    if status == 403:
-                        self.assert_starters_used(answer)
+                    if back == self.user:
+                        self.assert_mine_used(answer)
+                    elif back == self.user2:
+                        self.assertEqual(answer.json()["needsPlan"], "core")
                     else:
                         self.enter(back, chat, sid="PA_back", at=int(time.time()))
                         self.assertEqual(self.starter(chat), back.id)

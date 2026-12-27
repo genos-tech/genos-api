@@ -373,7 +373,10 @@ def _more_data(user) -> dict:
     )
 
     # The calls they were in (MIP-3530): when and in which chat, never who else was there.
-    from origin.models.chat.huddle_models import HuddleParticipant  # noqa: PLC0415
+    from origin.models.chat.huddle_models import (  # noqa: PLC0415
+        HuddleParticipant,
+        HuddleStarterUsage,
+    )
 
     huddles = _capped(
         "huddles",
@@ -390,6 +393,14 @@ def _more_data(user) -> dict:
             "left_at": _iso(p.left_at),
         },
     )
+
+    # What the calls they started used of their month (MIP-4074): one row, earlier months are not kept.
+    huddle_minutes_used = [
+        {"month": str(month), "seconds": seconds}
+        for month, seconds in HuddleStarterUsage.objects.filter(starter=user).values_list(
+            "month", "seconds"
+        )
+    ]
 
     # Their own reports and blocks (MIP-3627), and the words they allowed. Nothing here, in a set or
     # in a count, says that somebody else reported or blocked them.
@@ -448,6 +459,7 @@ def _more_data(user) -> dict:
         "skill_tags": skill_tags,
         "public_profile": public_profile,
         "huddles": huddles,
+        "huddle_minutes_used": huddle_minutes_used,
         "skill_reports": skill_reports,
         "content_reports": content_reports,
         "blocked_people": blocked_people,

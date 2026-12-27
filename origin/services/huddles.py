@@ -26,10 +26,11 @@ nobody new gets in; `huddle_repair` ends the calls that are clearly over one, an
 too long. Who comes in more often than
 `livekit.MAX_CONNECTIONS_A_MINUTE` is put out, and gets no token until that minute is over.
 
-**Starting needs a paid plan (MIP-4071).** The plan of the person who starts decides. Whoever comes
-into a call that somebody is in may be on any plan. Who asked while nobody was in and then comes in
-first is the starter (`Huddle.starter`); after a break of a minute it is still the call of before
-(`_whose_call`).
+**Starting needs a paid plan (MIP-4071).** The effective plan of the person who starts decides (their
+own, a paid plan of any team of theirs, or the first-month trial), not the plan of the chat's team.
+Whoever comes into a call that somebody is in may be on any plan. Who asked while nobody was in and
+then comes in first is the starter (`Huddle.starter`); after a break of a minute it is still the call
+of before (`_whose_call`).
 
 **Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
 functions under "Taking people out", next to its genos-sockets push and never inside it: that push
@@ -417,6 +418,9 @@ def _check_minutes(starter_id, user) -> None:
             403,
             minutesOf="you" if mine else "starter",
         )
+
+
+def _check_total() -> None:
     if total_seconds_this_month() >= settings.HUDDLES_TOTAL_MONTHLY_MINUTES * 60:
         raise HuddleRefused(
             "huddle_total_minutes_used",
@@ -530,15 +534,14 @@ def usage_row_deleted(usage) -> None:
 # --- Joining ---------------------------------------------------------------------------------
 
 
-# A break this short may have taken everybody out at once (the media server restarted): whoever was in
-# with others comes back, also as the first one. The web app trusts a break for as long
-# (`TRUST_BREAK_MS`).
-COMES_BACK = timedelta(seconds=60)
-
-
 def can_start(user_id) -> bool:
     """May this person start a huddle, by their plan (MIP-4071)?"""
     return minutes_of(user_id) != 0
+
+
+# A break this short may have taken everybody out at once (the media server restarted): it is still the
+# call of before. The web app trusts a break for as long (`TRUST_BREAK_MS`).
+COMES_BACK = timedelta(seconds=60)
 
 
 def _needs_plan() -> HuddleRefused:
@@ -553,27 +556,24 @@ def _needs_plan() -> HuddleRefused:
 
 
 def _whose_call(channel, user) -> tuple[uuid.UUID | None, bool]:
-    """Whose minutes the call uses that `user` asks to join, and whether they start it. Who comes into a
-    chat's call while nobody is in it starts one, and that takes a paid plan. Who comes into a running
-    one, or was in it with somebody else a moment ago, needs none: it stays its starter's call."""
+    """Whose minutes the call uses that `user` asks to join, and whether they start it. Raises
+    `HuddleRefused` when those are used up. Who comes into a running call may be on any plan. Who comes
+    in while nobody is in it needs a paid one, and starts a call, unless they were in it a moment ago:
+    then it stays its starter's."""
     calls = HuddleParticipant.objects.filter(huddle__channel=channel)
     running = calls.filter(present=True, huddle__ended_at__isnull=True)
     for starter_id in running.values_list("huddle__starter_id", flat=True)[:1]:
+        _check_minutes(starter_id, user)
         return starter_id, False
-    since = timezone.now() - COMES_BACK
-    # Somebody else left it just now too: a call one kept open alone does not count.
-    others = HuddleParticipant.objects.filter(
-        huddle_id=OuterRef("huddle_id"), left_at__gte=since
-    ).exclude(user=user)
-    was_in = calls.filter(Exists(others), user=user, left_at__gte=since).order_by("-left_at")
-    may_start = can_start(user.pk)
+    if not can_start(user.pk):
+        raise _needs_plan()
+    was_in = calls.filter(user=user, left_at__gte=timezone.now() - COMES_BACK).order_by("-left_at")
     for starter_id in was_in.values_list("huddle__starter_id", flat=True)[:1]:
         # A call that ended because its starter's minutes did can go on at once, on somebody else's.
-        if not may_start or _has_minutes(starter_id):
+        if _has_minutes(starter_id):
             return starter_id, False
-    if may_start:
-        return user.pk, True
-    raise _needs_plan()
+    _check_minutes(user.pk, user)
+    return user.pk, True
 
 
 def is_self_chat(channel) -> bool:
@@ -620,10 +620,12 @@ def join(channel, user) -> Joined:
         raise HuddleRefused(
             "huddle_too_many_connections", "You joined too often. Try again in a minute.", 429
         )
-    starter_id, starts = _whose_call(channel, user)
-    _check_minutes(starter_id, user)
+    _check_total()  # first: a plan is not offered when it would not help
+    _whose_call(channel, user)
     _close_emptied_call(channel)
-    for _ in range(3):  # a huddle can end between reading it and joining it
+    for attempt in range(3):  # a huddle can end between reading it and joining it
+        if attempt:  # the call they came into may be the one that ended: now they would start one
+            _whose_call(channel, user)
         huddle = _open_or_new(channel)
         if huddle is None:
             continue
@@ -646,11 +648,14 @@ def join(channel, user) -> Joined:
             )
             if huddle is None:
                 continue
-            huddle.room_sid = room_sid
-            # The call goes on after a break, maybe with a new row, before anybody is in again.
-            if not starts and not huddle.participants.filter(present=True).exists():
-                huddle.starter_id = starter_id
-            huddle.save(update_fields=["room_sid", "starter"])
+            # Again under the lock, which every leave waits for.
+            starter_id, starts = _whose_call(channel, user)
+            if starts:  # they are the starter once they are in: somebody else may be faster
+                starter_id = huddle.starter_id
+            # The call of before goes on after a break in a direct message with a new row.
+            if (huddle.room_sid, huddle.starter_id) != (room_sid, starter_id):
+                huddle.room_sid, huddle.starter_id = room_sid, starter_id
+                huddle.save(update_fields=["room_sid", "starter"])
             participant, _created = HuddleParticipant.objects.update_or_create(
                 huddle=huddle, user=user, defaults={"starts": starts}
             )

@@ -348,7 +348,8 @@ class BillingPlansView(AuthenticatedAPIView):
             # Starting a huddle, and the minutes a month in those one starts (MIP-4071, MIP-4074), with the
             # same tier default; joining one is on every plan.
             # Left out while huddles are off, so that the page does not offer what is not there.
-            if settings.HUDDLES_ENABLED:
+            # Also while only some teams have huddles: this view does not know who is looking.
+            if settings.HUDDLES_ENABLED and settings.HUDDLES_ONLY_TEAMS is None:
                 minutes = quota.get_tier_huddle_minutes(tier)
                 limits["huddle_start_enabled"] = minutes != 0
                 limits["huddle_minutes_month"] = minutes
