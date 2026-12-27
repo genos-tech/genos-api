@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from unittest import mock
 
-
 from origin.models.chat.unified_models import Activity, ActivityType, Message
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
