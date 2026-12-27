@@ -2213,11 +2213,11 @@
         },
         "card": {
           "title": "Sora asked to join your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Sora asked to join your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2237,11 +2237,11 @@
         },
         "card": {
           "title": "Sora asked to join your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Sora asked to join your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2269,11 +2269,11 @@
         },
         "card": {
           "title": "Ren asked to join your project",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Ren asked to join your project",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2293,11 +2293,11 @@
         },
         "card": {
           "title": "Ren asked to join your group chat",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Ren asked to join your group chat",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2317,11 +2317,11 @@
         },
         "card": {
           "title": "Ren requested access to your note",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Ren requested access to your note",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2341,11 +2341,11 @@
         },
         "card": {
           "title": "Aoi is requesting ownership of Acme",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Aoi is requesting ownership of Acme",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2358,15 +2358,15 @@
       "email": "inbox",
       "silenced_by": [],
       "words": {
+        "message": {
+          "title": "You are now the owner of Acme",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "You are now the owner of Acme",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
-          "title": "You are now the owner of Acme",
-          "opens": "/workspace/inbox"
-        },
-        "message": {
           "title": "You are now the owner of Acme",
           "opens": "/workspace/inbox/activities/900501"
         }
@@ -2381,15 +2381,15 @@
       "email": "inbox",
       "silenced_by": [],
       "words": {
+        "message": {
+          "title": "Your ownership request for Acme was declined",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Your ownership request for Acme was declined",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
-          "title": "Your ownership request for Acme was declined",
-          "opens": "/workspace/inbox"
-        },
-        "message": {
           "title": "Your ownership request for Acme was declined",
           "opens": "/workspace/inbox/activities/900501"
         }
@@ -2404,15 +2404,15 @@
       "email": "inbox",
       "silenced_by": [],
       "words": {
+        "message": {
+          "title": "Ownership of Acme was transferred to a team editor",
+          "opens": "/workspace/inbox/activities/900501"
+        },
         "card": {
           "title": "Ownership of Acme was transferred to a team editor",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
-          "title": "Ownership of Acme was transferred to a team editor",
-          "opens": "/workspace/inbox"
-        },
-        "message": {
           "title": "Ownership of Acme was transferred to a team editor",
           "opens": "/workspace/inbox/activities/900501"
         }
@@ -2434,11 +2434,11 @@
         },
         "card": {
           "title": "Garden club would like to connect with your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Garden club would like to connect with your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2458,11 +2458,11 @@
         },
         "card": {
           "title": "Garden club shared something with your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Garden club shared something with your team",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2482,11 +2482,11 @@
         },
         "card": {
           "title": "Somebody reported a message",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         },
         "phone": {
           "title": "Somebody reported a message",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/requests/900501"
         }
       }
     },
@@ -2506,11 +2506,11 @@
         },
         "card": {
           "title": "Your request to join Website was approved",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your request to join Website was approved",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2530,11 +2530,11 @@
         },
         "card": {
           "title": "Aoi sent you a message",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Aoi sent you a message",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2554,11 +2554,11 @@
         },
         "card": {
           "title": "Aoi sent you a message",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Aoi sent you a message",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2578,11 +2578,11 @@
         },
         "card": {
           "title": "Garden club accepted your connection request.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Garden club accepted your connection request.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2602,11 +2602,11 @@
         },
         "card": {
           "title": "Garden club accepted the item you shared",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Garden club accepted the item you shared",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2626,11 +2626,11 @@
         },
         "card": {
           "title": "Your report of a message was answered",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your report of a message was answered",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2650,11 +2650,11 @@
         },
         "card": {
           "title": "Your message was deleted",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your message was deleted",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2675,12 +2675,12 @@
         "card": {
           "title": "Your free month of Core ends in 5 days",
           "text": "Your free month of Core ends on January 4, 2027.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your free month of Core ends in 5 days",
           "text": "Your free month of Core ends on January 4, 2027.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2701,12 +2701,12 @@
         "card": {
           "title": "CI failed",
           "text": "web #12: the checks failed (WEB-7).",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "CI failed",
           "text": "web #12: the checks failed (WEB-7).",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2726,11 +2726,11 @@
         },
         "card": {
           "title": "Your skill /weekly was taken down",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your skill /weekly was taken down",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2750,11 +2750,11 @@
         },
         "card": {
           "title": "The skill /weekly was removed as harmful",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "The skill /weekly was removed as harmful",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2815,12 +2815,12 @@
         "card": {
           "title": "Your day",
           "text": "Two tasks are late.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your day",
           "text": "Two tasks are late.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
@@ -2858,12 +2858,12 @@
         "card": {
           "title": "Your day",
           "text": "Two tasks are late.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         },
         "phone": {
           "title": "Your day",
           "text": "Two tasks are late.",
-          "opens": "/workspace/inbox"
+          "opens": "/workspace/inbox/activities/900501"
         }
       }
     },
