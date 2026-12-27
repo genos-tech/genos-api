@@ -228,6 +228,17 @@ class TestWhichItems(ActivityBase):
         self.fill()
         self.assertEqual(self.counts(task)["chat"], 2)
 
+    def test_every_task_made_from_a_thread_i_wrote_in_is_followed(self):
+        """MIP-653: the messages of one thread count for each task made from it."""
+        tasks = [self.make_task(assignee=self.user2, reporter=self.user2) for _ in range(2)]
+        channel = self.channel([self.user, self.user2])
+        root = self.message(channel, self.user2, 10)
+        for task in tasks:
+            self.link_thread(task, root)
+        self.message(channel, self.user, 11, root=root)
+        self.fill()
+        self.assertEqual([self.counts(task)["chat"] for task in tasks], [2, 2])
+
     def test_a_closed_task_is_followed_only_on_days_before_its_last_update(self):
         task = self.make_task(status="Closed")
         TaskMaster.objects.filter(pk=task.pk).update(

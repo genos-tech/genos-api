@@ -141,7 +141,6 @@ from origin.services.task_status_scope import (
 from origin.services.task_status_values import FINISHED_STATUSES, status_value_error
 from origin.services.thread_link import (
     THREAD_NOT_FOUND,
-    find_thread_link_conflict,
     thread_link_is_unreadable,
 )
 from origin.services.throttles import BatchReadThrottle, with_defaults
@@ -181,11 +180,17 @@ from origin.views.utils.scope_guards import (
     is_project_member,
     is_team_member,
     reachable_project_ids,
+    readable_tasks_q,
     require_team_member_or_response,
 )
 from origin.views.utils.upload_validation import check_attachment_upload
 
-from .common_color import EFFORT_LEVEL_COLOR_MAP, PRIORITY_COLOR_MAP, status_color
+from .common_color import (
+    DEFAULT_STATUS_COLOR,
+    EFFORT_LEVEL_COLOR_MAP,
+    PRIORITY_COLOR_MAP,
+    status_color,
+)
 
 # Columns of a task that `PUT /task/` never takes from the body (MIP-1018).
 # The app's full save and the partial callers (diagram, board) send none of
@@ -564,29 +569,12 @@ class TaskMasterView(AuthenticatedAPIView):
             data["custom_status"] = row.status_id
             data["status"] = implied or data["status"]
 
-        # The thread has to be one the writer can read, judged before the
-        # one-task-per-thread answer below so that answer (which names the other
-        # task) is never given to someone outside the chat (MIP-1314).
+        # The thread has to be one the writer can read (MIP-1314). Any number of tasks can
+        # come from one thread (MIP-653).
         if thread_link_is_unreadable(
             request.user.id, data["team"], data.get("chat_id"), data.get("thread_id")
         ):
             return _thread_not_found()
-
-        # One task per chat thread. The frontend hides its "Create task"
-        # action once a thread has a task, but that gate is client state —
-        # stale menus / concurrent members can still submit a second one.
-        conflict_task_id = find_thread_link_conflict(
-            data["team"], data.get("chat_id"), data.get("thread_id")
-        )
-        if conflict_task_id is not None:
-            return Response(
-                {
-                    "error": "This thread is already linked to a task.",
-                    "code": "thread_already_has_task",
-                    "existing_task_id": conflict_task_id,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
         # A body is text, a list of blocks or an object. A number or `true` was a TypeError
         # (500) in the mention walk below.
@@ -834,8 +822,7 @@ class TaskMasterView(AuthenticatedAPIView):
                 return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
             update_data["custom_field_values"] = cleaned_values
 
-        # A link this PUT changes has to name a chat the writer can read (MIP-1314), and
-        # is judged before the one-task-per-thread answer for the same reason as in the POST.
+        # A link this PUT changes has to name a chat the writer can read (MIP-1314).
         # A link that is already there and sent back unchanged is not judged again: a writer
         # who has since left the chat still saves the task.
         if any(
@@ -848,29 +835,6 @@ class TaskMasterView(AuthenticatedAPIView):
             update_data.get("thread_id") or task.thread_id,
         ):
             return _thread_not_found()
-
-        # One task per chat thread. Enforced only when this PUT *claims*
-        # a (new) thread linkage — the create-form finalize path — so
-        # ordinary edits that re-send their existing linkage (or legacy
-        # rows that share a thread from the pre-guard era) keep saving.
-        if update_data.get("thread_id") and str(update_data.get("thread_id")) != str(
-            task.thread_id or ""
-        ):
-            conflict_task_id = find_thread_link_conflict(
-                task.team_id,
-                update_data.get("chat_id") or task.chat_id,
-                update_data.get("thread_id"),
-                exclude_task_id=task.task_id,
-            )
-            if conflict_task_id is not None:
-                return Response(
-                    {
-                        "error": "This thread is already linked to a task.",
-                        "code": "thread_already_has_task",
-                        "existing_task_id": conflict_task_id,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         newly_mentioned_user_ids = []
         all_mentioned_user_ids = []
@@ -2063,46 +2027,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
 
         # `chat_id` / `thread_id` are CharField post-v3 cutover and
         # carry the v3 UUIDs; pass them through unchanged. Filters by
-        # exact string match. Soft-deleted tasks are excluded so a
-        # deleted task frees its thread (the header stops offering
-        # "Open task" for a task that 404s).
-        target_task = list(
-            TaskMaster.objects.filter(
-                is_init_task=False,
-                is_deleted=False,
-                team=team_id,
-                chat_type=chat_type,
-                chat_id=raw_chat_id,
-                thread_id=raw_thread_id,
-            )
-            .order_by("task_id")
-            .values_list("project", "task_id")
-        )
-
-        if len(target_task) > 1:
-            # Legacy data from before the one-task-per-thread create
-            # guard can hold several tasks claiming the same thread.
-            # Serving the oldest keeps the thread usable; a 400 here
-            # made the thread header treat the thread as task-less,
-            # which then allowed creating yet another duplicate.
-            logger.warning(
-                "getTaskByThreadId: %d tasks linked to thread %s/%s; serving oldest",
-                len(target_task),
-                raw_chat_id,
-                raw_thread_id,
-            )
-
-        if len(target_task) == 0:
-            return Response({}, status=status.HTTP_200_OK)
-
-        # Guard the RESULT, not the input: the lookup is by thread, so
-        # there is no task id to check until now. An empty body — the
-        # same answer as "no task on this thread" — rather than a 404,
-        # because the caller may legitimately be in the chat while the
-        # linked task lives in a project they are not in.
-        if not can_access_task(target_task[0][1], request.user.id):
-            return Response({}, status=status.HTTP_200_OK)
-
+        # exact string match. Soft-deleted tasks are left out (the header
+        # stops offering "Open task" for a task that 404s).
+        #
+        # A thread can have several tasks (MIP-653), oldest first: an app
+        # that knows only one reads the first. Each is judged by itself
+        # (`readable_tasks_q` is `can_access_task` as a query): the caller
+        # may be in the chat while a task lives in a project they are not
+        # in. Such a task is left out with no trace, no count either, so
+        # "none" and "none you may open" are the same answer.
+        #
         # select_related collapses the five FK walks the serialization
         # below does per row (project, its system user, team, assignee,
         # reporter) into the base query — without it each request paid
@@ -2117,17 +2051,22 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
             )
             .prefetch_related("task_attachments", collaborators_prefetch("collaborators"))
             .filter(
-                team=team_id,
-                project_id=target_task[0][0],
-                task_id=target_task[0][1],
+                readable_tasks_q(request.user.id),
                 is_init_task=False,
+                is_deleted=False,
+                team=team_id,
+                chat_type=chat_type,
+                chat_id=raw_chat_id,
+                thread_id=raw_thread_id,
             )
+            .order_by("task_id")
         )
 
         # Same opt-in as GetTaskView: `?attachments=meta` skips the
         # base64 disk inlining in favour of `file_url` entries.
         attachments_meta_only = request.GET.get("attachments") == "meta"
 
+        # One odd row (no project, a priority of its own) must not hide the others.
         response_data = []
         for t in task_attachments:
             attached_files = _serialize_task_attachments(
@@ -2138,12 +2077,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                 {
                     "id": t.task_id,
                     "displayId": t.display_id,
-                    "project": {
-                        "projectId": t.project.project_id,
-                        "projectName": t.project.project_name,
-                        "projectCode": t.project.code,
-                        "systemUserId": t.project.project_system_user_id,
-                    },
+                    "project": (
+                        {
+                            "projectId": t.project.project_id,
+                            "projectName": t.project.project_name,
+                            "projectCode": t.project.code,
+                            "systemUserId": t.project.project_system_user_id,
+                        }
+                        if t.project
+                        else None
+                    ),
                     "title": t.title,
                     "body": t.content,
                     "assignee": (
@@ -2209,12 +2152,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                         "code": 0,
                         "priority": t.priority,
                         "color": (
-                            PRIORITY_COLOR_MAP[t.priority.lower()]["chipColor"]
+                            PRIORITY_COLOR_MAP.get(t.priority.lower(), DEFAULT_STATUS_COLOR)[
+                                "chipColor"
+                            ]
                             if t.priority
                             else None
                         ),
                         "textColor": (
-                            PRIORITY_COLOR_MAP[t.priority.lower()]["textColor"]
+                            PRIORITY_COLOR_MAP.get(t.priority.lower(), DEFAULT_STATUS_COLOR)[
+                                "textColor"
+                            ]
                             if t.priority
                             else None
                         ),
@@ -2223,12 +2170,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                         "code": 0,
                         "level": t.effort_level,
                         "color": (
-                            EFFORT_LEVEL_COLOR_MAP[t.effort_level.lower()]["chipColor"]
+                            EFFORT_LEVEL_COLOR_MAP.get(
+                                t.effort_level.lower(), DEFAULT_STATUS_COLOR
+                            )["chipColor"]
                             if t.effort_level
                             else None
                         ),
                         "textColor": (
-                            EFFORT_LEVEL_COLOR_MAP[t.effort_level.lower()]["textColor"]
+                            EFFORT_LEVEL_COLOR_MAP.get(
+                                t.effort_level.lower(), DEFAULT_STATUS_COLOR
+                            )["textColor"]
                             if t.effort_level
                             else None
                         ),
@@ -2258,12 +2209,8 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                 },
             )
 
-        if len(response_data) == 1:
-            return Response(response_data, status=status.HTTP_200_OK)
-        else:
-            return Response(
-                {"error": "Failed to fetch expected task data"}, status=status.HTTP_400_BAD_REQUEST
-            )
+        # An empty body, not an empty list, is what "no task" has always been here.
+        return Response(response_data or {}, status=status.HTTP_200_OK)
 
 
 class GetTaskView(AuthenticatedAPIView):

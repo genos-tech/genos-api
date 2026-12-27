@@ -231,17 +231,16 @@ class LineBase(McpBase):
         )
 
     def crowded_thread_markers(self, task, n, user=None):
-        """`n` AI-app markers (minutes 10..) on `task`'s own chat thread, which a second task
-        claims too: they are markers of the asked item, so `seen_at` reads them, but they name
-        no task, so they never give it a time. (A marker of some OTHER item is not read at
+        """`n` AI-app markers (minutes 10..) that end in `task`'s own chat thread but are not
+        written as a marker of a thread is: `seen_at` reads them with the asked item's, but they
+        name no task, so they never give it a time. (A marker of some OTHER item is not read at
         all since MIP-1499: see `unrelated`.)"""
         noisy = self.__dict__.setdefault("_crowded", {})
         if task.task_id not in noisy:
             channel = self.channel([self.user, self.user2])
             root = self.message(channel, self.user2, 1)
             self.link_thread(task, root)
-            self.link_thread(self.make_task("Claims the same thread"), root)
-            noisy[task.task_id] = str(root.id)
+            noisy[task.task_id] = f"junk:junk:{root.id}"
         for i in range(n):
             self.marker(user or self.user, 10 + i, "chat_thread", noisy[task.task_id])
 
@@ -619,16 +618,31 @@ class TestLinkedThread(LineBase):
         TaskMaster.objects.filter(pk=self.task.pk).update(chat_id="999")
         self.assertEqual(len(self.events(self.task)), 1)
 
-    def test_a_thread_two_live_tasks_claim_is_told_to_neither(self):
+    def test_a_thread_two_tasks_came_from_is_told_to_each(self):
+        """MIP-653: the messages, and the reactions to them, count in every task's history."""
         twin = self.make_task()
         self.link_thread(twin, self.root)
-        self.assertEqual(self.events(self.task), [])
-        self.assertEqual(self.events(twin), [])
+        reaction = MessageReaction.objects.create(message=self.root, user=self.user2, emoji="+1")
+        MessageReaction.objects.filter(pk=reaction.pk).update(ts_created_at=self.at(3))
+        for task in (self.task, twin):
+            self.assertEqual(
+                sorted(e["source"] for e in self.events(task)), ["message", "reaction"]
+            )
+        out = item_lines.unattached(self.ctx, self.at(0), timezone.now())
+        self.assertEqual(out["chat_messages"], 0)
 
-    def test_a_deleted_task_frees_the_thread(self):
+    def test_the_closing_line_of_one_task_is_not_told_to_the_other(self):
         twin = self.make_task()
         self.link_thread(twin, self.root)
-        TaskMaster.objects.filter(pk=twin.pk).update(is_deleted=True)
+        self.message(
+            self.chat,
+            None,
+            10,
+            text="Task is now Closed.",
+            root=self.root,
+            correlation_id=f"task-closed:{twin.task_id}:1",
+        )
+        self.assertEqual(len(self.events(twin)), 2)
         self.assertEqual(len(self.events(self.task)), 1)
 
     def test_a_thread_id_that_is_a_reply_links_nothing(self):
@@ -910,16 +924,19 @@ class TestMarkers(LineBase):
         self.assertEqual([e["source"] for e in events], ["message", "app"])
         self.assertEqual(events[1]["calls"], 2)
 
-    def test_a_marker_on_a_thread_two_tasks_claim_is_on_neither_and_is_unattached(self):
+    def test_a_marker_on_a_thread_two_tasks_came_from_is_on_both(self):
         chat = self.channel([self.user, self.user2])
         root = self.message(chat, self.user2, 1)
         a, b = self.make_task(), self.make_task()
         self.link_thread(a, root)
         self.link_thread(b, root)
         self.marker(self.user, 10, "chat_thread", str(root.id))
-        out = self.line(a)
-        self.assertEqual([e for e in out["line"]["events"] if e["source"] == "app"], [])
-        self.assertEqual(out["unattached"]["app_markers"], 1)
+        for task in (a, b):
+            out = self.line(task)
+            self.assertEqual(
+                [e["what"] for e in out["line"]["events"] if e["source"] == "app"], ["app_read"]
+            )
+            self.assertEqual(out["unattached"]["app_markers"], 0)
 
     def test_a_marker_on_something_else_stays_unattached(self):
         task = self.make_task()

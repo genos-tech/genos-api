@@ -139,8 +139,8 @@ def create_once(request, kind: str, *, replay, create) -> Response:
     except (AttributeError, TypeError, ValueError):
         return Response({"error": f"{FIELD} must be a UUID."}, status=status.HTTP_400_BAD_REQUEST)
     claim = Claim(request.user.id, correlation_id, kind)
-    # Before `create`: a replay is not judged again as a new create, so no quota,
-    # archived-project or one-task-per-thread check stands between it and its item.
+    # Before `create`: a replay is not judged again as a new create, so no quota or
+    # archived-project check stands between it and its item.
     if (answer := _earlier_answer(request, claim, replay)) is not None:
         return answer
     try:
@@ -151,7 +151,7 @@ def create_once(request, kind: str, *, replay, create) -> Response:
             raise
         return answer
     # A refusal may come from what a request with the same id has created meanwhile (the last
-    # unit of a quota, the thread's one task).
+    # unit of a quota).
     if response.status_code >= 400:
         return _earlier_answer(request, claim, replay) or response
     return response
