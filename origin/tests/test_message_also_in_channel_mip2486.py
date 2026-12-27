@@ -191,11 +191,15 @@ class CreateAndReadTests(_AlsoSendBase):
         old.update(ts_updated_at=before)
         self.assertIn(str(reply.id), self._main_ids(since=since))
 
+    def chats_on_the_icon(self):
+        them = str(self.user3.id)
+        return unread_badge._unread_chats([them], str(self.team.team_id), False).get(them, 0)
+
     def test_unread_latest_and_badge(self):
         ReadCursor.objects.create(
             user=self.user3, channel=self.channel, last_read_message=self.root
         )
-        self.assertEqual(unread_badge._unread_chats(self.user3.id, str(self.team.team_id)), 0)
+        self.assertEqual(self.chats_on_the_icon(), 0)
         self._send(self.user2, parent=self.root)
         row = _annotate_latest_and_unread(
             Channel.objects.filter(pk=self.channel.pk), self.user3, cutoff=None
@@ -206,7 +210,7 @@ class CreateAndReadTests(_AlsoSendBase):
             Channel.objects.filter(pk=self.channel.pk), self.user3, cutoff=None
         ).get()
         self.assertEqual((row._unread_count, row._latest_seq), (1, reply.seq))
-        self.assertEqual(unread_badge._unread_chats(self.user3.id, str(self.team.team_id)), 1)
+        self.assertEqual(self.chats_on_the_icon(), 1)
         self.authenticate(self.user3)
         listed = self.client.get("/api/v3/channels/").data["channels"]
         mine = next(c for c in listed if c["id"] == str(self.channel.id))

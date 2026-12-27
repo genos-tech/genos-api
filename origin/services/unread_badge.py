@@ -89,10 +89,15 @@ class BadgeCounts:
         self._counted: dict | None = None
 
     def of(self, user_id, team_id) -> int | None:
+        """`unread_badge_total` of one of the readers. Never raises either."""
         if self._counted is None:
-            self._counted = unread_badge_totals(self._with_a_browser())
+            try:
+                self._counted = unread_badge_totals(self._with_a_browser())
+            except Exception as exc:  # noqa: BLE001 — badge must never break push
+                logger.warning("[webpush] badge readers failed: %s", exc)
+                self._counted = {}
         key = _key(user_id, team_id)
-        if key not in self._counted:  # a browser added since
+        if key not in self._counted:  # a browser added since, or nobody could be counted together
             return unread_badge_total(user_id, team_id)
         return self._counted[key]
 

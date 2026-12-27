@@ -57,7 +57,9 @@ class WithdrawnRequestInboxTests(Base):
         return res.json()
 
     def badge(self):
-        return unread_badge._unread_inbox(self.owner.id, str(self.team.team_id))
+        owner = str(self.owner.id)
+        counts = unread_badge._unread_inbox([owner], str(self.team.team_id), False)
+        return counts.get(owner, 0)
 
     def told(self):
         return sorted(

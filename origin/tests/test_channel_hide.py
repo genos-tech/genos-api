@@ -156,12 +156,16 @@ class HideFollowUpTests(_Base):
     def test_hide_marks_the_chat_read_for_me_only(self):
         from origin.services.unread_badge import _unread_chats
 
+        def unread():
+            me = str(self.user.id)
+            return _unread_chats([me], self.team.team_id, False).get(me, 0)
+
         msgs = self._msgs()
-        self.assertEqual(_unread_chats(self.user.id, self.team.team_id), 1)
+        self.assertEqual(unread(), 1)
         self.call(self.user, "post", self.hide_url)
         cursor = ReadCursor.objects.get(user=self.user, channel=self.dm, thread_root__isnull=True)
         self.assertEqual(cursor.last_read_message_id, msgs[-1].id)
-        self.assertEqual(_unread_chats(self.user.id, self.team.team_id), 0)
+        self.assertEqual(unread(), 0)
         self.assertFalse(ReadCursor.objects.filter(user=self.user2, channel=self.dm).exists())
 
     def test_hide_never_rewinds_a_cursor_already_ahead(self):

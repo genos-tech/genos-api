@@ -300,3 +300,16 @@ class OneMessageToMany(_Group):
         )
 
         counted.assert_not_called()
+
+    def test_a_failure_costs_nobody_their_notification(self):
+        people = [self.person(self.room, browsers=1) for _ in range(2)]
+        message = self.say(self.room, 1)
+
+        with mock.patch.object(
+            unread_badge.BadgeCounts, "_with_a_browser", side_effect=RuntimeError("timeout")
+        ):
+            told, _ = self.send(
+                webpush_dispatch.dispatch_push_for_message, message, [user.id for user in people]
+            )
+
+        self.assertEqual(sorted(told.values()), [1, 1])
