@@ -108,8 +108,9 @@ class PresenceHeartbeatView(AuthenticatedAPIView):
     Its name (User-Agent) tells, or a link to the Mac app, or the page itself with
     `computer: true` (MIP-4122): Safari on a Mac and on an iPad have the same name.
     `team_id` is the team the page has open. A page that sends it also shows the
-    Inbox items of the person's other teams. Both are only about the caller's own
-    phone, and a page from before them sends neither.
+    Inbox items of the person's other teams, and with `all_teams: true` their
+    mentions, comments and reactions too (MIP-4154). All three are only about the
+    caller's own phone, and a page from before them sends none.
     """
 
     def post(self, request):
@@ -125,6 +126,7 @@ class PresenceHeartbeatView(AuthenticatedAPIView):
             device_id,
             computer=computer,
             team_id=as_uuid(request.data.get("team_id")),
+            all_teams=request.data.get("all_teams") is True,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 

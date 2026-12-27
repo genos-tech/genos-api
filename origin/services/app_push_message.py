@@ -51,8 +51,9 @@ FALLBACK_TITLE = "Genos"
 _TITLE_MAX = 120
 _BODY_MAX = 180
 _URL_MAX = 300
-# The comment a task's address ends with (`activity_minimal_card.notice_links`).
-_COMMENT_IN_TASK = re.compile(r"/comment/\d+$")
+# What an address ends with and its group does not: the comment of a task
+# (`activity_minimal_card.notice_links`), the item of the Inbox.
+_ONE_OF_A_PLACE = re.compile(r"/comment/\d+$|(?<=^/workspace/inbox)/.*$")
 
 
 def digest(value) -> str:
@@ -122,7 +123,7 @@ def compose(
         "mutable-content": 1,
         **({} if silent or unseen else {"sound": "default"}),
         **({"interruption-level": "passive"} if unseen else {}),
-        "thread-id": digest(_COMMENT_IN_TASK.sub("", url or "")),
+        "thread-id": digest(_ONE_OF_A_PLACE.sub("", url or "")),
         **({"badge": badge} if badge is not None else {}),
     }
     payload = {"aps": aps, "genos": {"v": VERSION, "sealed": seal(key_b64, content)}}

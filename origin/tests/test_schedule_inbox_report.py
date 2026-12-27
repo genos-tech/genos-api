@@ -372,7 +372,7 @@ class PushTests(ScheduleBase):
         self.assertEqual(kwargs["body"], "Two tasks.")
         self.assertEqual(kwargs["category"], "inbox")
         self.assertEqual(kwargs["recipient_id"], self.user.id)
-        self.assertEqual(kwargs["url"], "/workspace/inbox")
+        self.assertRegex(kwargs["url"], r"^/workspace/inbox/activities/\d+$")
 
     def test_a_failing_push_does_not_fail_the_run_and_logs_a_warning(self):
         sched = self.make(deliver_push=True, due_at=SCHEDULED)

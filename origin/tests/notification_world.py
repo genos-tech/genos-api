@@ -94,6 +94,7 @@ ITEM = 900501
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)")
 _TAGGED = re.compile(r"^(inbox|message_reminder|todo_reminder|task_reminder):\d+$")
+_ITEM_PAGE = re.compile(r"(/workspace/inbox/(?:activities|requests))/\d+")
 _DATE = re.compile(r"\d{4}-\d\d-\d\d(?!T)")
 _DAY = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|October|November|December)"
@@ -144,6 +145,7 @@ class Neat:
             value = _UUID.sub(self._id, value)
             value = _TIME.sub(NOW, value)
             value = _TAGGED.sub(rf"\1:{ITEM}", value)
+            value = _ITEM_PAGE.sub(rf"\1/{ITEM}", value)
             return _DAY.sub("January 4, 2027", _DATE.sub(NOW[:10], value))
         return value
 
@@ -462,7 +464,13 @@ class NotificationWorld(HuddleMixin, _AppBase):
         """Genos is the active window of Mika's browser on a computer, with this team open."""
         answer = self.as_(self.mika).post(
             BEAT,
-            {"device_id": "browser-1", "surface": "", "computer": True, "team_id": str(team_id)},
+            {
+                "device_id": "browser-1",
+                "surface": "",
+                "computer": True,
+                "team_id": str(team_id),
+                "all_teams": True,
+            },
             format="json",
             HTTP_USER_AGENT=CHROME_MAC,
         )

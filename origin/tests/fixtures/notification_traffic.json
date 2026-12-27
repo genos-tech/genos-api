@@ -5,7 +5,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001003", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Mika Can you look at this?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [{"id": "00000000-0000-4000-8000-000000001002", "mentionedUserId": "00000000-0000-4000-8000-000000000001", "viaGroupId": null, "tsCreated": "2027-01-04T09:00:00Z"}], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -42,7 +42,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001003", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Mika Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000031", "threadRootId": "00000000-0000-4000-8000-000000000031", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [{"id": "00000000-0000-4000-8000-000000001002", "mentionedUserId": "00000000-0000-4000-8000-000000000001", "viaGroupId": null, "tsCreated": "2027-01-04T09:00:00Z"}], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -59,7 +59,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001003", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Mika Can you look at this?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [{"id": "00000000-0000-4000-8000-000000001002", "mentionedUserId": "00000000-0000-4000-8000-000000000001", "viaGroupId": null, "tsCreated": "2027-01-04T09:00:00Z"}], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -76,7 +76,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001003", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Mika Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [{"id": "00000000-0000-4000-8000-000000001002", "mentionedUserId": "00000000-0000-4000-8000-000000000001", "viaGroupId": null, "tsCreated": "2027-01-04T09:00:00Z"}], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Mika Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032", "tag": "mention_chat:00000000-0000-4000-8000-000000001003", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -92,7 +92,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001002", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001002", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"type": "text", "text": "Can you look at this?", "styles": {}}], "children": []}], "bodyText": "@Mika Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {"taskCommentId": 1}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -118,7 +118,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001002", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001002", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"type": "text", "text": " Can you look at this?", "styles": {}}], "children": []}, {"id": "00000000-0000-4000-8000-000000001003", "type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "bodyText": "@Mika Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {"taskCommentId": 1, "via": {"kind": "oauth", "app": "claude"}}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"via": {"kind": "oauth", "app": "claude"}}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -134,7 +134,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001002", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001002", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"type": "text", "text": " Can you look at this?", "styles": {}}], "children": []}, {"id": "00000000-0000-4000-8000-000000001003", "type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "bodyText": "@Mika Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {"taskCommentId": 1, "via": {"kind": "oauth", "app": "claude"}}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": "2027-01-04T09:00:00Z", "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"via": {"kind": "oauth", "app": "claude"}}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -150,7 +150,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001002", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001002", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}, {"type": "text", "text": " Can you look at this?", "styles": {}}], "children": []}, {"id": "00000000-0000-4000-8000-000000001003", "type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "bodyText": "@Mika Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {"taskCommentId": 1, "via": {"kind": "oauth", "app": "claude"}}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": "2027-01-04T09:00:00Z", "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"via": {"kind": "oauth", "app": "claude"}}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude mentioned you", "body": "@Mika Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -166,7 +166,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 5, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "taskId": 900101, "displayId": "WEB-7", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a task", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a task", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -182,7 +182,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 5, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "isComment": true, "taskId": 900101, "displayId": "WEB-7", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a comment", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a comment", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -208,7 +208,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 5, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "taskId": 900101, "isComment": true, "isCommentParticipant": true, "displayId": "WEB-7", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi commented", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "comments:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi commented", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -222,7 +222,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 6, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900301, "noteType": 1, "noteTitle": "Ideas for spring"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a note", "body": "", "url": "/workspace/notes/my/900301", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a note", "body": "", "url": "/workspace/notes/my/900301", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -238,7 +238,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 6, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900301, "noteType": 1, "noteTitle": "Ideas for spring", "isComment": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a comment", "body": "", "url": "/workspace/notes/my/900301", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a comment", "body": "", "url": "/workspace/notes/my/900301", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -264,7 +264,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 6, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900301, "noteType": 1, "noteTitle": "Ideas for spring", "isComment": true, "isCommentParticipant": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi commented", "body": "", "url": "/workspace/notes/my/900301", "tag": "comments:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi commented", "body": "", "url": "/workspace/notes/my/900301", "tag": "comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -278,7 +278,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 7, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900302, "noteType": 2, "noteTitle": "Login plan", "taskId": 900101, "displayId": "WEB-7", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a task", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a task", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -294,7 +294,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 7, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900302, "noteType": 2, "noteTitle": "Login plan", "isComment": true, "taskId": 900101, "displayId": "WEB-7", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a comment", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a comment", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -320,7 +320,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 7, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900302, "noteType": 2, "noteTitle": "Login plan", "taskId": 900101, "isComment": true, "isCommentParticipant": true, "displayId": "WEB-7", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi commented", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "comments:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi commented", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -334,7 +334,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 8, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900303, "noteType": 3, "noteTitle": "Colours", "chatType": 2, "chatId": "00000000-0000-4000-8000-000000000022", "threadId": 0}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a note", "body": "", "url": "/workspace/notes", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a note", "body": "", "url": "/workspace/notes", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -350,7 +350,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 8, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900303, "noteType": 3, "noteTitle": "Colours", "isComment": true, "chatType": 2, "chatId": "00000000-0000-4000-8000-000000000022", "threadId": 0}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you in a comment", "body": "", "url": "/workspace/notes", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you in a comment", "body": "", "url": "/workspace/notes", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -376,7 +376,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 8, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900303, "noteType": 3, "noteTitle": "Colours", "chatType": 2, "chatId": "00000000-0000-4000-8000-000000000022", "threadId": 0, "isComment": true, "isCommentParticipant": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi commented", "body": "", "url": "/workspace/notes", "tag": "comments:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi commented", "body": "", "url": "/workspace/notes", "tag": "comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -390,7 +390,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 5, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Mentioned in the task body: Fix the login page", "tsSent": "2027-01-04T09:00:00Z", "taskId": 900101, "displayId": "WEB-7", "projectId": 900201, "projectName": "Website", "via": {"kind": "oauth", "app": "claude"}}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude mentioned you in a task", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude mentioned you in a task", "body": "WEB-7", "url": "/workspace/tasks/project/900201/task/900101", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -406,7 +406,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 7, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Mentioned in the task note: Login plan", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900302, "noteType": 2, "noteTitle": "Login plan", "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "via": {"kind": "oauth", "app": "claude"}}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude mentioned you in a task", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude mentioned you in a task", "body": "WEB-7", "url": "/workspace/notes/task/project/900201/task/900101/note/900302", "tag": "mention_task:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -422,7 +422,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001002", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001002", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Can you look at this?", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {"taskCommentId": 1}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi commented on a task", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "task_comments:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi commented on a task", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "task_comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -463,7 +463,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001002", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000031", "threadRootId": "00000000-0000-4000-8000-000000000031", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"parent_message_id": "00000000-0000-4000-8000-000000000031"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi replied in a thread", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031", "tag": "thread_replies:00000000-0000-4000-8000-000000001002", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi replied in a thread", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031", "tag": "thread_replies:00000000-0000-4000-8000-000000001002", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -480,7 +480,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001002", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000031", "threadRootId": "00000000-0000-4000-8000-000000000031", "isThreadReply": true, "alsoInChannel": true, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"parent_message_id": "00000000-0000-4000-8000-000000000031"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi replied in a thread", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031", "tag": "thread_replies:00000000-0000-4000-8000-000000001002", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi replied in a thread", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031", "tag": "thread_replies:00000000-0000-4000-8000-000000001002", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -507,7 +507,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001002", "activityType": 5, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000021", "channelKind": 1, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021", "channelKind": 1, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 1, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi", "body": "Can you look at this?", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "tag": "chats:00000000-0000-4000-8000-000000000021", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi", "body": "Can you look at this?", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "tag": "chats:00000000-0000-4000-8000-000000000021", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -524,7 +524,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001002", "activityType": 5, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi in Design", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "chats:00000000-0000-4000-8000-000000000022", "badge_count": 2, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi in Design", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "chats:00000000-0000-4000-8000-000000000022", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 2, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -541,7 +541,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001002", "activityType": 5, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000023", "channelKind": 4, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000023", "channelKind": 4, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 1, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi in a chat", "body": "Can you look at this?", "url": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023", "tag": "chats:00000000-0000-4000-8000-000000000023", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi in a chat", "body": "Can you look at this?", "url": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023", "tag": "chats:00000000-0000-4000-8000-000000000023", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -557,7 +557,7 @@
       {"event": "message.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi in Website", "body": "Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "chats:00000000-0000-4000-8000-000000000024", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi in Website", "body": "Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "chats:00000000-0000-4000-8000-000000000024", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -614,11 +614,11 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 2, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "messageId": "00000000-0000-4000-8000-000000000031", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000000031", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "sender": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 1, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Which blue do we use?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Which blue do we use?", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [{"id": "00000000-0000-4000-8000-000000001002", "user": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "emoji": "👍", "tsSent": "2027-01-04T09:00:00Z"}], "mentions": [], "attachments": [], "metadata": {}, "taskId": null, "displayId": null, "taskStatus": null, "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"emoji": "👍"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi reacted 👍", "body": "Which blue do we use?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "reactions:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi reacted 👍", "body": "Which blue do we use?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "reactions:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "reactions:00000000-0000-4000-8000-000000001001", "title": "Aoi reacted 👍", "body": "Which blue do we use?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "icon": null, "messageId": null}
+      {"tag": "reactions:00000000-0000-4000-8000-000000001001", "title": "Aoi reacted 👍", "body": "Which blue do we use?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "Aoi reacted 👍", "subtitle": "Design", "body": "Which blue do we use?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "category": "reactions", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
@@ -638,11 +638,11 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 2, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001002", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001002", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Can you look at this?", "type": "text", "styles": {}}], "children": []}], "bodyText": "Can you look at this?", "parentId": "00000000-0000-4000-8000-000000000032", "threadRootId": "00000000-0000-4000-8000-000000000032", "isThreadReply": true, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {"taskCommentId": 1}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"emoji": "👍"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi reacted 👍", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "reactions:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi reacted 👍", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "tag": "reactions:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "reactions:00000000-0000-4000-8000-000000001001", "title": "Aoi reacted 👍", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "icon": null, "messageId": null}
+      {"tag": "reactions:00000000-0000-4000-8000-000000001001", "title": "Aoi reacted 👍", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "Aoi reacted 👍", "subtitle": "Website", "body": "Can you look at this?", "url": "/workspace/tasks/project/900201/task/900101/comment/1", "category": "reactions", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
@@ -654,7 +654,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 5, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"taskClosed": true, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "firstLineContent": "Fix the login page"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi closed a task", "body": "WEB-7 Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_closed:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi closed a task", "body": "WEB-7 Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_closed:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -684,7 +684,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 5, "actor": null, "message": null, "meta": {"taskClosed": true, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "firstLineContent": "Fix the login page"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Genos closed a task", "body": "WEB-7 Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_closed:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Genos closed a task", "body": "WEB-7 Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_closed:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -698,7 +698,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000000032", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000000032", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 1, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Fix the login page", "type": "text", "styles": {}}], "children": []}], "bodyText": "Fix the login page", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"taskAssign": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi assigned you a task", "body": "Fix the login page", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi assigned you a task", "body": "Fix the login page", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -730,7 +730,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000000032", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000000032", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 1, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Fix the login page", "type": "text", "styles": {}}], "children": []}], "bodyText": "Fix the login page", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": 900101, "displayId": "WEB-7", "taskStatus": "WIP", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"taskAssign": true, "ruleMove": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "A rule moved your task", "body": "Fix the login page", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "A rule moved your task", "body": "Fix the login page", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -746,7 +746,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000000033", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000000033", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 90, "body": [{"type": "paragraph", "props": {}, "content": [{"text": "Launch", "type": "text", "styles": {}}], "children": []}], "bodyText": "Launch", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [], "attachments": [], "metadata": {}, "taskId": 900111, "displayId": "WEB-8", "taskStatus": "Open", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"taskAssign": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi assigned you a task", "body": "Launch", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi assigned you a task", "body": "Launch", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -763,7 +763,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001004", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "messageId": "00000000-0000-4000-8000-000000001001", "surfaceType": null, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": {"id": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000024", "channelKind": 3, "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "seq": 2, "body": [{"type": "heading", "props": {"level": 3, "textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "🧾 Write the text", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Status: ", "type": "text", "styles": {"bold": true}}, {"text": "Open", "type": "text", "styles": {"bold": true, "textColor": "blue"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Priority: ", "type": "text", "styles": {"bold": true}}, {"text": "—", "type": "text", "styles": {"bold": true, "textColor": "gray"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Effort: ", "type": "text", "styles": {"bold": true}}, {"text": "—", "type": "text", "styles": {"bold": true, "textColor": "gray"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Assignee: ", "type": "text", "styles": {"bold": true}}, {"type": "mention", "props": {"avatarImgPath": [""], "customStatus": "N/A", "teamId": "00000000-0000-4000-8000-000000000011", "teamName": "N/A", "userEmail": "mika@example.com", "userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Reporter: ", "type": "text", "styles": {"bold": true}}, {"type": "mention", "props": {"avatarImgPath": [""], "customStatus": "N/A", "teamId": "00000000-0000-4000-8000-000000000011", "teamName": "N/A", "userEmail": "aoi@example.com", "userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Due: ", "type": "text", "styles": {"bold": true}}, {"text": "📅 —", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "bodyText": "Write the text", "parentId": null, "threadRootId": null, "isThreadReply": false, "alsoInChannel": false, "replyCount": 0, "reactions": [], "mentions": [{"id": "00000000-0000-4000-8000-000000001002", "mentionedUserId": "00000000-0000-4000-8000-000000000001", "viaGroupId": null, "tsCreated": "2027-01-04T09:00:00Z"}, {"id": "00000000-0000-4000-8000-000000001003", "mentionedUserId": "00000000-0000-4000-8000-000000000002", "viaGroupId": null, "tsCreated": "2027-01-04T09:00:00Z"}], "attachments": [], "metadata": {"taskId": 900111, "displayId": "WEB-8", "taskStatus": "Open", "systemUserId": "00000000-0000-4000-8000-000000000002", "via": {"kind": "oauth", "app": "claude"}}, "taskId": 900111, "displayId": "WEB-8", "taskStatus": "Open", "taskCommentCount": null, "editedAt": null, "deletedAt": null, "tsSent": "2027-01-04T09:00:00Z", "tsUpdated": "2027-01-04T09:00:00Z"}, "meta": {"via": {"kind": "oauth", "app": "claude"}}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Write the text", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001004", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Write the text", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "tag": "mention_chat:00000000-0000-4000-8000-000000001004", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -800,7 +800,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "created", "kind": "task", "count": 1, "items": [{"kind": "task", "id": 900101, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "title": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/task/900101", "projectId": 900201, "taskId": 900101}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude created task WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_created:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude created task WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_created:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -814,7 +814,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "status", "kind": "task", "count": 1, "items": [{"kind": "task", "id": 900101, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "title": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/task/900101", "projectId": 900201, "taskId": 900101}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude changed the status of WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_status:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude changed the status of WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_status:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -828,7 +828,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "commented", "kind": "comment", "count": 1, "items": [{"kind": "task", "id": 900101, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "title": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/task/900101", "projectId": 900201, "taskId": 900101}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude commented on WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_commented:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude commented on WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_commented:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -842,7 +842,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "commented", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": "/workspace/notes/my/900301"}], "appFamily": "claude", "url": "/workspace/notes/my/900301"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude commented on note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_commented:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude commented on note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_commented:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -856,7 +856,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "comment", "count": 1, "items": [{"kind": "task", "id": 900101, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "title": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/task/900101", "projectId": 900201, "taskId": 900101}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude deleted comment WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_comment_deleted:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude deleted comment WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_comment_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -870,7 +870,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "created", "kind": "milestone", "count": 1, "items": [{"kind": "milestone", "id": 900401, "taskId": 900102, "projectId": 900201, "displayId": null, "title": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/milestone/900401", "projectId": 900201, "taskId": 900102}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude created milestone Launch", "body": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401", "tag": "ai_app_milestone_created:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude created milestone Launch", "body": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401", "tag": "ai_app_milestone_created:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -884,7 +884,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "status", "kind": "milestone", "count": 1, "items": [{"kind": "milestone", "id": 900401, "taskId": 900102, "projectId": 900201, "displayId": null, "title": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/milestone/900401", "projectId": 900201, "taskId": 900102}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude changed the status of Launch", "body": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401", "tag": "ai_app_milestone_status:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude changed the status of Launch", "body": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401", "tag": "ai_app_milestone_status:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -898,7 +898,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "milestone", "count": 1, "items": [{"kind": "milestone", "id": 900401, "taskId": 900102, "projectId": 900201, "displayId": null, "title": "Launch", "url": ""}], "appFamily": "claude", "url": "", "projectId": 900201, "taskId": 900102}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude deleted milestone Launch", "body": "Launch", "url": "/workspace", "tag": "ai_app_milestone_deleted:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude deleted milestone Launch", "body": "Launch", "url": "/workspace", "tag": "ai_app_milestone_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -912,7 +912,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "created", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": "/workspace/notes/my/900301"}], "appFamily": "claude", "url": "/workspace/notes/my/900301"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude created note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_created:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude created note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_created:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -926,7 +926,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "edited", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": "/workspace/notes/my/900301"}], "appFamily": "claude", "url": "/workspace/notes/my/900301"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude edited note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_edited:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude edited note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_edited:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -940,7 +940,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": ""}], "appFamily": "claude", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude deleted note Ideas for spring", "body": "Ideas for spring", "url": "/workspace", "tag": "ai_app_note_deleted:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude deleted note Ideas for spring", "body": "Ideas for spring", "url": "/workspace", "tag": "ai_app_note_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -954,7 +954,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "created", "kind": "todo", "count": 1, "items": [{"kind": "todo", "id": 900601, "title": "Call the printer", "url": "/workspace/todo"}], "appFamily": "claude", "url": "/workspace/todo"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude created todo Call the printer", "body": "Call the printer", "url": "/workspace/todo", "tag": "ai_app_todo_created:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude created todo Call the printer", "body": "Call the printer", "url": "/workspace/todo", "tag": "ai_app_todo_created:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -968,7 +968,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "todo", "count": 1, "items": [{"kind": "todo", "id": 900601, "title": "Call the printer", "url": "/workspace/todo"}], "appFamily": "claude", "url": "/workspace/todo"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude deleted todo Call the printer", "body": "Call the printer", "url": "/workspace/todo", "tag": "ai_app_todo_deleted:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude deleted todo Call the printer", "body": "Call the printer", "url": "/workspace/todo", "tag": "ai_app_todo_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -982,7 +982,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "sharing", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": "/workspace/notes/my/900301"}], "appFamily": "claude", "url": "/workspace/notes/my/900301"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude shared note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_sharing:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude shared note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/notes/my/900301", "tag": "ai_app_note_sharing:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -996,7 +996,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "members", "kind": "project", "count": 1, "items": [{"kind": "project", "id": 900201, "projectId": 900201, "displayId": "WEB", "title": "Website", "url": "/workspace/tasks/project/900201"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201", "projectId": 900201}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude added someone to project WEB", "body": "Website", "url": "/workspace/tasks/project/900201", "tag": "ai_app_project_members:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude added someone to project WEB", "body": "Website", "url": "/workspace/tasks/project/900201", "tag": "ai_app_project_members:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1010,7 +1010,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "refused", "kind": "burst", "count": 1, "items": [], "refused": 25, "windowSeconds": 60, "appFamily": "claude", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude was refused many requests in a minute", "body": "", "url": "/workspace", "tag": "ai_app_refusal_burst:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude was refused many requests in a minute", "body": "", "url": "/workspace", "tag": "ai_app_refusal_burst:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1024,7 +1024,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "connected", "kind": "app", "count": 1, "items": [{"kind": "app", "id": "c1", "title": "Claude Code", "url": ""}], "action": "connected", "appFamily": "claude", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude was connected to your account", "body": "Claude Code", "url": "/workspace", "tag": "ai_app_app_connected:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude was connected to your account", "body": "Claude Code", "url": "/workspace", "tag": "ai_app_app_connected:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1038,7 +1038,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "created", "kind": "task", "count": 12, "items": [{"kind": "task", "id": 900101, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "title": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101"}], "bulk": true, "appFamily": "claude", "url": "/workspace/tasks/project/900201/task/900101", "projectId": 900201, "taskId": 900101}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude created 12 tasks", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude created 12 tasks", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1052,7 +1052,7 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "My script", "credentialKind": "api_key", "tool": "github_secret_scanning", "verb": "revoked", "kind": "app", "count": 1, "items": [{"kind": "app", "id": "00000000-0000-4000-8000-000000001002", "title": "My script", "url": ""}], "action": "leaked_key", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.", "body": "My script", "url": "/workspace", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.", "body": "My script", "url": "/workspace", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1064,11 +1064,11 @@
   "ai_answer_done.genos": {
     "live": [],
     "push": [
-      {"title": "Your AI answer is ready", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your AI answer is ready", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer is ready", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "icon": null, "messageId": null}
+      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer is ready", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042&team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "Your AI answer is ready", "subtitle": "", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "category": "agent_run_done", "team": "00000000-0000-4000-8000-000000000011"}
@@ -1078,11 +1078,11 @@
   "ai_answer_failed.genos": {
     "live": [],
     "push": [
-      {"title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "icon": null, "messageId": null}
+      {"tag": "agent_run_done:00000000-0000-4000-8000-000000000041", "title": "Your AI answer didn't finish", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042&team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
       {"title": "Your AI answer didn't finish", "subtitle": "", "body": "", "url": "/workspace/genos?session=00000000-0000-4000-8000-000000000042", "category": "agent_run_done", "team": "00000000-0000-4000-8000-000000000011"}
@@ -1095,7 +1095,7 @@
       {"event": "huddle.started", "data": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021", "channelKind": 1, "participants": [{"id": "00000000-0000-4000-8000-000000001002", "userId": "00000000-0000-4000-8000-000000000002"}]}}
     ],
     "push": [
-      {"title": "Aoi is calling you", "body": "", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "tag": "huddle:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "join", "title": "Join"}, {"action": "dismiss", "title": "Not now"}], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021"}, "requireInteraction": true}
+      {"title": "Aoi is calling you", "body": "", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "tag": "huddle:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "join", "title": "Join"}, {"action": "dismiss", "title": "Not now"}], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021"}, "requireInteraction": true}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1121,7 +1121,7 @@
       {"event": "huddle.updated", "data": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021", "channelKind": 1, "participants": []}}
     ],
     "push": [
-      {"title": "Missed huddle from Aoi", "body": "", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "tag": "huddle:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021"}, "silent": true}
+      {"title": "Missed huddle from Aoi", "body": "", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "tag": "huddle:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000021"}, "silent": true}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1136,7 +1136,7 @@
       {"event": "huddle.started", "data": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022", "channelKind": 2, "participants": [{"id": "00000000-0000-4000-8000-000000001002", "userId": "00000000-0000-4000-8000-000000000002"}]}}
     ],
     "push": [
-      {"title": "Aoi started a huddle", "body": "Design", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "huddle:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "join", "title": "Join"}], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022"}, "silent": true}
+      {"title": "Aoi started a huddle", "body": "Design", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "huddle:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "join", "title": "Join"}], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022"}, "silent": true}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1151,7 +1151,7 @@
       {"event": "huddle.ring", "data": {"huddleId": "00000000-0000-4000-8000-000000001001"}}
     ],
     "push": [
-      {"title": "Aoi is calling you", "body": "Design", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "huddle:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "join", "title": "Join"}, {"action": "dismiss", "title": "Not now"}], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022"}, "requireInteraction": true}
+      {"title": "Aoi is calling you", "body": "Design", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "tag": "huddle:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "join", "title": "Join"}, {"action": "dismiss", "title": "Not now"}], "huddle": {"huddleId": "00000000-0000-4000-8000-000000001001", "channelId": "00000000-0000-4000-8000-000000000022"}, "requireInteraction": true}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
@@ -1165,14 +1165,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"type": "mention", "props": {"teamId": "00000000-0000-4000-8000-000000000011", "userId": "00000000-0000-4000-8000-000000000004", "teamName": "N/A", "tsJoined": "", "userName": "Sora", "userEmail": "", "tsLastSeen": "", "customStatus": "", "avatarImgPath": ""}}, {"text": " wants to join ", "type": "text", "styles": {}}, {"text": "Acme", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": " team.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Waiting for your approval...", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "itemType": 1, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000004", "sender": {"userId": "00000000-0000-4000-8000-000000000004", "userName": "Sora", "avatarImgPath": null}, "itemOptionals": {"team_name": "Acme"}}]}}
     ],
     "push": [
-      {"title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Sora asked to join your team", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000004", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Sora asked to join your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000004", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox"}
@@ -1183,14 +1183,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000004", "userName": "Sora"}}, {"text": "asks to join", "type": "text", "styles": {}}], "children": []}], "itemType": 1, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000004", "sender": {"userId": "00000000-0000-4000-8000-000000000004", "userName": "Sora", "avatarImgPath": null}, "itemOptionals": {}}]}}
     ],
     "push": [
-      {"title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Sora asked to join your team", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000004", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Sora asked to join your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000004", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox"}
@@ -1211,14 +1211,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren"}}, {"text": "asks to join", "type": "text", "styles": {}}], "children": []}], "itemType": 2, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"project_id": 900202}}]}}
     ],
     "push": [
-      {"title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Ren asked to join your project", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Ren asked to join your project", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox"}
@@ -1229,14 +1229,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren"}}, {"text": "asks to join", "type": "text", "styles": {}}], "children": []}], "itemType": 3, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"gm_id": "00000000-0000-4000-8000-000000000025", "gm_name": "Lunch"}}]}}
     ],
     "push": [
-      {"title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Ren asked to join your group chat", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Ren asked to join your group chat", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox"}
@@ -1247,14 +1247,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"type": "mention", "props": {"teamId": "00000000-0000-4000-8000-000000000011", "userId": "00000000-0000-4000-8000-000000000003", "teamName": "N/A", "tsJoined": "", "userName": "Ren", "userEmail": "ren@example.com", "tsLastSeen": "", "customStatus": "", "avatarImgPath": ""}}, {"text": " is requesting access to the note - ", "type": "text", "styles": {}}, {"text": "Ideas for spring", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": ".", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Waiting for your approval...", "type": "text", "styles": {}}], "children": []}], "itemType": 4, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"note_id": 900301, "note_type": 1, "note_title": "Ideas for spring"}}]}}
     ],
     "push": [
-      {"title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Ren requested access to your note", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Ren requested access to your note", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox"}
@@ -1265,71 +1265,71 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Aoi", "type": "text", "styles": {"bold": true}}, {"text": " is requesting ownership of the team ", "type": "text", "styles": {}}, {"text": "Acme", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": ".", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "If you do not respond within 30 days, they will be able to take ownership without your approval. Reject this request to keep ownership.", "type": "text", "styles": {}}], "children": []}], "itemType": 5, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"kind": "team_ownership_claim", "deadline": "2027-01-04T09:00:00Z", "team_name": "Acme", "owner_id_at_request": "00000000-0000-4000-8000-000000000001"}}]}}
     ],
     "push": [
-      {"title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Aoi is requesting ownership of Acme", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Aoi is requesting ownership of Acme", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox/requests/900501"}
     ]
   },
   "ownership_given.person": {
     "live": [
-      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": []}}
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "", "title": "You are now the owner of Acme"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "ownership", "event": "granted"}}]}}
     ],
     "push": [
-      {"title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "You are now the owner of Acme", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "You are now the owner of Acme", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox/activities/900501"}
     ]
   },
   "ownership_declined.person": {
     "live": [
-      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": []}}
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "", "title": "Your ownership request for Acme was declined"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "ownership", "event": "declined"}}]}}
     ],
     "push": [
-      {"title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your ownership request for Acme was declined", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your ownership request for Acme was declined", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox/activities/900501"}
     ]
   },
   "ownership_taken.person": {
     "live": [
-      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [], "itemType": 5, "isRead": true, "requestStatus": "approved", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"kind": "team_ownership_claim", "deadline": "2027-01-04T09:00:00Z", "team_name": "Acme", "owner_id_at_request": "00000000-0000-4000-8000-000000000001"}}]}}
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [], "itemType": 5, "isRead": true, "requestStatus": "approved", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"kind": "team_ownership_claim", "deadline": "2027-01-04T09:00:00Z", "team_name": "Acme", "owner_id_at_request": "00000000-0000-4000-8000-000000000001"}}, {"itemId": 900501, "itemBody": {"text": "", "title": "Ownership of Acme was transferred to a team editor"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "ownership", "event": "transferred"}}]}}
     ],
     "push": [
-      {"title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Ownership of Acme was transferred to a team editor", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Ownership of Acme was transferred to a team editor", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox/activities/900501"}
     ]
   },
   "team_connection_request.person": {
@@ -1337,14 +1337,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Garden club", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": " would like to connect with ", "type": "text", "styles": {}}, {"text": "Acme", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": ".", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Connecting on its own gives them access to nothing. It only lets the two teams share a specific chat, project, or note folder with each other later — and each one of those is approved separately.", "type": "text", "styles": {}}], "children": []}], "itemType": 7, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"connection_id": "00000000-0000-4000-8000-000000001001", "requesting_team_id": "00000000-0000-4000-8000-000000000012", "requesting_team_name": "Garden club"}}]}}
     ],
     "push": [
-      {"title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Garden club would like to connect with your team", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Garden club would like to connect with your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox"}
@@ -1355,14 +1355,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Garden club", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": " shared a item ", "type": "text", "styles": {}}, {"text": "with your team.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Accepting admits nobody by itself. Once you accept, your owner and editors choose which of your own people join, any time afterwards, without asking again.", "type": "text", "styles": {}}], "children": []}], "itemType": 8, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"grant_id": "00000000-0000-4000-8000-000000001001", "object_id": "00000000-0000-4000-8000-000000000022", "object_name": "", "object_type": "gm", "owner_team_name": "Garden club"}}]}}
     ],
     "push": [
-      {"title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Garden club shared something with your team", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Garden club shared something with your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox"}
@@ -1373,14 +1373,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Somebody reported a message", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Please look at it within 24 hours. After that, Genos support looks at it too.", "type": "text", "styles": {}}], "children": []}], "itemType": 11, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "content_report", "report_id": "00000000-0000-4000-8000-000000001001"}}]}}
     ],
     "push": [
-      {"title": "Somebody reported a message", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Somebody reported a message", "body": "", "url": "/workspace/inbox/requests/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Somebody reported a message", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Somebody reported a message", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Somebody reported a message", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Somebody reported a message", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Somebody reported a message", "body": "", "url": "/workspace/inbox"}
@@ -1391,14 +1391,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Request has been approved to join the project: ", "type": "text", "styles": {}}, {"text": "Website", "type": "text", "styles": {"bold": true, "textColor": "pink"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"project_id": 900201}}]}}
     ],
     "push": [
-      {"title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your request to join Website was approved", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your request to join Website was approved", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox"}
@@ -1409,14 +1409,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Request has been rejected to join the project.", "type": "text", "styles": {"textColor": "red"}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": null}]}}
     ],
     "push": [
-      {"title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Aoi sent you a message", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Aoi sent you a message", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox"}
@@ -1427,14 +1427,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {}, "content": [{"type": "mention", "props": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi"}}, {"text": "added you to the group chat Design", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "pending", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": null}]}}
     ],
     "push": [
-      {"title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Aoi sent you a message", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Aoi sent you a message", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox"}
@@ -1445,14 +1445,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Garden club", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": " accepted your connection request.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "You can now share a chat, project, or note folder with them.", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"kind": "team_connection_answer", "connection_id": "00000000-0000-4000-8000-000000001001"}}]}}
     ],
     "push": [
-      {"title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Garden club accepted your connection request.", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Garden club accepted your connection request.", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox"}
@@ -1463,14 +1463,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Garden club", "type": "text", "styles": {"bold": true, "textColor": "pink"}}, {"text": " accepted the ", "type": "text", "styles": {}}, {"text": "item you shared", "type": "text", "styles": {}}, {"text": ".", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Their owner and editors decide which of their people join, so who is in it can change without asking you again.", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000003", "sender": {"userId": "00000000-0000-4000-8000-000000000003", "userName": "Ren", "avatarImgPath": null}, "itemOptionals": {"kind": "external_share_answer", "grant_id": "00000000-0000-4000-8000-000000001001", "object_id": "00000000-0000-4000-8000-000000000022", "object_type": "gm"}}]}}
     ],
     "push": [
-      {"title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Garden club accepted the item you shared", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Garden club accepted the item you shared", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox"}
@@ -1481,14 +1481,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your report of a message was answered", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "It was looked at, and nothing had to change.", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "content_report_result", "outcome": "kept", "report_id": "00000000-0000-4000-8000-000000001001"}}]}}
     ],
     "push": [
-      {"title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your report of a message was answered", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your report of a message was answered", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox"}
@@ -1499,14 +1499,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your message was deleted", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "You wrote it on Jan 4, 2027, 9:00 AM UTC in the team “Acme”.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "The team's owner or an editor decided this.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Why: spam or scam", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Do you think this is wrong? Write to genos.support@genosai.dev, and a person will look at it again.", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "content_deleted", "reason": "spam", "item_kind": "message"}}]}}
     ],
     "push": [
-      {"title": "Your message was deleted", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your message was deleted", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your message was deleted", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your message was deleted", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your message was deleted", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your message was deleted", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Your message was deleted", "body": "", "url": "/workspace/inbox"}
@@ -1517,14 +1517,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your free month of Core ends in 5 days", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your free month of Core ends on January 4, 2027.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "After that your account returns to the Free plan. Your data stays, and connected apps pause until you are on a paid plan again.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"href": "http://localhost:3000/workspace/plans", "type": "link", "content": [{"text": "See plans", "type": "text", "styles": {"underline": true}}]}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"href": "/workspace/plans", "kind": "core_trial_notice", "stage": "5d", "ends_at": "2027-01-04T09:00:00Z"}}]}}
     ],
     "push": [
-      {"title": "Your free month of Core ends in 5 days", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your free month of Core ends in 5 days", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your free month of Core ends in 5 days", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your free month of Core ends in 5 days", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your free month of Core ends in 5 days", "subtitle": "", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your free month of Core ends in 5 days", "subtitle": "", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Your free month of Core ends in 5 days", "body": "", "url": "/workspace/inbox"}
@@ -1539,14 +1539,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "web #12: the checks failed (WEB-7).", "title": "CI failed"}, "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "pr_ci_failed", "pr_url": "https://github.com/acme/web/pull/12", "task_id": 900101, "pr_label": "web #12", "display_id": "WEB-7"}}]}}
     ],
     "push": [
-      {"title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "CI failed", "subtitle": "", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "CI failed", "subtitle": "", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox"}
@@ -1557,14 +1557,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your skill /weekly was taken down", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "An operator stopped it for everybody else. You can still read and edit it.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "You cannot share it again until an operator restores it.", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "skill_moderation", "event": "taken_down", "skill_id": "00000000-0000-4000-8000-000000001001"}}]}}
     ],
     "push": [
-      {"title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your skill /weekly was taken down", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your skill /weekly was taken down", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox"}
@@ -1575,14 +1575,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "The skill /weekly was removed as harmful", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "You installed or ran this skill. Genos stopped it, and it can no longer be run.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Check what it created or changed for you. If you ran it in a connected AI app, also check what that app did during the run.", "type": "text", "styles": {}}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"kind": "skill_moderation", "event": "removed_harmful", "skill_id": "00000000-0000-4000-8000-000000001001"}}]}}
     ],
     "push": [
-      {"title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "The skill /weekly was removed as harmful", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "The skill /weekly was removed as harmful", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
       {"category": "inbox", "title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox"}
@@ -1625,14 +1625,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "Two tasks are late.", "title": "Your day", "version": 2, "sections": [{"items": [{"text": "Fix the login page"}], "heading": "Late"}]}, "itemType": 10, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"job": "my_day", "kind": "schedule_report", "notify": true, "run_at": "2027-01-04T09:00:00Z", "schedule_id": "00000000-0000-4000-8000-000000000042"}, "aiSource": {"kind": "schedule", "enabled": true, "label": "My day", "used_ai": false, "schedule_id": "00000000-0000-4000-8000-000000000042"}}]}}
     ],
     "push": [
-      {"title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your day", "subtitle": "", "body": "Two tasks are late.", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your day", "subtitle": "", "body": "Two tasks are late.", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
@@ -1651,14 +1651,14 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "Two tasks are late.", "title": "Your day", "version": 2, "sections": [{"items": [{"text": "Fix the login page"}], "heading": "Late"}]}, "itemType": 10, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"job": "my_day", "kind": "schedule_report", "schedule_id": "00000000-0000-4000-8000-000000000042"}, "aiSource": {"kind": "schedule", "enabled": true, "label": "My day", "used_ai": false, "schedule_id": "00000000-0000-4000-8000-000000000042"}}]}}
     ],
     "push": [
-      {"title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox", "tag": "inbox:900501", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox/activities/900501", "tag": "inbox:900501", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [
-      {"tag": "inbox:900501", "title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox", "icon": null, "messageId": null}
+      {"tag": "inbox:900501", "title": "Your day", "body": "Two tasks are late.", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011", "icon": null, "messageId": null}
     ],
     "phone": [
-      {"title": "Your day", "subtitle": "", "body": "Two tasks are late.", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Your day", "subtitle": "", "body": "Two tasks are late.", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
@@ -1667,10 +1667,10 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "The meeting is at three", "title": "Reminder about Aoi's message"}, "itemType": 9, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"href": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033", "kind": "message_reminder", "set_at": "2027-01-04T09:00:00Z", "preview": "The meeting is at three", "chat_kind": 2, "chat_name": "Design", "remind_at": "2027-01-04T09:00:00Z", "channel_id": "00000000-0000-4000-8000-000000000022", "message_id": "00000000-0000-4000-8000-000000000033", "reminder_id": "00000000-0000-4000-8000-000000001001", "sender_name": "Aoi", "thread_root_id": ""}}]}}
     ],
     "push": [
-      {"title": "Reminder about Aoi's message", "body": "The meeting is at three", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033", "tag": "message_reminder:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Reminder about Aoi's message", "body": "The meeting is at three", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033", "tag": "message_reminder:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [
-      {"title": "Reminder about Aoi's message", "body": "The meeting is at three", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033", "tag": "message_reminder:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Reminder about Aoi's message", "body": "The meeting is at three", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/message/00000000-0000-4000-8000-000000000033", "tag": "message_reminder:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "handed_to_mac_app": [],
     "phone": [
@@ -1683,10 +1683,10 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "Call the printer", "title": "Reminder about your to-do"}, "itemType": 9, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"href": "/workspace/todo/2027-01-04/item/900601", "kind": "todo_reminder", "set_at": "2027-01-04T09:00:00Z", "preview": "Call the printer", "remind_at": "2027-01-04T09:00:00Z", "local_date": "2027-01-04", "reminder_id": "00000000-0000-4000-8000-000000001001", "todo_item_id": "900501", "todo_group_id": "900501"}}]}}
     ],
     "push": [
-      {"title": "Reminder about your to-do", "body": "Call the printer", "url": "/workspace/todo/2027-01-04/item/900601", "tag": "todo_reminder:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Reminder about your to-do", "body": "Call the printer", "url": "/workspace/todo/2027-01-04/item/900601", "tag": "todo_reminder:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [
-      {"title": "Reminder about your to-do", "body": "Call the printer", "url": "/workspace/todo/2027-01-04/item/900601", "tag": "todo_reminder:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Reminder about your to-do", "body": "Call the printer", "url": "/workspace/todo/2027-01-04/item/900601", "tag": "todo_reminder:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "handed_to_mac_app": [],
     "phone": [
@@ -1699,10 +1699,10 @@
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": {"text": "WEB-7 · Fix the login page", "title": "Reminder about your task"}, "itemType": 9, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"href": "/workspace/tasks/project/900201/task/900101", "kind": "task_reminder", "set_at": "2027-01-04T09:00:00Z", "preview": "WEB-7 · Fix the login page", "task_id": "900101", "remind_at": "2027-01-04T09:00:00Z", "project_id": "900201", "reminder_id": "00000000-0000-4000-8000-000000001001", "is_milestone": false, "milestone_id": ""}}]}}
     ],
     "push": [
-      {"title": "Reminder about your task", "body": "WEB-7 · Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_reminder:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Reminder about your task", "body": "WEB-7 · Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_reminder:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [
-      {"title": "Reminder about your task", "body": "WEB-7 · Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_reminder:00000000-0000-4000-8000-000000001001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Reminder about your task", "body": "WEB-7 · Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "task_reminder:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "handed_to_mac_app": [],
     "phone": [

@@ -74,7 +74,30 @@ class InboxDispatchTests(BaseAPITestCase):
         send = self._run(self._item(item_type=1))
         send.assert_called_once()
         self.assertEqual(send.call_args.kwargs["payload"]["title"], "Alice asked to join your team")
-        self.assertEqual(send.call_args.kwargs["payload"]["url"], "/workspace/inbox")
+        self.assertRegex(
+            send.call_args.kwargs["payload"]["url"], r"^/workspace/inbox/requests/\d+$"
+        )
+
+    def test_the_card_says_which_item_and_which_team(self):
+        # Another team may be open where it is clicked (MIP-4157).
+        self._sub(self.user2)
+        for item_type, tab in ((0, "activities"), (9, "activities"), (1, "requests")):
+            with self.subTest(item_type):
+                item = self._item(item_type=item_type)
+                item.item_body = None
+                item.team_id = "7b1f3a52-0000-4000-8000-000000000001"
+                payload = self._run(item).call_args.kwargs["payload"]
+                self.assertEqual(payload["url"], f"/workspace/inbox/{tab}/{item.item_id}")
+                self.assertEqual(payload["team_id"], item.team_id)
+
+    def test_a_card_for_the_mac_app_has_the_team_in_its_address(self):
+        payload = {"tag": "t", "title": "", "body": "", "url": "/workspace/inbox/x", "icon": None}
+        card = webpush_dispatch._card_of
+        self.assertEqual(card(payload, None)["url"], "/workspace/inbox/x")
+        payload["team_id"] = "team-1"
+        self.assertEqual(card(payload, None)["url"], "/workspace/inbox/x?team=team-1")
+        payload["url"] = "/workspace/a?b=1"
+        self.assertEqual(card(payload, None)["url"], "/workspace/a?b=1&team=team-1")
 
     def test_join_project_request_title(self):
         self._sub(self.user2)

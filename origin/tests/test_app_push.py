@@ -281,6 +281,9 @@ class SealTests(SimpleTestCase):
         self.assertEqual(group(f"{task}/comment/3"), group(f"{task}/comment/41"))
         self.assertEqual(group(f"{task}/comment/3"), group(task))
         self.assertNotEqual(group(f"{task}/comment/3"), group(f"{task}1/comment/3"))
+        inbox = group("/workspace/inbox")
+        self.assertEqual(group("/workspace/inbox/requests/1"), inbox)
+        self.assertEqual(group("/workspace/inbox/activities/2"), inbox)
 
     def test_the_longest_one_fits_what_apple_takes(self):
         # Four bytes a character, and the characters JSON writes longest.
