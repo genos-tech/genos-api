@@ -206,6 +206,13 @@ def _present(value) -> bool:
     return value is not None and str(value) not in ("", "0")
 
 
+def _chat_of_note(act):
+    """The chat a chat note belongs to. Its rows have no channel: the chat is in their meta."""
+    if getattr(act, "surface_type", None) != SURFACE_CHAT_NOTE:
+        return None
+    return (getattr(act, "meta", None) or {}).get("chatId")
+
+
 def _activity_targets(act) -> dict:
     """The routing ids a `muted_targets` entry could match against, read the
     way `_push_spec` reads them: through `getattr` and `meta`, never through
@@ -231,8 +238,14 @@ def _activity_targets(act) -> dict:
         # in meta instead (the only surface that has one).
         thread_root = meta.get("threadId")
 
+    # A task's comment, reaction, assignment and card are rows about a message, and it is the
+    # message that names the task (MIP-4150). Only a row about the task itself has it in meta.
+    task = meta.get("taskId")
+    if not _present(task) and message is not None:
+        task = getattr(message, "task_id", None)
+
     return {
-        "task": meta.get("taskId"),
+        "task": task,
         "note": meta.get("noteId"),
         "note_type": _NOTE_TYPE_BY_SURFACE.get(getattr(act, "surface_type", None)),
         "thread": thread_root,
@@ -284,7 +297,8 @@ def is_activity_muted(act, category: str | None = None) -> bool:
 
     Two independent lists are consulted:
       - `muted_chats` — the coarse per-chat bell, for channel-backed
-        activities (a mention/reaction/thread reply inside a muted chat).
+        activities (a mention/reaction/thread reply inside a muted chat) and
+        for the notes of that chat.
       - `muted_targets` — the fine per-object mute the thread, task and note
         headers write.
 
@@ -314,7 +328,8 @@ def is_activity_muted(act, category: str | None = None) -> bool:
     # have none) and `channel_id` is an ORM-only attribute the SimpleNamespace
     # activities in the tests don't carry.
     channel = getattr(act, "channel", None)
-    if channel is not None and _chat_muted(prefs, channel.id):
+    chat_id = channel.id if channel is not None else _chat_of_note(act)
+    if _present(chat_id) and _chat_muted(prefs, chat_id):
         return True
 
     entries = prefs.muted_targets or []

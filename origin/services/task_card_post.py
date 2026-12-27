@@ -53,7 +53,7 @@ from origin.models.chat.unified_models import Channel, ChannelKind, Message
 from origin.models.common.user_models import CustomUser
 from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.task_models import TaskMaster
-from origin.services import message_via, realtime_push, task_card
+from origin.services import message_via, realtime_push, task_card, v3_activity
 from origin.services.activity_suppression import activity_suppressed
 from origin.services.project_statuses import default_status_names, status_label
 
@@ -88,7 +88,8 @@ def _post(*, project, task_id, actor_id, body, body_text, metadata, self_assign)
         body=body,
         body_text=body_text,
         parent_id=None,
-        metadata=metadata,
+        # The open app of everybody in the project hears of the card live (MIP-4152).
+        metadata=v3_activity.with_quiet(metadata),
         self_assign=self_assign,
         # Made by AI (a connected app, a key, the assistant): the card is marked (MIP-3517).
         via=message_via.writer_via(),

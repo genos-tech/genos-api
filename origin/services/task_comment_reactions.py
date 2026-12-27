@@ -1,13 +1,14 @@
 """A reaction on a task comment: the rules the REST view and the agent's tool share (MIP-1562).
 
 The app reacts through the sockets handler `task_comment_reaction`, which calls
-`POST|DELETE /api/v2/task/comment/reaction/` and then announces the result to the project room
-(a "Task comment updated" refresh for everyone, and for a NEW reaction a live toast naming the
-comment's author). What is stored and what is told to the comment's author lives in the REST
-view; the room announcement lives only in the socket handler. So the REST route is a full
-equivalent for everything that persists (the `TaskCommentReactionFact` row, the author's feed
-row, their Web Push) and not for the live part: a reaction written any other way is announced to
-nobody unless its writer does it, as the comment tools do (`realtime_push`, MIP-1348).
+`POST|DELETE /api/v2/task/comment/reaction/` and then announces the result (a "Task comment
+updated" refresh for the project room, and for a NEW reaction the author's feed row, which the
+answer carries as `_v3_activities`, to the author's open app). What is stored and what is told to
+the comment's author lives in the REST view; the live part only in the socket handler. So the REST
+route is a full equivalent for everything that persists (the `TaskCommentReactionFact` row, the
+author's feed row, their Web Push) and not for the live part: a reaction written any other way is
+announced to nobody unless its writer does it, as the comment tools do (`realtime_push`,
+MIP-1348).
 
 This module holds the pieces both writers need and nothing else:
 
@@ -217,15 +218,17 @@ def delete_reactions(*, task_id, comment_id, user_id, emoji: str) -> list[int]:
 def add_reaction(*, team_id, task_id, comment_id, user_id, emoji: str) -> Added:
     """`store_reaction`, then what the agent's write owes the people it touches.
 
-    A new one is announced to the comment's author as the REST route announces, and the project
-    room is asked to refresh the comment list, as the socket handler would have. A repeat does
-    neither.
+    A new one is announced to the comment's author as the REST route announces, their open app is
+    told, and the project room is asked to refresh the comment list, as the socket handler would
+    have done. A repeat does none of it.
     """
     added = store_reaction(
         team_id=team_id, task_id=task_id, comment_id=comment_id, user_id=user_id, emoji=emoji
     )
     if added.created:
-        announce_reaction(task_id=task_id, comment_id=comment_id, emoji=emoji, actor_id=user_id)
+        realtime_push.push_activities(
+            announce_reaction(task_id=task_id, comment_id=comment_id, emoji=emoji, actor_id=user_id)
+        )
         realtime_push.push_task_comment(int(task_id), int(comment_id), realtime_push.EDITED)
     return added
 
