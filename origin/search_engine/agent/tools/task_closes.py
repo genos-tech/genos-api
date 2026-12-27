@@ -38,8 +38,11 @@ _CLOSED_AGAIN_LATER = Exists(
     )
 )
 
+_LAST_CLOSE = _CLOSE_ROW & Q(task__status="Closed") & ~Q(_CLOSED_AGAIN_LATER)
 # One row per finished task.
-CLOSE_Q = _CLOSE_ROW & Q(task__status="Closed", task__is_milestone=False) & ~Q(_CLOSED_AGAIN_LATER)
+CLOSE_Q = _LAST_CLOSE & Q(task__is_milestone=False)
+# One row per finished milestone: the last close of its own row (`milestone.task`).
+MILESTONE_CLOSE_Q = _LAST_CLOSE & Q(task__is_milestone=True)
 CREATED_Q = _CREATED_ROW & Q(task__is_milestone=False) & ~Q(task__status="Deleted")
 
 # What a throughput query scopes its base queryset to. Deliberately
