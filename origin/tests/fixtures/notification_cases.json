@@ -204,15 +204,6 @@
         "thread",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Project • Website",
@@ -252,15 +243,6 @@
         "thread",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude mentioned you in Project • Website",
@@ -292,15 +274,6 @@
         "thread",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Project • Website",
@@ -332,15 +305,6 @@
         "thread",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude mentioned you in Project • Website",
@@ -644,14 +608,6 @@
         "chat",
         "note"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "note"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Note",
@@ -679,14 +635,6 @@
         "chat",
         "note"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "note"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi mentioned you in Note",
@@ -722,14 +670,6 @@
         "chat",
         "note"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "note"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi left a comment",
@@ -815,15 +755,6 @@
         "thread",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi commented on a task",
@@ -1074,15 +1005,6 @@
       "why": "The chat shows it as unread. A report that should call you goes to your Inbox.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Someone • #Reports",
@@ -1098,15 +1020,6 @@
       "why": "It is bookkeeping. The report itself is in the chat.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Someone • #Reports",
@@ -1164,26 +1077,11 @@
         "thread",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "other_window": "two cards",
-        "mac_app": "two cards",
-        "silenced_in_genos_by": [
-          "task"
-        ],
-        "tracked_by": [
-          "MIP-4150",
-          "MIP-4151"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi reacted 👍",
           "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "card": {
           "title": "Aoi reacted 👍",
@@ -1281,14 +1179,6 @@
         "chat",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
@@ -1335,14 +1225,6 @@
         "chat",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
@@ -1373,14 +1255,6 @@
         "chat",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
@@ -1411,14 +1285,6 @@
         "chat",
         "task"
       ],
-      "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
@@ -1464,12 +1330,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude created task WEB-7 Fix the login page",
@@ -1498,12 +1358,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude made a change",
@@ -1532,12 +1386,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude commented on WEB-7",
@@ -1592,12 +1440,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude deleted a comment on WEB-7",
@@ -1626,12 +1468,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude created milestone Launch",
@@ -1660,12 +1496,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude set milestone Launch to ",
@@ -1694,12 +1524,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude deleted milestone Launch",
@@ -1959,12 +1783,6 @@
       "silenced_by": [
         "task"
       ],
-      "today": {
-        "silenced_in_genos_by": [],
-        "tracked_by": [
-          "MIP-4150"
-        ]
-      },
       "words": {
         "message": {
           "title": "Claude created 12 tasks",
@@ -1991,12 +1809,6 @@
       "on_at_first": true,
       "email": null,
       "silenced_by": [],
-      "today": {
-        "other_window": "two cards",
-        "tracked_by": [
-          "MIP-4151"
-        ]
-      },
       "words": {
         "message": {
           "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
@@ -2031,11 +1843,11 @@
         },
         "card": {
           "title": "Your AI answer is ready",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         },
         "phone": {
           "title": "Your AI answer is ready",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         }
       }
     },
@@ -2055,11 +1867,11 @@
         },
         "card": {
           "title": "Your AI answer didn't finish",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         },
         "phone": {
           "title": "Your AI answer didn't finish",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         }
       }
     },
@@ -2106,12 +1918,6 @@
         "chat"
       ],
       "after": "huddle_call.person",
-      "today": {
-        "mac_app": "nothing",
-        "tracked_by": [
-          "MIP-4153"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi · Missed huddle"
@@ -2175,12 +1981,6 @@
       "silenced_by": [
         "chat"
       ],
-      "today": {
-        "other_window": "two cards",
-        "tracked_by": [
-          "MIP-4151"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi · is calling you into Design"
@@ -2781,15 +2581,6 @@
       "why": "It comes on fixed days, and would call you every time.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",

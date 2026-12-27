@@ -614,12 +614,17 @@ class CompletionLinkTests(TaskWorld):
         task = self.make_task()
         self.ask(task_context=self.ctx(task))
         session = AgentSession.objects.get()
+
+        def generic(one):
+            return f"/workspace/genos?session={one.session_id}"
+
         with mock.patch.dict(settings.SEARCH_ENGINE, {PARITY_FLAG: False}):
-            self.assertEqual(self.link(session), "/workspace/genos")
+            self.assertEqual(self.link(session), generic(session))
         plain = AgentSession.objects.create(team_id=session.team_id, user_id=session.user_id)
-        self.assertEqual(self.link(plain), "/workspace/genos")
+        self.assertEqual(self.link(plain), generic(plain))
         self.assertEqual(self.link(None), "/workspace/genos")
         TaskMaster.objects.filter(pk=task.pk).update(is_deleted=True)
+        # The conversation about it is not shown any more either.
         self.assertEqual(self.link(session), "/workspace/genos")
 
 

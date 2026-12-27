@@ -11,7 +11,7 @@ from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from origin.models.chat.unified_models import Activity
+from origin.models.chat.unified_models import Activity, Message
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMembers
 from origin.models.common.usage_models import ModelUsageCounter
@@ -277,7 +277,10 @@ class RunTests(_Repeats):
             self.captureOnCommitCallbacks(execute=True),
         ):
             self.run_at("2026-12-25")
-        self.assertEqual(Activity.objects.filter(recipient=self.user2).count(), 1)
+        row = Activity.objects.get(recipient=self.user2)
+        self.assertIs(row.meta["quiet"], True)  # The open app keeps quiet too (MIP-4152).
+        card = Message.objects.get(task_id=row.meta.get("taskId") or row.message.task_id)
+        self.assertIs(card.metadata["quiet"], True)  # For the others in the project.
         push.assert_not_called()
         mail.assert_not_called()
 
