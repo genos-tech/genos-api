@@ -98,6 +98,12 @@ TELLS = re.compile(
 )
 ROWS = {"Activity", "EmailNotificationEvent", "InboxItems", "InboxItemsSerializer"}
 NOT_IN_THE_LIST = {
+    "search_engine/agent_views.py:_stream_ndjson()": "The whole answer of the AI: ai_answer_done "
+    "and ai_answer_failed start at its last step.",
+    "services/huddle_notices.py:_end_ring()": "Replaces the card of a call that is over: "
+    "test_huddle_notices.py.",
+    "services/huddle_notices.py:_send_ring()": "Also the card of a call that is quiet for the "
+    "person: test_huddle_notices.py.",
     "services/webpush_dispatch.py:_show_in_app()": "The Mac app shows a push of its browser: "
     "test_linked_app.py.",
     "services/webpush_dispatch.py:_ring_first()": "The iPhone's own call screen: "
@@ -106,39 +112,58 @@ NOT_IN_THE_LIST = {
 }
 
 
-def places_that_tell() -> dict[str, int]:
-    """`{"services/pr_needs_you.py:write_pr_notice": line}`: every function that sends a push or an
-    email, or files a row of the Activity feed or of the Inbox."""
-    found = {}
+def places_that_tell() -> list[tuple[str, str, range]]:
+    """`("services/pr_needs_you.py", "write_pr_notice()", lines)`: every call that sends a push or an
+    email, or files a row of the Activity feed or of the Inbox. A helper of one file (`_notify`)
+    that does it is no place of its own: each call of it is one."""
 
-    def is_telling(call: ast.Call) -> bool:
+    def called(call: ast.Call) -> str | None:
         fn = call.func
         if isinstance(fn, ast.Name):
-            return bool(TELLS.match(fn.id)) or fn.id in ROWS
+            return fn.id
         if not isinstance(fn, ast.Attribute):
-            return False
-        if TELLS.match(fn.attr):
-            return True
+            return None
         owner = fn.value.value if isinstance(fn.value, ast.Attribute) else None
-        return fn.attr.endswith("create") and isinstance(owner, ast.Name) and owner.id in ROWS
+        if fn.attr.endswith("create") and isinstance(owner, ast.Name) and owner.id in ROWS:
+            return owner.id
+        return fn.attr
 
-    def walk(node, name, path):
+    def only_reads(call: ast.Call) -> bool:
+        return called(call) == "InboxItemsSerializer" and not any(
+            word.arg == "data" for word in call.keywords
+        )
+
+    def calls(node, name=""):
         for child in ast.iter_child_nodes(node):
             inner = name
             if isinstance(child, (ast.FunctionDef, ast.ClassDef)) and "()" not in name:
                 inner = f"{name}.{child.name}".lstrip(".")
                 if isinstance(child, ast.FunctionDef):
                     inner += "()"
-            if isinstance(child, ast.Call) and name and is_telling(child):
-                found.setdefault(f"{path}:{name}", child.lineno)
-            walk(child, inner, path)
+            if isinstance(child, ast.Call) and name and not only_reads(child):
+                yield name, called(child) or "", range(child.lineno, child.end_lineno + 1)
+            yield from calls(child, inner)
 
+    found = []
     for file in ORIGIN.rglob("*.py"):
         path = file.relative_to(ORIGIN)
-        if not set(path.parts) & set(ELSEWHERE):
-            source = file.read_text()
-            if "push" in source or "enqueue_email" in source or any(row in source for row in ROWS):
-                walk(ast.parse(source), "", path)
+        if set(path.parts) & set(ELSEWHERE):
+            continue
+        source = file.read_text()
+        if not ("push" in source or "enqueue_email" in source or any(r in source for r in ROWS)):
+            continue
+        all_calls, helpers, seen = list(calls(ast.parse(source))), set(), -1
+        while seen != len(helpers):
+            seen = len(helpers)
+            tell = [
+                (name, what, lines)
+                for name, what, lines in all_calls
+                if (what in ROWS | helpers or TELLS.match(what))
+                and f"{path}:{name}" not in NOT_IN_THE_LIST
+            ]
+            names = {name.removesuffix("()").rpartition(".")[2] for name, _, _ in tell}
+            helpers |= {n for n in names if n.startswith("_") and not n.startswith("__")}
+        found += [(str(path), name, lines) for name, _, lines in tell]
     return found
 
 
@@ -182,12 +207,13 @@ class NotificationCaseTests(NotificationWorld):
 
     @staticmethod
     def _note_calls(ran: set):
+        """`ran`: the file and line of every call made in `origin`."""
+
         def note(frame, what, _):
-            if what == "call":
-                file = frame.f_code.co_filename
+            if what == "call" and (by := frame.f_back):
+                file = by.f_code.co_filename
                 if file.startswith(str(ORIGIN)):
-                    name = frame.f_code.co_qualname.split(".<locals>")[0]
-                    ran.add(f"{file[len(str(ORIGIN)) + 1 :]}:{name}()")
+                    ran.add((file[len(str(ORIGIN)) + 1 :], by.f_lineno))
 
         return note
 
@@ -197,6 +223,8 @@ class NotificationCaseTests(NotificationWorld):
             settings = dict(prefs.pop("category_settings", {}))
             if switch and not case.get("on_at_first", True):
                 settings.setdefault(case["switch"], True)
+            if switch and not case.get("email_at_first", True):
+                settings.setdefault(f"email:{case['email']}", True)
             if settings or prefs:
                 self.chooses(category_settings=settings, **prefs)
             for step in before:
@@ -251,7 +279,11 @@ class NotificationCaseTests(NotificationWorld):
         self.each(check)
         sys.setprofile(None)
         self.assertEqual(
-            sorted(set(places_that_tell()) - ran - set(NOT_IN_THE_LIST)),
+            sorted(
+                f"{path}:{lines[0]} {name}"
+                for path, name, lines in places_that_tell()
+                if not any((path, line) in ran for line in lines)
+            ),
             [],
             "\nThese tell a person something, and no case makes them do it. Add an event to "
             "notification_events.py and its case to the list.\n",
@@ -277,6 +309,8 @@ class NotificationCaseTests(NotificationWorld):
             out = self.out(case, switch=False)
             if {bool(out.push), bool(out.phone)} != {case["on_at_first"]}:
                 found["at first"] = out.push + out.phone
+            if out.email and not case.get("email_at_first", True):
+                found["email at first"] = out.email
             if case["email"]:
                 off = {f"email:{case['email']}": False}
                 if mails := self.out(case, category_settings=off).email:

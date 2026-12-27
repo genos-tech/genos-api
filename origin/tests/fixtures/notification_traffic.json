@@ -514,7 +514,9 @@
     "phone": [
       {"title": "Aoi", "subtitle": "", "body": "Can you look at this?", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021", "category": "chats", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011", "reply": {"chat": "00000000-0000-4000-8000-000000000021"}}
     ],
-    "email": []
+    "email": [
+      {"category": "chats", "title": "Aoi", "body": "Can you look at this?", "url": "/workspace/chat/dm/00000000-0000-4000-8000-000000000021"}
+    ]
   },
   "message_in_group.person": {
     "live": [
@@ -529,7 +531,9 @@
     "phone": [
       {"title": "Aoi in Design", "subtitle": "", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022", "category": "chats", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011", "reply": {"chat": "00000000-0000-4000-8000-000000000022"}}
     ],
-    "email": []
+    "email": [
+      {"category": "chats", "title": "Aoi in Design", "body": "Can you look at this?", "url": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"}
+    ]
   },
   "message_in_multi_person_chat.person": {
     "live": [
@@ -544,7 +548,9 @@
     "phone": [
       {"title": "Aoi in a chat", "subtitle": "", "body": "Can you look at this?", "url": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023", "category": "chats", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011", "reply": {"chat": "00000000-0000-4000-8000-000000000023"}}
     ],
-    "email": []
+    "email": [
+      {"category": "chats", "title": "Aoi in a chat", "body": "Can you look at this?", "url": "/workspace/chat/mdm/00000000-0000-4000-8000-000000000023"}
+    ]
   },
   "message_in_project_chat.person": {
     "live": [
@@ -558,7 +564,9 @@
     "phone": [
       {"title": "Aoi in Website", "subtitle": "", "body": "Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024", "category": "chats", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011", "reply": {"chat": "00000000-0000-4000-8000-000000000024"}}
     ],
-    "email": []
+    "email": [
+      {"category": "chats", "title": "Aoi in Website", "body": "Can you look at this?", "url": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"}
+    ]
   },
   "message.self": {
     "live": [
@@ -1268,6 +1276,60 @@
     ],
     "email": [
       {"category": "inbox", "title": "Aoi is requesting ownership of Acme", "body": "", "url": "/workspace/inbox"}
+    ]
+  },
+  "ownership_given.person": {
+    "live": [
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": []}}
+    ],
+    "push": [
+      {"title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+    ],
+    "push_while_in_genos": [],
+    "handed_to_mac_app": [
+      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+    ],
+    "phone": [
+      {"title": "You are now the owner of Acme", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+    ],
+    "email": [
+      {"category": "inbox", "title": "You are now the owner of Acme", "body": "", "url": "/workspace/inbox"}
+    ]
+  },
+  "ownership_declined.person": {
+    "live": [
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": []}}
+    ],
+    "push": [
+      {"title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+    ],
+    "push_while_in_genos": [],
+    "handed_to_mac_app": [
+      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+    ],
+    "phone": [
+      {"title": "Your ownership request for Acme was declined", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+    ],
+    "email": [
+      {"category": "inbox", "title": "Your ownership request for Acme was declined", "body": "", "url": "/workspace/inbox"}
+    ]
+  },
+  "ownership_taken.person": {
+    "live": [
+      {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [], "itemType": 5, "isRead": true, "requestStatus": "approved", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": "00000000-0000-4000-8000-000000000002", "sender": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "avatarImgPath": null}, "itemOptionals": {"kind": "team_ownership_claim", "deadline": "2027-01-04T09:00:00Z", "team_name": "Acme", "owner_id_at_request": "00000000-0000-4000-8000-000000000001"}}]}}
+    ],
+    "push": [
+      {"title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "tag": "inbox:00000000-0000-4000-8000-000000000001", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+    ],
+    "push_while_in_genos": [],
+    "handed_to_mac_app": [
+      {"tag": "inbox:00000000-0000-4000-8000-000000000001", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox", "icon": null, "messageId": null}
+    ],
+    "phone": [
+      {"title": "Ownership of Acme was transferred to a team editor", "subtitle": "", "body": "", "url": "/workspace/inbox", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
+    ],
+    "email": [
+      {"category": "inbox", "title": "Ownership of Acme was transferred to a team editor", "body": "", "url": "/workspace/inbox"}
     ]
   },
   "team_connection_request.person": {

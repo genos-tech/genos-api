@@ -16,6 +16,7 @@ from origin.middleware.current_user import acting_as
 from origin.models.chat.todo_models import ToDoGroup, ToDoItem, ToDoItemReminder
 from origin.models.chat.unified_models import Flag, MessageReminder
 from origin.models.common.api_key_models import ApiKey
+from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import ExternalGrant, TeamConnection, TeamMembers
 from origin.models.common.trial_models import CoreTrial
 from origin.models.note.task_note_models import TaskNoteMaster
@@ -36,6 +37,7 @@ from origin.services import (
     first_month_trial_notices,
     mcp_notice,
     message_reminders,
+    ownership_claim,
     pr_needs_you,
     schedule_delivery,
     task_reminders,
@@ -418,21 +420,30 @@ def _connection_of_claude(w):
 
 
 def _app_did(w, notice):
-    mcp_notice.notify_credential_event(
-        credential=_connection_of_claude(w), notice=notice, tool_name="tool"
-    )
+    """The app did something with a tool: what `views/public/mcp/views.py` calls after it."""
+    with mock.patch.object(mcp_notice, "build_notice", return_value=notice):
+        mcp_notice.notify_owner(
+            user=w.mika,
+            team_id=str(TEAM),
+            credential=_connection_of_claude(w),
+            tool_name="tool",
+            args={},
+            payload={},
+        )
 
 
 def _action_event(verb, kind, switch):
     @event(f"{switch}.own_app")
     def _(w):
+        app = _connection_of_claude(w)
         if verb == "refused":
             notice = mcp_notice.refusal_burst_notice(25, 60)
         elif verb == "connected":
-            notice = mcp_notice.connected_notice(_connection_of_claude(w), action="connected")
+            notice = mcp_notice.connected_notice(app, action="connected")
         else:
-            notice = mcp_notice.Notice(verb, kind, 1, [_item(kind, verb)])
-        _app_did(w, notice)
+            _app_did(w, mcp_notice.Notice(verb, kind, 1, [_item(kind, verb)]))
+            return
+        mcp_notice.notify_credential_event(credential=app, notice=notice, tool_name="tool")
 
 
 for (_verb, _kind), _switch in ai_app_switches.ACTIONS.items():
@@ -570,6 +581,57 @@ def _(w):
         "/api/v2/team/ownership-claim/request/", {"team_id": str(TEAM)}, format="json"
     )
     w.assertEqual(answer.status_code, 201, answer.content)
+
+
+def _claim(w, owner, editor):
+    """`editor` asked long ago for the ownership of the team of `owner`."""
+    w.team.owner = owner
+    w.team.save(update_fields=["owner"])
+    for person, role in ((owner, "owner"), (editor, "editor")):
+        TeamMembers.objects.filter(team=w.team, attendee=person).update(member_role=role)
+    asked = timezone.now() - timedelta(days=90)
+    item = InboxItems.objects.create(
+        team=w.team,
+        sender=editor,
+        receiver=owner,
+        item_type=ownership_claim.ITEM_TYPE_OWNERSHIP_CLAIM,
+        item_body=[],
+        item_optionals=ownership_claim.claim_optionals(
+            team_name=w.team.team_name, owner_id=owner.pk, deadline=asked + timedelta(days=30)
+        ),
+        request_status="pending",
+    )
+    InboxItems.objects.filter(pk=item.pk).update(ts_created_at=asked)
+    return item
+
+
+def _answer_the_claim(w, decision):
+    item = _claim(w, owner=w.aoi, editor=w.mika)
+    answer = w.as_(w.aoi).post(
+        "/api/v2/team/ownership-claim/respond/",
+        {"item_id": item.pk, "decision": decision},
+        format="json",
+    )
+    w.assertEqual(answer.status_code, 200, answer.content)
+
+
+@event("ownership_given.person")
+def _(w):
+    _answer_the_claim(w, "approve")
+
+
+@event("ownership_declined.person")
+def _(w):
+    _answer_the_claim(w, "reject")
+
+
+@event("ownership_taken.person")
+def _(w):
+    item = _claim(w, owner=w.mika, editor=w.aoi)
+    answer = w.as_(w.aoi).post(
+        "/api/v2/team/ownership-claim/finalize/", {"item_id": item.pk}, format="json"
+    )
+    w.assertEqual(answer.status_code, 200, answer.content)
 
 
 @event("team_connection_request.person")

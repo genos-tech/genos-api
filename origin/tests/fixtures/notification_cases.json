@@ -6,7 +6,7 @@
     "shows: the pattern in `patterns`. differs: the places with another answer. Silence always has a reason (why).",
     "today: where the code still does something else than it should, and the tasks that will change it. The tests hold it to that; when the task is done, delete the entry.",
     "ask: no answer yet. Ken decides; until then the code stays as it is.",
-    "switch: what turns it off in Settings. silenced_by: what silences it when muted. words: recorded by the tests.",
+    "switch: what turns it off in Settings. on_at_first, email_at_first: false where a person has to switch it on. silenced_by: what silences it when muted. words: recorded by the tests.",
     "To add or change a case: README.md of genos-api, Notifications."
   ],
   "places": {
@@ -1070,7 +1070,8 @@
       "shows": "everywhere",
       "switch": "chats",
       "on_at_first": true,
-      "email": null,
+      "email": "chats",
+      "email_at_first": false,
       "silenced_by": [
         "chat"
       ],
@@ -1098,7 +1099,8 @@
       "shows": "everywhere",
       "switch": "chats",
       "on_at_first": true,
-      "email": null,
+      "email": "chats",
+      "email_at_first": false,
       "silenced_by": [
         "chat"
       ],
@@ -1126,7 +1128,8 @@
       "shows": "everywhere",
       "switch": "chats",
       "on_at_first": true,
-      "email": null,
+      "email": "chats",
+      "email_at_first": false,
       "silenced_by": [
         "chat"
       ],
@@ -1154,7 +1157,8 @@
       "shows": "everywhere",
       "switch": "chats",
       "on_at_first": true,
-      "email": null,
+      "email": "chats",
+      "email_at_first": false,
       "silenced_by": [
         "chat"
       ],
@@ -2602,6 +2606,90 @@
         },
         "phone": {
           "title": "Aoi is requesting ownership of Acme",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_given.person",
+      "what": "The owner gives you the team you asked for",
+      "shows": "everywhere",
+      "today": {
+        "in_genos": "nothing",
+        "other_team": "nothing",
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4158"
+        ]
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "You are now the owner of Acme",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "You are now the owner of Acme",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_declined.person",
+      "what": "The owner declines your request to become the owner",
+      "shows": "everywhere",
+      "today": {
+        "in_genos": "nothing",
+        "other_team": "nothing",
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4158"
+        ]
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "Your ownership request for Acme was declined",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Your ownership request for Acme was declined",
+          "opens": "/workspace/inbox"
+        }
+      }
+    },
+    {
+      "id": "ownership_taken.person",
+      "what": "Somebody becomes the owner of your team, because the owner did not answer",
+      "shows": "everywhere",
+      "today": {
+        "in_genos": "nothing",
+        "other_team": "nothing",
+        "phone_while_in_genos": "notification",
+        "phone_while_in_other_team": "notification",
+        "tracked_by": [
+          "MIP-4158"
+        ]
+      },
+      "switch": "inbox",
+      "on_at_first": true,
+      "email": "inbox",
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "Ownership of Acme was transferred to a team editor",
+          "opens": "/workspace/inbox"
+        },
+        "phone": {
+          "title": "Ownership of Acme was transferred to a team editor",
           "opens": "/workspace/inbox"
         }
       }
