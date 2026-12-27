@@ -9,6 +9,7 @@ counts are ceilings: the shared path may cost less, never more.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from unittest import mock
 
 from django.db import connection
@@ -31,6 +32,7 @@ from origin.search_engine.quota import TASK_CREATE_KEY
 from origin.services.archive import ARCHIVED_MESSAGE
 from origin.services.milestone_service import create_milestone
 from origin.tests.test_base import BaseAPITestCase
+from origin.views.public.v1_views import _next_month_start
 
 WEB = "/api/v2/task/"
 PUBLIC = "/api/public/v1/tasks/"
@@ -217,10 +219,45 @@ class MonthlyLimitTests(_Paths):
                 str(caught.exception),
                 "You've created all 0 tasks for this month. Upgrade your plan to keep going.",
             )
+            # The public API: the app's answer, and when the count starts over (MIP-4115).
+            public = self.public()
+            self.assertEqual(public.status_code, 429)
+            self.assertEqual({**res.data, "resets_at": public.data["resets_at"]}, public.data)
+            self.assertNotIn("Retry-After", public)
             self.assertEqual(self.made(), 0)
-            # The public API neither asks about the limit nor counts.
-            self.assertEqual(self.public().status_code, 201)
         self.assertEqual(self.used(), 0)
+        self.assertEqual(Message.objects.filter(channel=self.channel).count(), 0)
+
+    def test_the_public_api_at_the_last_task(self):
+        with mock.patch(LIMIT, return_value=1):
+            self.assertEqual(self.public().status_code, 201)
+            refused = self.public()
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual((refused.data["used"], refused.data["limit"]), (1, 1))
+        self.assertEqual((self.made(), self.used()), (1, 1))
+
+    def test_the_public_api_on_a_plan_without_a_limit(self):
+        with mock.patch(LIMIT, return_value=None):
+            self.assertEqual(self.public().status_code, 201)
+        self.assertEqual(self.used(), 1)
+
+    def test_the_public_api_says_a_wrong_request_before_the_limit(self):
+        with mock.patch(LIMIT, return_value=0):
+            self.assertEqual(self.public(status="banana").status_code, 400)
+            self.assertEqual(self.public(title="").status_code, 400)
+            self.assertEqual(self.public(project_id=99999999).status_code, 404)
+
+    def test_resets_at_is_the_first_of_next_month_utc(self):
+        for now, expected in (
+            ("2026-12-31T23:59:59+00:00", "2027-01-01T00:00:00+00:00"),
+            ("2027-01-01T00:00:00+00:00", "2027-02-01T00:00:00+00:00"),
+            ("2027-01-31T12:00:00+00:00", "2027-02-01T00:00:00+00:00"),
+        ):
+            with (
+                self.subTest(now=now),
+                mock.patch("django.utils.timezone.now", return_value=datetime.fromisoformat(now)),
+            ):
+                self.assertEqual(_next_month_start(), expected)
 
     def test_what_is_counted(self):
         self.assertEqual(self.web().status_code, 201)
@@ -228,12 +265,13 @@ class MonthlyLimitTests(_Paths):
         self.tool()
         self.assertEqual(self.used(), 2)
         self.public()
-        self.assertEqual(self.used(), 2)
+        self.assertEqual(self.used(), 3)
         self.assertEqual(self.web(is_init_task=True).status_code, 201)
-        self.assertEqual(self.used(), 3)  # the form's scaffold row is a create
+        self.assertEqual(self.used(), 4)  # the form's scaffold row is a create
         self.assertEqual(self.web(status="banana").status_code, 400)
         self.assertEqual(self.web(title=None).status_code, 400)
-        self.assertEqual(self.used(), 3)  # a refused create costs nothing
+        self.assertEqual(self.public(status="banana").status_code, 400)
+        self.assertEqual(self.used(), 4)  # a refused create costs nothing
 
 
 class PlaceTests(_Paths):
@@ -387,7 +425,8 @@ class AfterTheRowTests(_Paths):
 
 class QueryCountTests(_Paths):
     #: What each create cost before the shared path (2026-12-27, main c83d6230). The tool and the
-    #: public API: one more, the savepoint that keeps a task and its people together.
+    #: public API: one more, the savepoint that keeps a task and its people together. The public API
+    #: has three more since it checks and counts the monthly limit (MIP-4115).
     CEILING = {
         "web plain": 49,
         "web milestone": 61,
@@ -398,7 +437,7 @@ class QueryCountTests(_Paths):
         "tool milestone": 52,
         "tool parent in milestone": 62,
         "tool parent": 60,
-        "public": 44,
+        "public": 47,
     }
 
     def test_no_create_costs_more_than_before(self):
