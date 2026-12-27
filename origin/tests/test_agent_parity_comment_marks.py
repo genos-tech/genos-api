@@ -243,6 +243,22 @@ class ReactionTwinTests(MarksBase):
             {"rows": {"Activity": 1}, "emails": 0, "pushes": {"schedule_push_for_activities": 1}},
         )
 
+    def test_the_authors_open_app_is_told_of_a_new_reaction_once(self):
+        """The app's reactions go live through sockets, which reads the row from the answer; a
+        tool has nobody to relay it (MIP-4151)."""
+        comment = self.comment()
+        with _Pushes(), mock.patch.object(realtime_push, "push_activities") as live:
+            self.mark(comment, reaction="👍")
+            self.mark(comment, reaction="👍")
+        live.assert_called_once()
+        told = [str(a.recipient_id) for a in live.call_args.args[0]]
+        self.assertEqual(told, [str(self.user2.id)])
+
+        answer = self.ui_react(comment, "🎉")
+        self.assertEqual(
+            [row["recipientUserId"] for row in answer.data["_v3_activities"]], [str(self.user2.id)]
+        )
+
     def test_a_second_reaction_takes_the_next_counter_as_the_app_does(self):
         by_tool, by_ui = self.comment(), self.comment()
         with _Pushes():

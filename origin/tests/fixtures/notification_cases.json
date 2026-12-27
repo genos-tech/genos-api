@@ -1264,14 +1264,9 @@
         "task"
       ],
       "today": {
-        "other_window": "two cards",
-        "mac_app": "two cards",
-        "silenced_in_genos_by": [
-          "task"
-        ],
+        "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4151",
           "MIP-4154"
         ]
       },
@@ -1279,7 +1274,7 @@
         "message": {
           "title": "Aoi reacted 👍",
           "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "card": {
           "title": "Aoi reacted 👍",
@@ -2177,10 +2172,8 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
-        "other_window": "two cards",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4151",
           "MIP-4154"
         ]
       },
@@ -2362,12 +2355,6 @@
       "silenced_by": [
         "chat"
       ],
-      "today": {
-        "other_window": "two cards",
-        "tracked_by": [
-          "MIP-4151"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi · is calling you into Design"

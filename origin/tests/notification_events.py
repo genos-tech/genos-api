@@ -300,7 +300,7 @@ def _(w):
 @event("task_comment_reaction.person")
 def _(w):
     w.quietly(lambda: w.comments(w.mika, LOOK))
-    w.relay_task_reaction(
+    w.relay(
         w.as_(w.aoi).post(
             "/api/v2/task/comment/reaction/",
             {"task_id": TASK, "comment_id": 1, "reaction_emoji": "👍"},

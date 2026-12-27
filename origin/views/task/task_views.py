@@ -3411,11 +3411,12 @@ class TaskCommentReactionView(AuthenticatedAPIView):
             user_id=request.user.id,
             emoji=emoji,
         )
+        activities = []
         if added.created:
             # Mirror the reaction onto the v3 PM comment message so the comment author gets an
             # activity-feed row + web push. The legacy TaskCommentReactionFact alone writes NO v3
             # activity, so reacting to a task comment used to notify nobody.
-            task_comment_reactions.announce_reaction(
+            activities = task_comment_reactions.announce_reaction(
                 task_id=task.task_id,
                 comment_id=comment_id,
                 emoji=emoji,
@@ -3429,6 +3430,9 @@ class TaskCommentReactionView(AuthenticatedAPIView):
                 # returns the body of any 2xx alike: this is what it reads to announce a live toast
                 # for a NEW reaction only (MIP-1595). Additive; the row's own keys are unchanged.
                 "created": added.created,
+                # The author's feed row, which the handler sends to their open app (MIP-4151):
+                # the same contract as a comment's. Empty when nobody is to be told.
+                "_v3_activities": activities_wire_for_recipients(activities) if activities else [],
             },
             status=status.HTTP_201_CREATED if added.created else status.HTTP_200_OK,
         )
