@@ -11,21 +11,25 @@ that ended. The time of a connection that no row tells of is still counted, once
 (`huddle_connections`).
 
 **Locks.** Every write takes the huddle's row first, so events and joins of one huddle queue up. Who
-needs several huddles takes them in the order of their ids. The team's month (`HuddleUsage`) comes
-last, for the moment it takes to add to it. LiveKit is never called while a lock is held.
+needs several huddles takes them in the order of their ids. The months (`HuddleUsage`,
+`HuddleStarterUsage`) come last, for the moment it takes to add to them. LiveKit is never called while a lock is held.
 
 **One call at a time (MIP-3552).** Whoever comes into a call is put out of the one they came into
 before, in any chat.
 
-**Minutes (MIP-3552).** The time of a connection is added to its team's month when it ends, in the
-same transaction, as LiveKit bills it: whole seconds rounded up, and at least
-`livekit.LEAST_SECONDS` (MIP-3657). At the limit nobody new gets in; `huddle_repair` ends the calls
-of a team that is clearly over it, and a call that has run too long. The limit can differ by plan,
-and a second one is for all teams together (MIP-3553). Who comes in more often than
+**Minutes (MIP-3552, MIP-4074).** The time of a connection is added, when it ends and in the same
+transaction, to the month of the person who started the call, whoever's connection it is, and to the
+month of its team. As LiveKit bills it: whole seconds rounded up, and at least
+`livekit.LEAST_SECONDS` (MIP-3657). The starter's plan limits theirs (`quota.get_huddle_minutes`), in
+all their teams together; the teams' months added up are the total of Genos (MIP-3553). At a limit
+nobody new gets in; `huddle_repair` ends the calls that are clearly over one, and a call that has run
+too long. Who comes in more often than
 `livekit.MAX_CONNECTIONS_A_MINUTE` is put out, and gets no token until that minute is over.
 
-**Starting needs a paid plan (MIP-4071).** The plan of the person who starts decides, not the team's.
-Whoever comes into a call that somebody is in may be on any plan.
+**Starting needs a paid plan (MIP-4071).** The plan of the person who starts decides. Whoever comes
+into a call that somebody is in may be on any plan. Who asked while nobody was in and then comes in
+first is the starter (`Huddle.starter`); after a break of a minute it is still the call of before
+(`_whose_call`).
 
 **Losing access ends the call (MIP-3531).** Every path that takes access away calls one of the
 functions under "Taking people out", next to its genos-sockets push and never inside it: that push
@@ -68,10 +72,12 @@ from origin.models.chat.huddle_models import (
     ROOM_PREFIX,
     Huddle,
     HuddleParticipant,
+    HuddleStarterUsage,
     HuddleUsage,
 )
 from origin.models.chat.unified_models import Channel, ChannelDirectPair, ChannelKind
 from origin.models.common.team_models import TeamMaster
+from origin.models.common.user_models import CustomUser
 from origin.services import (
     block_effects,
     huddle_connections,
@@ -357,50 +363,59 @@ def total_seconds_this_month() -> int:
     return sum(max(0, seconds or 0) for seconds in both)
 
 
-def seconds_this_month(team_ids) -> dict:
-    """`{team id: seconds}`: the time people spent in each team's huddles this month (UTC), added up
-    per person, with the calls that are running now.
+def seconds_this_month(starter_ids) -> dict:
+    """`{user id: seconds}`: the time everybody spent this month (UTC) in the huddles each of these people
+    started, in any team, with the calls that are running now.
 
     One statement, so somebody who leaves meanwhile is counted once: as running or as finished."""
     since = month_start()
-    finished = HuddleUsage.objects.filter(team_id=OuterRef("team_id"), month=since.date())
+    finished = HuddleStarterUsage.objects.filter(starter_id=OuterRef("pk"), month=since.date())
     running = (
         HuddleParticipant.objects.filter(
-            present=True, huddle__team_id=OuterRef("team_id"), huddle__ended_at__isnull=True
+            present=True, huddle__starter_id=OuterRef("pk"), huddle__ended_at__isnull=True
         )
-        .values("huddle__team_id")
+        .values("huddle__starter_id")
         .annotate(total=_running_seconds(since))
     )
-    teams = TeamMaster.objects.filter(team_id__in=team_ids).values_list(
-        "team_id", Subquery(finished.values("seconds")), Subquery(running.values("total"))
+    people = CustomUser.objects.filter(pk__in=starter_ids).values_list(
+        "pk", Subquery(finished.values("seconds")), Subquery(running.values("total"))
     )
     return {
-        team_id: (done or 0) + max(0, int(now_in.total_seconds()) if now_in else 0)
-        for team_id, done, now_in in teams
+        user_id: (done or 0) + max(0, int(now_in.total_seconds()) if now_in else 0)
+        for user_id, done, now_in in people
     }
 
 
-def minutes_of(team) -> int:
-    """The minutes this team may use in a month: its plan's own number, or the one for every team."""
-    by_plan = settings.HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN
-    minutes = settings.HUDDLES_TEAM_MONTHLY_MINUTES
-    if not by_plan:
-        return minutes
+def minutes_of(user_id) -> int | None:
+    """The minutes a month in the huddles this person starts, by their plan. None = unlimited."""
     from origin.search_engine import quota  # noqa: PLC0415 - search_engine is heavy
 
-    return by_plan.get(quota.get_team_tier(team), minutes)
+    return quota.get_huddle_minutes(str(user_id))
 
 
-def _check_minutes(team) -> None:
-    limit = minutes_of(team)
-    if seconds_this_month([team.pk]).get(team.pk, 0) >= limit * 60:
+def _has_minutes(starter_id) -> bool:
+    """Has this person minutes left? A call nobody is known to have started has no limit but the total."""
+    if starter_id is None:
+        return True
+    limit = minutes_of(starter_id)
+    return limit is None or seconds_this_month([starter_id]).get(starter_id, 0) < limit * 60
+
+
+def _check_minutes(starter_id, user) -> None:
+    if not _has_minutes(starter_id):
+        mine = starter_id == user.pk
+        if mine and not can_start(user.pk):
+            raise _needs_plan()
+        # The code is the total's: the apps from before this rule say of it that the minutes are used up
+        # and when new ones come, and of `huddle_minutes_used` that the TEAM used them.
+        whose = (
+            "You have used your" if mine else "The person who started this huddle has used their"
+        )
         raise HuddleRefused(
-            "huddle_minutes_used",
-            "This team has used its huddle minutes for this month."
-            if limit
-            else "This team's plan has no huddle minutes.",
+            "huddle_total_minutes_used",
+            f"{whose} huddle minutes for this month. New ones come on the 1st (UTC).",
             403,
-            monthlyMinutes=limit,
+            minutesOf="you" if mine else "starter",
         )
     if total_seconds_this_month() >= settings.HUDDLES_TOTAL_MONTHLY_MINUTES * 60:
         raise HuddleRefused(
@@ -410,23 +425,26 @@ def _check_minutes(team) -> None:
         )
 
 
-def teams_whose_calls_end(team_ids) -> set:
-    """Those of these teams that are so far over their minutes that their running calls end: all of
-    them when it is the total. A little later than nobody new gets in, so that a call is not cut on
-    the exact minute."""
+def huddles_over_their_minutes(starters: dict) -> set:
+    """Of `{huddle id: who started it}`, those that end: that person is so far over their minutes, or
+    everybody together over the total. A little later than nobody new gets in, so that a call is not cut
+    on the exact minute."""
 
     def over(seconds, minutes):
         return seconds * 100 >= minutes * 60 * settings.HUDDLES_END_CALLS_AT_PERCENT
 
-    if over(total_seconds_this_month(), settings.HUDDLES_TOTAL_MONTHLY_MINUTES):
-        return set(team_ids)
-    used = seconds_this_month(team_ids)
-    return {t.pk for t in TeamMaster.objects.filter(pk__in=used) if over(used[t.pk], minutes_of(t))}
+    if not starters or over(total_seconds_this_month(), settings.HUDDLES_TOTAL_MONTHLY_MINUTES):
+        return set(starters)
+    used = seconds_this_month({user_id for user_id in starters.values() if user_id})
+    limits = {user_id: minutes_of(user_id) for user_id in used}
+    ended = {u for u, limit in limits.items() if limit is not None and over(used[u], limit)}
+    return {huddle_id for huddle_id, user_id in starters.items() if user_id in ended}
 
 
-def _by_month(team_id, start, end) -> Counter:
-    """One connection's time as LiveKit bills it: `{(team, month): seconds}`, each month with its own
-    part. For `_save_spent`."""
+def _by_month(huddle, start, end) -> Counter:
+    """One connection's time as LiveKit bills it: `{(team, starter, month): seconds}`, each month with
+    its own part. For `_save_spent`."""
+    whose = (huddle.team_id, huddle.starter_id) if huddle else (None, None)
     out: Counter = Counter()
     seconds = max(LEAST_SECONDS, _seconds(start, end)) if start else 0
     done = 0
@@ -434,7 +452,7 @@ def _by_month(team_id, start, end) -> Counter:
         month = _first_of(start + timedelta(seconds=done))
         following = _first_of(month + timedelta(days=32))
         until_then = min(seconds, max(done + 1, _seconds(start, following)))
-        out[team_id, month.date()] += until_then - done
+        out[*whose, month.date()] += until_then - done
         done = until_then
     return out
 
@@ -443,7 +461,7 @@ def _spent(huddle, row, until) -> Counter:
     """Add the time of this person's connection to the huddle, and return it. The caller saves the
     huddle, then this with `_save_spent`."""
     huddle_connections.first_time(row.connection_sid)
-    out = _by_month(huddle.team_id, row.connected_at, until)
+    out = _by_month(huddle, row.connected_at, until)
     huddle.participant_seconds += out.total()
     return out
 
@@ -457,8 +475,8 @@ def _count_unknown(huddle, sid, since, until) -> bool:
     if not huddle_connections.first_time(sid):
         return False
     try:
-        # Without a huddle nobody knows the team: the time is in the total of all teams.
-        spent = _by_month(huddle and huddle.team_id, since, until)
+        # Without a huddle nobody knows whose it was: the time is in the total.
+        spent = _by_month(huddle, since, until)
         if huddle:
             huddle.participant_seconds += spent.total()
             huddle.save(update_fields=["participant_seconds"])
@@ -470,23 +488,43 @@ def _count_unknown(huddle, sid, since, until) -> bool:
 
 
 def _save_spent(spent: Counter) -> None:
-    """Add to the teams' months. The last thing a transaction locks, after every huddle it needs, and
-    in one order: many huddles share these rows, so two transactions could wait for each other."""
-    for (team_id, month), seconds in sorted(spent.items()):
-        row = HuddleUsage.objects.filter(team_id=team_id, month=month)
-        if not row.update(seconds=F("seconds") + seconds):
+    """Add to the months of the teams and of the people who started. The last thing a transaction locks,
+    after every huddle it needs, and in one order: many huddles share these rows, so two transactions
+    could wait for each other."""
+    teams, starters = Counter(), Counter()
+    for (team_id, starter_id, month), seconds in spent.items():
+        teams[team_id, month] += seconds
+        if starter_id:
+            starters[starter_id, month] += seconds
+    for months, model, whose in (
+        (teams, HuddleUsage, "team_id"),
+        (starters, HuddleStarterUsage, "starter_id"),
+    ):
+        for (pk, month), seconds in sorted(months.items()):
+            row = model.objects.filter(**{whose: pk}, month=month)
+            if row.update(seconds=F("seconds") + seconds):
+                continue
             # Two may write the month's first time at once: one makes the row, both add to it.
-            HuddleUsage.objects.bulk_create(
-                [HuddleUsage(team_id=team_id, month=month)], ignore_conflicts=True
-            )
+            model.objects.bulk_create([model(**{whose: pk}, month=month)], ignore_conflicts=True)
             row.update(seconds=F("seconds") + seconds)
+            if model is HuddleStarterUsage:
+                _forget_earlier_months(pk)
+
+
+def _forget_earlier_months(starter_id) -> None:
+    """How long somebody called in a month that is over is needed for nothing. After the commit, so that
+    no other row is locked with it."""
+    earlier = HuddleStarterUsage.objects.filter(
+        starter_id=starter_id, month__lt=month_start().date()
+    )
+    transaction.on_commit(lambda: earlier.delete(), robust=True)
 
 
 def usage_row_deleted(usage) -> None:
     """A team is deleted for good, and its months with it. This month's time stays in the total, in
     the row that names no team."""
     if usage.team_id and usage.month >= month_start().date():
-        _save_spent(Counter({(None, usage.month): usage.seconds}))
+        _save_spent(Counter({(None, None, usage.month): usage.seconds}))
 
 
 # --- Joining ---------------------------------------------------------------------------------
@@ -500,32 +538,42 @@ COMES_BACK = timedelta(seconds=60)
 
 def can_start(user_id) -> bool:
     """May this person start a huddle, by their plan (MIP-4071)?"""
-    from origin.search_engine import quota  # noqa: PLC0415 - search_engine is heavy
-
-    return quota.can_start_huddles(str(user_id))
+    return minutes_of(user_id) != 0
 
 
-def _check_may_start(channel, user) -> None:
-    """Who comes into a chat's call while nobody is in it starts one, and that takes a paid plan. Who
-    comes into a running one, or was in it with somebody else a moment ago, needs none."""
-    running = Q(present=True, huddle__ended_at__isnull=True)
-    since = timezone.now() - COMES_BACK
-    # Somebody else left it just now too: a call one kept open alone does not count.
-    others = HuddleParticipant.objects.filter(
-        huddle_id=OuterRef("huddle_id"), left_at__gte=since
-    ).exclude(user=user)
-    was_in = Q(Exists(others), user=user, left_at__gte=since)
-    joins = HuddleParticipant.objects.filter(running | was_in, huddle__channel=channel).exists()
-    if joins or can_start(user.pk):
-        return
+def _needs_plan() -> HuddleRefused:
     # The code and the 0 are what the apps from before this rule read as "not in the plan".
-    raise HuddleRefused(
+    return HuddleRefused(
         "huddle_minutes_used",
         "Starting a huddle needs the Core plan or higher. You can join one that somebody else started.",
         403,
         monthlyMinutes=0,
         needsPlan="core",
     )
+
+
+def _whose_call(channel, user) -> tuple[uuid.UUID | None, bool]:
+    """Whose minutes the call uses that `user` asks to join, and whether they start it. Who comes into a
+    chat's call while nobody is in it starts one, and that takes a paid plan. Who comes into a running
+    one, or was in it with somebody else a moment ago, needs none: it stays its starter's call."""
+    calls = HuddleParticipant.objects.filter(huddle__channel=channel)
+    running = calls.filter(present=True, huddle__ended_at__isnull=True)
+    for starter_id in running.values_list("huddle__starter_id", flat=True)[:1]:
+        return starter_id, False
+    since = timezone.now() - COMES_BACK
+    # Somebody else left it just now too: a call one kept open alone does not count.
+    others = HuddleParticipant.objects.filter(
+        huddle_id=OuterRef("huddle_id"), left_at__gte=since
+    ).exclude(user=user)
+    was_in = calls.filter(Exists(others), user=user, left_at__gte=since).order_by("-left_at")
+    may_start = can_start(user.pk)
+    for starter_id in was_in.values_list("huddle__starter_id", flat=True)[:1]:
+        # A call that ended because its starter's minutes did can go on at once, on somebody else's.
+        if not may_start or _has_minutes(starter_id):
+            return starter_id, False
+    if may_start:
+        return user.pk, True
+    raise _needs_plan()
 
 
 def is_self_chat(channel) -> bool:
@@ -572,8 +620,8 @@ def join(channel, user) -> Joined:
         raise HuddleRefused(
             "huddle_too_many_connections", "You joined too often. Try again in a minute.", 429
         )
-    _check_may_start(channel, user)
-    _check_minutes(channel.team)
+    starter_id, starts = _whose_call(channel, user)
+    _check_minutes(starter_id, user)
     _close_emptied_call(channel)
     for _ in range(3):  # a huddle can end between reading it and joining it
         huddle = _open_or_new(channel)
@@ -598,11 +646,13 @@ def join(channel, user) -> Joined:
             )
             if huddle is None:
                 continue
-            if huddle.room_sid != room_sid:
-                huddle.room_sid = room_sid
-                huddle.save(update_fields=["room_sid"])
-            participant, _created = HuddleParticipant.objects.get_or_create(
-                huddle=huddle, user=user
+            huddle.room_sid = room_sid
+            # The call goes on after a break, maybe with a new row, before anybody is in again.
+            if not starts and not huddle.participants.filter(present=True).exists():
+                huddle.starter_id = starter_id
+            huddle.save(update_fields=["room_sid", "starter"])
+            participant, _created = HuddleParticipant.objects.update_or_create(
+                huddle=huddle, user=user, defaults={"starts": starts}
             )
         if not _may_still_join(participant, user):
             raise HuddleRefused("huddle_ended", "This huddle just ended. Try again.", 409)
@@ -798,14 +848,27 @@ def apply_connection(
         spent += _spent(huddle, row, until)
     elif room_sid:
         huddle.room_sid = room_sid  # the room this person is in is the one that is open
+    if came and row.starts:
+        if not huddle.participants.filter(present=True).exists():
+            huddle.starter_id = row.user_id
+        row.starts = False
     row.present, row.left_at = came, until
     # Named fields: a row that account deletion removed meanwhile must not come back.
-    row.save(update_fields=["present", "joined_at", "left_at", "connection_sid", "connected_at"])
+    row.save(
+        update_fields=[
+            "present",
+            "joined_at",
+            "left_at",
+            "connection_sid",
+            "connected_at",
+            "starts",
+        ]
+    )
 
     first = row.present and huddle.started_at is None
     if first:
         huddle.started_at = since
-    huddle.save(update_fields=["room_sid", "started_at", "participant_seconds"])
+    huddle.save(update_fields=["room_sid", "started_at", "starter", "participant_seconds"])
     if row.present != was_in:
         people = _people(huddle)
         # Before the chat is told: a page that hears of the call asks whether it is quiet.

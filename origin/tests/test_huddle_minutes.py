@@ -1,4 +1,4 @@
-"""The monthly minutes of a team's huddles, and what ends a call that runs (MIP-3552)."""
+"""The monthly minutes of huddles, by who started them, and what ends a call that runs (MIP-3552)."""
 
 from __future__ import annotations
 
@@ -12,12 +12,17 @@ from django.db import connections, transaction
 from django.test import override_settings
 from django.utils import timezone
 
-from origin.models.chat.huddle_models import Huddle, HuddleParticipant, HuddleUsage
+from origin.models.chat.huddle_models import (
+    Huddle,
+    HuddleParticipant,
+    HuddleStarterUsage,
+    HuddleUsage,
+)
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.services import huddle_repair, huddles, livekit, retention, team_purge
 from origin.services.account_deletion import delete_account
 from origin.services.channel_delete import HARD, delete_group_chat
-from origin.tests.huddle_support import NOW, HuddleMixin, webhook
+from origin.tests.huddle_support import NOW, HuddleMixin, moment, plan_minutes, webhook
 from origin.tests.test_base import BaseAPITestCase
 from origin.tests.transaction_support import CheapFlushTransactionTestCase
 
@@ -32,9 +37,17 @@ class MinutesBase(HuddleMixin, BaseAPITestCase):
         rows = HuddleUsage.objects.filter(team=team or self.team).order_by("month")
         return dict(rows.values_list("month", "seconds"))
 
-    def total(self, team=None) -> int:
-        team_id = (team or self.team).team_id
-        return huddles.seconds_this_month([team_id])[team_id]
+    def total(self, starter=None) -> int:
+        """This month's seconds of the calls the person started, also the running ones."""
+        user_id = (starter or self.user).id
+        return huddles.seconds_this_month([user_id])[user_id]
+
+    def spend(self, minutes, starter=None):
+        HuddleStarterUsage.objects.update_or_create(
+            starter=starter or self.user,
+            month=huddles.month_start().date(),
+            defaults={"seconds": int(minutes * 60)},
+        )
 
     def repair(self):
         self.asked.clear()
@@ -122,6 +135,16 @@ class CountedInItsMonthTests(MinutesBase):
             raise RuntimeError
         self.assertEqual(self.used(), {})
 
+    def test_everybodys_time_is_the_starters_in_all_their_teams(self):
+        with mock.patch.object(huddles, "month_start", return_value=huddles._first_of(moment(NOW))):
+            rows = [self.enter(self.user), self.enter(self.user2)]
+            for row in rows:
+                self.leave(row, at=NOW + 60)
+            other = self.make_chat(self.user, team=self.make_team(self.user))
+            self.leave(self.enter(self.user, other), at=NOW + 15)
+            self.leave(self.enter(self.user2, self.make_chat(self.user2)), at=NOW + 20)
+            self.assertEqual((self.total(self.user), self.total(self.user2)), (135, 20))
+
     def test_teams_are_counted_apart(self):
         other = self.make_team(self.user)
         self.leave(self.enter(self.user))
@@ -131,44 +154,44 @@ class CountedInItsMonthTests(MinutesBase):
             (60, 15),
         )
 
-    def test_finished_and_running_time_of_many_teams_is_one_query(self):
-        other = self.make_team(self.user)
+    def test_finished_and_running_time_of_many_people_is_one_query(self):
         now = int(time.time())
         with mock.patch.object(
             huddles, "month_start", return_value=timezone.now() - timedelta(days=1)
         ):
             # The month is a day long here: the first hour of a real one must not matter.
-            HuddleUsage.objects.create(
-                team=self.team, month=huddles.month_start().date(), seconds=100
-            )
-            self.enter(self.user2, at=now - 300)
-            ids = [self.team.team_id, other.team_id]
+            self.spend(100 / 60)
+            self.enter(self.user, at=now - 300)
+            ids = [self.user.id, self.user2.id]
             with self.assertNumQueries(1):
                 found = huddles.seconds_this_month(ids)
-        self.assertAlmostEqual(found[self.team.team_id], 400, delta=5)
-        self.assertEqual(found[other.team_id], 0)
+        self.assertAlmostEqual(found[self.user.id], 400, delta=5)
+        self.assertEqual(found[self.user2.id], 0)
 
 
 class OutlivesTests(MinutesBase):
-    """The month's count names no person and no chat, and goes only with the team."""
+    """The months' counts name no chat. The team's names no person and goes only with the team; the
+    person's goes with the person."""
 
     def test_what_a_row_holds(self):
         self.assertEqual(
             {f.name for f in HuddleUsage._meta.get_fields()}, {"id", "team", "month", "seconds"}
         )
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=5)
-    def test_deleting_a_chat_for_good_keeps_it(self):
-        HuddleUsage.objects.create(
-            team=self.team, month=huddles.month_start().date(), seconds=5 * 60
+        self.assertEqual(
+            {f.name for f in HuddleStarterUsage._meta.get_fields()},
+            {"id", "starter", "month", "seconds"},
         )
+
+    @plan_minutes(5)
+    def test_deleting_a_chat_for_good_keeps_it(self):
+        self.spend(5)
         row = self.enter_directly(self.user)
         with self.captureOnCommitCallbacks(execute=True):
             delete_group_chat(self.chat, mode=HARD)
         self.assertFalse(Huddle.objects.filter(pk=row.huddle_id).exists())
         self.assertGreaterEqual(self.total(), 5 * 60)
         answer = self.join(self.user, self.make_chat(self.user, self.user2))
-        self.assertEqual((answer.status_code, answer.json()["code"]), (403, "huddle_minutes_used"))
+        self.assertEqual((answer.status_code, answer.json().get("minutesOf")), (403, "you"))
 
     def enter_directly(self, person):
         huddle = Huddle.objects.create(channel=self.chat, team=self.team)
@@ -183,10 +206,25 @@ class OutlivesTests(MinutesBase):
         self.assertEqual(self.asked, [("delete", f"huddle-{row.huddle_id}")])
         self.assertEqual(self.push.call_args.args[0], "huddle.ended")
 
-    def test_deleting_an_account_keeps_it(self):
-        self.leave(self.enter(self.user2))
+    def test_deleting_an_account_keeps_the_teams_and_takes_the_persons(self):
+        row = self.enter(self.user2)
+        self.finish(row.huddle, at=NOW + 60)
+        self.assertEqual(Huddle.objects.get().starter_id, self.user2.id)
         delete_account(self.user2)
         self.assertEqual(sum(self.used().values()), 60)
+        self.assertFalse(HuddleStarterUsage.objects.exists())
+        self.assertIsNone(Huddle.objects.get().starter_id)
+
+    def test_a_new_month_takes_the_persons_earlier_ones(self):
+        HuddleStarterUsage.objects.create(starter=self.user, month=date(2026, 5, 1), seconds=9)
+        HuddleStarterUsage.objects.create(starter=self.user2, month=date(2026, 5, 1), seconds=9)
+        now = int(time.time())
+        with self.captureOnCommitCallbacks(execute=True):
+            self.leave(self.enter(self.user, at=now), joined=now, at=now + 60)
+        self.assertEqual(
+            list(HuddleStarterUsage.objects.values_list("starter", "month").order_by("month")),
+            [(self.user2.id, date(2026, 5, 1)), (self.user.id, huddles.month_start().date())],
+        )
 
     def test_the_retention_period_of_huddles_keeps_it(self):
         row = self.enter(self.user)
@@ -251,37 +289,32 @@ class EndOfACallTests(MinutesBase):
         self.repair()
         self.assert_ended(huddle)
 
-    def spend(self, minutes, team=None):
-        HuddleUsage.objects.update_or_create(
-            team=team or self.team,
-            month=huddles.month_start().date(),
-            defaults={"seconds": int(minutes * 60)},
-        )
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=100)
-    def test_a_team_over_its_minutes_has_all_its_calls_ended(self):
-        mine = [
-            self.running(),
-            self.running(people=(self.make_user("p1"), self.make_user("p2"))),
-        ]
+    @plan_minutes(100)
+    def test_who_is_over_their_minutes_has_all_their_calls_ended_and_nobody_elses(self):
         other_team = self.make_team(self.user)
-        people = (self.make_user("p3"), self.make_user("p4"))
-        theirs = self.running(team=other_team, people=people)
+        mine = [self.running(), self.running(team=other_team)]
+        people = (self.make_user("p1"), self.user2)
+        theirs = self.running(people=people)
+        nobodys = self.running(people=(self.make_user("p2"), self.make_user("p3")))
+        Huddle.objects.filter(pk=nobodys.pk).update(starter=None)
         self.spend(110)
         self.assertEqual(self.repair().ended, 2)
         for huddle in mine:
             self.assert_ended(huddle)
         self.assertFalse(self.ended(theirs))
+        self.assertFalse(self.ended(nobodys))
 
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=100)
+    @plan_minutes(100)
     def test_between_the_limit_and_the_end_nobody_new_gets_in_and_a_call_goes_on(self):
         huddle = self.running()
         self.spend(109)
         self.repair()
         self.assertFalse(self.ended(huddle))
-        self.assertEqual(self.join(self.user).json()["code"], "huddle_minutes_used")
+        for person, whose in ((self.user, "you"), (self.user2, "starter")):
+            self.assertEqual(self.join(person, huddle.channel).json()["minutesOf"], whose)
 
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=100, HUDDLES_END_CALLS_AT_PERCENT=150)
+    @plan_minutes(100)
+    @override_settings(HUDDLES_END_CALLS_AT_PERCENT=150)
     def test_the_percentage_is_a_setting(self):
         huddle = self.running()
         self.spend(149)
@@ -291,7 +324,7 @@ class EndOfACallTests(MinutesBase):
         self.repair()
         self.assert_ended(huddle)
 
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=100)
+    @plan_minutes(100)
     def test_the_call_itself_can_reach_it(self):
         day_ago = timezone.now() - timedelta(days=1)
         with mock.patch.object(huddles, "month_start", return_value=day_ago):
@@ -299,17 +332,25 @@ class EndOfACallTests(MinutesBase):
             self.repair()
             self.assertFalse(self.ended(short))
             self.finish(short, at=int(time.time()))
-            HuddleUsage.objects.all().delete()
+            HuddleStarterUsage.objects.all().delete()
             long = self.running(hours=0.95)
             self.repair()
         self.assert_ended(long)
 
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=0)
-    def test_a_limit_of_zero_ends_what_runs(self):
-        with override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=5):
+    @plan_minutes(0)
+    def test_a_call_whose_starter_has_no_plan_for_it_any_more_ends(self):
+        with plan_minutes(5):
             huddle = self.running()
         self.repair()
         self.assert_ended(huddle)
+
+    @plan_minutes(None)
+    def test_a_plan_can_be_without_a_limit(self):
+        huddle = self.running()
+        self.spend(999_999)
+        self.repair()
+        self.assertFalse(self.ended(huddle))
+        self.assertEqual(self.join(self.user2, huddle.channel).status_code, 200)
 
     def test_a_room_livekit_did_not_close_is_closed_in_the_next_pass(self):
         huddle = self.running(hours=13)

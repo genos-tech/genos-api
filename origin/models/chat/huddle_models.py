@@ -24,9 +24,19 @@ class Huddle(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="huddles")
-    # The chat's own team, whose monthly minutes the call uses, whoever is in it.
+    # The chat's own team.
     team = models.ForeignKey(
         TeamMaster, on_delete=models.CASCADE, related_name="huddles", to_field="team_id"
+    )
+    # Whose monthly minutes the call uses, whoever is in it (MIP-4074): the person who came in first, or
+    # the starter of the call before when it goes on after a break. Empty until somebody came in, and on
+    # calls from before this was kept: those count for nobody but the total.
+    starter = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="huddles_started",
+        null=True,
+        blank=True,
     )
     # LiveKit's id of the room that is open now. The room name can be used again after a room closed;
     # this cannot, so the news of an earlier room's end is told apart. Empty until the room exists.
@@ -37,8 +47,8 @@ class Huddle(models.Model):
     # Since when one person has been the only one in, for ending a call somebody forgot (MIP-3531).
     alone_since = models.DateTimeField(null=True, blank=True)
     # The finished time of everybody added up (two people for a minute = 120). Kept here, not summed
-    # from the people, so it holds nothing about a person and survives them. The monthly limit counts
-    # `HuddleUsage`, which gets the same seconds.
+    # from the people, so it survives them. The monthly limits count `HuddleStarterUsage` and
+    # `HuddleUsage`, which get the same seconds.
     participant_seconds = models.PositiveBigIntegerField(default=0)
 
     class Meta:
@@ -62,7 +72,8 @@ class Huddle(models.Model):
 
 
 class HuddleUsage(models.Model):
-    """The seconds people spent in a team's huddles in one calendar month (UTC), once they left.
+    """The seconds people spent in a team's huddles in one calendar month (UTC), once they left. All
+    rows of a month together are what the limit for all of Genos counts.
 
     It names no person and no chat, so it stays when a huddle, its chat or somebody's account is
     deleted. It goes with the team. A month's row without a team holds the time of the teams deleted
@@ -92,6 +103,27 @@ class HuddleUsage(models.Model):
         return f"{self.team_id} {self.month:%Y-%m}"
 
 
+class HuddleStarterUsage(models.Model):
+    """The seconds everybody spent, in one calendar month (UTC), in the huddles one person started, once
+    they left: what that person's plan limits (MIP-4074). In any team. No chat and nobody else is named.
+    Earlier months are deleted when a new one begins (`huddles._forget_earlier_months`)."""
+
+    starter = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="huddle_starter_usage"
+    )
+    month = models.DateField()  # its first day
+    seconds = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        db_table = "huddle_starter_usage"
+        constraints = [
+            models.UniqueConstraint(fields=["starter", "month"], name="uniq_huddle_starter_month"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.starter_id} {self.month:%Y-%m}"
+
+
 class HuddleParticipant(models.Model):
     """One person in one huddle. `id` is their identity in LiveKit: random, the same for each of their
     tabs and devices in this huddle (a second one takes the call over), another in the next huddle.
@@ -111,6 +143,9 @@ class HuddleParticipant(models.Model):
     # repeated, or late, about an older connection change nothing.
     connection_sid = models.CharField(max_length=64, blank=True, default="")
     connected_at = models.DateTimeField(null=True, blank=True)
+    # They asked to join while nobody was in, on their own minutes: the call is theirs if they are the
+    # first one in (`Huddle.starter`). Off again once they are in.
+    starts = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = "huddle_participant"

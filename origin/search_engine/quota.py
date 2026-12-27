@@ -492,23 +492,6 @@ def get_schedules_enabled(user_id: str) -> bool:
     return v
 
 
-def tier_can_start_huddles(tier: str) -> bool:
-    """May a person on `tier` start a huddle? (Core and up; not Free; MIP-4071.) A MISSING or malformed
-    value is the tier's own default, for the reason given in `get_schedules_enabled`."""
-    paid = _TIER_RANK.get(tier, 0) > _TIER_RANK["free"]
-    v = _tier_cfg(tier).get("huddle_start_enabled", paid)
-    if not isinstance(v, bool):
-        log.warning("TIER_QUOTAS huddle_start_enabled=%r is not a bool; using the tier default", v)
-        return paid
-    return v
-
-
-def can_start_huddles(user_id: str) -> bool:
-    """May this person start a huddle? Their EFFECTIVE tier decides: their own plan, a paying team of
-    theirs, or the first-month trial. Joining one is not limited by plan."""
-    return tier_can_start_huddles(get_effective_tier(user_id))
-
-
 # --- Tier plan v2 counts (MIP-1960) ------------------------------------
 #
 # Webhook endpoints per TEAM and scheduled reports per PERSON. A cap only ever refuses NEW rows:
@@ -519,6 +502,7 @@ def can_start_huddles(user_id: str) -> bool:
 
 WEBHOOKS_MAX_KEY = "webhooks_max"
 SCHEDULES_MAX_KEY = "schedules_max"
+HUDDLE_MINUTES_KEY = "huddle_minutes_month"
 _WEBHOOKS_MAX_DEFAULT: dict[str, int | None] = {
     "free": 0,
     "core": 3,
@@ -532,6 +516,13 @@ _SCHEDULES_MAX_DEFAULT: dict[str, int | None] = {
     "pro": 20,
     "max": 20,
     "enterprise": 20,
+}
+_HUDDLE_MINUTES_DEFAULT: dict[str, int | None] = {
+    "free": 0,
+    "core": 800,
+    "pro": 1500,
+    "max": 3000,
+    "enterprise": 3000,
 }
 
 
@@ -569,6 +560,18 @@ def get_webhooks_max(tier: str) -> int | None:
     """Webhook endpoints a team on `tier` may have (Free 0, Core 3, Pro 10, Max 25, Enterprise
     unlimited); None = unlimited."""
     return _tier_count_cap(tier, WEBHOOKS_MAX_KEY, _WEBHOOKS_MAX_DEFAULT)
+
+
+def get_tier_huddle_minutes(tier: str) -> int | None:
+    """Minutes a month in the huddles a person on `tier` starts (MIP-4074); 0 = they start none, None =
+    unlimited. A missing or malformed value is the tier's own default, so an old table opens nothing."""
+    return _tier_count_cap(tier, HUDDLE_MINUTES_KEY, _HUDDLE_MINUTES_DEFAULT)
+
+
+def get_huddle_minutes(user_id: str) -> int | None:
+    """The same for a person, by their EFFECTIVE tier: their own plan, a paying team of theirs, or the
+    first-month trial."""
+    return get_tier_huddle_minutes(get_effective_tier(user_id))
 
 
 def get_tier_schedules_max(tier: str) -> int | None:

@@ -1904,6 +1904,7 @@ origin.Huddle:
   id: none
   channel: none
   team: none
+  starter: none
   room_sid: none
   created_at: none
   started_at: none
@@ -1919,6 +1920,12 @@ origin.HuddleParticipant:
   left_at: none
   connection_sid: none
   connected_at: none
+  starts: none
+origin.HuddleStarterUsage:
+  id: none
+  starter: none
+  month: none
+  seconds: none
 origin.HuddleUsage:
   id: none
   team: none

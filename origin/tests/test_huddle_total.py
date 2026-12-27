@@ -1,4 +1,4 @@
-"""The monthly minutes of all teams together, minutes by plan, and the warning to the operator."""
+"""The monthly minutes of all huddles together, and the warning to the operator."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ from django.utils import timezone
 from origin.models.chat.huddle_models import Huddle, HuddleUsage
 from origin.models.common.ops_models import OpsAlert, OpsAlertKind
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.common.trial_models import CoreTrial
-from origin.search_engine import quota
 from origin.services import huddle_repair, huddles, livekit, ops_alerts, team_purge
 from origin.tests.huddle_support import HuddleMixin
 from origin.tests.test_base import BaseAPITestCase
@@ -94,11 +92,6 @@ class TotalAtAJoinTests(TotalBase):
         self.spend(5000, month=last)
         self.assertEqual(self.join(self.user).status_code, 200)
 
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=10)
-    def test_a_team_without_minutes_left_hears_that_first(self):
-        self.spend(100, team=self.team)
-        self.assertEqual(self.refusal(self.join(self.user)), (403, "huddle_minutes_used"))
-
     @override_settings(HUDDLES_TOTAL_MONTHLY_MINUTES=0)
     def test_a_total_of_zero_lets_nobody_in(self):
         self.assertEqual(self.refusal(self.join(self.user)), self.USED)
@@ -133,7 +126,7 @@ class TotalEndsCallsTests(TotalBase):
         self.assertEqual(self.asked, [])
 
     @override_settings(HUDDLES_END_CALLS_AT_PERCENT=150)
-    def test_the_percentage_is_the_one_of_teams(self):
+    def test_the_percentage_is_the_one_of_a_person(self):
         huddle = self.running()
         self.spend(149)
         self.repair()
@@ -172,75 +165,6 @@ class TotalOutlivesTeamsTests(TotalBase):
         self.spend(7)
         TeamMaster.objects.filter(pk=self.other_team.pk).update(is_deleted=True)
         self.assertEqual(huddles.total_seconds_this_month(), 7 * 60)
-
-
-class MinutesByPlanTests(TotalBase):
-    def set_plan(self, plan):
-        TeamMaster.objects.filter(pk=self.team.pk).update(plan=plan)
-        quota.invalidate_effective_tier([self.team.owner_id])
-
-    def minutes(self) -> int:
-        return huddles.minutes_of(TeamMaster.objects.get(pk=self.team.pk))
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=30)
-    def test_by_default_every_plan_has_the_same_and_no_plan_is_read(self):
-        self.set_plan("max")
-        team = TeamMaster.objects.get(pk=self.team.pk)
-        with self.assertNumQueries(0):
-            self.assertEqual(huddles.minutes_of(team), 30)
-
-    @override_settings(
-        HUDDLES_TEAM_MONTHLY_MINUTES=30,
-        HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN={"free": 10, "pro": 50},
-    )
-    def test_a_plan_with_its_own_number_and_one_without(self):
-        for plan, minutes in (("free", 10), ("core", 30), ("pro", 50)):
-            with self.subTest(plan):
-                self.set_plan(plan)
-                self.assertEqual(self.minutes(), minutes)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN={"free": 10, "core": 20, "pro": 50})
-    def test_the_owners_own_plan_and_trial_count_as_they_do_elsewhere(self):
-        owner = self.team.owner
-        CoreTrial.objects.create(user=owner, ends_at=timezone.now() + timedelta(days=3))
-        self.set_plan("free")
-        self.assertEqual(self.minutes(), 20)
-        type(owner).objects.filter(pk=owner.pk).update(tier="pro")
-        self.set_plan("free")
-        self.assertEqual(self.minutes(), 50)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN={"free": 10})
-    def test_a_team_without_an_owner_has_its_own_plan(self):
-        TeamMaster.objects.filter(pk=self.team.pk).update(owner=None)
-        self.assertEqual(self.minutes(), 10)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN={"free": 10})
-    def test_a_join_is_refused_at_the_plans_number(self):
-        self.spend(9.9, team=self.team)
-        self.assertEqual(self.join(self.user).status_code, 200)
-        self.spend(10, team=self.team)
-        answer = self.join(self.user)
-        self.assertEqual(self.refusal(answer), (403, "huddle_minutes_used"))
-        self.assertEqual(answer.json()["monthlyMinutes"], 10)
-        self.set_plan("core")
-        self.assertEqual(self.join(self.user).status_code, 200)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN={"free": 0})
-    def test_a_plan_can_have_none(self):
-        answer = self.join(self.user)
-        self.assertEqual(self.refusal(answer), (403, "huddle_minutes_used"))
-        self.assertEqual(answer.json()["monthlyMinutes"], 0)
-        self.assertEqual(answer.json()["error"], "This team's plan has no huddle minutes.")
-
-    def test_running_calls_end_by_the_plans_number(self):
-        mine, theirs = self.running(self.team, "a"), self.running(self.other_team, "b")
-        TeamMaster.objects.filter(pk=self.other_team.pk).update(plan="core")
-        for team in (self.team, self.other_team):
-            self.spend(11, team=team)
-        with override_settings(HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN={"free": 10, "core": 20}):
-            self.repair()
-        self.assertTrue(self.ended(mine))
-        self.assertFalse(self.ended(theirs))
 
 
 class WarningTests(TotalBase):

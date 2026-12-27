@@ -6,7 +6,6 @@ import json
 import logging
 import threading
 import uuid
-from datetime import timedelta
 from unittest import mock
 
 import jwt
@@ -16,7 +15,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from origin.models.chat.huddle_models import Huddle, HuddleParticipant, HuddleUsage
+from origin.models.chat.huddle_models import Huddle, HuddleParticipant
 from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
@@ -27,7 +26,6 @@ from origin.services.share_roles import is_view_only_project
 from origin.tests.huddle_support import (
     KEY,
     LIVE_URL,
-    NOW,
     ON,
     SECRET,
     WEBHOOK_URL,
@@ -295,44 +293,6 @@ class LimitTests(MidMinute, HuddleBase):
         huddle, users = self.fill(25)
         ChannelMember.objects.create(channel=self.chat, user=users[3], role="member")
         self.assertEqual(self.join(users[3]).status_code, 200)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=10)
-    def test_the_months_minutes_are_counted_per_team(self):
-        row = self.enter(self.user)
-        self.leave(row, at=NOW + 9 * 60)
-        self.assertEqual(self.join(self.user2).status_code, 200)
-
-        HuddleUsage.objects.update_or_create(
-            team=self.team,
-            month=huddles.month_start().date(),
-            defaults={"seconds": 10 * 60},
-        )
-        answer = self.join(self.user2)
-        self.assertEqual((answer.status_code, answer.json()["code"]), (403, "huddle_minutes_used"))
-
-        other = self.make_chat(self.user, self.user2, team=self.make_team(self.user))
-        self.assertEqual(self.join(self.user2, other).status_code, 200)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=10)
-    def test_a_call_that_is_running_counts_too(self):
-        self.enter(self.user)
-        HuddleParticipant.objects.update(connected_at=timezone.now() - timedelta(minutes=11))
-        # Only this month's part of it, in the first minutes of a month.
-        so_far = int((timezone.now() - huddles.month_start()).total_seconds())
-        team_id = self.team.team_id
-        self.assertAlmostEqual(
-            huddles.seconds_this_month([team_id])[team_id], min(11 * 60, so_far), delta=5
-        )
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=10)
-    def test_last_months_minutes_do_not_count(self):
-        last = (huddles.month_start() - timedelta(days=1)).date().replace(day=1)
-        HuddleUsage.objects.create(team=self.team, month=last, seconds=99_999)
-        self.assertEqual(self.join(self.user).status_code, 200)
-
-    @override_settings(HUDDLES_TEAM_MONTHLY_MINUTES=0)
-    def test_a_limit_of_zero_lets_nobody_in(self):
-        self.assertEqual(self.join(self.user).status_code, 403)
 
     def test_joining_is_throttled(self):
         with mock.patch("origin.services.throttles.HuddleJoinThrottle.rate", "2/min"):

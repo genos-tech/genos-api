@@ -385,6 +385,7 @@ def _more_data(user) -> dict:
             "huddle_id": str(p.huddle_id),
             "channel_id": str(p.huddle.channel_id),
             "team_id": str(p.huddle.team_id),
+            "started_by_you": p.huddle.starter_id == user.pk,
             "joined_at": _iso(p.joined_at),
             "left_at": _iso(p.left_at),
         },

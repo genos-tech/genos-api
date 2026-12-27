@@ -15,7 +15,8 @@ DELETED, because the row exists only for the person and has no purpose without t
   access requests they were asked to answer. Those hold previews and other people's names.
 * `MessageReminder` (could still fire; the tick now also retires one of a deleted account),
   `Flag`, `Pin`, `MessageReaction`, `MessageMention` and the task-comment versions of both (a row about them, not the text),
-  `HuddleParticipant` (that they were in a call, and when; the huddle keeps only the total time),
+  `HuddleParticipant` (that they were in a call, and when; the huddle keeps only the total time) and
+  `HuddleStarterUsage` (how long the calls they started took this month),
   `TaskRecent`, `TaskReminder`, `ToDoSchedule` (a recurring personal to-do title),
   `NoteFolderFavorite`.
 * `UserBlock` (MIP-3627), in both directions: whom they blocked, and that somebody blocked them.
@@ -82,7 +83,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet, TextField
 from django.db.models.functions import Cast
 from django.utils import timezone
 
-from origin.models.chat.huddle_models import HuddleParticipant
+from origin.models.chat.huddle_models import Huddle, HuddleParticipant, HuddleStarterUsage
 from origin.models.chat.todo_models import ToDoSchedule
 from origin.models.chat.unified_models import (
     Flag,
@@ -143,6 +144,7 @@ def _scopes(user_filter: dict) -> list[tuple[str, QuerySet]]:
         ("todo_schedules", ToDoSchedule.objects.filter(**of("user"))),
         ("folder_favorites", NoteFolderFavorite.objects.filter(**of("user"))),
         ("huddles", HuddleParticipant.objects.filter(**of("user"))),
+        ("huddle_minutes", HuddleStarterUsage.objects.filter(**of("starter"))),
         ("blocks_made", UserBlock.objects.filter(**of("blocker"))),
         ("blocks_received", UserBlock.objects.filter(**of("blocked"))),
         ("usage_counters", ModelUsageCounter.objects.filter(**of("user"))),
@@ -234,6 +236,17 @@ def _anonymise_summaries(user_ids: list[str]) -> int:
     for model in (ThreadSummary, NoteSummary):
         n += model.objects.filter(generated_by_user_id__in=user_ids).update(generated_by_user_id="")
     return n
+
+
+def _anonymise_huddles(user_ids: list[str], *, apply: bool = True) -> int:
+    """Ended calls no longer say that they started them (MIP-4074). One that still runs keeps its
+    starter, whose minutes limit it. That one, and a row somebody holds, is left to `prune`."""
+    theirs = Huddle.objects.filter(starter_id__in=user_ids, ended_at__isnull=False)
+    if not apply:
+        return theirs.count()
+    with transaction.atomic():
+        free = list(theirs.select_for_update(skip_locked=True).values_list("pk", flat=True))
+        return Huddle.objects.filter(pk__in=free).update(starter=None)
 
 
 def _anonymise_reports(user_ids: list[str], *, apply: bool = True) -> int:
@@ -591,6 +604,7 @@ def delete_for_user(user_id, name: str | None = None) -> dict[str, int]:
     counts["forgotten_summaries"] = _forget_summaries_sent_in([uid], apply=True)
     counts.update({name_: _delete_batched(qs) for name_, qs in _scopes({"": user_id})})
     counts["anonymised_summaries"] = _anonymise_summaries([uid])
+    counts["anonymised_huddles"] = _anonymise_huddles([uid])
     # A report being sent holds this lock: it is saved before the line below, or it waits for the
     # deletion and is then refused (`content_reports.send_report`, `skills.moderation.report`).
     CustomUser.objects.select_for_update(no_key=True).filter(pk=user_id).first()
@@ -641,6 +655,7 @@ def prune(*, apply: bool = False) -> PruneResult:
     by_table["anonymised_summaries"] = sum(
         m.objects.filter(generated_by_user_id__in=ids).count() for m in (ThreadSummary, NoteSummary)
     )
+    by_table["anonymised_huddles"] = _anonymise_huddles(ids, apply=False)
     by_table["anonymised_reports"] = _anonymise_reports(ids, apply=False)
     by_table["anonymised_message_previews"] = _blank_mention_previews(
         ids, apply=False, via_rows=False
@@ -663,6 +678,7 @@ def prune(*, apply: bool = False) -> PruneResult:
     changed = _blank_mention_previews(ids, apply=True, via_rows=False)
     changed += sum(_delete_batched(qs) for _name, qs in scopes)
     changed += _anonymise_summaries(ids)
+    changed += _anonymise_huddles(ids)
     changed += _anonymise_reports(ids)
     receivers: set[tuple] = set()
     # Cards already rewritten are announced also when a later step fails: a re-run no longer
