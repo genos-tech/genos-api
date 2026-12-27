@@ -1,11 +1,14 @@
 """A project's tasks as a CSV file that the importer reads back (MIP-2743).
 
 The columns are the importer's fields, in its order (`services/task_import.FIELDS`), under headers
-it maps by itself. Three rules keep the round trip whole:
+it maps by itself. These rules keep the round trip whole:
 
-* A cell a spreadsheet would read as a formula gets a leading apostrophe (`neutralise`). The
-  importer takes exactly that one off again (`restore`), and only for a file with these headers,
-  so any other CSV is read as before.
+* A cell a spreadsheet would read as a formula gets a leading apostrophe (`neutralise`). So does
+  a formula character inside a cell that follows a `;`, a tab or a line break (MIP-4113): where the
+  list separator is `;`, a spreadsheet splits this comma file there and ignores the quoting. The
+  importer takes exactly those apostrophes off again (`restore`), and only for a file with these
+  headers, so any other CSV is read as before.
+* Bullets and dividers of a description are written with `*`, which starts no formula.
 * A comma or semicolon inside a tag name is written with a backslash (`join_tags`/`split_tags`).
 * `ID` is the display id and `Parent` is the parent's, so the hierarchy comes back. Parents are
   written before their children, so a file cut into parts still imports parts in order.
@@ -45,18 +48,25 @@ BOM = "\ufeff"
 # `restore` is an exact inverse.
 _FORMULA = re.compile("'*[=+\\-@\t\r\n＝＋－＠]")
 
+# The same inside a cell, after a character another spreadsheet may split at. Quotes are passed
+# over too: there `"=x` can be read as an empty quoted text followed by `=x`.
+_STARTS_AFTER_BREAK = "(?=[\"']*[=+\\-@＝＋－＠])"
+_AFTER_BREAK = re.compile("([;\t\r\n])" + _STARTS_AFTER_BREAK)
+_MARKED_AFTER_BREAK = re.compile("([;\t\r\n])'" + _STARTS_AFTER_BREAK)
+
 _TAG_SPECIAL = re.compile(r"([\\,;、])")
 _TAG_PART = re.compile(r"(?:\\.|\\$|[^\\,;、])+", re.DOTALL)
 
 
 def neutralise(value: str) -> str:
+    value = _AFTER_BREAK.sub(r"\1'", value)
     return "'" + value if _FORMULA.match(value) else value
 
 
 def restore(value: str) -> str:
     if value.startswith("'") and _FORMULA.match(value, 1):
-        return value[1:]
-    return value
+        value = value[1:]
+    return _MARKED_AFTER_BREAK.sub(r"\1", value)
 
 
 def is_export(headers: list[str]) -> bool:
@@ -168,7 +178,7 @@ def stream(project) -> Iterator[bytes]:
             rows.append(
                 [
                     task["title"] or "",
-                    blocks_to_markdown(task["content"]) if task["content"] else "",
+                    blocks_to_markdown(task["content"], bullet="*") if task["content"] else "",
                     task["status"] or "",
                     task["priority"] or "",
                     task["assignee__email"] or "",
