@@ -42,12 +42,9 @@ def _team_or_none(team_id):
     return TeamMaster.objects.filter(team_id=team_id).first()
 
 
-def _notify(recipient_id, title, team_id=None, tag=None):
-    """Best-effort push. There is no email channel yet, so in-app + push is
-    the only warning any of these steps can give — see
-    PRODUCT_READINESS_PLAN §3.1. `team_id` is the team whose ownership it
-    is about, which the icon badge is counted for. `tag` names the Inbox item
-    it is about, if there is one."""
+def _notify(recipient_id, title, team_id, item) -> None:
+    """The push and the email about an Inbox item of this flow. `team_id` is the team whose
+    ownership it is about, which the icon badge is counted for."""
     from origin.services.webpush_dispatch import schedule_push_to_user
 
     schedule_push_to_user(
@@ -56,8 +53,26 @@ def _notify(recipient_id, title, team_id=None, tag=None):
         title=title,
         url="/workspace/inbox",
         team_id=team_id,
-        tag=tag,
+        tag=f"inbox:{item.item_id}",
     )
+
+
+def _tell(recipient_id, title, team, event) -> None:
+    """File what became of the ownership in the person's Inbox, and push it. Without the item an
+    open Genos shows nothing: a window in use gets no push (MIP-4158). From Genos, not from a
+    person, so the card says these words. `event` is what happened, in `item_optionals`."""
+    if not recipient_id:
+        return
+    item = InboxItems.objects.create(
+        team=team,
+        sender=None,
+        receiver_id=recipient_id,
+        item_type=0,
+        item_body={"title": title, "text": ""},
+        item_optionals={"kind": "ownership", "event": event},
+        request_status="",
+    )
+    _notify(recipient_id, title, team.team_id, item)
 
 
 class TeamOwnershipClaimRequestView(AuthenticatedAPIView):
@@ -146,7 +161,7 @@ class TeamOwnershipClaimRequestView(AuthenticatedAPIView):
             f"{request.user.username or 'A team editor'} is requesting ownership of "
             f"{team.team_name}",
             team.team_id,
-            tag=f"inbox:{item.item_id}",
+            item,
         )
         return Response(
             {
@@ -310,9 +325,13 @@ class TeamOwnershipClaimRespondView(AuthenticatedAPIView):
                     item.sender_id,
                     request.user.id,
                 )
-                claimant_id, team_name = item.sender_id, team.team_name
+                told, event = (
+                    f"Your ownership request for {team.team_name} was declined",
+                    "declined",
+                )
             else:
-                claimant_id, team_name = item.sender_id, team.team_name
+                claimant_id = item.sender_id
+                told, event = f"You are now the owner of {team.team_name}", "granted"
                 _transfer(
                     team, claimant_id, previous_owner_id=request.user.id, via="claim_approved"
                 )
@@ -325,13 +344,8 @@ class TeamOwnershipClaimRespondView(AuthenticatedAPIView):
                     claimant_id,
                     request.user.id,
                 )
+            _tell(item.sender_id, told, team, event)
 
-        if decision == "reject":
-            _notify(
-                claimant_id, f"Your ownership request for {team_name} was declined", team.team_id
-            )
-        else:
-            _notify(claimant_id, f"You are now the owner of {team_name}", team.team_id)
         return Response({"status": item.request_status}, status=status.HTTP_200_OK)
 
 
@@ -424,7 +438,15 @@ class TeamOwnershipClaimFinalizeView(AuthenticatedAPIView):
                 .exclude(attendee_id=request.user.id)
                 .values_list("attendee_id", flat=True)
             )
-            team_name = team.team_name
+            # Everyone hears about it. A silent ownership change is what would
+            # make this feature a liability rather than a safety net.
+            for member_id in member_ids:
+                _tell(
+                    member_id,
+                    f"Ownership of {team.team_name} was transferred to a team editor",
+                    team,
+                    "transferred",
+                )
 
         logger.warning(
             "[ownership-claim] FINALIZED without owner response team=%s new_owner=%s "
@@ -433,14 +455,6 @@ class TeamOwnershipClaimFinalizeView(AuthenticatedAPIView):
             request.user.id,
             previous_owner_id,
         )
-        # Everyone hears about it. A silent ownership change is what would
-        # make this feature a liability rather than a safety net.
-        for member_id in member_ids:
-            _notify(
-                member_id,
-                f"Ownership of {team_name} was transferred to a team editor",
-                team.team_id,
-            )
         return Response({"status": "approved"}, status=status.HTTP_200_OK)
 
 
