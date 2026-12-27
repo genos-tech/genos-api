@@ -956,13 +956,20 @@ _quiet: ContextVar[bool] = ContextVar("webpush_quiet", default=False)
 
 @contextmanager
 def no_push():
-    """What is written in the block reaches the Inbox and the open app, but rings no phone and
-    sends no email: for a job that writes at night (a repeating task, MIP-4105)."""
+    """What is written in the block reaches the Inbox and the lists of the open app, and announces
+    itself nowhere: no push, no email, and no message in the open app, which reads `meta.quiet` of
+    the row (`v3_activity`, MIP-4152). For a job that writes by itself (a repeating task,
+    MIP-4105)."""
     token = _quiet.set(True)
     try:
         yield
     finally:
         _quiet.reset(token)
+
+
+def is_quiet() -> bool:
+    """Whether the write in progress is inside `no_push`."""
+    return _quiet.get()
 
 
 # The activity pushes waiting for `activity_pushes_held` to end; None outside such a block.

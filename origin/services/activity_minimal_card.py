@@ -82,7 +82,7 @@ MINIMAL_NOTE_FIRST_LINE = "Mentioned in a note you can't open"
 # the task all answer 404) and the app labels the row from them, so they are not blanked.
 _TASK_KEYS_OF_A_MESSAGE = ("taskId", "displayId", "taskStatus", "taskCommentCount")
 # What of an activity's `meta` and a message's `metadata` is not about the task.
-_KEPT_META = ("tsSent", "isComment", "via")
+_KEPT_META = ("tsSent", "isComment", "via", "quiet")
 
 
 def minimal_title(actor_name: str | None, surface_type: int | None = None) -> str:

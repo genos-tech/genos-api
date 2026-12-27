@@ -233,14 +233,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -284,14 +279,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -327,14 +317,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -370,14 +355,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -748,13 +728,9 @@
         "note"
       ],
       "today": {
-        "silenced_outside_by": [
-          "note"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -786,13 +762,9 @@
         "note"
       ],
       "today": {
-        "silenced_outside_by": [
-          "note"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -832,13 +804,9 @@
         "note"
       ],
       "today": {
-        "silenced_outside_by": [
-          "note"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -942,14 +910,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1203,15 +1166,6 @@
       "why": "The chat shows it as unread. A report that should call you goes to your Inbox.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Someone • #Reports",
@@ -1227,15 +1181,6 @@
       "why": "It is bookkeeping. The report itself is in the chat.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_team": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Someone • #Reports",
@@ -1301,19 +1246,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat",
-          "thread"
-        ],
-        "other_window": "two cards",
-        "mac_app": "two cards",
-        "silenced_in_genos_by": [
-          "task"
-        ],
+        "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
-          "MIP-4151",
           "MIP-4154"
         ]
       },
@@ -1321,7 +1256,7 @@
         "message": {
           "title": "Aoi reacted 👍",
           "text": "Can you look at this?",
-          "opens": "/workspace/tasks/project/900201/task/900101"
+          "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "card": {
           "title": "Aoi reacted 👍",
@@ -1434,13 +1369,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1491,13 +1422,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1532,13 +1459,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1573,13 +1496,9 @@
         "task"
       ],
       "today": {
-        "silenced_outside_by": [
-          "chat"
-        ],
         "other_team": "nothing",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1630,10 +1549,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1667,10 +1584,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1704,10 +1619,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1774,10 +1687,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1811,10 +1722,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1848,10 +1757,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -1885,10 +1792,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -2216,10 +2121,8 @@
       ],
       "today": {
         "other_team": "nothing",
-        "silenced_in_genos_by": [],
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4150",
           "MIP-4154"
         ]
       },
@@ -2251,10 +2154,8 @@
       "silenced_by": [],
       "today": {
         "other_team": "nothing",
-        "other_window": "two cards",
         "phone_while_in_other_team": "notification",
         "tracked_by": [
-          "MIP-4151",
           "MIP-4154"
         ]
       },
@@ -2292,11 +2193,11 @@
         },
         "card": {
           "title": "Your AI answer is ready",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         },
         "phone": {
           "title": "Your AI answer is ready",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         }
       }
     },
@@ -2316,11 +2217,11 @@
         },
         "card": {
           "title": "Your AI answer didn't finish",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         },
         "phone": {
           "title": "Your AI answer didn't finish",
-          "opens": "/workspace/genos"
+          "opens": "/workspace/genos?session=00000000-0000-4000-8000-000000000042"
         }
       }
     },
@@ -2367,12 +2268,6 @@
         "chat"
       ],
       "after": "huddle_call.person",
-      "today": {
-        "mac_app": "nothing",
-        "tracked_by": [
-          "MIP-4153"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi · Missed huddle"
@@ -2436,12 +2331,6 @@
       "silenced_by": [
         "chat"
       ],
-      "today": {
-        "other_window": "two cards",
-        "tracked_by": [
-          "MIP-4151"
-        ]
-      },
       "words": {
         "message": {
           "title": "Aoi · is calling you into Design"
@@ -3057,14 +2946,6 @@
       "why": "It comes on fixed days, and would call you every time.",
       "email": null,
       "silenced_by": [],
-      "today": {
-        "in_genos": "message",
-        "other_window": "card",
-        "mac_app": "card",
-        "tracked_by": [
-          "MIP-4152"
-        ]
-      },
       "words": {
         "message": {
           "title": "Mentioned you in Project • Website",
