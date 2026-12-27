@@ -362,7 +362,11 @@ def _tell_missed(huddle_id) -> None:
     others = _others(huddle.channel, caller.user_id) if is_direct else []
     # `{caller: who may be told of them now}`.
     may_tell = {}
-    for uid, (_, words) in _people({*others, *rung_list}).items():
+    from origin.services.webpush_dispatch import badges_of  # noqa: PLC0415 - as in `_send`
+
+    told = {*others, *rung_list}
+    together = badges_of((uid, huddle.channel.team_id) for uid in told)
+    for uid, (_, words) in _people(told).items():
         rang = cache.get(_rang_key(huddle.pk, uid))
         if not rang:
             continue
@@ -383,6 +387,7 @@ def _tell_missed(huddle_id) -> None:
             body="",
             actor=actor,
             card={"silent": True},
+            together=together,
         )
 
 
