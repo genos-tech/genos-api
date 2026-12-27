@@ -29,7 +29,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
-from origin.services import ops_alerts, throttles
+from origin.services import media_disk, ops_alerts, throttles
 
 
 class HealthView(APIView):
@@ -87,6 +87,8 @@ class AlertingHealthView(APIView):
 
         now = timezone.now()
         ops_alerts.probe_seen(now=now)
+        # Here because only this service has the uploads disk; the probe asks every 10 minutes.
+        media_disk.check()
         try:
             beat = CronHeartbeat.objects.filter(name=ops_alerts.TICK_NAME).first()
             stuck = OpsAlert.objects.filter(

@@ -1781,6 +1781,8 @@ SEARCH_ENGINE = {
     #   - `upload_max_mb`: per-file attachment size ceiling. Never above
     #     `upload_limits.ABSOLUTE_MAX_UPLOAD_BYTES`: the edge in front of
     #     the api caps the request body.
+    #   - `upload_total_mb`: everything one person has uploaded, together
+    #     (MIP-4075, Ken 2026-12-27; `services/stored_files.py`).
     # A limit value of `None` (or a missing key) means unlimited.
     # All dimensions are LIVE. Tune per environment without a deploy
     # via the TIER_QUOTAS_JSON env override below; canonical rationale
@@ -1816,6 +1818,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": 50,
             "message_retention_days": 180,
             "upload_max_mb": 5,
+            "upload_total_mb": 500,
             "agent_tool_level": "read",
             "max_effort": "low",  # = DEFAULT_EFFORT since api #204, so no felt change
             "auto_effort": False,
@@ -1904,6 +1907,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": 200,
             "message_retention_days": 365,
             "upload_max_mb": 25,
+            "upload_total_mb": 5_120,
             "agent_tool_level": "act",
             "max_effort": "medium",
             "auto_effort": False,
@@ -1935,6 +1939,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": 500,
             "message_retention_days": None,  # unlimited from pro up
             "upload_max_mb": 50,
+            "upload_total_mb": 10_240,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
@@ -1967,6 +1972,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": None,
             "message_retention_days": None,  # unlimited from pro up
             "upload_max_mb": 95,
+            "upload_total_mb": 20_480,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
@@ -1998,6 +2004,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": None,
             "message_retention_days": None,
             "upload_max_mb": 95,
+            "upload_total_mb": 20_480,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,

@@ -1272,6 +1272,13 @@ origin.SprintConfig:
   upcoming_horizon: none
   ts_created_at: none
   ts_updated_at: none
+origin.StoredFile:
+  id: none
+  path: none
+  owner: none
+  size_bytes: none
+  created_at: none
+  released_at: none
 origin.TaskActivity:
   activity_id: none
   team: none

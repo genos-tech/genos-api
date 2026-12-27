@@ -275,6 +275,7 @@ _PLAN_LIMIT_KEYS = (
     "note_create_monthly",
     "message_retention_days",
     "upload_max_mb",
+    "upload_total_mb",
     "agent_tool_level",
     "max_effort",
     "auto_effort",

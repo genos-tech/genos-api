@@ -29,7 +29,7 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.serializers.common.team_serializers import TeamMasterSerializer, TeamMembersSerializer
-from origin.services import blind_index, huddles, webhook_reach
+from origin.services import blind_index, huddles, stored_files, webhook_reach
 from origin.services.email import send_templated_email
 from origin.services.external_grants import host_team_ids_for_user
 from origin.services.first_workspace import Refused, start_first_workspace
@@ -401,6 +401,8 @@ class TeamProfileImageView(AuthenticatedAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        previous = team_data.profile_image_file.name if team_data.profile_image_file else ""
+
         # Only update the FileField
         new_profile_image_data = {
             "profile_image_file": upload.file,
@@ -425,6 +427,7 @@ class TeamProfileImageView(AuthenticatedAPIView):
                 f"team_profiles/{team_id}/{stored_file_name}?v={cache_buster}"
             )
             saved_team.save(update_fields=["profile_image_file_name"])
+            stored_files.remove_replaced(previous)
 
             return Response(TeamMasterSerializer(saved_team).data, status=status.HTTP_200_OK)
 

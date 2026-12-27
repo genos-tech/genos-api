@@ -148,6 +148,8 @@ def _tombstone_locked(message: Message, now: datetime | None) -> bool:
         message.deleted_at = now
     # Which pictures the text showed, so that they are not served any more (MIP-3671).
     deleted_message_files.remember_files(message)
+    if newly_deleted:
+        deleted_message_files.release_files(message)
     message.body = []
     message.body_text = ""
     message.metadata = tombstone_metadata(message.metadata)

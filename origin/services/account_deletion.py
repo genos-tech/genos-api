@@ -83,6 +83,7 @@ from origin.models.common.notification_models import NotificationPreference, Pus
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.schedule_models import MemberSchedule, MemberScheduleSeed
 from origin.models.common.security_event_models import SecurityAction
+from origin.models.common.stored_file_models import StoredFile
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import ConnectedAccount
@@ -355,6 +356,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     PersonalChannelTag.objects.filter(user=user).delete()
     # Drafts not sent yet (MIP-3525): their own words, and no cascade on a soft delete.
     ChatDraft.objects.filter(user=user).delete()
+    # What they uploaded and is still shown to others stays; the note of whose it was does not (MIP-4075).
+    StoredFile.objects.filter(owner=user).update(owner=None)
     user.member_events.all().delete()  # what their AI apps opened (MIP-1143)
     user.agent_calls.all().delete()  # what their AI apps called (MIP-2006)
     purge_item_activity(user.pk)  # the per-day table (MIP-1084)

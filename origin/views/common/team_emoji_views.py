@@ -10,10 +10,11 @@ from rest_framework.response import Response
 
 from origin.models.common.team_emoji_models import TeamEmojiMaster
 from origin.models.common.team_models import TeamMaster
-from origin.services import emoji_pictures
+from origin.services import emoji_pictures, stored_files
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.image_sanitize import PictureNotCleaned, strip_image_metadata
 from origin.views.utils.scope_guards import require_team_member_or_response
+from origin.views.utils.upload_limits import check_upload_room
 from origin.views.utils.upload_validation import (
     IMAGE_SNIFFERS,
     picture_busy_response,
@@ -145,6 +146,9 @@ class TeamEmojiView(AuthenticatedAPIView):
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
 
+        if res := check_upload_room(request.user, file):
+            return res
+
         ext = (file.name or "").rsplit(".", 1)[-1].lower() if "." in (file.name or "") else ""
         sniffer = IMAGE_SNIFFERS.get(ext)
         if sniffer is None:
@@ -179,6 +183,7 @@ class TeamEmojiView(AuthenticatedAPIView):
             strip_image_metadata(file)  # MIP-2234; before the size is recorded
         except PictureNotCleaned:
             return picture_busy_response()
+        stored_files.mark_owner(file, request.user)
         emoji = TeamEmojiMaster(
             team=team, name=name, created_by=request.user, image_size_bytes=file.size
         )
@@ -259,6 +264,8 @@ class TeamEmojiView(AuthenticatedAPIView):
             )
         emoji.is_deleted = True
         emoji.save(update_fields=["is_deleted", "ts_updated_at"])
+        # The picture stays for the texts that show it, but it is no longer the uploader's to pay for.
+        stored_files.release([emoji.image.name], request.user.id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
