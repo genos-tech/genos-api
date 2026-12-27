@@ -33,6 +33,7 @@ from origin.views.common.app_signin_views import (
     AppSignInDecisionView,
     AppSignInExchangeView,
     AppSignInPendingView,
+    AppSignInReturnAddressView,
     AppSignInStartView,
 )
 from origin.views.common.app_version_views import AppVersionsView
@@ -394,6 +395,11 @@ urlpatterns = [
     # OAuth + Integrations
     # Sign-in for the phone and desktop apps through the normal browser (MIP-3495).
     # 404 while APP_BROWSER_SIGNIN_ENABLED is off.
+    path(
+        "api/v2/oauth/app/return-address/",
+        AppSignInReturnAddressView.as_view(),
+        name="app_signin_return_address",
+    ),
     path(
         "api/v2/oauth/app/pending/",
         AppSignInPendingView.as_view(),

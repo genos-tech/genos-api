@@ -683,6 +683,9 @@ REGISTRY = {
         "starts a sign-in for an app on a fixed list; needs its PKCE challenge or a signed ticket; "
         "throttled per IP"
     ),
+    "origin.views.common.app_signin_views.AppSignInReturnAddressView": public(
+        "one fixed address or null, the same for everyone (MIP-4061); throttled per IP"
+    ),
     "origin.views.common.app_signin_views.AppSignInPendingView": public(
         "what this browser is asked: named by its own httpOnly cookie; same-site only; throttled"
     ),

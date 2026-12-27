@@ -2803,6 +2803,13 @@ PASSKEYS_ENABLED = _env_on("PASSKEYS_ENABLED")
 # `/api/v2/oauth/app/` route then answers 404 and the web sign-in is what it was. The only setting;
 # the apps and their return addresses are a fixed list in `services/app_signin.py`.
 APP_BROWSER_SIGNIN_ENABLED = _env_on("APP_BROWSER_SIGNIN_ENABLED")
+# The Mac app's return over https, through Apple's own sign-in window (MIP-4061):
+# "" (off): the app's own address form, as before.
+# "on": the https address is also accepted, and offered to the Mac app.
+# "required": as "on", and a browser on a Mac is no longer sent back to the app's own address form,
+#   so an older Mac app is told to update. Windows and Linux are not affected.
+# Any other value is off.
+APP_SIGNIN_MAC_RETURN = os.environ.get("APP_SIGNIN_MAC_RETURN", "").strip().lower()
 # Chat drafts from connected apps (MIP-3525). Off until CHAT_DRAFTS_ENABLED: the draft routes
 # answer 404 and the runtime config does not name the feature. Erasing runs either way.
 CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
