@@ -94,7 +94,7 @@ from origin.services.hidden_scope import project_hidden_from
 from origin.services.milestone_service import ensure_backing_task
 from origin.services.task_card_post import post_task_created_card
 from origin.services.task_collaborators import sync_task_collaborators
-from origin.services.task_organize_suggestions import suggestions_for_new_task
+from origin.services.task_organize_suggestions import suggestions_for_new_task, tidy_hints
 from origin.services.task_reparent import find_parent, milestone_for_parent
 from origin.views.utils.scope_guards import is_team_member
 
@@ -447,21 +447,37 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             result["reporter_id"] = str(reporter.id)
         if links is not None:
             result["links"] = [{"title": link["title"], "url": link["url"]} for link in links]
-    # MIP-2015: only on the public MCP surface, and only for a task with no parent task. The write
-    # has happened; this is a hint about what was probably forgotten, never a refusal. The in-app
-    # agent's reply is unchanged. A failure to find candidates must not turn a created task into an error.
-    if ctx.surface == "mcp" and parent is None:
+    # MIP-2015, MIP-4096: only on the public MCP surface. The write has happened; these are hints
+    # (a likely duplicate, a forgotten parent), never a refusal. The in-app agent's reply is
+    # unchanged. A failure to find them must not turn a created task into an error.
+    if ctx.surface == "mcp":
+        hints: list[dict[str, Any]] = []
+        duplicates: list[int] = []
         try:
-            result["suggestions"] = suggestions_for_new_task(
+            hints, duplicates = tidy_hints(
                 project_id=project_id,
                 team_id=ctx.team_id,
-                task_id=task.task_id,
-                title=task.title,
-                body_text=str(args.get("content_text") or ""),
-                in_milestone=milestone is not None,
+                user_id=ctx.user_id,
+                new_items=[(task.task_id, task.display_id, task.title)],
+                under_task_ids=[task.parent_task_id, milestone and milestone.task_id],
             )
         except Exception as e:  # noqa: BLE001 — the task exists; the hint is best effort
-            log_failure("create_task suggestions failed", e)
+            log_failure("create_task duplicate check failed", e)
+        if parent is None:
+            try:
+                hints += suggestions_for_new_task(
+                    project_id=project_id,
+                    team_id=ctx.team_id,
+                    task_id=task.task_id,
+                    title=task.title,
+                    body_text=str(args.get("content_text") or ""),
+                    in_milestone=milestone is not None,
+                    exclude_task_ids=duplicates,
+                )
+            except Exception as e:  # noqa: BLE001
+                log_failure("create_task suggestions failed", e)
+        if hints:
+            result["suggestions"] = hints
     custom_status.add_to_tasks([result])
     if choice.suggestion:
         result["suggestions"] = [*result.get("suggestions", []), choice.suggestion]

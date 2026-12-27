@@ -1,5 +1,10 @@
 """What an agent probably forgot when it filed a task, as a short `suggestions` list (MIP-2015).
 
+MIP-4096 added two entries of the same shape, for every task or milestone an agent creates, with or
+without a parent: `duplicate` (very likely the same work is already here, open or closed lately;
+`origin.services.task_duplicates` decides) and `today_in_project` (many tasks made today, or many
+with no place). Both come from `tidy_hints`.
+
 Decision (Ken, 2026-11-22, the "Decision: Genos guides agents with suggestions in tool replies, not
 hard rejections" note on MIP-2014): Genos never refuses a write for a missing parent or missing
 blockers. The write succeeds, and the MCP reply carries up to two entries telling the agent what to
@@ -33,8 +38,13 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from django.db.models import Count, Q
+from django.utils import timezone
+
 from origin.models.task.task_models import TaskMaster
+from origin.services.task_duplicates import find_same_work
 from origin.services.task_status_values import FINISHED_STATUSES
+from origin.services.user_time import zone_for_user_id
 
 #: Candidates per entry (parents, blockers).
 MAX_CANDIDATES = 3
@@ -98,6 +108,21 @@ DEPENDENCIES_MESSAGE_PLAN = (
 )
 
 
+#: What to do about a likely duplicate, after the pairs ("GEN-61 looks like GEN-12 (Open)").
+DUPLICATE_TASK_ADVICE = (
+    "If a new task is the same work: add what is new to the older one with `add_comment`, and set "
+    "the new one to Rejected with `update_task`, saying which task it repeats. If the older one "
+    "is Closed and the problem is back, reopen it instead."
+)
+DUPLICATE_MILESTONE_ADVICE = (
+    "If the new milestone is the same work: move the new tasks worth keeping to the older place "
+    "with `update_task`, add what is new there with `add_comment`, and set the new milestone to "
+    "Rejected with `manage_milestone`."
+)
+#: A day is "many" from this many tasks made in one project, or this many of them with no place.
+MANY_TODAY = 20
+MANY_LOOSE_TODAY = 5
+
 #: Japanese particles: a character pair that contains one ("の修", "面の") says nothing about the
 #: topic, so it is not a token.
 _PARTICLES = frozenset("のはをにがでともへや")
@@ -151,7 +176,9 @@ def _candidate(row: dict[str, Any]) -> dict[str, Any]:
 def _scan(project_id: int, team_id: str, exclude_ids: Iterable[int]) -> list[dict[str, Any]]:
     """The project's open tasks as small dicts. ONE query, titles and tree position only."""
     rows = list(
-        TaskMaster.objects.filter(project_id=project_id, team_id=team_id, is_deleted=False)
+        TaskMaster.objects.filter(
+            project_id=project_id, team_id=team_id, is_deleted=False, is_init_task=False
+        )
         .exclude(status__in=_DONE)
         .exclude(is_milestone=True)
         .exclude(task_id__in=list(exclude_ids))
@@ -261,15 +288,17 @@ def suggestions_for_new_task(
     title: str,
     body_text: str = "",
     in_milestone: bool = False,
+    exclude_task_ids: Iterable[int] = (),
 ) -> list[dict[str, Any]]:
     """The `suggestions` list for ONE task made with no parent task. `in_milestone`: it was filed
-    directly under a milestone (the message then says a parent would move it)."""
+    directly under a milestone (the message then says a parent would move it).
+    `exclude_task_ids`: tasks already named as duplicates."""
     parents, related = find_candidates(
         project_id=project_id,
         team_id=team_id,
         title_texts=[title],
         body_texts=[body_text],
-        exclude_task_ids=[task_id],
+        exclude_task_ids=[task_id, *exclude_task_ids],
     )
     out: list[dict[str, Any]] = [
         {
@@ -290,6 +319,7 @@ def suggestions_for_new_plan(
     parentless: Sequence[tuple[int, str, str]],
     all_task_ids: Iterable[int],
     in_milestone: bool = False,
+    exclude_task_ids: Iterable[int] = (),
 ) -> list[dict[str, Any]]:
     """The `suggestions` list for a batch where `parentless` ((task_id, title, body_text) of the
     tasks that sit under no parent task) is not empty. One entry per kind for the whole batch, so
@@ -301,7 +331,7 @@ def suggestions_for_new_plan(
         team_id=team_id,
         title_texts=[title for _tid, title, _body in parentless],
         body_texts=[body for _tid, _title, body in parentless],
-        exclude_task_ids=all_task_ids,
+        exclude_task_ids=[*all_task_ids, *exclude_task_ids],
     )
     out: list[dict[str, Any]] = [
         {
@@ -315,6 +345,128 @@ def suggestions_for_new_plan(
             {"kind": "dependencies", "message": DEPENDENCIES_MESSAGE_PLAN, "candidates": related}
         )
     return out
+
+
+def _created_today(
+    *, project_id: int, team_id: str, user_id: str, new_task_ids: Sequence[int]
+) -> dict[str, Any] | None:
+    """The `today_in_project` entry, when the project got many tasks today (the member's today).
+    It asks for a place only when one of the new tasks has none."""
+    now = timezone.now().astimezone(zone_for_user_id(user_id))
+    counts = TaskMaster.objects.filter(
+        project_id=project_id,
+        team_id=team_id,
+        is_deleted=False,
+        is_init_task=False,
+        is_milestone=False,
+        ts_created_at__gte=now.replace(hour=0, minute=0, second=0, microsecond=0),
+    ).aggregate(
+        made=Count("task_id"),
+        loose=Count("task_id", filter=Q(parent_task_id__isnull=True, milestone__isnull=True)),
+        new_loose=Count(
+            "task_id",
+            filter=Q(
+                task_id__in=list(new_task_ids),
+                parent_task_id__isnull=True,
+                milestone__isnull=True,
+            ),
+        ),
+    )
+    made, loose = counts["made"], counts["loose"]
+    if made < MANY_TODAY and loose < MANY_LOOSE_TODAY:
+        return None
+    place = " Give yours a place." if counts["new_loose"] else ""
+    return {
+        "kind": "today_in_project",
+        "message": (
+            f"{made} tasks were created in this project today, {loose} of them with no parent "
+            f"task and no milestone.{place} Small steps of one job can be a check list in one task."
+        ),
+        "candidates": [],
+    }
+
+
+def _with_ancestors(project_id: int, task_ids: Iterable[int | None]) -> set[int]:
+    """These tasks and every task above them in the project: one query a level, and a tree is a
+    few levels deep."""
+    seen: set[int] = set()
+    level = {task_id for task_id in task_ids if task_id}
+    while level:
+        seen |= level
+        level = set(
+            TaskMaster.objects.filter(
+                project_id=project_id, task_id__in=level, parent_task_id__isnull=False
+            ).values_list("parent_task_id", flat=True)
+        )
+        level -= seen
+    return seen
+
+
+def tidy_hints(
+    *,
+    project_id: int,
+    team_id: str,
+    user_id: str,
+    new_items: Sequence[tuple[int, str, str]],
+    under_task_ids: Iterable[int | None] = (),
+    new_milestone_task_id: int | None = None,
+    count_today: bool = True,
+) -> tuple[list[dict[str, Any]], list[int]]:
+    """`(entries, duplicate task ids)` for what was just created: `new_items` is one
+    `(task_id, display_id, title)` per new task, and the new milestone's own row
+    (`new_milestone_task_id`) first when there is one. `under_task_ids`: where the new work hangs
+    (its parent, its milestone's own row; None is skipped). Neither they nor anything above them
+    is a duplicate of it. `count_today`: False when no task was made."""
+    found = find_same_work(
+        project_id=project_id,
+        team_id=team_id,
+        titles=[title for _id, _display, title in new_items],
+        exclude_task_ids=[
+            *(task_id for task_id, _d, _t in new_items),
+            *_with_ancestors(project_id, under_task_ids),
+        ],
+    )
+    pairs, candidates, advice, more = [], {}, {}, 0
+    for (task_id, display_id, _title), matches in zip(new_items, found):
+        if not matches:
+            continue
+        if len(pairs) >= MAX_CANDIDATES:
+            more += 1
+            continue
+        match = matches[0]
+        pairs.append(f"{display_id} looks like {match['display_id']} ({match['status']})")
+        candidates[match["task_id"]] = _candidate(match)
+        kind = (
+            DUPLICATE_MILESTONE_ADVICE
+            if task_id == new_milestone_task_id
+            else DUPLICATE_TASK_ADVICE
+        )
+        advice[kind] = True
+
+    out: list[dict[str, Any]] = []
+    if pairs:
+        if more:
+            pairs.append(f"and {more} more of the new tasks look like older ones")
+        out.append(
+            {
+                "kind": "duplicate",
+                "message": (
+                    f"Possibly the same work: {'; '.join(pairs)}. Read the older one with "
+                    f"`get_task` first. {' '.join(advice)} If it is different work, keep both."
+                ),
+                "candidates": list(candidates.values()),
+            }
+        )
+    if count_today and (
+        today := _created_today(
+            project_id=project_id,
+            team_id=team_id,
+            user_id=user_id,
+            new_task_ids=[t for t, _d, _t in new_items if t != new_milestone_task_id],
+        )
+    ):
+        out.append(today)
+    return out, list(candidates)
 
 
 def no_dependencies_suggestion(task_count: int, dependency_count: int) -> dict[str, Any] | None:
