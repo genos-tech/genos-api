@@ -25,12 +25,24 @@ RULE_ARGS = {
     "month_day": "monthDay",
     "days_before": "daysBefore",
 }
+# The service drops these under another frequency. From the app that cannot happen; from here it
+# would save another calendar than the one asked for, and say nothing.
+ONLY_WITH = {"weekdays": "weekly", "month_day": "monthly"}
 
 
 def _in_these_names(message: str) -> str:
     for ours, theirs in RULE_ARGS.items():
         message = message.replace(theirs, ours)
     return message
+
+
+def _require_matching(given: dict[str, Any]) -> None:
+    for name, frequency in ONLY_WITH.items():
+        if name in given and given.get("frequency") not in (None, frequency):
+            raise ToolError(
+                f"`{name}` goes with `frequency: {frequency}`. Send that frequency, or leave "
+                f"`{name}` out. Nothing was changed."
+            )
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -40,9 +52,11 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     task = load_task(args.get("task_id"), ctx, action="change the repeat of")
     # A client may send null or "" for what it does not use.
     given = {name: args[name] for name in RULE_ARGS if args.get(name) not in (None, "", [])}
-    had_one = task_repeats.of_task(task) is not None
+    before = task_repeats.of_task(task)
+    before_state = before.state if before is not None else None
     try:
         if action == "set":
+            _require_matching(given)
             user = CustomUser.objects.get(pk=ctx.user_id)
             data = {RULE_ARGS[name]: value for name, value in given.items()}
             task_repeats.set_rule(task.task_id, user, data)
@@ -61,20 +75,26 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "task_id": task.task_id,
         "display_id": task.display_id,
         "repeat": rule,
-        "__summary__": _summary(action, task.display_id, rule, had_one),
+        "__summary__": _summary(action, task.display_id, rule, before_state),
     }
     if action != "set" and given:
         result["ignored"] = f"{', '.join(given)}: only `set` changes the rule."
     return result
 
 
-def _summary(action: str, display_id: str, rule: dict[str, Any] | None, had_one: bool) -> str:
+def _summary(
+    action: str, display_id: str, rule: dict[str, Any] | None, before_state: str | None
+) -> str:
     if action == "stop":
-        if not had_one:
+        if before_state is None:
             return f"{display_id} has no repeat to stop."
         return f"Stopped the repeat of {display_id}. Its tasks stay."
+    if rule is None:  # somebody stopped or moved it just after this change
+        return f"{display_id} has no repeat now: it was changed at the same time."
     if rule["state"] != "active":
         return f"The repeat of {display_id} is paused: no new task is created until it is resumed."
+    if action == "resume" and before_state == "active":
+        return f"The repeat of {display_id} was not paused: nothing changed, its owner included."
     return f"{display_id} repeats ({rule['frequency']}). The next task is for {rule['next_date']}."
 
 

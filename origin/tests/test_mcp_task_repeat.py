@@ -181,6 +181,30 @@ class SwitchOnTests(_Base):
         self.assertIn("`action` must be", self._refused("delete"))
         self.assertFalse(TaskRepeat.objects.exists())
 
+    def test_days_or_a_day_of_the_month_under_another_frequency_change_nothing(self):
+        for arguments, right in (
+            ({"frequency": "weekdays", "weekdays": [0, 3]}, "frequency: weekly"),
+            ({"frequency": "daily", "weekdays": [0]}, "frequency: weekly"),
+            ({"frequency": "weekly", "weekdays": [0], "month_day": 25}, "frequency: monthly"),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertIn(right, self._refused("set", **arguments))
+        self.assertFalse(TaskRepeat.objects.exists())
+
+    def test_resume_of_one_that_is_not_paused_says_nothing_changed(self):
+        self._monthly()
+        result = self._run("resume")
+        self.assertFalse(result["isError"])
+        self.assertIn("was not paused", result["content"][0]["text"])
+
+    def test_a_repeat_stopped_just_after_the_change(self):
+        with mock.patch(
+            "origin.views.public.mcp.task_repeat.manage_task_repeat.repeat_of", return_value=None
+        ):
+            result = self._run("set", frequency="daily")
+        self.assertFalse(result["isError"])
+        self.assertIn("no repeat now", result["content"][0]["text"])
+
     def test_the_plan(self):
         self.plan.return_value = False
         self.assertIn("Core plan", self._refused("set", frequency="daily"))
