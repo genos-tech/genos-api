@@ -67,7 +67,8 @@ class CloseNoticeBase(BriefingBase):
 
     def notices(self, channel=None):
         qs = Message.objects.filter(metadata__systemNotice=task_close_notice.NOTICE_KIND)
-        return list(qs.filter(channel=channel) if channel else qs)
+        # In the order they were posted: without it the database may return them in any order.
+        return list((qs.filter(channel=channel) if channel else qs).order_by("seq"))
 
 
 class TestTheLine(CloseNoticeBase):
