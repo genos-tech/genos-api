@@ -21,6 +21,7 @@ Contract:
           "panic_switch": <bool>,
           "chat_drafts": true,       // only while CHAT_DRAFTS_ENABLED is on
           "task_repeats": true,      // only while TASK_REPEATS_ENABLED is on
+          "task_title_hint": true,   // only while TASK_TITLE_HINT_ENABLED is on
           "report_and_block": true,  // only while REPORT_AND_BLOCK_ENABLED is on
           "report_reasons_to_support": ["hate", "sexual"]  // with it
         }
@@ -48,7 +49,7 @@ from django.conf import settings
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.services import chat_drafts, report_and_block, task_repeats
+from origin.services import chat_drafts, report_and_block, task_repeats, task_title_hint
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 
 # Defaults wire into the wire contract when settings.RUNTIME_CONFIG is
@@ -105,4 +106,6 @@ class RuntimeConfigView(AuthenticatedAPIView):
             config["report_reasons_to_support"] = list(settings.REPORT_REASONS_TO_SUPPORT)
         if task_repeats.enabled():
             config["task_repeats"] = True
+        if task_title_hint.enabled():
+            config["task_title_hint"] = True
         return Response(config, status=status.HTTP_200_OK)
