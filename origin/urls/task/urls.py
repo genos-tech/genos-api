@@ -30,6 +30,7 @@ from origin.views.task.task_activity_views import (
 )
 from origin.views.task.task_change_reads_views import TaskChangeReadsView
 from origin.views.task.task_delivery_views import TaskDeliveryListView
+from origin.views.task.task_export_views import TaskExportView
 from origin.views.task.task_import_views import (
     TaskImportPreviewView,
     TaskImportRunsView,
@@ -56,6 +57,11 @@ from origin.views.task.task_views import *
 # `test_route_methods` holds every route here to that.
 urlpatterns = [
     path("api/v2/task/", TaskMasterView.as_view(), name="task_create"),
+    path(
+        "api/v2/task/export/",
+        TaskExportView.as_view(http_method_names=["get", "options"]),
+        name="task_export",
+    ),
     path(
         "api/v2/task/import/preview/",
         TaskImportPreviewView.as_view(http_method_names=["post", "options"]),

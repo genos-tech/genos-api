@@ -2,7 +2,8 @@
 
 The importer is ONE importer with a column mapping. The Jira and Notion exports are two
 auto-detected *profiles* of it: they only decide the proposed mapping and how the parent and the
-external id are read. The person can change every column in the mapping step.
+external id are read. The person can change every column in the mapping step. A file that the
+CSV export made (`services/task_export`, MIP-2743) is also recognised, to undo its quoting.
 
 Layers, each testable alone:
   decode / parse / detect_profile / propose_mapping   the file and its headers (pure)
@@ -44,6 +45,7 @@ from origin.models.task.task_import_models import TaskImportRow, TaskImportRun
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
+from origin.services import task_export
 from origin.services.automation_engine import suppress_automation
 from origin.services.blind_index import USER_EMAIL
 from origin.services.member_roles import is_guest_role
@@ -363,10 +365,11 @@ def clean_title(raw: str) -> str:
     return (raw or "").strip().lstrip("=+@\t\r ").strip()
 
 
-def _split_tags(values: list[str]) -> list[str]:
+def _split_tags(values: list[str], exported: bool = False) -> list[str]:
+    split = task_export.split_tags if exported else lambda v: re.split(r"[,;、]", v)
     seen: dict[str, str] = {}
     for value in values:
-        for part in re.split(r"[,;、]", value or ""):
+        for part in split(value or ""):
             name = part.strip()[:TAG_NAME_MAX]
             if name:
                 seen.setdefault(name.lower(), name)
@@ -415,14 +418,26 @@ def resolve_rows(
     *,
     status_map: dict | None = None,
     priority_map: dict | None = None,
+    exported: bool = False,
 ) -> dict:
     """Every row of the file resolved against `project`; reads, writes nothing.
+
+    `exported` is a file of our own CSV export: its cells lose the apostrophe the export put
+    there, and a title keeps the characters it really starts with.
 
     Returns {"rows": [...], "new_tags": [...], "status_values": [...], "priority_values": [...]}.
     A row is {"row": n (file record number, the header is 1), "title", "errors", "warnings",
     "already_imported", ...resolved fields, "_key", "_parent_row"}.
     """
     members = _member_ids(project)
+    unquote = task_export.restore if exported else str
+
+    def cell(row: list[str], field: str) -> str:
+        return unquote(_cell(row, mapping.get(field)))
+
+    def cells(row: list[str], field: str) -> list[str]:
+        return [unquote(v) for v in _cells(row, mapping.get(field))]
+
     catalogue = {
         t.tag_name.lower(): t for t in ProjectTags.objects.filter(project_id=project.project_id)
     }
@@ -458,21 +473,22 @@ def resolve_rows(
         errors: list[dict] = []
         warnings: list[dict] = []
 
-        raw_title = _cell(row, mapping.get("title"))
-        title = clean_title(raw_title)
+        title = cell(row, "title")
+        if not exported:
+            title = clean_title(title)
         if not title:
             errors.append({"code": "title_missing"})
         if len(title) > TITLE_MAX:
             title = title[:TITLE_MAX]
             warnings.append({"code": "title_truncated"})
 
-        description = _cell(row, mapping.get("description"))
+        description = cell(row, "description")
         if len(description) > DESCRIPTION_MAX:
             description = description[:DESCRIPTION_MAX]
             warnings.append({"code": "description_truncated"})
 
-        raw_status = _cell(row, mapping.get("status"))
-        raw_priority = _cell(row, mapping.get("priority"))
+        raw_status = cell(row, "status")
+        raw_priority = cell(row, "priority")
         if raw_status:
             status_values[raw_status] += 1
         if raw_priority:
@@ -484,18 +500,14 @@ def resolve_rows(
         if w:
             warnings.append({"code": w, "value": raw_priority})
 
-        due, w = parse_date(_cell(row, mapping.get("due_date")))
+        due, w = parse_date(cell(row, "due_date"))
         if w:
-            warnings.append(
-                {"code": w, "field": "due_date", "value": _cell(row, mapping.get("due_date"))}
-            )
-        start, w = parse_date(_cell(row, mapping.get("start_date")))
+            warnings.append({"code": w, "field": "due_date", "value": cell(row, "due_date")})
+        start, w = parse_date(cell(row, "start_date"))
         if w:
-            warnings.append(
-                {"code": w, "field": "start_date", "value": _cell(row, mapping.get("start_date"))}
-            )
+            warnings.append({"code": w, "field": "start_date", "value": cell(row, "start_date")})
 
-        raw_assignee = _cell(row, mapping.get("assignee"))
+        raw_assignee = cell(row, "assignee")
         assignee, assignee_email = None, ""
         if raw_assignee:
             assignee, w = lookup_assignee(raw_assignee)
@@ -503,7 +515,7 @@ def resolve_rows(
                 warnings.append({"code": w, "value": raw_assignee})
             else:
                 assignee_email = raw_assignee
-        tags = _split_tags(_cells(row, mapping.get("tags")))
+        tags = _split_tags(cells(row, "tags"), exported)
         tag_names = []
         for name in tags:
             known = catalogue.get(name.lower())
@@ -513,12 +525,12 @@ def resolve_rows(
             else:
                 tag_names.append(known.tag_name)
 
-        ext_ids = _cells(row, mapping.get("external_id"))
+        ext_ids = cells(row, "external_id")
         ext = ext_ids[0].strip() if ext_ids else ""
         for value in ext_ids:
             ext_index.setdefault(value.strip(), number)
         title_index.setdefault(title.lower(), []).append(number)
-        parent_ref = _strip_url_suffix(_cell(row, mapping.get("parent")))
+        parent_ref = _strip_url_suffix(cell(row, "parent"))
 
         if ext:
             key = _sha(profile, "ext", ext)
