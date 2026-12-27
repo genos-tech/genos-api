@@ -52,7 +52,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable, NamedTuple
 
-from django.db.models import Case, F, Q, When
+from django.db.models import Case, F, Q, When, Window
+from django.db.models.functions import RowNumber
 
 from origin.models.chat.unified_models import Activity, ActivityType, Channel, ChannelKind, Message
 from origin.services.v3_activity import (
@@ -339,27 +340,32 @@ def task_row_ids(activities: Iterable[Any]) -> dict:
     return _tasks_of([a for a in rows if _is_project_chat(channels, a)], channels)
 
 
-def task_readable_row_ids(user_id: Any, rows, *, limit: int) -> set:
-    """Among the task rows (`TASK_ROW_Q`) in `rows` (a queryset of the caller's own `Activity`
-    rows in chats they cannot read), the ids whose task `user_id` can open: the activity feed
-    keeps them (MIP-1598, MIP-1599, MIP-3560). The row is about the task, so the task's rule
-    decides, and it is the card's (`task_reader_pairs`). One query for the newest `limit`
-    candidates and three for the rule."""
+def task_readable_row_ids(user_ids: list, rows, *, limit: int) -> set:
+    """Among the task rows (`TASK_ROW_Q`) in `rows` (a queryset of `Activity` rows of
+    `user_ids` in chats their recipient cannot read), the ids whose task the recipient can open:
+    the activity feed keeps them (MIP-1598, MIP-1599, MIP-3560). The row is about the task, so
+    the task's rule decides, and it is the card's (`task_reader_pairs`). One query for the newest
+    `limit` candidates of each recipient and three to five for the rule."""
     candidates = tuple(
         rows.filter(TASK_ROW_Q)
         .annotate(
             row_task_id=Case(
                 When(COMMENT_ROW_Q, then=F("message__task_id")),
                 default=F("message__thread_root__task_id"),
-            )
+            ),
+            row_place=Window(
+                RowNumber(),
+                partition_by=F("recipient_id"),
+                order_by=[F("ts_created_at").desc(), F("id").desc()],
+            ),
         )
-        .order_by("-ts_created_at", "-id")
-        .values_list("id", "row_task_id")[:limit]
+        .filter(row_place__lte=limit)
+        .values_list("id", "recipient_id", "row_task_id")
     )
     if not candidates:
         return set()
-    readable = task_reader_pairs([user_id], {task for _, task in candidates})
-    return {act_id for act_id, task in candidates if (str(user_id), _as_int(task)) in readable}
+    readable = task_reader_pairs(user_ids, {task for _, _, task in candidates})
+    return {act_id for act_id, who, task in candidates if (str(who), _as_int(task)) in readable}
 
 
 class NoticeLink(NamedTuple):
