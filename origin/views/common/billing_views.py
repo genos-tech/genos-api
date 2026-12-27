@@ -345,11 +345,14 @@ class BillingPlansView(AuthenticatedAPIView):
             limits["schedules_max"] = (
                 schedules.MAX_SCHEDULES_PER_MEMBER if schedules_cap is None else schedules_cap
             )
-            # Starting a huddle (MIP-4071), with the same tier default; joining one is on every plan.
+            # Starting a huddle, and the minutes a month in those one starts (MIP-4071, MIP-4074), with the
+            # same tier default; joining one is on every plan.
             # Left out while huddles are off, so that the page does not offer what is not there.
             # Also while only some teams have huddles: this view does not know who is looking.
             if settings.HUDDLES_ENABLED and settings.HUDDLES_ONLY_TEAMS is None:
-                limits["huddle_start_enabled"] = quota.tier_can_start_huddles(tier)
+                minutes = quota.get_tier_huddle_minutes(tier)
+                limits["huddle_start_enabled"] = minutes != 0
+                limits["huddle_minutes_month"] = minutes
             # HTML pages (MIP-2362): read off `html_note_limits.HTML_NOTE_LIMITS`, the one table the
             # save path enforces, so the comparison can never show a number the server does not apply.
             # `None` = the plan has no HTML pages (Free). The number of pages is not limited, so

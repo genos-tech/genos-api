@@ -144,33 +144,37 @@ class HuddleStartPlanTests(HuddleMixin, BaseAPITestCase):
     def test_the_plans_page_is_told_only_while_huddles_are_on(self):
         def shown():
             tiers = self.client.get("/api/v2/billing/plans/").json()["tiers"]
-            return [tier["limits"].get("huddle_start_enabled") for tier in tiers]
+            names = ("huddle_start_enabled", "huddle_minutes_month")
+            return [tuple(tier["limits"].get(name) for name in names) for tier in tiers]
 
-        self.assertEqual(shown(), [False, True, True, True, True])
+        self.assertEqual(
+            shown(), [(False, 0), (True, 800), (True, 1500), (True, 3000), (True, 3000)]
+        )
         with override_settings(HUDDLES_ENABLED=False):
-            self.assertEqual(shown(), [None] * 5)
+            self.assertEqual(shown(), [(None, None)] * 5)
         with override_settings(HUDDLES_ONLY_TEAMS=frozenset({self.team.pk})):
-            self.assertEqual(shown(), [None] * 5)
+            self.assertEqual(shown(), [(None, None)] * 5)
 
     def test_the_live_list_says_who_can_start(self):
         for person, can in ((self.user, True), (self.user2, False)):
             self.assertIs(self.as_user(person).get(LIVE_URL).json()["canStart"], can)
 
 
-class TierCanStartHuddlesTests(SimpleTestCase):
+class MinutesOfPlansTests(SimpleTestCase):
     TIERS = ("free", "core", "pro", "max", "enterprise")
+    DECIDED = [0, 800, 1500, 3000, 3000]
 
-    def can(self):
-        return [quota.tier_can_start_huddles(tier) for tier in self.TIERS]
+    def minutes(self):
+        return [quota.get_tier_huddle_minutes(tier) for tier in self.TIERS]
 
-    def test_core_and_up(self):
+    def test_what_was_decided(self):
         with override_settings(SEARCH_ENGINE=production()):
-            self.assertEqual(self.can(), [False, True, True, True, True])
-            self.assertFalse(quota.tier_can_start_huddles("platinum"))
+            self.assertEqual(self.minutes(), self.DECIDED)
+            self.assertEqual(quota.get_tier_huddle_minutes("platinum"), 0)
 
     def test_a_missing_or_malformed_value_is_the_plans_own_default(self):
         # `TIER_QUOTAS_JSON` replaces the whole table: one from before this key must not open Free.
-        for bad in ({}, {"huddle_start_enabled": "yes"}, {"huddle_start_enabled": None}):
+        for bad in ({}, {"huddle_minutes_month": "9"}, {"huddle_minutes_month": True}):
             table = {tier: dict(bad) for tier in self.TIERS}
             with override_settings(SEARCH_ENGINE={**settings.SEARCH_ENGINE, "TIER_QUOTAS": table}):
-                self.assertEqual(self.can(), [False, True, True, True, True], bad)
+                self.assertEqual(self.minutes(), self.DECIDED, bad)

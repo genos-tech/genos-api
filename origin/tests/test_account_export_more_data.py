@@ -86,6 +86,7 @@ NEW_KEYS = [
     "skill_tags",  # MIP-2211
     "public_profile",  # MIP-3714
     "huddles",  # MIP-3530
+    "huddle_minutes_used",  # MIP-4074
     "skill_reports",  # MIP-3733
     "content_reports",  # MIP-3627
     "blocked_people",

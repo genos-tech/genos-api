@@ -106,7 +106,7 @@ SEARCH_ENGINE = {  # noqa: F405
         tier: {
             **cfg,
             "schedules_enabled": True,
-            "huddle_start_enabled": True,
+            "huddle_minutes_month": 1_000_000,
             "webhooks_max": None,
             "schedules_max": 20,
         }
