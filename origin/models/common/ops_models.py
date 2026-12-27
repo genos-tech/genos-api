@@ -48,6 +48,7 @@ class OpsAlertKind(models.TextChoices):
     OPENSEARCH_CAPACITY = "opensearch_capacity", "OpenSearch capacity"
     HUDDLE_MINUTES = "huddle_minutes", "Huddle minutes"
     MEDIA_DISK = "media_disk", "Uploads disk"
+    STRIPE_KEY = "stripe_key", "Stripe key"
 
 
 class OpsAlert(models.Model):

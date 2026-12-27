@@ -69,6 +69,7 @@ from origin.models.common.user_models import (
     CustomUser,
 )
 from origin.search_engine.quota import invalidate_effective_tier
+from origin.services import stripe_key
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ def _stripe():
     stripe.api_key = secret
     global _http_client
     if _http_client is None:
-        _http_client = stripe.RequestsClient(timeout=STRIPE_TIMEOUT_SECONDS)
+        _http_client = stripe_key.watching_client(stripe, timeout=STRIPE_TIMEOUT_SECONDS)
     stripe.default_http_client = _http_client
     stripe.max_network_retries = STRIPE_MAX_NETWORK_RETRIES
     return stripe
