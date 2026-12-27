@@ -8,6 +8,9 @@ What happens to a device after a refusal:
   registered. The row is kept and marked inactive; the app registering again turns it back on.
 * Anything else: kept as it is. It may be temporary, or ours to fix.
 
+A call goes to a phone's other token (`send_ring`, MIP-4046). Apple refusing that one says nothing
+about the first: only it is forgotten, and the phone is told of calls like of everything else.
+
 Safe to call from a worker thread: it takes plain fields and only touches the DB to retire a token.
 The log never holds a token or anything of the notification.
 """
@@ -28,6 +31,9 @@ from origin.models.common.notification_models import AppPushDevice
 
 logger = logging.getLogger(__name__)
 
+# A ring for a phone that is offline now is not kept: later there is nobody to answer. Apple asks
+# for a few seconds at most.
+RING_TTL_SECONDS = 5
 # How long Apple holds a notification for a phone that is off or offline: as long as Web Push.
 TTL_SECONDS = 24 * 60 * 60
 # Apple refuses a provider token older than an hour, and a new one more often than every 20 minutes.
@@ -44,6 +50,7 @@ class _KeepTokensOutOfLogs(logging.Filter):
 
 logging.getLogger("httpx").addFilter(_KeepTokensOutOfLogs())
 
+_TAKEN = "taken"
 _DEAD = frozenset({"Unregistered", "ExpiredToken"})
 _UNREACHABLE = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
 
@@ -131,22 +138,56 @@ def send_app_push(
     payload: bytes,
     collapse_id: str,
     ttl: int = TTL_SECONDS,
-) -> None:
-    """Best-effort single notification. Never raises."""
-    global _token
-    if not apns_configured():
-        return
-    host = settings.APNS_HOSTS.get(environment)
-    if not host:
-        return
+) -> bool:
+    """Best-effort single notification. Never raises. True when Apple took it."""
     headers = {
         "apns-topic": topic,
         "apns-push-type": "alert",
-        "apns-priority": "10",
         "apns-expiration": str(int(time.time()) + ttl),
         **({"apns-collapse-id": collapse_id} if collapse_id else {}),
     }
+    reason = _send(environment, token, headers, payload)
+    # Only the row that still holds this token: the app may have registered a new one since.
+    if reason in _DEAD:
+        _retire(device_pk, reason, lambda rows: rows.delete(), token=token)
+    elif reason in _UNREACHABLE:
+        _retire(device_pk, reason, lambda rows: rows.update(is_active=False), token=token)
+    return reason == _TAKEN
+
+
+def send_ring(*, device_pk, voip_token: str, environment: str, topic: str, payload: bytes) -> bool:
+    """A call, for the phone's own call screen. Never raises. True when Apple took it."""
+    headers = {
+        "apns-topic": f"{topic}.voip",
+        "apns-push-type": "voip",
+        "apns-expiration": str(int(time.time()) + RING_TTL_SECONDS),
+    }
+    reason = _send(environment, voip_token, headers, payload)
+    if reason in _DEAD | _UNREACHABLE:
+        _retire(device_pk, reason, lambda rows: rows.update(voip_token=""), voip_token=voip_token)
+    return reason == _TAKEN
+
+
+def _retire(device_pk, reason: str, change, **token) -> None:
     close_old_connections()
+    try:
+        change(AppPushDevice.objects.filter(pk=device_pk, **token))
+        logger.info("[apns] retired a token of device %s (%s)", device_pk, reason)
+    except Exception as exc:  # noqa: BLE001 — a push must never break the caller
+        logger.warning("[apns] could not retire a token: %s", describe_exception(exc))
+    finally:
+        close_old_connections()
+
+
+def _send(environment: str, token: str, headers: dict, payload: bytes) -> str:
+    """Apple's answer to one request: `_TAKEN`, its code for a refusal, or "" when there is none."""
+    global _token
+    if not apns_configured():
+        return ""
+    host = settings.APNS_HOSTS.get(environment)
+    if not host:
+        return ""
+    headers = {**headers, "apns-priority": "10"}
     try:
         url = f"{host}/3/device/{token}"
         with _lock:
@@ -155,19 +196,13 @@ def send_app_push(
                 _token = None
                 response = _post(url, headers, payload)
         if response.status_code == 200:
-            return
+            return _TAKEN
         reason = _reason(response)
-        # Only the row that still holds this token: the app may have registered a new one since.
-        rows = AppPushDevice.objects.filter(pk=device_pk, token=token)
-        if response.status_code == 410 or reason in _DEAD:
-            rows.delete()
-            logger.info("[apns] removed device %s (%s %s)", device_pk, response.status_code, reason)
-        elif response.status_code == 400 and reason in _UNREACHABLE:
-            rows.update(is_active=False)
-            logger.info("[apns] deactivated device %s (%s)", device_pk, reason)
-        else:
-            logger.warning("[apns] send failed (%s) reason=%s", response.status_code, reason)
+        if response.status_code == 410:
+            return reason if reason in _DEAD else "Unregistered"
+        if reason in _DEAD or (response.status_code == 400 and reason in _UNREACHABLE):
+            return reason
+        logger.warning("[apns] send failed (%s) reason=%s", response.status_code, reason)
     except Exception as exc:  # noqa: BLE001 — a push must never break the caller
         logger.warning("[apns] unexpected send error: %s", describe_exception(exc))
-    finally:
-        close_old_connections()
+    return ""

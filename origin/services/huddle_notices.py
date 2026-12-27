@@ -3,7 +3,8 @@ direct message, the quiet card of any other chat, and the card that replaces a r
 
 Web Push, and Apple push to a phone whose app can join a huddle (MIP-4003). The open app rings by
 itself, from the live events (`realtime_push.push_huddle`); a browser whose Genos window is in use
-gets no push (`webpush_dispatch._queue_push`), and the phone app shows none while it is open.
+gets no push (`webpush_dispatch._queue_push`), and the phone app shows none while it is open. A
+phone that can shows a ringing call on its own call screen (`push_rings`, MIP-4046).
 
 - **Ringing:** only in a direct message. Held for half a minute by the push service: a ring that
   arrives later is useless.
@@ -215,6 +216,7 @@ def _send(
     ttl=None,
     urgency=None,
     skip_device=None,
+    ring=None,
 ):
     # Imported here: these load most of the app, and that needs `huddles`, which imports this.
     from origin.services.webpush_dispatch import chat_url, queue_push  # noqa: PLC0415
@@ -247,6 +249,7 @@ def _send(
         skip_device=skip_device,
         # A ring in an app that has no calls could not be joined.
         is_call=True,
+        ring=ring,
     )
 
 
@@ -277,6 +280,12 @@ def _send_ring(user_id, words, huddle, actor, *, name, body, quiet) -> bool:
         },
         ttl=RING_SECONDS,
         urgency="high",
+        ring={
+            "huddle_id": huddle.pk,
+            "channel_id": huddle.channel_id,
+            "name": name,
+            "chat": body,
+        },
     )
 
 

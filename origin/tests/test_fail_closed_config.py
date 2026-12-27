@@ -630,6 +630,8 @@ _PUBLIC_DRF = {
     # MIP-3484: the phone app's session. Each answers 404 until APP_SESSION_ENABLED, refuses a
     # browser, and is throttled per IP. The sign-ins are the web's checks with another last step;
     # for renew and end the renewal token is the credential.
+    # The pass that came with the call is the permission, for one person and one call.
+    "api/v2/app/push/ring/",
     "api/v2/app/session/password/",
     "api/v2/app/session/mfa/",
     "api/v2/app/session/passkey/options/",
