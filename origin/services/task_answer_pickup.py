@@ -196,6 +196,17 @@ def answer_of(q: TaskQuestion) -> str:
     return text if len(text) <= ANSWER_CHARS else text[:ANSWER_CHARS] + "… (all of it: get_task)"
 
 
+def took_without_reason(q: TaskQuestion) -> dict[str, Any]:
+    """For a click on the recommended choice: what was recommended, and how to record it."""
+    if q.answer_text or not task_questions.took_recommendation(q):
+        return {}
+    return {
+        "took_recommendation": True,
+        "recommendation": wrap_workspace_content(q.recommendation),
+        "note": task_questions.TOOK_NOTE,
+    }
+
+
 def _row(q: TaskQuestion) -> dict[str, Any]:
     return {
         "task": q.task.display_id,
@@ -206,6 +217,7 @@ def _row(q: TaskQuestion) -> dict[str, Any]:
         "answer": wrap_workspace_content(answer_of(q)),
         "by": q.answered_by.username if q.answered_by else None,
         "at": q.answered_at.isoformat(),
+        **took_without_reason(q),
     }
 
 
