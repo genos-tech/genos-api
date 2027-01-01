@@ -268,7 +268,10 @@ class InboxEnqueueTests(EnqueueTestBase):
         row = rows[0]
         self.assertEqual(row.category, "inbox")
         self.assertEqual(row.title, "testuser asked to join your team")
-        self.assertEqual(row.url, "/workspace/inbox")
+        # The item itself, in its own team (MIP-4172).
+        self.assertEqual(
+            row.url, f"/workspace/inbox/requests/{item.item_id}?team={self.team.team_id}"
+        )
         self.assertEqual(row.inbox_item_id, item.item_id)
         self.assertIsNone(row.activity_id)
 

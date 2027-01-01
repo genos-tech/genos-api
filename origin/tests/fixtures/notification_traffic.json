@@ -1175,7 +1175,7 @@
       {"title": "Sora asked to join your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000004", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "join_team_request_older_app.person": {
@@ -1193,7 +1193,7 @@
       {"title": "Sora asked to join your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000004", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Sora asked to join your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "join_team_request_sent.self": {
@@ -1221,7 +1221,7 @@
       {"title": "Ren asked to join your project", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Ren asked to join your project", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "join_group_request.person": {
@@ -1239,7 +1239,7 @@
       {"title": "Ren asked to join your group chat", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Ren asked to join your group chat", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "note_access_request.person": {
@@ -1257,7 +1257,7 @@
       {"title": "Ren requested access to your note", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Ren requested access to your note", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "ownership_claim.person": {
@@ -1347,7 +1347,7 @@
       {"title": "Garden club would like to connect with your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Garden club would like to connect with your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "team_share_offer.person": {
@@ -1365,7 +1365,7 @@
       {"title": "Garden club shared something with your team", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Garden club shared something with your team", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "content_report.person": {
@@ -1383,7 +1383,7 @@
       {"title": "Somebody reported a message", "subtitle": "", "body": "", "url": "/workspace/inbox/requests/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Somebody reported a message", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Somebody reported a message", "body": "", "url": "/workspace/inbox/requests/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "request_approved.person": {
@@ -1401,7 +1401,7 @@
       {"title": "Your request to join Website was approved", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Your request to join Website was approved", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "request_declined.person": {
@@ -1419,7 +1419,7 @@
       {"title": "Aoi sent you a message", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "inbox_line.person": {
@@ -1437,7 +1437,7 @@
       {"title": "Aoi sent you a message", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000002", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Aoi sent you a message", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "team_connection_answer.person": {
@@ -1455,7 +1455,7 @@
       {"title": "Garden club accepted your connection request.", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Garden club accepted your connection request.", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "team_share_answer.person": {
@@ -1473,7 +1473,7 @@
       {"title": "Garden club accepted the item you shared", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "who": "00000000-0000-4000-8000-000000000003", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Garden club accepted the item you shared", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "content_report_result.genos": {
@@ -1491,7 +1491,7 @@
       {"title": "Your report of a message was answered", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Your report of a message was answered", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "content_deleted.genos": {
@@ -1509,7 +1509,7 @@
       {"title": "Your message was deleted", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Your message was deleted", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Your message was deleted", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "trial_ends.genos": {
@@ -1527,7 +1527,7 @@
       {"title": "Your free month of Core ends in 5 days", "subtitle": "", "body": "Your free month of Core ends on January 4, 2027.", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Your free month of Core ends in 5 days", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Your free month of Core ends in 5 days", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ],
     "live_in_other_team": [
       {"event": "inbox.changed", "data": {"teamId": "00000000-0000-4000-8000-000000000011", "items": [{"itemId": 900501, "itemBody": [{"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your free month of Core ends in 5 days", "type": "text", "styles": {"bold": true}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "Your free month of Core ends on January 4, 2027.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"text": "After that your account returns to the Free plan. Your data stays, and connected apps pause until you are on a paid plan again.", "type": "text", "styles": {}}], "children": []}, {"type": "paragraph", "props": {"textColor": "default", "textAlignment": "left", "backgroundColor": "default"}, "content": [{"href": "http://localhost:3000/workspace/plans", "type": "link", "content": [{"text": "See plans", "type": "text", "styles": {"underline": true}}]}], "children": []}], "itemType": 0, "isRead": false, "requestStatus": "", "isDeleted": false, "tsSent": "2027-01-04T09:00:00Z", "senderId": null, "sender": null, "itemOptionals": {"href": "/workspace/plans", "kind": "core_trial_notice", "stage": "5d", "ends_at": "2027-01-04T09:00:00Z"}}]}},
@@ -1549,7 +1549,7 @@
       {"title": "CI failed", "subtitle": "", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "CI failed", "body": "web #12: the checks failed (WEB-7).", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "skill_review.genos": {
@@ -1567,7 +1567,7 @@
       {"title": "Your skill /weekly was taken down", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "Your skill /weekly was taken down", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "skill_harmful.genos": {
@@ -1585,7 +1585,7 @@
       {"title": "The skill /weekly was removed as harmful", "subtitle": "", "body": "", "url": "/workspace/inbox/activities/900501", "category": "inbox", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "inbox", "title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox"}
+      {"category": "inbox", "title": "The skill /weekly was removed as harmful", "body": "", "url": "/workspace/inbox/activities/900501?team=00000000-0000-4000-8000-000000000011"}
     ]
   },
   "repeating_task_stopped.genos": {

@@ -11,9 +11,10 @@ Decided at delivery instead (`webpush_dispatch._queue_push`, the email tick): a 
 and where it shows, which depends on the devices a person has and which of them is in use. A
 reminder, a huddle and a one-off notice bring their own words.
 
-The two channels are not the same in three things, each kept as it was: email files a mention under
-its own four switches, sends nothing for the member's own AI app, and links an Inbox item to the
-Inbox rather than to the item. This module writes nothing and sends nothing.
+The two channels are not the same in two things, each kept as it was: email files a mention under
+its own four switches, and sends nothing for the member's own AI app. Both link an Inbox item to the
+item itself; email's address names the team here, push adds it when it sends (`webpush_dispatch`).
+This module writes nothing and sends nothing.
 """
 
 import uuid
@@ -27,6 +28,7 @@ from origin.models.common.inbox_models import (
 )
 from origin.services import message_words
 from origin.services.activity_minimal_card import NoticeLink, minimal_title, minimal_url
+from origin.services.direct_chat_membership import openable_team_id
 from origin.services.email_gating import should_email
 from origin.services.emoji_words import reaction_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_NAMES, APP_VIA_KINDS
@@ -134,9 +136,18 @@ def inbox_notice(
         category="inbox",
         title=title or _inbox_title(item, sender_name),
         body=(body if channel == PUSH else "") or (own[1] if own else ""),
-        url=inbox_item_path(item) if channel == PUSH else "/workspace/inbox",
+        url=inbox_item_path(item) if channel == PUSH else _emailed_item_link(item),
     )
     return told(str(item.receiver_id), notice, channel)
+
+
+def _emailed_item_link(item) -> str:
+    """The item itself, in its own team (MIP-4172): the app changes to the team the address
+    names. `openable_team_id`: a person who has left it is not sent there. Push adds the team
+    when it sends, for every kind of card."""
+    receiver = item.receiver_id
+    team_id = openable_team_id(receiver, item.team_id) if item.team_id else None
+    return inbox_item_path(item) + (f"?team={team_id}" if team_id else "")
 
 
 def message_notice(message) -> Notice:
