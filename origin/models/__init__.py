@@ -30,6 +30,7 @@ from .common.passkey_models import *
 from .common.sample_data_models import *
 from .common.schedule_models import *
 from .common.security_event_models import *
+from .common.service_notice_models import *
 from .common.stored_file_models import *
 from .common.team_models import *
 from .common.trial_models import *
