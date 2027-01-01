@@ -464,6 +464,13 @@ export default defineRailway(() => {
       // the second lets list_uncompleted_todos look past today (MIP-2514).
       AGENT_INAPP_WAITING_COMMENTS_TOOL: "${{backend-django.AGENT_INAPP_WAITING_COMMENTS_TOOL}}",
       AGENT_TODO_DAYS_AHEAD: "${{backend-django.AGENT_TODO_DAYS_AHEAD}}",
+      // What a scheduled skill reads and says in the app, and how long its searches wait (MIP-3709):
+      // each was set on backend-django alone, so a job ran with the code's default.
+      AGENT_CHAT_WRITE_TOOLS: "${{backend-django.AGENT_CHAT_WRITE_TOOLS}}",
+      AGENT_CUSTOM_STATUS: "${{backend-django.AGENT_CUSTOM_STATUS}}",
+      AGENT_HISTORY_RULES: "${{backend-django.AGENT_HISTORY_RULES}}",
+      AGENT_LOCAL_TIMES: "${{backend-django.AGENT_LOCAL_TIMES}}",
+      OPENSEARCH_QUERY_DEADLINE_S: "${{backend-django.OPENSEARCH_QUERY_DEADLINE_S}}",
       // A skill run's search: the index, and the embedder that turns the query into a vector.
       EMBEDDING_PROVIDER: "${{backend-django.EMBEDDING_PROVIDER}}",
       OPENAI_EMBEDDING_DIMENSIONS: "${{backend-django.OPENAI_EMBEDDING_DIMENSIONS}}",

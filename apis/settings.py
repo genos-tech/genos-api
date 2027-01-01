@@ -1129,7 +1129,7 @@ SEARCH_ENGINE = {
     "OPENSEARCH_QUERY_TIMEOUT_S": float(os.environ.get("OPENSEARCH_QUERY_TIMEOUT_S", "3")),
     "OPENSEARCH_AGENT_TIMEOUT_S": float(os.environ.get("OPENSEARCH_AGENT_TIMEOUT_S", "8")),
     # MIP-2898: the same two paths, for all of one search's calls together. 0 = no deadline.
-    "OPENSEARCH_QUERY_DEADLINE_S": float(os.environ.get("OPENSEARCH_QUERY_DEADLINE_S", "2.5")),
+    "OPENSEARCH_QUERY_DEADLINE_S": float(os.environ.get("OPENSEARCH_QUERY_DEADLINE_S") or "2.5"),
     "OPENSEARCH_AGENT_DEADLINE_S": float(os.environ.get("OPENSEARCH_AGENT_DEADLINE_S", "8")),
     # MIP-2898: how many `/search/` requests run at once in one process (503 past it, after
     # SEARCH_SLOT_WAIT_S). Default: half of the web server's threads. 0 = no cap.
