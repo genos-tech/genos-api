@@ -1780,9 +1780,7 @@
       "switch": "ai_app",
       "on_at_first": true,
       "email": null,
-      "silenced_by": [
-        "task"
-      ],
+      "silenced_by": [],
       "words": {
         "message": {
           "title": "Claude created 12 tasks",
