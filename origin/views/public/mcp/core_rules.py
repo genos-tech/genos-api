@@ -92,17 +92,20 @@ WORKING_RULES_SHA256 = "c26d3c5abe772e98cfe7466369b43a96270208f93b62d63f6804de0f
 
 #: Not in the shared paragraph. Ken's decision, 2026-12-11 (MIP-3063): the person's own new work is
 #: recorded without waiting for a yes, and so that they can find it again later. A yes is still needed
-#: for other changes, deleting, sharing, other people and money.
+#: for other changes, deleting, sharing, other people and money. It opens with the trigger, one line of
+#: work included (MIP-4220): with the connection alone, a session asked for a small fix made no Genos
+#: call at all.
 RECORDING = (
-    "Recording. Recording the user's own new work needs no yes. For work with several "
-    "steps (a fix, a plan, research), reuse the task or milestone that covers it, else "
-    "create one without asking (a milestone for a plan, not only a suggestion), put the "
-    "plan or findings in a note on it. Then give your full answer, with one line saying "
-    "what you recorded and its link. A quick question or a single email needs nothing. "
-    "Nor do comments, notes and status on the work they gave you. Ask first "
-    "before other changes to what already exists, deleting, sharing, or anything that "
-    "touches other people or costs money. Asked where something stands or what was "
-    "decided, search Genos first."
+    "Recording. Asked to change, fix, build, plan, research or write anything, even one "
+    "line or a plan, record it: reuse the task or milestone that covers it, else "
+    "create one without asking (a milestone for a plan). Before replying, add the "
+    "result, set it Closed if done or Pending if it waits for them, not left "
+    "WIP, and put the plan or findings in a note on it. Then give your full answer, with "
+    "one line saying what you recorded and its link. A quick question or a single email "
+    "needs nothing. Recording the user's own new work needs no yes. Ask first before "
+    "other changes to what already exists, deleting, sharing, or anything that touches "
+    "other people or costs money. Asked where something stands or what was decided, "
+    "search Genos first."
 )
 
 READING = (
@@ -114,9 +117,8 @@ READING = (
 CATCHING_UP = (
     "Catching up. When asked for a catch-up, today's plan, what changed or a day wrap-up, "
     "or the user starts a work session without naming a task, start with "
-    "`get_my_briefing`. Do not ask them to report what they did or will do: Genos reads "
-    "tasks, notes and comments; the rest is unknown, which is fine. Keep answers short, "
-    "ending on a next step answerable in a word."
+    "`get_my_briefing`. Do not ask them to report what they did or will do; unknown is "
+    "fine. Keep answers short, ending on a next step answerable in a word."
 )
 
 INSTRUCTIONS = "\n\n".join((SAFETY, WORKING_RULES, RECORDING, READING, CATCHING_UP))
