@@ -34,18 +34,21 @@ A `run_id` is one agent session, chosen in this order:
 
   1. ChatGPT's per-conversation id (`params._meta["openai/session"]`) when the call carries one: the
      run id is a keyed hash of it, so a conversation is one run however long it lasts;
-  2. otherwise a synthetic session: one id per credential AND client name (the `clientInfo` name
+  2. the name a client gives its window (`X-Genos-Session`, MIP-4240: the Genos plugin for Claude
+     Code sends one per window, as Claude Code itself sends nothing that differs). The run id is
+     `w-` and a keyed hash of it: one run per window, however long it stays open;
+  3. otherwise a synthetic session: one id per credential AND client name (the `clientInfo` name
      the client sends, else the first User-Agent token without its version), kept in the cache and
      renewed once that pair has been quiet for `RUN_QUIET_SECONDS`, so two apps on one key do not
      merge;
-  3. an `Mcp-Session-Id` is only an EXTRA split signal on top of 2: a pair that presents an id it
+  4. an `Mcp-Session-Id` is only an EXTRA split signal on top of 3: a pair that presents an id it
      has not presented before, while it holds others, starts a new run; an id it has presented
      (up to five are remembered) returns to its own run, so two windows of one client on one key
      keep two runs instead of one run per call. A call with no id stays in the pair's current run.
      It is never the only key (claude.ai sends one id for every chat; Claude Code sends none).
 
-Only keyed hashes of the conversation id and the session id are kept, in the cache and (as the run
-id) in the row; the raw values are never stored. A repeated read collapses only within one run.
+Only keyed hashes of the conversation id, the window name and the session id are kept, in the cache
+and (as the run id) in the row; the raw values are never stored. A repeated read collapses only within one run.
 When the cache cannot answer (production's cache ignores Redis errors and then reports a miss) every
 call gets a fresh run id: the rows are right, the grouping is lost until the cache is back.
 
@@ -119,6 +122,10 @@ _BATCH = 1_000
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
 _OPENAI_SESSION_META = "openai/session"
 _SESSION_HEADER = "Mcp-Session-Id"
+# The plugin's name for one Claude Code window (`mcp-headers.sh` in the Genos plugin).
+_WINDOW_HEADER = "X-Genos-Session"
+#: How the run id of a named window starts. No other run id can: they are all hex.
+WINDOW_RUN_PREFIX = "w-"
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 _MAX_NAME = 40
 _MAX_RAW_ID = 200
@@ -162,11 +169,12 @@ def enabled() -> bool:
 @dataclass(frozen=True)
 class RunKeys:
     """What names the session a call belongs to. Hashes and a client word only: the conversation
-    id and the session id are reduced to keyed hashes the moment they are read."""
+    id, the window name and the session id are reduced to keyed hashes the moment they are read."""
 
     client: str = ""  # the client's name, `[A-Za-z0-9_.-]`, at most 40 characters
     conversation: str = ""  # keyed hash of `_meta["openai/session"]`
     transport: str = ""  # keyed hash of the `Mcp-Session-Id` header
+    window: str = ""  # keyed hash of the `X-Genos-Session` header
 
 
 def _keyed(*parts: str) -> str:
@@ -202,10 +210,12 @@ def identify(request: Any, params: Any) -> RunKeys:
             else ""
         )
         sid = (request.headers.get(_SESSION_HEADER) or "").strip()
+        window = (request.headers.get(_WINDOW_HEADER) or "").strip()
         return RunKeys(
             client=client,
             conversation=conversation,
             transport=_keyed("transport", sid) if sid else "",
+            window=_keyed("window", window) if window else "",
         )
     except Exception:  # noqa: BLE001 - the log never fails a call
         return RunKeys()
@@ -408,6 +418,10 @@ def _run_id(credential_kind: str, credential_id: str, keys: RunKeys | None = Non
     if keys.conversation:
         # The client says which conversation this is: no gap, no cache.
         return _keyed("run", credential_kind, credential_id, keys.conversation)
+    if keys.window:
+        # The client names its window: like a conversation, no gap and no cache.
+        named = _keyed("run", credential_kind, credential_id, keys.window)
+        return WINDOW_RUN_PREFIX + named[: 32 - len(WINDOW_RUN_PREFIX)]
     key = _pair_key(credential_kind, credential_id, keys.client)
     try:
         fresh = new_run_id()

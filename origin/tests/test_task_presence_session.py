@@ -8,10 +8,12 @@ from unittest import mock
 
 from django.core.cache import cache
 
+from origin.models.common.agent_call_models import AgentCall
 from origin.services import agent_calls
 from origin.tests.test_mcp_endpoint import McpBase
 
 SID = "Mcp-Session-Id"
+WINDOW = "X-Genos-Session"
 
 
 class PresenceSessionBase(McpBase):
@@ -86,6 +88,75 @@ class TestOtherSessionsStillShow(PresenceSessionBase):
         self._write(conversation="chat-a")
         self.assertIsNone(self._get(conversation="chat-a"))
         self.assertEqual(len(self._get(conversation="chat-b")), 1)
+
+
+class TestNamedWindows(PresenceSessionBase):
+    """MIP-4240: two windows of one client on one key name themselves (`X-Genos-Session`)."""
+
+    def _as(self, window, name, arguments, sid=None):
+        headers = {WINDOW: window} if window is not None else {}
+        if sid:
+            headers[SID] = sid
+        res = self._rpc("tools/call", {"name": name, "arguments": arguments}, headers=headers)
+        return self._tool_text(res)[0]
+
+    def _comment(self, window, sid=None):
+        self._as(window, "add_comment", {"task_id": "WRD-7", "body_text": "hello"}, sid)
+
+    def _seen_by(self, window, sid=None):
+        text = self._as(window, "get_task", {"task_id": "WRD-7"}, sid)
+        body, _ = json.JSONDecoder().raw_decode(text[text.index("\n{") + 1 :])
+        return [(r["last_op"], r["is_you"]) for r in body.get("agents_recently_on_it") or []]
+
+    def test_two_windows_see_each_other_and_not_themselves(self):
+        self._comment("win-a")
+        self.assertEqual(self._seen_by("win-a"), [])
+        # A window's row is its newest call on the task: A's is the read just above.
+        self.assertEqual(self._seen_by("win-b"), [("read", True)])
+        # B has only read: A is told about that read.
+        self.assertEqual(self._seen_by("win-a"), [("read", True)])
+        self.assertEqual(self._seen_by("win-b"), [("read", True)])
+
+    def test_a_window_stays_itself_over_a_quiet_gap_and_without_a_cache(self):
+        self._comment("win-a")
+        cache.clear()  # what 20 quiet minutes do to a synthetic session
+        self.assertEqual(self._seen_by("win-a"), [])
+        broken = mock.MagicMock()
+        broken.get.side_effect = RuntimeError("down")
+        broken.add.side_effect = RuntimeError("down")
+        with mock.patch.object(agent_calls, "cache", broken):
+            self.assertEqual(self._seen_by("win-a"), [])
+            self.assertEqual(self._seen_by("win-b"), [("read", True)])
+
+    def test_a_named_window_is_not_told_about_unnamed_calls_of_its_key(self):
+        # The same window before it had a name (a plugin reload), or a session id it sent then.
+        self._comment(None)
+        self._comment(None, sid="s1")
+        self.assertEqual(self._seen_by("win-a"), [])
+
+    def test_an_unnamed_caller_is_told_as_before(self):
+        self._comment("win-a")
+        self.assertEqual(self._seen_by(None), [])
+        self.assertEqual(self._seen_by(""), [])
+        self.assertEqual(self._seen_by(None, sid="s1"), [])
+
+    def test_the_same_name_on_another_key_is_another_session(self):
+        self._comment("win-a")
+        self._key()
+        self.assertEqual(self._seen_by("win-a"), [("write", True)])
+
+    def test_task_lists_mark_the_other_window_only(self):
+        self._comment("win-a")
+        listed = lambda window: self._as(window, "list_tasks", {"project_id": self.project.project_id})
+        self.assertNotIn("you (other session)", listed("win-a"))
+        self.assertIn("you (other session)", listed("win-b"))
+
+    def test_the_name_is_not_stored(self):
+        self._comment("private-window-name")
+        run = AgentCall.objects.get().run_id
+        self.assertTrue(run.startswith(agent_calls.WINDOW_RUN_PREFIX))
+        self.assertEqual(len(run), 32)
+        self.assertNotIn("private", run)
 
 
 class TestCacheCannotAnswer(PresenceSessionBase):

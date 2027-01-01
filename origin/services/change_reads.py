@@ -13,8 +13,8 @@ an item the caller can no longer open is left out, title and id included.
 
 **The join.** A write made over MCP stamps its activity row's `via.run_id` with the call's run id
 (`services/write_via.with_run_id`, MIP-2053); every call of that run has the same `AgentCall.run_id`.
-A run is keyed loosely (`services/agent_calls`: a ChatGPT conversation, else one id per credential and
-client until it is quiet for 20 minutes), so a long run can hold reads unrelated to the change: only
+A run is keyed loosely (`services/agent_calls`: a ChatGPT conversation or a named window, else one id
+per credential and client until it is quiet for 20 minutes), so a long run can hold reads unrelated to the change: only
 reads in the `WINDOW` before the change are listed, newest first, decision notes ahead, at most
 `MAX_ITEMS`; `earlier_in_session` counts the distinct items read before that.
 

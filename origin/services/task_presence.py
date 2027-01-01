@@ -28,6 +28,12 @@ pushed out of the five remembered ids, or a second client app on the same key, i
 Another credential or another person is unaffected, and so are the REST routes (the chip means
 "your Claude is on it").
 
+**A named window** (MIP-4240). A caller whose run id says it named its window
+(`agent_calls.WINDOW_RUN_PREFIX`) is shown every OTHER named window of its own credential: two
+windows of one Claude Code with the Genos plugin see each other. Its own credential's unnamed rows
+stay out (they can be the same window before it had a name), and an unnamed caller is shown no
+named window of its credential: both sides must say which window they are.
+
 **Bounded** (MIP-4231). One query for the calls, whatever the number of items: the database reads
 the team's writes of the window and the viewer's own calls (indexes `agentcall_team_writes` and
 `agentcall_user_ts`), keeps those that name one of the ASKED items and returns the newest one of
@@ -57,7 +63,7 @@ from origin.models.common.agent_call_models import (
 )
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskMaster
-from origin.services.agent_calls import REST_TOOLS
+from origin.services.agent_calls import REST_TOOLS, WINDOW_RUN_PREFIX
 from origin.views.utils.scope_guards import readable_tasks_q
 
 #: A session shows for this long after its last call on the task.
@@ -155,13 +161,19 @@ def newest_sessions(
         params["excluded"] = exclude_run_id
     if own_credential is not None:
         # The caller's own credential shows only for a clearly other window: else it is the caller.
+        if (exclude_run_id or "").startswith(WINDOW_RUN_PREFIX):
+            # The caller named its window, so another named window is clearly another one.
+            other_window = "starts_with(call.run_id, %(named)s)"
+            params["named"] = WINDOW_RUN_PREFIX
+        else:
+            other_window = "call.run_id = ANY(%(live)s)"
+            # Never empty: an empty list has no element type in SQL, and no run id is a space.
+            params["live"] = [*(live_runs or ()), " "]
         exclusions.append(
             "AND NOT (call.user_id = %(viewer)s AND call.credential_kind = %(kind)s"
-            " AND call.credential_id = %(credential)s AND NOT call.run_id = ANY(%(live)s))"
+            f" AND call.credential_id = %(credential)s AND NOT {other_window})"
         )
         params["kind"], params["credential"] = own_credential
-        # Never empty: an empty list has no element type in SQL, and no run id is a space.
-        params["live"] = [*(live_runs or ()), " "]
     sql = _NEWEST_SQL.format(
         calls=AgentCall._meta.db_table,
         users=CustomUser._meta.db_table,
