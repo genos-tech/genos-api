@@ -15,6 +15,7 @@ from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.services import automation_engine, mention_extractor
 from origin.services.archive import archived_project_response
 from origin.services.custom_fields import sanitize_custom_field_values
+from origin.services.draft_pictures import move_to_milestone
 from origin.services.member_removal import active_team_member_ids
 from origin.services.milestone_manage import (
     FOLDER_NAME_MAX,
@@ -51,7 +52,6 @@ from origin.services.task_collaborators import (
     refuse_new_milestone_people,
     sync_task_collaborators,
 )
-from origin.services.draft_pictures import move_to_milestone
 from origin.services.task_create import own_draft, unused_draft
 from origin.services.task_progress import progress_at
 from origin.services.task_status_values import status_value_error
