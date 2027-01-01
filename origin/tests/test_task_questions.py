@@ -20,6 +20,7 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.tools import ToolContext, ToolError
+from origin.services import task_questions
 from origin.services.task_questions import recommended_option
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.public.mcp import tools as mcp_tools
@@ -129,6 +130,23 @@ class TaskQuestionsTests(BaseAPITestCase):
         ):
             with self.assertRaises(ToolError, msg=bad):
                 self._ask(**bad)
+        self.assertFalse(TaskComments.objects.filter(task=self.task).exists())
+
+    def test_the_tool_says_every_limit_of_a_question(self):
+        """A call over a limit costs the whole comment again (MIP-4277)."""
+        described = {
+            name: spec["description"]
+            for name, spec in task_questions.QUESTION_ARG["properties"].items()
+        }
+        for name, limit in (
+            ("text", task_questions.MAX_QUESTION),
+            ("options", task_questions.MAX_OPTION),
+            ("recommendation", task_questions.MAX_RECOMMENDATION),
+        ):
+            self.assertIn(f"{limit} characters", described[name])
+            with self.assertRaises(ToolError):
+                self._ask(**{name: ["x" * (limit + 1)] if name == "options" else "x" * (limit + 1)})
+        self.assertIn(f"At most {task_questions.MAX_OPTIONS} choices", described["options"])
         self.assertFalse(TaskComments.objects.filter(task=self.task).exists())
 
     def test_the_question_argument_is_unknown_while_the_switch_is_off(self):
