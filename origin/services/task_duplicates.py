@@ -22,6 +22,8 @@ The rule, on two titles:
 3. What is shared must be at least `MIN_SHARED` words' worth, and must cover `MIN_SCORE` of the two
    titles (weighted Dice). The bar is `MIN_SCORE_SWAP` when EACH title has a word the other lacks
    ("settings screen" / "calendar screen", a swap), and when little is shared at all.
+4. A task made minutes ago (`just_made`, MIP-4232) needs no swap bar when `MIN_SHARED_JUST_MADE`
+   words' worth is shared: two sessions that file one job at the same time word it differently.
 
 Two titles that read the same once normalized always match, however short.
 """
@@ -55,6 +57,10 @@ _SHORT = 2.25
 #: What one side must have of its own, in words' worth, to count towards a swap. A Latin word is 1;
 #: the odd character pair across two Japanese words is less than this.
 _OWN_WORD = 0.75
+#: For a task made within `JUST_MADE`: this much shared is enough for the lower bar, also when each
+#: title has a word of its own.
+MIN_SHARED_JUST_MADE = 4.0
+JUST_MADE = timedelta(minutes=30)
 #: A task closed this long ago or less can still be named.
 CLOSED_DAYS = 30
 #: Rows read after the database has dropped the titles that share no telling word. Most recently
@@ -249,9 +255,10 @@ def different_jobs(a: TitleKey, b: TitleKey) -> bool:
     )
 
 
-def same_work(a: TitleKey, b: TitleKey) -> float:
+def same_work(a: TitleKey, b: TitleKey, *, just_made: bool = False) -> float:
     """How surely `a` and `b` are the same job: 0.0 when they are not a strong match, else the
-    share of their words in common (up to 1.0), for ordering."""
+    share of their words in common (up to 1.0), for ordering. `just_made`: one of them was filed
+    minutes ago, so much shared is enough (rule 4)."""
     if not a.plain or not b.plain:
         return 0.0
     if a.plain == b.plain:
@@ -264,7 +271,10 @@ def same_work(a: TitleKey, b: TitleKey) -> float:
         return 0.0
     score = 2 * shared / (a.total + b.total)
     swapped = a.total - shared >= _OWN_WORD and b.total - shared >= _OWN_WORD
-    return score if score >= (MIN_SCORE_SWAP if swapped or shared < _SHORT else MIN_SCORE) else 0.0
+    strict = swapped or shared < _SHORT
+    if just_made and shared >= MIN_SHARED_JUST_MADE:
+        strict = False
+    return score if score >= (MIN_SCORE_SWAP if strict else MIN_SCORE) else 0.0
 
 
 def _floor(key: TitleKey) -> float:
@@ -364,9 +374,11 @@ def find_same_work(
     titles: Sequence[str],
     exclude_task_ids: Iterable[int] = (),
     per_title: int = 1,
+    just_made: bool = False,
 ) -> list[list[dict[str, Any]]]:
     """For each of `titles`, the tasks of this project that are very likely the same work, best
-    first (at most `per_title`): `{task_id, display_id, title, status}`.
+    first (at most `per_title`): `{task_id, display_id, title, status}`. `just_made`: also apply
+    rule 4 to the rows made within `JUST_MADE`.
 
     The caller must have checked that the reader may see the project. At most two queries.
     """
@@ -376,6 +388,7 @@ def find_same_work(
     if not rows:
         return out
     texts = [_read(row[1]) for row in rows]
+    recent = timezone.now() - JUST_MADE if just_made else None
     read: dict[int, TitleKey] = {}  # only the rows that pass the cheap bound for some title
     matches = []
     for key in keys:
@@ -384,7 +397,7 @@ def find_same_work(
             if not _could_match(key, floor, text):
                 continue
             other = read.get(row[0]) or read.setdefault(row[0], title_key(row[1]))
-            if score := same_work(key, other):
+            if score := same_work(key, other, just_made=bool(recent and row[5] >= recent)):
                 found.append((score, row))
         # The closest first; then an open one before a closed one, then the newest.
         found.sort(key=lambda pair: (-pair[0], pair[1][2] == "Closed", -pair[1][0]))
