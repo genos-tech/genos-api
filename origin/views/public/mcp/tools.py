@@ -168,6 +168,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     note_threads,
     open_work,
     outside_calendar,
+    own_project,
     pictures,
     progress,
     result_limits,
@@ -723,6 +724,7 @@ CATALOG: tuple[McpTool, ...] = (
             "short codes other tools take. Call this to turn a project name "
             "into an id. A result marked `archived: true` (a project, or a task, chat or hit in one) is read-only: show it, but never propose new work in it."
         ),
+        augment=own_project.with_own_project_hint,
     ),
     McpTool(
         name="list_milestones",
