@@ -17,8 +17,8 @@ from origin.views.public.mcp.via_privacy import via_for_viewer
 
 DESCRIPTION = (
     " `written_by` says who made the note (`created`) and who saved it last (`last_saved`), "
-    "with `via` when an AI app or API key wrote it (no `via`: not through one, or saved before "
-    "that was recorded)."
+    "with `via` when an AI app or a script wrote it (no `via`: neither, or saved before that "
+    "was recorded)."
 )
 
 
