@@ -197,6 +197,43 @@ class SearchListsJustCreatedTests(_JustMade):
         self.assertEqual(out, {"matches": []})
 
 
+class MoreCasesFromFilmingTests(_JustMade):
+    """Two more real pairs (2027-01-02): the second session searched the same words both times."""
+
+    QUERY = "sign-up form refuses short name"
+
+    def test_the_search_shows_what_the_first_session_filed(self):
+        for title in (
+            'Sign-up form refuses short names such as "Bo"',
+            "Sign-up form refuses names shorter than three letters",
+        ):
+            with self.subTest(title=title):
+                task = self._task(title)
+                self.assertEqual(self._listed(self.QUERY), [task.task_id])
+                task.delete()
+
+    def test_a_plan_with_the_same_bug_is_told(self):
+        first = self._create(title='Sign-up form refuses short names such as "Bo"')
+
+        out = self._result(
+            self._call(
+                "create_task_plan",
+                {
+                    "project_id": self.project.project_id,
+                    "tasks": [
+                        {
+                            "title": "Sign-up form refuses short names like Bo",
+                            "content_markdown": "x.",
+                        }
+                    ],
+                },
+            )
+        )["structuredContent"]
+
+        [entry] = [s for s in out["suggestions"] if s["kind"] == "duplicate"]
+        self.assertEqual([c["task_id"] for c in entry["candidates"]], [first["task_id"]])
+
+
 class PlanAndMilestoneDuplicateTests(_JustMade):
     def _mcp(self, tool, **arguments):
         arguments.setdefault("project_id", self.project.project_id)
