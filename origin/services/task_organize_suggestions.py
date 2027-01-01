@@ -280,6 +280,36 @@ def find_candidates(
     return [_candidate(r) for r in parents], [_candidate(r) for r in related]
 
 
+def match_containers(loose: dict[int, str], containers: dict[int, str]) -> dict[int, int]:
+    """`{task_id: container_id}`: which of these containers each loose title belongs under, by the
+    words they share (the bar of `find_candidates`). A title with no strong match has no entry. No
+    query: the caller read the titles (the tidy report, MIP-4100)."""
+    words_of = {task_id: _tokens(title) for task_id, title in containers.items()}
+    by_word: dict[str, list[int]] = {}
+    for task_id, words in words_of.items():
+        for word in words:
+            by_word.setdefault(word, []).append(task_id)
+    n = len(words_of)
+    found: dict[int, int] = {}
+    for task_id, title in loose.items():
+        mine = _tokens(title)
+        shared: dict[int, set[str]] = {}
+        for word in mine:
+            for container in by_word.get(word, ()):
+                if container != task_id:
+                    shared.setdefault(container, set()).add(word)
+        scored = []
+        for container, words in shared.items():
+            its = words_of[container]
+            if _units(words) < MIN_SHARED_UNITS and len(mine) > 1 and len(its) > 1:
+                continue
+            score = sum(math.log(1 + (n + 1) / (len(by_word[w]) + 1)) for w in words)
+            scored.append((score / math.sqrt(len(its)), container))
+        if scored:
+            found[task_id] = max(scored)[1]
+    return found
+
+
 def suggestions_for_new_task(
     *,
     project_id: int,

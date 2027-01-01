@@ -155,6 +155,22 @@ def _paragraph(content: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def post_comment_line(
+    *, task_id: int, actor_id: str, line: str, references: ReasonReferences
+) -> TaskComments:
+    """Post one line as `actor_id`'s comment, its task ids as chips, and tell the task's people as
+    any comment of theirs does (the tidy report's "mark as the same", MIP-4100). Call it inside a
+    transaction; the fan-out runs after commit."""
+    comment = TaskComments.objects.create(
+        task_id=task_id,
+        sender_id=actor_id,
+        comment_id=next_task_comment_id(task_id),
+        comment_body=[_paragraph(references.inline(line)), _paragraph([])],
+    )
+    transaction.on_commit(lambda: fan_out_task_comment(comment))
+    return comment
+
+
 def locked_status_change(task_id: int, new: str) -> tuple[str, str] | None:
     """`(status now, new)` read under the task row's lock, or None when the task already has `new`.
 

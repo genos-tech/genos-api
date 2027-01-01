@@ -110,6 +110,7 @@ from origin.services.schedule_jobs import (
     JOBS,
     TASK_PRIORITIES,
     TASK_STATUSES,
+    TIDY_FIX_CODES,
     TIDY_RULES,
     Report,
 )
@@ -249,6 +250,35 @@ def clean_typed_fields(entry: dict[str, Any]) -> dict[str, Any]:
         out["tidy"] = tidy
     if other := clean_other(entry.get("other")):
         out["other"] = other
+    if fix := clean_fix(entry.get("fix")):
+        out["fix"] = fix
+    return out
+
+
+_STAMP = re.compile(r"[0-9a-f]{16}\Z")
+
+
+def clean_fix(value: Any) -> dict[str, Any] | None:
+    """The button of a tidy report's line (MIP-4100), or None unless it names a known fix and what
+    the task looked like."""
+    if not isinstance(value, dict):
+        return None
+    code = _enum(value.get("code"), TIDY_FIX_CODES)
+    stamps = {k: v for k in ("seen", "other_seen") if _STAMP.match(v := str(value.get(k, "")))}
+    if not code or "seen" not in stamps:
+        return None
+    out: dict[str, Any] = {"code": code, **stamps}
+    if to := _enum(value.get("to"), TASK_STATUSES):
+        out["to"] = to
+    parent = value.get("parent")
+    if isinstance(parent, dict):
+        task_id = _int(parent.get("task_id"), 1, MAX_TASK_ID)
+        display_id = _text(parent.get("display_id"), MAX_DISPLAY_ID_CHARS)
+        if task_id is not None and display_id:
+            title = _text(parent.get("title"), MAX_TEXT_CHARS)
+            out["parent"] = {"task_id": task_id, "display_id": display_id, "title": title}
+    if owner := _text(value.get("owner"), MAX_PROJECT_NAME_CHARS):
+        out["owner"] = owner
     return out
 
 

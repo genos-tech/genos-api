@@ -50,7 +50,12 @@ from origin.views.task.task_reminder_views import TaskReminderListView, TaskRemi
 from origin.views.task.task_repeat_views import TaskRepeatView
 from origin.views.task.task_title_hint_views import TaskTitleHintView
 from origin.views.task.task_views import *
-from origin.views.task.tidy_views import TaskNotSameView
+from origin.views.task.tidy_views import (
+    TaskNotSameView,
+    TaskSameAsView,
+    TidyFixView,
+    TidyUndoView,
+)
 
 # A view class that serves two routes answers on both with every handler it
 # has, so a handler written for `<id>/` was reachable on the bare route and
@@ -92,6 +97,13 @@ urlpatterns = [
         TaskNotSameView.as_view(),
         name="task_not_same",
     ),
+    path("api/v2/task/<int:task_id>/tidy-fix/", TidyFixView.as_view(), name="task_tidy_fix"),
+    path(
+        "api/v2/task/<int:task_id>/same-as/<int:other_id>/",
+        TaskSameAsView.as_view(),
+        name="task_same_as",
+    ),
+    path("api/v2/task/tidy-undo/", TidyUndoView.as_view(), name="task_tidy_undo"),
     path("api/v2/task/meta/", TaskMetaView.as_view(), name="task_meta"),
     path("api/v2/task/getTeamTasks/", GetTeamTasksView.as_view(), name="get_team_tasks"),
     path(

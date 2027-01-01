@@ -1,10 +1,21 @@
-"""`/api/v2/task/<task_id>/not-same/<other_id>/` (MIP-4097): two tasks that look like the same work
-are not. The rules are `services.tidy_pairs`. Every method answers 404 while the switch is off.
+"""What a tidy report's lines can be answered with. Every route answers 404 while the switch is
+off.
+
+`/api/v2/task/<task_id>/not-same/<other_id>/` (MIP-4097), the rules in `services.tidy_pairs`: two
+tasks that look like the same work are not.
 
     POST    remembers it, for everyone in the project; neither task changes
     DELETE  takes it back
 
 Whoever can edit both tasks may do each of them. Saying it twice is the same as once.
+
+The buttons (MIP-4100), the rules in `services.tidy_fix`. A press carries what the report saw
+(`seen`); a task that differs is not touched and the answer is 409 `changed`.
+
+    POST /api/v2/task/<task_id>/tidy-fix/          {code, seen, to? | parent_id?}
+    GET  /api/v2/task/<task_id>/same-as/<keep_id>/ ?seen&other_seen: what marking would do
+    POST /api/v2/task/<task_id>/same-as/<keep_id>/ {seen, other_seen}: <task_id> is the same work
+    POST /api/v2/task/tidy-undo/                   {undo}
 """
 
 from __future__ import annotations
@@ -12,7 +23,7 @@ from __future__ import annotations
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.services import project_tidy, tidy_pairs
+from origin.services import project_tidy, tidy_fix, tidy_pairs
 from origin.services.archive import archived_task_response
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import can_access_task
@@ -36,3 +47,72 @@ class TaskNotSameView(AuthenticatedAPIView):
 
     def delete(self, request, task_id: int, other_id: int):
         return self._write(request, task_id, other_id, tidy_pairs.take_back)
+
+
+def _answer(act) -> Response:
+    """`act`'s result, or why nothing was changed."""
+    if not project_tidy.enabled():
+        return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        return Response(act())
+    except tidy_fix.Refused as refused:
+        return Response(
+            {"error": "Nothing was changed.", "code": refused.code}, status=refused.http
+        )
+
+
+def _bad_request() -> Response:
+    return Response({"error": "The request is not valid."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+class TidyFixView(AuthenticatedAPIView):
+    def post(self, request, task_id: int):
+        data = request.data if isinstance(request.data, dict) else {}
+        parent_id = data.get("parent_id")
+        if parent_id is not None and (type(parent_id) is not int or not 0 < parent_id < 2**63):
+            return _bad_request()
+        return _answer(
+            lambda: tidy_fix.apply_fix(
+                request.user.id,
+                task_id,
+                code=_text(data.get("code")),
+                seen=_text(data.get("seen")),
+                to=_text(data.get("to")) or None,
+                parent_id=parent_id,
+            )
+        )
+
+
+class TaskSameAsView(AuthenticatedAPIView):
+    def get(self, request, task_id: int, other_id: int):
+        return _answer(
+            lambda: tidy_fix.preview_same(
+                request.user.id,
+                task_id,
+                other_id,
+                seen=request.query_params.get("seen", ""),
+                other_seen=request.query_params.get("other_seen", ""),
+            )
+        )
+
+    def post(self, request, task_id: int, other_id: int):
+        data = request.data if isinstance(request.data, dict) else {}
+        return _answer(
+            lambda: tidy_fix.mark_same(
+                request.user.id,
+                task_id,
+                other_id,
+                seen=_text(data.get("seen")),
+                other_seen=_text(data.get("other_seen")),
+            )
+        )
+
+
+class TidyUndoView(AuthenticatedAPIView):
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        return _answer(lambda: tidy_fix.undo(request.user.id, _text(data.get("undo"))))

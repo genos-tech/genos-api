@@ -25,6 +25,7 @@ a parent, a sub-task) is never named, only used to stay silent.
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ from origin.services.task_duplicates import (
     same_work,
     title_key,
 )
+from origin.services.task_organize_suggestions import match_containers
 from origin.services.task_status_values import FINISHED_STATUSES
 
 SAME, STATUS, DATES, QUIET, NO_PLACE = "same", "status", "dates", "quiet", "no_place"
@@ -98,6 +100,29 @@ class Row:
 
 
 _FIELDS = tuple(Row.__dataclass_fields__)
+
+
+def read_row(task_id: int, *, lock: bool = False) -> Row | None:
+    """One task as a check reads it, or None for one that is gone."""
+    live = TaskMaster.objects.filter(task_id=task_id, is_deleted=False, is_init_task=False)
+    if lock:
+        live = live.select_for_update(no_key=True)
+    values = live.exclude(status="Deleted").values_list(*_FIELDS).first()
+    return Row(*values) if values else None
+
+
+def stamp(row: Row) -> str:
+    """What a task looked like when a report read it. A fix is refused when it differs (MIP-4100):
+    its status, place, assignee or title changed, or something happened on it or under it."""
+    facts = (
+        row.status,
+        row.parent_task_id,
+        row.milestone_id,
+        str(row.assignee_id or ""),
+        row.title,
+        row.last_activity.isoformat(),
+    )
+    return hashlib.sha256(repr(facts).encode()).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -180,7 +205,7 @@ def _candidate_pairs(keys: dict[int, TitleKey]) -> Iterable[tuple[int, int]]:
                 yield other, task_id
 
 
-def _is_above(high: int, low: int, parents: dict[int, list[int]]) -> bool:
+def is_above(high: int, low: int, parents: dict[int, list[int]]) -> bool:
     """`high` is somewhere above `low`. One walk per question and nothing kept: the ancestors of
     every task of one long chain would take memory with the square of its length."""
     seen: set[int] = set()
@@ -197,10 +222,10 @@ def _is_above(high: int, low: int, parents: dict[int, list[int]]) -> bool:
 
 def _related(a: Row, b: Row, parents: dict[int, list[int]]) -> bool:
     """One is somewhere above the other: a milestone and its first task often share a title."""
-    return _is_above(a.task_id, b.task_id, parents) or _is_above(b.task_id, a.task_id, parents)
+    return is_above(a.task_id, b.task_id, parents) or is_above(b.task_id, a.task_id, parents)
 
 
-def _parents(rows: Iterable[tuple]) -> dict[int, list[int]]:
+def parent_links(rows: Iterable[tuple]) -> dict[int, list[int]]:
     """What stands directly above each task, by the links `task_ancestry` walks."""
     rows = list(rows)
     backing = {r[1]: r[0] for r in rows if r[3] and r[1] is not None}
@@ -380,11 +405,13 @@ def _quiet(rows: list[Row], *, today: date, now: datetime) -> list[Finding]:
     return found
 
 
-def _no_place(rows: list[Row], children: dict[int, list[tuple]]) -> list[Finding]:
+def _no_place(
+    rows: list[Row], children: dict[int, list[tuple]], waits: dict[int, list[int]]
+) -> list[Finding]:
     by_project: dict[int, list[Row]] = defaultdict(list)
+    milestones: dict[int, list[Row]] = defaultdict(list)
     for row in rows:
-        if not row.is_milestone:
-            by_project[row.project_id].append(row)
+        (milestones if row.is_milestone else by_project)[row.project_id].append(row)
     found = []
     for tasks in by_project.values():
         # A task with sub-tasks is a place itself.
@@ -394,7 +421,24 @@ def _no_place(rows: list[Row], children: dict[int, list[tuple]]) -> list[Finding
             if r.parent_task_id is None and r.milestone_id is None and r.task_id not in children
         ]
         if len(loose) <= len(tasks) * (1 - PLACED_SHARE):
-            found += [Finding(NO_PLACE, "no_place", r) for r in loose]
+            # The place its button offers: a milestone, or a task with open sub-tasks, whose
+            # title shares its words. Without one the line has no button.
+            containers = {
+                r.task_id: r
+                for r in by_project[tasks[0].project_id] + milestones[tasks[0].project_id]
+                if r.is_milestone
+                or any(c[4] not in FINISHED_STATUSES for c in children.get(r.task_id, ()))
+            }
+            under = match_containers(
+                {r.task_id: r.title for r in loose},
+                {task_id: r.title for task_id, r in containers.items()},
+            )
+            for r in loose:
+                place = containers.get(under.get(r.task_id, 0))
+                # Never under a task it waits for: a sub-task would wait for its own parent.
+                if place and place.task_id in waits.get(r.task_id, ()):
+                    place = None
+                found.append(Finding(NO_PLACE, "no_place", r, place))
     return found
 
 
@@ -441,7 +485,7 @@ def check(
         _same(
             [r for r in rows if r.task_id in working_ids or r.status == "Closed"],
             working_ids,
-            _parents(tree),
+            parent_links(tree),
             closed_at,
             settings.TIDY_MEANING_MIN_SCORE if meaning is None else meaning,
         ),
@@ -461,7 +505,7 @@ def check(
             milestones={r.milestone_id: r for r in working if r.is_milestone and r.milestone_id},
         ),
         _quiet(working, today=today, now=now),
-        _no_place(working, children),
+        _no_place(working, children, all_waits),
     )
     findings, named = [], set()
     for part in parts:

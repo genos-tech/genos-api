@@ -410,9 +410,9 @@ class TestTheReport(TidyBase):
         chain = [(i, None, i - 1 if i > 1 else None, False, "Open") for i in range(1, n + 1)]
         tracemalloc.start()
         try:
-            parents = project_tidy._parents(chain)
-            near = project_tidy._is_above(n - 50, n, parents)
-            far = project_tidy._is_above(n, 1, parents)
+            parents = project_tidy.parent_links(chain)
+            near = project_tidy.is_above(n - 50, n, parents)
+            far = project_tidy.is_above(n, 1, parents)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
@@ -420,9 +420,11 @@ class TestTheReport(TidyBase):
         self.assertLess(peak, 20_000_000)
 
     def test_a_loop_of_parents_ends(self):
-        parents = project_tidy._parents([(1, None, 2, False, "Open"), (2, None, 1, False, "Open")])
-        self.assertTrue(project_tidy._is_above(1, 2, parents))
-        self.assertFalse(project_tidy._is_above(3, 2, parents))
+        parents = project_tidy.parent_links(
+            [(1, None, 2, False, "Open"), (2, None, 1, False, "Open")]
+        )
+        self.assertTrue(project_tidy.is_above(1, 2, parents))
+        self.assertFalse(project_tidy.is_above(3, 2, parents))
 
     def test_the_stored_report_keeps_what_the_card_needs(self):
         self.make_task("Fix the login page on Safari")
