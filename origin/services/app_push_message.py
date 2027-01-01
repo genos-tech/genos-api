@@ -13,7 +13,7 @@ The format, the same as `PushSeal.swift` in genos-mobile (its test opens a sampl
 `genos.push.v1`, plain text the UTF-8 JSON `{title, subtitle, body, url, category}`, and,
 only when they apply: `team`, the id of the team it is about, for a person who is on several
 (MIP-3903); and what the phone picks the notification's picture by (MIP-4010): `who` (the id of
-the person who did it), `app` (`claude` or `chatgpt`) and `direct` (1: something written to
+the person who did it), `app` (an AI app's family, such as `claude`) and `direct` (1: something written to
 people, which an iPhone may show as a communication notification); and `reply`, for what can be
 answered inside the notification (`push_replies.offer`, MIP-4040). One whose answer is a task
 comment is under `commentReply` instead (MIP-4049): an app from before would take a `reply`

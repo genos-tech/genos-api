@@ -92,8 +92,8 @@ def with_latest_comments(
         return payload
     out = dict(payload)
     asked = mcp_args.get(_UNSEEN)
-    # With more pages to come, a task missing from this one may be on the next.
-    if asked and not payload.get("has_more"):
+    # Only a whole list can say what is missing: on a page of several, a task may be on another.
+    if asked and not payload.get("has_more") and not args.get("cursor"):
         listed = {row.get("task_id") for row in rows}
         missing = [ref for ref, task_id in asked if task_id not in listed]
         if missing:

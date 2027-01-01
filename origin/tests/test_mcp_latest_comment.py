@@ -68,6 +68,13 @@ class LatestCommentTests(OpenWorkBase):
         self.assertEqual(body["not_listed"], asked[1:])
         self.assertNotIn("Do not show me", self.text)
 
+    def test_a_later_page_does_not_call_an_earlier_pages_task_missing(self):
+        ids = [self._task("One").display_id, self._task("Two").display_id]
+        first = self._list(task_ids=ids, limit=1)
+        second = self._list(task_ids=ids, limit=1, cursor=first["next_cursor"])
+        self.assertEqual(len(second["tasks"]), 1)
+        self.assertNotIn("not_listed", second)
+
     def test_nothing_readable_named_lists_nothing(self):
         self._task("Order paper")
         body = self._list(task_ids=["NOPE-1"])
