@@ -72,13 +72,19 @@ QUESTION_ARG = {
     "type": "object",
     "description": "Ask a person something. They may answer anywhere.",
     "properties": {
-        "text": {"type": "string", "description": "The question, one or two sentences."},
+        "text": {
+            "type": "string",
+            "description": f"The question, one or two sentences, at most {MAX_QUESTION} characters.",
+        },
         "options": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Short choices, at most 6.",
+            "description": f"At most {MAX_OPTIONS} choices, each at most {MAX_OPTION} characters.",
         },
-        "recommendation": {"type": "string", "description": "What you would choose, and why."},
+        "recommendation": {
+            "type": "string",
+            "description": f"What you would choose, and why, at most {MAX_RECOMMENDATION} characters.",
+        },
         "decider_id": {
             "type": "string",
             "description": "User id of the member who decides. Default: the task's assignee.",

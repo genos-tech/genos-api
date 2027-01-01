@@ -108,6 +108,18 @@ def status_reason_suggestions(
     ]
 
 
+def status_reason_not_posted(status: str) -> dict[str, Any]:
+    """The `suggestions` entry for a reason sent with no change of status (MIP-4293)."""
+    return {
+        "kind": "status_reason",
+        "message": (
+            f"`reason` was not posted: the status is still {status}, and a reason is posted only "
+            "when `status` changes. To say it on the task, call `add_comment`."
+        ),
+        "candidates": [],
+    }
+
+
 def status_comment_text(old: str, new: str, reason: str) -> str:
     return f"Status: {old} → {new}: {reason}"
 

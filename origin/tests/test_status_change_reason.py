@@ -182,6 +182,14 @@ class TheMcpUpdateTask(McpBase):
         text, is_error = self.call(priority="High", reason="because")
         self.assertFalse(is_error, text)
         self.assertEqual(comments_of(self.task.task_id), [])
+        self.assertIn("was not posted", text)
+
+    def test_a_reason_with_the_same_status_is_reported_not_dropped(self):
+        text, is_error = self.call(status="Open", reason="the hand-off")
+        self.assertFalse(is_error, text)
+        self.assertEqual(comments_of(self.task.task_id), [])
+        self.assertIn("was not posted", text)
+        self.assertIn("add_comment", text)
 
     def test_the_same_call_sent_again_posts_nothing_more(self):
         self.call(status="Closed", reason="shipped")
