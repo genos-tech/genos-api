@@ -260,14 +260,13 @@ REGISTRY = {
     "origin.views.common.agent_work_views.AgentWorkView": checked(
         "require_team_member_or_response"
     ),
-<<<<<<< HEAD
     # views.common.agent_board_views (MIP-4201): team membership, then only the caller's own apps'
     # work on tasks the caller may open
     "origin.views.common.agent_board_views.AgentBoardView": checked(
-=======
+        "require_team_member_or_response"
+    ),
     # views.common.first_steps_views (MIP-4187): team membership, then only the caller's own rows.
     "origin.views.common.first_steps_views.FirstStepsView": checked(
->>>>>>> origin/a-firststeps-api
         "require_team_member_or_response"
     ),
     # views.common.agent_track_record_views (MIP-2834): team membership, then only the caller's own

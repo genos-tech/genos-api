@@ -857,11 +857,8 @@ urlpatterns = [
         name="skill_publish_check",
     ),
     path("api/v2/agent/work/", AgentWorkView.as_view(), name="agent_work"),
-<<<<<<< HEAD
     path("api/v2/agent/board/", AgentBoardView.as_view(), name="agent_board"),
-=======
     path("api/v2/agent/first-steps/", FirstStepsView.as_view(), name="agent_first_steps"),
->>>>>>> origin/a-firststeps-api
     path(
         "api/v2/agent/track-record/",
         AgentTrackRecordView.as_view(),
