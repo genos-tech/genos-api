@@ -107,6 +107,41 @@ class OpenWorkTests(OpenWorkBase):
         self.assertNotIn("wrong", row)
         self.assertIn("/task/", row["task"])
 
+    def test_a_newer_hand_off_with_other_labels_replaces_the_older_one(self):
+        task = self._task("Order paper", "Pending")
+        self._comment(task, HANDOFF.format(day="2031-01-01"))
+        self._comment(
+            task,
+            "**Hand-off, 2031-02-02 (agent b).**\n\n1. **Why it waits:** the ink.\n"
+            f"2. **{self.user.username}, now:** order it.\n3. **Closes it:** it arrives.",
+        )
+        row = self._rows(self._open_work())["Order paper"]
+        self.assertIn("Why: the ink.", row["handoff"])
+        self.assertIn(f"{self.user.username}, now: order it.", row["handoff"])
+        self.assertNotIn("printer", row["handoff"])
+        self.assertNotIn("newer", row)
+        self.assertNotIn("wrong", row)
+
+    def test_a_titled_hand_off_with_no_labels_is_shown_as_written(self):
+        task = self._task("Order paper", "Pending")
+        self._comment(task, HANDOFF.format(day="2031-01-01"))
+        self._comment(task, "**Hand-off** (agent b). The sample is in the blue drawer.")
+        row = self._rows(self._open_work())["Order paper"]
+        self.assertIn("The sample is in the blue drawer.", row["handoff"])
+        self.assertNotIn("printer", row["handoff"])
+        self.assertNotIn("wrong", row)
+
+    def test_a_later_comment_moves_the_check_date_on_but_never_back(self):
+        moved = self._task("Moved on", "Pending")
+        self._comment(moved, HANDOFF.format(day=(self.today - timedelta(days=3)).isoformat()))
+        self._comment(moved, f"Check again: {self.today + timedelta(days=3)}.")
+        told = self._task("Told about", "Pending")
+        self._comment(told, HANDOFF.format(day=(self.today - timedelta(days=3)).isoformat()))
+        self._comment(told, f"The check on {self.today - timedelta(days=2)} found nothing.")
+        rows = self._rows(self._open_work())
+        self.assertNotIn("wrong", rows["Moved on"])
+        self.assertIn("passed", " ".join(rows["Told about"]["wrong"]))
+
     def test_a_status_reason_after_the_hand_off_is_shown(self):
         task = self._task("Order paper", "Pending")
         self._comment(task, HANDOFF.format(day="2031-05-05"))

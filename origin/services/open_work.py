@@ -29,6 +29,7 @@ from django.utils import timezone
 from origin.models.common.agent_call_models import OUTCOME_OK, AgentCall
 from origin.models.note.common_note_models import NoteTagLink
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_delivery_models import TaskDelivery
@@ -47,6 +48,8 @@ MAX_READ = 300
 #: minute ago, and must not hide a decision from a session that knows nothing.
 DECISION_DAYS = 7
 MAX_DECISIONS = 15
+#: Project members whose names are read as labels of a hand-off.
+MAX_PEOPLE = 200
 _LOG_ROWS = 2000
 _DECISION_TITLE = r"^\s*(decision|決定)\s*[:：]"
 _NOTE_TYPE_TASK = 2
@@ -137,7 +140,19 @@ def _comments(task_ids: list[int], first: int, last: int) -> dict[int, list[tupl
     return found
 
 
-def _read_comments(item: Item, comments: list[tuple]) -> None:
+def _people(project_id: int) -> tuple[str, ...]:
+    """The names a hand-off may put as a label ("**Sam:** try it"): the project's members, by
+    their name and its first word. One query."""
+    names: set[str] = set()
+    for name in ProjectMembers.objects.filter(project_id=project_id).values_list(
+        "attendee__username", flat=True
+    )[:MAX_PEOPLE]:
+        if words := (name or "").split():
+            names |= {" ".join(words), words[0]}
+    return tuple(sorted(names))
+
+
+def _read_comments(item: Item, comments: list[tuple], people: tuple[str, ...]) -> None:
     """Fill the hand-off, what came after it and the status reason from comments newest first."""
     for _comment_id, sender_id, sent, body in comments:
         if item.handoff:
@@ -146,7 +161,8 @@ def _read_comments(item: Item, comments: list[tuple]) -> None:
             continue  # Genos's own note (a merged pull request), nobody's hand-off
         text = handoff_text.plain(blocks_to_markdown(_body(body)))
         status_line = handoff_text.is_status_comment(text)
-        if slots := handoff_text.parse(text):
+        slots = handoff_text.parse(text, people)
+        if slots or handoff_text.is_titled(text):
             item.handoff = Handoff(sent, str(sender_id), slots, text)
         else:
             if status_line and item.reason is None:
@@ -261,15 +277,16 @@ def gather(
         items[task_id].number = number
         items[task_id].custom_status = name
 
+    people = _people(project_id)
     for task_id, comments in _comments(ids, 1, COMMENTS_FIRST).items():
-        _read_comments(items[task_id], comments)
+        _read_comments(items[task_id], comments, people)
         items[task_id].read_all = len(comments) < COMMENTS_FIRST
     deep = [i for i, item in items.items() if not item.handoff and not item.read_all]
     if deep:
         older = _comments(deep, COMMENTS_FIRST + 1, COMMENTS_DEEP)
         for task_id in deep:
             comments = older.get(task_id, [])
-            _read_comments(items[task_id], comments)
+            _read_comments(items[task_id], comments, people)
             items[task_id].read_all = len(comments) < COMMENTS_DEEP - COMMENTS_FIRST
 
     for task_id, at in (
@@ -311,7 +328,7 @@ def gather(
             after = bool(item.handoff and last and item.handoff.at > last)
             item.wrong.insert(0, ("merged", {"n": count, "at": last, "after": after}))
         if item.handoff:
-            check = handoff_text.check_date(item.handoff.slots)
+            check = _check_date(item)
             if check and check.on <= today:
                 values = {"on": check.on, "today": check.on == today, "named": check.named}
                 item.wrong.append(("check", values))
@@ -340,6 +357,18 @@ def gather(
         item.row = _in_milestone(item.row, milestone_of.get(item.row.task_id))
     backing = {i.row.milestone_id: i for i in items.values() if i.row.is_milestone}
     return OpenWork(tasks, backing, milestone_rows, under_closed, unread)
+
+
+def _check_date(item: Item) -> handoff_text.CheckDate | None:
+    """The hand-off's date to look again, moved on by a later comment that names a further one
+    ("Check again: 2031-05-09")."""
+    check = handoff_text.check_date(item.handoff.slots, item.handoff.text)
+    for sent, _sender, words in item.newer:
+        for on in handoff_text.named_check_dates(words)[-1:]:
+            # Only a date that was still ahead when it was written: never one being reported on.
+            if on >= sent.date() and (check is None or on > check.on):
+                check = handoff_text.CheckDate(on, True)
+    return check
 
 
 def _in_milestone(row: project_tidy.Row, milestone_id: int | None) -> project_tidy.Row:

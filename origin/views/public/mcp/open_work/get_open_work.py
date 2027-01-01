@@ -124,6 +124,8 @@ def _handoff(item: open_work.Item, limit: int, names: dict[str, str], zone) -> s
             return "none found" if item.read_all else "none in the newest comments"
         return None
     head = f"{_day(found.at, zone)} {names.get(found.by, 'someone')}"
+    if not found.slots:  # It calls itself a hand-off; its points carry no labels we know.
+        return f"{head} | {_cut(handoff_text.one_line(found.text), max(limit - len(head), 40))}"
     values = [(k, found.slots[k]) for k in handoff_text.SLOTS if found.slots.get(k)]
     if "who" in found.slots and found.slots.get("what") == "":
         values = [(("who+what" if k == "who" else k), v) for k, v in values]
