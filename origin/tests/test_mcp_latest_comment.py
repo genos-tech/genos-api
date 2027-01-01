@@ -7,6 +7,7 @@ import json
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from origin.models.common.agent_call_models import AgentCall
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskComments
 from origin.search_engine.agent.tools import ToolContext
@@ -42,6 +43,25 @@ class LatestCommentTests(OpenWorkBase):
         self.assertNotIn("cut", comment)
         self.assertIsNone(rows["Order ink"]["latest_comment"])
         self.assertNotIn("not_listed", body)
+
+    def test_the_newest_comment_and_the_who_is_on_it_mark_share_a_row(self):
+        task = self._task("Order paper")
+        self._comment(task, "Sent.")
+        AgentCall.objects.create(
+            user=self.user,
+            team=self.team,
+            credential_kind="oauth",
+            credential_id="another-session",
+            app_family="chatgpt",
+            run_id="another-run",
+            tool="update_task",
+            op="write",
+            outcome="ok",
+            targets=[{"type": "task", "id": str(task.task_id)}],
+        )
+        (row,) = self._list(task_ids=[task.display_id], latest_comment=True)["tasks"]
+        self.assertIn("Sent.", row["latest_comment"]["text"])
+        self.assertIn("chatgpt", row["recent_agent"])
 
     def test_genos_own_note_says_so(self):
         task = self._task("Order paper")

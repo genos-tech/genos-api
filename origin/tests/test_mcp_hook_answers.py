@@ -19,7 +19,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from origin.models.common.agent_call_models import AgentCall
-from origin.models.common.api_key_models import SCOPE_READ
+from origin.models.common.api_key_models import SCOPE_READ, ApiKey
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_question_models import TaskQuestion
 from origin.services import task_answer_pickup
@@ -107,6 +107,15 @@ class TestTheHook(AnswersBase):
         self.assertIsNotNone(q.picked_up_at)
         self.assertEqual(q.picked_up_app, "other")
         self.assertEqual(self._prompt(), "")
+
+    def test_cursor_and_windsurf_pick_up_as_another_app(self):
+        # They carry a mark, but `picked_up_app` is counted: claude, chatgpt or other.
+        for name in ("Cursor", "Windsurf"):
+            q = self._answer(self._ask(f"Ship with {name}?"))
+            ApiKey.objects.filter(user=self.user).update(name=name)
+            self.assertIn(name, self._prompt())
+            q.refresh_from_db()
+            self.assertEqual(q.picked_up_app, "other")
 
     def test_a_read_only_key_may_call_it(self):
         q = self._answer(self._ask())
