@@ -28,6 +28,13 @@ pushed out of the five remembered ids, or a second client app on the same key, i
 Another credential or another person is unaffected, and so are the REST routes (the chip means
 "your Claude is on it").
 
+**A named window** (MIP-4240). A caller whose run id names its window (`agent_calls.named_window`)
+is shown every OTHER named window of its own credential, and none of the runs of its own window,
+whatever their age: two windows of one Claude Code with the Genos plugin see each other. Its own
+credential's unnamed rows stay out (they can be the same window before it had a name), and an
+unnamed caller is shown no named window of its credential: both sides must say which window they
+are. A named window is one row, however many of its runs are in the window.
+
 **Bounded** (MIP-4231). One query for the calls, whatever the number of items: the database reads
 the team's writes of the window and the viewer's own calls (indexes `agentcall_team_writes` and
 `agentcall_user_ts`), keeps those that name one of the ASKED items and returns the newest one of
@@ -57,7 +64,12 @@ from origin.models.common.agent_call_models import (
 )
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskMaster
-from origin.services.agent_calls import REST_TOOLS
+from origin.services.agent_calls import (
+    REST_TOOLS,
+    WINDOW_NAME_LEN,
+    WINDOW_RUN_PREFIX,
+    named_window,
+)
 from origin.views.utils.scope_guards import readable_tasks_q
 
 #: A session shows for this long after its last call on the task.
@@ -99,7 +111,9 @@ SELECT DISTINCT ON (hit.kind, hit.ref, hit.session)
   FROM (
         SELECT target->>'type' AS kind,
                target->>'id' AS ref,
-               CASE WHEN call.run_id <> '' THEN call.run_id
+               CASE WHEN starts_with(call.run_id, %(named)s)
+                      THEN left(call.run_id, %(named_len)s)
+                    WHEN call.run_id <> '' THEN call.run_id
                     ELSE call.user_id::text || ':' || call.app_family END AS session,
                call.user_id, call.app_family, call.op, call.ts, call.id
           FROM {calls} AS call
@@ -148,20 +162,31 @@ def newest_sessions(
         "rest_tools": list(REST_TOOLS),
         "tasks": tasks,
         "milestones": milestones,
+        "named": WINDOW_RUN_PREFIX,
+        "named_len": WINDOW_NAME_LEN,
     }
     exclusions = []
-    if exclude_run_id:
+    window = named_window(exclude_run_id)
+    if window:  # every run of the caller's own window, whichever its session
+        exclusions.append("AND NOT starts_with(call.run_id, %(excluded)s)")
+        params["excluded"] = window
+    elif exclude_run_id:
         exclusions.append("AND call.run_id <> %(excluded)s")
         params["excluded"] = exclude_run_id
     if own_credential is not None:
         # The caller's own credential shows only for a clearly other window: else it is the caller.
+        if window:
+            # The caller named its window, so another named window is clearly another one.
+            other_window = "starts_with(call.run_id, %(named)s)"
+        else:
+            other_window = "call.run_id = ANY(%(live)s)"
+            # Never empty: an empty list has no element type in SQL, and no run id is a space.
+            params["live"] = [*(live_runs or ()), " "]
         exclusions.append(
             "AND NOT (call.user_id = %(viewer)s AND call.credential_kind = %(kind)s"
-            " AND call.credential_id = %(credential)s AND NOT call.run_id = ANY(%(live)s))"
+            f" AND call.credential_id = %(credential)s AND NOT {other_window})"
         )
         params["kind"], params["credential"] = own_credential
-        # Never empty: an empty list has no element type in SQL, and no run id is a space.
-        params["live"] = [*(live_runs or ()), " "]
     sql = _NEWEST_SQL.format(
         calls=AgentCall._meta.db_table,
         users=CustomUser._meta.db_table,
