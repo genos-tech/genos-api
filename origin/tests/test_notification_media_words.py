@@ -84,6 +84,9 @@ class WordsTests(SimpleTestCase):
                 self.assertEqual(said(PHOTO, language=language), "Photo")
         self.assertEqual(said(PHOTO, language="ja-JP"), "写真")
 
+    def test_an_address_that_cannot_be_read_still_says_what_came(self):
+        self.assertEqual(said(block("image", url="http://[")), "Photo")
+
     def test_a_file_without_a_name_is_named_by_its_address(self):
         self.assertEqual(said(block("file", url="/media/x/Q3%20plan.pdf")), "File: Q3 plan.pdf")
         self.assertEqual(said(PDF, language="ja"), "ファイル：report.pdf")

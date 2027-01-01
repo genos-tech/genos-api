@@ -133,11 +133,13 @@ def _truncate(text: str) -> str:
     return text if len(text) <= PREVIEW_MAX else text[: PREVIEW_MAX - 1].rstrip() + "…"
 
 
-def _preview(message, language: str | None) -> str:
+def _preview(message, reminder) -> str:
     """The message's text with its emoji codes, which the apps draw. One with no text says what
-    came (MIP-4186), in `language`."""
+    came (MIP-4186), in the reader's language."""
     words = message_words.words_of(message, by_name=False)
-    return words.in_language(language) if isinstance(words, message_words.Said) else words
+    if isinstance(words, message_words.Said):
+        return words.in_language(reminder.user.language)
+    return words
 
 
 def _push_words(message, preview: str) -> str:
@@ -205,7 +207,7 @@ def _card(message, reminder) -> tuple[dict, dict]:
     asked), so the client can compose the sentence in the reader's own
     language and offer a link that actually opens the message.
     """
-    preview = _truncate(_preview(message, reminder.user.language))
+    preview = _truncate(_preview(message, reminder))
     sender_name = getattr(message.sender, "username", None) or ""
     chat_name = getattr(message.channel, "title", "") or ""
     # A task comment is a message underneath, but people know it as a comment (MIP-1444).

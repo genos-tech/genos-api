@@ -128,6 +128,15 @@ def _blocks(body):
             stack.extend(reversed(children))
 
 
+def _path_of(url: str) -> str:
+    """The path of a file's address. The sender's client wrote it: one that cannot be read is no
+    reason to lose the notification."""
+    try:
+        return urlsplit(url).path
+    except ValueError:
+        return ""
+
+
 def _media(body) -> list[tuple[str, str]]:
     found = []
     for block in _blocks(body):
@@ -141,7 +150,7 @@ def _media(body) -> list[tuple[str, str]]:
         # A block with neither is an empty placeholder: nothing was sent in it.
         if not url and not name:
             continue
-        path = urlsplit(url).path
+        path = _path_of(url)
         if kind == "image" and path.lower().endswith(".gif"):
             kind = "gif"
         name = name or unquote(path.rsplit("/", 1)[-1])
