@@ -81,7 +81,8 @@ class TestTheSurfaceLists(McpBase):
         # 53 + upload_html_note, `save_html_note` for a page that is a file, listed only while
         # HTML_NOTE_UPLOAD is on (MIP-3440).
         # 54 + manage_task_repeat, listed only while TASK_REPEATS_ENABLED is on (MIP-4107).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 55)
+        # 55 + get_pictures, which `get_task` and `get_note` name when there is a picture (MIP-4212).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 56)
 
     def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):
         # MIP-3354: `create_note` with `note_type: team` needs a `folder_id` that only

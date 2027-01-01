@@ -35,6 +35,7 @@ from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
+from origin.services import member_events
 from origin.views.public.mcp.pictures import find, read
 
 from .media_support import remove_media_root
@@ -159,6 +160,11 @@ class SeeingPicturesTests(PicturesBase):
         text, _ = self._tool_text(self._call("get_note", args))
         self.assertIn("1 picture(s). To see them call `get_pictures`", text)
         self.assertEqual(len(self.images(self.ask(**args))), 1)
+
+    def test_the_item_looked_at_is_the_task_or_the_note(self):
+        note = member_events.subjects("get_pictures", {"note_id": 3, "note_type": "personal"})
+        task = member_events.subjects("get_pictures", {"task_id": 7})
+        self.assertEqual((note, task), ([("note", "personal:3")], [("task", "7")]))
 
     def test_a_read_only_key_may_look(self):
         self.put(image(self.own()))

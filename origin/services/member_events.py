@@ -91,6 +91,8 @@ _NOTE_FAMILY = {
 SUBJECTS: dict[str, tuple[str, str]] = {
     # tasks
     "get_task": ("task", "task_id"),
+    # A task's pictures, or a note's (`_NOTE_INSTEAD`).
+    "get_pictures": ("task", "task_id"),
     "get_task_blockers": ("task", "task_id"),
     "get_task_history": ("task", "task_id"),
     "get_progress_history": ("task", "task_id"),
@@ -139,6 +141,9 @@ SUBJECTS: dict[str, tuple[str, str]] = {
 # Every other published tool. Each one touches no single item the call names: it lists,
 # searches or summarizes, it creates something whose id only the result has, or what it
 # changes is not a work item (a to-do, a calendar event, a schedule, a label, a sprint).
+# Tools that take a task or a note: the note is the item when one is named.
+_NOTE_INSTEAD = frozenset({"get_pictures"})
+
 NO_SINGLE_ITEM = frozenset(
     {
         # Changes nothing: the upload it makes an address for is recorded as `save_html_note`.
@@ -273,6 +278,8 @@ def subjects(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
     spec = SUBJECTS.get(tool_name)
     if spec is None or not isinstance(args, dict):
         return []
+    if tool_name in _NOTE_INSTEAD and args.get("note_id") is not None:
+        spec = ("note", "note_id")
     how, key = spec
     found: list[tuple[str, str]] = []
     if how in ("task", "milestone", "project"):

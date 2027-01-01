@@ -343,6 +343,7 @@ OLDER_COMMENTS_HINT = (
 HINTS: dict[str, str] = {
     "get_task": f"Pass `offset` (the `next_offset` of the answer) to read the next part of a long description. {CUT_COMMENT_HINT} Comments left out are listed by id in the answer. {OLDER_COMMENTS_HINT}",
     "get_note": "Pass `offset` (the `next_offset` of the answer) to read the next part of a long note.",
+    "get_pictures": "Ask for fewer with `numbers`, or one comment's with `comment_id`.",
     "get_note_history": "The newest versions are listed first; pass version_no to read one version.",
     "get_chat_thread": "Call again with a smaller `limit`, or pass `before` (the oldest message shown) to read older messages; for a thread, call without thread_id for the channel.",
     "list_tasks": "Pass `cursor` (the `next_cursor` of the answer) for the rows after the last one shown, or narrow with project_id, status, assignee_id, milestone_id or due_from/due_to.",
