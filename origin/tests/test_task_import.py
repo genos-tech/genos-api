@@ -194,6 +194,46 @@ class TaskImportDateOrderTests(BaseAPITestCase):
         self.assertEqual(self.read("04.03.2026", "25.03.2026", "03.25.2026"), "date_ambiguous")
 
 
+FRENCH = "title;due\nPréparer l’été à l’hôtel;04/03/2026\n"
+
+
+class TaskImportChoiceTests(BaseAPITestCase):
+    """What the person can choose when the file does not settle it (MIP-4144)."""
+
+    def test_a_utf8_file_asks_nothing(self):
+        self.assertEqual(
+            task_import.read_file("title\né\n".encode(), "cp932"), ("title\né\n", None)
+        )
+
+    def test_a_file_that_does_not_settle_it_is_shown_only_when_asked(self):
+        data = FRENCH.encode("cp1252")
+        with self.assertRaises(task_import.ImportError_):
+            task_import.read_file(data)
+        _, asked = task_import.read_file(data, task_import.ENCODING_ASK)
+        self.assertIsNone(asked["value"])
+        self.assertIn("cp1252", asked["options"])
+
+    def test_the_chosen_encoding_keeps_the_text(self):
+        text, asked = task_import.read_file(FRENCH.encode("cp1252"), "cp1252")
+        self.assertEqual((text, asked["value"]), (FRENCH, "cp1252"))
+
+    def test_an_encoding_that_cannot_read_the_file_is_refused(self):
+        with self.assertRaises(task_import.ImportError_):
+            task_import.read_file(b"a\n\x81\xff\n", "cp932")
+
+    def test_a_file_that_settles_it_starts_on_that(self):
+        _, asked = task_import.read_file("タスク\n資料作成\n".encode("cp932"))
+        self.assertEqual(asked["value"], "cp932")
+
+    def test_when_the_order_of_a_date_is_asked(self):
+        question = task_import.date_order_question
+        self.assertIsNone(question(["2026-03-04", "25/03/2026", "04/04/2026", ""], False))
+        self.assertEqual(question(["04/03/2026"], False), {"value": None})
+        self.assertEqual(question(["04/03/2026", "03/25/2026"], False), {"value": "mdy"})
+        self.assertEqual(question(["04.03.2026"], True), {"value": "dmy"})
+        self.assertEqual(question(["04.03.2026"], False), {"value": None})
+
+
 class TaskImportApiCase(BaseAPITestCase):
     def setUp(self):
         super().setUp()
@@ -231,6 +271,34 @@ class TaskImportApiCase(BaseAPITestCase):
 
     def count(self):
         return TaskMaster.objects.filter(project=self.project).count()
+
+
+class TaskImportChoiceApiTests(TaskImportApiCase):
+    def send(self, url, **data):
+        content = FRENCH.encode("cp1252")
+        return self.post(url, "tasks.csv", content=content, data=data)
+
+    def test_an_older_app_is_answered_as_before(self):
+        resp = self.send(PREVIEW)
+        self.assertEqual((resp.status_code, resp.data["code"]), (400, "bad_encoding"))
+
+    def test_the_preview_asks_and_the_import_waits_for_the_choice(self):
+        resp = self.send(PREVIEW, encoding="auto")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIsNone(resp.data["encoding"]["value"])
+        self.assertEqual(resp.data["date_order"], {"value": None})
+        self.assertEqual(self.send(COMMIT, encoding="auto").data["code"], "bad_encoding")
+        self.assertEqual(self.count(), 0)
+
+    def test_the_choices_are_what_is_imported(self):
+        shown = self.send(PREVIEW, encoding="cp1252", date_order="dmy").data["rows"][0]
+        self.assertEqual(shown["title"], "Préparer l’été à l’hôtel")
+        self.assertEqual(str(shown["due_date"]), "2026-03-04")
+        resp = self.send(COMMIT, encoding="cp1252", date_order="mdy")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        task = TaskMaster.objects.get(project=self.project)
+        self.assertEqual(task.title, "Préparer l’été à l’hôtel")
+        self.assertEqual(str(task.due_date), "2026-04-03")
 
 
 class TaskImportPreviewTests(TaskImportApiCase):

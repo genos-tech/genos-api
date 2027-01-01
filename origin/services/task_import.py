@@ -165,6 +165,68 @@ def _choose(data: bytes, japanese: str | None, european: str | None) -> str | No
     return None
 
 
+# What the person may say a file that is not UTF-8 is written in (MIP-4144): the code pages a
+# spreadsheet saves CSV in. The order is the order the select shows them in.
+ENCODINGS = (
+    "cp1252",
+    "mac_roman",
+    "cp1250",
+    "cp1254",
+    "cp1251",
+    "cp1256",
+    "cp932",
+    "gb18030",
+    "cp950",
+    "cp949",
+)
+# What the app sends when it can offer the choice and the person has not made it.
+ENCODING_ASK = "auto"
+
+
+def _is_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _readers(data: bytes) -> dict[str, str]:
+    """{encoding: text} for every one of `ENCODINGS` that reads all of the file."""
+    out = {}
+    for name in ENCODINGS:
+        try:
+            out[name] = data.decode(name)
+        except UnicodeDecodeError:
+            continue
+    return out
+
+
+def read_file(data: bytes, encoding: str | None = None) -> tuple[str, dict | None]:
+    """(text, what to ask about the encoding). The second is None for a UTF-8 file, else
+    {"value": the encoding the text was read with, or None when the file does not settle it,
+    "options": those that read it}.
+
+    `encoding` is the person's choice, from `ENCODINGS`; `ENCODING_ASK` asks for the file to be
+    shown although it does not settle it. Without either, such a file is refused (`decode`)."""
+    if _is_utf8(data):
+        return data.decode("utf-8-sig"), None
+    readers = _readers(data)
+    if encoding in ENCODINGS:
+        if encoding not in readers:
+            raise ImportError_("bad_encoding")
+        return readers[encoding], {"value": encoding, "options": list(readers)}
+    try:
+        text, value = decode(data), None
+    except ImportError_:
+        if encoding != ENCODING_ASK or not readers:
+            raise
+        # Something to show: the person picks before anything is made.
+        return next(iter(readers.values())), {"value": None, "options": list(readers)}
+    value = "cp932" if text == readers.get("cp932") else "cp1252"
+    return text, {"value": value, "options": list(readers)}
+
+
 def decode(data: bytes) -> str:
     """The file's text as it was written, or a refusal (the person saves it as CSV UTF-8).
 
@@ -431,6 +493,31 @@ def semicolon_file_order(raw: str, proven: set[str]) -> str | None:
     return "dmy" if m and m[2] == "." else None
 
 
+DATE_ORDERS = ("dmy", "mdy")
+
+
+def _is_ambiguous(value: str) -> bool:
+    m = _NUMERIC_DATE.match(value.strip())
+    if not m:
+        return False
+    a, b = int(m[1]), int(m[3])
+    return a != b and 1 <= a <= 12 and 1 <= b <= 12
+
+
+def date_order_question(values: list[str], semicolon: bool) -> dict | None:
+    """None when no date of the file can be read two ways, else {"value": the order the file
+    itself shows, or None}: the one its other dates prove, or day first for the dotted dates of a
+    `;` file (`semicolon_file_order`)."""
+    unclear = [v for v in values if _is_ambiguous(v)]
+    if not unclear:
+        return None
+    proven = proven_orders(values)
+    if proven:
+        return {"value": next(iter(proven)) if len(proven) == 1 else None}
+    dotted = semicolon and all(semicolon_file_order(v, set()) == "dmy" for v in unclear)
+    return {"value": "dmy" if dotted else None}
+
+
 def parse_date(raw: str, order: str | None = None) -> tuple[date | None, str | None]:
     """(date, warning code). Day-first vs month-first is never guessed: without an `order` from
     the file (`semicolon_file_order`), `03/12/2026` is a warning and no date. `25/12/2026` and
@@ -539,12 +626,14 @@ def resolve_rows(
     priority_map: dict | None = None,
     exported: bool = False,
     semicolon: bool = False,
+    date_order: str | None = None,
 ) -> dict:
     """Every row of the file resolved against `project`; reads, writes nothing.
 
     `exported` is a file of our own CSV export: its cells lose the apostrophe the export put
     there, and a title keeps the characters it really starts with. `semicolon` is a `;` separated
-    CSV, whose ambiguous dates can be read (`semicolon_file_order`).
+    CSV, whose ambiguous dates can be read (`semicolon_file_order`). `date_order`
+    (`DATE_ORDERS`) is the person's choice for the dates that can be read two ways.
 
     Returns {"rows": [...], "new_tags": [...], "status_values": [...], "priority_values": [...]}.
     A row is {"row": n (file record number, the header is 1), "title", "errors", "warnings",
@@ -580,13 +669,12 @@ def resolve_rows(
                 email_cache[key] = (user, None)
         return email_cache[key]
 
-    proven = (
-        proven_orders(cell(row, f) for row in rows for f in ("due_date", "start_date"))
-        if semicolon
-        else set()
-    )
+    date_cells = [cell(row, f) for row in rows for f in ("due_date", "start_date")]
+    proven = proven_orders(date_cells) if semicolon else set()
 
     def read_date(raw: str) -> tuple[date | None, str | None]:
+        if date_order in DATE_ORDERS:
+            return parse_date(raw, date_order)
         return parse_date(raw, semicolon_file_order(raw, proven) if semicolon else None)
 
     out: list[dict] = []
@@ -762,6 +850,7 @@ def resolve_rows(
     return {
         "rows": out,
         "new_tags": list(new_tags.values()),
+        "date_order": date_order_question(date_cells, semicolon),
         "status_values": [
             {"value": v, "count": c, "mapped": map_status(v, status_map)[0]}
             for v, c in status_values.most_common()
