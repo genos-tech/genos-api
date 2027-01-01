@@ -15,7 +15,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("origin", "0362_task_question_pickup"),
+        ("origin", "0363_note_decision_mip4234"),
     ]
 
     operations = [
