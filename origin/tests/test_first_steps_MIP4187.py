@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.models.note.personal_note_models import PersonalNoteMaster
+from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.tests.test_mcp_endpoint import McpBase, _mcp_enabled_everywhere
@@ -176,6 +176,20 @@ class FirstStepsMIP4187(McpBase):
             record["note"], {"note_type": 1, "note_id": note.note_id, "team_folder": False}
         )
         self.assertEqual(record["counts"], {"tasks": 0, "steps": 0, "notes": 1, "decisions": 0})
+
+    def test_a_skills_own_text_is_not_a_record(self):
+        self._mcp(
+            "create_note",
+            {"note_type": "personal", "title": "My skill", "content_text": "Do this."},
+        )
+        folder = PersonalNoteFolder.objects.create(
+            team=self.team,
+            owner=self.user,
+            name="skills",
+            scope=PersonalNoteFolder.SCOPE_SKILL,
+        )
+        PersonalNoteMaster.objects.filter(title="My skill").update(folder_id=folder.folder_id)
+        self.assertIsNone(self._record())
 
     def test_a_project_note_says_where_it_is(self):
         self._mcp(

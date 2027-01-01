@@ -164,17 +164,7 @@ def _created_notes(viewer_id: Any, team_id: str) -> list[dict]:
         ToolContext(team_id=str(team_id), user_id=str(viewer_id)),
         {(r["note_type"], r["note_id"]) for r in rows},
     )
-    skill_folders = PersonalNoteMaster.skill_subtree_ids(viewer_id)
-    skill_notes = (
-        set(
-            PersonalNoteMaster.objects.filter(
-                note_id__in=[i for t, i in readable if t == NOTE_PERSONAL],
-                folder_id__in=skill_folders,
-            ).values_list("note_id", flat=True)
-        )
-        if skill_folders
-        else set()
-    )
+    skill_notes = PersonalNoteMaster.skill_subtree_ids(viewer_id)
     out = []
     for r in rows:
         key = (r["note_type"], r["note_id"])
