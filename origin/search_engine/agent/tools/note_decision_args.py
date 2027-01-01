@@ -119,6 +119,16 @@ def _replaced(raw: dict[str, Any], ctx: ToolContext, own: tuple[int, int] | None
         raise ToolError(f"`replaces`: note {note_id} was not found. Nothing was changed.")
     if own == (code, note_id):
         raise ToolError("A decision cannot replace itself. Nothing was changed.")
+    # Two that replace each other would both read as replaced, and neither as the one that holds.
+    if (
+        own
+        and NoteDecision.objects.filter(
+            note_type=code, note_id=note_id, replaces_type=own[0], replaces_id=own[1]
+        ).exists()
+    ):
+        raise ToolError(
+            f"`replaces`: note {note_id} already replaces this one. Nothing was changed."
+        )
     return {
         "replaces_type": code,
         "replaces_id": note_id,

@@ -134,6 +134,18 @@ class WriteTests(Base):
             replaces={"note_id": str(made["note_id"]), "note_type": "personal"},
         )
 
+    def test_two_notes_cannot_replace_each_other(self):
+        old = self.make()
+        new = self.make(replaces={"note_id": str(old["note_id"]), "note_type": "personal"})
+        self.refused(
+            "update_note",
+            note_id=str(old["note_id"]),
+            note_type="personal",
+            replaces={"note_id": str(new["note_id"]), "note_type": "personal"},
+        )
+        backwards = NoteDecision.objects.filter(note_id=old["note_id"], replaces_id__isnull=False)
+        self.assertFalse(backwards.exists())
+
     def test_update_writes_only_what_is_given(self):
         old = self.make()
         made = self.make(tags=["Plan"])
