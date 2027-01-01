@@ -34,11 +34,13 @@ from origin.models.common.inbox_models import (
 )
 from origin.models.common.notification_models import PushSubscription
 from origin.models.common.team_models import TeamMaster
+from origin.models.common.user_models import CustomUser
 from origin.services import (
     after_save,
     app_push_devices,
     block_effects,
     linked_app,
+    message_words,
     presence,
     push_replies,
     push_rings,
@@ -54,7 +56,7 @@ from origin.services.apns_sender import apns_configured, send_app_push, send_rin
 from origin.services.app_badge import AppBadgeCounts, app_badge_total
 from origin.services.app_push_message import compose, compose_number, compose_ring
 from origin.services.direct_chat_membership import only_team_id, openable_team_id
-from origin.services.emoji_words import reaction_by_name, said_by_name
+from origin.services.emoji_words import reaction_by_name
 from origin.services.mcp_client_family import APP_FAMILIES, APP_NAMES, APP_VIA_KINDS
 from origin.services.unread_badge import BadgeCounts, unread_badge_total
 from origin.services.v3_activity import (
@@ -97,9 +99,18 @@ def _truncate(text: str) -> str:
 
 
 def _words_of(message) -> str:
-    """How a message begins, for a notification."""
-    text = getattr(message, "body_text", "")
-    return _truncate(said_by_name(text, getattr(message, "body", None)))
+    """How a message begins, for a notification; a `Said` for one with no text (MIP-4186), to be
+    said in the reader's language (`_in_language_of`)."""
+    words = message_words.words_of(message)
+    return words if isinstance(words, message_words.Said) else _truncate(words)
+
+
+def _in_language_of(user_id, words: str) -> str:
+    """`words` in the account's language, when they are ours to say."""
+    if not isinstance(words, message_words.Said):
+        return words
+    language = CustomUser.objects.filter(pk=user_id).values_list("language", flat=True).first()
+    return words.in_language(language)
 
 
 def _chat_url(channel) -> str:
@@ -682,7 +693,8 @@ def _queue_push(
     mark = APP_MARKS.get(app_family) if isinstance(app_family, str) else None
     payload = {
         "title": title,
-        "body": body,
+        # A browser says no language: the account's. A phone has its own (`_queue_app_pushes`).
+        "body": _in_language_of(recipient_id, body) if subs or apps else body,
         "url": url,
         "tag": tag,
         # The page changes to it when the card is clicked, if the person is still on it (MIP-4157).
@@ -817,7 +829,7 @@ def _queue_app_pushes(
                 subtitle=_with_team(subtitle, team_name if phone.pk in elsewhere else ""),
                 team_id=team_id,
                 reply=push_replies.offer(phone, message) if answerable else None,
-                **words,
+                **{**words, "body": _on_phone(phone, words["body"])},
             )
             payload, collapse_id = compose_it()
             call = _ring_of(phone, ring, words["url"], compose_it) if ring else None
@@ -835,6 +847,10 @@ def _queue_app_pushes(
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
+
+
+def _on_phone(phone, words: str) -> str:
+    return words.in_language(phone.language) if isinstance(words, message_words.Said) else words
 
 
 # A page hears the messages of every chat of the person, whichever team it has open, and shows the

@@ -138,6 +138,13 @@ origin.KnownBrowser:
   token_hash: none
   ts_first_seen_at: none
   ts_last_seen_at: none
+origin.ServiceNoticeDelivery:
+  id: none
+  notice_key: none
+  user_id: pii
+  address_hash: pii
+  ts_claimed: none
+  ts_sent: none
 origin.TaskQuestion:
   id: none
   team: none
