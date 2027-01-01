@@ -49,6 +49,11 @@ from origin.search_engine.agent.tools.body_mentions import notify_note_mentions
 from origin.search_engine.agent.tools.entity_chips import chip_resolver
 from origin.search_engine.agent.tools.entity_links import resolve_note_entity_link
 from origin.search_engine.agent.tools.field_limits import NOTE_TITLE_MAX, check_text_length
+from origin.search_engine.agent.tools.note_decision_args import (
+    apply_decision,
+    parse_decision,
+    with_decision_tag,
+)
 from origin.search_engine.agent.tools.note_tag_args import apply_tag_names, parse_tag_names
 from origin.search_engine.agent.tools.note_targets import (
     chat_note_parent_context,
@@ -172,6 +177,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     folder_id = _resolve_folder_id(args, note_type, ctx)
     # MCP only; refused here, before anything is written.
     tag_names = parse_tag_names(args, ctx)
+    decision = parse_decision(args, ctx, note_type=note_type)
+    tag_names = with_decision_tag(decision, tag_names, ctx, note_type=note_type)
 
     # Tier quota: monthly note-creation cap (shared across personal /
     # task / chat notes). Pre-flight (fail-open on infra errors);
@@ -194,6 +201,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     increment_usage(ctx.user_id, NOTE_CREATE_KEY)
     if tag_names:
         _tag_created_note(result, tag_names, ctx)
+    if decision and any(decision.values()):
+        _record_decision(result, decision, ctx)
     # Undo (`agent/undo.py`): the note as made and who can reach it, so that
     # deleting it is refused once it has changed or been shared.
     if ctx.capture_undo and (
@@ -230,6 +239,19 @@ def _tag_created_note(result: dict[str, Any], tag_names: list[str], ctx: ToolCon
         return
     result["tags"] = saved
     result["__summary__"] += f" [tags: {', '.join(saved)}]"
+
+
+def _record_decision(result: dict[str, Any], decision: dict[str, Any], ctx: ToolContext) -> None:
+    """What the Decisions list says about the note just made (MIP-4234). Like the tags, a failure
+    does not fail the call: the note is saved, and a retry would write it twice."""
+    try:
+        result["decision"] = apply_decision(
+            decision, ctx=ctx, note_type=result["note_type"], note_id=result["note_id"]
+        )
+    except Exception as e:  # noqa: BLE001
+        ref = log_failure("create_note decision failed", e)
+        result["decision_error"] = f"Who decided and why could not be saved (ref {ref})."
+        result["__summary__"] += f". {result['decision_error']}"
 
 
 def _create_personal(

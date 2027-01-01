@@ -135,6 +135,7 @@ from origin.search_engine.agent.tool_flag_text import ADDITIONS, MCP_REPLACEMENT
 from origin.search_engine.agent.tools import (
     custom_status,
     get_mcp_tool,
+    note_decision_args,
     note_tag_args,
     search_window,
 )
@@ -1887,7 +1888,9 @@ CATALOG: tuple[McpTool, ...] = (
             "`Decision` (search first: update an existing one rather than writing a "
             "second). Tag research write-ups `Findings` and plans `Plan`: `tags` takes "
             "names of the team's tags (Decision, Findings, Plan and any the team added in "
-            "the app); an unknown name is refused. Requires a write-scoped API key."
+            "the app); an unknown name is refused. On a decision note also pass `decision` "
+            "(who chose, why) and, when it changes an older one, `replaces`. Requires a "
+            "write-scoped API key."
         ),
         write=True,
         task_ref_args=("task_id",),
@@ -1901,8 +1904,13 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             }
         },
-        # MIP-3276: published over MCP only, so the in-app model's declaration is what it was.
-        surface_args={"tags": note_tag_args.TAGS_ARG_SCHEMA},
+        # MIP-3276, MIP-4234: published over MCP only, so the in-app model's declaration is what
+        # it was.
+        surface_args={
+            "tags": note_tag_args.TAGS_ARG_SCHEMA,
+            "decision": note_decision_args.DECISION_ARG_SCHEMA,
+            "replaces": note_decision_args.REPLACES_ARG_SCHEMA,
+        },
     ),
     McpTool(
         name="save_html_note",
@@ -2003,6 +2011,8 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             },
             "tags": note_tag_args.TAGS_ARG_SCHEMA,
+            "decision": note_decision_args.DECISION_ARG_SCHEMA,
+            "replaces": note_decision_args.REPLACES_ARG_SCHEMA,
         },
     ),
     McpTool(
