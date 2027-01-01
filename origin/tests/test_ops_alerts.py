@@ -538,9 +538,10 @@ class TestMissedCrons(_NoReconnect, TestCase):
         self.assertEqual(ops_alerts.check_crons(), [])
 
     def test_a_cron_added_to_the_code_before_its_service_is_waited_for_until_its_date(self):
-        tick_since = timezone.now() - timedelta(days=30)
-        CronHeartbeat.objects.create(name=ops_alerts.TICK_NAME, first_seen_at=tick_since)
         expected = ops_alerts.CRON_FIRST_EXPECTED["retention-purge"]
+        # The tick ran before the date, whatever day the test runs.
+        tick_since = expected - timedelta(days=30)
+        CronHeartbeat.objects.create(name=ops_alerts.TICK_NAME, first_seen_at=tick_since)
         before = ops_alerts.check_crons(now=expected + timedelta(hours=1))
         self.assertNotIn("retention-purge", before)
         after = ops_alerts.check_crons(now=expected + timedelta(hours=27))
