@@ -1272,8 +1272,11 @@ class GetMyTeamsView(AuthenticatedAPIView):
                 raw_my_teams.append(row)
 
         team_ids = [row[0] for row in raw_my_teams]
+        # The team list holds current members: removing a member or leaving is a soft delete.
         member_rows = (
-            TeamMembers.objects.filter(team_id__in=team_ids, attendee__is_system_user=False)
+            TeamMembers.objects.filter(
+                team_id__in=team_ids, is_deleted=False, attendee__is_system_user=False
+            )
             .select_related("attendee")
             .order_by("attendee__username", "attendee__id")
             .annotate(

@@ -136,3 +136,20 @@ class LeftTeamDisappearsFromTheSwitcherTests(CrossTeamTestCase):
         # Before the in-team cascade the surviving `ProjectMembers` row put
         # the team back here as a guest shell, project still open.
         self.assertNotIn(str(self.team_a.team_id), self._my_team_ids(member))
+
+    def test_a_person_who_left_is_no_longer_listed_to_the_others(self):
+        left, owner = self.a_viewer, self.a_owner
+
+        def listed():
+            self.authenticate(owner)
+            res = self.client.get(f"/api/v2/team/getMyTeams/?user_id={owner.id}")
+            self.assertEqual(res.status_code, 200, res.data)
+            team = next(t for t in res.data if str(t["teamId"]) == str(self.team_a.team_id))
+            return {str(member["userId"]) for member in team["teamMembers"]}
+
+        # Read first, so the removal has a cached answer to clear.
+        self.assertIn(str(left.id), listed())
+
+        remove_team_member(self.team_a.team_id, left.id)
+
+        self.assertNotIn(str(left.id), listed())
