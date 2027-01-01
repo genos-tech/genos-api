@@ -260,6 +260,10 @@ REGISTRY = {
     "origin.views.common.agent_work_views.AgentWorkView": checked(
         "require_team_member_or_response"
     ),
+    # views.common.first_steps_views (MIP-4187): team membership, then only the caller's own rows.
+    "origin.views.common.first_steps_views.FirstStepsView": checked(
+        "require_team_member_or_response"
+    ),
     # views.common.agent_track_record_views (MIP-2834): team membership, then only the caller's own
     # app rows and call log
     "origin.views.common.agent_track_record_views.AgentTrackRecordView": self_only(
