@@ -38,6 +38,7 @@ from .common.usage_models import *
 from .common.user_models import *
 from .note.chat_note_models import *
 from .note.common_note_models import *
+from .note.decision_models import *
 from .note.favorite_note_models import *
 from .note.html_note_models import *
 from .note.note_template_models import *

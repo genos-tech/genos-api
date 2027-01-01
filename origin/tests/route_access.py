@@ -874,6 +874,8 @@ REGISTRY = {
         "a pure conversion of the request's own text; nothing is read or stored; "
         "NoteMarkdownThrottle per user"
     ),
+    # views.note.note_decision_views (MIP-4234)
+    "origin.views.note.note_decision_views.NoteDecisionListView": checked("is_live_team_member"),
     # views.note.note_folder_tag_views
     "origin.views.note.note_folder_tag_views.NoteFolderTagLinkView": checked("get_folder_role"),
     "origin.views.note.note_folder_tag_views.NoteFolderTagView": checked(

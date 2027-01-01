@@ -117,6 +117,13 @@ class AgentCall(models.Model):
             models.Index(fields=["ts"], name="agentcall_ts"),
             # "This team's calls in the last 30 minutes" (the task presence hint, MIP-3283).
             models.Index(fields=["team", "-ts"], name="agentcall_team_ts"),
+            # Its writes alone (MIP-4231): a teammate's agent shows from writes only, and most calls
+            # are reads. With a busy team the lookup skips them.
+            models.Index(
+                fields=["team", "-ts"],
+                name="agentcall_team_writes",
+                condition=models.Q(op__in=(OP_WRITE, OP_DELETE), outcome=OUTCOME_OK),
+            ),
         ]
 
     def __str__(self) -> str:

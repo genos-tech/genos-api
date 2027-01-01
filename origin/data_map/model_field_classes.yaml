@@ -696,6 +696,19 @@ origin.ModelUsageCounter:
   model_name: none
   usage_date: none
   count: none
+origin.NoteDecision:
+  id: none
+  note_type: none
+  note_id: none
+  decided_by_kind: none
+  decided_by: none
+  ai_app: none
+  why: content
+  replaces_type: none
+  replaces_id: none
+  replaces_in_part: none
+  ts_created_at: none
+  ts_updated_at: none
 origin.NoteFavoriteMaster:
   id: none
   team: none

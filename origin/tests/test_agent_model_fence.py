@@ -926,6 +926,8 @@ NOT_USER_TEXT = {
             ("find_task_by_delivery", "matched_by"),
             ("list_calendars", "access_role"),
             ("manage_note_sharing", "editor"),
+            # "ai" or the deciding person's user id.
+            ("note_decision_args", "decided_by"),
         ],
         _SERVER_TEXT,
     ),

@@ -12,6 +12,7 @@ from origin.views.note.html_note_views import (
     HtmlNotePageView,
     HtmlNoteView,
 )
+from origin.views.note.note_decision_views import NoteDecisionListView
 from origin.views.note.note_folder_tag_views import (
     NoteFolderTagLinkView,
     NoteFolderTagView,
@@ -109,6 +110,8 @@ urlpatterns = [
     path("api/v2/note/tag/", NoteTagView.as_view(), name="note_tag"),
     path("api/v2/note/tag/links/", NoteTagLinksView.as_view(), name="note_tag_links"),
     path("api/v2/note/tag/link/", NoteTagLinkView.as_view(), name="note_tag_link"),
+    # The Decisions list (MIP-4234).
+    path("api/v2/note/decisions/", NoteDecisionListView.as_view(), name="note_decisions"),
     path("api/v2/note/task/", TaskNoteMasterView.as_view(), name="task_note"),
     path(
         "api/v2/note/task/single/",

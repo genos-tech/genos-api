@@ -440,6 +440,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 user_id=ctx.user_id,
                 new_items=[(task.task_id, task.display_id, task.title)],
                 under_task_ids=[task.parent_task_id, milestone and milestone.task_id],
+                just_made=True,  # two sessions filing one job at the same time (MIP-4232)
             )
         except Exception as e:  # noqa: BLE001 — the task exists; the hint is best effort
             log_failure("create_task duplicate check failed", e)
