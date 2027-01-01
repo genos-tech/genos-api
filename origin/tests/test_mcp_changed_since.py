@@ -180,6 +180,24 @@ class ChangedSince(McpBase):
         self.assertEqual(row["made_by"], "person")
         self.assertEqual(len(block["body_edited"]["by"]), 1)
 
+    def test_a_note_genos_posted_itself_is_automation_not_a_person(self):
+        self._read_row()
+        # As a webhook or a job writes it: no sender, and no `via` on its history row.
+        TaskComments.objects.create(
+            task=self.task,
+            sender=None,
+            comment_id=1,
+            comment_body=[{"type": "paragraph", "content": [{"type": "text", "text": "Merged."}]}],
+        )
+        TaskComments.objects.create(
+            task=self.task,
+            sender=self.user,
+            comment_id=2,
+            comment_body=[{"type": "paragraph", "content": [{"type": "text", "text": "Thanks."}]}],
+        )
+        rows = {r["comment_id"]: r["made_by"] for r in self._get()[BLOCK]["comments"]}
+        self.assertEqual(rows, {1: "automation", 2: "person"})
+
     def test_a_long_history_is_capped_with_a_more_count_and_the_call_for_the_rest(self):
         self._read_row()
         for i in range(12):

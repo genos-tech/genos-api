@@ -22,7 +22,8 @@ time is also written just after the read, so `SLACK` is taken off it.
 **Shown as `get_task_history` shows it.** Rows go through `history_entries` (fenced text, names a
 reader may not see cut, another member's key name reduced to its kind) and are then shortened like
 `compact: true`. Every row says who made it: `made_by` is `person`, `agent` (an AI app, or Genos's
-own assistant) or `automation` (a rule, a PR merge, a dependency flip, GitHub).
+own assistant) or `automation` (a rule, a PR merge, a dependency flip, GitHub, a comment Genos posted
+itself).
 
 **Bounded.** At most `MAX_COMMENTS` comments and `MAX_CHANGES` field changes are listed; body edits
 are one line; anything else is counted. `more` says how many rows were left out and `rest` names the
@@ -149,6 +150,13 @@ def made_by(via: Any) -> str:
     return "person"
 
 
+def _by_genos(metadata: Any) -> bool:
+    """A comment no person sent: Genos's own note (a merged pull request, a report, a notice). Its
+    history row records that it had no sender, and usually no `via` either: a webhook or a job wrote
+    it. A row from before the sender was recorded says nothing."""
+    return isinstance(metadata, dict) and metadata.get("senderId", "") is None
+
+
 def _answers_since(task_id: int, since: Any, ctx: ToolContext) -> list[dict[str, Any]]:
     """Answers to agent questions on this task since `since` (MIP-3285, MIP-3306).
 
@@ -256,6 +264,8 @@ def since_last_read(
         comments = []
         for r in shown_comments:
             row = shaped[r.activity_id]
+            if _by_genos(r.metadata):
+                row["made_by"] = "automation"
             cid = row.get("comment_id")
             for key in ("action", "old_value", "new_value"):
                 row.pop(key, None)
