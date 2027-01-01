@@ -70,6 +70,7 @@ from origin.search_engine.agent.tools.task_enums import (
 )
 from origin.search_engine.agent.tools.task_tags import resolve_tags, tag_names
 from origin.search_engine.quota import TASK_CREATE_KEY, check_remaining_monthly, increment_usage
+from origin.services import hidden_open_work
 from origin.services.archive import archived_refusal
 from origin.services.collab_push import push_task_body
 from origin.services.milestone_manage import (
@@ -693,6 +694,10 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ):
         # MIP-1997: no reason given: the status changed anyway, the reply suggests one.
         result["suggestions"] = suggestions
+    if status_change is not None and milestone.task_id and hidden_open_work.hides(*status_change):
+        backing = TaskMaster.objects.only("task_id", "project_id").get(task_id=milestone.task_id)
+        if hidden := hidden_open_work.suggestion([backing], status_change[1], ctx):
+            result["suggestions"] = [*result.get("suggestions", []), hidden]
     if left_out:
         result["suggestions"] = [*result.get("suggestions", []), *left_out]
     if destination is not None:

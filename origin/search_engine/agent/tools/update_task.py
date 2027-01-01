@@ -74,6 +74,7 @@ from origin.search_engine.agent.tools.task_parent import require_readable_parent
 from origin.search_engine.agent.tools.task_people import canonical_user_id, plan_collaborators
 from origin.search_engine.agent.tools.task_tags import resolve_tags, tag_names
 from origin.search_engine.agent.undo import UNDO_KEY, TaskUpdateCapture
+from origin.services import hidden_open_work
 from origin.services.collab_push import push_task_body
 from origin.services.milestone_service import sync_backing_task
 from origin.services.task_collaborators import sync_task_collaborators
@@ -716,6 +717,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         ),
     }
     custom_status.add_to_tasks([result])
+    if status_change is not None and hidden_open_work.hides(*status_change):
+        if hidden := hidden_open_work.suggestion([task], status_change[1], ctx):
+            suggestions.append(hidden)
     if suggestions or left_out:
         result["suggestions"] = [*suggestions, *left_out]
     if move_report and (said := move_report_said(move_report)):

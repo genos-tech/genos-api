@@ -39,6 +39,7 @@ from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.search_engine.agent.acl import may_read_note
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
+from origin.search_engine.agent.tools import note_body_add
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
@@ -105,7 +106,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolError(f"`note_id` must be an integer (got {raw_note_id!r}).")
 
     has_title = "title" in args and args["title"] is not None
-    has_body = "content_text" in args and args["content_text"] is not None
+    # `body_append` / `body_prepend` change the body too (MIP-4248, MCP only).
+    has_body = ("content_text" in args and args["content_text"] is not None) or (
+        note_body_add.requested(args, ctx) is not None
+    )
     # `folder_id` present (incl. explicit null → unfile to top level) is a
     # move. Folders hold personal-family notes only.
     has_folder = "folder_id" in args
@@ -362,7 +366,23 @@ def _apply_changes(
             update_fields.append("title")
             changed.append("title")
 
-    if has_body:
+    # MCP only (MIP-4248). `anchor` set: the blocks go into the live document, at save time, so
+    # every check below still runs before anything is written.
+    added = note_body_add.requested(args, ctx)
+    anchor = None
+    blocks: list[dict[str, Any]] = []
+    if added:
+        mode, text = added
+        blocks = _wrap_blocknote(text, ctx, note.body)
+        if not blocks:
+            raise ToolError(f"`{mode}` must be non-empty markdown. Nothing was changed.")
+        note_body_add.check_block_count(blocks, mode)
+        new_body = note_body_add.spliced(note.body, blocks, mode)
+        anchor = note_body_add.live_anchor(note_type, note_id, mode)
+        note.body = new_body
+        update_fields.append("body")
+        changed.append("body")
+    elif has_body:
         new_body = _wrap_blocknote((args.get("content_text") or "").strip(), ctx, note.body)
         if new_body != (note.body or []):
             note.body = new_body
@@ -434,16 +454,31 @@ def _apply_changes(
                 title=title_before,
                 body=body_before,
             )
+        if anchor:
+            # The live document's own blocks become the body, what a person has just typed included.
+            live_body = note_body_add.insert_live(note_type, note_id, anchor, blocks, added[0])
+            if live_body is None:
+                anchor = None
+            else:
+                note.body = live_body
         if update_fields:
             # `auto_now` is written only when listed, and the incremental search reindex picks
             # notes by this stamp. A folder-only move leaves `update_fields` empty and keeps it.
             note.save(update_fields=[*update_fields, "ts_updated_at"])
         if move_plan is not None:
             apply_personal_note_move(team_id=ctx.team_id, note=note, plan=move_plan)
+    except ToolError:
+        raise
     except Exception as e:  # noqa: BLE001
         # The model and the MCP caller read this; the database error
         # goes to the log with a reference (MIP-622).
         ref = log_failure("update_note tool failed", e)
+        if anchor:
+            # The live insert is already made: a caller that sends it again would double it.
+            raise ToolError(
+                "The text was added to the open note, but the note could not be saved "
+                f"(ref {ref}). Do not send it again; the editor's next autosave stores it."
+            )
         raise ToolError(f"Failed to update note (ref {ref}).")
 
     # Version snapshot for title/body changes (folder-only moves don't
@@ -473,7 +508,9 @@ def _apply_changes(
     # behind it to do this client-side.
     live_editor = None
     if "body" in update_fields:
-        live_editor = push_note_body_now(note_type, note_id, note.body or [])
+        live_editor = (
+            PushOutcome.SENT if anchor else push_note_body_now(note_type, note_id, note.body or [])
+        )
         # `@` chips ping their people, diffed against the stored set
         # (MIP-708) — the hop the editor's `note_mention` socket makes.
         notify_note_mentions(

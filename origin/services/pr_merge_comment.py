@@ -43,21 +43,18 @@ from collections.abc import Iterable
 from typing import Any
 
 from django.db import transaction
-from django.db.models import TextField
+from django.db.models import Q, TextField
 from django.db.models.functions import Cast
 
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliveryState
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
-from origin.services import realtime_push, unified_writer
+from origin.services import realtime_push, task_ancestry, unified_writer
 from origin.services.task_comment_ids import next_task_comment_id
-from origin.services.task_status_values import FINISHED_STATUSES
 
 logger = logging.getLogger("origin.pr_merge_comment")
 
-#: Statuses that are no longer open work, for a sub-task.
-_DONE = FINISHED_STATUSES
 #: Open sub-tasks and other open PRs named in the comment; the rest is "and N more".
 MAX_LISTED = 5
 _TITLE_CHARS = 120
@@ -112,14 +109,16 @@ def already_posted(task_id: int, pr_url: str) -> bool:
 
 
 def _open_subtasks(task: TaskMaster) -> tuple[list[TaskMaster], int]:
-    """Up to `MAX_LISTED` open sub-tasks (and how many there are in all)."""
-    qs = (
-        TaskMaster.objects.filter(parent_task_id=task.task_id, is_deleted=False, is_milestone=False)
-        .exclude(status__in=_DONE)
-        .select_related("project")
-    )
-    total = qs.count()
-    return list(qs.order_by("project_task_number", "task_id")[:MAX_LISTED]), total
+    """How many tasks are open under this one, at any depth and through a milestone (MIP-4247:
+    closing it puts all of them out of sight), and up to `MAX_LISTED` of those DIRECTLY under it.
+    Deeper ones are only counted: the comment shows a title to whoever reads this task."""
+    rows = task_ancestry.project_rows([task.project_id], task.team_id)
+    under = task_ancestry.open_ids_under(rows, [task.task_id])
+    direct = Q(parent_task_id=task.task_id)
+    if task.is_milestone and task.milestone_id is not None:
+        direct |= Q(milestone_id=task.milestone_id, is_milestone=False)
+    qs = TaskMaster.objects.filter(direct, task_id__in=under).select_related("project")
+    return list(qs.order_by("project_task_number", "task_id")[:MAX_LISTED]), len(under)
 
 
 def _other_open_prs(task: TaskMaster, pr_url: str) -> list[TaskDelivery]:
@@ -183,6 +182,8 @@ def build_markdown(
         if subtasks or other_prs:
             paras.append("The task is Closed, but it may not be finished:")
             paras.append("\n".join(f"- {item}" for item in (open_subtasks, open_prs) if item))
+            if subtasks:
+                paras.append("Open sub-tasks under a Closed task drop out of open lists.")
             paras.append("Reopen it, or finish those first.")
         else:
             paras.append("The task is Closed. No other linked PR or sub-task is open.")
