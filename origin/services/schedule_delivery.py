@@ -279,7 +279,37 @@ def clean_fix(value: Any) -> dict[str, Any] | None:
             out["parent"] = {"task_id": task_id, "display_id": display_id, "title": title}
     if owner := _text(value.get("owner"), MAX_PROJECT_NAME_CHARS):
         out["owner"] = owner
+    if (below := _int(value.get("below"), 1, MAX_COUNT)) is not None:
+        out["below"] = below
+    if value.get("milestone") is True:
+        out["milestone"] = True
+    if moves := _moves(value.get("moves")):
+        out["moves"] = moves
     return out
+
+
+def _moves(value: Any) -> list[dict[str, Any]]:
+    """The two date answers of a line, or none unless both are whole."""
+    out: list[dict[str, Any]] = []
+    for raw in value[:2] if isinstance(value, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        who = _enum(raw.get("who"), ("task", "start", "due", "other", "milestone"))
+        field = _enum(raw.get("field"), ("due_date", "start_date"))
+        task_id = _int(raw.get("task_id"), 1, MAX_TASK_ID)
+        if not who or not field or task_id is None:
+            continue
+        move = {
+            "who": who,
+            "task_id": task_id,
+            "display_id": _text(raw.get("display_id"), MAX_DISPLAY_ID_CHARS),
+            "field": field,
+            "to": _iso_date(raw.get("to")),
+        }
+        if owner := _text(raw.get("owner"), MAX_PROJECT_NAME_CHARS):
+            move["owner"] = owner
+        out.append(move)
+    return out if len(out) == 2 else []
 
 
 def clean_other(value: Any) -> dict[str, Any] | None:
@@ -377,6 +407,9 @@ def clean_report(report: Report, fallback_title: str, locale: str = "en") -> dic
         heading = _text(raw.get("heading"), MAX_HEADING_CHARS)
         if items:
             section: dict[str, Any] = {"heading": heading, "items": items}
+            # How many lines there are when only some are listed (a tidy report's question).
+            if (total := _int(raw.get("total"), 1, MAX_COUNT)) is not None:
+                section["total"] = total
             if key := _enum(raw.get("key"), tuple(EMOJI)):
                 section["key"] = key
                 section["emoji"] = EMOJI[key]

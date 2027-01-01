@@ -15,7 +15,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
 from rest_framework.test import APIClient
 
-from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
+from origin.models.common.inbox_models import InboxItems
 from origin.models.project.prj_models import ProjectMaster, ProjectStatus
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.repeat_models import TaskRepeat
@@ -31,10 +31,16 @@ from origin.services import (
     tidy_meaning,
     tidy_pairs,
 )
-from origin.services.schedule_jobs import EMOJI, JOBS, SHARED_KEY, TIDY_RULES
-from origin.services.schedule_jobs.tidy_check import FIRST, MAX_REST
+from origin.services.schedule_jobs import (
+    EMOJI,
+    JOBS,
+    SHARED_KEY,
+    TIDY_GROUPS,
+    TIDY_RULES,
+)
+from origin.services.schedule_jobs.tidy_check import PER_GROUP
 from origin.services.schedule_text import job_catalog
-from origin.services.task_duplicates import title_key
+from origin.services.task_duplicates import find_same_work, same_work, title_key
 from origin.tests.test_schedule_jobs import JobBase
 
 
@@ -135,10 +141,46 @@ class TestSameWork(TidyBase):
         self.make_task("Move the shop to the new servers", milestone=stone)
         self.assertEqual(self.found(), set())
 
-    def test_two_milestones_can_be_the_same_work(self):
+    def test_two_milestones_are_never_listed_there_is_nothing_to_press(self):
         self.milestone("Move the shop to the new servers")
         self.milestone("Move the shop to new servers")
-        self.assertEqual({f[1] for f in self.found()}, {"same"})
+        self.assertEqual(self.found(), set())
+
+    def test_a_numbered_follow_up_is_not_the_work_before_it(self):
+        for first, later in (
+            ("Release follow-ups for the shop", "Release follow-ups for the shop 3"),
+            ("Move the shop to the new servers", "Move the shop to the new servers, phase 2"),
+            ("Move the shop to the new servers (1)", "Move the shop to the new servers (2)"),
+            ("決済画面のリリース後の対応", "決済画面のリリース後の対応2"),
+            ("決済画面の移行", "決済画面の移行 第2弾"),
+        ):
+            with self.subTest(later=later):
+                self.assertFalse(same_work(title_key(first), title_key(later)))
+        self.make_task("Release follow-ups for the shop")
+        self.make_task("Release follow-ups for the shop 3")
+        self.assertEqual(self.found(), set())
+
+    def test_the_same_work_said_in_other_words_still_matches(self):
+        for one, two in (
+            ("Release follow-ups for the shop 3", "Follow-ups for the shop release 3"),
+            ("Move the shop to new servers, phase 2", "Phase 2: move the shop to new servers"),
+            ("Move the shop to new servers, phase 1", "Move the shop to new servers"),
+            ("Support iOS 26 in the shop app", "Shop app: support iOS 26"),
+            ("Upgrade the shop to React 19", "Upgrade the shop app to React 19"),
+        ):
+            with self.subTest(two=two):
+                self.assertTrue(same_work(title_key(one), title_key(two)))
+
+    def test_the_title_hint_and_create_task_do_not_offer_the_one_before_either(self):
+        self.make_task("Release follow-ups for the shop")
+        second = self.make_task("Shop release follow-ups 2")
+        (found,) = find_same_work(
+            project_id=self.pid,
+            team_id=str(self.team.team_id),
+            titles=["Release follow-ups for the shop 2"],
+            per_title=5,
+        )
+        self.assertEqual([match["task_id"] for match in found], [second.task_id])
 
     def test_short_steps_of_different_parents_are_not_the_same_work(self):
         for name in ("Invoices", "Calendar"):
@@ -356,27 +398,43 @@ class TestNoPlace(TidyBase):
 
 
 class TestTheReport(TidyBase):
-    def test_it_says_how_many_and_puts_one_of_each_kind_first(self):
+    def test_it_says_how_many_and_asks_one_question_a_section(self):
         today = self.local_today()
         old = self.make_task("Fix the login page on Safari")
         twin = self.make_task("Login page fix for Safari")
         self.make_task("Backwards", start_date=today + timedelta(9), due_date=today)
-        for n in range(5):
-            self.touch(self.make_task(f"Silence {'abcde'[n]}", status="WIP"), days=20 + n)
+        for n in range(2):
+            self.touch(self.make_task(f"Silence {'ab'[n]}", status="WIP"), days=20 + n)
+        quiet = self.make_task("Forgotten idea", status="Pending")
+        self.touch(quiet, days=146)
         self.make_task("Stuck", status="Blocked")
 
         report = self.run_tidy(project_id=self.pid)
 
         self.assertEqual(report["title"], f"Tidy check: {self.project.project_name}")
-        self.assertEqual(report["summary"], "8 things to tidy.")
+        self.assertEqual(report["summary"], "6 things to decide. Start anywhere; the rest waits.")
         self.assertFalse(report["quiet"])
-        first, rest = report["sections"]
-        self.assertEqual((first["heading"], len(first["items"])), ("Fix these first", FIRST))
-        self.assertEqual((rest["heading"], len(rest["items"])), ("The rest", 3))
-        self.assertEqual({i["tidy"] for i in first["items"]}, {"same", "status", "dates", "quiet"})
+        self.assertNotIn("stats", report)
         self.assertEqual(
-            {s["key"]: s["count"] for s in report["stats"]},
-            {"tidy_same": 1, "tidy_status": 1, "tidy_dates": 1, "tidy_quiet": 5},
+            [(s["key"], s["heading"], s["total"]) for s in report["sections"]],
+            [
+                (
+                    "tidy_q_still_needed",
+                    "Nothing has happened for a long time. Still needed?",
+                    1,
+                ),
+                ("tidy_q_in_progress", "Marked in progress, but quiet. Is someone still on it?", 2),
+                (
+                    "tidy_q_nothing_blocks",
+                    "Marked Blocked, but nothing blocks them. Can they start?",
+                    1,
+                ),
+                ("tidy_q_dates", "These dates cannot both be true. Which one moves?", 1),
+                ("tidy_q_same", "Same work twice?", 1),
+            ],
+        )
+        self.assertEqual(
+            self.row(report, self.task_link(quiet))["detail"], "No change for 146 days"
         )
         same = self.row(report, self.task_link(twin))
         self.assertEqual(
@@ -389,10 +447,11 @@ class TestTheReport(TidyBase):
                 "link": self.task_link(old),
             },
         )
-        self.assertNotIn("can_answer", same)
-        self.assertEqual(
-            same["detail"], f"Looks like the same work as {old.display_id} {old.title}"
-        )
+        self.assertEqual(same["detail"], f"Reads like {old.display_id} {old.title}")
+        # Every line has its own two answers, never the reports' "On it" and "Not important".
+        for item in self.rows(report):
+            self.assertNotIn("can_answer", item)
+            self.assertIn("fix", item)
 
     def test_the_second_task_keeps_its_custom_status(self):
         old = self.make_task("Fix the login page on Safari")
@@ -442,36 +501,15 @@ class TestTheReport(TidyBase):
         self.assertTrue(report["quiet"])
         self.assertEqual((report["sections"], report["summary"]), ([], "Nothing to tidy."))
 
-    def test_it_compares_with_the_last_report_about_the_same_projects(self):
-        self.touch(self.make_task("Stalled", status="WIP"), days=20)
-
-        def earlier(total, project=None):
-            tidy = {"total": total, **({"project": {"id": project}} if project else {})}
-            InboxItems.objects.create(
-                sender=self.user,
-                receiver=self.user,
-                team=self.team,
-                item_type=ITEM_TYPE_GENOS_REPORT,
-                item_body={"tidy": tidy},
-                item_optionals={"job": "tidy_check"},
-            )
-
-        earlier(3)
-        earlier(9, self.pid)
-        self.assertEqual(self.run_tidy()["summary"], "1 thing to tidy. 2 fewer than last time.")
-        self.assertEqual(
-            self.run_tidy(project_id=self.pid)["summary"],
-            "1 thing to tidy. 8 fewer than last time.",
-        )
-        shared = self.run_tidy(project_id=self.pid, **{SHARED_KEY: True})
-        self.assertEqual(shared["summary"], "1 thing to tidy.")
-
     def test_a_long_list_is_cut_and_says_so(self):
-        for n in range(FIRST + MAX_REST + 4):
+        for n in range(PER_GROUP + 4):
             self.touch(self.make_task(f"{n} x", status="WIP"), days=20)
         report = self.run_tidy()
-        self.assertEqual(len(self.rows(report)), FIRST + MAX_REST + 1)
+        (section,) = report["sections"]
+        self.assertEqual((section["total"], len(section["items"])), (PER_GROUP + 4, PER_GROUP + 1))
         self.assertIn("4 more tasks", self.texts(report)[-1])
+        stored = schedule_delivery.clean_report(report, "tidy_check")
+        self.assertEqual(stored["sections"][0]["total"], PER_GROUP + 4)
 
     def test_look_deeper_names_the_skill_and_its_cost_only_with_skills_on(self):
         self.make_task("Stuck", status="Blocked")
@@ -655,11 +693,15 @@ class TestNotTheSame(TidyBase):
 
 
 class TestWords(TidyBase):
-    def test_every_rule_has_its_words_and_its_sign(self):
+    def test_every_question_has_its_words_in_every_language_and_its_sign(self):
         self.assertEqual(TIDY_RULES, project_tidy.RULES)
-        for rule in TIDY_RULES:
-            self.assertIn(f"tidy_{rule}", EMOJI)
-            self.assertTrue(report_words.Words("ar").has(f"stat_tidy_{rule}"))
+        for group in TIDY_GROUPS:
+            self.assertIn(f"tidy_q_{group}", EMOJI)
+            for locale in report_words.LOCALES:
+                heading = report_words.Words(locale)(f"h_tidy_{group}")
+                self.assertLessEqual(len(heading), schedule_delivery.MAX_HEADING_CHARS)
+        self.assertLessEqual(len(TIDY_GROUPS), schedule_delivery.MAX_SECTIONS)
+        self.assertLessEqual(PER_GROUP + 1, schedule_delivery.MAX_ITEMS)
 
     def test_no_report_is_longer_than_the_card_takes_in_any_language(self):
         task = self.make_task("Long " + "word " * 40, status="Blocked")
@@ -668,4 +710,6 @@ class TestWords(TidyBase):
             with mock.patch.object(report_words, "owner", return_value=report_words.Words(locale)):
                 body = schedule_delivery.clean_report(self.run_tidy(), "tidy_check")
             self.assertLessEqual(len(body["text"]), 280)
-            self.assertIn(task.task_id, [i["task_id"] for i in body["sections"][0]["items"]])
+            self.assertIn(
+                task.task_id, [i["task_id"] for s in body["sections"] for i in s["items"]]
+            )

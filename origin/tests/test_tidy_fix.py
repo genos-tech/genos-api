@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectStatus
+from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_delivery_models import TaskDelivery
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
@@ -107,8 +108,20 @@ class TestTheLinesButtons(FixBase):
         )
         self.assertEqual(lines[silent.task_id]["fix"]["to"], "Open")
         self.assertEqual(lines[silent.task_id]["fix"]["owner"], self.user2.username)
-        self.assertNotIn("fix", lines[waiting.task_id])
-        self.assertNotIn("fix", lines[dated.task_id])
+        # Its own code: an older app, which draws one button from `code` and `to`, shows none.
+        self.assertEqual(
+            lines[waiting.task_id]["fix"],
+            {"code": "still_needed", "seen": self.seen(waiting), "to": "Rejected"},
+        )
+        start, due = lines[dated.task_id]["fix"]["moves"]
+        self.assertEqual(
+            (start["who"], start["field"], start["to"]),
+            ("start", "start_date", today.isoformat()),
+        )
+        self.assertEqual(
+            (due["who"], due["field"], due["to"]),
+            ("due", "due_date", (today + timedelta(9)).isoformat()),
+        )
         self.assertEqual(
             lines[twin.task_id]["fix"],
             {"code": "same", "seen": self.seen(twin), "other_seen": self.seen(old)},
@@ -124,7 +137,10 @@ class TestTheLinesButtons(FixBase):
         lines = self.rows_of(self.run_tidy(project_id=self.pid))
 
         self.assertEqual(lines[loose.task_id]["fix"]["parent"]["task_id"], billing.task_id)
-        self.assertNotIn("fix", lines[nowhere.task_id])
+        # Nothing to offer: the person picks the place.
+        self.assertEqual(
+            lines[nowhere.task_id]["fix"], {"code": "no_place", "seen": self.seen(nowhere)}
+        )
 
     def test_the_stored_report_keeps_the_button_and_drops_one_it_does_not_know(self):
         stuck = self.make_task("Stuck", status="Blocked")
@@ -176,7 +192,7 @@ class TestStatusButtons(FixBase):
         self.make_task("Step", status="Closed", parent_task_id=done.task_id)
 
         for task, code, to in (
-            (under, "under_finished", "Rejected"),
+            (under, "under_finished", "Closed"),
             (waits, "still_waits", "Blocked"),
             (done, "all_done", "Closed"),
         ):
@@ -548,3 +564,256 @@ class TestMarkAsTheSame(FixBase):
                 self.assertEqual(len(self.comments(drop)), 1)
                 self.assertEqual(self.undo(res).status_code, 200)
                 self.assertEqual(self.comments(drop), [])
+
+
+class TestNoLineIsLeftWithoutTwoAnswers(FixBase):
+    def test_every_line_of_a_report_can_be_answered(self):
+        today = self.local_today()
+        done = self.make_task("Released the spring version", status="Rejected")
+        self.make_task("Announce it", parent_task_id=done.task_id)
+        stone, _ = self.milestone("Beta", due_date=today + timedelta(3))
+        self.make_task("Too late", milestone=stone, due_date=today + timedelta(9))
+        self.milestone("Move the shop to the new servers")
+        self.milestone("Move the shop to new servers")
+        self.touch(self.make_task("Forgotten idea"), days=90)
+        self.touch(self.make_task("Half done", status="WIP"), days=90)
+        self.make_task("Stuck", status="Blocked")
+        self.make_task("Water the plants")
+
+        for item in self.rows(self.run_tidy(project_id=self.pid)):
+            with self.subTest(title=item["title"]):
+                cleaned = schedule_delivery.clean_fix(item["fix"])
+                self.assertEqual(cleaned, item["fix"])
+
+
+class TestUnderAFinishedParent(FixBase):
+    def setUp(self):
+        super().setUp()
+        self.parent = self.make_task("Released the spring version", status="Rejected")
+        self.child = self.make_task("Announce it", parent_task_id=self.parent.task_id)
+
+    def test_close_never_copies_the_parents_status(self):
+        fix = self.rows_of(self.run_tidy(project_id=self.pid))[self.child.task_id]["fix"]
+        self.assertEqual((fix["code"], fix["to"]), ("under_finished", "Closed"))
+        res = self.fix(self.child, "under_finished", to="Rejected")
+        self.assertEqual((res.status_code, self.status_of(self.child)), (409, "Open"))
+
+    def test_open_steps_of_the_task_are_counted_so_the_app_asks_first(self):
+        self.make_task("Write the post", parent_task_id=self.child.task_id)
+        lines = self.rows_of(self.run_tidy(project_id=self.pid))
+        self.assertEqual(lines[self.child.task_id]["fix"]["below"], 1)
+
+    def test_move_it_under_a_milestone_a_task_or_nothing_and_undo(self):
+        stone, backing = self.milestone("Summer version")
+        other = self.make_task("Autumn work")
+        for place, milestone_id in (
+            (backing.task_id, stone.milestone_id),
+            (other.task_id, None),
+            (0, None),
+        ):
+            with self.subTest(place=place):
+                res = self.fix(self.child, "under_finished", parent_id=place)
+                self.assertEqual(res.status_code, 200)
+                self.now_is(self.child)
+                self.assertEqual(
+                    (self.child.parent_task_id, self.child.milestone_id, self.child.status),
+                    (place or None, milestone_id, "Open"),
+                )
+                self.assertEqual(self.undo(res).status_code, 200)
+                self.assertEqual(self.now_is(self.child).parent_task_id, self.parent.task_id)
+
+    def test_a_place_that_would_not_do_is_refused(self):
+        closed = self.make_task("Also done", status="Closed")
+        elsewhere = self.make_task("Elsewhere", project=self.other_project(self.user))
+        for place in (closed, elsewhere, self.child, self.parent):
+            with self.subTest(place=place.title):
+                res = self.fix(self.child, "under_finished", parent_id=place.task_id)
+                self.assertEqual(res.status_code, 409)
+        self.assertEqual(self.now_is(self.child).parent_task_id, self.parent.task_id)
+        self.assertEqual(self.fix(self.child, "under_finished", parent_id=-1).status_code, 400)
+
+    def test_the_places_offered_are_the_ones_the_press_takes(self):
+        stone, backing = self.milestone("Summer version")
+        _old, old_backing = self.milestone("Winter version", status="Closed")
+        other = self.make_task("Autumn work")
+        step = self.make_task("Write the post", parent_task_id=self.child.task_id)
+        left_behind = self.make_task("Under the old one", parent_task_id=old_backing.task_id)
+        blocker = self.make_task("Order the banner")
+        self.blocks(blocker, self.child)
+        self.make_task("Hidden", project=self.other_project(code="HID"))
+
+        res = self.client.get(f"/api/v2/task/{self.child.task_id}/tidy-places/")
+
+        self.assertEqual(res.status_code, 200)
+        offered = [(p["task_id"], p["milestone"]) for p in res.data["places"]]
+        # Milestones first, then the tasks last worked on (the base's own task is older).
+        self.assertEqual(offered[:2], [(backing.task_id, True), (other.task_id, False)])
+        self.assertEqual(len(offered), 3)
+        self.assertFalse(res.data["more"])
+        for never in (step, left_behind, blocker):
+            self.assertNotIn(never.task_id, [i for i, _ in offered])
+        found = self.client.get(
+            f"/api/v2/task/{self.child.task_id}/tidy-places/", {"q": other.display_id}
+        )
+        self.assertEqual([p["task_id"] for p in found.data["places"]], [other.task_id])
+
+    def test_places_are_not_listed_to_someone_who_cannot_edit_the_task(self):
+        hidden = self.make_task(
+            "Hidden",
+            project=self.other_project(),
+            reporter=self.user2,
+            assignee=self.user2,
+        )
+        res = self.client.get(f"/api/v2/task/{hidden.task_id}/tidy-places/")
+        self.assertEqual(res.status_code, 404)
+
+
+class TestWontDo(FixBase):
+    def test_a_quiet_task_is_rejected_and_undo_brings_it_back(self):
+        task = self.make_task("Forgotten idea", status="Pending")
+        res = self.fix(task, "still_needed", to="Rejected")
+        self.assertEqual((res.status_code, self.status_of(task)), (200, "Rejected"))
+        self.assertEqual(self.undo(res).status_code, 200)
+        self.assertEqual(self.status_of(task), "Pending")
+
+    def test_only_an_open_or_pending_task(self):
+        task = self.make_task("Working on it", status="WIP")
+        res = self.fix(task, "still_needed", to="Rejected")
+        self.assertEqual((res.status_code, self.status_of(task)), (409, "WIP"))
+
+    def test_keep_is_the_reports_own_answer_and_the_line_stays_away(self):
+        task = self.make_task("Forgotten idea")
+        self.touch(task, days=90)
+        self.assertIn(task.task_id, self.rows_of(self.run_tidy(project_id=self.pid)))
+        url = f"/api/v2/user/memory/marks/{task.task_id}/?team_id={self.team.team_id}"
+        res = self.client.put(url, {"mark": "not_important", "source": "report"}, format="json")
+        self.assertLess(res.status_code, 300)
+        self.assertNotIn(task.task_id, self.rows_of(self.run_tidy(project_id=self.pid)))
+
+
+class TestMoveADate(FixBase):
+    def setUp(self):
+        super().setUp()
+        self.today = self.local_today()
+
+    def day(self, n):
+        return self.today + timedelta(days=n)
+
+    def line(self, task):
+        return self.rows_of(self.run_tidy(project_id=self.pid))[task.task_id]["fix"]
+
+    def press(self, task, move, *, day=None, **body):
+        body = {
+            "code": self.code,
+            "seen": self.seen(task),
+            "task_id": move["task_id"],
+            "field": move["field"],
+            "date": day or move["to"],
+            "picked": day is not None,
+            **body,
+        }
+        return self.post(f"/api/v2/task/{task.task_id}/tidy-date/", body)
+
+    def dates(self, task):
+        task = self.now_is(task)
+        return (task.start_date, task.due_date)
+
+    def test_due_before_it_starts_either_date_moves(self):
+        self.code = "due_before_start"
+        task = self.make_task("Backwards", start_date=self.day(9), due_date=self.day(5))
+        start, due = self.line(task)["moves"]
+        for move, after in ((start, (self.day(5), self.day(5))), (due, (self.day(9), self.day(9)))):
+            with self.subTest(who=move["who"]):
+                res = self.press(task, move)
+                self.assertEqual((res.status_code, res.data["still"]), (200, False))
+                self.assertEqual(self.dates(task), after)
+                self.assertEqual(self.undo(res).status_code, 200)
+                self.assertEqual(self.dates(task), (self.day(9), self.day(5)))
+
+    def test_after_the_milestone_the_task_or_the_milestone_moves(self):
+        self.code = "due_after_milestone"
+        stone, backing = self.milestone("Beta", due_date=self.day(10))
+        MilestoneMaster.objects.filter(pk=stone.pk).update(due_date=self.day(10))
+        task = self.make_task("Too late", milestone=stone, due_date=self.day(18))
+        mine, theirs = self.line(task)["moves"]
+        self.assertEqual((theirs["who"], theirs["task_id"]), ("milestone", backing.task_id))
+
+        res = self.press(task, theirs)
+
+        self.assertEqual((res.status_code, res.data["still"]), (200, False))
+        stone.refresh_from_db()
+        self.assertEqual((stone.due_date, self.now_is(backing).due_date), (self.day(18),) * 2)
+        self.assertEqual(self.undo(res).status_code, 200)
+        stone.refresh_from_db()
+        self.assertEqual((stone.due_date, self.now_is(backing).due_date), (self.day(10),) * 2)
+
+        res = self.press(task, mine)
+        self.assertEqual((res.status_code, self.now_is(task).due_date), (200, self.day(10)))
+
+    def test_before_its_blocker_this_task_or_the_blocker_moves(self):
+        self.code = "due_before_blocker"
+        key = self.make_task("Get the key", due_date=self.day(20), assignee=self.user2)
+        task = self.make_task("Call the API", status="Blocked", due_date=self.day(15))
+        self.blocks(key, task)
+        mine, theirs = self.line(task)["moves"]
+        self.assertEqual((theirs["who"], theirs["owner"]), ("other", self.user2.username))
+        self.assertNotIn("owner", mine)
+
+        res = self.press(task, theirs)
+        self.assertEqual((res.status_code, self.now_is(key).due_date), (200, self.day(15)))
+        self.assertEqual(self.undo(res).status_code, 200)
+        self.assertEqual(self.now_is(key).due_date, self.day(20))
+
+    def test_a_due_date_in_the_past_is_not_offered_the_person_picks(self):
+        self.code = "due_before_start"
+        task = self.make_task("Backwards", start_date=self.day(-3), due_date=self.day(-9))
+        start, due = self.line(task)["moves"]
+        # A start may be a day that is past; a due date may not.
+        self.assertEqual((start["to"], due["to"]), (self.day(-9).isoformat(), ""))
+
+        res = self.press(task, due, day=self.day(-5).isoformat())
+
+        self.assertEqual((res.status_code, res.data["still"]), (200, True))
+        self.assertEqual(self.dates(task), (self.day(-3), self.day(-5)))
+
+    def test_a_day_the_button_no_longer_names_is_refused(self):
+        self.code = "due_after_milestone"
+        stone, _backing = self.milestone("Beta", due_date=self.day(10))
+        task = self.make_task("Too late", milestone=stone, due_date=self.day(18))
+        mine, _theirs = self.line(task)["moves"]
+        seen = self.seen(task)
+        TaskMaster.objects.filter(milestone=stone, is_milestone=True).update(due_date=self.day(12))
+
+        res = self.press(task, mine, seen=seen)
+
+        self.assertEqual((res.status_code, res.data["code"]), (409, "changed"))
+        self.assertEqual(self.now_is(task).due_date, self.day(18))
+
+    def test_only_the_two_ends_of_the_line_can_be_written(self):
+        self.code = "due_before_start"
+        task = self.make_task("Backwards", start_date=self.day(9), due_date=self.day(5))
+        other = self.make_task("Bystander", due_date=self.day(1))
+        start, _due = self.line(task)["moves"]
+        res = self.press(task, start, task_id=other.task_id, day=self.day(3).isoformat())
+        self.assertEqual((res.status_code, self.now_is(other).due_date), (409, self.day(1)))
+        for bad in (
+            {"field": "title"},
+            {"date": "0202-01-01"},
+            {"date": "tomorrow"},
+            {"code": "nothing_blocks"},
+            {"task_id": "1"},
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.press(task, start, **bad).status_code, 400)
+
+    def test_a_milestones_date_is_for_members_of_its_project(self):
+        self.code = "due_after_milestone"
+        project = self.other_project(code="OPS")
+        stone, backing = self.milestone("Beta", project=project, due_date=self.day(10))
+        task = self.make_task(
+            "Too late", project=project, milestone=stone, due_date=self.day(18), assignee=self.user
+        )
+        move = {"task_id": backing.task_id, "field": "due_date", "to": self.day(18).isoformat()}
+        res = self.press(task, move)
+        self.assertIn(res.status_code, (403, 404))
+        self.assertEqual(self.now_is(backing).due_date, self.day(10))

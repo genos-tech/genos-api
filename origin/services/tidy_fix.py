@@ -1,5 +1,9 @@
 """The buttons of a tidy report (MIP-4100): one press, one fix, with Undo. No model, no credits.
 
+A line asks a question and has two answers. Here are the ones that change something: a status, the
+place a task is under, one of two dates, and "the same work". "Keep" changes nothing and is the
+report memory's own answer (`report_memory`); "Different" is `tidy_pairs`.
+
 A press carries what the task looked like when the report read it (`project_tidy.stamp`). The task is
 read again under its lock, and one that differs, or whose finding is no longer true, is not touched.
 Nothing is changed that the person could not change by hand: the same access checks, and the same
@@ -17,6 +21,7 @@ task the person cannot open) and something would be left behind, the two are onl
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from django.core import signing
@@ -28,14 +33,18 @@ from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_delivery_models import TaskDelivery, TaskDeliverySource
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
+from origin.search_engine.agent.label_acl import LabelAccess
+from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import project_tidy, report_words, task_ancestry
 from origin.services.archive import archived_task_response
+from origin.services.milestone_manage import update_milestone
 from origin.services.milestone_service import sync_backing_task
 from origin.services.task_blocking import _has_open_blocker
 from origin.services.task_cache import invalidate_for_task
 from origin.services.task_comment_manage import soft_delete_comment
 from origin.services.task_delivery import record_delivery, remove_delivery
 from origin.services.task_dependency_loops import path_along_blocks
+from origin.services.task_milestone_move import move_task_to_milestone
 from origin.services.task_reparent import (
     collect_descendant_task_ids,
     move_task_to_parent,
@@ -50,9 +59,19 @@ UNDO_MAX_AGE = 7 * 24 * 60 * 60
 
 _STATUS_ROWS = (TaskActivityActionType.STATUS, TaskActivityActionType.CUSTOM_STATUS)
 _PARENT = TaskActivityActionType.PARENT
+_DATE_ROWS = (TaskActivityActionType.DUE_DATE, TaskActivityActionType.START_DATE)
+#: The places a search for one lists at most.
+MOST_PLACES = 30
 
-#: The status fixes, and the status each sets. `under_finished` takes the status of what is above.
-_STATUS_FIXES = ("under_finished", "nothing_blocks", "still_waits", "all_done", "quiet")
+#: The answers that set a status (`_status_wanted`).
+_STATUS_FIXES = (
+    "under_finished",
+    "nothing_blocks",
+    "still_waits",
+    "all_done",
+    "quiet",
+    "still_needed",
+)
 
 
 class Refused(Exception):
@@ -147,9 +166,13 @@ def _status_wanted(code: str, row: project_tidy.Row, team_id: Any) -> str | None
     if row.status in FINISHED_STATUSES:
         return None
     if code == "under_finished":
-        return verdict.status if verdict and verdict.status != "Deleted" else None
+        # Done, whatever became of what is above: nothing is rejected because its parent was.
+        return "Closed" if verdict and verdict.status != "Deleted" else None
     if verdict is not None:
         return None
+    if code == "still_needed":
+        quiet = row.status in ("Open", "Pending") and not row.is_milestone
+        return "Rejected" if quiet else None
     if code == "nothing_blocks":
         held = row.status == "Blocked" and not _has_open_blocker(row.task_id, team_id)
         return "Open" if held else None
@@ -180,16 +203,18 @@ def apply_fix(
     to: str | None = None,
     parent_id: int | None = None,
 ) -> dict[str, Any]:
-    """One line's button. Returns what the task is now, and the Undo."""
+    """One line's answer that sets a status or a place. Returns what the task is now, and the
+    Undo. `parent_id` is where the task goes (0: under nothing)."""
     _open_to(user_id, task_id)
     with transaction.atomic():
         row = _read(task_id, seen)
         task = TaskMaster.objects.get(task_id=task_id)
         team_id = task.team_id
-        if code == "no_place":
-            _put_under(user_id, task, row, parent_id)
+        if code == "no_place" or (code == "under_finished" and parent_id is not None):
+            was = (row.parent_task_id, row.milestone_id)
+            _move(user_id, task, row, code, parent_id)
             n = _last_change(task_id, _PARENT)
-            return {"undo": _token(user_id, k="parent", t=task_id, to=parent_id, n=n)}
+            return {"undo": _token(user_id, k="move", t=task_id, to=parent_id, was=was, n=n)}
         if code not in _STATUS_FIXES:
             raise _changed()
         want = _status_wanted(code, row, team_id)
@@ -204,9 +229,25 @@ def apply_fix(
     }
 
 
-def _put_under(user_id: Any, task: TaskMaster, row: project_tidy.Row, parent_id: int | None):
-    if parent_id is None or row.parent_task_id or row.milestone_id or row.is_milestone:
+def _move(
+    user_id: Any, task: TaskMaster, row: project_tidy.Row, code: str, parent_id: int | None
+) -> None:
+    """Put the task of a line somewhere else: under a task or a milestone's own row, or, for one
+    under a finished parent, under nothing (0)."""
+    if parent_id is None or row.is_milestone or row.status in FINISHED_STATUSES:
         raise _changed()
+    finished_above = row.task_id in _verdicts([row], task.team_id)
+    if code == "no_place":
+        if not parent_id or row.parent_task_id or row.milestone_id:
+            raise _changed()
+    elif not finished_above:
+        raise _changed()
+    if parent_id == 0:
+        move_task_to_parent(task, None)
+        # A task filed in a milestone with no parent edge keeps the milestone: take that too.
+        move_task_to_milestone(task, None)
+        invalidate_for_task(task)
+        return
     _open_to(user_id, parent_id)
     parent = project_tidy.read_row(parent_id)
     if parent is None or parent.status in FINISHED_STATUSES:
@@ -219,6 +260,155 @@ def _put_under(user_id: Any, task: TaskMaster, row: project_tidy.Row, parent_id:
         raise _changed()
     move_task_to_parent(task, parent_id)
     invalidate_for_task(task)
+
+
+def places(user_id: Any, task_id: int, query: str = "") -> dict[str, Any]:
+    """Where "Move it" can put this task: the open milestones and tasks of its project that
+    `_move` would take, milestones first, then the tasks last worked on."""
+    _open_to(user_id, task_id)
+    task = TaskMaster.objects.get(task_id=task_id)
+    if task.is_milestone or not task.project_id:
+        return {"places": [], "more": False}
+    tree = task_ancestry.project_rows([task.project_id], task.team_id, own_team_only=True)
+    closed = set(task_ancestry.ancestor_verdicts(tree))
+    # Never itself, nothing under it, nothing it waits for, and not where it is now.
+    closed |= {task_id, task.parent_task_id, *collect_descendant_task_ids(task_id)}
+    closed |= set(_open_ends(blocked_task_id=task_id))
+    found = (
+        TaskMaster.objects.filter(
+            project_id=task.project_id,
+            team_id=task.team_id,
+            is_deleted=False,
+            is_init_task=False,
+        )
+        .exclude(status__in=(*FINISHED_STATUSES, "Deleted"))
+        .exclude(task_id__in=closed - {None})
+    )
+    if query := query.strip()[:80]:
+        match = Q(title__icontains=query)
+        number = query.rsplit("-", 1)[-1].lstrip("#")
+        if number.isdigit() and len(number) < 10:
+            match |= Q(project_task_number=int(number))
+        found = found.filter(match)
+    ids = list(
+        found.order_by("-is_milestone", "-ts_updated_at", "-task_id").values_list(
+            "task_id", flat=True
+        )[: MOST_PLACES + 1]
+    )
+    ctx = ToolContext(team_id=str(task.team_id), user_id=str(user_id))
+    readable = LabelAccess(ctx).tasks(ids[:MOST_PLACES], listing=True)
+    return {
+        "places": [
+            {
+                "task_id": i,
+                "display_id": readable[i].display_id,
+                "title": readable[i].title or "",
+                "milestone": bool(readable[i].is_milestone),
+            }
+            for i in ids[:MOST_PLACES]
+            if i in readable
+        ],
+        "more": len(ids) > MOST_PLACES,
+    }
+
+
+# --- dates -----------------------------------------------------------------------------------
+
+
+def _date_answers(
+    code: str, row: project_tidy.Row, team_id: Any
+) -> dict[tuple[int, str], set[date]]:
+    """`{(task, field): the days a button may name for it}` of the two dates a line asks about, as
+    they are now; empty when the two no longer contradict each other."""
+    if row.due_date is None or row.status in FINISHED_STATUSES or _verdicts([row], team_id):
+        return {}
+    me = row.task_id
+    if code == "due_before_start":
+        if not row.start_date or row.start_date <= row.due_date:
+            return {}
+        return {(me, "start_date"): {row.due_date}, (me, "due_date"): {row.start_date}}
+    if code == "due_after_milestone":
+        backing = (
+            MilestoneMaster.objects.filter(milestone_id=row.milestone_id, is_deleted=False)
+            .values_list("task_id", flat=True)
+            .first()
+            if row.milestone_id and not row.is_milestone
+            else None
+        )
+        end = project_tidy.read_row(backing) if backing else None
+        if end is None or end.due_date is None or end.due_date >= row.due_date:
+            return {}
+        return {(me, "due_date"): {end.due_date}, (end.task_id, "due_date"): {row.due_date}}
+    if code != "due_before_blocker":
+        return {}
+    late = [
+        b
+        for b in (project_tidy.read_row(i) for i in _open_ends(blocked_task_id=me))
+        if b is not None and b.due_date is not None and b.due_date > row.due_date
+    ]
+    if not late:
+        return {}
+    answers = {(b.task_id, "due_date"): {row.due_date} for b in late}
+    answers[(me, "due_date")] = {b.due_date for b in late}
+    return answers
+
+
+def _set_date(task_id: int, name: str, value: date | None, user_id: Any) -> None:
+    """One date, written as a change by hand is: a milestone's on the milestone, which its row
+    mirrors."""
+    task = TaskMaster.objects.get(task_id=task_id)
+    milestone = (
+        MilestoneMaster.objects.filter(task_id=task_id, is_deleted=False).first()
+        if task.is_milestone
+        else None
+    )
+    if milestone is not None:
+        if not is_project_member(milestone.project_id, user_id):
+            raise Refused("members_only", 403)
+        update_milestone(milestone, fields={}, **{name: value})
+        task.refresh_from_db()
+    else:
+        setattr(task, name, value)
+        task.save(update_fields=[name, "ts_updated_at"])
+    invalidate_for_task(task)
+
+
+def move_date(
+    user_id: Any,
+    task_id: int,
+    *,
+    code: str,
+    seen: str,
+    target_id: int,
+    name: str,
+    to: date,
+    picked: bool,
+) -> dict[str, Any]:
+    """One of a line's two date answers: `name` of `target_id` becomes `to`. Without `picked`
+    the day is the one the button named, which must still be the other end's; `still` says that
+    the two dates do not fit even after it."""
+    _open_to(user_id, task_id)
+    if target_id != task_id:
+        _open_to(user_id, target_id)
+    with transaction.atomic():
+        row = _read(task_id, seen)
+        team_id = TaskMaster.objects.values_list("team_id", flat=True).get(task_id=task_id)
+        answers = _date_answers(code, row, team_id)
+        if (target_id, name) not in answers or (
+            not picked and to not in answers[(target_id, name)]
+        ):
+            raise _changed()
+        target = _read(target_id)
+        old = getattr(target, name)
+        _set_date(target_id, name, to, user_id)
+        n = _last_change(target_id, *_DATE_ROWS)
+        still = bool(_date_answers(code, project_tidy.read_row(task_id), team_id))
+    note = {"k": "date", "t": task_id, "w": target_id, "f": name, "n": n}
+    return {
+        "date": to.isoformat(),
+        "still": still,
+        "undo": _token(user_id, old=old and old.isoformat(), new=to.isoformat(), **note),
+    }
 
 
 # --- mark as the same ------------------------------------------------------------------------
@@ -521,14 +711,26 @@ def undo(user_id: Any, token: str) -> dict[str, Any]:
     if not isinstance(note, dict) or note.get("u") != str(user_id):
         raise Refused("not_found", 404)
     task_id = note["t"]
-    _open_to(user_id, task_id, *([note["keep"]] if note["k"] == "same" else []))
+    second = note["keep"] if note["k"] == "same" else note.get("w", task_id)
+    _open_to(user_id, *dict.fromkeys((task_id, second)))
     with transaction.atomic():
         row = _read(task_id)
         if note["k"] == "status":
             if row.status != note["to"] or _last_change(task_id, *_STATUS_ROWS) != note["n"]:
                 raise _changed()
             _set_status(task_id, note["old"], note["custom"], user_id)
-        elif note["k"] == "parent":
+        elif note["k"] == "move":
+            _unmove(task_id, row, note)
+        elif note["k"] == "date":
+            target = _read(note["w"])
+            now = getattr(target, note["f"])
+            if (now and now.isoformat()) != note["new"] or _last_change(
+                note["w"], *_DATE_ROWS
+            ) != note["n"]:
+                raise _changed()
+            old = date.fromisoformat(note["old"]) if note["old"] else None
+            _set_date(note["w"], note["f"], old, user_id)
+        elif note["k"] == "parent":  # an Undo handed out before "move"
             if row.parent_task_id != note["to"] or _last_change(task_id, _PARENT) != note["n"]:
                 raise _changed()
             task = TaskMaster.objects.get(task_id=task_id)
@@ -537,8 +739,22 @@ def undo(user_id: Any, token: str) -> dict[str, Any]:
         else:
             _unmark(user_id, row, note)
     # What the tasks look like now, so that the line's button can be pressed again.
-    ids = [task_id, note["keep"]] if note["k"] == "same" else [task_id]
+    ids = dict.fromkeys((task_id, second))
     return {"seen": {str(i): project_tidy.stamp(project_tidy.read_row(i)) for i in ids}}
+
+
+def _unmove(task_id: int, row: project_tidy.Row, note: dict[str, Any]) -> None:
+    """Back under what the task was under, while it is still where the press put it."""
+    if (row.parent_task_id or 0) != note["to"] or _last_change(task_id, _PARENT) != note["n"]:
+        raise _changed()
+    parent_id, milestone_id = note["was"]
+    task = TaskMaster.objects.get(task_id=task_id)
+    if parent_id is not None and parent_move_error(task, parent_id, task.team_id):
+        raise _changed()
+    move_task_to_parent(task, parent_id)
+    if parent_id is None and milestone_id is not None:
+        move_task_to_milestone(task, milestone_id)
+    invalidate_for_task(task)
 
 
 def _unmark(user_id: Any, drop: project_tidy.Row, note: dict[str, Any]) -> None:

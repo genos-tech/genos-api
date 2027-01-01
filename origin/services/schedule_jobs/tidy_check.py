@@ -1,21 +1,21 @@
-"""Job `tidy_check` (MIP-4097): what can be tidied in the member's projects, by fixed rules.
+"""Job `tidy_check` (MIP-4097, MIP-4100): what can be tidied in the member's projects, by fixed rules.
 
-"09:00 every Monday": the five most useful fixes first, then the rest folded, and a count for each
-rule. The rules are `services.project_tidy`. No model, no credits, nothing is changed: each line says
-what is wrong and opens the task. A run that finds nothing is `quiet` and files nothing.
+"09:00 every Monday": the findings in groups, each under the QUESTION it asks, and every line with
+two answers. The rules are `services.project_tidy`. No model, no credits, nothing is changed by a
+run: a line says in a few words why it is there. A run that finds nothing is `quiet` and files
+nothing.
 
 With `project_id` it is about that project (and may be posted in a chat of its people); without, about
 every project of the team the member is in, which makes the suggestion on the Schedules page one tap.
 
-What the member can answer: "On it" and "Not important" on a task (`report_memory`, as in the other
-reports), and "Not the same" on two tasks (`tidy_pairs`). An answered line is left out.
+What the member can answer is on the line itself (`services/tidy_fix.py`, and `report_memory` for
+"Keep"). An answered line is left out of the next report.
 
 Behind `TIDY_REPORT_ENABLED`: while it is off the job is not offered and a schedule cannot have it.
 """
 
 from __future__ import annotations
 
-from collections import Counter
 from datetime import date
 from typing import Any
 
@@ -28,17 +28,24 @@ from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.label_acl import LabelAccess
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_scope import member_or_owned_projects
-from origin.services import project_tidy, report_memory, report_words
-from origin.services.project_tidy import RULES, SAME, Finding, stamp
+from origin.services import dashboard_strings, project_tidy, report_memory, report_words
+from origin.services.project_tidy import SAME, Finding, stamp
 from origin.services.report_words import Words
-from origin.services.schedule_jobs import SHARED_KEY, Job, Report, ReportItem, register_job
+from origin.services.schedule_jobs import (
+    SHARED_KEY,
+    TIDY_DATE_CODES,
+    TIDY_GROUPS,
+    Job,
+    Report,
+    ReportItem,
+    register_job,
+)
 from origin.services.schedule_jobs.report_kit import Links, clip, in_order, more
 from origin.services.user_time import zone_for_user_id
 
 JOB_KEY = "tidy_check"
-#: What a person sees first. A long list feels like homework, so the rest is folded.
-FIRST = 5
-MAX_REST = 25
+#: How many lines one question lists. The rest is said as a number and comes back next time.
+PER_GROUP = 15
 #: The skill "Look deeper" opens, and what a run of it is expected to cost, in thousandths of an AI
 #: credit. An estimate from the credit rules, not a measurement; the report shows it as one.
 DEEPER_SKILL = "tidy-board"
@@ -80,68 +87,126 @@ def _rank(finding: Finding, viewer: str) -> tuple:
     )
 
 
-def _in_turn(findings: list[Finding], viewer: str) -> list[Finding]:
-    """One of each rule, then the second of each, and so on: five lines of one kind would hide the
-    others. The pairs keep their own order, the surest first."""
-    lanes = []
-    for rule in RULES:
-        lane = [f for f in findings if f.rule == rule]
-        lanes.append(lane if rule == SAME else sorted(lane, key=lambda f: _rank(f, viewer)))
-    out = []
-    while any(lanes):
-        out += [lane.pop(0) for lane in lanes if lane]
+def group_of(finding: Finding) -> str:
+    """The question a line asks (`TIDY_GROUPS`): what its two answers answer."""
+    if finding.rule == SAME:
+        return "same"
+    if finding.code == "quiet":
+        return "in_progress" if finding.task.status == "WIP" else "still_needed"
+    if finding.code in ("due_before_start", "due_before_blocker"):
+        return "dates"
+    return finding.code
+
+
+def _said(finding: Finding, words: Words, today: date, name_of) -> str:
+    """The one plain reason of a line."""
+    code, other = finding.code, finding.other
+    values: dict[str, Any] = {
+        key: dashboard_strings.day(words.locale, value, today) if isinstance(value, date) else value
+        for key, value in finding.values.items()
+    }
+    values["now"] = words.value("status", finding.task.status)
+    if code == "under_finished":
+        values["other"] = clip(other.title or words("untitled"), 60)
+        if finding.values["status"] == "Rejected":
+            code = "under_rejected"
+    elif code in ("due_after_milestone", "no_place") and other is not None:
+        values["other"] = clip(other.title or words("untitled"), 60)
+        if code == "no_place":
+            code = "no_place_fits"
+    elif other is not None:
+        values["other"] = name_of(other)
+    return words(f"tidy_{code}", **values)
+
+
+def _named(task) -> dict[str, Any]:
+    return {"task_id": task.task_id, "display_id": task.display_id, "title": task.title or ""}
+
+
+def _moves(finding: Finding, readable: dict[int, Any], today: date) -> list[dict[str, Any]]:
+    """The two dates of which one has to move, each with the date it would take. A due date is
+    never offered a day that is past: `to` is empty then and the person picks one."""
+    task, other, values = finding.task, finding.other, finding.values
+
+    def move(who: str, row, field: str, to: date) -> dict[str, Any]:
+        picks = field == "due_date" and to < today
+        return {
+            "who": who,
+            "task_id": row.task_id,
+            "display_id": readable[row.task_id].display_id,
+            "field": field,
+            "to": "" if picks else to.isoformat(),
+        }
+
+    if finding.code == "due_before_start":
+        return [
+            move("start", task, "start_date", values["due"]),
+            move("due", task, "due_date", values["start"]),
+        ]
+    who = "milestone" if finding.code == "due_after_milestone" else "other"
+    return [
+        move("task", task, "due_date", values["other_due"]),
+        move(who, other, "due_date", values["due"]),
+    ]
+
+
+def _fix(finding: Finding, readable: dict[int, Any], today: date) -> dict[str, Any]:
+    """What the two answers of a line need (MIP-4100). The app draws the buttons from `code`.
+
+    `to` is the status the first answer sets. Under a finished parent it is always Closed and never
+    the parent's own status: nothing is rejected because something above it was. `still_needed`
+    (a task that waits quietly) has its own code so an older app, which draws one button from
+    `code` and `to`, shows none rather than "Back to Rejected"."""
+    task, code = finding.task, finding.code
+    out: dict[str, Any] = {"code": code, "seen": stamp(task)}
+    if finding.rule == SAME:
+        return {**out, "code": "same", "other_seen": stamp(finding.other)}
+    if code in TIDY_DATE_CODES:
+        out["moves"] = _moves(finding, readable, today)
+        return out
+    if code == "no_place":
+        if finding.other is not None:
+            out["parent"] = _named(readable[finding.other.task_id])
+        return out
+    if code == "quiet" and task.status != "WIP":
+        out["code"], out["to"] = "still_needed", "Rejected"
+    else:
+        out["to"] = {
+            "quiet": "Open",
+            "nothing_blocks": "Open",
+            "still_waits": "Blocked",
+            "under_finished": "Closed",
+            "all_done": "Closed",
+        }[code]
+    if task.is_milestone:
+        # A milestone has no parent to be moved to.
+        out["milestone"] = True
+    if below := finding.values.get("below"):
+        out["below"] = below
     return out
 
 
-def _said(finding: Finding, words: Words, name_of) -> str:
-    values: dict[str, Any] = {
-        key: value.isoformat() if isinstance(value, date) else value
-        for key, value in finding.values.items()
-    }
-    if "status" in values:
-        values["status"] = words.value("status", values["status"])
-    if finding.other is not None:
-        values["other"] = name_of(finding.other)
-    if finding.code in ("quiet", "under_finished", "all_done"):
-        values["now"] = words.value("status", finding.task.status)
-    return words(f"tidy_{finding.code}", **values)
-
-
-#: The status a line's button sets, by the sentence of the line (`under_finished` takes the
-#: status of what is above).
-_FIX_TO = {"nothing_blocks": "Open", "still_waits": "Blocked", "all_done": "Closed"}
-
-
-def _fix(finding: Finding, readable: dict[int, Any]) -> dict[str, Any] | None:
-    """The one press that fixes this line (MIP-4100), or None: dates, a task that waits quietly,
-    one with no place to offer and two milestones are fixed in the task itself."""
-    task, other = finding.task, finding.other
-    out: dict[str, Any] = {"code": finding.code, "seen": stamp(task)}
-    if finding.rule == SAME:
-        if task.is_milestone:
-            return None
-        return {**out, "code": "same", "other_seen": stamp(other)}
-    if finding.code == "under_finished":
-        to = finding.values["status"]
-    elif finding.code == "quiet":
-        to = "Open" if task.status == "WIP" else None
-    elif finding.code == "no_place":
-        if other is None:
-            return None
-        parent = readable[other.task_id]
-        out["parent"] = {
-            "task_id": parent.task_id,
-            "display_id": parent.display_id,
-            "title": parent.title or "",
-        }
-        return out
-    else:
-        to = _FIX_TO.get(finding.code)
-    return {**out, "to": to} if to else None
+def _name_owners(viewer: str, fixes: dict[int, dict], readable: dict[int, Any]) -> None:
+    """Put the assignee's name on an answer that would change somebody else's task, so the app
+    asks first. A date can be the milestone's or another task's: that one has its own name."""
+    targets = []
+    for task_id, fix in fixes.items():
+        moves = fix.get("moves")
+        if moves:
+            targets += [(move, move["task_id"]) for move in moves]
+        elif fix["code"] != "same":
+            targets.append((fix, task_id))
+    assignees = {task_id: readable[task_id].assignee_id for _into, task_id in targets}
+    others = {a for a in assignees.values() if a and str(a) != viewer}
+    names = dict(CustomUser.objects.filter(id__in=others).values_list("id", "username"))
+    for into, task_id in targets:
+        if name := names.get(assignees[task_id]):
+            into["owner"] = name
 
 
 def last_total(ctx: ToolContext, project_id: int | None) -> int | None:
-    """How many things the member's last report about the same projects counted."""
+    """How many things the member's last report about the same projects counted: the Project tab's
+    card says what changed since (`tidy_card`)."""
     rows = InboxItems.objects.filter(
         receiver_id=ctx.user_id,
         team_id=ctx.team_id,
@@ -212,15 +277,20 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     check, readable, findings, can_answer = found(
         ctx, to_check, today=today, now=now, shared=shared
     )
-    ordered = _in_turn(findings, "" if shared else str(ctx.user_id))
-    first, rest = ordered[:FIRST], ordered[FIRST:]
-    if len(projects) > 1:
-        # One header per project on the card.
-        first.sort(key=lambda f: (projects[f.task.project_id][0].casefold(), f.task.project_id))
-        rest.sort(key=lambda f: (projects[f.task.project_id][0].casefold(), f.task.project_id))
+    viewer = "" if shared else str(ctx.user_id)
+    grouped: dict[str, list[Finding]] = {group: [] for group in TIDY_GROUPS}
+    for finding in findings:
+        grouped[group_of(finding)].append(finding)
+    for group, lane in grouped.items():
+        # The pairs keep their own order, the surest first.
+        if group != "same":
+            lane.sort(key=lambda f: _rank(f, viewer))
+        if len(projects) > 1:
+            # One header per project on the card.
+            lane.sort(key=lambda f: (projects[f.task.project_id][0].casefold(), f.task.project_id))
 
     links = Links(ctx)
-    listed = [*first, *rest[:MAX_REST]]
+    listed = [f for lane in grouped.values() for f in lane[:PER_GROUP]]
     links.preload(tasks=[t.task_id for f in listed for t in (f.task, f.other) if t is not None])
 
     def name_of(task) -> str:
@@ -235,23 +305,13 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     )
 
     # No button in a chat: it is drawn for one reader, and names whose task it is.
-    fixes = {} if shared else {f.task.task_id: fix for f in listed if (fix := _fix(f, readable))}
-    viewer = str(ctx.user_id)
-    owners = {
-        f.task.task_id: f.task.assignee_id
-        for f in listed
-        if f.task.task_id in fixes and str(f.task.assignee_id or viewer) != viewer
-    }
-    names = dict(
-        CustomUser.objects.filter(id__in=set(owners.values())).values_list("id", "username")
-    )
-    for task_id, owner in owners.items():
-        fixes[task_id]["owner"] = names.get(owner) or ""
+    fixes = {} if shared else {f.task.task_id: _fix(f, readable, today) for f in listed}
+    _name_owners(str(ctx.user_id), fixes, readable)
 
     def line(finding: Finding) -> ReportItem:
-        said = _said(finding, words, name_of)
+        said = _said(finding, words, today, name_of)
         task = readable[finding.task.task_id]
-        links.can_answer = can_answer and finding.rule != SAME
+        links.can_answer = False  # a tidy line has its own two answers
         out = links.task_item(
             f"{task.display_id} · {task.title or words('untitled')}: {said}", task.task_id, said
         )
@@ -272,35 +332,29 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         return out
 
     total = len(findings)
-    counts = Counter(f.rule for f in findings)
     if project_id is not None:
         title = words("tidy_title", name=projects[project_id][0] or words("project_word"))
     else:
         title = words("tidy_title_all")
     said = words("tidy_total", n=total) if total else words("tidy_none")
-    # A chat gets no Inbox item to compare with, and the owner's own report leaves out what they
-    # answered: another count.
-    before = None if shared else last_total(ctx, project_id)
-    if total and before is not None and before != total:
-        key = "tidy_fewer" if total < before else "tidy_more"
-        said = f"{said} {words(key, n=abs(total - before))}"
     if check.unread:
         said = f"{said} {words('tidy_unread', n=check.unread)}"
 
     sections = []
-    if first:
+    for group, lane in grouped.items():
+        if not lane:
+            continue
+        items = in_order([line(f) for f in lane[:PER_GROUP]], today)
+        if len(lane) > PER_GROUP:
+            items.append(more(len(lane) - PER_GROUP, "tasks", words))
         sections.append(
             {
-                "heading": words("h_tidy_first"),
-                "key": "tidy_first",
-                "items": in_order([line(f) for f in first], today),
+                "heading": words(f"h_tidy_{group}"),
+                "key": f"tidy_q_{group}",
+                "total": len(lane),
+                "items": items,
             }
         )
-    if rest:
-        items = in_order([line(f) for f in rest[:MAX_REST]], today)
-        if len(rest) > MAX_REST:
-            items.append(more(len(rest) - MAX_REST, "tasks", words))
-        sections.append({"heading": words("h_tidy_rest"), "key": "tidy_rest", "items": items})
 
     tidy: dict[str, Any] = {"total": total}
     if project_id is not None:
@@ -313,7 +367,6 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         "summary": clip(said, 280),
         "sections": sections,
         "quiet": not total,
-        "stats": [{"key": f"tidy_{rule}", "count": counts[rule]} for rule in RULES if counts[rule]],
         "tidy": tidy,
     }
 
