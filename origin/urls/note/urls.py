@@ -16,6 +16,7 @@ from origin.views.note.note_folder_tag_views import (
     NoteFolderTagLinkView,
     NoteFolderTagView,
 )
+from origin.views.note.note_markdown_views import NoteMarkdownView
 from origin.views.note.note_role_views import (
     NoteRoleCheckView,
     NoteRoleListView,
@@ -218,6 +219,8 @@ urlpatterns = [
         NoteVersionRestoreView.as_view(),
         name="note_version_restore",
     ),
+    # Markdown to note blocks and back, for a client without an editor (MIP-4188). Stores nothing.
+    path("api/v3/notes/markdown/", NoteMarkdownView.as_view(), name="note_markdown"),
     # HTML notes (MIP-2214): the saved page, under the note's own ACL. 404 while HTML_NOTES is off.
     # Import a `.html` file as a new HTML note (MIP-2215): the web twin of the MCP `save_html_note`.
     path(
