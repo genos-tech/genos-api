@@ -370,7 +370,7 @@ class GetTaskCommentTests(McpBase):
         self.assertNotIn("##", c["text"])
         self.assertTrue(c["text"].startswith("<workspace_content>"))
 
-    def test_an_image_only_comment_is_skipped_on_both_surfaces(self):
+    def test_an_image_only_comment_is_listed_over_mcp_only(self):
         from origin.models.task.task_models import TaskComments
 
         TaskComments.objects.create(
@@ -387,7 +387,9 @@ class GetTaskCommentTests(McpBase):
                         team_id=str(self.team.team_id), user_id=str(self.user.id), surface=surface
                     ),
                 )
-                self.assertEqual(out["comments"], [])
+                # MIP-4224: an AI app is told it is there; the in-app answer is as it was.
+                listed = [99] if surface == "mcp" else []
+                self.assertEqual([c["comment_id"] for c in out["comments"]], listed)
 
 
 class WriteResultNoticeTests(McpBase):
