@@ -54,6 +54,12 @@
     "switch": ""
   },
   {
+    "name": "get_open_work",
+    "write": false,
+    "destructive": false,
+    "switch": ""
+  },
+  {
     "name": "list_sprints",
     "write": false,
     "destructive": false,

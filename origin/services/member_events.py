@@ -86,6 +86,7 @@ _NOTE_FAMILY = {
 #   "note":      `note_id` with its `note_type`
 #   "chat":      `chat_id` (a UUID) with an optional `thread_id`
 #   "task_rows": the `task_id` of each row of `updates`
+#   "scope":     `get_open_work`: the milestone or project named, or a folder's project
 #   "timeline":  `anchor_type` + `anchor_id`: a task or a thread (the tool hands the recorder the
 #                canonical id, see `get_timeline`); a chat window touches no single item
 SUBJECTS: dict[str, tuple[str, str]] = {
@@ -112,6 +113,7 @@ SUBJECTS: dict[str, tuple[str, str]] = {
     "update_tasks_bulk": ("task_rows", "updates"),
     # milestones and projects
     "get_milestone_summary": ("milestone", "milestone_id"),
+    "get_open_work": ("scope", "folder_id"),
     "manage_milestone": ("milestone", "milestone_id"),
     "delete_milestone": ("milestone", "milestone_id"),
     "get_project_summary": ("project", "project_id"),
@@ -279,6 +281,20 @@ def subjects(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
         ident = _int_id(args.get(key))
         if ident:
             found.append((how, ident))
+    elif how == "scope":
+        for kind in ("milestone", "project"):
+            if ident := _int_id(args.get(f"{kind}_id")):
+                found.append((kind, ident))
+        if folder := _int_id(args.get(key)):
+            from origin.models.task.milestone_models import MilestoneFolder  # noqa: PLC0415
+
+            project = (
+                MilestoneFolder.objects.filter(folder_id=folder)
+                .values_list("project_id", flat=True)
+                .first()
+            )
+            if project:
+                found.append(("project", str(project)))
     elif how == "task_rows":
         rows = args.get(key)
         if isinstance(rows, list):

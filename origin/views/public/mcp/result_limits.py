@@ -349,6 +349,7 @@ HINTS: dict[str, str] = {
     "list_my_tasks": "Pass a smaller `limit`, or `delivery` to list only tasks with a branch or PR.",
     "list_projects": "Pass `cursor` (the `next_cursor` of the answer) for the next page, or narrow with `name_filter`.",
     "list_milestones": "Pass `offset` (the `next_offset` of the answer), with the same filters, for the rows after the last one shown, or narrow with folder, project_id, status or assignee_id.",
+    "get_open_work": "Call it again with `offset`, or for one milestone.",
     "get_milestone_summary": "Read the dropped rows with list_tasks and this milestone_id (status Open for ready_now, WIP for in_progress, Pending for pending, Blocked or Open for blocked), following its `next_cursor`.",
     "list_sprints": "Pass a smaller `limit`, or narrow with project_id or status.",
     "get_sprint_summary": "Ask for one sprint at a time with sprint_id.",

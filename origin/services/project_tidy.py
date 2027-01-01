@@ -277,7 +277,7 @@ def _same(
     return found
 
 
-def _blockers(open_ids: set[int]) -> tuple[dict[int, list[int]], set[int]]:
+def open_waits(open_ids: set[int]) -> tuple[dict[int, list[int]], set[int]]:
     """`{blocked: [open blockers]}` for these tasks, and which of the blockers are in another
     project. A blocker under a finished parent blocks nothing (`task_blocking`)."""
     edges = list(
@@ -291,7 +291,7 @@ def _blockers(open_ids: set[int]) -> tuple[dict[int, list[int]], set[int]]:
     return waits, {blocker for _blocked, blocker in edges} - open_ids
 
 
-def _status(
+def status_rules(
     rows: list[Row],
     *,
     by_id: dict[int, Row],
@@ -334,6 +334,16 @@ def _status(
         )
         found = [f for f in found if f.code != "all_done" or f.task.task_id not in still]
     return found
+
+
+def children_of(tree: list[tuple]) -> dict[int, list[tuple]]:
+    """`{task_id: the tree rows under it}`: its sub-tasks, and for a milestone's own row its tasks."""
+    children: dict[int, list[tuple]] = defaultdict(list)
+    backing = {r[1]: r[0] for r in tree if r[3] and r[1] is not None}
+    for node in tree:
+        for parent in {node[2], None if node[3] else backing.get(node[1])} - {None}:
+            children[parent].append(node)
+    return children
 
 
 def _dates(
@@ -414,17 +424,13 @@ def check(
     tree = task_ancestry.project_rows(ids, team_id, own_team_only=True)
     rows, unread, closed_at = _rows(ids, team_id, now)
     verdicts = task_ancestry.ancestor_verdicts(tree)
-    children: dict[int, list[tuple]] = defaultdict(list)
-    backing = {r[1]: r[0] for r in tree if r[3] and r[1] is not None}
-    for node in tree:
-        for parent in {node[2], None if node[3] else backing.get(node[1])} - {None}:
-            children[parent].append(node)
+    children = children_of(tree)
 
     still_open = [r for r in rows if r.status not in FINISHED_STATUSES]
     working = [r for r in still_open if r.task_id not in verdicts]
     working_ids = {r.task_id for r in working}
     by_id = {r.task_id: r for r in working}
-    all_waits, elsewhere = _blockers({r.task_id for r in still_open})
+    all_waits, elsewhere = open_waits({r.task_id for r in still_open})
     # A blocker that reads as finished blocks nothing; one of another project is still a reason to
     # be Blocked, and is never named.
     waits = {
@@ -445,7 +451,7 @@ def check(
             closed_at,
             settings.TIDY_MEANING_MIN_SCORE if meaning is None else meaning,
         ),
-        _status(
+        status_rules(
             still_open,
             by_id=by_id,
             names=names,
