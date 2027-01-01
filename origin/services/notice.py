@@ -5,7 +5,8 @@ Three kinds of event have their words written here: a row of the Activity feed
 (`activity_notice`), an Inbox item (`inbox_notice`) and a plain chat message (`message_notice`).
 Each answers a `Notice` (the words, the switch that can silence it, the picture and the link) or a
 `Silence` with its reason. Who is told at all is `told` (the mute, and email's switch) and, for a
-row nobody hears of, `unannounced`.
+row nobody hears of, `unannounced`. `held_at_computer` says which news Genos in use on a computer
+keeps from the person's iPhone.
 
 Decided at delivery instead (`webpush_dispatch._queue_push`, the email tick): a push's own switch,
 and where it shows, which depends on the devices a person has and which of them is in use. A
@@ -31,6 +32,7 @@ from origin.services.activity_minimal_card import NoticeLink, minimal_title, min
 from origin.services.direct_chat_membership import openable_team_id
 from origin.services.email_gating import should_email
 from origin.services.emoji_words import reaction_by_name
+from origin.services.huddle_notices import START as HUDDLE_STARTED
 from origin.services.mcp_client_family import APP_FAMILIES, APP_NAMES, APP_VIA_KINDS
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
@@ -93,6 +95,14 @@ def unannounced(act) -> Silence | None:
     """A row that reaches nobody on any channel, whatever their settings: asked before the row is
     handed to push and email (`schedule_push_for_activities`)."""
     return Silence(OWN_ASSIGNMENT) if _is_own_assignment(act) else None
+
+
+def held_at_computer(category: str, *, is_call: bool) -> bool:
+    """May Genos in use on a computer keep this from the person's iPhone (MIP-4121)? News may, a
+    call may not: a ring, and the card that replaces one, still come. `is_call` marks every huddle
+    push (only a phone that can join is told), also the card of a huddle somebody starts in a
+    group, which rings nobody and so may be kept (MIP-4179)."""
+    return not is_call or category == HUDDLE_STARTED
 
 
 def activity_notice(

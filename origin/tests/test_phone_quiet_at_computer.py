@@ -312,6 +312,28 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         self.assertRings(category="todo_reminder", presence_scope="ignore")
         self.assertRings(category="huddle_ring", is_call=True)
 
+    def test_a_huddle_started_in_a_group_is_no_call(self):
+        # MIP-4179. It is marked `is_call` like every huddle push, and rings nobody.
+        AppPushDevice.objects.update(calls=True)
+        started = {"category": "huddle_start", "is_call": True, "card": {"silent": True}}
+        self.assertRings(**started)
+        self.beat(team_id=str(self.team.team_id))
+        self.assertQuiet(**started, team_id=self.team.team_id)
+        # Being called comes as before, also without a sound: the card that replaces a ring.
+        self.assertRings(category="huddle_ring", is_call=True, card={"silent": True})
+        self.leave()
+        self.assertRings(**started)
+
+    def test_a_huddle_started_in_another_team_is_shown_by_the_page_too(self):
+        # The page hears every chat's huddle, as it hears its messages, whatever it says of itself.
+        AppPushDevice.objects.update(calls=True)
+        other = self.other_team()
+        started = {"category": "huddle_start", "is_call": True, "team_id": other}
+        for said in ({}, {"team_id": str(self.team.team_id)}):
+            with self.subTest(said):
+                self.beat(**said)
+                self.assertQuiet(**started)
+
     def test_a_call_still_comes_on_the_call_screen(self):
         AppPushDevice.objects.update(calls=True, voip_token="cd" * 32)
         self.beat()
@@ -344,6 +366,7 @@ class PhoneQuietAtComputerTests(PhonePushBase):
         self.assertEqual(self.web, [])
         self.assertTrue(self.queue(category="todo_reminder", presence_scope="ignore"))
         self.assertTrue(self.queue(category="huddle_ring", is_call=True))
+        self.assertFalse(self.queue(category="huddle_start", is_call=True))
         self.leave()
         self.assertTrue(self.queue())
         self.assertEqual(len(self.web), 1)
