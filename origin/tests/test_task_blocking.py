@@ -4,7 +4,8 @@ signals/dependency_signals).
 Rules under test:
   * dependency added with an open blocker  → blocked task auto-"Blocked"
   * last open blocker cleared (closed / soft-deleted / edge removed)
-    → a task sitting at exactly "Blocked" auto-returns to "Open"
+    → a task sitting at exactly "Blocked" auto-returns to "Open", or to
+    "Pending" when the automatic "Blocked" replaced that (MIP-4214)
   * manual statuses are respected: "Blocked" set by hand (no blockers)
     is never touched; a manual WIP override on a dep-blocked task
     survives the unblock event
@@ -13,7 +14,7 @@ Rules under test:
   * a blocker REOPENING re-blocks its dependents
 """
 
-from origin.models.project.prj_models import ProjectMaster
+from origin.models.project.prj_models import ProjectMaster, ProjectStatus
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskDependency, TaskMaster
 
@@ -191,3 +192,103 @@ class TaskBlockingAutoStatusTests(BaseAPITestCase):
         self.blocker.status = "Closed"
         self.blocker.save(update_fields=["status", "ts_updated_at"])
         self.assertEqual(self._status(self.task), "WIP")
+
+    # ----- what an unblocked task returns to (MIP-4214) -----------------
+
+    def _set(self, task, status, custom=None):
+        task.refresh_from_db()
+        task.status = status
+        task.custom_status = custom
+        task.save(update_fields=["status", "custom_status", "ts_updated_at"])
+
+    def _in_project(self):
+        self.task.project = self.project
+        self.task.save(update_fields=["project", "ts_updated_at"])
+
+    def _named(self, category, name, project=None):
+        return ProjectStatus.objects.create(
+            team=self.team, project=project or self.project, name=name, category=category
+        )
+
+    def _block_then_close(self):
+        self._dep()
+        self.assertEqual(self._status(self.task), "Blocked")
+        self._set(self.blocker, "Closed")
+        self.task.refresh_from_db()
+        return self.task.status, self.task.custom_status_id
+
+    def test_a_pending_task_comes_back_as_pending(self):
+        self._set(self.task, "Pending")
+        self.assertEqual(self._block_then_close(), ("Pending", None))
+
+    def test_a_pending_task_comes_back_when_the_link_is_removed(self):
+        self._set(self.task, "Pending")
+        self._dep().delete()
+        self.assertEqual(self._status(self.task), "Pending")
+
+    def test_a_pending_task_comes_back_after_a_second_block(self):
+        self._set(self.task, "Pending")
+        self._block_then_close()
+        self._set(self.blocker, "Open")
+        self.assertEqual(self._status(self.task), "Blocked")
+        self._set(self.blocker, "Closed")
+        self.assertEqual(self._status(self.task), "Pending")
+
+    def test_the_project_name_comes_back_with_its_status(self):
+        self._in_project()
+        for category, name in (("Pending", "Waiting on Ken"), ("Open", "Ready")):
+            custom = self._named(category, name)
+            self._set(self.task, category, custom)
+            self.assertEqual(self._block_then_close(), (category, custom.status_id))
+            TaskDependency.objects.all().delete()
+            self._set(self.blocker, "Open")
+
+    def test_a_wip_task_comes_back_as_open_without_a_name(self):
+        self._in_project()
+        self._set(self.task, "WIP", self._named("WIP", "In Review"))
+        self.assertEqual(self._block_then_close(), ("Open", None))
+
+    def test_a_name_deleted_while_blocked_leaves_the_plain_status(self):
+        self._in_project()
+        custom = self._named("Pending", "Waiting")
+        self._set(self.task, "Pending", custom)
+        self._dep()
+        custom.delete()
+        self._set(self.blocker, "Closed")
+        self.assertEqual(self._status(self.task), "Pending")
+
+    def test_a_blocked_set_by_hand_afterwards_still_opens(self):
+        # Somebody took the status over: the old "Pending" is not brought back.
+        self._set(self.task, "Pending")
+        self._dep()
+        self._set(self.task, "WIP")
+        self._set(self.task, "Blocked")
+        self._set(self.blocker, "Closed")
+        self.assertEqual(self._status(self.task), "Open")
+
+    def test_a_status_set_by_hand_in_between_is_not_overwritten(self):
+        self._set(self.task, "Pending")
+        self._dep()
+        self._set(self.task, "WIP")
+        self._set(self.blocker, "Closed")
+        self.assertEqual(self._status(self.task), "WIP")
+
+    def test_a_blocked_name_chosen_by_hand_counts_as_a_change_by_hand(self):
+        self._in_project()
+        self._set(self.task, "Pending")
+        self._dep()
+        self._set(self.task, "Blocked", self._named("Blocked", "Waiting on a vendor"))
+        self._set(self.blocker, "Closed")
+        self.assertEqual(self._status(self.task), "Open")
+
+    def test_a_pending_milestone_comes_back_with_its_name(self):
+        custom = self._named("Pending", "Waiting on Ken")
+        milestone, backing = self._milestone(status="Pending")
+        for row in (milestone, backing):
+            row.project = self.project
+            row.custom_status = custom
+            row.save(update_fields=["project", "custom_status", "ts_updated_at"])
+        self._dep(blocked=backing).delete()
+        for row in (milestone, backing):
+            row.refresh_from_db()
+            self.assertEqual((row.status, row.custom_status_id), ("Pending", custom.status_id))

@@ -12,7 +12,12 @@ Rules (product decision, 2026-07-13):
     changed.
   * When the LAST open blocker clears (blocker closed / deleted /
     dependency removed), a task whose status is exactly "Blocked"
-    automatically returns to "Open".
+    automatically returns to "Open" — or to "Pending", when that is what
+    the automatic "Blocked" replaced: it still waits for something outside
+    (MIP-4214). The project's own status name comes back with it (also one
+    of the "Open" kind, such as "Ready"). Only the task's history is read,
+    and only when its last status change is that automatic "Blocked": after
+    a change someone made by hand, it is "Open".
 
 "Blocked" stays a manually settable status too — a task can be blocked
 by non-task reasons (staffing, external vendor, …). The automation is
@@ -36,14 +41,14 @@ Auto-transitions apply to plain tasks AND milestones in active states:
   * Soft-deleted and init-draft rows are skipped.
   * Auto-Blocked fires only from Open/WIP/Pending — it never reopens a
     Closed/Deleted task.
-  * Auto-Open fires only from exactly "Blocked" — it never stomps a
+  * Auto-unblock fires only from exactly "Blocked" — it never stomps a
     manual WIP/Pending override.
 
 Writes go through `model.save(update_fields=...)` so the existing
 task_signals machinery emits TaskActivity STATUS rows and the search
 index / caches stay in sync. Recursion terminates structurally: the
-only statuses this module writes are "Blocked" and "Open", both of
-which are blocking-capable (non-closed), so a synced task never changes
+only statuses this module writes are "Blocked", "Open" and "Pending",
+all of which are blocking-capable (non-closed), so a synced task never changes
 its own dependents' blocked-ness.
 """
 
@@ -96,7 +101,8 @@ def _next_status(current: str | None, blocked: bool) -> str | None:
     """The auto-transition target for `current`, or None for a no-op.
 
     Blocked gain → "Blocked" (only from Open/WIP/Pending); last blocker
-    cleared → "Open" (only from exactly "Blocked"). Everything else is a
+    cleared → "Open" (only from exactly "Blocked"; see
+    `_status_before_block` for when that is "Pending"). Everything else is a
     no-op so a manual override (WIP, hand-set Blocked, Closed) survives.
     """
     if blocked and current in AUTO_BLOCKABLE_STATUSES:
@@ -104,6 +110,49 @@ def _next_status(current: str | None, blocked: bool) -> str | None:
     if not blocked and current == "Blocked":
         return "Open"
     return None
+
+
+def _status_before_block(task_id: int, project_id) -> tuple[str, int | None]:
+    """What an unblocked task returns to, as (status, custom status id).
+
+    The status the automatic "Blocked" replaced, when it was "Open" or "Pending" and nobody has
+    changed the status (or its project name) since. Anything else, "WIP" included (nobody works on
+    it at this moment), is plain "Open".
+    """
+    from origin.models.project.prj_models import ProjectStatus  # noqa: PLC0415
+    from origin.models.task.task_activity_models import (  # noqa: PLC0415
+        TaskActivity,
+        TaskActivityActionType,
+    )
+
+    last = (
+        TaskActivity.objects.filter(
+            task_id=task_id,
+            action_type__in=(TaskActivityActionType.STATUS, TaskActivityActionType.CUSTOM_STATUS),
+        )
+        .order_by("-ts_created_at", "-activity_id")
+        .values("action_type", "old_value", "new_value", "metadata")
+        .first()
+    )
+    metadata = (last or {}).get("metadata") or {}
+    if not (
+        metadata.get("derivedFromDependencies")
+        and last["action_type"] == TaskActivityActionType.STATUS
+        and last["new_value"] == "Blocked"
+        and last["old_value"] in ("Open", "Pending")
+    ):
+        return "Open", None
+    status = last["old_value"]
+    custom_id = (metadata.get("customStatus") or {}).get("oldId")
+    # The name may have been deleted since, or the task moved to another project.
+    if (
+        custom_id is not None
+        and not ProjectStatus.objects.filter(
+            status_id=custom_id, project_id=project_id, category=status
+        ).exists()
+    ):
+        custom_id = None
+    return status, custom_id
 
 
 def sync_blocked_status(blocked_task_ids: Iterable[int]) -> int:
@@ -154,21 +203,26 @@ def sync_blocked_status(blocked_task_ids: Iterable[int]) -> int:
                 new_status = _next_status(milestone.status, blocked)
                 if new_status is None:
                     continue
-                milestone.status = new_status
-                milestone._derived_blocked_sync = True  # nobody's change: no automation rule
-                milestone.save(update_fields=["status", "ts_updated_at"])
-                task.status = new_status
-                task._derived_blocked_sync = True  # tags the activity row
-                task.save(update_fields=["status", "ts_updated_at"])
-                changed += 1
+                rows = (milestone, task)
             else:
                 new_status = _next_status(task.status, blocked)
                 if new_status is None:
                     continue
-                task.status = new_status
-                task._derived_blocked_sync = True  # tags the activity row
-                task.save(update_fields=["status", "ts_updated_at"])
-                changed += 1
+                rows = (task,)
+
+            fields, custom_id = ["status", "ts_updated_at"], None
+            if new_status == "Open":
+                new_status, custom_id = _status_before_block(task_id, task.project_id)
+            if custom_id is not None:
+                fields.append("custom_status")
+            for row in rows:
+                row.status = new_status
+                if custom_id is not None:
+                    row.custom_status_id = custom_id
+                # Nobody's change: tags the activity row, and no automation rule.
+                row._derived_blocked_sync = True
+                row.save(update_fields=fields)
+            changed += 1
         except Exception:  # noqa: BLE001 — see docstring
             log.exception("sync_blocked_status failed for task %s", task_id)
     return changed
