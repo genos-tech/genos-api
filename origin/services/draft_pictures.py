@@ -12,8 +12,10 @@ from pathlib import PurePosixPath
 
 from django.core.files.storage import default_storage
 from django.db import transaction
+from django.utils import timezone
 
-from origin.models.task.task_models import TaskBodyAttachmentFact
+from origin.models.task.task_models import TaskBodyAttachmentFact, TaskMaster
+from origin.services.stored_files import mark_owner
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +50,8 @@ def move_to_milestone(draft_task_id, milestone) -> None:
     that cannot be read is left where it is: the milestone is not refused for a picture."""
     text = list(_strings(milestone.description))
     moves = []
-    for fact in TaskBodyAttachmentFact.objects.filter(task_id=draft_task_id):
+    facts = TaskBodyAttachmentFact.objects.filter(task_id=draft_task_id).select_related("uploader")
+    for fact in facts:
         old = fact.body_attachment_url.name
         # The address as the editor got it from the upload, quoted by the storage.
         old_url = default_storage.url(old)
@@ -56,6 +59,9 @@ def move_to_milestone(draft_task_id, milestone) -> None:
             continue
         try:
             with default_storage.open(old) as source:
+                # Still their file: it stays in their storage total.
+                if fact.uploader:
+                    mark_owner(source, fact.uploader)
                 new = default_storage.save(
                     f"tasks/{milestone.task_id}/{PurePosixPath(old).name}", source
                 )
@@ -73,4 +79,7 @@ def move_to_milestone(draft_task_id, milestone) -> None:
     milestone.description = _replaced(milestone.description, moves)
     milestone.save(update_fields=["description", "ts_updated_at"])
     milestone.task.content = milestone.description
-    milestone.task.save(update_fields=["content", "ts_updated_at"])
+    # Not `save`: a moved address is not an edit of the description, and must not be listed as one.
+    TaskMaster.objects.filter(pk=milestone.task_id).update(
+        content=milestone.description, ts_updated_at=timezone.now()
+    )

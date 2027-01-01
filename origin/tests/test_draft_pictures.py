@@ -9,6 +9,8 @@ from django.test import override_settings
 from PIL import Image
 
 from origin.models import ProjectMaster, ProjectMembers
+from origin.models.common.stored_file_models import StoredFile
+from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import MilestoneMaster, TaskBodyAttachmentFact
 from origin.tests.media_support import remove_media_root
 from origin.tests.test_base import BaseAPITestCase
@@ -98,6 +100,16 @@ class DraftPictureTests(BaseAPITestCase):
         url = self.picture(draft)
         old = TaskBodyAttachmentFact.objects.get(task_id=draft).body_attachment_url.name
         milestone = self.create(url, draft)
+
+        # Still counted as theirs, and no edit of the description is listed.
+        moved = TaskBodyAttachmentFact.objects.get(task_id=milestone.task_id)
+        stored = StoredFile.objects.get(path=moved.body_attachment_url.name)
+        self.assertEqual(stored.owner_id, self.user.id)
+        self.assertFalse(
+            TaskActivity.objects.filter(
+                task_id=milestone.task_id, action_type=TaskActivityActionType.DESCRIPTION
+            ).exists()
+        )
 
         fact = TaskBodyAttachmentFact.objects.get(task_id=milestone.task_id)
         new = fact.body_attachment_url.name
