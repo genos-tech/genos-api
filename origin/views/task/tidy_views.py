@@ -12,7 +12,9 @@ Whoever can edit both tasks may do each of them. Saying it twice is the same as 
 The buttons (MIP-4100), the rules in `services.tidy_fix`. A press carries what the report saw
 (`seen`); a task that differs is not touched and the answer is 409 `changed`.
 
-    POST /api/v2/task/<task_id>/tidy-fix/          {code, seen, to? | parent_id?}
+    POST /api/v2/task/<task_id>/tidy-fix/          {code, seen, to? | parent_id? (0: under nothing)}
+    POST /api/v2/task/<task_id>/tidy-date/         {code, seen, task_id, field, date, picked, was?}
+    GET  /api/v2/task/<task_id>/tidy-places/       ?q: where "Move it" can put the task
     GET  /api/v2/task/<task_id>/same-as/<keep_id>/ ?seen&other_seen: what marking would do
     POST /api/v2/task/<task_id>/same-as/<keep_id>/ {seen, other_seen}: <task_id> is the same work
     POST /api/v2/task/tidy-undo/                   {undo}
@@ -26,6 +28,8 @@ project:
 
 from __future__ import annotations
 
+from datetime import date
+
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -33,6 +37,7 @@ from origin.models.project.prj_models import ProjectMaster
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import project_tidy, tidy_card, tidy_fix, tidy_pairs
 from origin.services.archive import archived_task_response
+from origin.services.schedule_jobs import TIDY_DATE_CODES
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.scope_guards import can_access_task, is_project_member
 
@@ -77,11 +82,27 @@ def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _id(value: object, low: int = 1) -> int | None:
+    return value if type(value) is int and low <= value < 2**63 else None
+
+
+def _day(value: object) -> date | None:
+    text = _text(value)
+    if len(text) != 10:
+        return None
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        return None
+    # A year typed short ("0202") is a slip, not a date.
+    return day if 2000 <= day.year <= 2200 else None
+
+
 class TidyFixView(AuthenticatedAPIView):
     def post(self, request, task_id: int):
         data = request.data if isinstance(request.data, dict) else {}
         parent_id = data.get("parent_id")
-        if parent_id is not None and (type(parent_id) is not int or not 0 < parent_id < 2**63):
+        if parent_id is not None and _id(parent_id, low=0) is None:
             return _bad_request()
         return _answer(
             lambda: tidy_fix.apply_fix(
@@ -92,6 +113,40 @@ class TidyFixView(AuthenticatedAPIView):
                 to=_text(data.get("to")) or None,
                 parent_id=parent_id,
             )
+        )
+
+
+class TidyDateView(AuthenticatedAPIView):
+    def post(self, request, task_id: int):
+        data = request.data if isinstance(request.data, dict) else {}
+        target, day = _id(data.get("task_id")), _day(data.get("date"))
+        code, name = _text(data.get("code")), _text(data.get("field"))
+        if (
+            target is None
+            or day is None
+            or code not in TIDY_DATE_CODES
+            or name not in ("due_date", "start_date")
+        ):
+            return _bad_request()
+        return _answer(
+            lambda: tidy_fix.move_date(
+                request.user.id,
+                task_id,
+                code=code,
+                seen=_text(data.get("seen")),
+                target_id=target,
+                name=name,
+                to=day,
+                picked=data.get("picked") is True,
+                was=_day(data.get("was")),
+            )
+        )
+
+
+class TidyPlacesView(AuthenticatedAPIView):
+    def get(self, request, task_id: int):
+        return _answer(
+            lambda: tidy_fix.places(request.user.id, task_id, request.query_params.get("q", ""))
         )
 
 

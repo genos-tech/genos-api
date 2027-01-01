@@ -68,6 +68,9 @@ from origin.services.user_time import zone_for_user_id
 
 log = logging.getLogger(__name__)
 
+#: Where a tidy report's "Keep" comes from (MIP-4100): see `Prefs.kept`.
+SOURCE_TIDY = "tidy"
+
 purge = purge_for_user
 
 
@@ -180,14 +183,18 @@ class Prefs:
     """What the caller set for one team: `marks` (`task_id -> mark`), `levels`
     (`signal -> level name`, only those that differ from the default) and `info` (`task_id ->
     (sig, ts)`: the task's state signature and the time when the member answered, MIP-1211;
-    `sig` is None on a mark made before)."""
+    `sig` is None on a mark made before). `kept` are the "not important" marks that are only a
+    tidy report's "Keep": reports hold them back until the task changes, and no ranking leaves
+    the task out for them (MIP-4100)."""
 
     def __init__(
         self,
         marks: dict[int, str],
         levels: dict[str, str],
         info: dict[int, tuple[str | None, datetime]] | None = None,
+        kept: frozenset[int] = frozenset(),
     ):
+        self.kept = kept
         self.marks = marks
         self.levels = levels
         self.info = info or {}
@@ -220,13 +227,16 @@ def load(ctx: ToolContext) -> Prefs:
     me, team = str(ctx.user_id), str(ctx.team_id)
     marks: dict[int, str] = {}
     info: dict[int, tuple[str | None, datetime]] = {}
-    for task_id, mark, sig, ts in MemberImportanceMark.objects.filter(
+    kept = set()
+    for task_id, mark, sig, ts, source in MemberImportanceMark.objects.filter(
         user_id=me, team_id=team, mark__in=ALL_MARKS
-    ).values_list("task_id", "mark", "sig", "ts"):
+    ).values_list("task_id", "mark", "sig", "ts", "source"):
         marks[task_id] = mark
         info[task_id] = (sig, ts)
+        if mark == MARK_NOT_IMPORTANT and source == SOURCE_TIDY:
+            kept.add(task_id)
     row = MemberImportanceTuning.objects.filter(user_id=me, team_id=team).first()
-    return Prefs(marks, clean_levels(row.weights) if row else {}, info)
+    return Prefs(marks, clean_levels(row.weights) if row else {}, info, frozenset(kept))
 
 
 def _lock_enabled_member(ctx: ToolContext) -> None:
@@ -279,7 +289,15 @@ def set_mark(
     with transaction.atomic():
         _lock_enabled_member(ctx)
         mine = MemberImportanceMark.objects.filter(user_id=me, team_id=team)
-        previous = mine.filter(task_id=task_id).values_list("mark", flat=True).first()
+        previous, came_from = mine.filter(task_id=task_id).values_list(
+            "mark", "source"
+        ).first() or (
+            None,
+            None,
+        )
+        kept_as = source if source in (*MARK_SOURCES, SOURCE_TIDY) else None
+        if kept_as == SOURCE_TIDY and mark == previous == MARK_NOT_IMPORTANT:
+            kept_as = came_from  # "Keep" never softens a "not important" the member said
         if mark == "clear":
             mine.filter(task_id=task_id).delete()
         else:
@@ -295,7 +313,7 @@ def set_mark(
                     "mark": mark,
                     "ts": now,
                     "sig": sig,
-                    "source": source if source in MARK_SOURCES else None,
+                    "source": kept_as,
                 },
             )
     return {
@@ -600,7 +618,7 @@ def rank(
             candidates[task_id] = task
     scored = []
     for task_id, task in candidates.items():
-        if prefs.marks.get(task_id) == MARK_NOT_IMPORTANT:
+        if prefs.marks.get(task_id) == MARK_NOT_IMPORTANT and task_id not in prefs.kept:
             continue
         counts = week.kinds.get(task_id) if week else None
         series = (effective_series(week.daily.get(task_id), prefs) if week else None) or (
@@ -744,13 +762,14 @@ def shaped(
 
 def excluded(prefs: Prefs) -> set[int]:
     """The tasks the member marked not important: never a top item, in either ranking."""
-    return {task_id for task_id, mark in prefs.marks.items() if mark == MARK_NOT_IMPORTANT}
+    marks = prefs.marks.items()
+    return {task_id for task_id, mark in marks if mark == MARK_NOT_IMPORTANT} - prefs.kept
 
 
 def briefing_block(prefs: Prefs, found: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The briefing's additive `importance` key: what is offered, and how much the member has
     set. None when there is nothing to say."""
-    marked = sum(1 for m in prefs.marks.values() if m == MARK_NOT_IMPORTANT)
+    marked = len(excluded(prefs))
     if not (found or marked or prefs.tuned):
         return None
     return {"suggestions": found, "marked_not_important": marked, "tuned": prefs.tuned}

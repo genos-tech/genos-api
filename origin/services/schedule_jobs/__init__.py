@@ -86,18 +86,23 @@ EMOJI = {
     "new_members": "🆕",
     "top": "🏆",
     "chats": "🗨️",
-    # What can be tidied (MIP-4097): the two lists, then one count per rule.
-    "tidy_first": "🧹",
-    "tidy_rest": "📋",
-    "tidy_same": "👯",
-    "tidy_status": "🚦",
-    "tidy_dates": "📅",
-    "tidy_quiet": "💤",
-    "tidy_no_place": "🧭",
+    # What can be tidied (MIP-4097, MIP-4100): one section per question a line asks.
+    "tidy_q_under_finished": "🚦",
+    "tidy_q_still_needed": "💤",
+    "tidy_q_in_progress": "⏳",
+    "tidy_q_nothing_blocks": "🔓",
+    "tidy_q_still_waits": "🚧",
+    "tidy_q_all_done": "🎉",
+    "tidy_q_due_after_milestone": "📅",
+    "tidy_q_dates": "🗓️",
+    "tidy_q_same": "👯",
+    "tidy_q_no_place": "🧭",
 }
 # Which rule put a line in a tidy report (`services/project_tidy.RULES`).
 TIDY_RULES = ("same", "status", "dates", "quiet", "no_place")
 # What a tidy report's line can be fixed for with one press (`services/tidy_fix.py`).
+#: The lines whose two answers move one of two dates.
+TIDY_DATE_CODES = ("due_before_start", "due_after_milestone", "due_before_blocker")
 TIDY_FIX_CODES = (
     "same",
     "under_finished",
@@ -105,6 +110,21 @@ TIDY_FIX_CODES = (
     "still_waits",
     "all_done",
     "quiet",
+    "still_needed",
+    "no_place",
+    *TIDY_DATE_CODES,
+)
+#: The questions, in the order a report asks them (`tidy_check.group_of`); each is a section.
+TIDY_GROUPS = (
+    "under_finished",
+    "still_needed",
+    "in_progress",
+    "nothing_blocks",
+    "still_waits",
+    "all_done",
+    "due_after_milestone",
+    "dates",
+    "same",
     "no_place",
 )
 
@@ -135,11 +155,24 @@ class ReportFixParent(TypedDict):
     title: str
 
 
+class ReportMove(TypedDict):
+    """One of the two date answers of a line: whose date moves (`who`: task, start, due, other or
+    milestone), which one, and to when. `to` is "" when the person picks the day."""
+
+    who: str
+    task_id: int
+    display_id: str
+    field: str
+    to: str
+    owner: NotRequired[str]
+
+
 class ReportFix(TypedDict):
-    """The button of a tidy report's line (MIP-4100, `services/tidy_fix.py`). `seen` is what the
-    task looked like then (`project_tidy.stamp`), `other_seen` the second task of a pair, `to` the
-    status the button sets, `parent` the place it offers, `owner` the assignee's name when that is
-    somebody else than the reader."""
+    """What the two answers of a tidy report's line need (MIP-4100, `services/tidy_fix.py`).
+    `seen` is what the task looked like then (`project_tidy.stamp`), `other_seen` the second task
+    of a pair, `to` the status the first answer sets, `parent` the place it offers, `owner` the
+    assignee's name when that is somebody else than the reader, `below` how many open tasks are
+    directly under the task, `milestone` that it cannot be moved, `moves` the two date answers."""
 
     code: str
     seen: str
@@ -147,6 +180,9 @@ class ReportFix(TypedDict):
     to: NotRequired[str]
     parent: NotRequired[ReportFixParent]
     owner: NotRequired[str]
+    below: NotRequired[int]
+    milestone: NotRequired[bool]
+    moves: NotRequired[list[ReportMove]]
 
 
 class ReportItem(TypedDict):
@@ -187,6 +223,8 @@ class ReportSection(TypedDict):
     items: list[ReportItem]
     # What the section is, from `EMOJI`: the card picks the icon from it (MIP-1208).
     key: NotRequired[str]
+    # How many lines it has when `items` lists only some of them (a tidy report's question).
+    total: NotRequired[int]
 
 
 class Report(TypedDict):

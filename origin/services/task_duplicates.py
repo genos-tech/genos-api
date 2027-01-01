@@ -19,6 +19,8 @@ The rule, on two titles:
    run's words would; hiragana is grammar here and is left out.
 2. Two numbers that differ ("Release 1.4" / "Release 1.5") are two jobs, and so are two kinds of
    work ("Add X" / "Fix X" / "Remove X", "X" / "tests for X") and two opposites (import / export).
+   So is a numbered follow-up and the one before it ("Follow-ups 3" / "Follow-ups", "Phase 2" /
+   "Phase 1"): a title with no number in its series is the first of it.
 3. What is shared must be at least `MIN_SHARED` words' worth, and must cover `MIN_SCORE` of the two
    titles (weighted Dice). The bar is `MIN_SCORE_SWAP` when EACH title has a word the other lacks
    ("settings screen" / "calendar screen", a swap), and when little is shared at all.
@@ -73,6 +75,25 @@ SCAN_LIMIT = 1500
 _PROBES_PER_TITLE = 6
 
 _NUMBER = re.compile(r"\d+(?:\.\d+)*")
+#: Which one of a series a title is: "Phase 2", "Part 3", "第2弾", "フェーズ2", "その2".
+_SERIES_WORD = re.compile(
+    r"(?:\b(?:phase|part|step|round|stage|batch|wave|volume|vol|sprint|week|iteration|chapter)"
+    r"[ .#]*|フェーズ *|パート *|ステップ *|ラウンド *|その *|第 *)(\d{1,3})(?![\d.])"
+)
+#: The same said by a small number that ends the title: "Follow-ups 3", "フォローアップ（2）",
+#: "Secretary v2". Never the end of a version ("1.4"), a date ("12/27") or a code ("Q3").
+_SERIES_END = re.compile(
+    r"(?:(?<=[^\W\d_] )|(?<=[^\W\d_] #)|(?<=[(（\[「【])|(?<= v)|(?<=[ぁ-ヿ㐀-鿿]))"
+    r"(\d{1,2})[\s)\]」』）】.。!！?？]*$"
+)
+#: A small number after one of these is a release or a day, not a place in a series.
+_NUMBERED_NAMES = frozenset(
+    "jan january feb february mar march apr april may jun june jul july aug august sep sept "
+    "september oct october nov november dec december ios ipados macos android windows watchos "
+    "ubuntu debian python node django react java postgres".split()
+)
+#: A bigger number at the end is a version or a year, not a place in a series.
+_SERIES_MOST = 20
 _KATAKANA = r"ァ-ヺー"
 _KANJI = r"㐀-鿿豈-﫿々"
 _HANGUL = r"가-힯"
@@ -151,6 +172,8 @@ class TitleKey:
     weights: dict[str, float]
     total: float
     numbers: frozenset[str]
+    #: Which one of a numbered series the title names; 1 when it names none.
+    series: int
     intents: frozenset[str]
     about: frozenset[str]
     #: (pair number, side) for each of `_OPPOSITES` the title holds.
@@ -202,6 +225,18 @@ def _read(title: str) -> str:
     return text
 
 
+def _series(text: str) -> int:
+    if not any(c.isdigit() for c in text):
+        return 1
+    if named := _SERIES_WORD.search(text):
+        return int(named[1])
+    if (end := _SERIES_END.search(text)) and 1 <= int(end[1]) <= _SERIES_MOST:
+        before = text[: end.start(1)].split()
+        if not before or before[-1].strip("#([").lower() not in _NUMBERED_NAMES:
+            return int(end[1])
+    return 1
+
+
 def title_key(title: str) -> TitleKey:
     text = _read(title)
 
@@ -233,6 +268,7 @@ def title_key(title: str) -> TitleKey:
         weights=weights,
         total=sum(weights.values()),
         numbers=frozenset(_NUMBER.findall(text)),
+        series=_series(text),
         intents=frozenset(found_intents),
         about=frozenset(found_about),
         sides=frozenset(
@@ -247,9 +283,10 @@ def title_key(title: str) -> TitleKey:
 
 def different_jobs(a: TitleKey, b: TitleKey) -> bool:
     """Something in the two titles says they are two jobs, however alike the rest is: other
-    numbers, a thing and its tests, add and remove, import and export."""
+    numbers, two places in a series, a thing and its tests, add and remove, import and export."""
     return bool(
         (a.numbers and b.numbers and a.numbers != b.numbers)
+        or a.series != b.series
         or a.about != b.about
         or (a.intents and b.intents and not (a.intents & b.intents))
         or ("remove" in a.intents) != ("remove" in b.intents)

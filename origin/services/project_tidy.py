@@ -3,7 +3,8 @@ changed: each finding is a sentence and the tasks it is about.
 
 The rules, each on work that is still open (a task under a finished parent reads as finished):
 
-  * `same`      two tasks (or two milestones) that are very likely the same work, by
+  * `same`      two tasks that are very likely the same work (never two milestones: there is
+                nothing to press for them), by
                 `task_duplicates.same_work`, and by the stored meaning values when
                 `TIDY_MEANING_MIN_SCORE` is set (`tidy_meaning`). One of the two may have been closed
                 in the last `CLOSED_DAYS` days, if the open one was made after that: of two that
@@ -270,7 +271,7 @@ def _same(
 
     def counts(new: int, old: int) -> bool:
         a, b = by_id[new], by_id[old]
-        if a.project_id != b.project_id or a.is_milestone != b.is_milestone:
+        if a.project_id != b.project_id or a.is_milestone or b.is_milestone:
             return False
         for one, other in ((a, b), (b, a)):
             if one.task_id not in open_ids and (
@@ -330,9 +331,8 @@ def status_rules(
     for row in rows:
         if verdict := verdicts.get(row.task_id):
             if verdict.status != "Deleted" and (above := names.get(verdict.ancestor_id)):
-                found.append(
-                    Finding(STATUS, "under_finished", row, above, {"status": verdict.status})
-                )
+                values = {"status": verdict.status, "below": open_below(children, row.task_id)}
+                found.append(Finding(STATUS, "under_finished", row, above, values))
             continue
         waiting = waits.get(row.task_id, [])
         if row.status == "Blocked" and not waiting:
@@ -359,6 +359,12 @@ def status_rules(
         )
         found = [f for f in found if f.code != "all_done" or f.task.task_id not in still]
     return found
+
+
+def open_below(children: dict[int, list[tuple]], task_id: int) -> int:
+    """How many tasks directly under this one are still open: closing or rejecting it makes them
+    read as finished too, so the button asks first."""
+    return sum(1 for c in children.get(task_id, ()) if c[4] not in (*FINISHED_STATUSES, "Deleted"))
 
 
 def children_of(tree: list[tuple]) -> dict[int, list[tuple]]:
@@ -403,7 +409,9 @@ def _dates(
     return found
 
 
-def _quiet(rows: list[Row], *, today: date, now: datetime) -> list[Finding]:
+def _quiet(
+    rows: list[Row], children: dict[int, list[tuple]], *, today: date, now: datetime
+) -> list[Finding]:
     found = []
     for row in rows:
         limit = {"WIP": QUIET_WIP_DAYS, "Open": QUIET_DAYS, "Pending": QUIET_DAYS}.get(row.status)
@@ -411,7 +419,8 @@ def _quiet(rows: list[Row], *, today: date, now: datetime) -> list[Finding]:
             continue
         days = (now - row.last_activity).days
         if days >= limit:
-            found.append(Finding(QUIET, "quiet", row, None, {"n": days}))
+            values = {"n": days, "below": open_below(children, row.task_id)}
+            found.append(Finding(QUIET, "quiet", row, None, values))
     return found
 
 
@@ -487,9 +496,16 @@ def check(
         for values in TaskMaster.objects.filter(task_id__in=under).values_list(*_FIELDS)
     }
 
+    # A closed task that reads as rejected cannot be the one kept: "Compare" would refuse it.
+    closed = [
+        r
+        for r in rows
+        if r.status == "Closed"
+        and (verdicts.get(r.task_id) is None or verdicts[r.task_id].status == "Closed")
+    ]
     parts = (
         _same(
-            [r for r in rows if r.task_id in working_ids or r.status == "Closed"],
+            [*working, *closed],
             working_ids,
             parent_links(tree),
             closed_at,
@@ -510,7 +526,7 @@ def check(
             waits=waits,
             milestones={r.milestone_id: r for r in working if r.is_milestone and r.milestone_id},
         ),
-        _quiet(working, today=today, now=now),
+        _quiet(working, children, today=today, now=now),
         _no_place(working, children, all_waits),
     )
     findings, named = [], set()

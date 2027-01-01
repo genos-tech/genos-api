@@ -1068,7 +1068,9 @@ REGISTRY = {
     # is signed and bound to the person who pressed.
     "origin.views.task.tidy_views.TaskSameAsView": checked("tidy_fix"),
     "origin.views.task.tidy_views.TidyCardView": checked("is_project_member"),
+    "origin.views.task.tidy_views.TidyDateView": checked("tidy_fix"),
     "origin.views.task.tidy_views.TidyFixView": checked("tidy_fix"),
+    "origin.views.task.tidy_views.TidyPlacesView": checked("tidy_fix"),
     "origin.views.task.tidy_views.TidyUndoView": checked("tidy_fix"),
     # views.task.task_delivery_views
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(

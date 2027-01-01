@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from origin.middleware.current_user import clear_current_user, set_current_user
+from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
 from origin.tests.test_tidy_check import TidyBase
@@ -96,6 +97,16 @@ class TestTheCard(TidyBase):
         self.assertEqual(listed["tidy"]["total"], 2)
         self.assertEqual({i["fix"]["code"] for i in lines}, {"nothing_blocks", "same"})
         self.assertIsNone(data["before"])
+        # What the member's last weekly report about this project counted.
+        InboxItems.objects.create(
+            sender=self.user,
+            receiver=self.user,
+            team=self.team,
+            item_type=ITEM_TYPE_GENOS_REPORT,
+            item_body={"tidy": {"total": 5, "project": {"id": self.pid}}},
+            item_optionals={"job": "tidy_check"},
+        )
+        self.assertEqual(self.get().data["before"], 5)
 
     def test_work_logged_already_finished_counts_as_closed(self):
         self.make_task("Wrote it down afterwards", status="Closed")

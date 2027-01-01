@@ -54,7 +54,9 @@ from origin.views.task.tidy_views import (
     TaskNotSameView,
     TaskSameAsView,
     TidyCardView,
+    TidyDateView,
     TidyFixView,
+    TidyPlacesView,
     TidyUndoView,
 )
 
@@ -99,6 +101,12 @@ urlpatterns = [
         name="task_not_same",
     ),
     path("api/v2/task/<int:task_id>/tidy-fix/", TidyFixView.as_view(), name="task_tidy_fix"),
+    path("api/v2/task/<int:task_id>/tidy-date/", TidyDateView.as_view(), name="task_tidy_date"),
+    path(
+        "api/v2/task/<int:task_id>/tidy-places/",
+        TidyPlacesView.as_view(),
+        name="task_tidy_places",
+    ),
     path(
         "api/v2/task/<int:task_id>/same-as/<int:other_id>/",
         TaskSameAsView.as_view(),
