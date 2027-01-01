@@ -97,6 +97,16 @@ EMOJI = {
 }
 # Which rule put a line in a tidy report (`services/project_tidy.RULES`).
 TIDY_RULES = ("same", "status", "dates", "quiet", "no_place")
+# What a tidy report's line can be fixed for with one press (`services/tidy_fix.py`).
+TIDY_FIX_CODES = (
+    "same",
+    "under_finished",
+    "nothing_blocks",
+    "still_waits",
+    "all_done",
+    "quiet",
+    "no_place",
+)
 
 
 class ReportStat(TypedDict):
@@ -117,6 +127,26 @@ class ReportOther(TypedDict):
     status: str
     link: str
     custom_status_id: NotRequired[int]
+
+
+class ReportFixParent(TypedDict):
+    task_id: int
+    display_id: str
+    title: str
+
+
+class ReportFix(TypedDict):
+    """The button of a tidy report's line (MIP-4100, `services/tidy_fix.py`). `seen` is what the
+    task looked like then (`project_tidy.stamp`), `other_seen` the second task of a pair, `to` the
+    status the button sets, `parent` the place it offers, `owner` the assignee's name when that is
+    somebody else than the reader."""
+
+    code: str
+    seen: str
+    other_seen: NotRequired[str]
+    to: NotRequired[str]
+    parent: NotRequired[ReportFixParent]
+    owner: NotRequired[str]
 
 
 class ReportItem(TypedDict):
@@ -149,6 +179,7 @@ class ReportItem(TypedDict):
     # tasks that look like the same work the second one. The card then offers "Not the same".
     tidy: NotRequired[str]
     other: NotRequired[ReportOther]
+    fix: NotRequired[ReportFix]
 
 
 class ReportSection(TypedDict):

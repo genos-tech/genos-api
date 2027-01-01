@@ -23,12 +23,13 @@ from django.conf import settings
 from django.utils import timezone
 
 from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT, InboxItems
+from origin.models.common.user_models import CustomUser
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.label_acl import LabelAccess
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.project_scope import member_or_owned_projects
 from origin.services import project_tidy, report_memory, report_words
-from origin.services.project_tidy import RULES, SAME, Finding
+from origin.services.project_tidy import RULES, SAME, Finding, stamp
 from origin.services.report_words import Words
 from origin.services.schedule_jobs import SHARED_KEY, Job, Report, ReportItem, register_job
 from origin.services.schedule_jobs.report_kit import Links, clip, in_order, more
@@ -106,7 +107,40 @@ def _said(finding: Finding, words: Words, name_of) -> str:
     return words(f"tidy_{finding.code}", **values)
 
 
-def _last_total(ctx: ToolContext, project_id: int | None) -> int | None:
+#: The status a line's button sets, by the sentence of the line (`under_finished` takes the
+#: status of what is above).
+_FIX_TO = {"nothing_blocks": "Open", "still_waits": "Blocked", "all_done": "Closed"}
+
+
+def _fix(finding: Finding, readable: dict[int, Any]) -> dict[str, Any] | None:
+    """The one press that fixes this line (MIP-4100), or None: dates, a task that waits quietly,
+    one with no place to offer and two milestones are fixed in the task itself."""
+    task, other = finding.task, finding.other
+    out: dict[str, Any] = {"code": finding.code, "seen": stamp(task)}
+    if finding.rule == SAME:
+        if task.is_milestone:
+            return None
+        return {**out, "code": "same", "other_seen": stamp(other)}
+    if finding.code == "under_finished":
+        to = finding.values["status"]
+    elif finding.code == "quiet":
+        to = "Open" if task.status == "WIP" else None
+    elif finding.code == "no_place":
+        if other is None:
+            return None
+        parent = readable[other.task_id]
+        out["parent"] = {
+            "task_id": parent.task_id,
+            "display_id": parent.display_id,
+            "title": parent.title or "",
+        }
+        return out
+    else:
+        to = _FIX_TO.get(finding.code)
+    return {**out, "to": to} if to else None
+
+
+def last_total(ctx: ToolContext, project_id: int | None) -> int | None:
     """How many things the member's last report about the same projects counted."""
     rows = InboxItems.objects.filter(
         receiver_id=ctx.user_id,
@@ -141,17 +175,13 @@ def _answered(ctx: ToolContext, tasks: dict[int, Any], today: date, now) -> tupl
     }, True
 
 
-def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
-    if not project_tidy.enabled():
-        raise _public("The tidy check is not available right now.")
-    shared = bool(params.get(SHARED_KEY))
-    project_id = params.get("project_id")
-    projects, to_check = _projects(ctx, project_id)
-    words = report_words.owner(ctx.user_id)
-    now = timezone.now()
-    today = now.astimezone(zone_for_user_id(ctx.user_id)).date()
-
-    check = project_tidy.check(to_check, str(ctx.team_id), today=today, now=now)
+def found(
+    ctx: ToolContext, project_ids: list[int], *, today: date, now, shared: bool = False
+) -> tuple[project_tidy.Check, dict[int, Any], list[Finding], bool]:
+    """What a report to this member lists and counts: the check, the tasks of it they may read, the
+    findings, and whether they can answer a line. The Project tab's card counts the same
+    (MIP-4099)."""
+    check = project_tidy.check(project_ids, str(ctx.team_id), today=today, now=now)
     readable = LabelAccess(ctx).tasks(
         {f.task.task_id for f in check.findings}
         | {f.other.task_id for f in check.findings if f.other},
@@ -166,6 +196,22 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         and (f.other is None or f.other.task_id in readable)
         and (f.rule == SAME or f.task.task_id not in held)
     ]
+    return check, readable, findings, can_answer
+
+
+def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
+    if not project_tidy.enabled():
+        raise _public("The tidy check is not available right now.")
+    shared = bool(params.get(SHARED_KEY))
+    project_id = params.get("project_id")
+    projects, to_check = _projects(ctx, project_id)
+    words = report_words.owner(ctx.user_id)
+    now = timezone.now()
+    today = now.astimezone(zone_for_user_id(ctx.user_id)).date()
+
+    check, readable, findings, can_answer = found(
+        ctx, to_check, today=today, now=now, shared=shared
+    )
     ordered = _in_turn(findings, "" if shared else str(ctx.user_id))
     first, rest = ordered[:FIRST], ordered[FIRST:]
     if len(projects) > 1:
@@ -188,6 +234,20 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         ).values_list("task_id", "custom_status_id")
     )
 
+    # No button in a chat: it is drawn for one reader, and names whose task it is.
+    fixes = {} if shared else {f.task.task_id: fix for f in listed if (fix := _fix(f, readable))}
+    viewer = str(ctx.user_id)
+    owners = {
+        f.task.task_id: f.task.assignee_id
+        for f in listed
+        if f.task.task_id in fixes and str(f.task.assignee_id or viewer) != viewer
+    }
+    names = dict(
+        CustomUser.objects.filter(id__in=set(owners.values())).values_list("id", "username")
+    )
+    for task_id, owner in owners.items():
+        fixes[task_id]["owner"] = names.get(owner) or ""
+
     def line(finding: Finding) -> ReportItem:
         said = _said(finding, words, name_of)
         task = readable[finding.task.task_id]
@@ -196,6 +256,8 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
             f"{task.display_id} · {task.title or words('untitled')}: {said}", task.task_id, said
         )
         out["tidy"] = finding.rule
+        if fix := fixes.get(finding.task.task_id):
+            out["fix"] = fix
         if finding.rule == SAME:
             other = readable[finding.other.task_id]
             out["other"] = {
@@ -218,7 +280,7 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     said = words("tidy_total", n=total) if total else words("tidy_none")
     # A chat gets no Inbox item to compare with, and the owner's own report leaves out what they
     # answered: another count.
-    before = None if shared else _last_total(ctx, project_id)
+    before = None if shared else last_total(ctx, project_id)
     if total and before is not None and before != total:
         key = "tidy_fewer" if total < before else "tidy_more"
         said = f"{said} {words(key, n=abs(total - before))}"

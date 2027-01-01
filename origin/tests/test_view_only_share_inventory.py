@@ -23,6 +23,9 @@ VERBS = ("post", "put", "patch", "delete")
 GUARDED_BELOW = {
     "task_repeat_views.TaskRepeatView put patch delete": "_refusal calls archived_task_response",
     "tidy_views.TaskNotSameView post delete": "_write calls archived_task_response",
+    "tidy_views.TaskSameAsView post": "tidy_fix._open_to calls archived_task_response",
+    "tidy_views.TidyFixView post": "tidy_fix._open_to calls archived_task_response",
+    "tidy_views.TidyUndoView post": "tidy_fix._open_to calls archived_task_response",
     "sprint_views.SprintView post patch delete": "sprint_manage calls ensure_project_writable",
     "task_import_views.TaskImportPreviewView post": "_project_for_write",
     "task_import_views.TaskImportView post": "_project_for_write",

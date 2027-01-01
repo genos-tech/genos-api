@@ -1062,6 +1062,12 @@ REGISTRY = {
     "origin.views.task.task_repeat_views.TaskRepeatView": checked("can_access_task"),
     "origin.views.task.task_title_hint_views.TaskTitleHintView": checked("is_project_member"),
     "origin.views.task.tidy_views.TaskNotSameView": checked("can_access_task"),
+    # MIP-4100: `services.tidy_fix` runs `can_access_task` on every task it touches; Undo's token
+    # is signed and bound to the person who pressed.
+    "origin.views.task.tidy_views.TaskSameAsView": checked("tidy_fix"),
+    "origin.views.task.tidy_views.TidyCardView": checked("is_project_member"),
+    "origin.views.task.tidy_views.TidyFixView": checked("tidy_fix"),
+    "origin.views.task.tidy_views.TidyUndoView": checked("tidy_fix"),
     # views.task.task_delivery_views
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
         "only the caller's own open questions (decider = request.user)"
