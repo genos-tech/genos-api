@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
+from importlib import import_module
 from unittest import mock
 
+from django.db import connection
 from django.utils import timezone
 
 from origin.models.chat.todo_models import ToDoItem, ToDoItemReminder
@@ -373,6 +375,32 @@ class TickedLineTests(Base):
 
     def _read(self):
         return self._ok("get_task", {"task_id": self.waits.task_id})
+
+    def test_the_lookup_uses_the_indexes_of_the_migration(self):
+        """The query must repeat the indexed expression, or every recent note is read again
+        (MIP-4288)."""
+        migration = import_module("origin.migrations.0365_note_task_chip_ids_idx")
+        self.assertEqual(
+            checklist_ticks.CHIP_TASK_IDS_SQL.format(column="x"),
+            migration.CHIP_TASK_IDS.format(column="x"),
+        )
+        for name, table in migration.INDEXES:
+            ids = checklist_ticks.CHIP_TASK_IDS_SQL.format(column=f'"{table}"."body"')
+            with self.subTest(table=table), connection.cursor() as cursor:
+                cursor.execute("SET LOCAL enable_seqscan = off")
+                cursor.execute(
+                    f'EXPLAIN SELECT 1 FROM "{table}" WHERE {ids} @> %s::jsonb', ['["1"]']
+                )
+                self.assertIn(name, "\n".join(row[0] for row in cursor.fetchall()))
+
+    def test_a_chip_that_holds_the_id_as_a_number_is_found_too(self):
+        before, after = _line("a", self.waits), _line("a", self.waits, ticked=True)
+        for line in (before, after):
+            line["content"][1]["props"]["taskId"] = self.waits.task_id
+        self._save(before, person=False)
+        self._save(after)
+        (row,) = self._read()["ticked_lines"]
+        self.assertTrue(row["ticked"])
 
     def test_a_tick_by_a_person_is_shown_with_who_and_when(self):
         self._save(_line("a", self.waits), person=False)

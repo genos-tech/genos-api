@@ -14,11 +14,10 @@ note makes new ids, and a person may reword the line they tick.
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any
 
-from django.db.models import TextField
-from django.db.models.functions import Cast
 from django.utils import timezone
 
 from origin.models.note.personal_note_models import PersonalNoteMaster
@@ -39,6 +38,11 @@ MAX_VERSIONS = 30
 _LINE_CHARS = 200
 _UNDER_CHARS = 300
 _NOTE_TYPES = {"task": NOTE_TYPE_TASK, "personal": NOTE_TYPE_PERSONAL}
+#: The task ids of a body's `#` chips: the expression the indexes of migration 0365 hold. If the
+#: two drift, the indexes are no longer used and every recent note of the team is read again.
+CHIP_TASK_IDS_SQL = (
+    """jsonb_path_query_array({column}, '$.** ? (@.type == "hashTask").props.taskId'::jsonpath)"""
+)
 
 
 def _inline_text(content: Any) -> str:
@@ -139,13 +143,15 @@ def _candidates(task, user_id: str, team_id: str, since) -> list[tuple[str, dict
     loaded, so notes of other people never crowd theirs out."""
     from origin.views.note.task_note_views import _accessible_task_notes_q  # noqa: PLC0415
 
-    chip = f'"taskId": "{task.task_id}"'
-
     def with_chip(queryset):
+        ids = CHIP_TASK_IDS_SQL.format(column=f'"{queryset.model._meta.db_table}"."body"')
+        # A chip holds the id as text or as a number, by the app that wrote it.
         return (
             queryset.filter(team=team_id, ts_updated_at__gte=since)
-            .annotate(body_as_text=Cast("body", TextField()))
-            .filter(body_as_text__contains=chip)
+            .extra(
+                where=[f"({ids} @> %s::jsonb OR {ids} @> %s::jsonb)"],
+                params=[json.dumps([str(task.task_id)]), json.dumps([int(task.task_id)])],
+            )
             .order_by("-ts_updated_at")
         )
 
