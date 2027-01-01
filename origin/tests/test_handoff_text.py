@@ -161,6 +161,26 @@ class ParseTests(SimpleTestCase):
         ):
             handoff_text.parse(handoff_text.plain(piece * 40_000), ("Sam",))
             handoff_text.check_date({"next": piece * 2_000})
+        # A long run of spaces after anything a pattern starts with.
+        for start in (
+            "**who",
+            "**who,",
+            "who,",
+            "- who",
+            "**Sam,",
+            "**@x,",
+            "**who (",
+            "## why",
+            "hand-off",
+            "**hand-off",
+            "hand-off for x",
+            "Status: a",
+            "check",
+        ):
+            text = handoff_text.plain(start + " " * 40_000 + "x")
+            handoff_text.parse(text, ("Sam",))
+            handoff_text.is_titled(text)
+            handoff_text.check_date({}, text)
         self.assertLess(time.monotonic() - started, 5)
 
 
@@ -220,8 +240,10 @@ class ShapeTests(SimpleTestCase):
             "**Hand-off, 2030-01-01 (agent b).** Nothing changed since the last one.",
             "## Hand-off\n\nThe poster is at the printer.",
             "**Newer hand-off** (agent b): use the other order.",
-            "Handover: Sam has the keys.",
-            "引き継ぎ：ポスターは印刷中です。",
+            "**Hand-off to Sam:** the keys are in the drawer.",
+            "Hand-off for Sam\n\nMerge it.",
+            "Handover, 2030-01-01: Sam has the keys.",
+            "**引き継ぎ**：ポスターは印刷中です。",
         ):
             with self.subTest(text=text):
                 self.assertTrue(handoff_text.is_titled(read(text)[1]))
@@ -233,6 +255,10 @@ class ShapeTests(SimpleTestCase):
             "Hand-off rules are fixed and tested.",
             "Hand-off note updated with the new price.",
             "The hand-off above stands.",
+            "Hand-off (above) still stands, no change.",
+            "Hand-off note, see above, looks good to me.",
+            "Handoff - the button is broken on Safari.",
+            "Hand-off: parser fixed, all tests pass.",
             "Hand-offs are read by rules now.",
             "Status: WIP → Pending: Hand-off: see the next comment.",
         ):
@@ -247,9 +273,20 @@ class ShapeTests(SimpleTestCase):
             "**Merged by the master session:** all good. **When:** 2030-01-02.",
             "Sam: can you look? When: whenever.",
             "**Then** we waited. **Who** knows.",
+            "**Sam:** approved the copy.\n\n**Next:** I print it.",
+            "**@Sam:** thanks!\n\n**Waiting for:** nothing.",
+            "**What:** fixed it\n\n**Why:** tabs broke it\n\nNext, I ran the checks: all pass.",
         ):
             with self.subTest(text=text):
                 self.assertEqual(read(text)[0], {})
+
+    def test_a_mention_of_two_words_and_a_name_with_an_honorific(self):
+        for name, text in (
+            ("Sam Lee", "**@Sam Lee:** try it.\n\n**When:** 2030-01-02."),
+            ("田中", "**田中さん:** 確認する。\n\n**いつ:** 2030-01-02"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn("who", read(text, (name,))[0])
 
     def test_a_name_that_is_a_label_word_stays_a_label(self):
         slots, _ = read("**Who:** Sam. **Next:** the order.\n\n**When:** Friday.", ("Next",))
@@ -279,6 +316,14 @@ class CheckDateTests(SimpleTestCase):
         self.assertEqual(found.on, date(2030, 1, 9))
         self.assertIsNone(handoff_text.check_date({"next": "ship what was built 2029-01-01."}))
         found = handoff_text.check_date({}, "Nothing new. Check again 2030-01-12.")
+        self.assertEqual(found.on, date(2030, 1, 12))
+
+    def test_the_latest_named_date_and_none_from_why(self):
+        found = handoff_text.check_date({"when": "check 2030-05-09 (was: check 2030-05-02)."})
+        self.assertEqual(found.on, date(2030, 5, 9))
+        slots = {"who": "Sam", "why": "I meant to check again 2030-12-01.", "next": "merge."}
+        self.assertIsNone(handoff_text.check_date(slots))
+        found = handoff_text.check_date({}, "Waits for Sam. Check again **2030-01-12**.")
         self.assertEqual(found.on, date(2030, 1, 12))
 
     def test_a_date_with_no_year_and_an_impossible_one_are_not_judged(self):

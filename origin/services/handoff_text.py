@@ -7,8 +7,11 @@ and the one who acts may be the label itself ("**Master session:** ..."). A labe
 it reads as a label: at the start of a line, in bold, or alone in a heading. The word "who" in a
 sentence is never one. Nothing is inferred: a point nobody labelled is missing.
 
-A comment whose first words are "Hand-off" is a hand-off whatever its labels: its writer said so,
-and it replaces the older ones.
+A comment that opens with "Hand-off" as a title (bold, a heading, dated or alone on its line) is a
+hand-off whatever its labels: its writer said so, and it replaces the older ones.
+
+No pattern may put two runs of spaces side by side: a comment full of spaces would then take
+minutes to read.
 """
 
 from __future__ import annotations
@@ -116,7 +119,10 @@ _NUMBER = r"(?:\d{1,2}[.)][ \t]*)?"
 _BULLET = r"(?:[-*+•][ \t]+)?"
 _LINE = r"^[ \t]*(?:>[ \t]*)?" + _BULLET + r"(?:#{1,6}[ \t]*)?" + _NUMBER
 # "Who, now:", "When (proposed):", "Who, at the release: Ken."
-_QUALIFIER = r"(?P<qual>[ \t]*\([^()\n]{1,60}\)|,[ \t]*[^:\n*.()]{1,60})?"
+_PAREN = r"[ \t]*\([^()\n]{1,60}\)"
+_QUALIFIER = rf"(?P<qual>{_PAREN}|,[ \t]{{0,3}}[^:\n*.() \t](?:[^:\n*.()]{{0,58}}[^:\n*.() \t])?)?"
+# On a line that is not bold, "Next, I ran the suite: ..." is a sentence.
+_PLAIN_QUALIFIER = rf"(?P<qual>{_PAREN}|,[ \t]{{0,3}}(?:for now|now|first|today|then|later))?"
 # What closes a bold label: "**Who:**", "**Who**:", or a bold run that goes on ("**Who: Sam.**").
 _BOLD_END = r"[ \t]*(?:[:.?。][ \t]*\*\*[ \t]*:?|\*\*[ \t]*:|:(?=[ \t]))"
 _PATTERNS = (
@@ -128,16 +134,17 @@ _PATTERNS = (
     ),
     # - Who: ...
     re.compile(
-        rf"{_LINE}(?P<word>{_WORDS}){_QUALIFIER}[ \t]*:(?!//)", re.IGNORECASE | re.MULTILINE
+        rf"{_LINE}(?P<word>{_WORDS}){_PLAIN_QUALIFIER}[ \t]*:(?!//)",
+        re.IGNORECASE | re.MULTILINE,
     ),
     # ## Why it waits
     re.compile(
-        rf"^[ \t]*#{{1,6}}[ \t]*{_NUMBER}(?:\*\*)?(?P<word>{_WORDS})(?:\*\*)?[ \t]*[.?]?[ \t]*$",
+        rf"^[ \t]*#{{1,6}}[ \t]*{_NUMBER}(?:\*\*)?(?P<word>{_WORDS})(?:\*\*)?(?:[ \t]*[.?])?[ \t]*$",
         re.IGNORECASE | re.MULTILINE,
     ),
     # **Why it stays open**, alone on its line
     re.compile(
-        rf"^[ \t]*\*\*[ \t]*{_NUMBER}(?P<word>{_WORDS})[ \t]*[.?]?[ \t]*\*\*[ \t]*$",
+        rf"^[ \t]*\*\*[ \t]*{_NUMBER}(?P<word>{_WORDS})(?:[ \t]*[.?])?[ \t]*\*\*[ \t]*$",
         re.IGNORECASE | re.MULTILINE,
     ),
 )
@@ -148,23 +155,29 @@ def _actor_pattern(names: tuple[str, ...]) -> re.Pattern:
     """A label that is the one who acts: "**Master session:** merge it", "**@Sam:** try it", or a
     member's name. Only in bold, at the start of a line or list item."""
     people = {n for n in names if len(n) > 1 and n.lower() not in _SLOTS_OF}
-    actors = "|".join(
-        [r"master session", r"@[\w.\-]{1,40}"]
-        + [re.escape(n) for n in sorted(people, key=len, reverse=True)]
-    )
+    # A mention reads as "@" and the name, which may be two words.
+    named = [rf"@?{re.escape(n)}" for n in sorted(people, key=len, reverse=True)]
+    actors = "|".join([r"master session", *named, r"@[\w.\-]{1,40}"])
     return re.compile(
         rf"^[ \t]*{_BULLET}{_NUMBER}\*\*[ \t]*{_NUMBER}"
-        rf"(?P<word>(?:then[ \t,]+)?(?:the[ \t]+)?(?:{actors})(?!\w)){_QUALIFIER}"
+        rf"(?P<word>(?:then[ \t,]+)?(?:the[ \t]+)?(?:{actors})(?:さん|さま|様|氏)?(?!\w)){_QUALIFIER}"
         r"[ \t]*(?::[ \t]*\*\*|\*\*[ \t]*:|:(?=[ \t]))",
         re.IGNORECASE | re.MULTILINE,
     )
 
 
-# The first words of a comment that calls itself a hand-off.
-_TITLE = re.compile(
-    r"\s*(?:#{1,6}[ \t]*)?(?:\*\*[ \t]*)?(?:(?:new|newer|updated|final|full|corrected)[ \t]+)?"
+# The first words of a comment that calls itself a hand-off. Plain words must be dated or stand
+# alone on their line: "Hand-off: the PR merged" and "Hand-off (above) still stands" are remarks.
+_HANDOFF = (
+    r"(?:(?:new|newer|updated|final|full|corrected)[ \t]+)?"
     r"(?:hand[- ]?(?:off|over)|引き継ぎ|引継ぎ)(?:[ \t]+(?:update|comment|note))?"
-    r"[ \t]*(?=[,:(.。—–\d]|-[ \t]|\*\*|\n|$)",
+    r"(?:[ \t]+(?:for|to)[ \t]+@?[\w.\-]{1,40}(?:[ \t]+[\w\-]{1,40})?)?"
+)
+_TITLE = re.compile(
+    rf"\s*(?:(?:#{{1,6}}[ \t]*(?:\*\*[ \t]*)?|\*\*[ \t]*){_HANDOFF}"
+    r"[ \t]*(?=[,:(.。—–\d]|-[ \t]|\*\*|\n|$)"
+    rf"|{_HANDOFF}[ \t]*(?:[,(:—–-][ \t]*)?(?=20\d\d-)"
+    rf"|{_HANDOFF}[ \t]*(?:[.:。][ \t]*)?(?=\n|$))",
     re.IGNORECASE,
 )
 # "... Who: Ken. When: Friday." only in a comment that already has a real label.
@@ -230,7 +243,8 @@ def is_titled(text: str) -> bool:
 def parse(text: str, names: Iterable[str] = ()) -> dict[str, str]:
     """`{point: words}` for the points `text` (already `plain`) labels, or {} when it is not a
     hand-off: "who" and one of why, when and next, or three points with "next" among them (a bug
-    report's what, when and why are not one). A comment that calls itself a hand-off gives whatever
+    report's what, when and why are not one). A name as the label asks for more, "when" or two of
+    the others: "**Sam:** approved it. **Next:** I merge." is a report. A comment that calls itself a hand-off gives whatever
     it labels. `names` are people who may be a label themselves. Quoted lines and code are left
     out. A "who and what" label, and a person as the label, fill `who`, and `what` with "" (said
     in `who`)."""
@@ -255,6 +269,7 @@ def parse(text: str, names: Iterable[str] = ()) -> dict[str, str]:
     ends = sorted([m.start() for m in _OTHER_LABEL.finditer(text)] + [label[0] for label in labels])
 
     slots: dict[str, str] = {}
+    who_labelled = False
     for start, end, word, lead in labels:
         stop = next((s for s in ends if s >= end), len(text))
         # A label on a list line ends at the next item that is not under it.
@@ -277,15 +292,16 @@ def parse(text: str, names: Iterable[str] = ()) -> dict[str, str]:
         if lead:
             value = f"{lead} {value}"
         first, *also = _SLOTS_OF[word] if word else ("who", "what")
+        who_labelled = who_labelled or (word is not None and first == "who")
         slots[first] = f"{slots[first]}; {value}" if slots.get(first) else value
         for slot in also:
             slots.setdefault(slot, "")
-    if titled or (
-        ("who" in slots and slots.keys() & {"why", "when", "next"})
-        or ("next" in slots and len(slots) >= 3)
-    ):
-        return slots
-    return {}
+    others = slots.keys() - {"who", "what"}
+    if "who" in slots and not who_labelled:
+        enough = "when" in others or len(others) >= 2
+    else:
+        enough = ("who" in slots and bool(others)) or ("next" in slots and len(slots) >= 3)
+    return slots if titled or enough else {}
 
 
 _MONTHS = {
@@ -343,16 +359,18 @@ class CheckDate:
 
 
 def check_date(slots: dict[str, str], text: str = "") -> CheckDate | None:
-    """The date the hand-off says to look again: under "when", the last one called a check date,
-    else the latest; with no date there, a check date named under another point, or "next" that
-    starts with a date. `text` is read for a named date when no point is labelled."""
+    """The date the hand-off says to look again: under "when", the latest one called a check date
+    (an older one is often quoted after it), else the latest; with no date there, a check date named
+    under another point than "why" (which tells what happened), or "next" that starts with a date.
+    `text` is read for a named date when no point is labelled."""
     dates = _dates(slots.get("when", ""))
     if named := [d for d, is_check in dates if is_check]:
-        return CheckDate(named[-1], True)
+        return CheckDate(max(named), True)
     if dates:
         return CheckDate(max(d for d, _c in dates), False)
-    if named := named_check_dates(" | ".join(slots.values()) if slots else text):
-        return CheckDate(named[-1], True)
+    said = " | ".join(v for slot, v in slots.items() if slot != "why") if slots else one_line(text)
+    if named := named_check_dates(said):
+        return CheckDate(max(named), True)
     if (start := _STARTS_WITH_DATE.match(slots.get("next", ""))) and (
         found := _dates(start.group())
     ):
@@ -361,5 +379,5 @@ def check_date(slots: dict[str, str], text: str = "") -> CheckDate | None:
 
 
 def named_check_dates(text: str) -> list[date]:
-    """The dates `text` calls a date to check again, in the order written."""
+    """The dates `text` calls a date to check again."""
     return [d for d, is_check in _dates(text) if is_check]

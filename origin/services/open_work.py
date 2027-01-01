@@ -364,10 +364,10 @@ def _check_date(item: Item) -> handoff_text.CheckDate | None:
     ("Check again: 2031-05-09")."""
     check = handoff_text.check_date(item.handoff.slots, item.handoff.text)
     for sent, _sender, words in item.newer:
-        for on in handoff_text.named_check_dates(words)[-1:]:
-            # Only a date that was still ahead when it was written: never one being reported on.
-            if on >= sent.date() and (check is None or on > check.on):
-                check = handoff_text.CheckDate(on, True)
+        on = max(handoff_text.named_check_dates(words), default=None)
+        # Only a date that was still ahead when it was written: never one being reported on.
+        if on and on >= sent.date() and (check is None or on > check.on):
+            check = handoff_text.CheckDate(on, True)
     return check
 
 
