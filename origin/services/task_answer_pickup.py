@@ -42,6 +42,10 @@ APP_OTHER = "other"
 HOOK_CAP = 3
 BRIEFING_CAP = 5
 SCAN_CAP = 50
+# A session is handed an answer to a question it did not ask only this long after the answer was
+# given: older ones stay in `get_my_briefing` and `get_task`. Without it a backlog comes with every
+# prompt, a few at a time.
+OTHERS_FRESH = timedelta(hours=48)
 QUESTION_CHARS = 200
 ANSWER_CHARS = 500
 # The tools whose results show answers to the person whose app asked.
@@ -126,7 +130,8 @@ def waiting(
     ctx: ToolContext, session: str = "", project_id: int | None = None
 ) -> list[TaskQuestion]:
     """The caller's answered questions not given out yet (to any app, or to the session that
-    asked), oldest answer first. One query."""
+    asked): the calling session's own questions first, then newest answer first, so that a backlog
+    can never keep a new answer out of the `SCAN_CAP` rows read. One query."""
     unseen = Q(picked_up_at__isnull=True)
     if (here := _recorded_here(ctx)) is not None:
         unseen &= ~here
@@ -143,9 +148,11 @@ def waiting(
     ).filter(readable_task_q(ctx, "task__"))
     if project_id is not None:
         qs = qs.filter(task__project_id=project_id)
-    return list(
-        qs.select_related("task__project", "answered_by").order_by("answered_at")[:SCAN_CAP]
-    )
+    order = ["-answered_at"]
+    if session:
+        qs = qs.annotate(mine=Case(When(asked_session=session, then=Value(0)), default=Value(1)))
+        order.insert(0, "mine")
+    return list(qs.select_related("task__project", "answered_by").order_by(*order)[:SCAN_CAP])
 
 
 def mark(q: TaskQuestion, app: str, *, own_session: bool = False) -> bool:
@@ -169,12 +176,17 @@ def mark(q: TaskQuestion, app: str, *, own_session: bool = False) -> bool:
 
 def for_session(rows: list[TaskQuestion], session: str, new_session: bool) -> list[TaskQuestion]:
     """Which of the waiting answers this session should get: its own questions first; then those
-    no session claimed; and, for a new session, any nobody picked up."""
+    no session claimed; and, for a new session, any nobody picked up. Others than its own only while
+    fresh (`OTHERS_FRESH`)."""
     own = [q for q in rows if session and q.asked_session == session]
+    fresh_since = timezone.now() - OTHERS_FRESH
     other = [
         q
         for q in rows
-        if q not in own and q.picked_up_at is None and (new_session or not q.asked_session)
+        if q not in own
+        and q.picked_up_at is None
+        and q.answered_at >= fresh_since
+        and (new_session or not q.asked_session)
     ]
     return own + other
 
