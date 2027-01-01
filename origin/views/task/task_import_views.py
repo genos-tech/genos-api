@@ -74,8 +74,9 @@ def _looks_like_json(name: str, data: bytes) -> bool:
     return data.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] in (b"{", b"[")
 
 
-def _prepare(request, project):
-    """The parsed, resolved file, or a Response that refuses it."""
+def _prepare(request, project, *, preview=False):
+    """The parsed, resolved file, or a Response that refuses it. `preview`: a file that does not
+    settle its encoding may be shown, for the person to choose (MIP-4144); never imported."""
     upload = request.FILES.get("file")
     if upload is None:
         return None, _refuse("file_missing", status.HTTP_400_BAD_REQUEST)
@@ -91,11 +92,15 @@ def _prepare(request, project):
     jira_json = _looks_like_json(getattr(upload, "name", "") or "", data)
     extras = None
     semicolon = False
+    asked = None
+    encoding = request.data.get("encoding")
+    if encoding == task_import.ENCODING_ASK and not preview:
+        encoding = None
     try:
         if jira_json:
             headers, rows, extras = task_import_jira.parse_jira_json(data)
         else:
-            text = task_import.decode(data)
+            text, asked = task_import.read_file(data, encoding)
             headers, rows = task_import.parse(text)
             semicolon = task_import.delimiter_of(text) == ";"
     except task_import.ImportError_ as exc:
@@ -105,6 +110,8 @@ def _prepare(request, project):
         return None, _refuse(
             "too_many_rows", status.HTTP_400_BAD_REQUEST, limit=task_import.MAX_ROWS
         )
+    if asked:
+        asked["sample"] = task_import.accented_sample(headers, rows)
     profile = task_import.detect_profile(headers)
     mapping = task_import.propose_mapping(headers, profile)
     sent = _json_field(request, "mapping")
@@ -119,6 +126,7 @@ def _prepare(request, project):
         priority_map=_lower_keys(_json_field(request, "priority_map")),
         exported=not jira_json and task_export.is_export(headers),
         semicolon=semicolon,
+        date_order=request.data.get("date_order"),
     )
     if extras is not None:
         for r, extra in zip(resolved["rows"], extras, strict=True):
@@ -131,6 +139,7 @@ def _prepare(request, project):
         "headers": headers,
         "profile": profile,
         "mapping": mapping,
+        "encoding": asked,
         "resolved": resolved,
     }, None
 
@@ -142,7 +151,7 @@ class TaskImportPreviewView(AuthenticatedAPIView):
         project, res = _project_for_write(request, request.data.get("project_id"))
         if res:
             return res
-        prepared, res = _prepare(request, project)
+        prepared, res = _prepare(request, project, preview=True)
         if res:
             return res
         resolved = prepared["resolved"]
@@ -152,6 +161,9 @@ class TaskImportPreviewView(AuthenticatedAPIView):
                 "headers": prepared["headers"],
                 "mapping": prepared["mapping"],
                 "file_sha256": prepared["sha"],
+                # What the person can choose; null when the file needs no choice.
+                "encoding": prepared["encoding"],
+                "date_order": resolved["date_order"],
                 "counts": task_import.counts(resolved),
                 "new_tags": resolved["new_tags"],
                 "status_values": resolved["status_values"],
