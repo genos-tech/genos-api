@@ -86,11 +86,14 @@ _NOTE_FAMILY = {
 #   "note":      `note_id` with its `note_type`
 #   "chat":      `chat_id` (a UUID) with an optional `thread_id`
 #   "task_rows": the `task_id` of each row of `updates`
+#   "scope":     `get_open_work`: the milestone or project named, or a folder's project
 #   "timeline":  `anchor_type` + `anchor_id`: a task or a thread (the tool hands the recorder the
 #                canonical id, see `get_timeline`); a chat window touches no single item
 SUBJECTS: dict[str, tuple[str, str]] = {
     # tasks
     "get_task": ("task", "task_id"),
+    # A task's pictures, or a note's (`_NOTE_INSTEAD`).
+    "get_pictures": ("task", "task_id"),
     "get_task_blockers": ("task", "task_id"),
     "get_task_history": ("task", "task_id"),
     "get_progress_history": ("task", "task_id"),
@@ -112,6 +115,7 @@ SUBJECTS: dict[str, tuple[str, str]] = {
     "update_tasks_bulk": ("task_rows", "updates"),
     # milestones and projects
     "get_milestone_summary": ("milestone", "milestone_id"),
+    "get_open_work": ("scope", "folder_id"),
     "manage_milestone": ("milestone", "milestone_id"),
     "delete_milestone": ("milestone", "milestone_id"),
     "get_project_summary": ("project", "project_id"),
@@ -139,6 +143,9 @@ SUBJECTS: dict[str, tuple[str, str]] = {
 # Every other published tool. Each one touches no single item the call names: it lists,
 # searches or summarizes, it creates something whose id only the result has, or what it
 # changes is not a work item (a to-do, a calendar event, a schedule, a label, a sprint).
+# Tools that take a task or a note: the note is the item when one is named.
+_NOTE_INSTEAD = frozenset({"get_pictures"})
+
 NO_SINGLE_ITEM = frozenset(
     {
         # Changes nothing: the upload it makes an address for is recorded as `save_html_note`.
@@ -273,12 +280,28 @@ def subjects(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
     spec = SUBJECTS.get(tool_name)
     if spec is None or not isinstance(args, dict):
         return []
+    if tool_name in _NOTE_INSTEAD and args.get("note_id") is not None:
+        spec = ("note", "note_id")
     how, key = spec
     found: list[tuple[str, str]] = []
     if how in ("task", "milestone", "project"):
         ident = _int_id(args.get(key))
         if ident:
             found.append((how, ident))
+    elif how == "scope":
+        for kind in ("milestone", "project"):
+            if ident := _int_id(args.get(f"{kind}_id")):
+                found.append((kind, ident))
+        if folder := _int_id(args.get(key)):
+            from origin.models.task.milestone_models import MilestoneFolder  # noqa: PLC0415
+
+            project = (
+                MilestoneFolder.objects.filter(folder_id=folder)
+                .values_list("project_id", flat=True)
+                .first()
+            )
+            if project:
+                found.append(("project", str(project)))
     elif how == "task_rows":
         rows = args.get(key)
         if isinstance(rows, list):

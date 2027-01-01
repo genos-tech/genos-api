@@ -676,7 +676,7 @@ class ChatNoteMasterView(AuthenticatedAPIView):
         try:
             delete_note(team_id=data["team"], family="chat", note_id=data["note_id"])
         except DeleteRefused as refused:
-            return Response({"error": refused.message}, status=refused.status)
+            return Response({"error": refused.message, **refused.extra}, status=refused.status)
         return Response(
             {"message": "Note deleted successfully."},
             status=status.HTTP_204_NO_CONTENT,

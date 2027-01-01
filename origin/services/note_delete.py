@@ -15,6 +15,11 @@ folder spaces differ, and so do their rules, kept as the pages have them:
   with counts) while anyone else's note or folder is inside, so one person can't
   destroy a colleague's work.
 
+A note with sub-notes is refused (409, MIP-4207): they would keep a parent that does not exist.
+A delete that must not be held back by them (a reported note, a skill, the test team reset) moves
+them up into its place instead. A bulk delete (a folder, an account erasure) moves the sub-notes it
+does not take, another person's, up past the notes that go (`move_survivors_up`, MIP-4225).
+
 Each caller keeps its own authentication and its own extra refusals; a `DeleteRefused`
 carries the message and status the page answers with.
 """
@@ -189,6 +194,7 @@ def delete_note(
     note_id,
     skill_body: bool = False,
     index_after_commit: bool = False,
+    move_sub_notes_up: bool = False,
 ) -> None:
     """Hard-delete one note of `family` ("personal", "task" or "chat").
 
@@ -197,7 +203,11 @@ def delete_note(
     passes `skill_body=True`.
 
     `index_after_commit` is for a caller that has a transaction open around this: the search index
-    is then changed once that has committed."""
+    is then changed once that has committed.
+
+    A note with sub-notes is refused, unless `move_sub_notes_up`: they then take its place, under
+    its parent or, for a top note, in its folder. A skill's body always does that, as nothing could
+    delete the note once the skill is gone."""
     model, code = FAMILIES[family]
     if family == "personal" and not skill_body:
         from origin.models.skills.skill_models import Skill  # noqa: PLC0415
@@ -209,13 +219,22 @@ def delete_note(
             note = model.objects.get(team=team_id, note_id=note_id)
         except model.DoesNotExist:
             raise DeleteRefused("Note not found.", 404)
+        children = child_note_count(team_id=team_id, family=family, note_id=note_id)
+        if children and not (move_sub_notes_up or skill_body):
+            raise DeleteRefused(
+                "Delete the sub-pages first.",
+                409,
+                {"code": "has_children", "children": children},
+            )
         forget_note_attachments(code, [note_id])
-        # Sub-notes of a Team Notes note lose the folder's readers with their parent (MIP-2872).
+        # Sub-notes that move up are indexed again: their place, and so their readers, can change.
         below = (
             collect_note_subtree_ids(note.note_id, team_id) - {note.note_id}
             if family == "personal"
             else set()
         )
+        if children:
+            _move_sub_notes_up(model, note, team_id)
         note.delete()
         delete_note_permissions(code, note_id)
         delete_note_versions(code, note_id)
@@ -235,6 +254,22 @@ def delete_note(
         transaction.on_commit(forget_in_the_index, robust=True)
     else:
         forget_in_the_index()
+
+
+def _move_sub_notes_up(model, note, team_id) -> None:
+    """Hang the sub-notes of a note that is about to go where that note hangs."""
+    sub_notes = model.objects.filter(team=team_id, parent_note_id=note.note_id)
+    folder_id = getattr(note, "folder_id", None)
+    if note.parent_note_id is None and folder_id is not None:
+        folder = PersonalNoteFolder.objects.filter(folder_id=folder_id, team=team_id).first()
+        # A top note's folder passes to them where they are listed in it: a Team Notes folder
+        # (so they keep its readers), or a My Notes folder that is their author's own.
+        if folder is not None and folder.scope == PersonalNoteFolder.SCOPE_TEAM:
+            sub_notes.update(parent_note_id=None, folder_id=folder_id)
+            return
+        if folder is not None and folder.scope == PersonalNoteFolder.SCOPE_PERSONAL:
+            sub_notes.filter(owner=folder.owner_id).update(parent_note_id=None, folder_id=folder_id)
+    sub_notes.update(parent_note_id=note.parent_note_id)
 
 
 def child_note_count(*, team_id, family: str, note_id) -> int:
@@ -303,7 +338,65 @@ def _owned_personal_folder(team_id, owner_id, folder_id) -> PersonalNoteFolder:
         raise DeleteRefused("Folder not found.", 404)
 
 
-def _hard_delete(note_ids: set, folder_ids: set) -> None:
+def move_survivors_up(note_ids) -> set[int]:
+    """Before a bulk delete of these My Notes / Team Notes rows: hang every sub-note that stays
+    under the nearest note above it that stays, or at the top of its author's My Notes when there
+    is none (MIP-4225). Returns the notes whose place changed, with everything under them."""
+    going = set(note_ids)
+    stranded = list(
+        PersonalNoteMaster.objects.filter(parent_note_id__in=going)
+        .exclude(note_id__in=going)
+        .values_list("note_id", "parent_note_id")
+    )
+    if not stranded:
+        return set()
+    above = dict(
+        PersonalNoteMaster.objects.filter(note_id__in=going).values_list(
+            "note_id", "parent_note_id"
+        )
+    )
+    for parent in {p for _n, p in stranded}:
+        target, seen = parent, set()
+        while target in going and target not in seen:
+            seen.add(target)
+            target = above.get(target)
+        here = PersonalNoteMaster.objects.filter(
+            note_id__in=[n for n, p in stranded if p == parent]
+        )
+        if target is None or target in going:
+            # A sub-note's `folder_id` means nothing; a top note's must not name a folder.
+            here.update(parent_note_id=None, folder_id=None)
+        else:
+            here.update(parent_note_id=target)
+    moved = {n for n, _p in stranded}
+    frontier = set(moved)
+    while frontier:
+        frontier = (
+            set(
+                PersonalNoteMaster.objects.filter(parent_note_id__in=frontier).values_list(
+                    "note_id", flat=True
+                )
+            )
+            - moved
+        )
+        moved |= frontier
+    return moved
+
+
+def reindex_moved_notes(note_ids) -> None:
+    """Index notes that `move_survivors_up` moved again, with the access of their new place.
+    For after the commit; best-effort, like `delete_note`'s."""
+    if not note_ids:
+        return
+    for note_id in sorted(note_ids):
+        purge_note("personal", note_id)
+    with spend.spend_context(surface="index"), spend.spend_purpose("index"):
+        refresh_personal_notes(note_ids)
+
+
+def _hard_delete(note_ids: set, folder_ids: set) -> set[int]:
+    """Delete these notes and folders. Returns the notes that moved up (`move_survivors_up`)."""
+    moved = move_survivors_up(note_ids)
     forget_note_attachments(NOTE_TYPE_PERSONAL, note_ids)  # before the notes: see its note
     with batched_note_cleanup():  # the receiver's pass over the satellites, once (MIP-1517)
         PersonalNoteMaster.objects.filter(note_id__in=note_ids).delete()
@@ -312,6 +405,7 @@ def _hard_delete(note_ids: set, folder_ids: set) -> None:
     forget_deleted_notes(NOTE_TYPE_PERSONAL, note_ids)
     # NoteFolderPermission and NoteFolderTagLink cascade on the folder FK.
     PersonalNoteFolder.objects.filter(folder_id__in=folder_ids).delete()
+    return moved
 
 
 def delete_personal_folder(*, team_id, owner_id, folder_id) -> tuple[set, set]:
@@ -320,9 +414,10 @@ def delete_personal_folder(*, team_id, owner_id, folder_id) -> tuple[set, set]:
     with transaction.atomic():
         folder = _owned_personal_folder(team_id, owner_id, folder_id)
         folder_ids, note_ids = _personal_subtree(folder, team_id, owner_id)
-        _hard_delete(note_ids, folder_ids)
+        moved = _hard_delete(note_ids, folder_ids)
     purge_notes_from_index(note_ids)
     purge_note_folders(folder_ids)
+    reindex_moved_notes(moved)
     return folder_ids, note_ids
 
 
@@ -366,7 +461,8 @@ def delete_team_folder(*, team_id, user_id, folder: PersonalNoteFolder) -> tuple
         )
 
     with transaction.atomic():
-        _hard_delete(note_ids, folder_ids)
+        moved = _hard_delete(note_ids, folder_ids)
     purge_notes_from_index(note_ids)
     purge_note_folders(folder_ids)
+    reindex_moved_notes(moved)
     return folder_ids, note_ids

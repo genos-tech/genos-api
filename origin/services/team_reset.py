@@ -178,7 +178,13 @@ def _steps(team):
         ("personal", PersonalNoteMaster, "personal and team notes"),
     ):
         for note_id in model.objects.filter(team=team).values_list("note_id", flat=True):
-            yield kind, lambda f=family, n=note_id: delete_note(team_id=tid, family=f, note_id=n)
+            # Every note goes, so a parent may fall before its sub-notes.
+            yield (
+                kind,
+                lambda f=family, n=note_id: delete_note(
+                    team_id=tid, family=f, note_id=n, move_sub_notes_up=True
+                ),
+            )
     # Team folders deepest first (a child's id is not always larger, so walk the tree), then the
     # top My Notes folders, which take their own subtrees.
     team_folders = {

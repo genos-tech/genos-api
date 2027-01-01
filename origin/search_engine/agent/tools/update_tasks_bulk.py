@@ -48,6 +48,7 @@ from origin.search_engine.agent.tools.task_enums import (
     VALID_PRIORITIES,
     VALID_STATUSES,
 )
+from origin.search_engine.agent.tools.task_people import not_in_project_hint
 from origin.search_engine.agent.tools.task_tags import resolve_tags, tag_names
 from origin.services.milestone_service import sync_backing_task
 from origin.services.task_assignment_notice import notify_task_assigned
@@ -459,6 +460,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         for task_id, choice in choices.items()
         if choice.suggestion
     ]
+    handed: dict[int, list[Any]] = {}
+    projects = {}
+    for task, _previous in reassigned:
+        if task.project_id is not None:
+            handed.setdefault(task.project_id, []).append(task.assignee_id)
+            projects[task.project_id] = task.project
+    for pid, people in handed.items():
+        if outside := not_in_project_hint(projects[pid], people, ctx):
+            left_out.append(outside)
     return {
         "updated": updated,
         "noops": noops,

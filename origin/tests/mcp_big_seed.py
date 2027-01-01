@@ -287,6 +287,7 @@ def read_calls(case) -> dict[str, dict]:
         "list_my_mentions": {"limit": 50},
         "list_channel_members": {"channel_id": str(case.gm.id)},
         "get_current_user": {},
+        "get_open_work": {"project_id": case.project.project_id},
         "get_team_members": {"include_email": True},
         "list_project_members": {"project_id": case.project.project_id, "include_email": True},
         "list_project_tags": {"project_id": case.project.project_id},
@@ -333,6 +334,7 @@ def read_calls(case) -> dict[str, dict]:
 NOT_DRIVEN: dict[str, str] = {
     "get_milestone_summary": "one milestone's counts: a fixed small shape",
     "get_sprint_summary": "one sprint's counts: a fixed small shape",
+    "get_pictures": "images, not text: at most 4, each of bounded size (test_mcp_pictures)",
     "find_task_by_delivery": "needs a recorded delivery; returns tasks, each a small row",
     "get_genos_help": "manual text only: at most 3 sections of 1,200 characters, fixed by the tool",
     "get_pr": "needs a GitHub connection (the answer is GitHub's, capped by the generic guard)",

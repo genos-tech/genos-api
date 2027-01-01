@@ -99,19 +99,29 @@ class TeamSubNoteAccessTests(CrossTeamTestCase):
             ROLE_VIEWER,
         )
 
-    def test_deleting_the_root_purges_the_sub_notes_from_search(self):
+    def test_a_removed_root_hands_its_sub_notes_to_the_folder(self):
         with (
             patch("origin.services.note_delete.purge_note") as purge,
             patch("origin.services.note_delete.refresh_personal_notes") as refresh,
         ):
-            delete_note(team_id=self.team_a.team_id, family="personal", note_id=self.root.note_id)
+            delete_note(
+                team_id=self.team_a.team_id,
+                family="personal",
+                note_id=self.root.note_id,
+                move_sub_notes_up=True,
+            )
         self.assertEqual(
             {call.args[1] for call in purge.call_args_list}, {self.root.note_id, *self.nested}
         )
         refresh.assert_called_once_with(set(self.nested))
-        self.assertIsNone(
-            get_effective_role(self.a_viewer.id, NOTE_TYPE_PERSONAL, self.child.note_id)
+        self.child.refresh_from_db()
+        self.assertEqual(
+            (self.child.parent_note_id, self.child.folder_id), (None, self.folder.folder_id)
         )
+        for note_id in self.nested:
+            self.assertEqual(
+                get_effective_role(self.a_viewer.id, NOTE_TYPE_PERSONAL, note_id), ROLE_VIEWER
+            )
 
     def test_a_move_does_not_take_someone_elses_sub_note_into_team_notes(self):
         mine = self._note()

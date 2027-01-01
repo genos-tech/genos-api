@@ -283,18 +283,18 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     comments = []
     for c in reversed(list(comments_qs)):  # back into chronological order
         text = extract_text(c.comment_body)
-        # The skip stays keyed on the plain text so both surfaces list the
-        # same comments (an image-only comment has no text and is hidden).
-        if not text:
-            continue
         if ctx.surface == "mcp":
             # MIP-854: an external caller gets the comment with its structure
             # (paragraphs, lists, code fences, chips as tokens) in place of
             # `text`, one copy of it. `blocks_to_markdown` degrades to the
             # plain text on shapes it does not know.
+            # MIP-4224: a comment that is only a picture or a file has no plain
+            # text, and is listed all the same.
             body_key, body_val = "markdown", blocks_to_markdown(c.comment_body) or text
         else:
             body_key, body_val = "text", text
+        if not body_val:
+            continue
         comments.append(
             {
                 "comment_id": c.comment_id,

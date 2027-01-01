@@ -230,6 +230,8 @@ class WhatIsDeletedTests(DeleteBase):
                 callback()
         refresh.assert_called_once_with({below.note_id})
         self.assertEqual(res.status_code, 200, res.data)
+        below.refresh_from_db()
+        self.assertIsNone(below.parent_note_id)
         self.assertEqual(
             list(PersonalNoteMaster.objects.values_list("note_id", flat=True)), [below.note_id]
         )

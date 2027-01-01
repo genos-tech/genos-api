@@ -54,6 +54,12 @@
     "switch": ""
   },
   {
+    "name": "get_open_work",
+    "write": false,
+    "destructive": false,
+    "switch": ""
+  },
+  {
     "name": "list_sprints",
     "write": false,
     "destructive": false,
@@ -127,6 +133,12 @@
   },
   {
     "name": "get_genos_help",
+    "write": false,
+    "destructive": false,
+    "switch": ""
+  },
+  {
+    "name": "get_pictures",
     "write": false,
     "destructive": false,
     "switch": ""

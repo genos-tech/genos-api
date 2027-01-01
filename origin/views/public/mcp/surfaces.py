@@ -32,6 +32,8 @@ CORE_TOOLS: tuple[str, ...] = (
     "search_workspace",
     "list_my_tasks",
     "get_task",
+    # MIP-4212: `get_task` and `get_note` name it when there is a picture.
+    "get_pictures",
     "list_tasks",
     "get_task_history",
     "get_task_blockers",
@@ -105,6 +107,8 @@ CORE_TOOLS: tuple[str, ...] = (
     # MIP-2801: the core rules every client gets name it ("check what changed"), so a client on
     # `core` must have it.
     "get_progress_history",
+    # MIP-4215: a session that resumes work reads the hand-offs in this one call.
+    "get_open_work",
     # MIP-3520: exists only while `CHAT_DRAFTS_ENABLED` is on (`McpTool.setting`). The one chat
     # write; apps on `core` find a chat by search, unread, mentions or a pasted link.
     "create_chat_draft",
@@ -117,6 +121,7 @@ CORE_TOOLS: tuple[str, ...] = (
 DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
     "tasks": (
         "get_task",
+        "get_pictures",
         "list_tasks",
         "get_task_history",
         "get_change_reads",
@@ -170,6 +175,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "get_project_summary",
         "list_milestones",
         "get_milestone_summary",
+        "get_open_work",
         "get_milestone_assignee_counts",
         "manage_milestone",
         "delete_milestone",
