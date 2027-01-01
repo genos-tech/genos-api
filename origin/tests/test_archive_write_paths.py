@@ -22,9 +22,12 @@ from origin.models.chat.unified_models import (
     Message,
     MessageAttachment,
 )
+from origin.models.common.team_models import TeamMembers
+from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
+from origin.search_engine.agent.controller import _archived_write_refusal
 from origin.services.archive import (
     ARCHIVED_MESSAGE,
     archived_refusal_for_args,
@@ -249,6 +252,26 @@ class ArchivedMcpWritesTests(McpBase):
         text = self._text(self._call("add_comment", {"task_id": "WRD-7", "body_text": "hello"}))
         self.assertIn("archived", text)
         self.assertEqual(TaskComments.objects.filter(task=self.task).count(), 0)
+
+    def test_members_can_still_be_added_re_roled_and_removed(self):
+        """MIP-4241: access stays open on an archived project, on MCP and in the app's agent."""
+        other = CustomUser.objects.create_user(
+            email="newcomer@example.com", username="newcomer", password="pw-123456-x"
+        )
+        TeamMembers.objects.create(team=self.team, attendee=other)
+        self._key(allow_destructive=True)
+        args = {"project_id": self.project.project_id, "user_id": str(other.id)}
+        members = ProjectMembers.objects.filter(project=self.project, attendee=other)
+        for action, extra in (("add", {}), ("set_role", {"role": "viewer"}), ("remove", {})):
+            call = {"action": action, **args, **extra}
+            with self.subTest(action=action):
+                self.assertIsNone(_archived_write_refusal("manage_project_members", call))
+                res = self._result(self._call("manage_project_members", call))
+                self.assertFalse(res.get("isError"), res)
+                if action == "set_role":
+                    self.assertEqual(members.get().member_role, "viewer")
+                else:
+                    self.assertEqual(members.exists(), action == "add")
 
     def test_reads_and_live_projects_still_work(self):
         self._result(self._call("get_task", {"task_id": "WRD-7"}))

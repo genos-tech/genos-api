@@ -289,7 +289,8 @@ _BLOCK_ID_SCHEMA = {
 
 
 # The write tools that change a project's own data (not notes, todos, calendar, schedules, memory,
-# importance, or join requests): refused while the project is archived (MIP-1887).
+# importance, or join requests): refused while the project is archived (MIP-1887), and to a person
+# who may only view it.
 ARCHIVE_GUARDED_TOOLS = frozenset(
     {
         "update_task",
@@ -317,6 +318,11 @@ ARCHIVE_GUARDED_TOOLS = frozenset(
         "manage_project_labels",
     }
 )
+
+
+# Of those, the ones that only change who has access: allowed on an archived project, as the app's
+# own add, role and remove routes are (MIP-4241). Still refused to a View only person.
+ARCHIVE_OPEN_TOOLS = frozenset({"manage_project_members"})
 
 
 # The group arguments of `manage_project_members` and `manage_note_sharing` (MIP-2941). Declared on MCP
@@ -3967,7 +3973,8 @@ def call(
         if tool.write and tool.name in ARCHIVE_GUARDED_TOOLS:
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.
-            if why := archived_refusal_for_args(args, ctx.user_id):
+            access_only = tool.name in ARCHIVE_OPEN_TOOLS
+            if why := archived_refusal_for_args(args, ctx.user_id, access_only=access_only):
                 raise ToolError(why)
         if (
             limits
