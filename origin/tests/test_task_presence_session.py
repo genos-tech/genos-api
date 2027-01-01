@@ -147,7 +147,11 @@ class TestNamedWindows(PresenceSessionBase):
 
     def test_task_lists_mark_the_other_window_only(self):
         self._comment("win-a")
-        listed = lambda window: self._as(window, "list_tasks", {"project_id": self.project.project_id})
+        project = {"project_id": self.project.project_id}
+
+        def listed(window):
+            return self._as(window, "list_tasks", project)
+
         self.assertNotIn("you (other session)", listed("win-a"))
         self.assertIn("you (other session)", listed("win-b"))
 
