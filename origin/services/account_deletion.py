@@ -385,13 +385,21 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     )
     from origin.models.note.recent_note_models import NoteRecentMaster
     from origin.models.note.version_note_models import NoteVersionMaster
-    from origin.services.note_delete import forget_deleted_notes, forget_note_attachments
+    from origin.services.note_delete import (
+        forget_deleted_notes,
+        forget_note_attachments,
+        move_survivors_up,
+        reindex_moved_notes,
+    )
     from origin.services.note_satellites import batched_note_cleanup
     from origin.services.note_spaces import hand_over_folder, plan_erasure
 
     plan = plan_erasure(user, closing_team_ids)
     note_ids = sorted(plan.delete_note_ids)
     if note_ids:
+        # Other people's sub-notes under them stay, and move up (MIP-4225).
+        if moved := move_survivors_up(note_ids):
+            transaction.on_commit(lambda: reindex_moved_notes(moved), robust=True)
         forget_note_attachments(1, note_ids)  # their uploaded files, before the notes go (MIP-1720)
         NotePermissionMaster.objects.filter(note_id__in=note_ids, note_type=1).delete()
         # The note rows' versions and summaries (which hold their text) go with them in one
