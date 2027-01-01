@@ -21,8 +21,8 @@ change in-app.
 
 Mute is NOT decided here. It is channel-independent, so both away-channels
 share one predicate in `webpush_gating` — `is_activity_muted` on the
-activity paths, `is_chat_muted` on the plain-message ones — called from
-`email_enqueue` at the same points push calls them. Read those for what
+activity paths, `is_chat_muted` on the plain-message ones — asked by
+`notice` for both channels. Read those for what
 `muted_chats` / `muted_targets` do and do not cover.
 """
 

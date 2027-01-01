@@ -12,7 +12,7 @@ specific differences:
 The mute predicates (`is_chat_muted`, `is_activity_muted`) live here
 rather than in either channel's module because muting is channel-
 INDEPENDENT: a muted thing is muted whether the away-notice would have
-been a push or an email. `email_enqueue` imports them from here so the two
+been a push or an email. `notice` asks them from here for both, so the two
 channels can never drift into disagreeing about what "muted" means.
 """
 
