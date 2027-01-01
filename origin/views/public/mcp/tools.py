@@ -161,6 +161,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     history_compact,
     hook_tools,
     html_notes,
+    note_authorship,
     note_blocks,
     note_threads,
     open_work,
@@ -502,6 +503,14 @@ def _with_note_tags(
     if code is None:
         return payload
     return {**payload, "tags": [t.name for t in note_tags.tags_of_note(code, note_id)]}
+
+
+def _with_written_by(
+    payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
+    """`get_note` on MCP also says who and which AI app wrote the note (MIP-4244)."""
+    code = _NOTE_TAG_CODE.get(str(args.get("note_type") or "").lower().strip())
+    return note_authorship.with_written_by(payload, code, args, ctx)
 
 
 def _with_blocks(
@@ -914,6 +923,7 @@ CATALOG: tuple[McpTool, ...] = (
             "`edit_note_block` needs to change just one of them. In a long note find the "
             "block by a phrase it contains with `blocks_matching`, or read the list a page at "
             "a time with `blocks_offset` (each page says `blocks_next_offset`)."
+            + note_authorship.DESCRIPTION
         ),
         note_ref_args=("note_id",),
         schema_overrides={"note_id": _NOTE_REF_SCHEMA},
@@ -950,6 +960,7 @@ CATALOG: tuple[McpTool, ...] = (
             _with_comment_threads,
             _with_blocks,
             _with_note_tags,
+            _with_written_by,
             html_notes.read.with_html_fields,
             with_note_picture_hint,
         ),
