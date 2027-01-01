@@ -272,10 +272,20 @@ class PlanAndMilestoneDuplicateTests(_JustMade):
         self.assertEqual(self._named(self._plan()), [first["task_id"]])
 
     def test_not_after_30_minutes(self):
+        # Alike enough for a task made minutes ago, not for an older one.
+        reworded = "Sign-up form refuses plus sign email from invite links"
         first = self._create(title=FIRST)
-        self._made_ago(TaskMaster.objects.get(task_id=first["task_id"]), 31)
 
-        self.assertEqual(self._named(self._plan()), [])
+        def plan():
+            return self._mcp(
+                "create_task_plan", tasks=[{"title": reworded, "content_markdown": "x."}]
+            )
+
+        self._made_ago(TaskMaster.objects.get(task_id=first["task_id"]), 31)
+        self.assertEqual(self._named(plan()), [])
+        TaskMaster.objects.exclude(task_id=first["task_id"]).filter(title=reworded).delete()
+        self._made_ago(TaskMaster.objects.get(task_id=first["task_id"]), 5)
+        self.assertEqual(self._named(plan()), [first["task_id"]])
 
     def test_a_new_milestone_worded_differently(self):
         older = create_milestone(self.project, reporter_id=str(self.user.id), title=FIRST)
