@@ -360,7 +360,9 @@ def move_survivors_up(note_ids) -> set[int]:
         while target in going and target not in seen:
             seen.add(target)
             target = above.get(target)
-        here = PersonalNoteMaster.objects.filter(note_id__in=[n for n, p in stranded if p == parent])
+        here = PersonalNoteMaster.objects.filter(
+            note_id__in=[n for n, p in stranded if p == parent]
+        )
         if target is None or target in going:
             # A sub-note's `folder_id` means nothing; a top note's must not name a folder.
             here.update(parent_note_id=None, folder_id=None)
