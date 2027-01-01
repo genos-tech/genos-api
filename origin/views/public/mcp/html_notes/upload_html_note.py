@@ -79,6 +79,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "team_id": str(ctx.team_id),
         "credential_kind": credential.kind,
         "credential_id": str(credential.id),
+        # What this call said it was (an API key's User-Agent): the upload itself comes from `curl`.
+        "client_app": getattr(credential, "client_app", None),
         "args": {k: args[k] for k in _GRANT_ARGS if args.get(k) not in (None, "")},
     }
     try:

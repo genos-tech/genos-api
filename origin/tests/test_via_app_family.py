@@ -146,7 +146,9 @@ class TheClassifier(unittest.TestCase):
         )
 
     def test_the_families_are_a_closed_set(self):
-        self.assertEqual(mcp_client_family.APP_FAMILIES, ("claude", "chatgpt"))
+        self.assertEqual(
+            mcp_client_family.APP_FAMILIES, ("claude", "chatgpt", "cursor", "windsurf")
+        )
 
 
 class TheStamp(FlowBase):

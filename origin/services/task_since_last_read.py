@@ -49,7 +49,7 @@ from origin.search_engine.agent.tools.base import ToolContext, wrap_workspace_co
 from origin.search_engine.agent.tools.get_task_history import history_entries
 from origin.search_engine.text_extraction import extract_text
 from origin.services import agent_calls, briefing, task_questions
-from origin.services.mcp_client_family import APP_FAMILIES
+from origin.services.mcp_client_family import COUNTED_FAMILIES
 from origin.views.public.mcp.history_compact import _short_row
 
 #: The log row's time trails the read by a moment: look this far before it.
@@ -109,7 +109,11 @@ def caller_credential() -> tuple[str, str, str] | None:
         return CREDENTIAL_API_KEY, str(via["key_id"])[:40], APP_OTHER
     if via.get("kind") == "oauth" and via.get("connection_id"):
         app = via.get("app")
-        return "oauth", str(via["connection_id"])[:40], app if app in APP_FAMILIES else APP_OTHER
+        return (
+            "oauth",
+            str(via["connection_id"])[:40],
+            app if app in COUNTED_FAMILIES else APP_OTHER,
+        )
     return None
 
 

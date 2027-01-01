@@ -54,6 +54,7 @@ def _live_credential(grant: dict[str, Any]):
         )
         if key is None or not key.is_active or key.suspended_at is not None:
             return None
+        key.client_app = grant.get("client_app")
         credential = key
     elif grant["credential_kind"] == McpOAuthCredential.kind and mcp_oauth.enabled():
         connection = (
