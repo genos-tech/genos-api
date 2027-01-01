@@ -385,7 +385,9 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
     Two layers land here, deliberately distinct:
 
       * `charged`/`absorbed` — the COST meter's view, against the yen
-        quote (`AI_REQUEST_MAX_JPY_MILLI`).
+        quote (`AI_REQUEST_MAX_JPY_MILLI`). On a billable surface it is
+        also held to what the credit ledger charges
+        (`_chargeable_usd_micro`), so the two agree.
       * `eligible`/`shadow_credits` — the COMMERCIAL view (V2 layers
         3–4): what a customer could be asked to carry, derived by the
         pure functions in `credits.py` under `settings.CREDIT_POLICY`,
@@ -436,6 +438,16 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
         else:
             eligible_usd, eligible_jpy, shadow = 0, 0, 0
 
+        # The quote above exists only where an env ceiling is set. The
+        # per-request maximum of the credit rules holds either way, and
+        # the record must not say more was charged than the ledger takes.
+        limit_usd = _chargeable_usd_micro(ctx, result=result, eligible_usd=eligible_usd)
+        if limit_usd is not None and charged_usd > limit_usd:
+            charged_usd = limit_usd
+            limit_jpy = _usd_micro_to_jpy_milli(limit_usd)
+            if limit_jpy > 0:  # 0 = no rate card to derive yen from
+                charged_jpy = min(charged_jpy, limit_jpy)
+
         AiRequestCost.objects.update_or_create(
             request_id=ctx.request_id,
             defaults={
@@ -467,6 +479,34 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
         )
     except Exception:  # noqa: BLE001
         log.debug("Failed to close AiRequestCost", exc_info=True)
+
+
+def _chargeable_usd_micro(ctx: spend.SpendContext, *, result: str, eligible_usd: int) -> int | None:
+    """The most the credit rules let this request's row call "charged"; None = they set no limit.
+
+    None for a surface or result that is never billed: the cost meter's `charged` then means what
+    it did before. Otherwise the capped `eligible_usd`, and no more than the charge the ledger
+    already holds for this request.
+    """
+    policy = _credit_policy()
+    if policy is None or ctx.surface not in policy.billable_surfaces:
+        return None
+    if result not in policy.billable_results:
+        return None
+
+    from origin.search_engine.models import AiCreditEntry  # noqa: PLC0415
+
+    posted = (
+        AiCreditEntry.objects.filter(
+            request_id=ctx.request_id, entry_type=AiCreditEntry.ENTRY_CHARGE
+        )
+        .values_list("credits_milli", flat=True)
+        .first()
+    )
+    # A milli-credit is coarser than a micro-USD: only a real difference lowers the figure.
+    if posted is None or credits.credits_milli(eligible_usd, policy) <= -posted:
+        return eligible_usd
+    return int(round(-posted * policy.credit_usd * 1_000))
 
 
 #: `SpendContext.extra` key of a rollup row that is written only if something is spent.

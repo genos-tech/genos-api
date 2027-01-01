@@ -230,6 +230,60 @@ class SettleTests(_ShadowBase):
         )
 
 
+class CostRecordAgreesWithLedgerTests(_ShadowBase):
+    """MIP-4276: the rollup's `charged` is what the ledger takes; the rest is `absorbed`."""
+
+    def _rows(self, ctx):
+        row = AiRequestCost.objects.get(request_id=ctx.request_id)
+        charge = AiCreditEntry.objects.get(request_id=ctx.request_id)
+        return row, -charge.credits_milli
+
+    @SHADOW_ON
+    def test_a_request_over_the_cap_records_the_cap_as_charged(self):
+        ctx = self._ctx()
+        spend_recorder.open_request(ctx)
+        self._spend_and_finish(ctx, tokens=20_000_000)
+        row, posted = self._rows(ctx)
+        cap = dj_settings.CREDIT_POLICY.request_max_usd_micro()
+        self.assertGreater(row.computed_usd_micro, cap, "the setup must exceed the cap")
+        self.assertEqual(posted, dj_settings.CREDIT_POLICY.request_max_credits_milli)
+        self.assertEqual(row.charged_usd_micro, cap)
+        self.assertEqual(row.absorbed_usd_micro, row.computed_usd_micro - cap)
+        self.assertEqual(row.absorbed_jpy_milli, row.computed_jpy_milli - row.charged_jpy_milli)
+        self.assertGreater(row.absorbed_jpy_milli, 0)
+
+    @SHADOW_ON
+    def test_a_request_under_the_cap_absorbs_nothing(self):
+        ctx = self._ctx()
+        spend_recorder.open_request(ctx)
+        self._spend_and_finish(ctx, tokens=1_000)
+        row, _posted = self._rows(ctx)
+        self.assertEqual(row.charged_usd_micro, row.computed_usd_micro)
+        self.assertEqual((row.absorbed_usd_micro, row.absorbed_jpy_milli), (0, 0))
+
+    @SHADOW_ON
+    def test_the_record_never_says_more_than_the_ledger_took(self):
+        ctx = self._ctx()
+        spend_recorder.open_request(ctx)
+        self._spend_and_finish(ctx, tokens=100_000)
+        first, posted = self._rows(ctx)
+        self._spend_and_finish(ctx, tokens=100_000)
+        row, after = self._rows(ctx)
+        self.assertEqual(after, posted, "the posted charge stays")
+        self.assertEqual(row.computed_usd_micro, 2 * first.computed_usd_micro)
+        self.assertAlmostEqual(row.charged_usd_micro, first.charged_usd_micro, delta=100)
+        self.assertEqual(row.absorbed_usd_micro, row.computed_usd_micro - row.charged_usd_micro)
+
+    @SHADOW_ON
+    def test_a_surface_nobody_is_billed_for_reads_as_before(self):
+        ctx = self._ctx(surface="eval")
+        spend_recorder.open_request(ctx)
+        self._spend_and_finish(ctx, tokens=20_000_000)
+        row = AiRequestCost.objects.get(request_id=ctx.request_id)
+        self.assertEqual(row.charged_usd_micro, row.computed_usd_micro)
+        self.assertFalse(AiCreditEntry.objects.filter(request_id=ctx.request_id).exists())
+
+
 class MeteredSurfaceSettlementTests(_ShadowBase):
     """The non-streaming billable surfaces settle too.
 
