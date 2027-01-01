@@ -10,7 +10,7 @@ from origin.serializers.common.notification_serializers import (
     PushSubscriptionSerializer,
 )
 from origin.services import linked_app, presence
-from origin.services.external_grants import presence_team_ids_for_user
+from origin.services.external_grants import presence_receivers, presence_team_ids_for_user
 from origin.services.session_tokens import family_of
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_uuid
@@ -217,7 +217,8 @@ class AppLinkView(AuthenticatedAPIView):
 
 
 class PresenceAudienceView(AuthenticatedAPIView):
-    """Which team rooms the socket layer should publish my heartbeat to.
+    """Which team rooms the socket layer should publish my heartbeat to, and who in each of
+    them may be sent it (`receivers`, see `presence_receivers`).
 
     Asked by `genos-sockets` once per heartbeat (cached there), because
     that service broadcasts online/offline into a room per team and only
@@ -239,9 +240,11 @@ class PresenceAudienceView(AuthenticatedAPIView):
                 {"error": "Only the data owner can request."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        team_ids = sorted(presence_team_ids_for_user(request.user.id))
         return Response(
             {
-                "teamIds": sorted(presence_team_ids_for_user(request.user.id)),
+                "teamIds": team_ids,
+                "receivers": presence_receivers(request.user.id, team_ids),
                 "profile": presence_profile(request.user),
             },
             status=status.HTTP_200_OK,
@@ -261,11 +264,12 @@ def presence_profile(user) -> dict:
     layer now sends this instead, and takes only presence state from the
     beat (see genos-sockets `heartbeat_handlers.py`).
 
-    Narrow enough for the widest audience above. A guest is in their host
-    team's room through the team shell `GetMyTeamsView` gives them, so the
-    same card reaches colleagues and outsiders alike: no email. It does not
-    belong on a presence ping, and it reaches every reader through the
-    roster, which is already narrowed per reader.
+    Who receives it: in each room of `teamIds`, the people `receivers` names
+    for that room (`presence_receivers`): the team's own people when the
+    sender is one of them, whoever is on a shared thing with the sender, and
+    the sender. That is colleagues and outsiders alike, so the card stays
+    narrow: no email. It does not belong on a presence ping, and it reaches
+    every reader through the roster.
 
     Location follows `location_shared` exactly as a roster row read by
     somebody else does. `timezone` is left out: the client pins it from the

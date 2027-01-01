@@ -965,6 +965,100 @@ def presence_team_ids_for_user(user_id) -> set[str]:
     return teams
 
 
+def presence_receivers(user_id, team_ids) -> dict[str, list[str]]:
+    """`{team id: user ids}`: who in each of those team rooms may be sent this person's card.
+
+    A team room holds more than the team: guests and other teams' people are in it through the
+    team shell, and each of them is shown only part of the team. The rule is the roster's: a
+    reader of team T's room gets the card when their roster of T shows this person
+    (`GetTeamMembersView`, `external_people_for_member`, `shell_visible_user_ids`).
+
+    * A person of T: the team's own people, and whoever is on one of T's projects, or on a chat or
+      folder T shares, with them.
+    * Anyone else (a guest in T, or T is a team they share with): only T's own people who are on
+      the shared thing with them, by a grant between T and a team of theirs. A reader who is
+      outside T is never shown them there, whatever they are both on.
+    * Always the person (their other tabs and devices).
+
+    The number of queries does not grow with the number of teams or grants.
+    """
+    from origin.models.project.prj_models import ProjectMaster, ProjectMembers
+
+    receivers: dict[str, set[str]] = {str(tid): {str(user_id)} for tid in team_ids}
+    if not receivers:
+        return {}
+    ids = list(receivers)
+
+    members: dict[str, set[str]] = {tid: set() for tid in ids}
+    for tid, uid in TeamMembers.objects.filter(team_id__in=ids, is_deleted=False).values_list(
+        "team_id", "attendee_id"
+    ):
+        members[str(tid)].add(str(uid))
+    for tid, uid in TeamMaster.objects.filter(team_id__in=ids).values_list("team_id", "owner_id"):
+        if uid is not None:
+            members[str(tid)].add(str(uid))
+    mine = [tid for tid in ids if str(user_id) in members[tid]]
+    for tid in mine:
+        receivers[tid] |= members[tid]
+
+    grants = list(
+        ExternalGrant.objects.filter(
+            Q(owner_team_id__in=ids) | Q(guest_team_id__in=ids), status=ShareStatus.ACTIVE
+        )
+    )
+    try:
+        rosters = rosters_of_held_objects(grants, user_id)
+    except ValueError:
+        # An unreadable object id: nobody is added through a share, as in the rosters.
+        rosters = {}
+    # A project's owner need not hold a member row, and is on the project all the same.
+    shared_projects = {
+        grant.id: int(grant.object_id)
+        for grant in grants
+        if grant.id in rosters and grant.object_type == ExternalGrant.ObjectType.PROJECT
+    }
+    owners: dict = {}
+    if shared_projects:
+        owners = dict(
+            ProjectMaster.objects.filter(project_id__in=shared_projects.values()).values_list(
+                "project_id", "owner_id"
+            )
+        )
+    for grant in grants:
+        people = {str(uid) for uid in rosters.get(grant.id, ())}
+        owner = owners.get(shared_projects.get(grant.id))
+        if people and owner is not None:
+            people.add(str(owner))
+        owner_side, guest_side = str(grant.owner_team_id), str(grant.guest_team_id)
+        if owner_side in mine:
+            # Their own team's share: the outsiders on it are shown them in the team.
+            receivers.get(owner_side, set()).update(people)
+        for side, other in ((owner_side, guest_side), (guest_side, owner_side)):
+            if side in receivers and side not in mine and other in mine:
+                receivers[side] |= people & members[side]
+
+    if mine:
+        # Guests invited to a project directly hold no grant.
+        on_projects = ProjectMaster.objects.filter(
+            Q(owner_id=user_id)
+            | Q(
+                project_id__in=ProjectMembers.objects.filter(attendee_id=user_id).values(
+                    "project_id"
+                )
+            ),
+            team_id__in=mine,
+        )
+        on_rows = ProjectMembers.objects.filter(project__in=on_projects).order_by()
+        for tid, uid in on_rows.values_list("project__team_id", "attendee_id").distinct():
+            if uid is not None:
+                receivers[str(tid)].add(str(uid))
+        for tid, uid in on_projects.values_list("team_id", "owner_id"):
+            if uid is not None:
+                receivers[str(tid)].add(str(uid))
+
+    return {tid: sorted(people) for tid, people in receivers.items()}
+
+
 def external_objects_for_member(object_type, guest_team_id, user_id) -> dict[str, ExternalGrant]:
     """Objects of one type this person reaches from inside `guest_team_id`.
 
