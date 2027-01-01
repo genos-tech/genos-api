@@ -31,6 +31,7 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import ChannelKind, Flag, MessageReminder
 from origin.models.common.inbox_models import InboxItems
+from origin.services import message_words
 
 # Re-exported rather than defined here: the acceptance window and the
 # dead-cron canary are shared with `todo_reminders` (see
@@ -132,6 +133,24 @@ def _truncate(text: str) -> str:
     return text if len(text) <= PREVIEW_MAX else text[: PREVIEW_MAX - 1].rstrip() + "…"
 
 
+def _preview(message, reminder) -> str:
+    """The message's text with its emoji codes, which the apps draw. One with no text says what
+    came (MIP-4186), in the reader's language."""
+    words = message_words.words_of(message, by_name=False)
+    if isinstance(words, message_words.Said):
+        return words.in_language(reminder.user.language)
+    return words
+
+
+def _push_words(message, preview: str) -> str:
+    """The same for a notification, which is text only. What came is left to be said in each
+    device's own language."""
+    words = message_words.words_of(message)
+    if isinstance(words, message_words.Said):
+        return words
+    return said_by_name(preview, message.body)
+
+
 def task_comment_id(message) -> int | None:
     """The comment id when `message` is the mirror of a task comment (a PM thread reply under a
     task, with an integer `metadata.taskCommentId`), else None. A string, bool, null or list in
@@ -188,7 +207,7 @@ def _card(message, reminder) -> tuple[dict, dict]:
     asked), so the client can compose the sentence in the reader's own
     language and offer a link that actually opens the message.
     """
-    preview = _truncate(message.body_text)
+    preview = _truncate(_preview(message, reminder))
     sender_name = getattr(message.sender, "username", None) or ""
     chat_name = getattr(message.channel, "title", "") or ""
     # A task comment is a message underneath, but people know it as a comment (MIP-1444).
@@ -258,8 +277,7 @@ def fire(reminder, *, now=None) -> bool:
         schedule_push_for_reminder(
             recipient_id=reminder.user_id,
             title=body["title"],
-            # The card keeps the codes, which the apps draw; a notification is text only.
-            body=said_by_name(optionals["preview"], message.body),
+            body=_push_words(message, optionals["preview"]),
             url=optionals["href"],
             # Per reminder, not per message: two reminders about the same
             # message are two separate moments and must not collapse.
