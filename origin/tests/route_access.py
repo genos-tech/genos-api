@@ -860,6 +860,11 @@ REGISTRY = {
     "origin.views.note.html_note_views.HtmlNoteImportView": checked(
         "require_team_member_or_response"
     ),
+    # (MIP-4188) Markdown to note blocks and back: what is sent is converted and answered
+    "origin.views.note.note_markdown_views.NoteMarkdownView": signed_in(
+        "a pure conversion of the request's own text; nothing is read or stored; "
+        "NoteMarkdownThrottle per user"
+    ),
     # views.note.note_folder_tag_views
     "origin.views.note.note_folder_tag_views.NoteFolderTagLinkView": checked("get_folder_role"),
     "origin.views.note.note_folder_tag_views.NoteFolderTagView": checked(
