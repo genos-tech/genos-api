@@ -80,7 +80,11 @@ from origin.search_engine.agent.tools.task_links import (
     plan_links,
 )
 from origin.search_engine.agent.tools.task_parent import require_readable_parent
-from origin.search_engine.agent.tools.task_people import canonical_user_id, plan_collaborators
+from origin.search_engine.agent.tools.task_people import (
+    canonical_user_id,
+    not_in_project_hint,
+    plan_collaborators,
+)
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.agent.undo import UNDO_KEY, created_task_capture
 from origin.services.hidden_scope import project_hidden_from
@@ -452,6 +456,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 )
             except Exception as e:  # noqa: BLE001
                 log_failure("create_task suggestions failed", e)
+        if outside := not_in_project_hint(project, [assignee and assignee.id], ctx):
+            hints.append(outside)
         if hints:
             result["suggestions"] = hints
     custom_status.add_to_tasks([result])

@@ -13,11 +13,13 @@ say so in words, because over MCP a silently dropped id reads as success.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Iterable
 
+from apis.request_id import log_failure
 from origin.models.common.user_models import CustomUser
-from origin.search_engine.agent.tools.base import ToolError
+from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.services.task_collaborators import may_collaborate, may_name_person
+from origin.views.utils.scope_guards import is_project_member
 
 
 def person_id(raw: Any, project: Any, where: str, *, readers: Any = None) -> str:
@@ -54,6 +56,45 @@ def person_id(raw: Any, project: Any, where: str, *, readers: Any = None) -> str
             "get_team_members or list_project_members to find valid user ids."
         )
     return uid
+
+
+def not_in_project_hint(
+    project: Any, assignee_ids: Iterable[Any], ctx: ToolContext
+) -> dict[str, Any] | None:
+    """For an AI app that assigned somebody who is not in `project` (MIP-4177): say so, and that
+    they can be added. A suggestion after the write, never a refusal. The app asks its person
+    first in the web and on the phone, so the model is told to ask too.
+
+    MCP only, and no name from the workspace in the text: the reply already carries the people,
+    and this sentence is an instruction to a model."""
+    if ctx.surface != "mcp" or project is None:
+        return None
+    try:
+        outside = [
+            uid
+            for uid in dict.fromkeys(str(raw) for raw in assignee_ids if raw)
+            if not is_project_member(project.project_id, uid)
+        ]
+        if not outside:
+            return None
+        how = (
+            "Ask the person whether to add them: `manage_project_members` with action 'add'."
+            if is_project_member(project.project_id, ctx.user_id)
+            else "Only a member of the project can add them."
+        )
+    except Exception as e:  # noqa: BLE001 - the write happened; the hint is best effort
+        log_failure("not_in_project hint failed", e)
+        return None
+    return {
+        "kind": "not_in_project",
+        "message": (
+            "Assigned, but not in the project: the people in `user_ids`. They can open what is "
+            f"assigned to them and not the rest of the project. {how}"
+        ),
+        "project_id": project.project_id,
+        "user_ids": outside,
+        "candidates": [],
+    }
 
 
 def plan_collaborators(
