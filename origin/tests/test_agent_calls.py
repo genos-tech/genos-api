@@ -502,7 +502,14 @@ class TestPrune(LogBase):
     def test_the_prune_has_an_index_to_walk(self):
         names = {c.name for c in AgentCall._meta.indexes}
         self.assertEqual(
-            names, {"agentcall_user_ts", "agentcall_run", "agentcall_ts", "agentcall_team_ts"}
+            names,
+            {
+                "agentcall_user_ts",
+                "agentcall_run",
+                "agentcall_ts",
+                "agentcall_team_ts",
+                "agentcall_team_writes",
+            },
         )
         with connection.cursor() as cursor:
             cursor.execute(
