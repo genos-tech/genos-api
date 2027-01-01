@@ -19,6 +19,10 @@ threads and history, task dependencies, DMs, a group chat, project channels,
 notes and to-dos, four sample teammates (no sign-in: unusable passwords).
 There is no second seeder.
 
+**One note is a teammate's.** The seeder writes every note as the account
+holder, and "Report note" is not offered on one's own, so a reviewer could not
+try it. One task note by a sample teammate is added at creation.
+
 **The marker, and why the account is not a demo account.** A demo visitor
 (`CustomUser.is_demo=True`) is deleted on sign-out (`LogoutView`) and by the
 daily `cleanup_demo_users` sweep. The reviewer is therefore a normal user
@@ -86,15 +90,18 @@ from origin.models.common.security_event_models import SecurityAction, SecurityS
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import TIER_SET_BY_OPERATOR
 from origin.models.note.chat_note_models import ChatNoteMaster
+from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.services import demo_v2, stripe_billing
+from origin.services.demo_blocks import _body
 from origin.services.demo_seeder import _content, create_demo_environment
 from origin.services.pii_mask import mask_email
 from origin.services.security_events import record_security_event
+from origin.services.team_purge import sample_teammates
 
 User = get_user_model()
 
@@ -143,6 +150,44 @@ def _rename_team(team: TeamMaster, name: str) -> None:
     for channel in Channel.objects.filter(team=team, title=old_title):
         channel.title = gm_template.format(team_name=name)
         channel.save(update_fields=["title"])
+
+
+def _add_teammate_note(team: TeamMaster, user) -> None:
+    """A task note written by a sample teammate, which the reviewer can read and report.
+    Here and not in the seeder for the reason `_rename_team` gives."""
+    bots = sample_teammates(team.team_id).values_list("attendee_id", flat=True)
+    task = (
+        TaskMaster.objects.filter(
+            team=team, is_deleted=False, is_milestone=False, assignee_id__in=bots
+        )
+        .order_by("task_id")
+        .first()
+    )
+    if task is None:
+        raise CommandError("The seeded workspace has no task of a sample teammate.")
+    note = TaskNoteMaster.objects.create(
+        team=team,
+        project_id=task.project_id,
+        task=task,
+        owner_id=task.assignee_id,
+        title="What I checked before handing this over",
+        body=_body(
+            (
+                "Checked",
+                [
+                    "I went through the open points and wrote down what is still unsure, "
+                    "so nobody has to ask twice."
+                ],
+            ),
+            ("Still open", ["One more read by somebody who was not part of it."]),
+        ),
+    )
+    NotePermissionMaster.objects.bulk_create(
+        NotePermissionMaster(
+            team=team, user_id=member, note_id=note.note_id, note_type=2, role_id=role
+        )
+        for member, role in ((task.assignee_id, 1), (user.id, 2))
+    )
 
 
 def _new_password(user=None) -> str:
@@ -348,6 +393,7 @@ class Command(BaseCommand):
                     "with comments, statuses, a milestone and a sprint"
                 )
             self._say("  plus DMs, a group chat, project channels, notes and to-dos")
+            self._say("  one task note by a teammate, to report")
             self._say("Nothing written. Re-run with --apply --yes to create it.")
             return
 
@@ -364,6 +410,7 @@ class Command(BaseCommand):
                 info = create_demo_environment(user, lang=LANG, version=demo_v2.VISITOR_VERSION)
                 team = TeamMaster.objects.get(team_id=info["team_id"])
                 _rename_team(team, team_name)
+                _add_teammate_note(team, user)
                 stripe_billing._set_team_plan(
                     team,
                     plan,

@@ -38,6 +38,7 @@ from origin.models.common.api_key_models import SCOPE_READ, ApiKey, generate_key
 from origin.models.common.security_event_models import SecurityEvent, SecuritySource
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import TIER_SET_BY_OPERATOR
+from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskComments, TaskMaster
@@ -253,6 +254,16 @@ class ApplyTests(TestCase):
         from origin.models.note.personal_note_models import PersonalNoteMaster
 
         self.assertGreater(PersonalNoteMaster.objects.filter(team=self.team).count(), 0)
+
+    @override_settings(REPORT_AND_BLOCK_ENABLED=True)
+    def test_the_reviewer_can_report_the_note_a_teammate_wrote(self):
+        note = TaskNoteMaster.objects.get(team=self.team, owner__is_demo=True)
+        self.assertEqual(note.task.assignee_id, note.owner_id)
+        client = APIClient()
+        client.force_authenticate(self.user)
+        item = {"kind": "note", "noteType": 2, "noteId": note.note_id}
+        res = client.post("/api/v3/reports/", {"item": item, "reason": "spam"}, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
 
     def test_content_quotes_the_reviewer_team_name(self):
         # The group chat is titled after the team: renaming only the team left the
