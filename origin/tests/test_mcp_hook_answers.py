@@ -243,6 +243,39 @@ class TestTheHook(AnswersBase):
         self.assertIn("Yes", self._prompt("s-new"))
 
 
+class TestABacklog(AnswersBase):
+    def _age(self, q, days):
+        TaskQuestion.objects.filter(pk=q.pk).update(
+            answered_at=timezone.now() - timedelta(days=days)
+        )
+
+    def test_a_new_answer_is_never_kept_out_by_older_ones(self):
+        self._age(self._answer(self._ask("Old one?")), 1)
+        new = self._ask("New one?")
+        self._asked_by_session(text="New one?")
+        self._answer(new)
+        with mock.patch.object(task_answer_pickup, "SCAN_CAP", 1):
+            self.assertIn("New one?", self._prompt("s-asking"))
+
+    def test_the_newest_come_first(self):
+        self._age(self._answer(self._ask("Old one?")), 1)
+        self._answer(self._ask("New one?"))
+        with mock.patch.object(task_answer_pickup, "SCAN_CAP", 1):
+            text = self._prompt("s-other")
+        self.assertIn("New one?", text)
+        self.assertNotIn("Old one?", text)
+
+    def test_an_old_answer_is_not_handed_to_a_session_that_did_not_ask(self):
+        self._age(self._answer(self._ask("Old one?")), 3)
+        self.assertEqual(self._prompt("s-other"), "")
+
+    def test_the_asking_session_still_hears_an_old_answer(self):
+        q = self._ask("Old one?")
+        self._asked_by_session(text="Old one?")
+        self._age(self._answer(q), 3)
+        self.assertIn("Old one?", self._prompt("s-asking"))
+
+
 class TestSessions(AnswersBase):
     def test_another_running_session_leaves_it_to_the_one_that_asked(self):
         self.assertEqual(self._prompt("s-asking"), "")
