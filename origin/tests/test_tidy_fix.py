@@ -17,7 +17,7 @@ from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_delivery_models import TaskDelivery
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
-from origin.services import importance, project_tidy, schedule_delivery
+from origin.services import importance, project_tidy, schedule_delivery, tidy_fix
 from origin.services.schedule_jobs import SHARED_KEY
 from origin.tests.test_tidy_check import TidyBase
 
@@ -287,6 +287,28 @@ class TestStatusButtons(FixBase):
 
 
 class TestPutUnder(FixBase):
+    def test_undo_does_not_file_under_a_milestone_that_left_the_project(self):
+        stone, _backing = self.milestone("Invoice export")
+        _old, parent = self.milestone("Done work", status="Closed")
+        task = self.make_task("Under finished", parent_task_id=parent.task_id)
+        res = self.fix(task, "under_finished", parent_id=0)
+        self.assertEqual(res.status_code, 200, res.data)
+        # As a press on a task that was in a milestone with no parent leaves it.
+        token = tidy_fix._token(
+            str(self.user.id),
+            k="move",
+            t=task.task_id,
+            to=0,
+            n=tidy_fix._last_change(task.task_id, tidy_fix._PARENT),
+            was=[None, stone.milestone_id],
+        )
+        MilestoneMaster.objects.filter(pk=stone.pk).update(project=self.other_project())
+
+        back = self.post("/api/v2/task/tidy-undo/", {"undo": token})
+
+        self.assertEqual((back.status_code, back.data["code"]), (409, "changed"))
+        self.assertIsNone(self.now_is(task).milestone_id)
+
     def test_put_under_a_milestone_and_undo(self):
         stone, backing = self.milestone("Invoice export")
         loose = self.make_task("Invoice export header row")
@@ -829,6 +851,28 @@ class TestMoveADate(FixBase):
 
         self.assertEqual((res.status_code, res.data["code"]), (409, "changed"))
         self.assertEqual(self.now_is(backing).due_date, self.day(12))
+
+    def test_a_blocker_the_person_may_not_open_tells_nothing_of_its_date(self):
+        self.code = "due_before_blocker"
+        secret = self.make_task(
+            "Hidden", project=self.other_project(), assignee=self.user2, due_date=self.day(20)
+        )
+        task = self.make_task("Waits", due_date=self.day(5))
+        self.blocks(secret, task)
+
+        move = {"task_id": task.task_id, "field": "due_date", "to": self.day(20).isoformat()}
+        for picked in (None, self.day(30).isoformat()):
+            with self.subTest(picked=picked):
+                res = self.press(task, move, day=picked)
+                self.assertEqual((res.status_code, res.data["code"]), (409, "changed"))
+        self.assertEqual(self.now_is(task).due_date, self.day(5))
+
+    def test_the_places_search_takes_any_text(self):
+        task = self.make_task("Loose")
+        for typed in ("\u00b2", "WR-\u00b2", "#\u2460"):
+            with self.subTest(typed=typed):
+                url = f"/api/v2/task/{task.task_id}/tidy-places/"
+                self.assertEqual(self.client.get(url, {"q": typed}).status_code, 200)
 
     def test_only_the_two_ends_of_the_line_can_be_written(self):
         self.code = "due_before_start"

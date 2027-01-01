@@ -44,7 +44,7 @@ from origin.services.task_cache import invalidate_for_task
 from origin.services.task_comment_manage import soft_delete_comment
 from origin.services.task_delivery import record_delivery, remove_delivery
 from origin.services.task_dependency_loops import path_along_blocks
-from origin.services.task_milestone_move import move_task_to_milestone
+from origin.services.task_milestone_move import milestone_move_error, move_task_to_milestone
 from origin.services.task_reparent import (
     collect_descendant_task_ids,
     move_task_to_parent,
@@ -287,7 +287,7 @@ def places(user_id: Any, task_id: int, query: str = "") -> dict[str, Any]:
     if query := query.strip()[:80]:
         match = Q(title__icontains=query)
         number = query.rsplit("-", 1)[-1].lstrip("#")
-        if number.isdigit() and len(number) < 10:
+        if number.isdecimal() and len(number) < 10:
             match |= Q(project_task_number=int(number))
         found = found.filter(match)
     ids = list(
@@ -317,7 +317,7 @@ def places(user_id: Any, task_id: int, query: str = "") -> dict[str, Any]:
 
 
 def _date_answers(
-    code: str, row: project_tidy.Row, team_id: Any
+    code: str, row: project_tidy.Row, team_id: Any, user_id: Any
 ) -> dict[tuple[int, str], set[date]]:
     """`{(task, field): the days a button may name for it}` of the two dates a line asks about, as
     they are now; empty when the two no longer contradict each other."""
@@ -342,9 +342,11 @@ def _date_answers(
         return {(me, "due_date"): {end.due_date}, (end.task_id, "due_date"): {row.due_date}}
     if code != "due_before_blocker":
         return {}
+    # Only blockers the person may open: an answer must not tell a hidden one's date.
+    ends = (i for i in _open_ends(blocked_task_id=me) if can_access_task(i, user_id))
     late = [
         b
-        for b in (project_tidy.read_row(i) for i in _open_ends(blocked_task_id=me))
+        for b in (project_tidy.read_row(i) for i in ends)
         if b is not None and b.due_date is not None and b.due_date > row.due_date
     ]
     if not late:
@@ -396,7 +398,7 @@ def move_date(
     with transaction.atomic():
         row = _read(task_id, seen)
         team_id = TaskMaster.objects.values_list("team_id", flat=True).get(task_id=task_id)
-        answers = _date_answers(code, row, team_id)
+        answers = _date_answers(code, row, team_id, user_id)
         if (target_id, name) not in answers or (
             not picked and to not in answers[(target_id, name)]
         ):
@@ -407,7 +409,8 @@ def move_date(
             raise _changed()
         _set_date(target_id, name, to, user_id)
         n = _last_change(target_id, *_DATE_ROWS)
-        still = bool(_date_answers(code, project_tidy.read_row(task_id), team_id))
+        now = project_tidy.read_row(task_id)
+        still = bool(_date_answers(code, now, team_id, user_id))
     note = {"k": "date", "t": task_id, "w": target_id, "f": name, "n": n}
     return {
         "date": to.isoformat(),
@@ -756,9 +759,13 @@ def _unmove(task_id: int, row: project_tidy.Row, note: dict[str, Any]) -> None:
     task = TaskMaster.objects.get(task_id=task_id)
     if parent_id is not None and parent_move_error(task, parent_id, task.team_id):
         raise _changed()
+    back_in = milestone_id if parent_id is None else None
+    # The milestone may be gone, or in another project by now.
+    if back_in is not None and milestone_move_error(task, back_in, task.team_id):
+        raise _changed()
     move_task_to_parent(task, parent_id)
-    if parent_id is None and milestone_id is not None:
-        move_task_to_milestone(task, milestone_id)
+    if back_in is not None:
+        move_task_to_milestone(task, back_in)
     invalidate_for_task(task)
 
 
