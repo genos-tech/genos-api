@@ -160,6 +160,11 @@ def answers(
             f"Answer{who} on {q.answered_at.date().isoformat()}: {wrap_workspace_content(said)} "
             f"({app_links.task_url(q.task.project_id, q.task_id, q.comment_id)})"
         )
+        if took := task_answer_pickup.took_without_reason(q):
+            lines.append(
+                f"  Recommended: {wrap_workspace_content(_one_line(q.recommendation, 300))} "
+                f"{took['note']}"
+            )
     if more := len(due) - task_answer_pickup.HOOK_CAP:
         if more > 0:
             lines.append(f"(+{more} more: get_my_briefing)")

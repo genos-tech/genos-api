@@ -19,6 +19,7 @@ Rules, from the owner's decision note (MIP-3282):
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, timedelta
 from functools import partial
 from typing import Any
@@ -86,6 +87,36 @@ QUESTION_ARG = {
     },
     "required": ["text"],
 }
+
+
+# What an app is told when a person clicked the recommended choice and typed nothing (MIP-4278).
+TOOK_NOTE = (
+    "They chose the option recommended and typed no reason. In a decision note, say they took the "
+    "recommendation and give its reason as the recommendation's, not as their own words."
+)
+# What may follow the recommended option's words, so that "March is too early" recommends nothing.
+_AFTER_OPTION = r"(?:$|\s*[.:,;。、：，；(（—–]|\s+-\s|\s+because\b)"
+
+
+def recommended_option(options: list[str], recommendation: str) -> str | None:
+    """The option a recommendation names at its start: by its words ("March: ...") or its number
+    ("Option 2 ..."). None when it is not certain, so nothing is claimed about the person."""
+    text = (recommendation or "").strip()
+    numbered = re.match(r"(?i)option\s*(\d)(?!\d)", text)
+    if numbered:
+        index = int(numbered.group(1)) - 1
+        return options[index] if 0 <= index < len(options) else None
+    for option in sorted(options, key=len, reverse=True):
+        words = option.strip().rstrip(".。")
+        if words and re.match(re.escape(words) + _AFTER_OPTION, text, re.IGNORECASE):
+            return option
+    return None
+
+
+def took_recommendation(q: TaskQuestion) -> bool:
+    return bool(q.answer_option) and q.answer_option == recommended_option(
+        q.options, q.recommendation
+    )
 
 
 def enabled() -> bool:
@@ -373,6 +404,10 @@ def _row(
             "via": via_for_viewer(q.answer_via, q.answer_recorded_by_id, ctx.user_id),
             "comment_id": q.answer_comment_id,
         }
+        if took_recommendation(q):
+            out["answer"]["took_recommendation"] = True
+            if not q.answer_text:
+                out["answer"]["note"] = TOOK_NOTE
     return out
 
 
