@@ -26,21 +26,21 @@ from origin.views.public.mcp.tools import CATALOG, published
 # MIP-1563 added one flag-gated WRITE tool (`delete_task_attachment`, flag `AGENT_PARITY_TOOLS`),
 # which is in `CATALOG` but published only while its flag is on. MIP-1059 added one flag-gated READ
 # (`get_calendar_event`, the same flag): `FLAGGED_READS`. The flag has been ON by default in production
-# since the 2026-11-15 flip, so a client is offered `OFFERED` = `PUBLISHED` + `FLAGGED` = 111 (59 reads,
-# 52 writes) by default and `PUBLISHED` = 109 with `AGENT_PARITY_TOOLS=false` (the rollback).
-PUBLISHED = 109
+# since the 2026-11-15 flip, so a client is offered `OFFERED` = `PUBLISHED` + `FLAGGED` = 112 (60 reads,
+# 52 writes) by default and `PUBLISHED` = 110 with `AGENT_PARITY_TOOLS=false` (the rollback).
+PUBLISHED = 110
 FLAGGED = 2
 FLAGGED_WRITES = 1
 FLAGGED_READS = 1
-OFFERED = 111
-OFFERED_READS = 59
+OFFERED = 112
+OFFERED_READS = 60
 OFFERED_WRITES = 52
 FROM_REGISTRY = (
     83  # published tools backed by a tool in the agent registry (some under another name)
 )
 FROM_REGISTRY_READS = 47
 FROM_REGISTRY_WRITES = 36
-MCP_ONLY = 26
+MCP_ONLY = 27
 # MIP-2046: three more MCP-only reads (list_my_skills, get_skill, run_skill), published only while the
 # top-level setting GENOS_SKILLS is on (`McpTool.setting`). They are in CATALOG and MCP_ONLY_REGISTRY but in
 # neither PUBLISHED nor OFFERED: with the switch off (the default) a client is offered what it was.
@@ -59,7 +59,7 @@ MCP_ONLY = 26
 SKILLS_GATED = 3
 SETTING_GATED = 10
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
-MCP_ONLY_READS = 11
+MCP_ONLY_READS = 12
 MCP_ONLY_WRITES = 15
 REGISTRY_SIZE = 88
 # Registry tools with no MCP tool at all: 4 reads, and `delete_project` (a write that is in the app only).
