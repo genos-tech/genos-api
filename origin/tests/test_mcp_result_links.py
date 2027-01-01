@@ -467,7 +467,8 @@ class OverMcp(McpBase):
         self.assertEqual(
             [m.get(links.FIELD) for m in matches],
             [
-                f"[#Retries](task:{self.task.task_id})",
+                # A task hit gains its display id (MIP-4261), and its link is named by it.
+                f"[#WRD-7](task:{self.task.task_id})",
                 "[#Design](note:task:4)",
                 "[#Launch](milestone:12)",
                 None,

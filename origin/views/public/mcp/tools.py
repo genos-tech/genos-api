@@ -174,6 +174,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     progress,
     result_limits,
     result_links,
+    search_display_ids,
     secretary,
     skills,
     surfaces,
@@ -524,6 +525,10 @@ def _with_written_by(
     return note_authorship.with_written_by(payload, code, args, ctx)
 
 
+#: The key of `get_note`'s sentence saying the body was not sent (MIP-4263).
+BODY_LEFT_OUT = "body_note"
+
+
 def _with_blocks(
     payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
 ) -> dict[str, Any]:
@@ -541,12 +546,22 @@ def _with_blocks(
         note_id = int(args.get("note_id"))
     except (TypeError, ValueError):
         return payload
-    return {
-        **payload,
-        **note_blocks.read.note_block_fields(
-            note_type, note_id, ctx, matching=matching, offset=offset
-        ),
-    }
+    fields = note_blocks.read.note_block_fields(
+        note_type, note_id, ctx, matching=matching, offset=offset
+    )
+    if (matching is not None or offset) and fields["blocks"] is not None:
+        # MIP-4263: a search or a later page is a narrow read. The body would cost as much as a
+        # full one. Its hash goes with it (a hash says "I was shown this body"; the edit that
+        # follows takes a block's own `block_hash`). Both stay when the blocks could not be
+        # read: the answer would hold nothing of the note.
+        dropped = ("body_markdown", "body_text", "body_hash")
+        payload = {k: v for k, v in payload.items() if k not in dropped}
+        payload[BODY_LEFT_OUT] = (
+            "The note's body and `body_hash` are left out of a block search or a later page of "
+            "blocks: change a block with `edit_note_block` and its `block_hash`. To read the "
+            "body, call `get_note` without `blocks_matching` and `blocks_offset`."
+        )
+    return {**payload, **fields}
 
 
 def _rewrite_refs(text: str) -> str:
@@ -933,7 +948,7 @@ CATALOG: tuple[McpTool, ...] = (
             "language model expand it into a few rephrasings first (about 1.5 to 2.5 "
             "seconds slower, finds more matches)." + task_presence.MARK_DESCRIPTION
         ),
-        augment=task_presence.with_recent_agent_marks,
+        augment=_chain(search_display_ids.with_display_ids, task_presence.with_recent_agent_marks),
         # Published here and not on the shared tool: its declaration is what the in-app model
         # reads. `search_kb._run` honours them only for an MCP call (MIP-1379).
         surface_args=dict(search_window.SCHEMA),
@@ -984,7 +999,7 @@ CATALOG: tuple[McpTool, ...] = (
                 "description": (
                     "List only the blocks whose text contains this word or phrase (ignoring "
                     "case), to find the block to change in a long note. Implies "
-                    "`include_blocks`."
+                    "`include_blocks`; the note's body and `body_hash` are then left out."
                 ),
             },
             "blocks_offset": {
@@ -992,7 +1007,7 @@ CATALOG: tuple[McpTool, ...] = (
                 "description": (
                     "Start the block list this many blocks in: the `blocks_next_offset` of the "
                     "previous page. A long note lists its blocks a page at a time. Implies "
-                    "`include_blocks`."
+                    "`include_blocks`; past 0 the note's body and `body_hash` are left out."
                 ),
             },
         },
@@ -2049,7 +2064,9 @@ CATALOG: tuple[McpTool, ...] = (
             "especially in a long note, use `edit_note_block` instead: it leaves the "
             "rest alone. `tags` sets the note's tags by name (Decision, Findings, Plan or "
             "any other the team has; an unknown name is refused); it REPLACES them, so start from the `tags` "
-            "`get_note` returned. Requires a write-scoped API key."
+            "`get_note` returned. To add text without sending the rest, send `body_append` (added at "
+            "the end) or `body_prepend` (added at the start) instead of `content_text`. Requires a "
+            "write-scoped API key."
         ),
         write=True,
         note_ref_args=("note_id",),
@@ -2068,6 +2085,21 @@ CATALOG: tuple[McpTool, ...] = (
             "tags": note_tag_args.TAGS_ARG_SCHEMA,
             "decision": note_decision_args.DECISION_ARG_SCHEMA,
             "replaces": note_decision_args.REPLACES_ARG_SCHEMA,
+            "body_append": {
+                "type": "string",
+                "description": (
+                    "Markdown added after the end of the note, which is left as it is. Instead of "
+                    "content_text; send only one of content_text, body_append, body_prepend. "
+                    "@ and # chips work as in content_text."
+                ),
+            },
+            "body_prepend": {
+                "type": "string",
+                "description": (
+                    "Markdown added before the start of the note, which is left as it is. Instead "
+                    "of content_text."
+                ),
+            },
         },
     ),
     McpTool(
@@ -4100,7 +4132,12 @@ def call(
             # and one that is not the caller's.
             return _text_result(str(exc), is_error=True)
         # A read of one comment shows nothing of the body: what was remembered about it stays.
-        if tool.name in result_limits.BODY_FIELDS and "comment_id" not in limit_args:
+        # MIP-4263: nor does a block search that leaves the body out.
+        if (
+            tool.name in result_limits.BODY_FIELDS
+            and "comment_id" not in limit_args
+            and BODY_LEFT_OUT not in payload
+        ):
             body_paging.remember_read(tool.name, args, payload, ctx.user_id)
     # MIP-4196: from the result as it leaves, so a row cut by the limits is not "picked up".
     if tool.name in task_answer_pickup.SHOWS_ANSWERS:
