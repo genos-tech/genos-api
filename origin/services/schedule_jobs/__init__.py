@@ -261,8 +261,8 @@ class Report(TypedDict):
     # item is then only a pointer to the page (`schedule_delivery.pointer_body`, MIP-2419).
     page_link: NotRequired[str]
     # A tidy report only (MIP-4097): how many things it counted (the next one compares), the one
-    # project it is about, and the skill "Look deeper" opens with its estimated cost in thousandths
-    # of an AI credit.
+    # project it is about, and the skill "Look deeper" opens with what a run of it costs at most, in
+    # thousandths of an AI credit.
     tidy: NotRequired[dict[str, Any]]
 
 

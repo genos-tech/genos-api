@@ -46,10 +46,11 @@ from origin.services.user_time import zone_for_user_id
 JOB_KEY = "tidy_check"
 #: How many lines one question lists. The rest is said as a number and comes back next time.
 PER_GROUP = 15
-#: The skill "Look deeper" opens, and what a run of it is expected to cost, in thousandths of an AI
-#: credit. An estimate from the credit rules, not a measurement; the report shows it as one.
+#: The skill "Look deeper" opens. What a run of it costs grows with the number of tasks, so the
+#: report names the most one request can be charged (MIP-4159). The lower figure is read by web apps
+#: from before that, and is not shown by the current one.
 DEEPER_SKILL = "tidy-board"
-DEEPER_MILLI = (200, 1000)
+DEEPER_FROM_MILLI = 200
 _PRIORITY = {"Critical": 0, "High": 1, "Normal": 2, "Low": 3, "Minimal": 4}
 
 
@@ -361,7 +362,11 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         name, code = projects[project_id]
         tidy["project"] = {"id": project_id, "name": name, "code": code}
     if settings.GENOS_SKILLS:
-        tidy["deeper"] = {"skill": DEEPER_SKILL, "from": DEEPER_MILLI[0], "to": DEEPER_MILLI[1]}
+        tidy["deeper"] = {
+            "skill": DEEPER_SKILL,
+            "from": DEEPER_FROM_MILLI,
+            "to": settings.CREDIT_POLICY.request_max_credits_milli,
+        }
     return {
         "title": title,
         "summary": clip(said, 280),

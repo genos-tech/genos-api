@@ -10,6 +10,7 @@ from datetime import timedelta
 from io import StringIO
 from unittest import mock
 
+from django.conf import settings
 from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
@@ -526,6 +527,8 @@ class TestTheReport(TidyBase):
             deeper = self.run_tidy()["tidy"]["deeper"]
         self.assertEqual(deeper["skill"], "tidy-board")
         self.assertLess(0, deeper["from"])
+        # The most one request is charged, from the credit rules (MIP-4159).
+        self.assertEqual(deeper["to"], settings.CREDIT_POLICY.request_max_credits_milli)
         with override_settings(GENOS_SKILLS=False):
             self.assertNotIn("deeper", self.run_tidy()["tidy"])
 
