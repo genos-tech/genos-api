@@ -99,6 +99,10 @@ NOT_READ_BY_A_JOB = {
     "the OpenAI key, set on no service any more (MIP-2701): settings still reads it, empty": _names("""
         OPENAI_API_KEY
     """),
+    "deleting a chat message from the app: a write, and a scheduled run declares no write tool "
+    "(MIP-3518)": _names("""
+        AGENT_CHAT_DELETE_TOOL
+    """),
     "the file purges, run only on backend-django, which has the media volume (MIP-2281)": _names("""
         FILE_PURGE_MODE FILE_PURGE_TRIGGER_TOKEN
     """),
@@ -174,13 +178,14 @@ NOT_READ_BY_A_JOB = {
 DEFAULT_ON_BOTH = _names("""
     DB_CONNECT_TIMEOUT_S DB_STATEMENT_TIMEOUT_MS OPENSEARCH_AGENT_TIMEOUT_S OPENSEARCH_QUERY_TIMEOUT_S
     RAG_RERANK_TIMEOUT_S SEARCH_EMBED_QUERY_TIMEOUT_S WEBPUSH_EXTRA_HOSTS
-    AGENT_BODY_ON_USER_MODEL AGENT_CHAT_DELETE_TOOL AGENT_CHAT_WRITE_TOOLS AGENT_CHEATSHEET_FROM_REGISTRY AGENT_CLOSED_ANCESTOR_RULE
-    AGENT_CLOSING_LINE_IN_ORIGIN_THREAD AGENT_CONTENT_LENGTH AGENT_CUSTOM_STATUS AGENT_DISABLED_TOOLS
-    AGENT_DYNAMIC_STEPS AGENT_FETCH_TASK_ANCHORS AGENT_HISTORY_RULES AGENT_INAPP_HELP_TOOL AGENT_INAPP_NOTE_BLOCK_TOOL AGENT_INAPP_NOTE_COMMENT_TOOL
+    AGENT_BODY_ON_USER_MODEL AGENT_CHEATSHEET_FROM_REGISTRY AGENT_CLOSED_ANCESTOR_RULE
+    AGENT_CLOSING_LINE_IN_ORIGIN_THREAD AGENT_CONTENT_LENGTH AGENT_DISABLED_TOOLS
+    AGENT_DYNAMIC_STEPS AGENT_FETCH_TASK_ANCHORS AGENT_FETCH_TASK_NAMES AGENT_INAPP_HELP_TOOL AGENT_INAPP_NOTE_BLOCK_TOOL AGENT_INAPP_NOTE_COMMENT_TOOL
     AGENT_INAPP_TIMELINE_TOOL AGENT_INBOX_REPORT_LABEL AGENT_INJECT_CURRENT_DATE
     AGENT_LOOP_REPEAT_LIMIT AGENT_MAX_STEPS AGENT_MAX_STEPS_HARD_CAP AGENT_NOTE_THREADS_IN_GET_NOTE
-    AGENT_PARITY_FOLLOWUPS AGENT_PARITY_TOOLS AGENT_REJECT_REASON AGENT_STEP_CAP_WRAPUP
+    AGENT_PARITY_FOLLOWUPS AGENT_PARITY_TOOLS AGENT_REJECT_REASON AGENT_SEARCH_TASK_STATUS AGENT_STEP_CAP_WRAPUP
     AGENT_TASK_MOVE_PARITY AGENT_TEAM_IN_CURRENT_USER AGENT_TELL_MODEL_UNDO AGENT_THINKING_BUDGETS
+    AGENT_TIMELINE_USER_IDS
     AI_BENCHMARK_REGRESSION_PCT AI_FREE_DAILY_BREAKER AI_REQUEST_MAX_JPY_MILLI
     AI_REQUEST_MAX_USD_MICRO AI_TEAM_MONTHLY_CEILING_JPY AI_USER_DAILY_ALERT_JPY AI_USER_DAILY_ALERT_USD CLAUDE_PROMPT_CACHE
     COHERE_API_KEY COHERE_RERANK_BASE_URL COHERE_RERANK_MODEL COHERE_RERANK_TIMEOUT_S
@@ -199,7 +204,7 @@ DEFAULT_ON_BOTH = _names("""
     RAG_RERANK_OUTPUT_K RAG_REWRITE_MODEL RAG_REWRITE_NUM_VARIANTS RAG_SESSION_TOOL_CACHE
     RAG_SESSION_TOOL_CACHE_TTL_S RAG_SUBPROCESS_THINKING_BUDGET RAG_USE_QUERY_REWRITE
     RAG_USE_RERANKER TIER_QUOTAS_JSON
-    OPENSEARCH_AGENT_DEADLINE_S OPENSEARCH_QUERY_DEADLINE_S
+    OPENSEARCH_AGENT_DEADLINE_S
 """)
 
 
@@ -258,6 +263,20 @@ def _string_constants(tree: ast.Module) -> dict[str, str]:
     }
 
 
+def _looped_names(tree: ast.Module) -> dict[str, set[str]]:
+    """`for flag in ("A", "B"):` to {"flag": {"A", "B"}}: several switches read by one line."""
+    looped: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.For) and isinstance(node.target, ast.Name)):
+            continue
+        if isinstance(node.iter, (ast.Tuple, ast.List)) and all(
+            isinstance(item, ast.Constant) and isinstance(item.value, str)
+            for item in node.iter.elts
+        ):
+            looped.setdefault(node.target.id, set()).update(item.value for item in node.iter.elts)
+    return looped
+
+
 def _scan() -> tuple[set[str], set[str]]:
     """(variable names read, files that read a name this scan cannot see)."""
     names: set[str] = set()
@@ -266,12 +285,15 @@ def _scan() -> tuple[set[str], set[str]]:
     modules = {path.stem: _string_constants(tree) for path, tree in trees.items()}
     for path, tree in trees.items():
         constants = modules[path.stem] = _string_constants(tree)
+        looped = _looped_names(tree)
         for node in ast.walk(tree):
             argument = _read_argument(node)
             if argument is None:
                 continue
             if isinstance(argument, ast.Constant):
                 names.add(argument.value)
+            elif isinstance(argument, ast.Name) and argument.id in looped:
+                names.update(looped[argument.id])
             elif isinstance(argument, ast.Name) and argument.id in constants:
                 names.add(constants[argument.id])
             elif (  # a constant of another module: `core_rules.FLAG_ENV`
@@ -323,6 +345,7 @@ class ScheduleTickDeclaresWhatItsJobsReadTests(SimpleTestCase):
             "REPORT_AI_DASHBOARDS",  # in a job, not in settings
             "MCP_OAUTH_ENABLED",  # a helper
             "FIRST_MONTH_CORE_TRIAL",  # a constant naming it
+            "AGENT_LOCAL_TIMES",  # one of the names a loop reads
         ):
             self.assertIn(name, self.read)
 
@@ -348,8 +371,9 @@ class ScheduleTickDeclaresWhatItsJobsReadTests(SimpleTestCase):
         if not platform.exists():
             self.skipTest("genos-platform checkout not present (CI has only this repo)")
         django = _env_names(platform.read_text(), "backend-django")
+        # A name no code here reads (the server's or Railway's own) changes nothing on the tick.
         self.assertEqual(
-            sorted(django - self.declared - self.not_read),
+            sorted((django & self.read) - self.declared - self.not_read),
             [],
             "backend-django sets these: the tick must declare them, or no job may read them",
         )
