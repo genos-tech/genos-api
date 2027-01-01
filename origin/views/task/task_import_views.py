@@ -110,6 +110,8 @@ def _prepare(request, project, *, preview=False):
         return None, _refuse(
             "too_many_rows", status.HTTP_400_BAD_REQUEST, limit=task_import.MAX_ROWS
         )
+    if asked:
+        asked["sample"] = task_import.accented_sample(headers, rows)
     profile = task_import.detect_profile(headers)
     mapping = task_import.propose_mapping(headers, profile)
     sent = _json_field(request, "mapping")

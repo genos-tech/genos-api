@@ -227,6 +227,23 @@ def read_file(data: bytes, encoding: str | None = None) -> tuple[str, dict | Non
     return text, {"value": value, "options": list(readers)}
 
 
+SAMPLE_CELLS = 3
+SAMPLE_CELL_MAX = 60
+
+
+def accented_sample(headers: list[str], rows: list[list[str]]) -> list[str]:
+    """A few cells with letters outside ASCII: where a wrong encoding shows."""
+    out: list[str] = []
+    for record in (headers, *rows):
+        for cell in record:
+            text = " ".join(cell.split())[:SAMPLE_CELL_MAX]
+            if not text.isascii() and text not in out:
+                out.append(text)
+                if len(out) == SAMPLE_CELLS:
+                    return out
+    return out
+
+
 def decode(data: bytes) -> str:
     """The file's text as it was written, or a refusal (the person saves it as CSV UTF-8).
 

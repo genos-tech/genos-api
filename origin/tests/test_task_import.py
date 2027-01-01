@@ -286,6 +286,8 @@ class TaskImportChoiceApiTests(TaskImportApiCase):
         resp = self.send(PREVIEW, encoding="auto")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertIsNone(resp.data["encoding"]["value"])
+        # Where a wrong choice would show.
+        self.assertTrue(resp.data["encoding"]["sample"])
         self.assertEqual(resp.data["date_order"], {"value": None})
         self.assertEqual(self.send(COMMIT, encoding="auto").data["code"], "bad_encoding")
         self.assertEqual(self.count(), 0)
