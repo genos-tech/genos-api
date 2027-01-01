@@ -410,3 +410,11 @@ class OnTheWire(McpBase):
                     discover = self._rpc("server/discover", era=MODERN)
                     self.assertEqual(self._result(init)["instructions"], expected)
                     self.assertEqual(self._result(discover)["instructions"], expected)
+
+
+class TheAppIsAskedNotToWriteSecrets(SimpleTestCase):
+    """MIP-4209: Settings and the approval page tell the person the app is asked not to write
+    passwords or keys. That is true only while the handshake asks it (with `MCP_CORE_RULES` on)."""
+
+    def test_the_handshake_asks(self):
+        self.assertIn("Never write passwords or keys.", core_rules.SAFETY)
