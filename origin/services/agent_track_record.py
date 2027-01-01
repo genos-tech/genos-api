@@ -56,7 +56,7 @@ from origin.models.task.task_activity_models import TaskActivity, TaskActivityAc
 from origin.models.task.task_models import TaskMaster
 from origin.services import agent_sessions
 from origin.services.agent_calls import REST_TOOLS
-from origin.services.agent_work import _visible_tasks
+from origin.services.agent_work import visible_tasks
 
 A = TaskActivityActionType
 
@@ -194,7 +194,7 @@ def _task_rows(viewer_id: Any, team_id: str, since: datetime, project_id: int | 
         default=F("new_value"),
         output_field=JSONField(),
     )
-    visible = _visible_tasks(viewer_id, team_id)
+    visible = visible_tasks(viewer_id, team_id)
     if project_id is not None:
         visible = visible.filter(project_id=project_id)
     own = list(
