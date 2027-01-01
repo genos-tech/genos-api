@@ -59,7 +59,7 @@ def record(team_id, note_type: int, note_id: int, fields: dict[str, Any]) -> Not
     return row
 
 
-def _listed_notes(team_id, user_id) -> dict[tuple[int, int], dict[str, Any]]:
+def listed_notes(team_id, user_id) -> dict[tuple[int, int], dict[str, Any]]:
     """`{(note_type, note_id): note}`: the team's Decision-tagged notes this person may open."""
     # Local import: the view's module reaches the note tools, which import this one.
     from origin.views.note.task_note_views import _accessible_task_notes_q  # noqa: PLC0415
@@ -99,7 +99,7 @@ def _listed_notes(team_id, user_id) -> dict[tuple[int, int], dict[str, Any]]:
     return notes
 
 
-def _facts(notes) -> dict[tuple[int, int], dict[str, Any]]:
+def decision_facts(notes) -> dict[tuple[int, int], dict[str, Any]]:
     ids: dict[int, list[int]] = {code: [] for code in FAMILIES}
     for note_type, note_id in notes:
         ids[note_type].append(note_id)
@@ -123,7 +123,7 @@ def _facts(notes) -> dict[tuple[int, int], dict[str, Any]]:
     return out
 
 
-def _replacements(notes, facts) -> dict[tuple[int, int], tuple[tuple[int, int], bool]]:
+def replacements(notes, facts) -> dict[tuple[int, int], tuple[tuple[int, int], bool]]:
     """`{older note: (newer note, in part)}`, only where the person is shown BOTH: a newer
     decision they cannot open says nothing about the older one. A full replacement wins over a
     partial one, then the newest."""
@@ -163,9 +163,9 @@ def list_decisions(
 ) -> dict[str, Any]:
     """One page of the list, newest first. With no `view` it answers the first one: what people
     decided, or everything while nothing says a person did."""
-    notes = _listed_notes(team_id, user_id)
-    facts = _facts(notes)
-    replaced = _replacements(notes, facts)
+    notes = listed_notes(team_id, user_id)
+    facts = decision_facts(notes)
+    replaced = replacements(notes, facts)
 
     def kind(key) -> str:
         return facts.get(key, {}).get("decided_by_kind", "")

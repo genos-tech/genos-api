@@ -54,6 +54,7 @@ from django.db.models import BooleanField, ExpressionWrapper, Q
 
 from origin.models.task.task_models import TaskMaster
 from origin.services import read_scope
+from origin.services.task_status_values import FINISHED_STATUSES
 
 if TYPE_CHECKING:
     from origin.search_engine.agent.tools.base import ToolContext
@@ -162,6 +163,30 @@ def descendant_ids(task_id: int, project_id: int) -> set[int]:
             if child != task_id and child not in found:
                 found.add(child)
                 stack.append(child)
+    return found
+
+
+def open_ids_under(rows, closed_ids: Iterable[int]) -> list[int]:
+    """The open tasks that closing or rejecting `closed_ids` puts out of sight (MIP-4247): those
+    under them whose own status is not finished. A branch that was finished already is not walked:
+    it was out of sight before. `rows` are `COLUMNS` tuples, a project's rows whole."""
+    backing_of = {r[1]: r[0] for r in rows if r[3] and r[1] is not None}
+    children: dict[int, list[tuple]] = {}
+    for row in rows:
+        for parent in _parent_links(row, backing_of):
+            children.setdefault(parent, []).append(row)
+    stack = list(closed_ids)
+    seen = set(stack)
+    found: list[int] = []
+    while stack:
+        for row in children.get(stack.pop(), ()):
+            task_id = row[0]
+            if task_id in seen:
+                continue
+            seen.add(task_id)
+            if row[4] not in FINISHED_STATUSES:
+                found.append(task_id)
+                stack.append(task_id)
     return found
 
 

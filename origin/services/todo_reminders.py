@@ -279,19 +279,23 @@ def fire(reminder, *, now=None) -> bool:
 def _retire_if_moot(reminder, *, now) -> bool:
     """Cancel and report True when there is nothing left to remind about.
 
-    One case: the to-do is done. (A deleted to-do takes its reminders with
+    Two cases. The to-do is done. (A deleted to-do takes its reminders with
     it through the FK cascade, so there is no row left to reach here.) The
     completion endpoint already cancels, so this is belt-and-braces — but a
     reminder about something the user has since finished is exactly the
     noise that gets notifications turned off, so it is worth re-checking at
-    the last possible moment.
+    the last possible moment. Or it was a "check again" to-do of a task that
+    no longer waits (MIP-4216): it is ticked off and nobody is told.
     """
-    if not reminder.item.is_completed:
+    # Imported here: `check_again` uses `todo_items`, which imports this module.
+    from origin.services import check_again  # noqa: PLC0415
+
+    if not reminder.item.is_completed and not check_again.retire_if_moot(reminder.item):
         return False
     ToDoItemReminder.objects.filter(
         pk=reminder.pk, fired_at__isnull=True, cancelled_at__isnull=True
     ).update(cancelled_at=now)
-    logger.info("[todo-reminders] retired reminder=%s (to-do completed)", reminder.id)
+    logger.info("[todo-reminders] retired reminder=%s (nothing left to remind)", reminder.id)
     return True
 
 

@@ -87,6 +87,7 @@ from origin.search_engine.agent.tools.task_people import (
 )
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.agent.undo import UNDO_KEY, created_task_capture
+from origin.services import related_decisions
 from origin.services.hidden_scope import project_hidden_from
 from origin.services.task_create import (
     NOT_ON_PROJECT,
@@ -459,6 +460,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 log_failure("create_task suggestions failed", e)
         if outside := not_in_project_hint(project, [assignee and assignee.id], ctx):
             hints.append(outside)
+        try:
+            if found := related_decisions.suggestion(
+                team_id=ctx.team_id,
+                user_id=ctx.user_id,
+                items=[(task.title, str(args.get("content_text") or ""))],
+            ):
+                hints.append(found)
+        except Exception as e:  # noqa: BLE001
+            log_failure("create_task decisions failed", e)
         if hints:
             result["suggestions"] = hints
     custom_status.add_to_tasks([result])

@@ -80,6 +80,7 @@ from origin.search_engine.quota import (
     check_remaining_monthly,
     increment_usage,
 )
+from origin.services import related_decisions
 from origin.services.archive import archived_refusal
 from origin.services.hidden_scope import project_hidden_from
 from origin.services.milestone_service import create_milestone, ensure_backing_task
@@ -755,6 +756,25 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         people += milestone_spec.get("assignee_ids") or []
     if outside := not_in_project_hint(project, people, ctx):
         suggestions.append(outside)
+    if ctx.surface == "mcp":
+        try:
+            if found := related_decisions.suggestion(
+                team_id=ctx.team_id,
+                user_id=ctx.user_id,
+                items=[
+                    (
+                        t.title,
+                        str(
+                            (own_tasks[i] if i < len(own_tasks) else {}).get("content_markdown")
+                            or ""
+                        ),
+                    )
+                    for i, t in enumerate(created)
+                ],
+            ):
+                suggestions.append(found)
+        except Exception as e:  # noqa: BLE001
+            log_failure("create_task_plan decisions failed", e)
     if suggestions:
         result["suggestions"] = suggestions
     return result

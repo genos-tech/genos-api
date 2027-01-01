@@ -179,7 +179,8 @@ class OffIsByteIdenticalTests(SimpleTestCase):
                         self.assertEqual(mcp.shared_flag_text(tool), "")
                         props = set(mcp.input_schema(tool)["properties"])
                         base = set(REGISTRY[tool.registry_name].parameters_schema["properties"])
-                        self.assertEqual(props - base, set())
+                        # MCP's own arguments (`check_again`) are no flag's: left out.
+                        self.assertEqual(props - base - set(tool.mcp_only_args), set())
                         self.assertFalse(new[tool.registry_name] - base & props)
 
 

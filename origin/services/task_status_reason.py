@@ -156,7 +156,12 @@ def _paragraph(content: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def post_comment_line(
-    *, task_id: int, actor_id: str, line: str, references: ReasonReferences
+    *,
+    task_id: int,
+    actor_id: str,
+    line: str,
+    references: ReasonReferences,
+    notify_participants: bool = True,
 ) -> TaskComments:
     """Post one line as `actor_id`'s comment, its task ids as chips, and tell the task's people as
     any comment of theirs does (the tidy report's "mark as the same", MIP-4100). Call it inside a
@@ -167,7 +172,9 @@ def post_comment_line(
         comment_id=next_task_comment_id(task_id),
         comment_body=[_paragraph(references.inline(line)), _paragraph([])],
     )
-    transaction.on_commit(lambda: fan_out_task_comment(comment))
+    transaction.on_commit(
+        lambda: fan_out_task_comment(comment, notify_participants=notify_participants)
+    )
     return comment
 
 

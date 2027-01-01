@@ -318,6 +318,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             )
         qs = qs.filter(assignee_id__isnull=True)
 
+    # MIP-4247: published over MCP only (`McpTool.surface_args`). In the query, so a page is
+    # full and `has_more` is true of what is left.
+    if ctx.surface == "mcp" and args.get("hide_closed_by_ancestor") in (True, "true"):
+        candidates = qs.order_by().values_list("project_id", flat=True).distinct()
+        qs = qs.exclude(task_id__in=sorted(reach.ancestor_rule(candidates).not_open))
+
     if args.get("overdue_only"):
         today = today_for_user_id(ctx.user_id)
         qs = qs.exclude(status__in=FINISHED_STATUSES).filter(

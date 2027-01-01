@@ -50,6 +50,7 @@ from origin.search_engine.agent.tools.task_enums import (
 )
 from origin.search_engine.agent.tools.task_people import not_in_project_hint
 from origin.search_engine.agent.tools.task_tags import resolve_tags, tag_names
+from origin.services import hidden_open_work
 from origin.services.milestone_service import sync_backing_task
 from origin.services.task_assignment_notice import notify_task_assigned
 from origin.services.task_cache import invalidate_project_tasks_cache
@@ -333,6 +334,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # (task, who it was assigned to before) for every row whose assignee really changed:
     # the new assignees are told once the batch has committed (MIP-1461).
     reassigned: list[tuple[TaskMaster, Any]] = []
+    # Rows this batch closed or rejected, by new status (MIP-4247).
+    hid: dict[str, list[TaskMaster]] = {}
     # One for the whole batch: its reasons often name the same things (MIP-3506).
     references = ReasonReferences(team_id=ctx.team_id, user_id=ctx.user_id)
     try:
@@ -400,6 +403,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                     # the backing row wholesale, bumping every auto_now
                     # field, so the milestone branch needs no explicit list.)
                     task.save(update_fields=[*update_fields, "ts_updated_at"])
+                if (
+                    status_event is not None
+                    and "status" in update_fields
+                    and hidden_open_work.hides(*status_event)
+                ):
+                    hid.setdefault(status_event[1], []).append(task)
                 if status_event is not None and "status" in update_fields:
                     # The rationale is the comment, one per task whose status changed (a row that
                     # only moves priority posts nothing), in the batch's transaction.
@@ -469,6 +478,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     for pid, people in handed.items():
         if outside := not_in_project_hint(projects[pid], people, ctx):
             left_out.append(outside)
+    # After the whole batch: a task the batch closed too is not "open under" another.
+    for status, closed in hid.items():
+        if hidden := hidden_open_work.suggestion(closed, status, ctx):
+            left_out.append(hidden)
     return {
         "updated": updated,
         "noops": noops,

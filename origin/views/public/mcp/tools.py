@@ -156,6 +156,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     body_paging,
     change_reads,
     changed_since,
+    check_again,
     comment_read,
     draft_write,
     genos_help,
@@ -176,6 +177,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     skills,
     surfaces,
     task_body_threads,
+    task_hints,
     task_presence,
     task_questions,
     task_repeat,
@@ -598,6 +600,8 @@ CATALOG: tuple[McpTool, ...] = (
         },
         augment=_chain(
             changed_since.with_changed_since_last_read,
+            task_hints.with_ticked_lines,
+            task_hints.with_related_decisions,
             progress.with_task_progress,
             ancestry.with_task_ancestry,
             task_body_threads.read.with_body_threads,
@@ -705,7 +709,16 @@ CATALOG: tuple[McpTool, ...] = (
             "For where several named tasks stand, pass `task_ids` with `latest_comment: true`: "
             "one call, not a `get_task` each." + task_presence.MARK_DESCRIPTION
         ),
-        surface_args={"task_ids": latest_comment.TASK_IDS_SCHEMA},
+        surface_args={
+            "task_ids": latest_comment.TASK_IDS_SCHEMA,
+            "hide_closed_by_ancestor": {
+                "type": "boolean",
+                "description": (
+                    "Leave out rows that read as finished only because a parent or milestone "
+                    "is Closed, Rejected or Deleted. Default false."
+                ),
+            },
+        },
         mcp_only_args=dict(latest_comment.ARG),
         prepare=latest_comment.prepare,
         augment=_chain(
@@ -1589,6 +1602,9 @@ CATALOG: tuple[McpTool, ...] = (
             ),
         },
         write=True,
+        mcp_only_args=dict(check_again.ARG),
+        prepare=check_again.prepare,
+        augment=check_again.with_check_again,
         task_ref_args=("task_id", "parent_task_id"),
         clearable_task_ref_args=("parent_task_id",),
         schema_overrides={
