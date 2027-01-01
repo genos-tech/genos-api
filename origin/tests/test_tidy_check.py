@@ -102,6 +102,37 @@ class TestSameWork(TidyBase):
         self.make_task("Prices for 2027 on the web page")
         self.assertEqual(self.found(), set())
 
+    def test_two_tasks_of_which_one_waits_for_the_other_are_not_the_same_work(self):
+        # Also the other way round, and through a task that says something else (MIP-4265).
+        for chain in ((0, 1), (1, 0), (0, 2, 1), (1, 2, 0)):
+            with self.subTest(chain=chain):
+                TaskMaster.objects.filter(project=self.project).update(is_deleted=True)
+                tasks = [
+                    self.make_task("Final copy for the home page"),
+                    self.make_task("Lay out the home page with the final copy"),
+                    self.make_task("Legal read"),
+                ]
+                for first, then in zip(chain, chain[1:]):
+                    TaskDependency.objects.create(
+                        blocker_task=tasks[first], blocked_task=tasks[then]
+                    )
+                self.assertNotIn("same", {rule for rule, _code, _title in self.found()})
+
+    def test_a_blocker_link_to_a_third_task_hides_no_duplicate(self):
+        old = self.make_task("Fix the login page on Safari")
+        new = self.make_task("Login page fix for Safari")
+        third = self.make_task("Legal read")
+        for task in (old, new):
+            TaskDependency.objects.create(blocker_task=third, blocked_task=task)
+        self.assertIn(("same", "same", new.title), self.found())
+
+    def test_a_closed_task_that_was_waited_for_is_not_the_same_work(self):
+        open_one = self.make_task("Fix the login page on Safari")
+        done = self.make_task("Login page fix for Safari", status="Closed")
+        self.activity(done, self.user, "status_changed", "WIP", "Closed", at=self.ago(days=3))
+        TaskDependency.objects.create(blocker_task=done, blocked_task=open_one)
+        self.assertEqual(self.found(), set())
+
     def test_one_closed_lately_counts_and_the_open_one_is_what_can_be_tidied(self):
         open_one = self.make_task("Fix the login page on Safari")
         done = self.make_task("Login page fix for Safari", status="Closed")

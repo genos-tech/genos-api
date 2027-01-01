@@ -7,7 +7,7 @@ believable launch plan where some of it was:
 
 * a project "Launch plan" with a milestone and four tasks: three made by the visitor's Claude app and
   one by the visitor; a comment and a priority change by each; and a decision note ("Decision:
-  launch on <the date>") that Claude wrote and the visitor then added a line to.
+  Launch on <the date>") that Claude wrote and the visitor then added a line to.
 
 **The dates are relative and the rows are days old (MIP-1745).** The launch is the first Thursday at
 least three weeks after the visitor's today and every other date is an offset from it (`plan_dates`),
@@ -292,7 +292,7 @@ COPY = {
             "room_member": "Rooms fill up fast, so I raised this to High.",
             "room_claude": "Room B is free on {room} from 14:00 to 16:00. I put a hold on it until you confirm.",
         },
-        "note_title": "Decision: launch on {launch}",
+        "note_title": "Decision: Launch on {launch}",
         "note_sections": lambda who, day: (
             ("Decision", [f"Launch on {day['launch']}."]),
             (
