@@ -92,9 +92,11 @@ from origin.services.task_reparent import (
     project_move_error,
 )
 from origin.services.task_status_reason import (
+    clean_status_reason,
     locked_status_change,
     post_status_change_comment,
     status_reason_error,
+    status_reason_not_posted,
     status_reason_suggestions,
 )
 from origin.views.utils.scope_guards import is_team_member
@@ -317,6 +319,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             task.status = new_status
             update_fields.append("status")
             changed.append("status")
+    # MIP-4293: a reason is posted only with a change of `status`. Say so, or a hand-off is lost.
+    if status_change is None and clean_status_reason(args.get("reason")):
+        left_out.append(status_reason_not_posted(task.status))
 
     # --- custom_status (after `status` is final) ---
     if custom_status.apply_to(task, choice):
