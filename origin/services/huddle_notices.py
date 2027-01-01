@@ -8,7 +8,8 @@ phone that can shows a ringing call on its own call screen (`push_rings`, MIP-40
 
 - **Ringing:** only in a direct message. Held for half a minute by the push service: a ring that
   arrives later is useless.
-- **Group and channel:** one card, no sound.
+- **Group and channel:** one card, no sound. An iPhone is not sent it while its owner works in Genos
+  on a computer (MIP-4179, `notice.held_at_computer`); a ring still comes there.
 - **Rung into a call** (`huddle_ring`): the ringing card for that one person, in any chat.
 - **Repeated calls:** a direct message that is quiet for the person (`huddle_quiet`) gets one card,
   no sound.

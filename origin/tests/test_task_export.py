@@ -22,9 +22,10 @@ from origin.models.project.prj_models import ProjectMaster, ProjectMembers, Proj
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.blocknote_render import blocks_to_markdown
-from origin.services import task_export
+from origin.services import task_export, throttles
 from origin.services.task_import import FIELDS
 from origin.services.throttles import ExportThrottle, TaskExportThrottle
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 
 EXPORT = "/api/v2/task/export/"
@@ -183,7 +184,9 @@ class ExportCase(BaseAPITestCase):
         return list(csv.DictReader(io.StringIO(text, newline="")))
 
 
-class ExportAccessTests(ExportCase):
+class ExportAccessTests(MidMinute, ExportCase):
+    clock_modules = (throttles,)  # the limit counts in fixed minutes
+
     def test_a_viewer_who_is_on_the_team_may_export(self):
         self.task("One")
         self.client.force_authenticate(self.user2)

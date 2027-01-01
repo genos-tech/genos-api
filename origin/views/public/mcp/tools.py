@@ -162,6 +162,8 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     history_compact,
     hook_tools,
     html_notes,
+    latest_comment,
+    note_authorship,
     note_blocks,
     note_threads,
     open_work,
@@ -287,7 +289,8 @@ _BLOCK_ID_SCHEMA = {
 
 
 # The write tools that change a project's own data (not notes, todos, calendar, schedules, memory,
-# importance, or join requests): refused while the project is archived (MIP-1887).
+# importance, or join requests): refused while the project is archived (MIP-1887), and to a person
+# who may only view it.
 ARCHIVE_GUARDED_TOOLS = frozenset(
     {
         "update_task",
@@ -315,6 +318,11 @@ ARCHIVE_GUARDED_TOOLS = frozenset(
         "manage_project_labels",
     }
 )
+
+
+# Of those, the ones that only change who has access: allowed on an archived project, as the app's
+# own add, role and remove routes are (MIP-4241). Still refused to a View only person.
+ARCHIVE_OPEN_TOOLS = frozenset({"manage_project_members"})
 
 
 # The group arguments of `manage_project_members` and `manage_note_sharing` (MIP-2941). Declared on MCP
@@ -505,6 +513,14 @@ def _with_note_tags(
     return {**payload, "tags": [t.name for t in note_tags.tags_of_note(code, note_id)]}
 
 
+def _with_written_by(
+    payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
+    """`get_note` on MCP also says who and which AI app wrote the note (MIP-4244)."""
+    code = _NOTE_TAG_CODE.get(str(args.get("note_type") or "").lower().strip())
+    return note_authorship.with_written_by(payload, code, args, ctx)
+
+
 def _with_blocks(
     payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
 ) -> dict[str, Any]:
@@ -685,12 +701,17 @@ CATALOG: tuple[McpTool, ...] = (
             "grandparent or milestone counts as that status (`closed_by_ancestor` "
             "names which), whatever its own `status`. The `status` filter reads the row's "
             "own status, so an Open task under a Closed parent is still listed by "
-            "`status: [Open]`: check `effective_status` before calling it open work."
-            + task_presence.MARK_DESCRIPTION
+            "`status: [Open]`: check `effective_status` before calling it open work. "
+            "For where several named tasks stand, pass `task_ids` with `latest_comment: true`: "
+            "one call, not a `get_task` each." + task_presence.MARK_DESCRIPTION
         ),
+        surface_args={"task_ids": latest_comment.TASK_IDS_SCHEMA},
+        mcp_only_args=dict(latest_comment.ARG),
+        prepare=latest_comment.prepare,
         augment=_chain(
             progress.with_rows_progress,
             ancestry.with_rows_ancestry,
+            latest_comment.with_latest_comments,
             task_presence.with_recent_agent_marks,
         ),
     ),
@@ -927,6 +948,7 @@ CATALOG: tuple[McpTool, ...] = (
             "`edit_note_block` needs to change just one of them. In a long note find the "
             "block by a phrase it contains with `blocks_matching`, or read the list a page at "
             "a time with `blocks_offset` (each page says `blocks_next_offset`)."
+            + note_authorship.DESCRIPTION
         ),
         note_ref_args=("note_id",),
         schema_overrides={"note_id": _NOTE_REF_SCHEMA},
@@ -963,6 +985,7 @@ CATALOG: tuple[McpTool, ...] = (
             _with_comment_threads,
             _with_blocks,
             _with_note_tags,
+            _with_written_by,
             html_notes.read.with_html_fields,
             with_note_picture_hint,
         ),
@@ -3950,7 +3973,8 @@ def call(
         if tool.write and tool.name in ARCHIVE_GUARDED_TOOLS:
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.
-            if why := archived_refusal_for_args(args, ctx.user_id):
+            access_only = tool.name in ARCHIVE_OPEN_TOOLS
+            if why := archived_refusal_for_args(args, ctx.user_id, access_only=access_only):
                 raise ToolError(why)
         if (
             limits

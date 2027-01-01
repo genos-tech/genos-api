@@ -29,7 +29,7 @@ from origin.models.note.version_note_models import NoteVersionMaster
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.base import ToolContext
-from origin.services.mcp_client_family import APP_FAMILIES, app_family
+from origin.services.mcp_client_family import COUNTED_FAMILIES, app_family
 from origin.services.note_scope import readable_note_rows
 from origin.services.plain_text import body_text
 from origin.services.write_via import RECORDED_KINDS
@@ -57,12 +57,12 @@ def _connection(viewer_id: Any, team_id: str) -> tuple[bool, str | None]:
     ).select_related("application")
     here = [c for c in rows if str(team_id) in (c.team_ids or [])]
     families = {app_family(c.application) for c in here}
-    return bool(here), next((f for f in APP_FAMILIES if f in families), None)
+    return bool(here), next((f for f in COUNTED_FAMILIES if f in families), None)
 
 
 def _family(via: Any) -> str | None:
     app = via.get("app") if isinstance(via, dict) else None
-    return app if app in APP_FAMILIES else None
+    return app if app in COUNTED_FAMILIES else None
 
 
 def _record(viewer_id: Any, team_id: str) -> dict | None:

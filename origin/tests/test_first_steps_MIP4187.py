@@ -16,6 +16,7 @@ from django.utils import timezone
 from oauth2_provider.models import get_application_model
 from rest_framework.test import APIClient
 
+from origin.models.common.api_key_models import ApiKey
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
@@ -90,6 +91,19 @@ class FirstStepsMIP4187(McpBase):
         self._connect(client_id="c", team=other)
         self._connect(client_id="d", user=self.user2)
         self.assertFalse(self._get().data["connected"])
+
+    def test_cursor_and_windsurf_are_connected_and_record_without_a_name(self):
+        # Marked elsewhere, but these steps name only what the web app knows.
+        self._connect(uri="https://www.cursor.com/agents/mcp/oauth/callback")
+        self.assertEqual(self._get().data, {"connected": True, "app": None, "record": None})
+        for name, title in (("Cursor", "By Cursor"), ("Windsurf", "By Windsurf")):
+            TaskMaster.objects.filter(title__startswith="By ").delete()
+            self._key()
+            ApiKey.objects.filter(name="mcp").update(name=name)
+            res = self._call("create_task", {"project_id": self.project.project_id, "title": title})
+            self.assertFalse(self._tool_text(res)[1])
+            record = self._record()
+            self.assertEqual((record["title"], record["app"]), (title, None))
 
     # ---- the record -------------------------------------------------------------------------
 

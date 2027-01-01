@@ -41,6 +41,7 @@ from django.utils import timezone
 
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
+from origin.services.mcp_client_family import key_name_family
 
 # Recognisable in a leaked log or a pasted config, and greppable in a
 # secret scanner. GitHub's own convention: a fixed prefix beats an
@@ -174,8 +175,9 @@ class ApiKey(models.Model):
             "key_name": self.name,
             "key_prefix": self.prefix,
         }
-        if self.client_app:
-            via["app"] = self.client_app
+        # What the request said it is, else what the owner named the key after (MIP-4185).
+        if app := self.client_app or key_name_family(self.name):
+            via["app"] = app
         return via
 
     @property

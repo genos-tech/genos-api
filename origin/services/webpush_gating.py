@@ -12,7 +12,7 @@ specific differences:
 The mute predicates (`is_chat_muted`, `is_activity_muted`) live here
 rather than in either channel's module because muting is channel-
 INDEPENDENT: a muted thing is muted whether the away-notice would have
-been a push or an email. `email_enqueue` imports them from here so the two
+been a push or an email. `notice` asks them from here for both, so the two
 channels can never drift into disagreeing about what "muted" means.
 """
 
@@ -243,6 +243,10 @@ def _activity_targets(act) -> dict:
     task = meta.get("taskId")
     if not _present(task) and message is not None:
         task = getattr(message, "task_id", None)
+    # A notice about several things an AI app did carries only its first task (`mcp_notice._emit`).
+    # One muted task must not silence the news of the others (MIP-4170).
+    if meta.get("aiApp") and (meta.get("count") or 1) > 1:
+        task = None
 
     return {
         "task": task,

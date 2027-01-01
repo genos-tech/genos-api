@@ -28,7 +28,8 @@ from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.search_engine import quota
-from origin.services import mcp_oauth
+from origin.services import mcp_oauth, throttles
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 from origin.tests.test_mcp_endpoint import _mcp_enabled_everywhere
 from origin.tests.test_mcp_oauth_foundation import (
@@ -118,7 +119,9 @@ class ConsentBase(BaseAPITestCase):
         return team
 
 
-class TestWhoMayCall(ConsentBase):
+class TestWhoMayCall(MidMinute, ConsentBase):
+    clock_modules = (throttles,)  # the limit counts in fixed minutes
+
     def test_dark_until_switched_on(self):
         with override_settings(MCP_OAUTH_ENABLED=False):
             self.assertEqual(self.context().status_code, 404)

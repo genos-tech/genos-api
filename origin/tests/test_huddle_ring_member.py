@@ -16,9 +16,10 @@ from origin.models.chat.unified_models import ChannelKind, ChannelMember
 from origin.models.common.content_report_models import UserBlock
 from origin.models.common.notification_models import NotificationPreference
 from origin.models.common.team_models import TeamMembers
-from origin.services import huddle_ring, huddles
+from origin.services import huddle_ring, huddles, throttles
 from origin.services.throttles import HuddleRingThrottle
 from origin.tests.huddle_support import LIVE_URL, NOW
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_huddle_quiet import QuietCase
 
 
@@ -206,7 +207,9 @@ class QuietByThePersonsOwnChoiceTests(RingCase):
         self.assertEqual(self.rings(), [])
 
 
-class WhoMayRingWhomTests(RingCase):
+class WhoMayRingWhomTests(MidMinute, RingCase):
+    clock_modules = (throttles,)  # the limit counts in fixed minutes
+
     def assert_not_found(self, answer):
         self.assertEqual(answer.status_code, 404)
         self.assert_silent_to_all()

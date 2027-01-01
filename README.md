@@ -137,6 +137,8 @@ environment is refused; use `genos-platform/docker/dt.sh` (key-free).
 `origin/tests/fixtures/notification_cases.json` lists every notification of Genos: what happened, who
 did it, and what a person sees of it while they work in Genos, look at another window, have Genos
 closed, use the Mac app, have another team open, or hold their phone. "Nothing" has a written reason.
+What a case says, who gets none and why is decided in one place, `origin/services/notice.py`: push and
+email only deliver it.
 Its `about` explains the fields. This repo owns it. genos-frontend, genos-desktop and genos-mobile keep
 a copy, run their own code against it, and their CI fails when the copy is old.
 

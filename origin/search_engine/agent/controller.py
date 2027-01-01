@@ -2749,11 +2749,15 @@ def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) 
     (MIP-1917). These tools write straight to the database, so the services' guard cannot reach
     them. Same tool list and same text as the MCP surface."""
     from origin.services.archive import archived_refusal_for_args  # noqa: PLC0415
-    from origin.views.public.mcp.tools import ARCHIVE_GUARDED_TOOLS  # noqa: PLC0415
+    from origin.views.public.mcp.tools import (  # noqa: PLC0415
+        ARCHIVE_GUARDED_TOOLS,
+        ARCHIVE_OPEN_TOOLS,
+    )
 
     if tool_name not in ARCHIVE_GUARDED_TOOLS:
         return None
-    return archived_refusal_for_args(args, user_id)
+    access_only = tool_name in ARCHIVE_OPEN_TOOLS
+    return archived_refusal_for_args(args, user_id, access_only=access_only)
 
 
 def _with_the_persons_words(

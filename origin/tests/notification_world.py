@@ -406,7 +406,10 @@ class NotificationWorld(HuddleMixin, _AppBase):
         if not TeamMembers.objects.filter(team_id=team_id, attendee=self.mika).exists():
             return []
         answer = self.as_(self.mika).get("/api/v2/inbox/", {"team_id": str(team_id)})
-        return [r for r in answer.json()["data"]["items"] if r["itemId"] not in self.before]
+        new = [r for r in answer.json()["data"]["items"] if r["itemId"] not in self.before]
+        # The read gives no order: the page sorts its own copy. Unsorted, the order is where
+        # Postgres happened to put each row, which depends on the tests that ran before.
+        return sorted(new, key=lambda r: r["itemId"])
 
     def happen(self, case_id: str) -> SimpleNamespace:
         """The event of this case, and what left the server for Mika because of it."""

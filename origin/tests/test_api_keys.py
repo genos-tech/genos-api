@@ -363,6 +363,34 @@ class TestApiKeyManagement(ApiKeyBase):
         )
         self.assertEqual(res.status_code, 404)
 
+    def test_the_owner_renames_a_key_and_the_key_stays(self):
+        key, raw = self._create_key(name="old", scope=SCOPE_READ)
+        self.authenticate(self.user)
+        res = self.client.patch(
+            f"{KEYS_URL}{key.id}/", {"name": " Claude Code ", "scope": "write"}, format="json"
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["name"], res.data["scope"]), ("Claude Code", SCOPE_READ))
+        self.assertNotIn("key", res.data)
+        self._as_key(raw)
+        self.assertEqual(self.client.get(PROBE_URL).status_code, 200)
+
+    def test_rename_refusals(self):
+        key, raw = self._create_key(name="old")
+        url = f"{KEYS_URL}{key.id}/"
+        self._as_key(raw)  # a key must not rename itself
+        self.assertEqual(self.client.patch(url, {"name": "x"}, format="json").status_code, 401)
+        self.client.credentials()
+        self.authenticate(self.user2)  # not theirs: the same 404 as no key
+        self.assertEqual(self.client.patch(url, {"name": "x"}, format="json").status_code, 404)
+        self.authenticate(self.user)
+        for body in ({}, {"name": "  "}, {"name": 123}):
+            self.assertEqual(self.client.patch(url, body, format="json").status_code, 400, body)
+        ApiKey.objects.filter(pk=key.pk).update(revoked_at=timezone.now())
+        self.assertEqual(self.client.patch(url, {"name": "x"}, format="json").status_code, 404)
+        key.refresh_from_db()
+        self.assertEqual(key.name, "old")
+
     def test_a_personal_token_needs_no_team(self):
         self.authenticate(self.user2)
         res = self.client.post(KEYS_URL, {"name": "personal"}, format="json")

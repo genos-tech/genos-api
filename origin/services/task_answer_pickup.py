@@ -34,7 +34,7 @@ from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.tools.base import ToolContext, wrap_workspace_content
 from origin.services import app_links, task_questions
 from origin.services.item_lines import readable_task_q
-from origin.services.mcp_client_family import APP_FAMILIES
+from origin.services.mcp_client_family import COUNTED_FAMILIES
 from origin.services.write_via import recorded_via
 
 APP_OTHER = "other"
@@ -59,7 +59,7 @@ def reader_app() -> str | None:
     if via is None:
         return None
     app = via.get("app")
-    return app if app in APP_FAMILIES else APP_OTHER
+    return app if app in COUNTED_FAMILIES else APP_OTHER
 
 
 def _recorded_here(ctx: ToolContext) -> Q | None:
