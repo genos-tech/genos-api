@@ -5,8 +5,9 @@ app would not file it in a sample, must not create a project without asking, and
 the person's first job ended in a question and no record. A personal note needs no project, so the
 answer says to save the work there first and to offer a project afterwards.
 
-A suggestion, never a refusal, and only while every project the person reaches is sample data: once
-they have one of their own the answer is what it was. An `augment`, so the in-app agent, which
+A suggestion, never a refusal, and only while the person reaches no project of their own: once they
+have one the answer is what it was. An archived project is not one to file new work in, and another
+team's shared project is not theirs. An `augment`, so the in-app agent, which
 shares the registry tool, sees none of it. Sample data is known by its markers alone
 (`services/sample_data`), never by a project's name.
 """
@@ -23,10 +24,10 @@ from origin.services import sample_data
 KIND = "no_project_of_their_own"
 
 ONLY_SAMPLES = (
-    "The person has no project of their own yet: every project here is sample data that Genos "
-    "made. Do not file their work in one, unless they say they use it."
+    "The person has no project of their own yet: the sample projects here are made-up data that "
+    "Genos made. Do not file their work in one, unless they say they use it."
 )
-NO_PROJECT = "The person has no project yet."
+NO_PROJECT = "The person has no project of their own yet."
 WHAT_TO_DO = (
     " Their work is still recorded, without asking: when they give you work worth keeping (a plan, "
     'research, a change), save it before you answer as a personal note (`create_note`, `note_type` "personal"), '
@@ -38,18 +39,21 @@ WHAT_TO_DO = (
 def with_own_project_hint(
     payload: dict[str, Any], args: dict[str, Any], mcp_args: dict[str, Any], ctx: ToolContext
 ) -> dict[str, Any]:
-    """Add the suggestion, or return `payload` as it is. One query for a person who has a project
-    of their own among the listed ones. Else their whole reach is read: a `name_filter` that
-    matches nothing says nothing about their projects."""
+    """Add the suggestion, or return `payload` as it is. Their whole reach is read, not the listed
+    rows: a `name_filter` that matches nothing says nothing about their projects."""
     sample_ids = set(
         SampleDataMarker.objects.filter(
             team_id=ctx.team_id, object_type=sample_data.PROJECT
         ).values_list("object_id", flat=True)
     )
-    if any(str(row["project_id"]) not in sample_ids for row in payload.get("projects") or []):
+    reached = list(
+        readable_projects(read_reach(ctx)).values_list("project_id", "team_id", "archived_at")
+    )
+    if any(
+        str(project_id) not in sample_ids and str(team_id) == ctx.team_id and archived is None
+        for project_id, team_id, archived in reached
+    ):
         return payload
-    ids = readable_projects(read_reach(ctx)).values_list("project_id", flat=True)
-    if any(str(project_id) not in sample_ids for project_id in ids):
-        return payload
-    why = ONLY_SAMPLES if ids else NO_PROJECT
+    has_samples = any(str(project_id) in sample_ids for project_id, _, _ in reached)
+    why = ONLY_SAMPLES if has_samples else NO_PROJECT
     return {**payload, "suggestions": [{"kind": KIND, "message": why + WHAT_TO_DO}]}

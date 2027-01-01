@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
@@ -76,6 +77,19 @@ class OwnProjectMIP4267(McpBase):
         )
         ProjectMembers.objects.create(team=self.team, project=mine, attendee=self.user)
         self.assertIsNone(self._suggestion())
+
+    def test_an_archived_project_of_their_own_is_not_one_to_file_in(self):
+        self._only_samples()
+        old = ProjectMaster.objects.create(
+            team=self.team,
+            project_name="Old site",
+            code="OLD",
+            owner=self.user,
+            project_system_user=self.user,
+            archived_at=timezone.now(),
+        )
+        ProjectMembers.objects.create(team=self.team, project=old, attendee=self.user)
+        self.assertTrue(self._suggestion().startswith(own_project.ONLY_SAMPLES))
 
     def test_a_filter_that_matches_nothing_does_not_mean_they_have_none(self):
         self.assertIsNone(self._suggestion(name_filter="no such name"))
