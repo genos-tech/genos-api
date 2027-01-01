@@ -36,7 +36,8 @@ A `run_id` is one agent session, chosen in this order:
      run id is a keyed hash of it, so a conversation is one run however long it lasts;
   2. the name a client gives its window (`X-Genos-Session`, MIP-4240: the Genos plugin for Claude
      Code sends one per window, as Claude Code itself sends nothing that differs). The run id is
-     `w-` and a keyed hash of it: one run per window, however long it stays open;
+     `w-`, a keyed hash of the name (`named_window`: the same for every run of one window) and a
+     session of that window, which ends after `RUN_QUIET_SECONDS` of quiet like the one below;
   3. otherwise a synthetic session: one id per credential AND client name (the `clientInfo` name
      the client sends, else the first User-Agent token without its version), kept in the cache and
      renewed once that pair has been quiet for `RUN_QUIET_SECONDS`, so two apps on one key do not
@@ -126,6 +127,8 @@ _SESSION_HEADER = "Mcp-Session-Id"
 _WINDOW_HEADER = "X-Genos-Session"
 #: How the run id of a named window starts. No other run id can: they are all hex.
 WINDOW_RUN_PREFIX = "w-"
+#: The part of such a run id that names the window; the rest of the 32 is its session.
+WINDOW_NAME_LEN = 16
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 _MAX_NAME = 40
 _MAX_RAW_ID = 200
@@ -419,9 +422,7 @@ def _run_id(credential_kind: str, credential_id: str, keys: RunKeys | None = Non
         # The client says which conversation this is: no gap, no cache.
         return _keyed("run", credential_kind, credential_id, keys.conversation)
     if keys.window:
-        # The client names its window: like a conversation, no gap and no cache.
-        named = _keyed("run", credential_kind, credential_id, keys.window)
-        return WINDOW_RUN_PREFIX + named[: 32 - len(WINDOW_RUN_PREFIX)]
+        return _window_run_id(credential_kind, credential_id, keys.window)
     key = _pair_key(credential_kind, credential_id, keys.client)
     try:
         fresh = new_run_id()
@@ -445,6 +446,29 @@ def _run_id(credential_kind: str, credential_id: str, keys: RunKeys | None = Non
         return run
     except Exception:  # noqa: BLE001 - a run id is a convenience; the row is what matters
         return new_run_id()
+
+
+def named_window(run_id: str | None) -> str:
+    """The part of a run id that names its window, or "" for a run of no named window."""
+    if not run_id or not run_id.startswith(WINDOW_RUN_PREFIX):
+        return ""
+    return run_id[:WINDOW_NAME_LEN]
+
+
+def _window_run_id(credential_kind: str, credential_id: str, window: str) -> str:
+    """The run of a named window: the window's part, then its current session. A cache that cannot
+    answer gives a fresh session, never another window."""
+    name = _keyed("run", credential_kind, credential_id, window)
+    name = WINDOW_RUN_PREFIX + name[: WINDOW_NAME_LEN - len(WINDOW_RUN_PREFIX)]
+    session = new_run_id()[: 32 - WINDOW_NAME_LEN]
+    try:
+        key = f"agentcall:window:{name}"
+        if not cache.add(key, session, RUN_QUIET_SECONDS):
+            session = cache.get(key) or session
+            cache.set(key, session, RUN_QUIET_SECONDS)
+    except Exception:  # noqa: BLE001 - a run id is a convenience; the row is what matters
+        pass
+    return name + session
 
 
 _MAX_SIDS = 5

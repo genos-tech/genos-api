@@ -128,6 +128,15 @@ class TestNamedWindows(PresenceSessionBase):
             self.assertEqual(self._seen_by("win-a"), [])
             self.assertEqual(self._seen_by("win-b"), [("read", True)])
 
+    def test_a_window_that_was_quiet_in_between_is_one_row(self):
+        self._comment("win-a")
+        cache.clear()  # its next call starts a new run of the same window
+        self._comment("win-a")
+        first, second = (c.run_id for c in AgentCall.objects.order_by("ts"))
+        self.assertNotEqual(first, second)
+        self.assertEqual(agent_calls.named_window(first), agent_calls.named_window(second))
+        self.assertEqual(self._seen_by("win-b"), [("write", True)])
+
     def test_a_named_window_is_not_told_about_unnamed_calls_of_its_key(self):
         # The same window before it had a name (a plugin reload), or a session id it sent then.
         self._comment(None)
@@ -158,7 +167,7 @@ class TestNamedWindows(PresenceSessionBase):
     def test_the_name_is_not_stored(self):
         self._comment("private-window-name")
         run = AgentCall.objects.get().run_id
-        self.assertTrue(run.startswith(agent_calls.WINDOW_RUN_PREFIX))
+        self.assertTrue(agent_calls.named_window(run))
         self.assertEqual(len(run), 32)
         self.assertNotIn("private", run)
 
