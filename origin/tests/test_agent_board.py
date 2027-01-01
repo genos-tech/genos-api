@@ -21,10 +21,12 @@ from origin.models.common.api_key_models import ApiKey
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.trial_models import CoreTrial
+from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers, ProjectStatus
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.models.task.task_question_models import TaskQuestion
+from origin.search_engine import quota
 from origin.tests.test_base import BaseAPITestCase
 
 URL = "/api/v2/agent/board/"
@@ -218,8 +220,16 @@ class Connected(_Base):
 
     def test_the_trial_end_shows_only_while_it_runs(self):
         trial = CoreTrial.objects.create(user=self.user, ends_at=timezone.now() + timedelta(days=3))
+        quota.invalidate_effective_tier([str(self.user.id)])
         self.assertEqual(self.get(summary=1)["trial_ends_at"], trial.ends_at.isoformat())
         CoreTrial.objects.filter(pk=trial.pk).update(ends_at=timezone.now() - timedelta(days=1))
+        quota.invalidate_effective_tier([str(self.user.id)])
+        self.assertIsNone(self.get(summary=1)["trial_ends_at"])
+
+    def test_no_trial_line_for_a_person_with_a_plan(self):
+        CoreTrial.objects.create(user=self.user, ends_at=timezone.now() + timedelta(days=3))
+        CustomUser.objects.filter(pk=self.user.pk).update(tier="core")
+        quota.invalidate_effective_tier([str(self.user.id)])
         self.assertIsNone(self.get(summary=1)["trial_ends_at"])
 
 

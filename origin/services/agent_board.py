@@ -47,10 +47,10 @@ from django.utils import timezone
 from origin.models.common.agent_call_models import OP_DELETE, OP_WRITE, OUTCOME_OK, AgentCall
 from origin.models.common.api_key_models import ApiKey
 from origin.models.common.mcp_connection_models import McpConnection
-from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import TaskMaster
+from origin.search_engine import quota
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import task_presence, task_questions
 from origin.services.agent_calls import REST_TOOLS
@@ -125,14 +125,10 @@ def summary(user: CustomUser, *, now: datetime | None = None) -> dict[str, Any]:
         or ApiKey.objects.filter(user_id=user.id, last_used_at__isnull=False).exists()
         or AgentCall.objects.filter(user_id=user.id).exclude(tool__in=REST_TOOLS).exists()
     )
-    trial_ends_at = None
-    if not connected and (getattr(user, "tier", None) or "free") == "free":
-        ends = (
-            CoreTrial.objects.filter(user_id=user.id, ends_at__gt=now)
-            .values_list("ends_at", flat=True)
-            .first()
-        )
-        trial_ends_at = ends.isoformat() if ends else None
+    # Set only while the free first month is what gives the person their plan.
+    trial_ends_at = (
+        None if connected else quota.resolve_effective_tier(str(user.id))["trial_ends_at"]
+    )
     return {"connected": connected, "trial_ends_at": trial_ends_at}
 
 
