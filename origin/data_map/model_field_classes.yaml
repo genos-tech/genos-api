@@ -166,6 +166,10 @@ origin.TaskQuestion:
   answer_via: none
   answer_recorded_by: none
   answer_comment_id: none
+  picked_up_at: none
+  picked_up_app: none
+  asked_session: none
+  session_got_at: none
 origin.ApiKey:
   id: none
   user: none

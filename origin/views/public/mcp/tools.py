@@ -139,7 +139,7 @@ from origin.search_engine.agent.tools import (
     search_window,
 )
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
-from origin.services import note_tags, webpush_dispatch
+from origin.services import note_tags, task_answer_pickup, webpush_dispatch
 from origin.services import task_questions as task_questions_service
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
@@ -580,7 +580,7 @@ CATALOG: tuple[McpTool, ...] = (
             task_presence.with_agents_recently_on_it,
             task_questions_service.with_task_questions,
             task_repeat_read.with_repeat,
-            # Last: with `comment_id` the answer is that one comment, not the task (MIP-3066).
+            # With `comment_id` the answer is that one comment, not the task (MIP-3066).
             comment_read.with_one_comment,
         ),
         gated_by="TASK_REPEATS_ENABLED",
@@ -2523,6 +2523,7 @@ CATALOG: tuple[McpTool, ...] = (
     McpTool(
         name="get_my_briefing",
         registry_name="get_my_briefing",
+        augment=task_answer_pickup.with_my_answers,
         description=(
             "Catch the member up and help them plan, in one call. Use it first when they "
             "say 'catch me up', 'what's going on', 'what should I do today' or 'wrap up my "
@@ -3769,6 +3770,7 @@ def call(
     record_use: Callable[["McpTool", dict[str, Any]], None] | None = None,
     notify: Callable[["McpTool", dict[str, Any], dict[str, Any]], None] | None = None,
     surface: str | None = None,
+    received: float | None = None,
 ) -> dict[str, Any]:
     """Run a published tool and shape its output as a `CallToolResult`.
 
@@ -3788,8 +3790,11 @@ def call(
         # tool's own name, which is not a registry tool), and then it is unknown here too. The
         # call log row is written by the view from the trace, as for every `tools/call`.
         if name in _disabled_tools():
+            # The prompt hook runs at every prompt: switched off, it must not show an error there.
+            if name == hook_tools.ANSWERS:
+                return hook_tools.empty()
             raise on_unknown_tool(name)
-        return hook_tools.call(name, ctx)
+        return hook_tools.call(name, ctx, arguments, received=received)
     tool = BY_NAME.get(name)
     if (
         tool is None
@@ -3989,6 +3994,9 @@ def call(
         # A read of one comment shows nothing of the body: what was remembered about it stays.
         if tool.name in result_limits.BODY_FIELDS and "comment_id" not in limit_args:
             body_paging.remember_read(tool.name, args, payload, ctx.user_id)
+    # MIP-4196: from the result as it leaves, so a row cut by the limits is not "picked up".
+    if tool.name in task_answer_pickup.SHOWS_ANSWERS:
+        task_answer_pickup.mark_shown(tool.name, payload, ctx)
     text = render(payload)
     result: dict[str, Any] = {
         "content": [{"type": "text", "text": text}],

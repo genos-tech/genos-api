@@ -13,8 +13,9 @@ also what was stored about the connection (`client_name`) or key (`key_name`), b
 
 With `include_answered=1` the answer also carries `"answered": [...]`: the caller's questions answered
 in the last 14 days, wherever (card, terminal, a reply comment, another app), newest answer first, at
-most 20, each the same shape plus `"answer": {"choice", "text", "by", "where", "at"}` (`by` is the
-answerer's name). A question whose task reads as Closed, Rejected or Deleted (also through a closed parent or
+most 20, each the same shape plus `"answer": {"choice", "text", "by", "where", "at", "picked_up"}` (`by` is the
+answerer's name; `picked_up` is `{"app": "claude" | "chatgpt" | "other", "at"}` once one of the
+asker's AI apps was given the answer, else `null`, MIP-4196). A question whose task reads as Closed, Rejected or Deleted (also through a closed parent or
 milestone) is not open (MIP-3348): it leaves `questions` and `count` and, when the task changed in the
 last 14 days, comes in `answered` with `"closed_with_task": true`, `"closed_at"` and `"answer": null`.
 Reopening the task brings it back; answering it is still accepted. They are not counted in `count`, which stays the open ones.
@@ -30,7 +31,7 @@ window, no 50 cap (the newest 200): every question on the task whose comment is 
     {"questions": [{"comment_id", "question", "options", "recommendation", "due_date",
                     "decider": {"id", "name"}, "asked_by": {"id", "name"} | null, "asked_at",
                     "state": "open" | "answered" | "closed_with_task", "can_answer",
-                    "answer": {"choice", "text", "by", "where", "at"} | null,
+                    "answer": {"choice", "text", "by", "where", "at", "picked_up"} | null,
                     "closed_at"?: only when closed with the task}]}
 
 `can_answer` is true for the decider of a question that is still open, unless a View only share
@@ -49,6 +50,7 @@ from rest_framework.response import Response
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.services import task_questions
 from origin.services.share_roles import view_only_task_response
+from origin.services.task_answer_pickup import APP_OTHER
 from origin.services.task_questions import (
     STATE_CLOSED_WITH_TASK,
     closed_when,
@@ -86,6 +88,11 @@ def _answer(q) -> dict:
         "by": q.answered_by.username if q.answered_by else None,
         "where": q.answered_where or None,
         "at": q.answered_at.isoformat() if q.answered_at else None,
+        "picked_up": (
+            {"app": q.picked_up_app or APP_OTHER, "at": q.picked_up_at.isoformat()}
+            if q.picked_up_at
+            else None
+        ),
     }
 
 

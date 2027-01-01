@@ -61,6 +61,15 @@ class TaskQuestion(models.Model):
     # The person's own plain comment, when the answer was recorded from one.
     answer_comment_id = models.IntegerField(null=True, blank=True)
 
+    # The answer's way back to the asking app (MIP-4196, `services/task_answer_pickup`). The first
+    # time one of the asker's AI apps was given the answer, and which kind of app it was.
+    picked_up_at = models.DateTimeField(null=True, blank=True)
+    picked_up_app = models.CharField(max_length=16, blank=True, default="", db_default="")
+    # A keyed hash of the Claude Code session that asked, when its plugin said so, and when that
+    # session was given the answer. Another session taking it first does not take it from this one.
+    asked_session = models.CharField(max_length=32, blank=True, default="", db_default="")
+    session_got_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["task", "comment_id"], name="unique_task_question")

@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -46,6 +47,7 @@ from origin.views.common.mcp_oauth_auth import McpOAuthAuthentication
 from origin.views.public.anonymous_throttle import McpAnonymousThrottle
 from origin.views.public.credentials import credential_of
 from origin.views.public.mcp import (
+    hook_tools,
     limit_gate,
     mcp_search_credits,
     prompts,
@@ -162,6 +164,8 @@ class McpView(PublicApiView):
         refusal = request_guard.refusal_for(request)
         if refusal is not None:
             return refusal
+        # For the prompt hook's time budget (MIP-4196): authentication and throttles count.
+        request.received_at = time.monotonic()
         return super().dispatch(request, *args, **kwargs)
 
     def _echoable_id(self) -> Any:
@@ -384,7 +388,19 @@ class McpView(PublicApiView):
             return self._ok(request_id, self._discover(), modern=modern)
 
         # Everything past here needs to know who is asking and about what.
-        ctx, scope = self._context(request)
+        name = params.get("name") if isinstance(params, dict) else None
+        # The plugin's prompt hook only: every other call is treated as before.
+        prompt_hook = name == hook_tools.ANSWERS and (
+            method == "tools/call" and surfaces.is_hook_call(self.surface, name)
+        )
+        try:
+            ctx, scope = self._context(request)
+        except JsonRpcError:
+            # A plugin's hook runs on its own, so a refusal (a Free plan, a team left) would show
+            # the person an error at every prompt: answer with nothing instead. Nothing is read.
+            if prompt_hook:
+                return self._ok(request_id, hook_tools.empty(), modern=modern)
+            raise
         allow_destructive = self._allows_destructive(request)
 
         if method == "tools/list":
@@ -408,24 +424,30 @@ class McpView(PublicApiView):
             # The plan's calls-per-minute / per-day / search limits (MIP-1367, phase 3): dark. With
             # `MCP_TIER_LIMITS_MODE` unset this returns None on its first line.
             self._agent_trace = self._start_agent_trace(request, ctx, scope, params)
-            limited = limit_gate.admit_response(request, request_id, params, ctx.user_id)
+            # A hook's call is not one the member or their model made: it does not use up the
+            # plan's calls (the per-credential throttle still holds it).
+            limited = (
+                None
+                if prompt_hook
+                else limit_gate.admit_response(request, request_id, params, ctx.user_id)
+            )
             if limited is not None:
                 if self._agent_trace is not None:
                     self._agent_trace.mark_limited(_limit_category(limited))
                 return limited
-            return self._ok(
-                request_id,
-                self._call_tool(
-                    params,
-                    ctx,
-                    scope,
-                    allow_destructive,
-                    credential_kind=getattr(credential_of(request), "kind", "api_key"),
-                    request=request,
-                    surface=self.surface,
-                ),
-                modern=modern,
+            result = self._call_tool(
+                params,
+                ctx,
+                scope,
+                allow_destructive,
+                credential_kind=getattr(credential_of(request), "kind", "api_key"),
+                request=request,
+                surface=self.surface,
             )
+            if prompt_hook and result == hook_tools.empty():
+                # Nothing was read or given: no row in the call log for it (MIP-4196).
+                self._agent_trace = None
+            return self._ok(request_id, result, modern=modern)
 
         # The secretary's commands (MIP-1073). Behind the same gate as the tools they
         # ask the model to call: a prompt for a plan the member does not have would only
@@ -806,6 +828,7 @@ class McpView(PublicApiView):
                     audit=audit,
                     record_use=record_use,
                     notify=notify,
+                    received=getattr(request, "received_at", None),
                     surface=surface,
                 )
                 # Size and name for the `perf.request` line, and the shadow cap's log line
