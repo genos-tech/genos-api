@@ -4,11 +4,12 @@ the Mac app, the phones and the email only deliver it.
 Three kinds of event have their words written here: a row of the Activity feed
 (`activity_notice`), an Inbox item (`inbox_notice`) and a plain chat message (`message_notice`).
 Each answers a `Notice` (the words, the switch that can silence it, the picture and the link) or a
-`Silence` with its reason. Who is told at all is `told`: the mute, then the person's own switch.
+`Silence` with its reason. Who is told at all is `told` (the mute, and email's switch) and, for a
+row nobody hears of, `unannounced`.
 
-Not decided here: where it shows. That depends on the devices a person has and which of them is in
-use (`webpush_dispatch._queue_push`, the email tick). A reminder, a huddle and a one-off notice
-bring their own words and meet their switch at delivery.
+Decided at delivery instead (`webpush_dispatch._queue_push`, the email tick): a push's own switch,
+and where it shows, which depends on the devices a person has and which of them is in use. A
+reminder, a huddle and a one-off notice bring their own words.
 
 The two channels are not the same in three things, each kept as it was: email files a mention under
 its own four switches, sends nothing for the member's own AI app, and links an Inbox item to the
@@ -35,7 +36,7 @@ from origin.services.v3_activity import (
     SURFACE_TASK_BODY,
     SURFACE_TASK_NOTE,
 )
-from origin.services.webpush_gating import is_activity_muted, is_chat_muted, should_push
+from origin.services.webpush_gating import is_activity_muted, is_chat_muted
 from origin.views.public.mcp.via_privacy import via_for_viewer
 from origin.views.utils.request_validators import as_uuid
 
@@ -75,19 +76,21 @@ class Silence:
 
 def told(recipient_id, notice: Notice, channel: str, *, muted=None) -> Notice | Silence:
     """`notice`, if this person is to be told it on `channel`, else why not. `muted` answers
-    whether they muted where it happened; push asks it first, email after the switch (the order
-    each always asked in)."""
-    if channel == PUSH:
-        if muted is not None and muted():
-            return Silence(MUTED)
-        if not should_push(recipient_id, notice.category, notice.switch):
-            return Silence(SWITCHED_OFF)
-        return notice
-    if not should_email(recipient_id, notice.category):
+    whether they muted where it happened.
+
+    A push's switch is not asked here but where every push passes, reminders and huddles
+    included (`webpush_dispatch._queue_push`, with this notice's `category` and `switch`)."""
+    if channel == EMAIL and not should_email(recipient_id, notice.category):
         return Silence(SWITCHED_OFF)
     if muted is not None and muted():
         return Silence(MUTED)
     return notice
+
+
+def unannounced(act) -> Silence | None:
+    """A row that reaches nobody on any channel, whatever their settings: asked before the row is
+    handed to push and email (`schedule_push_for_activities`)."""
+    return Silence(OWN_ASSIGNMENT) if _is_own_assignment(act) else None
 
 
 def activity_notice(
@@ -95,8 +98,6 @@ def activity_notice(
 ) -> Notice | Silence:
     """What the recipient of an Activity row is told. `minimal` and `task_link`: see `_push_spec`
     (decided for many rows at once by `activity_minimal_card`)."""
-    if _is_own_assignment(act):
-        return Silence(OWN_ASSIGNMENT)
     build = _push_spec if channel == PUSH else _email_spec
     spec = build(act, minimal=minimal, task_link=task_link)
     if spec is None:

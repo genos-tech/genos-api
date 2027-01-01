@@ -60,7 +60,6 @@ from origin.services.notice import (  # noqa: F401
     _chat_url,
     _full_push_spec,
     _inbox_title,
-    _is_own_assignment,
     _note_url,
     _push_spec,
     _task_url,
@@ -75,6 +74,7 @@ from origin.services.notice import (  # noqa: F401
     inbox_notice,
     member_told,
     message_notice,
+    unannounced,
 )
 from origin.services.unread_badge import BadgeCounts, unread_badge_total
 from origin.services.v3_activity import (
@@ -200,7 +200,6 @@ def _queue_push(
     direct=False,
     badges: BadgeCounts | None = None,
     app_badges: AppBadgeCounts | None = None,
-    switch_asked=False,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, the phones with the app,
@@ -272,9 +271,7 @@ def _queue_push(
     the picture from what it has. `direct`: see `_full_push_spec`.
     """
     recipient_id = str(recipient_id)
-    # `notice.told` asked it already for what it decided (`switch_asked`); a reminder, a huddle and
-    # a one-off notice come here with it still to ask.
-    if not switch_asked and not should_push(recipient_id, category, switch):
+    if not should_push(recipient_id, category, switch):
         return False
     subs = list(
         PushSubscription.objects.filter(user_id=recipient_id, is_active=True).values(
@@ -719,7 +716,6 @@ def dispatch_push_for_activities(activities) -> None:
                 place=notice.place,
                 message=None if act.id in closed else getattr(act, "message", None),
                 direct=notice.direct,
-                switch_asked=True,
                 **together,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
@@ -746,7 +742,7 @@ def schedule_push_for_activities(activities) -> None:
     not depend on push's transport being set up. (Lazy import — see
     `email_enqueue`'s module docstring for the cycle.)
     """
-    acts = [a for a in (activities or []) if a is not None and not _is_own_assignment(a)]
+    acts = [a for a in (activities or []) if a is not None and not unannounced(a)]
     if not acts or _quiet.get():
         return
 
@@ -784,7 +780,6 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
             tag=f"inbox:{item.item_id}",
             actor=item.sender,
             team_id=getattr(item, "team_id", None),
-            switch_asked=True,
         )
     except Exception as exc:  # noqa: BLE001 — never break the caller
         logger.warning(
@@ -957,7 +952,6 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 place=notice.place,
                 message=message,
                 direct=notice.direct,
-                switch_asked=True,
                 **together,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
