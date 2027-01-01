@@ -221,6 +221,11 @@ class TaskImportChoiceTests(BaseAPITestCase):
         with self.assertRaises(task_import.ImportError_):
             task_import.read_file(b"a\n\x81\xff\n", "cp932")
 
+    def test_utf16_and_broken_utf8_are_not_offered_a_choice(self):
+        for data in ("title\n".encode("utf-16"), "a\0b\n".encode(), b"\xe2\x80\x99 \xff\n"):
+            with self.subTest(data=data), self.assertRaises(task_import.ImportError_):
+                task_import.read_file(data, task_import.ENCODING_ASK)
+
     def test_a_file_that_settles_it_starts_on_that(self):
         _, asked = task_import.read_file("タスク\n資料作成\n".encode("cp932"))
         self.assertEqual(asked["value"], "cp932")

@@ -209,8 +209,14 @@ def read_file(data: bytes, encoding: str | None = None) -> tuple[str, dict | Non
 
     `encoding` is the person's choice, from `ENCODINGS`; `ENCODING_ASK` asks for the file to be
     shown although it does not settle it. Without either, such a file is refused (`decode`)."""
+    # None of the choices is right for UTF-16 (a byte of zero, or its mark) or for UTF-8 with a
+    # broken byte: such a file is refused, as it was.
+    if b"\x00" in data or data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ImportError_("bad_encoding")
     if _is_utf8(data):
         return data.decode("utf-8-sig"), None
+    if _BROKEN_UTF8.search(data):
+        raise ImportError_("bad_encoding")
     readers = _readers(data)
     if encoding in ENCODINGS:
         if encoding not in readers:
