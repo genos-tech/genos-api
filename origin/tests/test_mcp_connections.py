@@ -22,6 +22,8 @@ from origin.models.common.api_key_models import ApiKey, generate_key, hash_key
 from origin.models.common.mcp_connection_models import McpConnection
 from origin.models.common.security_event_models import SecurityAction, SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
+from origin.services import throttles
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 from origin.tests.test_mcp_oauth_foundation import oauth_on
 from origin.views.common import mcp_connection_views as views
@@ -104,7 +106,9 @@ class ConnectionsBase(BaseAPITestCase):
         )
 
 
-class TestWhoMayCall(ConnectionsBase):
+class TestWhoMayCall(MidMinute, ConnectionsBase):
+    clock_modules = (throttles,)  # the limit counts in fixed minutes
+
     def test_a_member_can_still_see_and_end_what_they_connected_while_oauth_is_off(self):
         """Not dark, on purpose: switching OAuth off must never leave a member unable to
         disconnect an app (its tokens would otherwise wake up when it is switched back on)."""

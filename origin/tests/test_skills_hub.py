@@ -29,7 +29,9 @@ from origin.models.skills.skill_models import (
     SkillStar,
     SkillVersion,
 )
+from origin.services import throttles
 from origin.services.skills import hub, moderation, run, service
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_skills_api import BODY, SkillBase, detail
 from origin.tests.test_skills_safety import SafetyBase
 
@@ -316,7 +318,9 @@ class ProfileTests(HubBase):
 # -- the directory ------------------------------------------------------------------------------------
 
 
-class DirectoryTests(HubBase):
+class DirectoryTests(MidMinute, HubBase):
+    clock_modules = (throttles,)  # the limit counts in fixed minutes
+
     def test_only_public_active_skills_are_listed_whoever_asks(self):
         public = self.pub(self.outsider, slug="open-one")
         team = service.create(

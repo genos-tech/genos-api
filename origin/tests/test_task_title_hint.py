@@ -11,8 +11,9 @@ from django.test.utils import CaptureQueriesContext
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskMaster
-from origin.services import task_title_hint
+from origin.services import task_title_hint, throttles
 from origin.services.milestone_service import create_milestone
+from origin.tests.security_clock import MidMinute
 from origin.tests.test_base import BaseAPITestCase
 
 URL = "/api/v2/task/titleHint/"
@@ -20,7 +21,9 @@ TYPED = "CSV export for the invoice list"
 
 
 @override_settings(TASK_TITLE_HINT_ENABLED=True)
-class TitleHint(BaseAPITestCase):
+class TitleHint(MidMinute, BaseAPITestCase):
+    clock_modules = (throttles,)  # the limit counts in fixed minutes
+
     def setUp(self):
         super().setUp()
         cache.clear()
