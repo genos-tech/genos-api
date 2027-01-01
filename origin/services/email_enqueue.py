@@ -39,14 +39,14 @@ from origin.services.activity_minimal_card import (
     notice_links_failing_open,
 )
 from origin.services.email_gating import should_email
-from origin.services.emoji_words import said_by_name
 from origin.services.webpush_dispatch import (
     _chat_url,
+    _in_language_of,
     _inbox_title,
     _push_spec,
     _task_url,
     _thread_url,
-    _truncate,
+    _words_of,
     actor_name_of,
     genos_inbox_lines,
 )
@@ -142,7 +142,7 @@ def enqueue_email_for_activities(activities) -> None:
                     user_id=recipient_id,
                     category=spec["category"],
                     title=spec["title"],
-                    body=spec["body"] or "",
+                    body=_in_language_of(recipient_id, spec["body"]) or "",
                     url=spec["url"] or "",
                     actor_name=actor_name_of(act) if act.actor else "",
                     activity_id=act.id,
@@ -225,8 +225,7 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
             title = sender_name
         else:
             title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
-        text = getattr(message, "body_text", "")
-        body = _truncate(said_by_name(text, getattr(message, "body", None)))
+        body = _words_of(message)
         url = _thread_url(_chat_url(channel), message)
         rows = []
         for rid in recipient_ids:
@@ -241,7 +240,7 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
                     user_id=rid,
                     category="chats",
                     title=title,
-                    body=body,
+                    body=_in_language_of(rid, body),
                     url=url,
                     actor_name=sender_name,
                 )

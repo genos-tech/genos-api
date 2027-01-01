@@ -220,13 +220,17 @@ def blocking_owned_teams(user) -> list[TeamMaster]:
 
     A team where they are the last one standing is not blocking — it
     goes away with them. So is a demo workspace whose only other members are
-    its seeded sample accounts, which nobody can sign in to (MIP-4162).
+    its seeded sample accounts, which nobody can sign in to (MIP-4162). A
+    project's system account is not a person either: it never signs in, so it
+    does not count in any team (MIP-4169), as in `team_purge`.
     """
     from origin.services.team_purge import sample_teammates
 
     blocking = []
     for team in TeamMaster.objects.filter(owner=user, is_deleted=False):
-        others = TeamMembers.objects.filter(team=team, is_deleted=False).exclude(attendee=user)
+        others = TeamMembers.objects.filter(
+            team=team, is_deleted=False, attendee__is_system_user=False
+        ).exclude(attendee=user)
         if team.is_demo:
             others = others.exclude(pk__in=sample_teammates(team.team_id).values("pk"))
         if others.exists():

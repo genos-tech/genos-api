@@ -43,6 +43,7 @@ GUARDED_BELOW = {
     "prj_views.ProjectLabelsView post put delete": "_require_project_manager",
     "prj_views.ProjectLabelAssignmentView put": "_require_project_manager",
     "html_note_views.HtmlNoteImportView post": "save_html_note calls create_note's guards",
+    "note_markdown_views.NoteMarkdownView post": "converts the caller's own text, writes nothing",
     "note_role_views.NoteRoleView post delete": "note_sharing refuses View only",
     "message_views.MessagesDeltaView post": "chat_messages.send_message",
     "message_views.MessageDetailView patch delete": "chat_messages edit_message and delete_message",
