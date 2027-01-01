@@ -652,8 +652,9 @@ CATALOG: tuple[McpTool, ...] = (
             "without naming a task. `delivery` filters by GitHub PR: "
             "'open_pr' is what is in flight, 'merged_pr' is merged but the "
             "task is still not Closed (usually ready to close — check with "
-            "`get_pr` first), 'no_pr' has no PR recorded."
+            "`get_pr` first), 'no_pr' has no PR recorded." + task_presence.MARK_DESCRIPTION
         ),
+        augment=task_presence.with_recent_agent_marks,
     ),
     McpTool(
         name="list_tasks",
@@ -685,8 +686,13 @@ CATALOG: tuple[McpTool, ...] = (
             "names which), whatever its own `status`. The `status` filter reads the row's "
             "own status, so an Open task under a Closed parent is still listed by "
             "`status: [Open]`: check `effective_status` before calling it open work."
+            + task_presence.MARK_DESCRIPTION
         ),
-        augment=_chain(progress.with_rows_progress, ancestry.with_rows_ancestry),
+        augment=_chain(
+            progress.with_rows_progress,
+            ancestry.with_rows_ancestry,
+            task_presence.with_recent_agent_marks,
+        ),
     ),
     McpTool(
         name="list_projects",
@@ -751,8 +757,13 @@ CATALOG: tuple[McpTool, ...] = (
             "the critical path. `has_goal` is false when nobody has written "
             "what the milestone is for. `last_progress_at` is when the milestone, or any "
             "task under it, last had real progress (null until there is any)."
+            + task_presence.SUMMARY_DESCRIPTION
         ),
-        augment=_chain(progress.with_milestone_progress, open_work.with_open_work_pointer),
+        augment=_chain(
+            progress.with_milestone_progress,
+            open_work.with_open_work_pointer,
+            task_presence.with_agents_on_milestone,
+        ),
     ),
     McpTool(
         name="get_open_work",
@@ -884,8 +895,9 @@ CATALOG: tuple[McpTool, ...] = (
             '"updated_after": "2026-11-07", "order": "newest"}`. Your query is '
             "searched as written, so rephrase a vague one yourself; `rewrite: true` has a "
             "language model expand it into a few rephrasings first (about 1.5 to 2.5 "
-            "seconds slower, finds more matches)."
+            "seconds slower, finds more matches)." + task_presence.MARK_DESCRIPTION
         ),
+        augment=task_presence.with_recent_agent_marks,
         # Published here and not on the shared tool: its declaration is what the in-app model
         # reads. `search_kb._run` honours them only for an MCP call (MIP-1379).
         surface_args=dict(search_window.SCHEMA),
@@ -1762,10 +1774,12 @@ CATALOG: tuple[McpTool, ...] = (
             "`parent_task_id`, `update_task_dependencies`), or say why the "
             "task has none. With or without a parent, `suggestions` may also "
             "hold `duplicate` (very likely the same work, open or closed "
-            "lately: do what its message says) and `today_in_project`. Requires a "
+            "lately: do what its message says; `recent_agent`: another session is on it) and "
+            "`today_in_project`. Requires a "
             "write-scoped API key."
         ),
         write=True,
+        augment=task_presence.with_recent_agent_on_duplicates,
         task_ref_args=("parent_task_id",),
         schema_overrides={
             "parent_task_id": {
