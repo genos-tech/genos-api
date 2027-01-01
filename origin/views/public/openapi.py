@@ -125,6 +125,36 @@ _ERROR = {
     "properties": {"error": {"type": "string"}},
 }
 
+# The framework's refusals (the key, the scope, a rate limit) name their sentence `detail`.
+_DETAIL = {
+    "type": "object",
+    "required": ["detail"],
+    "properties": {"detail": {"type": "string"}},
+}
+
+# The app's own answer at a monthly limit (`quota_guards`), plus `resets_at`.
+_MONTHLY_LIMIT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["error", "limit_reached", "used", "limit", "category", "resets_at"],
+    "properties": {
+        "error": {
+            "type": "string",
+            "example": "You've created all 50 tasks for this month. Upgrade your plan to keep going.",
+        },
+        "limit_reached": {"type": "boolean", "example": True},
+        "used": {"type": "integer", "example": 50},
+        "limit": {"type": "integer", "example": 50},
+        "category": {"type": "string", "example": "task_create"},
+        "resets_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the count starts over: the 1st of next month, 00:00 UTC.",
+            "example": "2027-01-01T00:00:00+00:00",
+        },
+    },
+}
+
 
 def _json(schema):
     return {"content": {"application/json": {"schema": schema}}}
@@ -132,6 +162,21 @@ def _json(schema):
 
 def _error(description):
     return {"description": description, **_json(_ERROR)}
+
+
+def _refused(description):
+    return {"description": description, **_json(_DETAIL)}
+
+
+def _write_forbidden():
+    """A write's 403: the key's scope says `detail`; View only on the project says `error`."""
+    return {
+        "description": "This key is read-only, or you have View only access to the project.",
+        **_json({"anyOf": [_DETAIL, _ERROR]}),
+    }
+
+
+_ARCHIVED = "The project is archived."
 
 
 OPENAPI = {
@@ -165,7 +210,13 @@ OPENAPI = {
                 "description": "`ApiKey <your key>`",
             }
         },
-        "schemas": {"Task": _TASK, "Project": _PROJECT, "Error": _ERROR},
+        "schemas": {
+            "Task": _TASK,
+            "Project": _PROJECT,
+            "Error": _ERROR,
+            "Detail": _DETAIL,
+            "MonthlyLimit": _MONTHLY_LIMIT,
+        },
     },
     "security": [{"ApiKey": []}],
     "tags": [
@@ -217,7 +268,7 @@ OPENAPI = {
                             }
                         ),
                     },
-                    "401": _error("Missing, unknown, revoked or expired key."),
+                    "401": _refused("Missing, unknown, revoked or expired key."),
                 },
             }
         },
@@ -256,7 +307,7 @@ OPENAPI = {
                         ),
                     },
                     "400": _error("`team_id` required for a personal access token."),
-                    "401": _error("Missing or invalid key."),
+                    "401": _refused("Missing or invalid key."),
                 },
             }
         },
@@ -334,14 +385,18 @@ OPENAPI = {
                         ),
                     },
                     "400": _error("Bad `project_id`, `limit` or `offset`."),
-                    "401": _error("Missing or invalid key."),
+                    "401": _refused("Missing or invalid key."),
                     "404": _error("Project not found, or not one you belong to."),
                 },
             },
             "post": {
                 "tags": ["tasks"],
                 "summary": "Create a task",
-                "description": "Requires a key with `write` scope.",
+                "description": (
+                    "Requires a key with `write` scope. Each task counts toward the monthly "
+                    "task limit of the plan of the person who made the key, as a task made in "
+                    "the app does."
+                ),
                 "requestBody": {
                     "required": True,
                     **_json(
@@ -357,11 +412,16 @@ OPENAPI = {
                                     "type": "string",
                                     "format": "uuid",
                                     "nullable": True,
+                                    "description": (
+                                        "A person of the project or of its team who can see "
+                                        "the project. Anyone else is a 400 and no task is made."
+                                    ),
                                 },
                                 "due_date": {
                                     "type": "string",
                                     "format": "date",
                                     "nullable": True,
+                                    "description": "YYYY-MM-DD.",
                                 },
                             },
                         }
@@ -372,10 +432,32 @@ OPENAPI = {
                         "description": "The created task.",
                         **_json({"$ref": "#/components/schemas/Task"}),
                     },
-                    "400": _error("`title` and `project_id` are required."),
-                    "401": _error("Missing or invalid key."),
-                    "403": _error("This key is read-only."),
+                    "400": _error(
+                        "`title` or `project_id` is missing, an unknown status, a `due_date` "
+                        "that is not YYYY-MM-DD, or an `assignee_id` who cannot be assigned "
+                        "in this project."
+                    ),
+                    "401": _refused("Missing or invalid key."),
+                    "403": _refused("This key is read-only."),
                     "404": _error("Project not found, or not one you belong to."),
+                    "409": _error(_ARCHIVED),
+                    "429": {
+                        "description": (
+                            "Either the monthly task limit or a rate limit. With "
+                            "`limit_reached: true` it is the monthly limit: no task was made, "
+                            "and sending the request again does not help before `resets_at` "
+                            "or a change of plan. Without `limit_reached` it is a rate limit: "
+                            "wait the seconds in the `Retry-After` header."
+                        ),
+                        **_json(
+                            {
+                                "oneOf": [
+                                    {"$ref": "#/components/schemas/MonthlyLimit"},
+                                    {"$ref": "#/components/schemas/Detail"},
+                                ]
+                            }
+                        ),
+                    },
                 },
             },
         },
@@ -396,7 +478,7 @@ OPENAPI = {
                         "description": "The task.",
                         **_json({"$ref": "#/components/schemas/Task"}),
                     },
-                    "401": _error("Missing or invalid key."),
+                    "401": _refused("Missing or invalid key."),
                     "404": _error(
                         "No such task — or one you cannot see. The two are "
                         "deliberately indistinguishable, so task ids cannot be "
@@ -460,9 +542,10 @@ OPENAPI = {
                         "Empty title, no writable field supplied, an unknown status, or a "
                         "`reason` over 1000 characters (`field: reason`)."
                     ),
-                    "401": _error("Missing or invalid key."),
-                    "403": _error("This key is read-only."),
+                    "401": _refused("Missing or invalid key."),
+                    "403": _write_forbidden(),
                     "404": _error("No such task, or not one you can see."),
+                    "409": _error(_ARCHIVED),
                 },
             },
         },

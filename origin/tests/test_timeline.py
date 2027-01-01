@@ -16,6 +16,8 @@ from datetime import timedelta
 from unittest import mock
 
 from django.core import signing
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from origin.models.chat.unified_models import ChannelKind, Message, MessageReaction
 from origin.models.common.team_models import TeamMaster, TeamMembers
@@ -676,25 +678,92 @@ class TestWhatEachAnchorHolds(TimelineBase):
         self.assertNotIn("Secret note", json.dumps(out))
         self.assertEqual(out["events_total"], 1)
 
-    def test_a_thread_claimed_by_two_live_tasks_is_attached_to_none(self):
-        """Design check (c): the write side now refuses a thread the writer cannot read
-        (MIP-1314), but two live tasks on one thread can still exist (a restore, an old row).
-        The reader attaches it to none of them, and the thread does not speak for either."""
+    def claim_links(self, out):
+        return [k["to"]["anchor_id"] for k in out["links"] if k["why"] == "task.thread_id"]
+
+    def test_a_thread_several_tasks_came_from_is_told_to_each_of_them(self):
+        """MIP-653: the thread's messages count in the history of every task made from it, and the
+        thread names each task."""
         root = self.thread(replies=2)
         one, two = self.make_task("One"), self.make_task("Two")
-        self.link_thread(one, root)
-        self.link_thread(two, root)
+        for n, task in enumerate((one, two)):
+            self.link_thread(task, root)
+            self.activity(task, self.user, 20 + n)
         for task in (one, two):
             out = self.tl("task", task.task_id)
-            self.assertEqual([e["kind"] for e in out["events"]], [])
-            self.assertNotIn("origin", out)
-            self.assertEqual([link for link in out["links"] if link["why"] == "task.thread_id"], [])
+            self.assertEqual(
+                [e["kind"] for e in out["events"]], ["message", "reply", "reply", "status"]
+            )
+            self.assertEqual(out["origin"]["anchor_id"], str(root.id))
+            self.assertEqual(self.claim_links(out), [str(root.id)])
         thread = self.tl("thread", str(root.id))
-        self.assertEqual({e["kind"] for e in thread["events"]}, {"message", "reply"})
-        self.assertFalse([link for link in thread["links"] if link["why"] == "task.thread_id"])
-        # once one of them is deleted the other owns the thread again
+        self.assertContract(thread)
+        self.assertEqual(
+            [e["anchor"] for e in thread["events"] if e["kind"] == "status"],
+            [f"task:{one.display_id}", f"task:{two.display_id}"],
+        )
+        self.assertEqual(self.claim_links(thread), [str(one.task_id), str(two.task_id)])
+        self.assertEqual(thread["events_total"], len(thread["events"]))
         TaskMaster.objects.filter(pk=two.pk).update(is_deleted=True)
-        self.assertEqual(len(self.tl("task", one.task_id)["events"]), 3)
+        self.assertEqual(self.claim_links(self.tl("thread", str(root.id))), [str(one.task_id)])
+
+    def test_the_closing_line_of_one_task_is_not_told_to_the_others(self):
+        root = self.thread(replies=1)
+        done, open_one = self.make_task("Done"), self.make_task("Still open")
+        for task in (done, open_one):
+            self.link_thread(task, root)
+        self.message(
+            self.gm,
+            None,
+            15,
+            text="Task is now Closed.",
+            root=root,
+            metadata={"systemNotice": "task_closed"},
+            correlation_id=f"task-closed:{done.task_id}:1",
+        )
+        told = {
+            task.title: [e["kind"] for e in self.tl("task", task.task_id)["events"]]
+            for task in (done, open_one)
+        }
+        self.assertEqual(
+            told, {"Done": ["message", "reply", "notice"], "Still open": ["message", "reply"]}
+        )
+
+    def test_the_links_of_a_thread_with_many_tasks_are_cut_and_it_says_so(self):
+        root = self.thread(replies=0)
+        tasks = [self.make_task(f"T{n}") for n in range(timeline.THREAD_TASK_LINKS + 1)]
+        for task in tasks:
+            self.link_thread(task, root)
+        out = self.tl("thread", str(root.id))
+        self.assertEqual(self.claim_links(out), [str(t.task_id) for t in tasks[1:]])
+        self.assertTrue(out["capped"]["links"])
+
+    def test_each_task_of_a_thread_speaks_by_what_the_member_may_do_with_that_task(self):
+        root = self.thread(replies=0)
+        mine, hidden = self.make_task("Mine"), self.hidden_task("Secret plans")
+        for n, task in enumerate((mine, hidden)):
+            self.link_thread(task, root)
+            self.activity(task, self.user2, 20 + n)
+        thread = self.tl("thread", str(root.id))
+        self.assertEqual(self.claim_links(thread), [str(mine.task_id)])
+        self.assertNotIn("Secret plans", json.dumps(thread))
+        told = {e["anchor"]: e for e in thread["events"] if e["kind"] == "status"}
+        self.assertEqual(set(told), {f"task:{mine.display_id}", f"task:{hidden.task_id}"})
+        self.assertNotIn("by", told[f"task:{hidden.task_id}"])
+
+    def test_a_thread_with_many_tasks_costs_the_queries_of_one_with_two(self):
+        def cost(n):
+            root = self.thread(replies=1)
+            for _ in range(n):
+                task = self.make_task("T")
+                self.link_thread(task, root)
+                self.activity(task, self.user, 20)
+            with CaptureQueriesContext(connection) as seen:
+                self.tl("thread", str(root.id))
+            return len(seen)
+
+        cost(1)  # whatever is looked up once per process
+        self.assertEqual(cost(9), cost(2))
 
     def test_a_task_of_another_team_does_not_make_a_thread_ambiguous(self):
         root = self.thread(replies=1)
@@ -808,7 +877,7 @@ class TestWhatEachAnchorHolds(TimelineBase):
         self.assertIn("forged", kinds[f"m{forged.seq}"]["text"])
         self.assertEqual(kinds[f"m{notice.seq}"]["kind"], "notice")
         self.assertEqual(kinds[f"m{notice.seq}"]["by"], "system")
-        self.assertIn("the task made from this thread was closed", kinds[f"m{notice.seq}"]["text"])
+        self.assertIn("a task made from this thread was closed", kinds[f"m{notice.seq}"]["text"])
         self.assertNotIn("DELETE", json.dumps(out))
         self.assertEqual(kinds[f"m{orphan.seq}"]["kind"], "reply")
         only = self.tl("thread", str(root.id), kinds=["notice"])
@@ -986,15 +1055,7 @@ class TestTheAudienceRule(TimelineBase):
         only = self.tl("thread", str(self.root.id), self.reader, kinds=["created"])
         self.assertEqual(only["omitted"], {"message": 1, "status": 1})
 
-    def test_only_when_it_is_the_one_live_task_made_in_this_chat_and_team(self):
-        # a second live task on the thread: none speaks
-        twin = self.make_task("Twin")
-        self.link_thread(twin, self.root)
-        self.assertEqual(
-            {e["kind"] for e in self.tl("thread", str(self.root.id), self.reader)["events"]},
-            {"message"},
-        )
-        TaskMaster.objects.filter(pk=twin.pk).update(is_deleted=True)
+    def test_only_a_live_task_made_in_this_chat_and_team(self):
         self.assertEqual(len(self.tl("thread", str(self.root.id), self.reader)["events"]), 3)
         # a deleted task says nothing
         TaskMaster.objects.filter(pk=self.task.pk).update(is_deleted=True)

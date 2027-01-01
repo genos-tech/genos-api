@@ -25,7 +25,25 @@ from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
 from origin.services import email_suppression, service_notice
 
-KEY = "terms-2027-01"
+KEY = "sample-notice"
+SAMPLE = service_notice.Notice(subject="お知らせ / A notice", template_base="sample_notice")
+# The templates of the notice the tests send: none is registered in the code.
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "OPTIONS": {
+            "loaders": [
+                (
+                    "django.template.loaders.locmem.Loader",
+                    {
+                        "emails/sample_notice.txt": "日本語の本文\n\nThe English text.\n",
+                        "emails/sample_notice.html": "<p>日本語の本文</p><p>The English text.</p>",
+                    },
+                )
+            ]
+        },
+    }
+]
 _SEND = EmailMultiAlternatives.send
 
 
@@ -76,6 +94,8 @@ def recipients():
     return sorted(m.to[0] for m in mail.outbox)
 
 
+@override_settings(TEMPLATES=TEMPLATES)
+@mock.patch.dict(service_notice.NOTICES, {KEY: SAMPLE})
 @mock.patch.object(service_notice.time, "sleep", lambda _s: None)
 # The test run's mail backend is the in-memory one, which the command refuses.
 @mock.patch.object(send_service_notice, "_NO_SEND_BACKENDS", {"console"})
@@ -99,27 +119,13 @@ class SendServiceNoticeTests(TestCase):
         self.assertEqual(recipients(), ["ann@acme.co.jp", "ben@acme.co.jp"])
         self.assertEqual(ServiceNoticeDelivery.objects.filter(ts_sent__isnull=False).count(), 2)
 
-    def test_the_mail_holds_both_languages_and_nothing_to_unsubscribe(self):
+    def test_the_mail_holds_the_text_and_nothing_to_unsubscribe(self):
         run("--apply")
         message = mail.outbox[0]
-        self.assertIn("2027年1月3日", message.subject)
-        self.assertIn("January 3, 2027", message.subject)
-        self.assertIn("2027年1月3日から適用します。", message.body)
-        self.assertIn("They apply from January 3, 2027.", message.body)
-        self.assertNotIn("DRAFT", message.body + message.alternatives[0][0])
+        self.assertEqual(message.subject, SAMPLE.subject)
+        self.assertIn("日本語の本文", message.body)
+        self.assertIn("The English text.", message.body)
         self.assertNotIn("List-Unsubscribe", message.extra_headers)
-
-    def test_the_html_part_says_exactly_what_the_text_part_says(self):
-        def words(text):
-            return "".join(re.sub(r"-{10,}", "", text).split())
-
-        base = f"emails/{service_notice.NOTICES[KEY].template_base}"
-        page = render_to_string(f"{base}.html", {})
-        body = page[page.index("<body") :]
-        self.assertEqual(
-            words(html.unescape(re.sub(r"<[^>]+>", "", body))),
-            words(render_to_string(f"{base}.txt", {})),
-        )
 
     def test_accounts_that_are_not_real_people_are_left_out(self):
         make("demo@acme.co.jp", is_demo=True)
@@ -253,3 +259,26 @@ class SendServiceNoticeTests(TestCase):
         with self.assertRaises(CommandError):
             run("--apply")
         self.assertFalse(ServiceNoticeDelivery.objects.exists())
+
+
+class RegisteredNoticeTests(TestCase):
+    def test_the_terms_notice_sent_by_hand_cannot_be_sent(self):
+        self.assertNotIn("terms-2027-01", service_notice.NOTICES)
+        for args in (("terms-2027-01",), ("terms-2027-01", "--apply")):
+            with self.assertRaises(CommandError):
+                call_command("send_service_notice", *args, stdout=StringIO())
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(ServiceNoticeDelivery.objects.exists())
+
+    def test_the_html_part_of_each_notice_says_what_its_text_part_says(self):
+        def words(text):
+            return "".join(re.sub(r"-{10,}", "", text).split())
+
+        for key, notice in service_notice.NOTICES.items():
+            with self.subTest(key=key):
+                page = render_to_string(f"emails/{notice.template_base}.html", {})
+                body = page[page.index("<body") :]
+                self.assertEqual(
+                    words(html.unescape(re.sub(r"<[^>]+>", "", body))),
+                    words(render_to_string(f"emails/{notice.template_base}.txt", {})),
+                )

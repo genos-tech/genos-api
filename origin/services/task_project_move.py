@@ -333,6 +333,9 @@ def relocate_task_satellites(task_ids, *, project_id, team_id) -> int:
     task_ids = {int(task_id) for task_id in task_ids if task_id is not None}
     if not task_ids:
         return 0
+    from origin.services.task_repeats import leave_on_move  # noqa: PLC0415 - it creates tasks
+
+    leave_on_move(task_ids)
     # Task notes denormalize the owning team and project, and the notes
     # tree is read with `team=<id>, project__in=<ids>` — so a note left
     # behind disappears from both projects' trees while still being

@@ -120,7 +120,9 @@ class TestWhoMayReceiveATeamReport(TeamJobsBase):
 
 class TestTeamActivityContent(TeamJobsBase):
     def close(self, project, actor, task_title, *, ago=timedelta(hours=2)):
-        task = self.make_task(task_title, project=project, assignee=actor, reporter=actor)
+        task = self.make_task(
+            task_title, project=project, assignee=actor, reporter=actor, status="Closed"
+        )
         self.activity(task, actor, "status_changed", "Open", "Closed", at=self.now - ago)
         return task
 

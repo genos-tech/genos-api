@@ -21,13 +21,17 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
 
 from origin.models.chat.unified_models import ActivityType, ChannelKind
-from origin.models.common.inbox_models import ITEM_TYPE_GENOS_REPORT
+from origin.models.common.inbox_models import (
+    ACTIVITY_INBOX_ITEM_TYPES,
+    ITEM_TYPE_GENOS_REPORT,
+)
 from origin.models.common.notification_models import PushSubscription
 from origin.models.common.team_models import TeamMaster
 from origin.services import (
@@ -37,30 +41,34 @@ from origin.services import (
     linked_app,
     presence,
     push_replies,
+    push_rings,
 )
 from origin.services.activity_minimal_card import (
+    NoticeLink,
     minimal_card_ids_failing_closed,
     minimal_title,
     minimal_url,
-    task_links_failing_open,
+    notice_links_failing_open,
 )
-from origin.services.apns_sender import apns_configured, send_app_push
-from origin.services.app_badge import app_badge_total
-from origin.services.app_push_message import compose
-from origin.services.direct_chat_membership import openable_team_id
+from origin.services.apns_sender import apns_configured, send_app_push, send_ring
+from origin.services.app_badge import AppBadgeCounts, app_badge_total
+from origin.services.app_push_message import compose, compose_number, compose_ring
+from origin.services.direct_chat_membership import only_team_id, openable_team_id
 from origin.services.emoji_words import reaction_by_name, said_by_name
-from origin.services.mcp_client_family import APP_FAMILIES, APP_VIA_KINDS
-from origin.services.unread_badge import unread_badge_total
+from origin.services.mcp_client_family import APP_FAMILIES, APP_NAMES, APP_VIA_KINDS
+from origin.services.unread_badge import BadgeCounts, unread_badge_total
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
     SURFACE_PERSONAL_NOTE,
     SURFACE_TASK_BODY,
     SURFACE_TASK_NOTE,
+    message_surface,
 )
 from origin.services.webpush_gating import is_activity_muted, is_chat_muted, should_push
 from origin.services.webpush_sender import send_web_push, vapid_configured
 from origin.views.public.mcp.via_privacy import via_for_viewer
 from origin.views.utils.request_validators import as_uuid
+from origin.views.utils.scope_guards import is_live_team_member
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +81,13 @@ _app_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="apns")
 
 _PREVIEW_MAX = 140
 
-# What the Mac app's page does not raise by itself, so a running app is handed it with no linked
-# browser (MIP-3666): reactions, the Inbox items the server files, and an AI answer asked for
-# elsewhere. The page hears the rest live and raises its own card.
+# The number on a phone's icon, sent alone: one that comes late would bring back what was read since.
+_NUMBER_TTL_SECONDS = 10 * 60
+
+# What a running Mac app is handed with no linked browser (MIP-3666), because its page may not raise
+# it by itself: an AI answer asked for elsewhere, and, in a page from before MIP-4120, reactions and
+# the Inbox items the server files. A page that raised the card already knows it by its tag or its
+# activity and stays quiet. The page hears the rest live.
 APP_CARD_CATEGORIES = frozenset({"reactions", "inbox", "agent_run_done"})
 
 
@@ -102,9 +114,9 @@ def _chat_url(channel) -> str:
 
 
 def chat_id_of_url(url: str) -> uuid.UUID | None:
-    """The id of the chat a `_chat_url` path opens, else None."""
-    head, _, tail = (url or "").rpartition("/")
-    return as_uuid(tail) if head.startswith("/workspace/chat/") else None
+    """The id of the chat a `_chat_url` or `_thread_url` path opens, else None."""
+    parts = (url or "").split("/")
+    return as_uuid(parts[4]) if len(parts) > 4 and parts[1:3] == ["workspace", "chat"] else None
 
 
 def push_configured() -> bool:
@@ -120,10 +132,11 @@ def _place(channel) -> str:
     return str(getattr(channel, "title", "") or "")
 
 
-def _phone_url(url: str, message) -> str:
-    """The address the phone app opens: a reply opens its thread, not only its chat."""
+def _thread_url(url: str, message) -> str:
+    """The address of `message` when `url` is its chat's: a reply opens its thread. Any other
+    address stays."""
     root = getattr(message, "thread_root_id", None) if message is not None else None
-    if root and chat_id_of_url(url) is not None:
+    if root and "/thread/" not in url and chat_id_of_url(url) is not None:
         return f"{url}/thread/{root}"
     return url
 
@@ -180,6 +193,49 @@ def _app_family(act) -> str | None:
     return family if isinstance(family, str) and family in APP_FAMILIES else None
 
 
+def _is_own(act) -> bool:
+    """The row's recipient is also who wrote it: by hand, or their AI app under their account."""
+    actor_id = getattr(act, "actor_id", None)
+    return actor_id is not None and str(actor_id) == str(getattr(act, "recipient_id", None))
+
+
+def _by_ai_app(act) -> bool:
+    via = (getattr(act, "meta", None) or {}).get("via")
+    return isinstance(via, dict) and via.get("kind") in APP_VIA_KINDS
+
+
+def actor_name_of(act) -> str:
+    """Who did it, as the row's recipient is told. An AI app writes under its owner's account, so to
+    the owner themselves "Ken mentioned you" is wrong: the app did it (MIP-4120). Everybody else
+    reads the person, with the app's mark beside it."""
+    if _is_own(act) and _by_ai_app(act):
+        return APP_NAMES.get(_app_family(act) or "", "Your AI app")
+    return getattr(act.actor, "username", None) or "Someone"
+
+
+def _is_typed_to_self(act) -> bool:
+    """An @mention of oneself that no AI app wrote. The Activity feed has it, and nothing announces
+    it: they know, and the open page is silent too (MIP-4120). A task made for oneself is
+    `_is_own_assignment`."""
+    return (
+        act.activity_type == ActivityType.MENTION
+        and _is_own(act)
+        and not _by_ai_app(act)
+        and not (getattr(act, "meta", None) or {}).get("taskAssign")
+    )
+
+
+def _is_own_assignment(act) -> bool:
+    """A task made for oneself (`create_self_assign_activity`). The Activity feed has it, and
+    nothing announces it, whoever made the task (MIP-4141): the push read "Ken assigned you a task"
+    to Ken, while the open page said nothing."""
+    return (
+        act.activity_type == ActivityType.MENTION
+        and _is_own(act)
+        and bool((getattr(act, "meta", None) or {}).get("taskAssign"))
+    )
+
+
 def _task_url(meta: dict) -> str:
     """Deep-link for a task-body surface mention. Best-effort: a precise
     project/task link when `meta` carries both ids, else the task
@@ -213,37 +269,44 @@ def _note_url(meta: dict, surface_type: int) -> str:
     return "/workspace/notes"
 
 
-def _push_spec(act, *, minimal: bool = False, task_link: str | None = None) -> dict | None:
+def _push_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = None) -> dict | None:
     """`_full_push_spec`, and for an @mention of a task or task note the recipient cannot open
     (`minimal`, decided in batch by `activity_minimal_card`) the minimal card: the same category
     (so the same preferences and mute apply), a title that says so, no display id and no link
     into the project or the note. A comment's own text, which the sender wrote to them, stays.
 
-    `task_link`: a comment mention, a participant's "X commented", or a reaction on a comment, of
+    A task comment opens the task at the comment for everyone who can open the task, and a reply in
+    a thread opens the thread (MIP-4127). `task_link` is that link to the task (`notice_links`).
+
+    `task_link` without `chat_open`, where the chat is not named either:
+    a comment mention, a participant's "X commented", or a reaction on a comment, of
     someone who can open the task but not the project chat it sits in (MIP-1598, MIP-1599,
     MIP-1609): the link is the task's, not the chat's."""
+    if _is_typed_to_self(act):
+        return None
     spec = _full_push_spec(act)
     if spec is not None and getattr(act, "channel", None) is not None:
         # Not for someone who cannot open that chat or what the row is about: see below.
-        if not (minimal or task_link):
+        if not minimal and (task_link is None or task_link.chat_open):
             spec = {**spec, "place": _place(act.channel)}
     if spec is not None and act.activity_type == ActivityType.MENTION:
         if minimal:
-            actor_name = getattr(act.actor, "username", None) or "Someone"
             spec = {
                 **spec,
-                "title": minimal_title(actor_name, act.surface_type),
+                "title": minimal_title(actor_name_of(act), act.surface_type),
                 "body": "" if act.surface_type is not None else spec["body"],
                 "url": minimal_url(act.surface_type),
             }
         elif task_link:
-            spec = {**spec, "url": task_link}
+            spec = {**spec, "url": task_link.url}
     elif (
         spec is not None
         and task_link
         and act.activity_type in (ActivityType.THREAD_REPLY, ActivityType.REACTION)
     ):
-        spec = {**spec, "url": task_link}
+        spec = {**spec, "url": task_link.url}
+    if spec is not None and act.message_id:
+        spec = {**spec, "url": _thread_url(spec["url"], act.message)}
     return spec
 
 
@@ -281,7 +344,7 @@ def _full_push_spec(act) -> dict | None:
       - MENTION + meta.taskAssign         -> mention_chat   ("assigned you a task", MIP-1461;
                                              with meta.ruleMove "A rule moved your task")
     """
-    actor_name = getattr(act.actor, "username", None) or "Someone"
+    actor_name = actor_name_of(act)
     channel = act.channel
     chat_url = _chat_url(channel) if channel else "/workspace/chat"
     body = _words_of(act.message) if act.message_id else ""
@@ -296,7 +359,9 @@ def _full_push_spec(act) -> dict | None:
 
         meta = act.meta or {}
         items = meta.get("items") or []
-        app = meta.get("app") or "Your AI app"
+        # An official app by its short name: "Claude Code (plugin:genos:genos)" filled the line
+        # before it said what happened. The Activity feed has the connection's own name.
+        app = APP_NAMES.get(_app_family(act) or "") or meta.get("app") or "Your AI app"
         # A bulk change (10+) is pushed under the group's own category, not its action's switch
         # (which starts off): the row exists only if the member did not turn that switch off.
         category = "ai_app" if meta.get("bulk") else key_for(meta.get("verb"), meta.get("kind"))
@@ -450,6 +515,9 @@ def _card_of(payload: dict, message_id) -> dict:
     to tell it from the card its page raised for that message: the tag names the chat or an activity.
     """
     card = {key: payload[key] for key in ("tag", "title", "body", "url", "icon")}
+    if team_id := payload.get("team_id"):
+        # In the address, as the service worker puts it there for a browser.
+        card["url"] += f"{'&' if '?' in card['url'] else '?'}team={team_id}"
     card["messageId"] = str(message_id) if message_id else None
     return card
 
@@ -474,7 +542,10 @@ def _queue_push(
     delivery=None,
     skip_device=None,
     is_call=False,
+    ring=None,
     direct=False,
+    badges: BadgeCounts | None = None,
+    app_badges: AppBadgeCounts | None = None,
 ) -> bool:
     """Core fan-out for ONE recipient: preference gate + presence skip +
     active-subscription lookup + queue the HTTP send, the phones with the app,
@@ -486,13 +557,18 @@ def _queue_push(
     A phone with the app is not skipped for being looked at: the app is told
     what arrives while it is open and shows nothing for what is on its screen,
     as the web app's own notices do. An iPhone that has both the app and the
-    installed web app gets the app's only. `place` (where it happened) and
-    `message` (for a reply's thread) are for the phones.
+    installed web app gets the app's only. While Genos is in use on a computer,
+    neither gets anything but the number on the app's icon (MIP-4121), unless the
+    app is in front too, or the computer may not show it
+    (`_maybe_not_on_that_screen`); a call and ``"ignore"`` come as always.
+    `place` (where it happened) and `message` (for a reply's thread) are for the
+    phones.
 
     `presence_scope` chooses how a tab in use (Genos is the active window there, MIP-3654)
     silences this push:
 
-    * ``"device"`` (default) — skip only the devices being looked at.
+    * ``"device"`` (default) — skip only the devices being looked at (and
+      the iPhone while one of them is a computer, as above).
       News about what someone ELSE did arrives at an unpredictable
       moment, so the phone in your pocket is the whole point: keyed per
       user instead, one laptop left open silenced every other device
@@ -511,21 +587,24 @@ def _queue_push(
     others. That's the fail-open direction this module prefers
     throughout: a redundant card beats a missing one.
 
-    `team_id` is the team the push is about. A phone with the app is told it, to open the thing
-    there (`_queue_app_pushes`). It also decides a browser's icon
+    `team_id` is the team the push is about. A browser, the Mac app and a phone with the app are
+    told it, to open the thing there (for phones: `_queue_app_pushes`). It also decides a browser's icon
     badge (a phone with the app gets `services/app_badge`): the number is the requests and chats
     the web app would show for that team, plus the agents' open questions (see
     `services/unread_badge`; the Activity feed is left to the app).
     A caller with no team to name passes None and gets the count across all
     of the recipient's teams, an upper bound the app corrects when it opens.
-    It never affects WHO is pushed.
+    It never affects WHO is pushed. A caller that pushes to several people hands
+    them all in with `badges`, which counts them together (MIP-4129), and `app_badges` for the
+    phones (MIP-4149): see `badges_of`.
 
     `card` adds to or replaces what the service worker is given (a huddle's buttons), and
     `delivery` how the push service holds it (`send_web_push`'s `ttl` and `urgency`).
     `skip_device` is one device that is not told: the one the person just acted on.
     `is_call`: it is about a huddle, so only a phone whose app can join one is told; an iPhone with
     an older app and the installed web app is then told by the web app. `card["silent"]` and
-    `delivery["ttl"]` hold for the phones too.
+    `delivery["ttl"]` hold for the phones too. `ring` (`{huddle_id, channel_id, name, chat}`): it
+    rings, so a phone that can shows it on its own call screen (`push_rings`).
 
     The payload asks for nothing about how long the card stays (MIP-3654): it goes away by itself
     and stays in the computer's own list, like the cards the open page raises.
@@ -570,6 +649,26 @@ def _queue_push(
         subs = [s for s in subs if not _is_iphone_web_push(s)]
     if skip_device:
         phones = [p for p in phones if p.device_id != skip_device]
+    if (
+        presence_scope != "ignore"
+        and not is_call
+        and (phones or any(_is_iphone_web_push(s) for s in subs))
+        and (computer := presence.computer_in_use(recipient_id))
+        and not _maybe_not_on_that_screen(
+            recipient_id, category, team_id, computer, tag, message, actor
+        )
+    ):
+        # The phone in their hand still gets it: the open app shows it as its own banner.
+        in_hand = [
+            p
+            for p in phones
+            if p.device_id and presence.is_device_visible(recipient_id, p.device_id)
+        ]
+        _queue_app_numbers(
+            recipient_id, [p for p in phones if p not in in_hand], message, app_badges
+        )
+        phones = in_hand
+        subs = [s for s in subs if not _is_iphone_web_push(s)]
     apps = _apps_for_card(recipient_id, category, presence_scope)
     if not subs and not apps and not phones:
         return False
@@ -578,13 +677,16 @@ def _queue_push(
     # The service worker can't compute an unread total with the app
     # closed, which is exactly when the icon badge matters. Omitted when
     # unavailable; the client then increments locally.
-    badge_count = unread_badge_total(recipient_id, team_id=team_id) if subs else None
+    count = badges.of if badges is not None else unread_badge_total
+    badge_count = count(recipient_id, team_id=team_id) if subs else None
     mark = APP_MARKS.get(app_family) if isinstance(app_family, str) else None
     payload = {
         "title": title,
         "body": body,
         "url": url,
         "tag": tag,
+        # The page changes to it when the card is clicked, if the person is still on it (MIP-4157).
+        **({"team_id": str(team_id)} if team_id else {}),
         **({"badge_count": badge_count} if badge_count is not None else {}),
         # Card customizations (SW reads these). icon = the connected app's mark when the change
         # came from one (MIP-1600), else the sender's avatar when WEBPUSH_MEDIA_BASE_URL is set,
@@ -611,7 +713,7 @@ def _queue_push(
             # Not a second time when the title names the place already.
             subtitle="" if place and place in title else place,
             body=body,
-            url=_phone_url(url, message),
+            url=url,
             category=category,
             tag=tag,
             who=str(getattr(actor, "pk", None) or ""),
@@ -623,6 +725,8 @@ def _queue_push(
             silent=bool((card or {}).get("silent")),
             ttl=(delivery or {}).get("ttl"),
             message=message,
+            ring=ring,
+            badges=app_badges,
         )
     held = []
     for sub in subs:
@@ -670,10 +774,20 @@ def _with_team(subtitle: str, team: str) -> str:
 
 
 def _queue_app_pushes(
-    phones, *, subtitle, team_id=None, name_team=True, ttl=None, message=None, **words
+    phones,
+    *,
+    subtitle,
+    team_id=None,
+    name_team=True,
+    ttl=None,
+    message=None,
+    ring=None,
+    badges: AppBadgeCounts | None = None,
+    **words,
 ) -> None:
     """The same notification for each phone, sealed with that phone's key. One about a `message`
-    the person can answer brings what is needed for that (`push_replies`).
+    the person can answer brings what is needed for that (`push_replies`). A `ring` comes on the
+    call screen of a phone that has one, and its notification then only waits in the list.
 
     `team_id` is the team it is about: the app changes to it when it is tapped (MIP-3903). A phone
     that has another team open also says its name, unless `name_team` is False."""
@@ -686,15 +800,17 @@ def _queue_app_pushes(
         team_name = names.first() or ""
     # The number the app itself would show (MIP-3487), of the team the app is signed in to,
     # whatever team the push is about. Counted once for a person's phones in one team.
-    badges: dict = {}
+    count = badges.of if badges is not None else app_badge_total
+    counted: dict = {}
     answerable = _can_answer(phones, message, words["category"]) if words.get("direct") else False
     for phone in phones:
         try:
             whose = (phone.user_id, phone.team_id)
-            if whose not in badges:
-                badges[whose] = app_badge_total(*whose)
-            badge = badges[whose]
-            payload, collapse_id = compose(
+            if whose not in counted:
+                counted[whose] = count(*whose)
+            badge = counted[whose]
+            compose_it = partial(
+                compose,
                 key_b64=phone.key,
                 language=phone.language,
                 badge=badge,
@@ -703,11 +819,13 @@ def _queue_app_pushes(
                 reply=push_replies.offer(phone, message) if answerable else None,
                 **words,
             )
+            payload, collapse_id = compose_it()
+            call = _ring_of(phone, ring, words["url"], compose_it) if ring else None
         except Exception as exc:  # noqa: BLE001 — one phone's bad row stops no other push
             logger.warning("[apns] could not prepare device %s: %s", phone.pk, type(exc).__name__)
             continue
         _submit(
-            send_app_push,
+            partial(_ring_first, **call) if call else send_app_push,
             _pool=_app_executor,
             device_pk=phone.pk,
             token=phone.token,
@@ -717,6 +835,93 @@ def _queue_app_pushes(
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
+
+
+# A page hears the messages of every chat of the person, whichever team it has open, and shows the
+# answer of the AI it asked.
+_HEARD_FROM_EVERY_TEAM = frozenset({"chats", "thread_replies", "agent_run_done"})
+
+
+def _maybe_not_on_that_screen(
+    user_id: str, category: str, team_id, computer: dict, tag="", message=None, actor=None
+) -> bool:
+    """May this be missing on the `computer` in use? Then the phone tells.
+
+    Of another team than the open one the page shows chat messages and, when the person is on that
+    team, Inbox items (MIP-4139) and the rest of the Activity feed (MIP-4154). A page from before
+    that (no `all_teams`) shows of the feed only a direct chat that it lists: one with somebody of
+    the open team. One from before it said its team ("") lists only the Inbox of a team that is not
+    known here."""
+    open_team = computer["team"]
+    if category == "inbox":
+        # The page finds the item. A notice with none behind it (`tag`) is nowhere but in its push.
+        if not team_id or not tag.partition("inbox:")[2].isdigit():
+            return True
+        if not open_team:
+            return only_team_id(user_id) != str(team_id)
+        return str(team_id) != open_team and not is_live_team_member(team_id, user_id)
+    if category in _HEARD_FROM_EVERY_TEAM or not (open_team and team_id):
+        return False
+    if str(team_id) == open_team:
+        return False
+    if computer.get("all_teams") and is_live_team_member(team_id, user_id):
+        return False
+    in_its_list = _is_direct(message) and actor and is_live_team_member(open_team, actor.id)
+    return not in_its_list
+
+
+def _queue_app_numbers(user_id: str, phones, message, badges: AppBadgeCounts | None = None) -> None:
+    """Only the number on the app's icon, for phones that stay quiet. Never raises."""
+    try:
+        # Read as it arrives: counted now, it would stay on the icon as unread.
+        if message is not None and presence.is_viewing(user_id, message_surface(message)):
+            return
+        count = badges.of if badges is not None else app_badge_total
+        counted: dict = {}
+        for phone in phones:
+            if phone.team_id not in counted:
+                counted[phone.team_id] = count(user_id, phone.team_id)
+            badge = counted[phone.team_id]
+            if badge is None:
+                continue
+            payload, collapse_id = compose_number(badge)
+            _submit(
+                send_app_push,
+                _pool=_app_executor,
+                device_pk=phone.pk,
+                token=phone.token,
+                environment=phone.environment,
+                topic=phone.topic,
+                payload=payload,
+                collapse_id=collapse_id,
+                ttl=_NUMBER_TTL_SECONDS,
+                urgent=False,
+            )
+    except Exception as exc:  # noqa: BLE001 — a number is not worth the computer's card
+        logger.warning("[apns] could not send the number: %s", type(exc).__name__)
+
+
+def _ring_of(phone, ring: dict, url: str, compose_it) -> dict | None:
+    """What `_ring_first` needs for this phone. None: it gets the notification only."""
+    try:
+        if not push_rings.may_ring(phone):
+            return None
+        call_pass = push_rings.offer(phone, ring["huddle_id"])
+        return {
+            "voip_token": phone.voip_token,
+            "call": compose_ring(key_b64=phone.key, url=url, call_pass=call_pass, **ring),
+            "unseen": compose_it(unseen=True)[0],
+        }
+    except Exception as exc:  # noqa: BLE001 — the notification rings instead
+        logger.warning("[apns] could not prepare a call: %s", type(exc).__name__)
+        return None
+
+
+def _ring_first(*, voip_token: str, call: bytes, unseen: bytes, payload: bytes, **send) -> None:
+    """The call, then its notification: with its sound only when Apple did not take the call."""
+    phone = {key: send[key] for key in ("device_pk", "environment", "topic")}
+    rings = send_ring(voip_token=voip_token, payload=call, **phone)
+    send_app_push(payload=unseen if rings else payload, **send)
 
 
 def _can_answer(phones, message, category: str) -> bool:
@@ -758,6 +963,27 @@ def _off_request(key: str, fn, *args, **kwargs) -> None:
     after_save.submit(after_save.WEBPUSH, key, lambda: fn(*args, **kwargs))
 
 
+_quiet: ContextVar[bool] = ContextVar("webpush_quiet", default=False)
+
+
+@contextmanager
+def no_push():
+    """What is written in the block reaches the Inbox and the lists of the open app, and announces
+    itself nowhere: no push, no email, and no message in the open app, which reads `meta.quiet` of
+    the row (`v3_activity`, MIP-4152). For a job that writes by itself (a repeating task,
+    MIP-4105)."""
+    token = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(token)
+
+
+def is_quiet() -> bool:
+    """Whether the write in progress is inside `no_push`."""
+    return _quiet.get()
+
+
 # The activity pushes waiting for `activity_pushes_held` to end; None outside such a block.
 _held: ContextVar[list | None] = ContextVar("webpush_held", default=None)
 
@@ -778,6 +1004,19 @@ def activity_pushes_held():
             _off_request("activities", dispatch_push_for_activities, activities)
 
 
+def badges_of(readers) -> dict:
+    """What `_queue_push` takes so that the icon numbers of `readers`, `(user id, team id)`, are
+    counted together: the browsers' (MIP-4129) and the phones' (MIP-4149). Nothing for one alone,
+    who needs none of it."""
+    readers = list(readers)
+    if len(readers) <= 1:
+        return {}
+    return {
+        "badges": BadgeCounts(readers),
+        "app_badges": AppBadgeCounts(user_id for user_id, _ in readers),
+    }
+
+
 def dispatch_push_for_activities(activities) -> None:
     """Send a Web Push for each eligible activity. Never raises.
 
@@ -791,8 +1030,11 @@ def dispatch_push_for_activities(activities) -> None:
         len(activities),
         [(a.activity_type, str(getattr(a, "message_id", ""))[:8]) for a in activities],
     )
+    together = badges_of((a.recipient_id, getattr(a, "team_id", None)) for a in activities)
     minimal = minimal_card_ids_failing_closed(activities)
-    links = task_links_failing_open(activities, skip=minimal)
+    links = notice_links_failing_open(activities, skip=minimal)
+    # Who is not given the chat's link is given nothing else of the chat (a Reply, its thread).
+    closed = minimal | {act_id for act_id, link in links.items() if not link.chat_open}
     for act in activities:
         try:
             spec = _push_spec(act, minimal=act.id in minimal, task_link=links.get(act.id))
@@ -821,11 +1063,9 @@ def dispatch_push_for_activities(activities) -> None:
                 app_family=None if act.id in minimal else _app_family(act),
                 message_id=act.message_id if spec["category"] == "thread_replies" else None,
                 place=spec.get("place", ""),
-                # Not turned into the chat's thread for someone who is not given the chat's link.
-                message=None
-                if act.id in links or act.id in minimal
-                else getattr(act, "message", None),
+                message=None if act.id in closed else getattr(act, "message", None),
                 direct=spec.get("direct", False),
+                **together,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning(
@@ -839,7 +1079,8 @@ def schedule_push_for_activities(activities) -> None:
     """Defer the notification fan-out for `activities` — Web Push AND the
     email-outbox enqueue — until the current DB transaction commits (so a
     rollback never notifies). Safe to call from any activity-creating
-    view; no-op on an empty / falsy list.
+    view; no-op on an empty / falsy list. A task made for oneself is not
+    announced (`_is_own_assignment`).
 
     This is the single wiring point every activity producer should use —
     the gaps this fixes came from paths that created Activity rows but
@@ -850,8 +1091,8 @@ def schedule_push_for_activities(activities) -> None:
     not depend on push's transport being set up. (Lazy import — see
     `email_enqueue`'s module docstring for the cycle.)
     """
-    acts = [a for a in (activities or []) if a is not None]
-    if not acts:
+    acts = [a for a in (activities or []) if a is not None and not _is_own_assignment(a)]
+    if not acts or _quiet.get():
         return
 
     def _run():
@@ -893,6 +1134,12 @@ def genos_inbox_lines(item) -> tuple[str, str] | None:
     return title, _truncate(" ".join(text.split()) if isinstance(text, str) else "")
 
 
+def inbox_item_path(item) -> str:
+    """The address of one Inbox item, on the tab it is listed on (`buildInboxIntent` in the app)."""
+    tab = "activities" if item.item_type in ACTIVITY_INBOX_ITEM_TYPES else "requests"
+    return f"/workspace/inbox/{tab}/{item.item_id}"
+
+
 def _inbox_title(item, sender_name: str) -> str:
     own = genos_inbox_lines(item)
     if own:
@@ -928,7 +1175,7 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
             category="inbox",
             title=title or _inbox_title(item, sender_name),
             body=body or (own[1] if own else ""),
-            url="/workspace/inbox",
+            url=inbox_item_path(item),
             tag=f"inbox:{item.item_id}",
             actor=item.sender,
             team_id=getattr(item, "team_id", None),
@@ -942,7 +1189,7 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
 def schedule_push_for_inbox_item(item, *, title: str | None = None) -> None:
     """Defer the inbox notification fan-out (push + email enqueue) until
     the current transaction commits."""
-    if item is None or block_effects.inbox_item_is_quiet(item):
+    if item is None or _quiet.get() or block_effects.inbox_item_is_quiet(item):
         return
 
     def _run():
@@ -1088,8 +1335,9 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
     else:
         title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
     body = _words_of(message)
-    url = _chat_url(channel)
+    url = _thread_url(_chat_url(channel), message)
     tag = f"chats:{channel.id}"
+    together = badges_of((rid, getattr(channel, "team_id", None)) for rid in recipient_ids)
     for rid in recipient_ids:
         try:
             rid = str(rid)
@@ -1108,6 +1356,7 @@ def dispatch_push_for_message(message, recipient_ids) -> None:
                 place=_place(channel),
                 message=message,
                 direct=True,
+                **together,
             )
         except Exception as exc:  # noqa: BLE001 — never break the caller
             logger.warning("[webpush] message push error for %s: %s", rid, exc)
@@ -1117,7 +1366,7 @@ def schedule_push_for_message(message, recipient_ids) -> None:
     """Defer the plain-message fan-out (push + email enqueue) until the
     transaction commits."""
     ids = [str(r) for r in (recipient_ids or [])]
-    if message is None or not ids:
+    if message is None or not ids or _quiet.get():
         return
 
     def _run():

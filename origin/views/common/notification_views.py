@@ -13,6 +13,7 @@ from origin.services import linked_app, presence
 from origin.services.external_grants import presence_team_ids_for_user
 from origin.services.session_tokens import family_of
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
+from origin.views.utils.request_validators import as_uuid
 from origin.views.utils.roster_fields import shown_location
 
 
@@ -102,11 +103,31 @@ class PresenceHeartbeatView(AuthenticatedAPIView):
     skip a sidebar row for someone already reading it. Sent on the same
     beat, plus an extra beat whenever the surface changes, so navigating
     between chats retracts the old claim promptly.
+
+    A beat from a computer also keeps the person's iPhone quiet (MIP-4121).
+    Its name (User-Agent) tells, or a link to the Mac app, or the page itself with
+    `computer: true` (MIP-4122): Safari on a Mac and on an iPad have the same name.
+    `team_id` is the team the page has open. A page that sends it also shows the
+    Inbox items of the person's other teams, and with `all_teams: true` their
+    mentions, comments and reactions too (MIP-4154). All three are only about the
+    caller's own phone, and a page from before them sends none.
     """
 
     def post(self, request):
         device_id = str(request.data.get("device_id") or "")[:64]
-        presence.mark_beat(request.user.id, request.data.get("surface") or "", device_id)
+        computer = (
+            presence.is_computer(request.META.get("HTTP_USER_AGENT"))
+            or request.data.get("computer") is True
+            or device_id in linked_app.links_of(request.user)
+        )
+        presence.mark_beat(
+            request.user.id,
+            request.data.get("surface") or "",
+            device_id,
+            computer=computer,
+            team_id=as_uuid(request.data.get("team_id")),
+            all_teams=request.data.get("all_teams") is True,
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def delete(self, request):

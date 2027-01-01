@@ -23,7 +23,7 @@ from rest_framework.response import Response
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_import_models import TaskImportRun
 from origin.search_engine.quota import TASK_CREATE_KEY
-from origin.services import task_import, task_import_jira
+from origin.services import task_export, task_import, task_import_jira
 from origin.services.archive import archived_project_response
 from origin.services.member_roles import EDITOR, OWNER, resolve_project_role
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -90,11 +90,14 @@ def _prepare(request, project):
     data = upload.read()
     jira_json = _looks_like_json(getattr(upload, "name", "") or "", data)
     extras = None
+    semicolon = False
     try:
         if jira_json:
             headers, rows, extras = task_import_jira.parse_jira_json(data)
         else:
-            headers, rows = task_import.parse(task_import.decode(data))
+            text = task_import.decode(data)
+            headers, rows = task_import.parse(text)
+            semicolon = task_import.delimiter_of(text) == ";"
     except task_import.ImportError_ as exc:
         extra = {"limit": task_import.MAX_ROWS} if exc.code == "too_many_rows" else {}
         return None, _refuse(exc.code, exc.status, **extra)
@@ -114,6 +117,8 @@ def _prepare(request, project):
         mapping,
         status_map=_lower_keys(_json_field(request, "status_map")),
         priority_map=_lower_keys(_json_field(request, "priority_map")),
+        exported=not jira_json and task_export.is_export(headers),
+        semicolon=semicolon,
     )
     if extras is not None:
         for r, extra in zip(resolved["rows"], extras, strict=True):

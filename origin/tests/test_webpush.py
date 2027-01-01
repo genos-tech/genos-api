@@ -78,8 +78,24 @@ class ShouldPushTests(BaseAPITestCase):
         self.assertTrue(should_push(self.user2.id, "mention_chat"))
 
     def test_new_categories_default_on(self):
-        for cat in ("mention_task", "mention_note", "task_comments", "comments", "reactions"):
+        for cat in ("mention_task", "mention_note", "task_comments", "comments"):
             self.assertTrue(should_push(self.user2.id, cat), cat)
+
+    def test_reactions_are_off_until_the_person_turns_them_on(self):
+        self.assertFalse(should_push(self.user2.id, "reactions"))
+        prefs = NotificationPreference.objects.create(user=self.user2)
+        self.assertFalse(should_push(self.user2.id, "reactions"))
+        # A choice that was stored before the default changed is kept.
+        for choice in (True, False):
+            prefs.category_settings = {"reactions": choice}
+            prefs.save()
+            self.assertIs(should_push(self.user2.id, "reactions"), choice)
+
+    def test_the_email_switch_for_reactions_does_not_turn_the_push_on(self):
+        NotificationPreference.objects.create(
+            user=self.user2, category_settings={"email:reactions": True}
+        )
+        self.assertFalse(should_push(self.user2.id, "reactions"))
 
     def test_task_comments_coarse_gate(self):
         NotificationPreference.objects.create(user=self.user2, enable_task_comments=False)
@@ -103,7 +119,9 @@ class ShouldPushTests(BaseAPITestCase):
     def test_reactions_have_no_coarse_gate(self):
         # No `enable_reactions` column exists; only the fine category /
         # default applies (master + push_enabled still hard-gate).
-        NotificationPreference.objects.create(user=self.user2, enable_mentions=False)
+        NotificationPreference.objects.create(
+            user=self.user2, enable_mentions=False, category_settings={"reactions": True}
+        )
         self.assertTrue(should_push(self.user2.id, "reactions"))
 
 
@@ -456,6 +474,30 @@ class DispatchTests(BaseAPITestCase):
         self._mute({"target_type": "task", "target_id": "999"})
         self._run([self._task_mention()]).assert_called_once()
 
+    def test_muted_task_suppresses_a_row_about_its_message(self):
+        """A comment, a reaction or an assignment is a row about a message, and only the message
+        names the task (MIP-4150)."""
+        self._sub(self.user2)
+        self._mute({"target_type": "task", "target_id": "12"})
+        act = self._activity(self.user2, ActivityType.THREAD_REPLY)
+        act.message.task_id = 13
+        self._run([act]).assert_called_once()
+        act.message.task_id = 12
+        self._run([act]).assert_not_called()
+
+    def test_muted_chat_suppresses_its_notes_and_nothing_else_by_meta(self):
+        """A chat note has no channel: its chat is in meta. On any other row that key is not a
+        chat the server put there (MIP-4150)."""
+        self._sub(self.user2)
+        NotificationPreference.objects.create(
+            user=self.user2, muted_chats=[{"chat_type": 2, "chat_id": "chat-1"}]
+        )
+        note, task = self._note_mention(8), self._task_mention()
+        for act in (note, task):
+            act.meta["chatId"] = "chat-1"
+        self._run([note]).assert_not_called()
+        self._run([task]).assert_called_once()
+
     def test_task_id_matches_a_string_meta_id_too(self):
         """`target_id` is always a string, but `meta.taskId` is whichever the
         producer wrote — an int from the socket emitter, a string from the
@@ -624,6 +666,9 @@ class DispatchTests(BaseAPITestCase):
         # Reactions now push (they used to be dropped by the MENTION-only
         # filter — the gap this backbone closes).
         self._sub(self.user2)
+        NotificationPreference.objects.create(
+            user=self.user2, category_settings={"reactions": True}
+        )
         act = self._activity(self.user2, ActivityType.REACTION, meta={"emoji": "👍"})
         send = self._run([act])
         send.assert_called_once()

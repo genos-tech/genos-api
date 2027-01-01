@@ -31,6 +31,7 @@ from .common.sample_data_models import *
 from .common.schedule_models import *
 from .common.security_event_models import *
 from .common.service_notice_models import *
+from .common.stored_file_models import *
 from .common.team_models import *
 from .common.trial_models import *
 from .common.usage_models import *
@@ -53,6 +54,7 @@ from .project.workspace_change_models import *
 from .skills.skill_models import *
 from .task.automation_models import *
 from .task.milestone_models import *
+from .task.repeat_models import *
 from .task.sprint_models import *
 from .task.task_activity_models import *
 from .task.task_delivery_models import *
@@ -62,3 +64,4 @@ from .task.task_progress_models import *
 from .task.task_question_models import *
 from .task.task_recent_models import *
 from .task.task_reminder_models import *
+from .task.tidy_models import *

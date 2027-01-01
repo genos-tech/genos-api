@@ -367,15 +367,16 @@ class RailwayTests(SimpleTestCase):
             "HUDDLES_ENABLED",
             "HUDDLES_END_CALLS_AT_PERCENT",
             "HUDDLES_MAX_CALL_HOURS",
-            "HUDDLES_TEAM_MONTHLY_MINUTES",
-            "HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN",
             "HUDDLES_TOTAL_MONTHLY_MINUTES",
             "HUDDLES_WARN_AT_PERCENT",
+            "TIER_QUOTAS_JSON",
             "LIVEKIT_URL",
             "LIVEKIT_API_KEY",
             "LIVEKIT_API_SECRET",
         ):
             self.assertEqual(values.get(name), f'"${{{{backend-django.{name}}}}}"')
+        # The marks of `huddle_connections` are shared with the web service (MIP-4079).
+        self.assertEqual(values.get("REDIS_URL"), '"${{Redis.REDIS_URL}}"')
 
 
 @override_settings(**ON)

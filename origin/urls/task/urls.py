@@ -30,6 +30,7 @@ from origin.views.task.task_activity_views import (
 )
 from origin.views.task.task_change_reads_views import TaskChangeReadsView
 from origin.views.task.task_delivery_views import TaskDeliveryListView
+from origin.views.task.task_export_views import TaskExportView
 from origin.views.task.task_import_views import (
     TaskImportPreviewView,
     TaskImportRunsView,
@@ -46,7 +47,10 @@ from origin.views.task.task_questions_views import (
 )
 from origin.views.task.task_recent_views import RecentTasksView, RecordTaskOpenView
 from origin.views.task.task_reminder_views import TaskReminderListView, TaskReminderView
+from origin.views.task.task_repeat_views import TaskRepeatView
+from origin.views.task.task_title_hint_views import TaskTitleHintView
 from origin.views.task.task_views import *
+from origin.views.task.tidy_views import TaskNotSameView
 
 # A view class that serves two routes answers on both with every handler it
 # has, so a handler written for `<id>/` was reachable on the bare route and
@@ -56,6 +60,11 @@ from origin.views.task.task_views import *
 # `test_route_methods` holds every route here to that.
 urlpatterns = [
     path("api/v2/task/", TaskMasterView.as_view(), name="task_create"),
+    path(
+        "api/v2/task/export/",
+        TaskExportView.as_view(http_method_names=["get", "options"]),
+        name="task_export",
+    ),
     path(
         "api/v2/task/import/preview/",
         TaskImportPreviewView.as_view(http_method_names=["post", "options"]),
@@ -75,6 +84,13 @@ urlpatterns = [
         "api/v2/task/import/runs/<uuid:run_id>/undo/",
         TaskImportUndoView.as_view(http_method_names=["get", "post", "options"]),
         name="task_import_undo",
+    ),
+    path("api/v2/task/<int:task_id>/repeat/", TaskRepeatView.as_view(), name="task_repeat"),
+    path("api/v2/task/titleHint/", TaskTitleHintView.as_view(), name="task_title_hint"),
+    path(
+        "api/v2/task/<int:task_id>/not-same/<int:other_id>/",
+        TaskNotSameView.as_view(),
+        name="task_not_same",
     ),
     path("api/v2/task/meta/", TaskMetaView.as_view(), name="task_meta"),
     path("api/v2/task/getTeamTasks/", GetTeamTasksView.as_view(), name="get_team_tasks"),

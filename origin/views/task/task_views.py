@@ -37,7 +37,6 @@ from origin.models.project.prj_models import *
 from origin.models.task.task_activity_models import TaskActivity, TaskActivityActionType
 from origin.models.task.task_models import *
 from origin.search_engine.purge import purge_task
-from origin.search_engine.quota import TASK_CREATE_KEY, increment_usage
 from origin.serializers.task.task_serializers import *
 from origin.services import (
     automation_engine,
@@ -47,6 +46,7 @@ from origin.services import (
     task_ancestry,
     task_comment_reactions,
     task_presence,
+    task_repeats,
     unified_writer,
 )
 from origin.services.activity_minimal_card import (
@@ -104,6 +104,12 @@ from origin.services.task_collaborators import people_allowed_on as _people_allo
 from origin.services.task_comment_fanout import fan_out_task_comment, task_team_id
 from origin.services.task_comment_ids import next_task_comment_id
 from origin.services.task_comment_manage import lock_live_comment, soft_delete_comment
+from origin.services.task_create import (
+    CreateRefused,
+    create_task,
+    permit_create,
+    place_task,
+)
 from origin.services.task_dependency_loops import path_along_blocks
 from origin.services.task_milestone_move import (
     bridge_milestone_to_parent as _bridge_milestone_to_parent,
@@ -124,7 +130,6 @@ from origin.services.task_project_move import (
 )
 from origin.services.task_reparent import is_nested_task as _is_nested_task
 from origin.services.task_reparent import normalize_task_id as _normalize_task_id
-from origin.services.task_reparent import parent_implied_milestone as _parent_implied_milestone
 from origin.services.task_reparent import payload_contradicts_tree as _payload_contradicts_tree
 from origin.services.task_reparent import reparent_task as _reparent_task
 from origin.services.task_status_scope import (
@@ -136,7 +141,6 @@ from origin.services.task_status_scope import (
 from origin.services.task_status_values import FINISHED_STATUSES, status_value_error
 from origin.services.thread_link import (
     THREAD_NOT_FOUND,
-    find_thread_link_conflict,
     thread_link_is_unreadable,
 )
 from origin.services.throttles import BatchReadThrottle, with_defaults
@@ -160,7 +164,6 @@ from origin.views.utils.mention_handler import (
     resolve_mentions,
 )
 from origin.views.utils.mention_membership import non_member_mentions
-from origin.views.utils.quota_guards import check_monthly_creation_quota
 from origin.views.utils.request_validators import (
     as_int,
     as_uuid,
@@ -177,11 +180,17 @@ from origin.views.utils.scope_guards import (
     is_project_member,
     is_team_member,
     reachable_project_ids,
+    readable_tasks_q,
     require_team_member_or_response,
 )
 from origin.views.utils.upload_validation import check_attachment_upload
 
-from .common_color import EFFORT_LEVEL_COLOR_MAP, PRIORITY_COLOR_MAP, status_color
+from .common_color import (
+    DEFAULT_STATUS_COLOR,
+    EFFORT_LEVEL_COLOR_MAP,
+    PRIORITY_COLOR_MAP,
+    status_color,
+)
 
 # Columns of a task that `PUT /task/` never takes from the body (MIP-1018).
 # The app's full save and the partial callers (diagram, board) send none of
@@ -456,108 +465,32 @@ class TaskMasterView(AuthenticatedAPIView):
         # project; anyone else kept the team they named, and the row was
         # filed into a stranger's project all the same.
         body = body_object(request)
-        project_id = body.get("project")
-        project = None
-        if is_project_member(project_id, request.user.id, live_only=True):
-            project = ProjectMaster.objects.filter(project_id=project_id).first()
-        if project is None:
-            return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        # An archived project takes no new tasks (MIP-1693). After the membership check (MIP-1884:
-        # a stranger must not learn the archive state) and before the quota, so nothing is charged.
-        if res := archived_project_response(project.project_id):
-            return res
-        if res := check_monthly_creation_quota(request.user.id, TASK_CREATE_KEY, "task_create"):
-            return res
+        try:
+            # On the project first (MIP-1884: a stranger must not learn the archive state), then
+            # the archive (MIP-1693), then the quota, so a refusal charges nothing.
+            permit = permit_create(
+                ProjectMaster.objects.filter(
+                    project_id=body.get("project"), is_deleted=False
+                ).first(),
+                request.user.id,
+            )
+            permit.check_limit()
+        except CreateRefused as refused:
+            return refused.response
+        project = permit.project
 
         if res := _refuse_unreachable_task_links(request, project):
             return res
         if res := _refuse_read_only_link_targets(body, request.user.id):
             return res
 
-        # Two-way bridge between `milestone` and `parent_task_id`:
-        #   1. If the client passes a `milestone` id and no
-        #      `parent_task_id`, promote the milestone's backing task
-        #      to be the parent (so the table nests the new task
-        #      beneath the milestone row).
-        #   2. If the client passes a `parent_task_id` that points at a
-        #      milestone's backing task, derive `milestone` from that
-        #      parent so the new task carries its own milestone link
-        #      (used by aggregations / sprint analytics that key off
-        #      `milestone_id`). This is the path the milestone preview
-        #      "+ Task" button takes.
-        from origin.models.task.milestone_models import MilestoneMaster
-
-        milestone_id = request.data.get("milestone")
-        parent_task_id = request.data.get("parent_task_id", None)
-        if milestone_id and parent_task_id in (None, "", "null"):
-            try:
-                m = MilestoneMaster.objects.select_related("task").get(
-                    milestone_id=milestone_id, is_deleted=False
-                )
-                if m.task_id is not None:
-                    parent_task_id = m.task_id
-            except Exception:
-                pass
-        elif parent_task_id not in (None, "", "null") and not milestone_id:
-            try:
-                parent = MilestoneMaster.objects.filter(
-                    task_id=parent_task_id, is_deleted=False
-                ).first()
-                if parent is not None:
-                    milestone_id = parent.milestone_id
-                else:
-                    # Deeper inference: the parent task isn't a
-                    # milestone backing task, but it might itself live
-                    # inside a milestone (e.g. Milestone -> Task A ->
-                    # Sub-task B). Inherit the milestone link so the
-                    # new sub-task still belongs to the milestone for
-                    # filtering / aggregates.
-                    from origin.models.task.task_models import TaskMaster
-
-                    parent_task = (
-                        TaskMaster.objects.filter(task_id=parent_task_id)
-                        .only("milestone_id")
-                        .first()
-                    )
-                    if parent_task is not None and parent_task.milestone_id is not None:
-                        milestone_id = parent_task.milestone_id
-            except Exception:
-                pass
-
-        milestone_overridden = False
-        # A new task cannot be filed in a milestone its parent is not in
-        # (MIP-1168): where it hangs decides, as in the PUT. The form sends the
-        # parent's own milestone, so this only changes a payload that
-        # contradicts itself.
-        if milestone_id and parent_task_id not in (None, "", "null"):
-            parent_found, implied_milestone_id = _parent_implied_milestone(
-                _normalize_task_id(parent_task_id)
-            )
-            if parent_found and implied_milestone_id != _normalize_task_id(milestone_id):
-                milestone_id = implied_milestone_id
-                milestone_overridden = True
-
-        # Derive the sprint from the (possibly inferred) milestone so a
-        # newly created task always lands in the same sprint bucket as
-        # its milestone. The frontend doesn't expose a direct sprint
-        # picker on tasks today; sprint is purely a milestone roll-up
-        # in the current UX, so we ignore any explicit `sprint` in the
-        # payload when a milestone is in scope. When no milestone is
-        # in scope we fall back to whatever the client sent (kept for
-        # any legacy callers), defaulting to None.
-        sprint_id = request.data.get("sprint")
-        if milestone_id:
-            try:
-                m_for_sprint = MilestoneMaster.objects.only("sprint_id").get(
-                    milestone_id=milestone_id, is_deleted=False
-                )
-                sprint_id = m_for_sprint.sprint_id
-            except MilestoneMaster.DoesNotExist:
-                sprint_id = None
-        elif milestone_overridden:
-            # The parent is in no milestone, so the task is in none and has no sprint.
-            sprint_id = None
+        # The milestone, the parent and the sprint decide each other (`place_task`): "+ Task" on a
+        # milestone names only the parent, the form only the milestone.
+        place = place_task(
+            milestone_id=request.data.get("milestone"),
+            parent_task_id=request.data.get("parent_task_id"),
+            sprint_id=request.data.get("sprint"),
+        )
 
         # Build the create payload. A missing required field is a client
         # error: a 400 naming the first one missing, not a KeyError 500. Presence,
@@ -578,9 +511,9 @@ class TaskMasterView(AuthenticatedAPIView):
             "chat_type": request.data.get("chat_type", None),
             "chat_id": request.data.get("chat_id", None),
             "thread_id": request.data.get("thread_id", None),
-            "milestone": milestone_id,
-            "sprint": sprint_id,
-            "parent_task_id": parent_task_id,
+            "milestone": place.milestone_id,
+            "sprint": place.sprint_id,
+            "parent_task_id": place.parent_task_id,
             # Never taken from the client: a task's root is a consequence of
             # where it hangs, and `set_root_task_id` derives it from the
             # parent once the row exists (it skips a row that already has
@@ -636,29 +569,12 @@ class TaskMasterView(AuthenticatedAPIView):
             data["custom_status"] = row.status_id
             data["status"] = implied or data["status"]
 
-        # The thread has to be one the writer can read, judged before the
-        # one-task-per-thread answer below so that answer (which names the other
-        # task) is never given to someone outside the chat (MIP-1314).
+        # The thread has to be one the writer can read (MIP-1314). Any number of tasks can
+        # come from one thread (MIP-653).
         if thread_link_is_unreadable(
             request.user.id, data["team"], data.get("chat_id"), data.get("thread_id")
         ):
             return _thread_not_found()
-
-        # One task per chat thread. The frontend hides its "Create task"
-        # action once a thread has a task, but that gate is client state —
-        # stale menus / concurrent members can still submit a second one.
-        conflict_task_id = find_thread_link_conflict(
-            data["team"], data.get("chat_id"), data.get("thread_id")
-        )
-        if conflict_task_id is not None:
-            return Response(
-                {
-                    "error": "This thread is already linked to a task.",
-                    "code": "thread_already_has_task",
-                    "existing_task_id": conflict_task_id,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
         # A body is text, a list of blocks or an object. A number or `true` was a TypeError
         # (500) in the mention walk below.
@@ -691,33 +607,23 @@ class TaskMasterView(AuthenticatedAPIView):
 
         serializer = TaskMasterSerializer(data=data)
         if serializer.is_valid():
-            with correlation.atomic():
-                correlation.take()
-                serializer.save()
-                # Collaborators ride outside the serializer (M2M) — set them
-                # once the row exists. Absent key => no collaborators. Anyone who could not open
-                # the task is left out (MIP-1567): its assignee and reporter can, a teammate who
-                # is not on the project cannot.
-                sync_task_collaborators(
-                    serializer.instance,
-                    _people_allowed_on(
-                        project,
-                        request.data.get("collaborators"),
-                        (request.data.get("assignee"), request.data.get("reporter")),
-                    ),
-                )
-                correlation.done(serializer.instance.task_id, serializer.instance.team_id)
-            increment_usage(str(request.user.id), TASK_CREATE_KEY)
-            # Drop the project-tasks cache so the next sidebar fetch
-            # sees the new row. `data["team"]` / `data["project"]` are
-            # the FK target values (team_id / project_id, given the
-            # `to_field` settings on TaskMaster).
-            invalidate_project_tasks_cache(data.get("team"), data.get("project"))
-            # A one-request create (quick add, diagram sub-task, to-do to task) is the whole
-            # create, so its project-chat card is posted here (MIP-2483). The create form's
-            # scaffold row gets its card when the form's PUT finalizes it.
-            if not serializer.instance.is_init_task:
-                post_task_created_card(serializer.instance, actor_id=request.user.id)
+            # Anyone who could not open the task is left out of its collaborators (MIP-1567): its
+            # assignee and reporter can, a teammate who is not on the project cannot. A one-request
+            # create (quick add, diagram sub-task, to-do to task) is the whole create, so its card
+            # is posted with it (MIP-2483).
+            values = dict(serializer.validated_data)
+            for owned in ("team", "project", "collaborators"):
+                values.pop(owned, None)
+            serializer.instance = create_task(
+                permit,
+                values,
+                collaborator_ids=_people_allowed_on(
+                    project,
+                    request.data.get("collaborators"),
+                    (request.data.get("assignee"), request.data.get("reporter")),
+                ),
+                claim=correlation,
+            )
             return _created_task_response(
                 request,
                 serializer.instance,
@@ -760,6 +666,10 @@ class TaskMasterView(AuthenticatedAPIView):
         # An archived project is read-only until its owner restores it (MIP-1693).
         if res := archived_task_response(task_id):
             return res
+        # A create form's draft a milestone was made from (`unused_draft`) is spent: saving it as
+        # a task would make a second thing on one count (MIP-4131).
+        if task.is_init_task and task.is_milestone:
+            return Response({"error": "Task not found."}, status=status.HTTP_404_NOT_FOUND)
 
         # After the access check, so a stranger learns nothing about the task;
         # before anything is read or written, so a refused link changes nothing.
@@ -916,8 +826,7 @@ class TaskMasterView(AuthenticatedAPIView):
                 return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
             update_data["custom_field_values"] = cleaned_values
 
-        # A link this PUT changes has to name a chat the writer can read (MIP-1314), and
-        # is judged before the one-task-per-thread answer for the same reason as in the POST.
+        # A link this PUT changes has to name a chat the writer can read (MIP-1314).
         # A link that is already there and sent back unchanged is not judged again: a writer
         # who has since left the chat still saves the task.
         if any(
@@ -930,29 +839,6 @@ class TaskMasterView(AuthenticatedAPIView):
             update_data.get("thread_id") or task.thread_id,
         ):
             return _thread_not_found()
-
-        # One task per chat thread. Enforced only when this PUT *claims*
-        # a (new) thread linkage — the create-form finalize path — so
-        # ordinary edits that re-send their existing linkage (or legacy
-        # rows that share a thread from the pre-guard era) keep saving.
-        if update_data.get("thread_id") and str(update_data.get("thread_id")) != str(
-            task.thread_id or ""
-        ):
-            conflict_task_id = find_thread_link_conflict(
-                task.team_id,
-                update_data.get("chat_id") or task.chat_id,
-                update_data.get("thread_id"),
-                exclude_task_id=task.task_id,
-            )
-            if conflict_task_id is not None:
-                return Response(
-                    {
-                        "error": "This thread is already linked to a task.",
-                        "code": "thread_already_has_task",
-                        "existing_task_id": conflict_task_id,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         newly_mentioned_user_ids = []
         all_mentioned_user_ids = []
@@ -1734,6 +1620,7 @@ def _team_task_row(t) -> dict:
         # output lands.
         "links": t.links or [],
         "customFieldValues": t.custom_field_values or {},
+        **task_repeats.row_fields(t),
     }
 
 
@@ -1743,7 +1630,7 @@ def _with_row_relations(tasks):
     same assignee's email once for every task they hold.
 
     `_base_manager`, as a join does: no default-manager filter may hide an assignee."""
-    return tasks.prefetch_related(
+    return task_repeats.with_repeats(tasks).prefetch_related(
         Prefetch(
             "assignee",
             queryset=CustomUser._base_manager.only(
@@ -1800,7 +1687,7 @@ def _team_task_rows(scope):
     this response, so a deleted task used to come back as a live one."""
     return _with_row_relations(
         TaskMaster.objects.filter(scope, is_init_task=False, is_deleted=False).only(
-            *_TEAM_TASK_ROW_FIELDS
+            *_TEAM_TASK_ROW_FIELDS, *task_repeats.row_columns()
         )
     )
 
@@ -2144,46 +2031,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
 
         # `chat_id` / `thread_id` are CharField post-v3 cutover and
         # carry the v3 UUIDs; pass them through unchanged. Filters by
-        # exact string match. Soft-deleted tasks are excluded so a
-        # deleted task frees its thread (the header stops offering
-        # "Open task" for a task that 404s).
-        target_task = list(
-            TaskMaster.objects.filter(
-                is_init_task=False,
-                is_deleted=False,
-                team=team_id,
-                chat_type=chat_type,
-                chat_id=raw_chat_id,
-                thread_id=raw_thread_id,
-            )
-            .order_by("task_id")
-            .values_list("project", "task_id")
-        )
-
-        if len(target_task) > 1:
-            # Legacy data from before the one-task-per-thread create
-            # guard can hold several tasks claiming the same thread.
-            # Serving the oldest keeps the thread usable; a 400 here
-            # made the thread header treat the thread as task-less,
-            # which then allowed creating yet another duplicate.
-            logger.warning(
-                "getTaskByThreadId: %d tasks linked to thread %s/%s; serving oldest",
-                len(target_task),
-                raw_chat_id,
-                raw_thread_id,
-            )
-
-        if len(target_task) == 0:
-            return Response({}, status=status.HTTP_200_OK)
-
-        # Guard the RESULT, not the input: the lookup is by thread, so
-        # there is no task id to check until now. An empty body — the
-        # same answer as "no task on this thread" — rather than a 404,
-        # because the caller may legitimately be in the chat while the
-        # linked task lives in a project they are not in.
-        if not can_access_task(target_task[0][1], request.user.id):
-            return Response({}, status=status.HTTP_200_OK)
-
+        # exact string match. Soft-deleted tasks are left out (the header
+        # stops offering "Open task" for a task that 404s).
+        #
+        # A thread can have several tasks (MIP-653), oldest first: an app
+        # that knows only one reads the first. Each is judged by itself
+        # (`readable_tasks_q` is `can_access_task` as a query): the caller
+        # may be in the chat while a task lives in a project they are not
+        # in. Such a task is left out with no trace, no count either, so
+        # "none" and "none you may open" are the same answer.
+        #
         # select_related collapses the five FK walks the serialization
         # below does per row (project, its system user, team, assignee,
         # reporter) into the base query — without it each request paid
@@ -2198,17 +2055,22 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
             )
             .prefetch_related("task_attachments", collaborators_prefetch("collaborators"))
             .filter(
-                team=team_id,
-                project_id=target_task[0][0],
-                task_id=target_task[0][1],
+                readable_tasks_q(request.user.id),
                 is_init_task=False,
+                is_deleted=False,
+                team=team_id,
+                chat_type=chat_type,
+                chat_id=raw_chat_id,
+                thread_id=raw_thread_id,
             )
+            .order_by("task_id")
         )
 
         # Same opt-in as GetTaskView: `?attachments=meta` skips the
         # base64 disk inlining in favour of `file_url` entries.
         attachments_meta_only = request.GET.get("attachments") == "meta"
 
+        # One odd row (no project, a priority of its own) must not hide the others.
         response_data = []
         for t in task_attachments:
             attached_files = _serialize_task_attachments(
@@ -2219,12 +2081,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                 {
                     "id": t.task_id,
                     "displayId": t.display_id,
-                    "project": {
-                        "projectId": t.project.project_id,
-                        "projectName": t.project.project_name,
-                        "projectCode": t.project.code,
-                        "systemUserId": t.project.project_system_user_id,
-                    },
+                    "project": (
+                        {
+                            "projectId": t.project.project_id,
+                            "projectName": t.project.project_name,
+                            "projectCode": t.project.code,
+                            "systemUserId": t.project.project_system_user_id,
+                        }
+                        if t.project
+                        else None
+                    ),
                     "title": t.title,
                     "body": t.content,
                     "assignee": (
@@ -2290,12 +2156,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                         "code": 0,
                         "priority": t.priority,
                         "color": (
-                            PRIORITY_COLOR_MAP[t.priority.lower()]["chipColor"]
+                            PRIORITY_COLOR_MAP.get(t.priority.lower(), DEFAULT_STATUS_COLOR)[
+                                "chipColor"
+                            ]
                             if t.priority
                             else None
                         ),
                         "textColor": (
-                            PRIORITY_COLOR_MAP[t.priority.lower()]["textColor"]
+                            PRIORITY_COLOR_MAP.get(t.priority.lower(), DEFAULT_STATUS_COLOR)[
+                                "textColor"
+                            ]
                             if t.priority
                             else None
                         ),
@@ -2304,12 +2174,16 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                         "code": 0,
                         "level": t.effort_level,
                         "color": (
-                            EFFORT_LEVEL_COLOR_MAP[t.effort_level.lower()]["chipColor"]
+                            EFFORT_LEVEL_COLOR_MAP.get(
+                                t.effort_level.lower(), DEFAULT_STATUS_COLOR
+                            )["chipColor"]
                             if t.effort_level
                             else None
                         ),
                         "textColor": (
-                            EFFORT_LEVEL_COLOR_MAP[t.effort_level.lower()]["textColor"]
+                            EFFORT_LEVEL_COLOR_MAP.get(
+                                t.effort_level.lower(), DEFAULT_STATUS_COLOR
+                            )["textColor"]
                             if t.effort_level
                             else None
                         ),
@@ -2339,12 +2213,8 @@ class GetTaskByThreadIdView(AuthenticatedAPIView):
                 },
             )
 
-        if len(response_data) == 1:
-            return Response(response_data, status=status.HTTP_200_OK)
-        else:
-            return Response(
-                {"error": "Failed to fetch expected task data"}, status=status.HTTP_400_BAD_REQUEST
-            )
+        # An empty body, not an empty list, is what "no task" has always been here.
+        return Response(response_data or {}, status=status.HTTP_200_OK)
 
 
 class GetTaskView(AuthenticatedAPIView):
@@ -2521,6 +2391,11 @@ class GetTaskView(AuthenticatedAPIView):
                             t.task_id, request.user.id, t.team_id, already_readable=True
                         )
                     ),
+                    **(
+                        {"repeat": task_repeats.detail(t, request.user.id)}
+                        if task_repeats.enabled()
+                        else {}
+                    ),
                 },
             )
 
@@ -2666,7 +2541,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
         # this response never shows. No `task_tags` prefetch either: `tags` here is the JSON column on
         # the task itself, and nothing below reads the related rows.
         qs = _with_row_relations(
-            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS).filter(
+            TaskMaster.objects.only(*_PROJECT_TASK_ROW_FIELDS, *task_repeats.row_columns()).filter(
                 team=team_id, project=project_id, is_init_task=False
             )
         )
@@ -2680,7 +2555,11 @@ class GetProjectTasksView(AuthenticatedAPIView):
             # untouched `ts_updated_at` (MIP-1351): without the second arm no
             # browser would ever hear that a parent or milestone moved.
             since_floor = since - self.DELTA_LOOKBACK
-            qs = qs.filter(Q(ts_updated_at__gt=since_floor) | Q(last_progress_at__gt=since_floor))
+            moved = Q(ts_updated_at__gt=since_floor) | Q(last_progress_at__gt=since_floor)
+            # A repeat that was set, changed, paused or stopped leaves its tasks untouched.
+            if repeats := task_repeats.changed_since(project_id, since_floor):
+                moved |= Q(repeat__in=repeats)
+            qs = qs.filter(moved)
 
         response_data = []
         for t in qs:
@@ -2725,6 +2604,7 @@ class GetProjectTasksView(AuthenticatedAPIView):
                     # the client provided ?since= and a soft-deleted row
                     # is being surfaced for eviction.
                     "isDeleted": t.is_deleted,
+                    **task_repeats.row_fields(t),
                 },
             )
 
@@ -2817,8 +2697,8 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
         )
         if wanted is not None:
             mine = TaskMaster.objects.filter(task_id__in=_ids_reading_as(wanted, mine))
-        task_with_tags = mine.select_related("assignee", "team", "project").prefetch_related(
-            "task_tags"
+        task_with_tags = task_repeats.with_repeats(
+            mine.select_related("assignee", "team", "project").prefetch_related("task_tags")
         )
         response_data = []
         for t in task_with_tags:
@@ -2853,6 +2733,7 @@ class GetMyAssignedTasksView(AuthenticatedAPIView):
                     "projectName": t.project.project_name if t.project else None,
                     "isMilestone": t.is_milestone,
                     "milestoneId": t.milestone_id,
+                    **task_repeats.row_fields(t),
                 },
             )
 
@@ -3530,11 +3411,12 @@ class TaskCommentReactionView(AuthenticatedAPIView):
             user_id=request.user.id,
             emoji=emoji,
         )
+        activities = []
         if added.created:
             # Mirror the reaction onto the v3 PM comment message so the comment author gets an
             # activity-feed row + web push. The legacy TaskCommentReactionFact alone writes NO v3
             # activity, so reacting to a task comment used to notify nobody.
-            task_comment_reactions.announce_reaction(
+            activities = task_comment_reactions.announce_reaction(
                 task_id=task.task_id,
                 comment_id=comment_id,
                 emoji=emoji,
@@ -3548,6 +3430,9 @@ class TaskCommentReactionView(AuthenticatedAPIView):
                 # returns the body of any 2xx alike: this is what it reads to announce a live toast
                 # for a NEW reaction only (MIP-1595). Additive; the row's own keys are unchanged.
                 "created": added.created,
+                # The author's feed row, which the handler sends to their open app (MIP-4151):
+                # the same contract as a comment's. Empty when nobody is to be told.
+                "_v3_activities": activities_wire_for_recipients(activities) if activities else [],
             },
             status=status.HTTP_201_CREATED if added.created else status.HTTP_200_OK,
         )

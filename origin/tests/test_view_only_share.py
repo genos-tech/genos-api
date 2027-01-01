@@ -105,6 +105,18 @@ class _ViewOnlyCase(CrossTeamTestCase):
 
 
 class ViewOnlyTaskRestTests(_ViewOnlyCase):
+    @override_settings(TASK_REPEATS_ENABLED=True)
+    def test_the_repeat_of_a_task(self):
+        url = f"/api/v2/task/{self.task.task_id}/repeat/"
+        rule = {"frequency": "daily"}
+        with mock.patch("origin.services.task_repeats.plan_allows", return_value=True):
+            self.both(lambda: self.client.put(url, rule, format="json"))
+            self.view_only_again()
+            self.assertEqual(self.client.get(url).data["repeat"]["state"], "active")
+            self.assert_view_only(self.client.patch(url, {"paused": True}, format="json"))
+            self.assert_view_only(self.client.delete(url))
+            self.assertEqual(self.client.get(url).data["repeat"]["state"], "active")
+
     def _create_task_payload(self, title):
         payload = dict.fromkeys(TASK_CREATE_REQUIRED)
         payload.update(

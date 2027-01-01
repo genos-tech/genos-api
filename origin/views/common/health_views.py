@@ -29,7 +29,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from origin.models.common.ops_models import CronHeartbeat, OpsAlert
-from origin.services import ops_alerts, throttles
+from origin.services import media_disk, ops_alerts, stripe_key, throttles
 
 
 class HealthView(APIView):
@@ -67,6 +67,9 @@ class AlertingHealthView(APIView):
     in `CRON_SCHEDULES`): GitHub quietly disables a schedule, so the tick
     alerts when the probe stops asking. Each watches the other.
 
+    The same call runs the checks only this service can make, after which alerts go out as any
+    other: the uploads disk (`media_disk`) and, once a day, the Stripe key (`stripe_key`).
+
     Behind `OPS_HEALTH_TOKEN` because "alerting is down right now" is worth
     knowing to an attacker too. Without the right bearer token it answers
     404, as if the route didn't exist. The answer carries no ids or names.
@@ -87,6 +90,10 @@ class AlertingHealthView(APIView):
 
         now = timezone.now()
         ops_alerts.probe_seen(now=now)
+        # Here because only this service has the uploads disk; the probe asks every 10 minutes.
+        media_disk.check()
+        # Only this service has the Stripe key too. Asks once a day (MIP-1062).
+        stripe_key.check()
         try:
             beat = CronHeartbeat.objects.filter(name=ops_alerts.TICK_NAME).first()
             stuck = OpsAlert.objects.filter(

@@ -125,7 +125,9 @@ def _openers(line: str, marker: str) -> list[int]:
         indent = len(text) - len(text.lstrip())
         if i == 0 and marker:
             whole = (marker + text).strip()
-            if _DIVIDER_RE.match(whole) or (marker == "- " and md_linear.match_check(whole)):
+            if _DIVIDER_RE.match(whole) or (
+                marker in ("- ", "* ") and md_linear.match_check(whole)
+            ):
                 found.append(indent)
         else:
             at = _opens_block(lines, i, last_closer)
@@ -517,7 +519,7 @@ def _render_source_block(tag: str, source: str, indent: str) -> str:
     return f"{indent}{fence}{tag}\n{body}\n{indent}{fence}"
 
 
-def _render_leaf(block: dict[str, Any], depth: int) -> str:
+def _render_leaf(block: dict[str, Any], depth: int, bullet: str) -> str:
     """One non-list block, indented for its nesting depth."""
     indent = _INDENT * depth
     btype = str(block.get("type") or "")
@@ -557,7 +559,7 @@ def _render_leaf(block: dict[str, Any], depth: int) -> str:
         return f"{indent}{media}" if media else ""
 
     if btype == "divider":
-        return f"{indent}---"
+        return indent + bullet * 3
 
     # paragraph and anything unrecognised: render whatever inline content
     # it has. Never drop the block.
@@ -565,25 +567,25 @@ def _render_leaf(block: dict[str, Any], depth: int) -> str:
     return f"{indent}{text}" if text else ""
 
 
-def _render_list_item(block: dict[str, Any], depth: int, number: int) -> list[str]:
+def _render_list_item(block: dict[str, Any], depth: int, number: int, bullet: str) -> list[str]:
     indent = _INDENT * depth
     btype = block.get("type")
     if btype == "numberedListItem":
         marker = f"{number}. "
     elif btype == "checkListItem":
         props = block.get("props") if isinstance(block.get("props"), dict) else {}
-        marker = "- [x] " if _is_checked(props) else "- [ ] "
+        marker = f"{bullet} [x] " if _is_checked(props) else f"{bullet} [ ] "
     else:
-        marker = "- "
+        marker = f"{bullet} "
     lines = [f"{indent}{marker}{_escaped(_inline(block.get('content')), marker)}"]
     # Children stay inside the same list part so the run isn't broken by
     # a blank line, which would end the list in most markdown parsers.
-    for part in _render_blocks(block.get("children") or [], depth + 1):
+    for part in _render_blocks(block.get("children") or [], depth + 1, bullet):
         lines.extend(part.split("\n"))
     return lines
 
 
-def _render_blocks(blocks: Any, depth: int = 0) -> list[str]:
+def _render_blocks(blocks: Any, depth: int = 0, bullet: str = "-") -> list[str]:
     """Render blocks into markdown *parts* — each part is one logical
     chunk, later joined by blank lines. Consecutive list items collapse
     into a single part so the list stays tight."""
@@ -607,23 +609,23 @@ def _render_blocks(blocks: Any, depth: int = 0) -> list[str]:
 
         if btype in _LIST_TYPES:
             number = number + 1 if btype == "numberedListItem" else 0
-            pending.extend(_render_list_item(block, depth, number))
+            pending.extend(_render_list_item(block, depth, number, bullet))
             continue
 
         flush()
-        leaf = _render_leaf(block, depth)
+        leaf = _render_leaf(block, depth, bullet)
         if leaf:
             parts.append(leaf)
         # A non-list block can still nest (toggle blocks, table cells in
         # some versions) — render children as siblings at one more depth.
-        parts.extend(_render_blocks(block.get("children") or [], depth + 1))
+        parts.extend(_render_blocks(block.get("children") or [], depth + 1, bullet))
 
     flush()
     return parts
 
 
-def blocks_to_markdown(body: Any) -> str:
-    """Render a BlockNote body to markdown.
+def blocks_to_markdown(body: Any, *, bullet: str = "-") -> str:
+    """Render a BlockNote body to markdown. `bullet` is `-` or `*`, for lists and dividers.
 
     Never raises — an unknown shape degrades to `extract_text`'s plain
     output, and a wholly unparseable one to `""`.
@@ -634,6 +636,6 @@ def blocks_to_markdown(body: Any) -> str:
             # Plain strings and shapes we don't recognise: extract_text
             # already handles both, and its answer beats an empty one.
             return extract_text(body)
-        return "\n\n".join(_render_blocks(blocks)).strip()
+        return "\n\n".join(_render_blocks(blocks, bullet=bullet)).strip()
     except Exception:  # noqa: BLE001 - read path; a bad body must not 500
         return extract_text(body)

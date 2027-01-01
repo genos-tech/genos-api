@@ -167,9 +167,9 @@ def _own_traces(
     own: Counter = Counter()
     capped = False
 
-    def note(task_id: int | None, at: datetime) -> None:
+    def note(task_id: int, at: datetime) -> None:
         day = at.astimezone(zone).date()
-        if task_id is not None and day in acted:
+        if day in acted:
             acted[day].add(task_id)
 
     rows = list(
@@ -204,11 +204,12 @@ def _own_traces(
         columns=("event_id", "kind", "object_type", "object_id", "ts", "count"),
     )
     capped |= len(markers) >= ROW_CAP
-    for marker, task_id in item_lines._resolve_markers(team, markers).items():
-        note(task_id, marker.ts)
-        if task_id is not None and marker.kind in ACTIVITY_KINDS:
-            day = marker.ts.astimezone(zone).date()
-            own[(task_id, day)] += max(1, int(marker.count or 1))
+    for marker, task_ids in item_lines._resolve_markers(team, markers).items():
+        for task_id in task_ids:
+            note(task_id, marker.ts)
+            if marker.kind in ACTIVITY_KINDS:
+                day = marker.ts.astimezone(zone).date()
+                own[(task_id, day)] += max(1, int(marker.count or 1))
 
     messages = list(
         Message.seen_by(me)
@@ -225,9 +226,8 @@ def _own_traces(
     capped |= len(messages) >= ROW_CAP
     claims = item_lines._claims(team, sorted({str(root or mid) for mid, root, _at in messages}))
     for mid, root, at in messages:
-        found = claims.get(str(root or mid), [])
-        if len(found) == 1:
-            note(found[0], at)
+        for task_id in claims.get(str(root or mid), []):
+            note(task_id, at)
     return acted, own, capped
 
 

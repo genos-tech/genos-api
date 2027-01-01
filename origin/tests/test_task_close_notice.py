@@ -67,7 +67,8 @@ class CloseNoticeBase(BriefingBase):
 
     def notices(self, channel=None):
         qs = Message.objects.filter(metadata__systemNotice=task_close_notice.NOTICE_KIND)
-        return list(qs.filter(channel=channel) if channel else qs)
+        # In the order they were posted: without it the database may return them in any order.
+        return list((qs.filter(channel=channel) if channel else qs).order_by("seq"))
 
 
 class TestTheLine(CloseNoticeBase):
@@ -93,8 +94,8 @@ class TestTheLine(CloseNoticeBase):
         self.assertEqual(others.count(), before)
         self.assertFalse(Activity.objects.filter(message=line).exists())
         self.assertFalse(MessageMention.objects.filter(message=line).exists())
-        self.assertIsNone(line.task_id)  # the one-task-per-thread guard reads the card
-        self.assertNotIn("taskId", line.metadata)  # and so does the PM "one bubble per task"
+        self.assertIsNone(line.task_id)  # it is not a card of the task
+        self.assertNotIn("taskId", line.metadata)  # the PM "one bubble per task" reads it
         self.assertNotIn("mention", json.dumps(line.body))
 
     def test_the_title_is_not_in_the_line(self):
@@ -103,15 +104,20 @@ class TestTheLine(CloseNoticeBase):
         (line,) = self.notices(channel)
         self.assertNotIn("Quarterly", json.dumps([line.body, line.body_text, line.metadata]))
 
-    def test_the_thread_still_belongs_to_one_task(self):
-        from origin.services.thread_link import find_thread_link_conflict
-
+    def test_each_task_of_the_thread_says_its_own_close(self):
         channel, root, task = self.thread_and_task()
+        twin = TaskMaster.objects.get(pk=task.pk)
+        twin.pk = twin.project_task_number = None
+        twin._state.adding = True
+        twin.save()
+        self.assertEqual(TaskMaster.objects.filter(thread_id=str(root.id)).count(), 2)
         self.close(task)
+        self.assertEqual(len(self.notices(channel)), 1)
+        self.close(twin)
         self.assertEqual(
-            find_thread_link_conflict(self.team.team_id, channel.id, root.id), task.task_id
+            [n.metadata["closedTaskDisplayId"] for n in self.notices(channel)],
+            [task.display_id, twin.display_id],
         )
-        self.assertEqual(TaskMaster.objects.filter(thread_id=str(root.id)).count(), 1)
 
     def test_a_retry_of_the_same_close_collapses_and_a_second_close_says_it_again(self):
         channel, _, task = self.thread_and_task()

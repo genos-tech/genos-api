@@ -20,6 +20,12 @@ import { defineRailway, github, preserve, project, service } from "railway/iac";
 // and this file does not change. A variable ADDED to a service must also be
 // listed here, or the next apply deletes it.
 //
+// REPORT_AND_BLOCK_ENABLED is declared on every service that runs this repo's Django code (so not on
+// file-purge, which only calls backend-django, nor on collab-orphan-sweep), before anything
+// sets it (MIP-3634), so that an apply keeps it once it is set. It has one value for all of them, the
+// one on backend-django: these jobs send mail, notifications and digests that leave out what a block
+// hides, and they can only do that where the switch is on.
+//
 // To change anything: edit this file, `railway config plan`, review, then
 // `railway config apply`. See .railway/README.md in this repo's docs.
 export const partial = "crons";
@@ -48,6 +54,7 @@ export default defineRailway(() => {
       JWT_SECRET_KEY: preserve(),
       LLM_PROVIDER: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "0 * * * *",
@@ -72,6 +79,7 @@ export default defineRailway(() => {
       GEMINI_SERVICE_ACCOUNT_FILE: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "15 6 * * *",
@@ -96,6 +104,7 @@ export default defineRailway(() => {
       GEMINI_SERVICE_ACCOUNT_FILE: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "45 6 1 * *",
@@ -120,6 +129,7 @@ export default defineRailway(() => {
       GEMINI_SERVICE_ACCOUNT_FILE: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "30 6 * * 1",
@@ -148,6 +158,7 @@ export default defineRailway(() => {
       OPENSEARCH_USERNAME: preserve(),
       OPENSEARCH_USE_SSL: preserve(),
       REDIS_URL: "${{Redis.REDIS_URL}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "0 3 * * *",
@@ -175,6 +186,7 @@ export default defineRailway(() => {
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
       REDIS_URL: "${{Redis.REDIS_URL}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
       RESEND_API_KEY: preserve(),
     },
     deploy: {
@@ -202,6 +214,7 @@ export default defineRailway(() => {
       OPENSEARCH_PORT: preserve(),
       OPENSEARCH_USERNAME: preserve(),
       OPENSEARCH_USE_SSL: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "0 5 * * *",
@@ -235,6 +248,7 @@ export default defineRailway(() => {
       OPENSEARCH_PORT: preserve(),
       OPENSEARCH_USERNAME: preserve(),
       OPENSEARCH_USE_SSL: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
       SEARCH_EMBEDDING_BATCH_SIZE: preserve(),
       VERTEX_EMBEDDING_DIMENSIONS: preserve(),
       VERTEX_EMBEDDING_MODEL: preserve(),
@@ -271,6 +285,7 @@ export default defineRailway(() => {
       OPENSEARCH_USERNAME: preserve(),
       OPENSEARCH_USE_SSL: preserve(),
       OPS_ALERT_EMAIL: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
       RESEND_API_KEY: preserve(),
     },
     deploy: {
@@ -293,6 +308,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "0 * * * *",
@@ -328,6 +344,7 @@ export default defineRailway(() => {
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
       REDIS_URL: "${{Redis.REDIS_URL}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "*/15 * * * *",
@@ -348,6 +365,10 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      // The cache of the web service: the check of open huddles marks there which connections were
+      // counted (MIP-4079). Without it a connection's minutes can count twice.
+      REDIS_URL: "${{Redis.REDIS_URL}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
       WEBPUSH_MEDIA_BASE_URL: preserve(),
       WEBPUSH_VAPID_ADMIN_EMAIL: preserve(),
       WEBPUSH_VAPID_PRIVATE_KEY: preserve(),
@@ -365,9 +386,9 @@ export default defineRailway(() => {
       // When a running call ends (MIP-3552). Empty is the default, here and on the web service.
       HUDDLES_END_CALLS_AT_PERCENT: "${{backend-django.HUDDLES_END_CALLS_AT_PERCENT}}",
       HUDDLES_MAX_CALL_HOURS: "${{backend-django.HUDDLES_MAX_CALL_HOURS}}",
-      HUDDLES_TEAM_MONTHLY_MINUTES: "${{backend-django.HUDDLES_TEAM_MONTHLY_MINUTES}}",
-      HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN: "${{backend-django.HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN}}",
-      // For all teams together, and when the operator is alerted before it (MIP-3553).
+      // The minutes of each plan are in TIER_QUOTAS (MIP-4074), which this replaces when it is set.
+      TIER_QUOTAS_JSON: "${{backend-django.TIER_QUOTAS_JSON}}",
+      // For all huddles together, and when the operator is alerted before it (MIP-3553).
       HUDDLES_TOTAL_MONTHLY_MINUTES: "${{backend-django.HUDDLES_TOTAL_MONTHLY_MINUTES}}",
       HUDDLES_WARN_AT_PERCENT: "${{backend-django.HUDDLES_WARN_AT_PERCENT}}",
       LIVEKIT_API_KEY: "${{backend-django.LIVEKIT_API_KEY}}",
@@ -454,6 +475,12 @@ export default defineRailway(() => {
       OPENSEARCH_PORT: "${{backend-django.OPENSEARCH_PORT}}",
       OPENSEARCH_USERNAME: "${{backend-django.OPENSEARCH_USERNAME}}",
       OPENSEARCH_USE_SSL: "${{backend-django.OPENSEARCH_USE_SSL}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
+      // MIP-4105: repeating project tasks are made by this service. The same value as on backend-django.
+      TASK_REPEATS_ENABLED: preserve(),
+      // MIP-4097: the weekly tidy report is written by this service. The same values as on backend-django.
+      TIDY_MEANING_MIN_SCORE: preserve(),
+      TIDY_REPORT_ENABLED: preserve(),
       VERTEX_EMBEDDING_DIMENSIONS: "${{backend-django.VERTEX_EMBEDDING_DIMENSIONS}}",
       VERTEX_EMBEDDING_MODEL: "${{backend-django.VERTEX_EMBEDDING_MODEL}}",
       // The shared cache (presence for web push, demo AI limits, spend limits).
@@ -510,6 +537,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "30 3 * * *",
@@ -531,6 +559,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: "${{backend-django.LOG_FORMAT}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "45 3 * * *",
@@ -552,6 +581,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: "${{backend-django.LOG_FORMAT}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "30 4 * * *",
@@ -573,6 +603,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: "${{backend-django.LOG_FORMAT}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "15 4 * * *",
@@ -594,6 +625,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       // MIP-1541: 04:30 UTC, between schedule-report-prune (04:15) and opensearch-maintenance (05:00).
@@ -616,6 +648,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       // MIP-2006: 04:40 UTC, after ai-app-notice-prune (04:30) and before opensearch-maintenance (05:00).
@@ -637,6 +670,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       cronSchedule: "*/5 * * * *",
@@ -662,6 +696,7 @@ export default defineRailway(() => {
       // The approved periods (MIP-728, MIP-1786): agent runs 180, email outbox 90, high-volume security rows 90.
       // Ken sets the values in Railway; a period left unset keeps the rows for ever.
       RETENTION_AGENT_RUNS_DAYS: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
       RETENTION_EMAIL_NOTIFICATION_EVENTS_DAYS: preserve(),
       RETENTION_SECURITY_EVENTS_HIGH_VOLUME_DAYS: preserve(),
       // MIP-2252, approved by Ken 2026-11-24 (same rule: unset = keep for ever):
@@ -702,6 +737,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: "${{backend-django.LOG_FORMAT}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       // MIP-2251 (MIP-1787): 03:10 UTC. Dead tokens, revoked keys and connections, done invites, idle push subscriptions, resolved alerts.
@@ -729,6 +765,7 @@ export default defineRailway(() => {
       FRONTEND_BASE_URL: preserve(),
       JWT_SECRET_KEY: preserve(),
       LOG_FORMAT: preserve(),
+      REPORT_AND_BLOCK_ENABLED: preserve(),
       RESEND_API_KEY: preserve(),
     },
     deploy: {
@@ -753,6 +790,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: "${{backend-django.LOG_FORMAT}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       // MIP-2251: 03:20 UTC. Empty tombstone rows of deleted messages.
@@ -776,6 +814,7 @@ export default defineRailway(() => {
       FIELD_ENCRYPTION_KEYS: "${{backend-django.FIELD_ENCRYPTION_KEYS}}",
       JWT_SECRET_KEY: "${{backend-django.JWT_SECRET_KEY}}",
       LOG_FORMAT: "${{backend-django.LOG_FORMAT}}",
+      REPORT_AND_BLOCK_ENABLED: preserve(),
     },
     deploy: {
       // MIP-2251: 03:25 UTC. MemberEvent (180 d) and MemberItemDay (365 d) of every member.

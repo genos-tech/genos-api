@@ -1,23 +1,15 @@
 """`get_my_throughput` tool — "what I created and closed in the past N days".
 
 The "me" counterpart to `get_task_throughput_stats` (workspace-wide
-counts) and `get_top_task_closers` (leaderboard). Aggregates
-`TaskActivity` rows where the caller is the actor and the row is either a
-creation or a close. Optionally bucketed by day or week.
-
-A close is a `status_changed` row landing on a closed status, not an
-`action_type='closed'` row — see `task_closes.py` for why.
-
-Why sourced from `TaskActivity` and not `TaskMaster.ts_created_at`:
-reopens are common — a task closed today, reopened tomorrow, closed
-again next week shows up once on each close in the activity feed, so
-the closed count matches what the user actually did. A `ts_updated_at`
-filter would either double-count (any edit) or miss reopens.
+counts) and `get_top_task_closers` (leaderboard). Aggregates the
+`TaskActivity` rows of the tasks the caller created and of the finished
+tasks assigned to them. Optionally bucketed by day or week. What counts
+as finished, and for whom: `task_closes.py`.
 
 ACL contract:
   * Tenant guard: `task__team_id == ctx.team_id`.
   * Membership scope: `task__project_id__in=member_project_ids`. The
-    actor filter is naturally me-scoped, but pinning to member projects
+    person filter is naturally me-scoped, but pinning to member projects
     too prevents counting activity on a task whose project the user has
     since left.
 """
@@ -27,14 +19,18 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from django.db.models import Case, Count, When
 from django.db.models.functions import TruncDay, TruncWeek
 from django.utils import timezone
 
 from origin.models.task.task_activity_models import TaskActivity
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.project_scope import member_or_owned_project_ids
-from origin.search_engine.agent.tools.task_closes import CLOSE_Q, CREATED_Q, THROUGHPUT_Q
+from origin.search_engine.agent.tools.task_closes import (
+    CLOSE_Q,
+    CLOSED_COUNT,
+    CREATED_COUNT,
+    throughput_of,
+)
 from origin.services.user_time import zone_for_user_id
 
 _MAX_DAYS = 365
@@ -61,19 +57,15 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     since = timezone.now() - timedelta(days=days)
     base_qs = TaskActivity.objects.filter(
-        THROUGHPUT_Q,
+        throughput_of(ctx.user_id),
         ts_created_at__gte=since,
-        actor_id=ctx.user_id,
         task__team_id=ctx.team_id,
         task__project_id__in=member_project_ids,
         task__is_deleted=False,
         task__is_init_task=False,
     )
 
-    created_expr = Count(Case(When(CREATED_Q, then=1)))
-    closed_expr = Count(Case(When(CLOSE_Q, then=1)))
-
-    agg = base_qs.aggregate(created=created_expr, closed=closed_expr)
+    agg = base_qs.aggregate(created=CREATED_COUNT, closed=CLOSED_COUNT)
     created_total = agg.get("created") or 0
     closed_total = agg.get("closed") or 0
     net = created_total - closed_total
@@ -92,7 +84,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         rows = (
             base_qs.annotate(bucket_start=trunc("ts_created_at", tzinfo=zone))
             .values("bucket_start")
-            .annotate(created=created_expr, closed=closed_expr)
+            .annotate(created=CREATED_COUNT, closed=CLOSED_COUNT)
             .order_by("bucket_start")
         )
         buckets: list[dict[str, Any]] = []
@@ -144,10 +136,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 GET_MY_THROUGHPUT = Tool(
     name="get_my_throughput",
     description=(
-        "How many tasks the current user created and closed in the past "
-        "N days, optionally bucketed by day or week. Sourced from the "
-        "task activity log (`TaskActivity`) so reopen/close cycles count "
-        "correctly. Use for 'what did I close this week?', 'my pace last "
+        "How many tasks the current user created, and how many assigned to "
+        "them were closed, in the past N days, optionally bucketed by day or "
+        "week. Each finished task counts once, on its last close; deleted "
+        "tasks do not count. Use for 'what did I close this week?', 'my pace last "
         "month', 'my throughput', or 'what tasks did I ship?'. Returns "
         "created_total, closed_total, net (created − closed), optional "
         "buckets (when bucket=day|week), and recently_closed (up to 10 "

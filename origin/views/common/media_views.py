@@ -94,6 +94,9 @@ from origin.services.session_auth import SessionJWTAuthentication
 
 logger = logging.getLogger(__name__)
 
+# How many of the newest tasks that share a picture are asked about, for one person.
+_SHARED_BY = 20
+
 PUBLIC_MEDIA_PREFIXES = (
     "user_profiles/",
     "team_profiles/",
@@ -201,6 +204,7 @@ def _may_read_media(clean: str, user_id) -> bool:
     from django.db.models import Exists, OuterRef  # noqa: PLC0415
 
     from origin.models.chat.unified_models import Message, MessageAttachment  # noqa: PLC0415
+    from origin.models.task.task_models import TaskMaster  # noqa: PLC0415
     from origin.services.channel_scope import is_chat_member  # noqa: PLC0415
     from origin.services.deleted_message_files import still_shown_to  # noqa: PLC0415
     from origin.services.moved_messages import may_read_moved_file  # noqa: PLC0415
@@ -227,7 +231,21 @@ def _may_read_media(clean: str, user_id) -> bool:
     # so an assignee with no ProjectMembers row can open what they find.
     if segments[0] in ("task_attachments", "tasks") and len(segments) >= 3:
         task_id = _int_or_none(segments[1])
-        return task_id is not None and can_access_task(task_id, user_id)
+        if task_id is None:
+            return False
+        if can_access_task(task_id, user_id):
+            return True
+        # A repeating task's text carries on the pictures of the first one (MIP-4105): whoever can
+        # open a task that names the file may see it. Only the server writes such a row.
+        return segments[0] == "tasks" and any(
+            can_access_task(other, user_id)
+            for other in TaskMaster.objects.filter(
+                taskbodyattachmentfact__body_attachment_url=clean, repeat__isnull=False
+            )
+            .exclude(task_id=task_id)
+            .order_by("-task_id")
+            .values_list("task_id", flat=True)[:_SHARED_BY]
+        )
 
     # `messages/` is the MessageAttachment tree; `inline/` is the
     # compose-time uploader (channel_views.ChannelInlineUploadView), which

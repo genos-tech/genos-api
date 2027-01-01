@@ -173,6 +173,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     task_body_threads,
     task_presence,
     task_questions,
+    task_repeat,
     via_privacy,
 )
 from origin.views.public.mcp.history_window import hide_old_messages  # noqa: E402
@@ -186,6 +187,7 @@ from origin.views.public.mcp.resolve import (
 from origin.views.public.mcp.secretary.get_timeline import (  # noqa: E402
     canonical_anchor as _canonical_anchor,
 )
+from origin.views.public.mcp.task_repeat import read as task_repeat_read  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -289,6 +291,7 @@ ARCHIVE_GUARDED_TOOLS = frozenset(
         "add_task_delivery",
         "remove_task_delivery",
         "update_task_dependencies",
+        "manage_task_repeat",
         "create_task",
         "assign_task",
         "update_tasks_bulk",
@@ -576,8 +579,14 @@ CATALOG: tuple[McpTool, ...] = (
             task_body_threads.read.with_body_threads,
             task_presence.with_agents_recently_on_it,
             task_questions_service.with_task_questions,
+            task_repeat_read.with_repeat,
             # Last: with `comment_id` the answer is that one comment, not the task (MIP-3066).
             comment_read.with_one_comment,
+        ),
+        gated_by="TASK_REPEATS_ENABLED",
+        gated_text=(
+            " A task that repeats also has `repeat`: the rule, its `state`, the `next_date`, and "
+            "in `date` which date this task is for. Change it with `manage_task_repeat`."
         ),
     ),
     # ---- comments on a task body (MIP-1863): MCP-only; the read is get_task's augment above ----
@@ -1235,8 +1244,9 @@ CATALOG: tuple[McpTool, ...] = (
         name="get_my_throughput",
         registry_name="get_my_throughput",
         description=(
-            "How many tasks the caller created and closed in the last `days` "
-            "days (default 7), with `net` and up to 10 recent closes. `bucket` "
+            "How many tasks the caller created, and how many assigned to them "
+            "were closed, in the last `days` days (default 7), with `net` and up "
+            "to 10 recent closes. A finished task counts once. `bucket` "
             "`day` or `week` adds a series; periods with no activity are left "
             "out, so treat a missing bucket as zero. Use it for 'what did I "
             "ship this week?'."
@@ -1257,8 +1267,9 @@ CATALOG: tuple[McpTool, ...] = (
         name="get_top_task_closers",
         registry_name="get_top_task_closers",
         description=(
-            "Who closed the most tasks in the last `days` days (required), as "
-            "`{user_id, username, closed_count}`, most first. `project_id` "
+            "Who finished the most tasks in the last `days` days (required), as "
+            "`{user_id, username, closed_count}`, most first. A closed task "
+            "counts once, for its assignee. `project_id` "
             "narrows it to one project and `limit` caps the list (default 10)."
         ),
     ),
@@ -1708,7 +1719,9 @@ CATALOG: tuple[McpTool, ...] = (
             "{task_id, display_id, title}. They are guesses from the title: "
             "act on one only if it is right (`update_task` with "
             "`parent_task_id`, `update_task_dependencies`), or say why the "
-            "task has none. Requires a "
+            "task has none. With or without a parent, `suggestions` may also "
+            "hold `duplicate` (very likely the same work, open or closed "
+            "lately: do what its message says) and `today_in_project`. Requires a "
             "write-scoped API key."
         ),
         write=True,
@@ -1798,7 +1811,8 @@ CATALOG: tuple[McpTool, ...] = (
             "new milestone and no `parent_task_id` also gets `suggestions` "
             "({kind, message, candidates}: likely parents and related open "
             "tasks, as for `create_task`): act on them only if they are right. "
-            "Requires a write-scoped API key."
+            "Any plan may also get `duplicate` and `today_in_project`, as for "
+            "`create_task`. Requires a write-scoped API key."
         ),
         write=True,
         task_ref_args=("parent_task_id",),
@@ -2067,7 +2081,8 @@ CATALOG: tuple[McpTool, ...] = (
             "Create or change a milestone, or manage a project's milestone "
             "folders; `action` says which. 'create' makes a milestone with no "
             "tasks yet (`project_id`, `title`; for a milestone together with its "
-            "tasks use `create_task_plan`). 'update' changes the milestone in "
+            "tasks use `create_task_plan`; the reply's `suggestions` may name a "
+            "`duplicate`: do what its message says). 'update' changes the milestone in "
             "`milestone_id`: send only what changes: `title`, "
             "`description_markdown` (replaces the whole description), "
             "`start_date` / `due_date` (YYYY-MM-DD, '' clears), `priority`, "
@@ -3000,6 +3015,28 @@ CATALOG: tuple[McpTool, ...] = (
         write=True,
         setting="CHAT_DRAFTS_ENABLED",
     ),
+    # ---- repeating project tasks (MIP-4107): MCP-only; the read is get_task's augment above ----
+    McpTool(
+        name="manage_task_repeat",
+        registry_name="manage_task_repeat",
+        description=(
+            'Make a project task repeat on a calendar ("send invoices on the 25th"), or pause, '
+            "resume or stop its repeat. Each date gets one NEW task, a copy of the newest task of "
+            "the repeat with its check boxes unticked, due on that date, even while earlier ones "
+            "are still open. Existing tasks are never changed. Not a scheduled report: a schedule "
+            "(`create_my_schedule`) reads work and sends a report on a timer, and creates no task. "
+            "`action`: 'set' starts a repeat or replaces its whole rule, so send `frequency` and "
+            "everything that goes with it (a paused one stays paused); 'pause'; 'resume' goes on "
+            "from the next date, in your name, and does not make up missed dates; 'stop' ends it "
+            "and its tasks stay. Name any task of the repeat. `get_task` shows the rule as "
+            "`repeat`. Setting and resuming need a plan with repeating tasks (Core and up) and the "
+            "right to create tasks in the project. Requires a write-scoped API key."
+        ),
+        write=True,
+        task_ref_args=("task_id",),
+        schema_overrides={"task_id": _TASK_REF_SCHEMA},
+        setting="TASK_REPEATS_ENABLED",
+    ),
 )
 
 BY_NAME = {t.name: t for t in CATALOG}
@@ -3329,6 +3366,7 @@ OVERWRITE_TOOLS = frozenset(
         "manage_note_folder",
         "manage_project",
         "manage_sprint",
+        "manage_task_repeat",  # `set` replaces the rule, `stop` ends it; the tasks stay
         "remove_task_delivery",
         "restore_note_version",
         "restore_task_body",

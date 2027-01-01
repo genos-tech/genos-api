@@ -11,7 +11,7 @@
 Every step looks at what is true now, not at what the last run did: running twice changes nothing,
 and the first run after a gap does all that is due.
 
-The cron's service does not have `REPORT_AND_BLOCK_ENABLED`, so this does not read it. With no open
+This does not read `REPORT_AND_BLOCK_ENABLED`. With no open
 report, which is always so before the switch is first turned on, a run is one indexed query. Reports
 that are open when the switch is turned off are still handed over and mailed.
 

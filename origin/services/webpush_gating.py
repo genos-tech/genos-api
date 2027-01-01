@@ -26,11 +26,9 @@ from origin.services.v3_activity import (
 )
 
 # Push-specific defaults when the user has no explicit override. Every
-# activity-feed category defaults ON (the product intent is "all
-# activities web-notify"); presence + the per-category opt-out below are
-# what keep it from being noise. `reactions` has no coarse-group column
-# yet (no `enable_reactions` on NotificationPreference), so it is
-# fine-category-only — still default ON.
+# activity-feed category but `reactions` defaults ON (the product intent is
+# "all activities web-notify"); presence + the per-category opt-out below are
+# what keep it from being noise.
 _PUSH_DEFAULTS = {
     "mention_chat": True,
     "mention_thread": True,
@@ -45,7 +43,9 @@ _PUSH_DEFAULTS = {
     # A task or milestone you are assigned or reported was closed (MIP-3057), with a switch of
     # its own (MIP-3072) under the same group as the task's comments.
     "task_closed": True,
-    "reactions": True,
+    # Off until the person turns it on, as the web app's message for it is (MIP-4120): one switch
+    # for both, in Settings > Notifications. The Activity feed has the reaction either way.
+    "reactions": False,
     "inbox": True,
     # Plain (non-mention) messages in any chat. Default ON per the product
     # decision to notify on all messages; presence + per-chat mute
@@ -82,8 +82,7 @@ _PUSH_DEFAULTS = {
 # (back-compat with an older client that flipped the whole group off).
 # Surface mentions (task body / notes) are still "mentions" and ride the
 # same `enable_mentions` coarse toggle. `reactions` is intentionally
-# absent — no coarse column exists, so it falls through to the
-# fine-category / default check only.
+# absent: its own switch is the only one above it.
 _COARSE_FIELD = {
     "mention_chat": "enable_mentions",
     "mention_thread": "enable_mentions",
@@ -207,6 +206,13 @@ def _present(value) -> bool:
     return value is not None and str(value) not in ("", "0")
 
 
+def _chat_of_note(act):
+    """The chat a chat note belongs to. Its rows have no channel: the chat is in their meta."""
+    if getattr(act, "surface_type", None) != SURFACE_CHAT_NOTE:
+        return None
+    return (getattr(act, "meta", None) or {}).get("chatId")
+
+
 def _activity_targets(act) -> dict:
     """The routing ids a `muted_targets` entry could match against, read the
     way `_push_spec` reads them: through `getattr` and `meta`, never through
@@ -232,8 +238,14 @@ def _activity_targets(act) -> dict:
         # in meta instead (the only surface that has one).
         thread_root = meta.get("threadId")
 
+    # A task's comment, reaction, assignment and card are rows about a message, and it is the
+    # message that names the task (MIP-4150). Only a row about the task itself has it in meta.
+    task = meta.get("taskId")
+    if not _present(task) and message is not None:
+        task = getattr(message, "task_id", None)
+
     return {
-        "task": meta.get("taskId"),
+        "task": task,
         "note": meta.get("noteId"),
         "note_type": _NOTE_TYPE_BY_SURFACE.get(getattr(act, "surface_type", None)),
         "thread": thread_root,
@@ -285,7 +297,8 @@ def is_activity_muted(act, category: str | None = None) -> bool:
 
     Two independent lists are consulted:
       - `muted_chats` — the coarse per-chat bell, for channel-backed
-        activities (a mention/reaction/thread reply inside a muted chat).
+        activities (a mention/reaction/thread reply inside a muted chat) and
+        for the notes of that chat.
       - `muted_targets` — the fine per-object mute the thread, task and note
         headers write.
 
@@ -315,7 +328,8 @@ def is_activity_muted(act, category: str | None = None) -> bool:
     # have none) and `channel_id` is an ORM-only attribute the SimpleNamespace
     # activities in the tests don't carry.
     channel = getattr(act, "channel", None)
-    if channel is not None and _chat_muted(prefs, channel.id):
+    chat_id = channel.id if channel is not None else _chat_of_note(act)
+    if _present(chat_id) and _chat_muted(prefs, chat_id):
         return True
 
     entries = prefs.muted_targets or []

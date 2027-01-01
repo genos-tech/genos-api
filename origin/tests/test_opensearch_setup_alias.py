@@ -18,6 +18,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
+from opensearchpy.exceptions import AuthenticationException, AuthorizationException
 
 from origin.search_engine.index_names import (
     DEFAULT_ALIAS,
@@ -96,6 +97,9 @@ class SetupTestCase(SimpleTestCase):
         client.indices.exists.side_effect = lambda index: index in indices or index in aliases
         client.indices.exists_alias.side_effect = lambda name: name in aliases
         client.indices.get_alias.side_effect = lambda name: {i: {} for i in aliases[name]}
+        self.run_with(client, physical, alias, **options)
+
+    def run_with(self, client, physical, alias, **options):
         rag = mock.MagicMock()
         rag.objects.all.return_value.delete.return_value = (3, {})
         with (
@@ -216,3 +220,52 @@ class TestUnchangedBehaviour(SetupTestCase):
         c.put_alias.assert_not_called()
         c.update_aliases.assert_not_called()
         self.assertIn("already points", self.out.getvalue())
+
+
+class SecuredClusterTestCase(SetupTestCase):
+    """The secured node's answers (MIP-4109), seen on OpenSearch 3.10.1 as the app's user."""
+
+    def run_secured_setup(self, *, may_see="knowledge_chunks"):
+        indices, aliases = set(), {}
+
+        def exists_alias(name, index=None):
+            visible = {i for i in indices if i.startswith(may_see)}
+            # No index named and none to narrow the question to, or a named index that
+            # the role may not see: refused, not "no".
+            if (index is None and not visible) or (index and not index.startswith(may_see)):
+                raise AuthorizationException(403, "security_exception")
+            return name in aliases
+
+        client = mock.MagicMock()
+        client.indices.exists.side_effect = lambda index: index in indices or index in aliases
+        client.indices.exists_alias.side_effect = exists_alias
+        client.indices.create.side_effect = lambda index, body: indices.add(index)
+        client.indices.put_alias.side_effect = lambda index, name: aliases.update({name: [index]})
+        self.indices, self.aliases = indices, aliases
+        self.run_with(client, "knowledge_chunks_v1", "knowledge_chunks_current")
+
+
+class TestEmptySecuredCluster(SecuredClusterTestCase):
+    def test_creates_the_index_and_the_alias_when_the_alias_question_is_refused(self):
+        self.run_secured_setup()
+
+        self.assertEqual(self.indices, {"knowledge_chunks_v1"})
+        self.assertEqual(self.aliases, {"knowledge_chunks_current": ["knowledge_chunks_v1"]})
+        self.client.indices.exists_alias.assert_any_call(
+            name="knowledge_chunks_current", index="knowledge_chunks_v1"
+        )
+
+    def test_a_role_that_may_not_see_our_index_still_fails(self):
+        with self.assertRaises(AuthorizationException):
+            self.run_secured_setup(may_see="something_else")
+        self.assert_nothing_written()
+
+    def test_a_wrong_password_is_not_asked_again(self):
+        client = mock.MagicMock()
+        client.indices.exists_alias.side_effect = AuthenticationException(401, "Unauthorized")
+
+        with self.assertRaises(AuthenticationException):
+            self.run_with(client, "knowledge_chunks_v1", "knowledge_chunks_current")
+
+        self.assertEqual(client.indices.exists_alias.call_count, 1)
+        self.assert_nothing_written()

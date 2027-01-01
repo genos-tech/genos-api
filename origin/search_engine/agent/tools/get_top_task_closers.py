@@ -4,18 +4,18 @@ Returns the top N users by count of task closes in the past N days. Use
 to answer "who is closing the most tasks?" or recognise high-throughput
 contributors during retros.
 
-A close is a `status_changed` row landing on a closed status, not an
-`action_type='closed'` row — see `task_closes.py` for why.
+A finished task counts once, for its assignee (not for whoever pressed
+Close: a merged pull request closes a task with no actor). The rule is in
+`task_closes.py`.
 
 ACL contract:
   * Tenant guard: scoped to ctx.team_id via `task__team_id`.
   * Membership guard: counts only span projects where ctx.user_id is a
     ProjectMember.
   * Explicit `project_id`: validated against membership.
-  * Actor filter: deleted users and is_system_user accounts are
-    excluded — same convention as `get_team_members`. Activities whose
-    actor went null (SET_NULL on user delete) are skipped via
-    `actor__isnull=False`.
+  * Person filter: deleted users and is_system_user accounts are
+    excluded — same convention as `get_team_members`. A task with no
+    assignee is nobody's and is skipped.
 """
 
 from __future__ import annotations
@@ -81,19 +81,19 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             task__project_id__in=scoped_project_ids,
             task__is_deleted=False,
             task__is_init_task=False,
-            actor__isnull=False,
-            actor__is_deleted=False,
-            actor__is_system_user=False,
+            task__assignee__isnull=False,
+            task__assignee__is_deleted=False,
+            task__assignee__is_system_user=False,
         )
-        .values("actor_id", "actor__username")
+        .values("task__assignee_id", "task__assignee__username")
         .annotate(closed_count=Count("activity_id"))
-        .order_by("-closed_count", "actor__username")[:limit]
+        .order_by("-closed_count", "task__assignee__username")[:limit]
     )
 
     closers = [
         {
-            "user_id": str(r["actor_id"]),
-            "username": r["actor__username"] or "",
+            "user_id": str(r["task__assignee_id"]),
+            "username": r["task__assignee__username"] or "",
             "closed_count": r["closed_count"],
         }
         for r in rows
@@ -119,8 +119,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 GET_TOP_TASK_CLOSERS = Tool(
     name="get_top_task_closers",
     description=(
-        "Rank team members by the number of tasks they closed in the past "
-        "N days. Use for 'who is closing the most tasks?', 'top "
+        "Rank team members by the number of finished tasks assigned to them "
+        "that were closed in the past N days (each task once). Use for 'who is closing the most tasks?', 'top "
         "contributors this sprint', or to identify high-throughput "
         "engineers during retros. Returns a list of {user_id, username, "
         "closed_count} sorted by closed_count desc. Scoped to projects "

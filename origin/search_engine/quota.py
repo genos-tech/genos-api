@@ -28,8 +28,9 @@ in `settings.SEARCH_ENGINE["TIER_QUOTAS"]`; the effective tier is
 cached for 60s per user (see `get_effective_tier`).
 
 Non-counter dimensions resolved from the same table of limits:
-`message_retention_days` (chat history visibility window) and
-`upload_max_mb` (per-file attachment ceiling).
+`message_retention_days` (chat history visibility window),
+`upload_max_mb` (per-file attachment ceiling) and `upload_total_mb`
+(everything one person has uploaded).
 
 Fail-open policy: quota checks and counter writes are best-effort —
 an infra error (DB/Redis hiccup) must never block the user's actual
@@ -149,26 +150,40 @@ def resolve_effective_tier(user_id: str) -> dict:
         return cached
 
     best, trial_ends_at, is_demo = _personal_tier_and_trial_end(user_id)
-    resolved = {"tier": best, "source": "personal", "team_name": None, "trial_ends_at": None}
     try:
-        team_plans = TeamMaster.objects.filter(
-            team_members__attendee_id=user_id,
-            team_members__is_deleted=False,
-            is_deleted=False,
-        ).values_list("plan", "team_name")
-        for plan, team_name in team_plans:
-            if _TIER_RANK.get(plan or "free", 0) > _TIER_RANK.get(resolved["tier"], 0):
-                resolved = {
-                    "tier": plan,
-                    "source": "team",
-                    "team_name": team_name,
-                    "trial_ends_at": None,
-                }
+        team_plans = list(
+            TeamMaster.objects.filter(
+                team_members__attendee_id=user_id,
+                team_members__is_deleted=False,
+                is_deleted=False,
+            ).values_list("plan", "team_name")
+        )
     except Exception:  # noqa: BLE001
         # Fail open to the personal tier — a team-lookup hiccup must
         # never downgrade a request to an error.
         log.exception("resolve_effective_tier team lookup failed for user_id=%s", user_id)
+        team_plans = []
+    resolved, ttl = _best_of(best, team_plans, trial_ends_at)
+    resolved = {**resolved, "is_demo": is_demo}
+    try:
+        cache.set(cache_key, resolved, ttl)
+    except Exception:  # noqa: BLE001
+        log.warning("effective tier cache write failed for user_id=%s", user_id, exc_info=True)
+    return resolved
 
+
+def _best_of(personal: str, team_plans, trial_ends_at) -> tuple[dict, int]:
+    """`(what resolve_effective_tier answers, for how many seconds it holds)`. `team_plans`: the
+    `(plan, team name)` of each live team the person is on."""
+    resolved = {"tier": personal, "source": "personal", "team_name": None, "trial_ends_at": None}
+    for plan, team_name in team_plans:
+        if _TIER_RANK.get(plan or "free", 0) > _TIER_RANK.get(resolved["tier"], 0):
+            resolved = {
+                "tier": plan,
+                "source": "team",
+                "team_name": team_name,
+                "trial_ends_at": None,
+            }
     ttl = _EFFECTIVE_TIER_CACHE_SECONDS
     if trial_ends_at is not None:
         left = (trial_ends_at - timezone.now()).total_seconds()
@@ -182,18 +197,48 @@ def resolve_effective_tier(user_id: str) -> dict:
             }
             # Never keep an answer past the moment it stops being true.
             ttl = max(1, min(ttl, int(left)))
-
-    resolved = {**resolved, "is_demo": is_demo}
-    try:
-        cache.set(cache_key, resolved, ttl)
-    except Exception:  # noqa: BLE001
-        log.warning("effective tier cache write failed for user_id=%s", user_id, exc_info=True)
-    return resolved
+    return resolved, ttl
 
 
 def get_effective_tier(user_id: str) -> str:
     """Best of the user's own tier and their teams' plans."""
     return resolve_effective_tier(user_id)["tier"]
+
+
+def get_effective_tiers(user_ids) -> dict[str, str]:
+    """`{user id: get_effective_tier(user id)}`, from the same cache, and in two queries for
+    everyone it does not hold. It does not fill the cache. Raises when the database does."""
+    ids = {str(uid) for uid in user_ids}
+    try:
+        held = cache.get_many([f"{_EFFECTIVE_TIER_CACHE_PREFIX}{uid}" for uid in ids])
+    except Exception:  # noqa: BLE001 - the database below answers instead
+        log.warning("effective tiers cache read failed", exc_info=True)
+        held = {}
+    tiers = {
+        key.removeprefix(_EFFECTIVE_TIER_CACHE_PREFIX): entry["tier"]
+        for key, entry in held.items()
+        if isinstance(entry, dict) and "tier" in entry and "is_demo" in entry
+    }
+    missing = ids - tiers.keys()
+    if not missing:
+        return tiers
+    plans: dict[str, list] = {uid: [] for uid in missing}
+    for uid, plan, team_name in TeamMaster.objects.filter(
+        team_members__attendee_id__in=missing,
+        team_members__is_deleted=False,
+        is_deleted=False,
+    ).values_list("team_members__attendee_id", "plan", "team_name"):
+        plans[str(uid)].append((plan, team_name))
+    own = {
+        str(uid): (tier or "free", trial_ends_at)
+        for uid, tier, trial_ends_at in CustomUser.objects.filter(id__in=missing).values_list(
+            "id", "tier", "core_trial__ends_at"
+        )
+    }
+    for uid in missing:
+        tier, trial_ends_at = own.get(uid, ("free", None))
+        tiers[uid] = _best_of(tier, plans[uid], trial_ends_at)[0]["tier"]
+    return tiers
 
 
 def invalidate_effective_tier(user_ids) -> None:
@@ -330,6 +375,20 @@ def get_message_retention_days(user_id: str) -> int | None:
         return None
 
 
+def get_message_retention_days_of(user_ids) -> dict[str, int | None]:
+    """`get_message_retention_days` for many people, in at most two queries. Fail-open like it."""
+    ids = {str(uid) for uid in user_ids}
+    try:
+        days = {
+            uid: _tier_cfg(tier).get("message_retention_days")
+            for uid, tier in get_effective_tiers(ids).items()
+        }
+        return {uid: int(v) if v is not None else None for uid, v in days.items()}
+    except Exception:  # noqa: BLE001
+        log.exception("get_message_retention_days_of failed for %d users", len(ids))
+        return dict.fromkeys(ids)
+
+
 def get_upload_max_bytes(user_id: str) -> int | None:
     """Per-file upload ceiling in bytes, or None = no tier-specific limit.
 
@@ -341,6 +400,17 @@ def get_upload_max_bytes(user_id: str) -> int | None:
         return int(v) * 1024 * 1024 if v is not None else None
     except Exception:  # noqa: BLE001
         log.exception("get_upload_max_bytes failed for user=%s", user_id)
+        return None
+
+
+def get_upload_total_bytes(user_id: str) -> int | None:
+    """How much one person may have uploaded in all, in bytes, or None = no limit.
+    Fail-open: errors return None."""
+    try:
+        v = _user_cfg(user_id).get("upload_total_mb")
+        return int(v) * 1024 * 1024 if v is not None else None
+    except Exception:  # noqa: BLE001
+        log.exception("get_upload_total_bytes failed for user=%s", user_id)
         return None
 
 
@@ -502,6 +572,7 @@ def get_schedules_enabled(user_id: str) -> bool:
 
 WEBHOOKS_MAX_KEY = "webhooks_max"
 SCHEDULES_MAX_KEY = "schedules_max"
+HUDDLE_MINUTES_KEY = "huddle_minutes_month"
 _WEBHOOKS_MAX_DEFAULT: dict[str, int | None] = {
     "free": 0,
     "core": 3,
@@ -515,6 +586,13 @@ _SCHEDULES_MAX_DEFAULT: dict[str, int | None] = {
     "pro": 20,
     "max": 20,
     "enterprise": 20,
+}
+_HUDDLE_MINUTES_DEFAULT: dict[str, int | None] = {
+    "free": 0,
+    "core": 800,
+    "pro": 1500,
+    "max": 3000,
+    "enterprise": 3000,
 }
 
 
@@ -552,6 +630,18 @@ def get_webhooks_max(tier: str) -> int | None:
     """Webhook endpoints a team on `tier` may have (Free 0, Core 3, Pro 10, Max 25, Enterprise
     unlimited); None = unlimited."""
     return _tier_count_cap(tier, WEBHOOKS_MAX_KEY, _WEBHOOKS_MAX_DEFAULT)
+
+
+def get_tier_huddle_minutes(tier: str) -> int | None:
+    """Minutes a month in the huddles a person on `tier` starts (MIP-4074); 0 = they start none, None =
+    unlimited. A missing or malformed value is the tier's own default, so an old table opens nothing."""
+    return _tier_count_cap(tier, HUDDLE_MINUTES_KEY, _HUDDLE_MINUTES_DEFAULT)
+
+
+def get_huddle_minutes(user_id: str) -> int | None:
+    """The same for a person, by their EFFECTIVE tier: their own plan, a paying team of theirs, or the
+    first-month trial."""
+    return get_tier_huddle_minutes(get_effective_tier(user_id))
 
 
 def get_tier_schedules_max(tier: str) -> int | None:

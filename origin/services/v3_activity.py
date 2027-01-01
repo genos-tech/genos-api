@@ -228,6 +228,30 @@ def _backfill_task_routing_meta(meta: dict) -> None:
                 meta["projectId"] = task.project_id
 
 
+#: In the `meta` of a row, or the `metadata` of a task's card, that nothing announces
+#: (`webpush_dispatch.no_push`). The open app hears of every one live, and would show a message for
+#: it (MIP-4152).
+QUIET = "quiet"
+
+
+def with_quiet(meta: dict | None) -> dict:
+    """`meta` of a row or a message, marked when it is written inside `no_push`."""
+    # Lazy: the push stack imports the activity helpers.
+    from origin.services.webpush_dispatch import is_quiet  # noqa: PLC0415
+
+    return {**(meta or {}), QUIET: True} if is_quiet() else meta or {}
+
+
+def _row_meta(meta: dict) -> dict:
+    """`meta` with how the write in progress was made: through a connected app, and quietly."""
+    return inbox_via.stamped(with_quiet(meta))
+
+
+def _client_meta(meta: dict | None) -> dict:
+    """`meta` from a client, without what only the server may say."""
+    return {k: v for k, v in inbox_via.without_via(meta or {}).items() if k != QUIET}
+
+
 def _delete_removed_mentions(*, team_id, actor, ids) -> None:
     """Delete the surface MENTION rows among `ids` that `actor` may take back (MIP-2685).
 
@@ -386,7 +410,7 @@ def create_surface_mention_activities(
     # A client's `meta` (REST, or the sockets handlers that proxy it) never carries a `via`: it
     # would draw an official app's icon on something a person typed (MIP-1573). The one stamped
     # here is the write's own source, when a connected app made it (an agent tool run over MCP).
-    meta = inbox_via.stamped(inbox_via.without_via(meta or {}))
+    meta = _row_meta(_client_meta(meta))
 
     # Backfill task routing fields the emit path couldn't compute from the
     # task FK alone — resolved at the single convergence point for every
@@ -615,7 +639,7 @@ def create_surface_comment_activities(
 
     # Never a client's `via` (MIP-1573); no stamp either: this producer is only the client's
     # forward of a person's own comment, never a connected app's write.
-    meta = dict(inbox_via.without_via(meta or {}))
+    meta = _client_meta(meta)
     # Tags the row for the "commented" FE render + the comment push wording,
     # and (with surface_type) routes it to the host note/task. Rides the host
     # surface exactly like a comment mention.
@@ -735,7 +759,7 @@ def create_task_closed_activities(
     if by_pr_merge:
         meta["closedByPrMerge"] = True
     # A close made through a connected AI app says so, as every write that app makes does.
-    meta = inbox_via.stamped(meta) or meta
+    meta = _row_meta(meta)
 
     entity_key = f"task-closed:{task.task_id}:{closing_activity_id}"
     rows = [
@@ -816,7 +840,7 @@ def create_mention_activities(
             return []
     channel = message.channel
     # The connected app that made this write, if one did (MIP-1573): its kind and family only.
-    meta = inbox_via.stamped({})
+    meta = _row_meta({})
     rows = [
         Activity(
             team_id=_team_id_for_channel(channel),
@@ -920,7 +944,7 @@ def create_task_assign_activity(
         activity_type=ActivityType.MENTION,
         channel=channel,
         message=message,
-        meta=inbox_via.stamped({"taskAssign": True, **(extra or {})}),
+        meta=_row_meta({"taskAssign": True, **(extra or {})}),
     )
     logger.info(
         "[v3_activity] task-assign mention created: id=%s recipient=%s task=%s",
@@ -1156,7 +1180,7 @@ def create_comment_participant_activities(
     if not targets:
         return []
     channel = message.channel
-    meta = inbox_via.stamped({})  # the connected app that made this write, if any (MIP-1573)
+    meta = _row_meta({})  # the connected app that made this write, if any (MIP-1573)
     rows = [
         Activity(
             team_id=_team_id_for_channel(channel),

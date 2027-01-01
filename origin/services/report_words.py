@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from origin.services import schedule_strings
+from origin.services import dashboard_strings, schedule_strings
 
 LOCALES = ("en", "ja", "es", "fr", "zh", "ar", "hi")
 
@@ -312,8 +312,37 @@ _ROWS: dict[str, tuple[str | None, ...]] = {
     "st_closed this month": ("closed this month", "今月の完了", "cerradas este mes", "fermées ce mois-ci", "本月关闭", "أُغلقت هذا الشهر", "इस महीने बंद"),
     "st_closed this quarter": ("closed this quarter", "今四半期の完了", "cerradas este trimestre", "fermées ce trimestre", "本季度关闭", "أُغلقت هذا الربع", "इस तिमाही बंद"),
     "st_closed this year": ("closed this year", "今年の完了", "cerradas este año", "fermées cette année", "今年关闭", "أُغلقت هذا العام", "इस साल बंद"),
+    "dash_quarter": ("{quarter}, as of {date}", "{quarter}({date}時点)", "{quarter}, a fecha de {date}", "{quarter}, au {date}", "{quarter}（截至 {date}）", "{quarter}، حتى {date}", "{quarter}, {date} तक"),
+    "h_milestones_finished": ("Milestones finished", "完了したマイルストーン", "Hitos terminados", "Jalons terminés", "已完成的里程碑", "المعالم المكتملة", "पूरे माइलस्टोन"),
+    "h_large_finished": ("Large tasks finished", "完了した大きなタスク", "Tareas grandes terminadas", "Grandes tâches terminées", "已完成的大型任务", "المهام الكبيرة المنجزة", "पूरे किए गए बड़े टास्क"),
+    "h_not_finished": ("Due, not finished", "締切が来て未完了", "Con fecha límite, sin terminar", "À échéance, non terminé", "到期但未完成", "مستحقة ولم تكتمل", "देय, पूरे नहीं"),
+    "st_milestones finished": ("milestones finished", "完了マイルストーン", "hitos terminados", "jalons terminés", "完成的里程碑", "المعالم المكتملة", "पूरे माइलस्टोन"),
+    "st_large tasks finished": ("large tasks finished", "完了した大きなタスク", "tareas grandes terminadas", "grandes tâches terminées", "完成的大型任务", "المهام الكبيرة المنجزة", "पूरे किए गए बड़े टास्क"),
+    "st_closed last quarter": ("closed last quarter", "前四半期の完了", "cerradas el trimestre pasado", "fermées le trimestre dernier", "上季度关闭", "أُغلقت الربع الماضي", "पिछली तिमाही बंद"),
     "dash_page": ("Dashboard page", "ダッシュボードのページ", "Página del panel", "Page du tableau de bord", "看板页面", "صفحة لوحة المعلومات", "डैशबोर्ड पेज"),
     "dash_open": ("Open the dashboard page", "ダッシュボードのページを開く", "Abrir la página del panel", "Ouvrir la page du tableau de bord", "打开看板页面", "افتح صفحة لوحة المعلومات", "डैशबोर्ड पेज खोलें"),
+    # ── tidy check (MIP-4097) ────────────────────────────────
+    "tidy_title": ("Tidy check: {name}", "整理チェック: {name}", "Revisión de orden: {name}", "Contrôle de rangement : {name}", "整理检查：{name}", "فحص الترتيب: {name}", "सफ़ाई जाँच: {name}"),
+    "tidy_title_all": ("Tidy check", "整理チェック", "Revisión de orden", "Contrôle de rangement", "整理检查", "فحص الترتيب", "सफ़ाई जाँच"),
+    "tidy_total": ("{n} things to tidy.", "整理できるものが{n}件あります。", "{n} cosas por ordenar.", "{n} éléments à ranger.", "有 {n} 处可以整理。", "عناصر تحتاج إلى ترتيب: {n}.", "{n} चीज़ें ठीक करनी हैं।"),
+    "tidy_total_one": ("1 thing to tidy.", "整理できるものが1件あります。", "1 cosa por ordenar.", "1 élément à ranger.", "有 1 处可以整理。", "عنصر واحد يحتاج إلى ترتيب.", "1 चीज़ ठीक करनी है।"),
+    "tidy_none": ("Nothing to tidy.", "整理するものはありません。", "Nada que ordenar.", "Rien à ranger.", "没有需要整理的内容。", "لا شيء يحتاج إلى ترتيب.", "ठीक करने को कुछ नहीं है।"),
+    "tidy_fewer": ("{n} fewer than last time.", "前回より{n}件少なくなりました。", "{n} menos que la última vez.", "{n} de moins que la dernière fois.", "比上次少 {n} 处。", "أقل من المرة السابقة بـ {n}.", "पिछली बार से {n} कम।"),
+    "tidy_more": ("{n} more than last time.", "前回より{n}件増えました。", "{n} más que la última vez.", "{n} de plus que la dernière fois.", "比上次多 {n} 处。", "أكثر من المرة السابقة بـ {n}.", "पिछली बार से {n} ज़्यादा।"),
+    "tidy_unread": ("Older tasks not checked: {n}.", "古いタスク{n}件は確認していません。", "Tareas antiguas sin revisar: {n}.", "Tâches anciennes non vérifiées : {n}.", "未检查的较早任务：{n}。", "مهام أقدم لم تُفحص: {n}.", "पुराने टास्क जो नहीं जाँचे गए: {n}।"),
+    "h_tidy_first": ("Fix these first", "まずこれから", "Empieza por esto", "À régler d'abord", "先处理这些", "ابدأ بهذه", "पहले इन्हें ठीक करें"),
+    "h_tidy_rest": ("The rest", "残り", "El resto", "Le reste", "其余", "البقية", "बाकी"),
+    "tidy_same": ("Looks like the same work as {other}", "{other} と同じ作業のようです", "Parece el mismo trabajo que {other}", "Semble être le même travail que {other}", "看起来与 {other} 是同一项工作", "يبدو أنه العمل نفسه في {other}", "यह {other} जैसा ही काम लगता है"),
+    "tidy_same_closed": ("Looks like {other}, which is already closed", "完了済みの {other} と同じ作業のようです", "Parece el mismo trabajo que {other}, ya completada", "Semble être le même travail que {other}, déjà terminé", "看起来与已完成的 {other} 是同一项工作", "يبدو أنه العمل نفسه في {other} المكتملة", "यह {other} जैसा ही काम लगता है, जो पूरा हो चुका है"),
+    "tidy_under_finished": ("Still {now}, but {other} is {status}", "まだ{now}ですが、{other} は{status}です", "Sigue en «{now}», pero {other} está en «{status}»", "Toujours « {now} », mais {other} est « {status} »", "仍为“{now}”，但 {other} 为“{status}”", "ما زالت «{now}»، لكن حالة {other} هي «{status}»", "अब भी “{now}”, लेकिन {other} “{status}” है"),
+    "tidy_nothing_blocks": ("Blocked, but no open task blocks it", "Blockedですが、ブロックしている未完了のタスクがありません", "Bloqueada, pero ninguna tarea abierta la bloquea", "Bloqué, mais aucune tâche ouverte ne la bloque", "已阻塞，但没有未完成的任务在阻塞它", "محظورة، لكن لا توجد مهمة مفتوحة تحظرها", "अवरुद्ध है, लेकिन कोई खुला टास्क इसे नहीं रोक रहा"),
+    "tidy_still_waits": ("Open, but it waits for {other}", "Openですが、{other} の完了待ちです", "Abierta, pero espera a {other}", "Ouvert, mais en attente de {other}", "待处理，但仍在等待 {other}", "مفتوحة، لكنها بانتظار {other}", "ओपन है, लेकिन {other} का इंतज़ार है"),
+    "tidy_all_done": ("Still {now}, but every task under it is finished ({n})", "まだ{now}ですが、下のタスクはすべて完了しています({n}件)", "Sigue en «{now}», pero todas sus tareas están terminadas ({n})", "Toujours « {now} », mais toutes ses tâches sont terminées ({n})", "仍为“{now}”，但其下的任务已全部完成（{n}）", "ما زالت «{now}»، لكن كل المهام التابعة لها منجزة ({n})", "अब भी “{now}”, लेकिन इसके सभी टास्क पूरे हो चुके हैं ({n})"),
+    "tidy_due_before_start": ("Due {due}, before it starts on {start}", "締切({due})が開始日({start})より前です", "Vence el {due}, antes de empezar el {start}", "À rendre le {due}, avant son début le {start}", "截止日期 {due} 早于开始日期 {start}", "تستحق في {due}، قبل بدايتها في {start}", "{due} को देय, शुरू होने की तारीख {start} से पहले"),
+    "tidy_due_after_milestone": ("Due {due}, after its milestone {other} ({other_due})", "締切({due})がマイルストーン {other} の締切({other_due})より後です", "Vence el {due}, después de su hito {other} ({other_due})", "À rendre le {due}, après son jalon {other} ({other_due})", "截止日期 {due} 晚于所属里程碑 {other}（{other_due}）", "تستحق في {due}، بعد معلمها {other} ({other_due})", "{due} को देय, अपने माइलस्टोन {other} ({other_due}) के बाद"),
+    "tidy_due_before_blocker": ("Due {due}, but it waits for {other}, due {other_due}", "締切{due}、待っている {other} は{other_due}", "Vence el {due}, pero espera a {other}, que vence el {other_due}", "À rendre le {due}, mais attend {other}, prévu le {other_due}", "截止日期为 {due}，但它等待的 {other} 截止于 {other_due}", "تستحق في {due}، لكنها بانتظار {other} التي تستحق في {other_due}", "{due} को देय, लेकिन {other} का इंतज़ार है, जो {other_due} को देय है"),
+    "tidy_quiet": ("{now}, with no activity for {n} days", "{now}のまま{n}日間動きがありません", "{now}, sin actividad desde hace {n} días", "{now}, sans activité depuis {n} jours", "{now}，已有 {n} 天没有动静", "{now}، بلا نشاط منذ {n} يومًا", "{now}, {n} दिनों से कोई गतिविधि नहीं"),
+    "tidy_no_place": ("No parent task and no milestone", "親タスクもマイルストーンもありません", "Sin tarea principal ni hito", "Ni tâche parente ni jalon", "没有父任务，也没有里程碑", "بلا مهمة رئيسية ولا معلم", "न कोई पैरेंट टास्क, न माइलस्टोन"),
     # ── delivery ─────────────────────────────────────────────────────────────────────────────
     "nothing_to_report": ("Nothing to report.", "報告することはありません。", "Nada que informar.", "Rien à signaler.", "没有可报告的内容。", "لا شيء للإبلاغ عنه.", "रिपोर्ट करने को कुछ नहीं।"),
     "genos_report": ("Genos report", "Genosレポート", "Informe de Genos", "Rapport Genos", "Genos 报告", "تقرير Genos", "Genos रिपोर्ट"),
@@ -337,6 +366,11 @@ _ROWS: dict[str, tuple[str | None, ...]] = {
     "stat_projects": ("projects", "プロジェクト", "proyectos", "projets", "项目", "المشاريع", "प्रोजेक्ट"),
     "stat_new_members": ("new members", "新メンバー", "nuevos miembros", "nouveaux membres", "新成员", "أعضاء جدد", "नए सदस्य"),
     "stat_chats": ("chats", "チャット", "chats", "discussions", "聊天", "المحادثات", "चैट"),
+    "stat_tidy_same": ("same work", "同じ作業", "mismo trabajo", "même travail", "同一工作", "العمل نفسه", "एक ही काम"),
+    "stat_tidy_status": ("status", "ステータス", "estado", "statut", "状态", "الحالة", "स्थिति"),
+    "stat_tidy_dates": ("dates", "日付", "fechas", "dates", "日期", "التواريخ", "तारीखें"),
+    "stat_tidy_quiet": ("quiet", "動きなし", "sin actividad", "sans activité", "无动静", "خاملة", "शांत"),
+    "stat_tidy_no_place": ("no place", "場所なし", "sin lugar", "sans place", "未归类", "بلا مكان", "बिना जगह"),
 }
 
 
@@ -397,6 +431,9 @@ def dashboard_head(dashboard: Mapping[str, Any], words: Words) -> tuple[str, str
         title = words("dash_mine")
     elif kind in ("milestone", "project") and dashboard.get("name"):
         title = words(f"dash_{kind}", name=dashboard["name"])
+    if isinstance(quarter := dashboard.get("quarter"), dict):
+        said = dashboard_strings.quarter(words.locale, quarter["year"], quarter["number"])
+        return title, words("dash_quarter", quarter=said, date=today)
     return title, words("dash_days", n=dashboard.get("days"), date=today)
 
 

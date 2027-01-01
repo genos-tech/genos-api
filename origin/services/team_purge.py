@@ -51,7 +51,7 @@ from origin.models.common.team_models import (
     TeamMaster,
     TeamMembers,
 )
-from origin.services import erasure_log, huddles
+from origin.services import erasure_log, huddles, stored_files
 from origin.services.direct_chat_membership import rehome_before_purge
 from origin.services.realtime_push import push_memberships_removed
 from origin.views.utils.scope_guards import on_team_q
@@ -95,6 +95,30 @@ def has_live_member(team_id) -> bool:
     """A project guest (`ProjectMembers` only) or a grantee from another team does not count: neither
     can open the team, invite anyone or reach the team's settings."""
     return _live_members(team_id).exists()
+
+
+def sample_teammates(team_id):
+    """The memberships of a demo workspace's seeded sample accounts.
+
+    A demo visitor is `is_demo` too, but signs in and owns a workspace, so is not one. A deleted
+    account keeps its anonymised row and is not one either."""
+    return TeamMembers.objects.filter(
+        team_id=team_id, attendee__is_demo=True, attendee__is_deleted=False
+    ).exclude(Exists(TeamMaster.objects.filter(owner_id=OuterRef("attendee_id"))))
+
+
+def queue_demo_workspace(team_id) -> None:
+    """Queue for the purge a demo workspace that closed because its owner deleted their account
+    (MIP-4162). Nothing else would remove it: the demo clean-up finds a workspace through a live
+    demo owner, and the purge skips demo teams. Its sample memberships end and it becomes an
+    ordinary closed team. Does nothing to any other team."""
+    now = timezone.now()
+    if TeamMaster.objects.filter(team_id=team_id, is_demo=True, is_deleted=True).update(
+        is_demo=False, ts_updated_at=now
+    ):
+        sample_teammates(team_id).filter(is_deleted=False).update(
+            is_deleted=True, ts_updated_at=now
+        )
 
 
 def revoke_owned_grants(team_id) -> int:
@@ -475,10 +499,12 @@ def purge_team(team_id) -> PurgeOutcome:
             .distinct()
         )
         channel_ids = list(Channel.objects.filter(team=team_id).values_list("id", flat=True))
+        sample_ids = list(sample_teammates(team_id).values_list("attendee_id", flat=True))
 
         _repoint_mcp_connections(team_id)
         _clear_cross_team_links(team_id)
         forget_channels(channel_ids)
+        stored_files.release_chats(channel_ids)
         NoteSummary.objects.filter(team_id=str(team_id)).delete()
         # Search chunks go first inside this call (best-effort, the index is not transactional): if
         # a later database step rolls back, the team is retried by the next run.
@@ -496,6 +522,12 @@ def purge_team(team_id) -> PurgeOutcome:
         gone = [u for u in system_user_ids if u not in still_in_a_team]
         if gone:
             CustomUser.objects.filter(id__in=gone, is_system_user=True).delete()
+        if sample_ids:
+            # As the demo clean-up does: the sample accounts go with their workspace.
+            elsewhere = TeamMembers.objects.filter(attendee_id__in=sample_ids).values("attendee_id")
+            CustomUser.objects.filter(id__in=sample_ids, is_demo=True).exclude(
+                id__in=elsewhere
+            ).delete()
 
         def _after_commit():
             for name in files:

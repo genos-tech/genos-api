@@ -8,7 +8,7 @@ thread never cleared that state, and `chat_id` (current main chat) and
 so rows exist that point at a thread in a *different* channel, at a
 thread reply instead of the thread root, or at a thread that was never
 their origin at all. Those rows break the task-side "Check thread"
-button and the thread-side one-task-per-thread accounting.
+button and the list of tasks on the thread.
 
 For every task holding a v3 UUID `thread_id`, this command resolves
 the referenced Message and:

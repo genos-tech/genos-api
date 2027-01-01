@@ -14,7 +14,7 @@ from origin.models.common.team_models import ExternalGrant, TeamMaster, TeamMemb
 from origin.models.project.prj_models import *
 from origin.search_engine.acl_dirty import mark_projects_dirty
 from origin.serializers.project.prj_serializers import *
-from origin.services import huddles
+from origin.services import huddles, stored_files
 from origin.services.archive import archived_project_response
 from origin.services.custom_fields import CUSTOM_FIELD_TYPES, validate_field_options
 from origin.services.external_grants import external_objects_for_member
@@ -2522,6 +2522,8 @@ class ProjectProfileImageView(AuthenticatedAPIView):
         if res := archived_project_response(project_data.project_id, request.user.id):
             return res
 
+        previous = project_data.profile_image_url.name if project_data.profile_image_url else ""
+
         # Only update the FileField
         new_profile_image_data = {
             "profile_image_url": upload.file,
@@ -2551,6 +2553,7 @@ class ProjectProfileImageView(AuthenticatedAPIView):
                 f"project_profiles/{project_id}/{stored_file_name}?v={cache_buster}"
             )
             saved_user.save(update_fields=["profile_image_file_name"])
+            stored_files.remove_replaced(previous)
 
             return Response(ProjectMasterSerializer(saved_user).data, status=status.HTTP_200_OK)
 

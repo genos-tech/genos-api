@@ -314,6 +314,63 @@ class TestFinalizing(ClaimTestCase):
         for call in push.call_args_list:
             self.assertEqual(call.kwargs["team_id"], self.team.team_id)
 
+    def notice_of(self, user):
+        """The one notice in their Inbox about what became of the ownership."""
+        item = InboxItems.objects.get(receiver=user, item_optionals__kind="ownership")
+        # From Genos, on the Activities tab, unread, and nothing to answer.
+        self.assertEqual((item.item_type, item.sender_id, item.is_read), (0, None, False))
+        self.assertEqual((item.team_id, item.request_status), (self.team.team_id, ""))
+        return item
+
+    def test_each_outcome_is_in_the_inbox_and_its_push_names_that_item(self):
+        # A window in use gets no push: without the item it shows nothing (MIP-4158).
+        outcomes = {
+            "reject": ("declined", "Your ownership request for Acme was declined"),
+            "approve": ("granted", "You are now the owner of Acme"),
+        }
+        for decision, (event, words) in outcomes.items():
+            with self.subTest(decision):
+                InboxItems.objects.all().delete()
+                item_id = self.file_claim().json()["itemId"]
+                with patch("origin.services.webpush_dispatch.schedule_push_to_user") as push:
+                    self.as_(self.owner).post(
+                        RESPOND_URL, {"item_id": item_id, "decision": decision}, format="json"
+                    )
+                notice = self.notice_of(self.editor)
+                self.assertEqual(notice.item_optionals["event"], event)
+                self.assertEqual(notice.item_body["title"], words)
+                push.assert_called_once()
+                self.assertEqual(push.call_args.kwargs["title"], words)
+                self.assertEqual(push.call_args.kwargs["tag"], f"inbox:{notice.item_id}")
+                cache.clear()
+                # A decline starts a waiting time; the next one is filed by the same person.
+                InboxItems.objects.all().delete()
+
+    def test_a_finalized_claim_is_in_the_inbox_of_everyone_but_the_new_owner(self):
+        item_id = self.file_claim().json()["itemId"]
+        self.expire(item_id)
+        with patch("origin.services.webpush_dispatch.schedule_push_to_user") as push:
+            self.as_(self.editor).post(FINALIZE_URL, {"item_id": item_id}, format="json")
+        tags = {c.kwargs["recipient_id"]: c.kwargs["tag"] for c in push.call_args_list}
+        self.assertEqual(set(tags), {self.owner.id, self.viewer.id})
+        for user in (self.owner, self.viewer):
+            notice = self.notice_of(user)
+            self.assertEqual(notice.item_optionals["event"], "transferred")
+            self.assertEqual(tags[user.id], f"inbox:{notice.item_id}")
+        self.assertFalse(
+            InboxItems.objects.filter(
+                receiver=self.editor, item_optionals__kind="ownership"
+            ).exists()
+        )
+
+    def test_a_refused_answer_files_nothing(self):
+        item_id = self.file_claim().json()["itemId"]
+        self.as_(self.viewer).post(
+            RESPOND_URL, {"item_id": item_id, "decision": "approve"}, format="json"
+        )
+        self.as_(self.editor).post(FINALIZE_URL, {"item_id": item_id}, format="json")
+        self.assertFalse(InboxItems.objects.filter(item_optionals__kind="ownership").exists())
+
 
 class TestClaimStatus(ClaimTestCase):
     """The claimant's only view of their own claim.

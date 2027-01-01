@@ -29,7 +29,11 @@ def register(user, session_id, **fields) -> bool:
             return False
         # A phone's token belongs to whoever is signed in on it now: a sign-out that never reached
         # the server leaves no notifications behind for the person before.
-        AppPushDevice.objects.filter(token=fields["token"]).exclude(session=session).delete()
+        others = AppPushDevice.objects.exclude(session=session)
+        others.filter(token=fields["token"]).delete()
+        # Both belong to one install. A row that has only this one left has an old first token.
+        if fields.get("voip_token"):
+            others.filter(voip_token=fields["voip_token"]).update(voip_token="")
         AppPushDevice.objects.update_or_create(
             session=session, defaults={**fields, "user": user, "is_active": True}
         )
@@ -43,6 +47,11 @@ def unregister(session_id) -> None:
 def reachable(user_id) -> list[AppPushDevice]:
     """The phones of this person a notification may go to now: in a session that is still open."""
     return _open(user_id=user_id)
+
+
+def reachable_of(user_ids) -> list[AppPushDevice]:
+    """`reachable` for many people, in one query."""
+    return _open(user_id__in=user_ids)
 
 
 def reachable_device(pk) -> AppPushDevice | None:

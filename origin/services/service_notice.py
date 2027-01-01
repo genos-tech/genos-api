@@ -46,16 +46,9 @@ class Notice:
     template_base: str
 
 
-NOTICES = {
-    # DRAFT wording: Ken approves it before the first `--apply`.
-    "terms-2027-01": Notice(
-        subject=(
-            "利用規約とプライバシーポリシーの改定のお知らせ（2027年1月3日から） / "
-            "Our terms and privacy policy change on January 3, 2027"
-        ),
-        template_base="notice_terms_2027_01",
-    ),
-}
+# By key. Empty until there is a change to tell. A key is never used again: its records are what
+# stops a second mail. "terms-2027-01" went out by hand and must not come back under this command.
+NOTICES: dict[str, Notice] = {}
 
 # Why an account gets no mail. Each account is counted under the first that fits.
 SKIP_CLOSED = "deleted or deactivated"

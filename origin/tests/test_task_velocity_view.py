@@ -3,8 +3,8 @@
 Exercises the audit-log aggregation directly against the DB: seed
 `TaskActivity` rows with controlled `ts_created_at` values, then assert
 the per-bucket created / started / closed / updated counts, day-vs-week
-bucketing, distinct-per-bucket dedup, both close paths, team scoping,
-validation, and clamp-to-today.
+bucketing, distinct-per-bucket dedup, what counts as a close (MIP-4110), team
+scoping, validation, and clamp-to-today.
 
 `ts_created_at` is `auto_now_add`, so it can't be set at create() time —
 we override it afterward with a queryset `.update()` (which bypasses
@@ -68,6 +68,16 @@ class TaskVelocityViewTests(BaseAPITestCase):
         )
         return row
 
+    def _status(self, task, status, *, on: date):
+        """A status change as the app logs one: the task moves, and a row says when."""
+        TaskMaster.objects.filter(pk=task.pk).update(status=status)
+        return self._activity(task, TaskActivityActionType.STATUS, on=on, new_value=status)
+
+    def _series(self, key, start, end):
+        res = self._get(start=start, end=end)
+        self.assertEqual(res.status_code, 200)
+        return [row[key] for row in res.data["velocity"]]
+
     def _get(self, **params):
         base = {
             "team_id": self.team.team_id,
@@ -86,7 +96,7 @@ class TaskVelocityViewTests(BaseAPITestCase):
         d = date(2026, 5, 4)
         self._activity(self.task_a, TaskActivityActionType.CREATED, on=d)
         self._activity(self.task_a, TaskActivityActionType.STATUS, on=d, new_value="WIP")
-        self._activity(self.task_b, TaskActivityActionType.CLOSED, on=d)
+        self._status(self.task_b, "Closed", on=d)
 
         res = self._get(start="2026-05-04", end="2026-05-04", granularity="day")
         self.assertEqual(res.status_code, 200)
@@ -120,14 +130,51 @@ class TaskVelocityViewTests(BaseAPITestCase):
         row = self._by_date(res.data["velocity"])["2026-05-04"]
         self.assertEqual(row["started"], 1)
 
-    def test_closed_via_status_change_and_closed_action(self):
+    def test_a_deleted_task_is_neither_closed_nor_created(self):
         d = date(2026, 5, 4)
-        # task_a closed via a STATUS→Closed row; task_b via a CLOSED row.
-        self._activity(self.task_a, TaskActivityActionType.STATUS, on=d, new_value="Closed")
-        self._activity(self.task_b, TaskActivityActionType.CLOSED, on=d)
-        res = self._get(start="2026-05-04", end="2026-05-04")
-        row = self._by_date(res.data["velocity"])["2026-05-04"]
-        self.assertEqual(row["closed"], 2)
+        for task in (self.task_a, self.task_b):
+            self._activity(task, TaskActivityActionType.CREATED, on=d)
+        self._status(self.task_a, "Closed", on=d)
+        # "Delete task" in the app writes the status, and leaves `is_deleted` off.
+        self._status(self.task_b, "Deleted", on=date(2026, 5, 5))
+
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-05"), [1, 0])
+        self.assertEqual(self._series("created", "2026-05-04", "2026-05-05"), [1, 0])
+        # It was still worked on: both days keep it under `updated`.
+        self.assertEqual(self._series("updated", "2026-05-04", "2026-05-05"), [2, 1])
+
+    def test_a_task_closed_then_deleted_is_not_closed(self):
+        self._status(self.task_a, "Closed", on=date(2026, 5, 4))
+        self._status(self.task_a, "Deleted", on=date(2026, 5, 5))
+
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-05"), [0, 0])
+
+    def test_closed_again_counts_once_on_the_last_close(self):
+        self._status(self.task_a, "Closed", on=date(2026, 5, 4))
+        self._status(self.task_a, "Open", on=date(2026, 5, 5))
+        self._status(self.task_a, "Closed", on=date(2026, 5, 6))
+
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-06"), [0, 0, 1])
+        # The same when the window ends before that last close.
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-05"), [0, 0])
+
+    def test_a_task_that_is_open_again_is_not_closed(self):
+        self._status(self.task_a, "Closed", on=date(2026, 5, 4))
+        self._status(self.task_a, "WIP", on=date(2026, 5, 5))
+
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-05"), [0, 0])
+        self.assertEqual(self._series("started", "2026-05-04", "2026-05-05"), [0, 1])
+
+    def test_a_milestones_own_row_counts_as_created_and_closed(self):
+        # The web sends these rows on purpose: a milestone's own activity is sprint flow. Left
+        # out of `closed` alone, a finished one would stay "created, never closed".
+        TaskMaster.objects.filter(pk=self.task_a.pk).update(is_milestone=True)
+        d = date(2026, 5, 4)
+        self._activity(self.task_a, TaskActivityActionType.CREATED, on=d)
+        self._status(self.task_a, "Closed", on=d)
+
+        self.assertEqual(self._series("created", "2026-05-04", "2026-05-04"), [1])
+        self.assertEqual(self._series("closed", "2026-05-04", "2026-05-04"), [1])
 
     def test_dense_series_zero_fills_gaps(self):
         self._activity(self.task_a, TaskActivityActionType.CREATED, on=date(2026, 5, 4))
@@ -145,7 +192,7 @@ class TaskVelocityViewTests(BaseAPITestCase):
         # following Monday 2026-05-11 is the next bucket.
         self._activity(self.task_a, TaskActivityActionType.CREATED, on=date(2026, 5, 4))
         self._activity(self.task_b, TaskActivityActionType.CREATED, on=date(2026, 5, 7))
-        self._activity(self.task_a, TaskActivityActionType.CLOSED, on=date(2026, 5, 11))
+        self._status(self.task_a, "Closed", on=date(2026, 5, 11))
 
         res = self._get(start="2026-05-04", end="2026-05-11", granularity="week")
         self.assertEqual(res.data["granularity"], "week")

@@ -9,7 +9,8 @@ from origin.services.task_collaborators import ordered_collaborators
 class TaskMasterSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaskMaster
-        fields = "__all__"
+        # The repeat is read and set at `/task/<id>/repeat/` (`services/task_repeats`).
+        exclude = ("repeat", "repeat_date")
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

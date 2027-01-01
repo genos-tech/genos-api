@@ -88,7 +88,7 @@ class QuestionTermTests(_Questions):
         task = self.task()
         for _ in range(3):
             self.question(task)
-        with mock.patch.object(task_questions.open_for_decider, "__defaults__", (2,)):
+        with mock.patch.object(task_questions, "OPEN_CAP", 2):
             self.assertEqual(self.badge(), 2)
 
     def test_only_the_team_of_the_push_and_every_team_without_one(self):

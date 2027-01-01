@@ -1,8 +1,8 @@
 """`python manage.py send_service_notice` — mail one notice to every account (MIP-4062).
 
 Usage:
-    python manage.py send_service_notice terms-2027-01            # dry run: counts only
-    python manage.py send_service_notice terms-2027-01 --apply    # send
+    python manage.py send_service_notice <notice>            # dry run: counts only
+    python manage.py send_service_notice <notice> --apply    # send
 
 **Dry run is the default.** Running `--apply` again mails only the people not mailed yet: new
 accounts, and the ones the provider refused. The texts and who is left out are in
@@ -23,13 +23,16 @@ class Command(BaseCommand):
     help = "Mail a service notice to every real account; dry run unless --apply."
 
     def add_arguments(self, parser):
-        parser.add_argument("notice", choices=sorted(service_notice.NOTICES))
+        parser.add_argument("notice", help="A key of `service_notice.NOTICES`.")
         parser.add_argument("--apply", action="store_true", help="Send (default: dry run).")
         parser.add_argument(
             "--per-second", type=float, default=2.0, help="Mails a second (default 2)."
         )
 
     def handle(self, *args, **opts):
+        if opts["notice"] not in service_notice.NOTICES:
+            known = ", ".join(sorted(service_notice.NOTICES)) or "none"
+            raise CommandError(f"No such notice. Notices that can be sent: {known}.")
         per_second = opts["per_second"]
         if not 0 < per_second <= _MAX_PER_SECOND:
             raise CommandError(f"--per-second must be above 0 and at most {_MAX_PER_SECOND:g}.")

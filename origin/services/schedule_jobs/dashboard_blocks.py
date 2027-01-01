@@ -233,11 +233,11 @@ def workload(work: Open, someone: str) -> dict[str, Any]:
 
 
 def closed_tasks(task_ids, since: datetime, until: datetime | None = None) -> int:
-    """How many DIFFERENT tasks of `task_ids` were closed in the window."""
+    """How many tasks of `task_ids` were finished in the window (`CLOSE_Q` has one row a task)."""
     rows = TaskActivity.objects.filter(CLOSE_Q, task_id__in=task_ids, ts_created_at__gte=since)
     if until is not None:
         rows = rows.filter(ts_created_at__lt=until)
-    return rows.values("task_id").distinct().count()
+    return rows.count()
 
 
 def meters(
@@ -423,6 +423,18 @@ def project_layout(
     return blocks, work.hidden
 
 
+def my_tasks(ctx: ToolContext, projects: Iterable[int]):
+    """The tasks assigned to the member in `projects`."""
+    return TaskMaster.objects.filter(
+        team_id=ctx.team_id,
+        project_id__in=projects,
+        assignee_id=ctx.user_id,
+        is_deleted=False,
+        is_init_task=False,
+        is_milestone=False,
+    )
+
+
 def mine_layout(
     ctx: ToolContext,
     summary: dict[str, Any],
@@ -440,7 +452,7 @@ def mine_layout(
     projects = set(projects)
     closes = TaskActivity.objects.filter(
         CLOSE_Q,
-        actor_id=ctx.user_id,
+        task__assignee_id=ctx.user_id,
         task__team_id=ctx.team_id,
         task__project_id__in=projects,
         task__is_deleted=False,
@@ -458,14 +470,7 @@ def mine_layout(
         "unit": trend["unit"],
         "points": [{"label": p["label"], "closed": p["closed"]} for p in trend["points"]],
     }
-    mine = TaskMaster.objects.filter(
-        team_id=ctx.team_id,
-        project_id__in=projects,
-        assignee_id=ctx.user_id,
-        is_deleted=False,
-        is_init_task=False,
-        is_milestone=False,
-    )
+    mine = my_tasks(ctx, projects)
     work = Open(ctx, statuses_of(mine, rule_of(projects, ctx.team_id)), readers)
     blocks: list[dict[str, Any]] = [headline]
     if work.tasks:

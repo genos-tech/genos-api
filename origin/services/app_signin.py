@@ -63,6 +63,12 @@ _TICKET_SALT = "oauth-app-connect-ticket"
 BIND_COOKIE = "app_signin_bind"
 BIND_COOKIE_PATH = "/api/v2/oauth/"
 
+# The return over https of the Mac app (MIP-4061) and the phone app (MIP-4112). Apple's sign-in
+# window hands this address only to an app that the site's link file names for it. The same address
+# is in genos-frontend and in the apps.
+HTTPS_RETURN_URI = "https://genosai.dev/oauth/app/return"
+DESKTOP = "desktop"
+
 # How an app gets its session (`views/common/app_signin_views.SESSION_MAKERS`).
 SESSION_WEB_COOKIE = "web_cookie"
 SESSION_APP = "app_session"
@@ -84,7 +90,7 @@ NATIVE_APPS: dict[str, NativeApp] = {
     app.client_id: app
     for app in (
         # Shows genosai.dev, so it uses the normal web session.
-        NativeApp("desktop", ("dev.genosai.desktop:/oauth",), SESSION_WEB_COOKIE),
+        NativeApp(DESKTOP, ("dev.genosai.desktop:/oauth",), SESSION_WEB_COOKIE),
         # Keeps a renewal token of its own (`services/app_sessions.py`). While that is switched
         # off, a phone sign-in is refused at the start.
         NativeApp(PHONE, ("dev.genosai.app:/oauth",), SESSION_APP),
@@ -102,6 +108,38 @@ _SECRET = re.compile(r"[A-Za-z0-9_-]{43}")
 
 def is_enabled() -> bool:
     return bool(getattr(settings, "APP_BROWSER_SIGNIN_ENABLED", False))
+
+
+# The switch of each app's https return, in `settings`.
+_HTTPS_RETURN_SWITCH = {DESKTOP: "APP_SIGNIN_MAC_RETURN", PHONE: "APP_SIGNIN_PHONE_RETURN"}
+
+
+def https_return(client_id: str) -> str:
+    """ "on" or "required" (see the two settings), else "" for off."""
+    value = getattr(settings, _HTTPS_RETURN_SWITCH[client_id], "")
+    return value if value in ("on", "required") else ""
+
+
+def offered_return(client_id: str) -> Optional[str]:
+    """The https return an app may use now, or None."""
+    return HTTPS_RETURN_URI if https_return(client_id) else None
+
+
+def _allowed_addresses(app: NativeApp) -> tuple[str, ...]:
+    offered = offered_return(app.client_id)
+    return (*app.redirect_uris, offered) if offered else app.redirect_uris
+
+
+def is_old_return(app: "AppRequest", user_agent: str) -> bool:
+    """A browser about to be sent back to an app's own address form where the https return is
+    required. For the desktop app that is a browser on a Mac, judged from the browser that runs the
+    sign-in: Windows and Linux keep the old form. For the phone app it is every browser, because
+    another app on a phone or a Mac could ask for the old form in its name."""
+    return (
+        https_return(app.client_id) == "required"
+        and app.redirect_uri != HTTPS_RETURN_URI
+        and (app.client_id == PHONE or "Macintosh" in user_agent)
+    )
 
 
 class AppRequestError(Exception):
@@ -130,7 +168,7 @@ def parse_app_request(data) -> AppRequest:
     app = NATIVE_APPS.get(text("client_id"))
     if app is None:
         raise AppRequestError("unknown_app")
-    if text("redirect_uri") not in app.redirect_uris:
+    if text("redirect_uri") not in _allowed_addresses(app):
         raise AppRequestError("redirect_uri_not_allowed")
     # "plain" would put the secret itself in the browser's address bar.
     if text("code_challenge_method") != "S256" or not _CHALLENGE.fullmatch(text("code_challenge")):

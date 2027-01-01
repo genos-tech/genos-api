@@ -64,7 +64,6 @@ from origin.search_engine.agent.tools import custom_status
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
-from origin.search_engine.agent.tools.body_mentions import notify_task_body_mentions
 from origin.search_engine.agent.tools.entity_chips import chip_resolver
 from origin.search_engine.agent.tools.field_limits import TASK_TITLE_MAX, check_text_length
 from origin.search_engine.agent.tools.plan_task_bodies import new_task_body
@@ -84,18 +83,17 @@ from origin.search_engine.agent.tools.task_parent import require_readable_parent
 from origin.search_engine.agent.tools.task_people import canonical_user_id, plan_collaborators
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.agent.undo import UNDO_KEY, created_task_capture
-from origin.search_engine.quota import (
-    TASK_CREATE_KEY,
-    check_remaining_monthly,
-    increment_usage,
-)
-from origin.services.archive import archived_refusal
 from origin.services.hidden_scope import project_hidden_from
-from origin.services.milestone_service import ensure_backing_task
-from origin.services.task_card_post import post_task_created_card
-from origin.services.task_collaborators import sync_task_collaborators
-from origin.services.task_organize_suggestions import suggestions_for_new_task
-from origin.services.task_reparent import find_parent, milestone_for_parent
+from origin.services.task_create import (
+    NOT_ON_PROJECT,
+    CreateRefused,
+    create_task,
+    permit_create,
+    place_in_milestone,
+    place_task,
+)
+from origin.services.task_organize_suggestions import suggestions_for_new_task, tidy_hints
+from origin.services.task_reparent import find_parent
 from origin.views.utils.scope_guards import is_team_member
 
 _DEFAULT_STATUS = "Open"
@@ -222,13 +220,13 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         assignee_id=None,
         reporter_id=None,
     )
-    if ctx.user_id not in allowed:
-        raise ToolForbidden(f"Not authorized to create tasks in project {project_id}.")
-
-    # MIP-1852: no new work in an archived project (the app's create refuses it with 409). After the
-    # membership check, so a stranger learns nothing about the project's state.
-    if why := archived_refusal(project, ctx.user_id):
-        raise ToolError(f"{why} Nothing was created.")
+    try:
+        permit = permit_create(project, ctx.user_id, member_ids=allowed)
+    except CreateRefused as refused:
+        if refused.reason == NOT_ON_PROJECT:
+            raise ToolForbidden(f"Not authorized to create tasks in project {project_id}.")
+        # MIP-1852: no new work in an archived project (the app's create refuses it with 409).
+        raise ToolError(f"{refused} Nothing was created.")
 
     # MIP-1589 (flag `AGENT_PARITY_FOLLOWUPS`): a task the app's own form would refuse because a field the
     # project requires is missing is refused here too (`project_field_rules`).
@@ -322,8 +320,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Let the model pass an ISO date string; pass it straight through to
     # Django which will parse it. Garbage gets a ToolError below.
     create_kwargs: dict[str, Any] = {
-        "team_id": ctx.team_id,
-        "project_id": project_id,
         "reporter_id": reporter_id,
         "title": title,
         "status": status,
@@ -352,50 +348,30 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # Tier quota: monthly task-creation cap. Pre-flight (fail-open on
     # infra errors); charged after the row exists so a failed create
     # doesn't burn quota — same pattern as search_web's daily gate.
-    allowed, _used, task_limit = check_remaining_monthly(ctx.user_id, TASK_CREATE_KEY)
-    if not allowed:
-        raise ToolError(
-            f"You've created all {task_limit} tasks for this month. "
-            "Upgrade your plan to keep going."
-        )
+    try:
+        permit.check_limit()
+    except CreateRefused as refused:
+        raise ToolError(str(refused))
 
     try:
         if milestone is not None:
-            # A task "in" a milestone hangs off its backing task row (the
-            # table nests it there) and takes the milestone's sprint. The
-            # root_task_id signal then derives the root from that parent.
-            # Same linkage `create_task_plan` and the UI's POST produce.
-            backing = ensure_backing_task(milestone)
-            create_kwargs["milestone"] = milestone
-            create_kwargs["parent_task_id"] = backing.task_id
-            create_kwargs["sprint_id"] = milestone.sprint_id
-        if parent is not None:
-            # Hung under a task, it joins the milestone and sprint that task
-            # lives in (or backs): the UI's POST derives the same. The root
-            # signal then derives the chain from the parent.
-            create_kwargs["parent_task_id"] = parent.task_id
-            parent_milestone_id = milestone_for_parent(parent.task_id)
-            if parent_milestone_id is not None:
-                parent_milestone = MilestoneMaster.objects.get(milestone_id=parent_milestone_id)
-                create_kwargs["milestone"] = parent_milestone
-                create_kwargs["sprint_id"] = parent_milestone.sprint_id
+            place = place_in_milestone(milestone)
+        else:
+            place = place_task(parent_task_id=parent.task_id if parent is not None else None)
+        create_kwargs.update(place.fields())
         if (row := choice.resolve_row()) is not None:
             create_kwargs["custom_status"] = row
-        task = TaskMaster.objects.create(**create_kwargs)
+        # An `@` chip in the body pings the person, as a typed one does. No browser is here to post
+        # the "task created" card, so it comes with the task: its assignee is told and the task
+        # reaches the project chat (MIP-1450).
+        task = create_task(
+            permit, create_kwargs, collaborator_ids=collaborator_ids, tell_mentioned=True
+        )
     except Exception as e:  # noqa: BLE001 — surface as ToolError for the model
         # The model and the MCP caller read this; the database error
         # goes to the log with a reference (MIP-622).
         ref = log_failure("create_task tool failed", e)
         raise ToolError(f"Failed to create task (ref {ref}).")
-
-    # The M2M is set once the row exists, as `TaskMasterView.post` does.
-    sync_task_collaborators(task, collaborator_ids)
-    increment_usage(ctx.user_id, TASK_CREATE_KEY)
-    # An `@` chip in the body pings the person, as a typed one does.
-    notify_task_body_mentions(task, actor_id=ctx.user_id)
-    # No browser is here to post the "task created" card, so its assignee is told and the
-    # task reaches the project chat from the server (MIP-1450).
-    post_task_created_card(task, actor_id=ctx.user_id)
 
     summary = f"Created task {task.display_id}: {task.title}"
     if milestone is not None:
@@ -447,21 +423,37 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             result["reporter_id"] = str(reporter.id)
         if links is not None:
             result["links"] = [{"title": link["title"], "url": link["url"]} for link in links]
-    # MIP-2015: only on the public MCP surface, and only for a task with no parent task. The write
-    # has happened; this is a hint about what was probably forgotten, never a refusal. The in-app
-    # agent's reply is unchanged. A failure to find candidates must not turn a created task into an error.
-    if ctx.surface == "mcp" and parent is None:
+    # MIP-2015, MIP-4096: only on the public MCP surface. The write has happened; these are hints
+    # (a likely duplicate, a forgotten parent), never a refusal. The in-app agent's reply is
+    # unchanged. A failure to find them must not turn a created task into an error.
+    if ctx.surface == "mcp":
+        hints: list[dict[str, Any]] = []
+        duplicates: list[int] = []
         try:
-            result["suggestions"] = suggestions_for_new_task(
+            hints, duplicates = tidy_hints(
                 project_id=project_id,
                 team_id=ctx.team_id,
-                task_id=task.task_id,
-                title=task.title,
-                body_text=str(args.get("content_text") or ""),
-                in_milestone=milestone is not None,
+                user_id=ctx.user_id,
+                new_items=[(task.task_id, task.display_id, task.title)],
+                under_task_ids=[task.parent_task_id, milestone and milestone.task_id],
             )
         except Exception as e:  # noqa: BLE001 — the task exists; the hint is best effort
-            log_failure("create_task suggestions failed", e)
+            log_failure("create_task duplicate check failed", e)
+        if parent is None:
+            try:
+                hints += suggestions_for_new_task(
+                    project_id=project_id,
+                    team_id=ctx.team_id,
+                    task_id=task.task_id,
+                    title=task.title,
+                    body_text=str(args.get("content_text") or ""),
+                    in_milestone=milestone is not None,
+                    exclude_task_ids=duplicates,
+                )
+            except Exception as e:  # noqa: BLE001
+                log_failure("create_task suggestions failed", e)
+        if hints:
+            result["suggestions"] = hints
     custom_status.add_to_tasks([result])
     if choice.suggestion:
         result["suggestions"] = [*result.get("suggestions", []), choice.suggestion]

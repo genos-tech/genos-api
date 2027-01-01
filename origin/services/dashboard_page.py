@@ -59,6 +59,8 @@ MAX_BLOCK_ROWS = 8
 MAX_ATTENTION_ROWS = 3
 MAX_PEOPLE = 6
 MAX_METERS = 8
+MAX_WON_ROWS = 6
+MAX_LARGE_ROWS = 5
 TIMELINE_DAYS = 56
 PACE_DAYS = 14
 # Rows past the drawn ones that the page holds back, to show on request (MIP-2452). Each is a task
@@ -144,6 +146,8 @@ class Dashboard(TypedDict):
     today: NotRequired[str]
     days: NotRequired[int]
     name: NotRequired[str]
+    # The calendar quarter the page looks back at (`schedule_jobs/quarter.Quarter.as_data`).
+    quarter: NotRequired[dict[str, Any]]
     # Plain sentences from `report_ai.validate.clean_narrative`; escaped again here.
     narrative: NotRequired[str]
     focus: NotRequired[str]
@@ -246,6 +250,18 @@ header+section{margin-top:0}
 .xlabels.ends span{flex:none}
 .key.tick{height:2px;width:12px;vertical-align:middle;background:var(--muted)}
 .key.fill{background:var(--accent)}
+.recap{display:flex;flex-wrap:wrap;gap:12px 36px;align-items:flex-end;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.recap b{display:block;font-size:28px;font-weight:700;line-height:1.1}
+.recap li:first-child b{font-size:42px;letter-spacing:-.02em}
+.recap .all b{color:var(--muted)}
+.recap small{display:block;font-size:12px}
+.share{height:8px;border-radius:4px;background:var(--track);overflow:hidden;margin:5px 0 3px}
+.share i{display:block;height:100%;background:var(--accent)}
+.row2{display:flex;gap:12px;align-items:baseline;min-width:0}
+.row2 .meta{flex:none}
+.col i.rest{background:var(--track);border:1px solid var(--muted);border-bottom:0;margin-bottom:2px}
+.col i.flat{border-radius:0}
+.key.rest{background:var(--track);border:1px solid var(--muted)}
 .bars li{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) 3em;gap:10px;align-items:center;padding:4px 0}
 .bars i{display:block;height:10px;border-start-end-radius:4px;border-end-end-radius:4px;background:var(--accent)}
 .scroll{overflow-x:auto}
@@ -335,6 +351,22 @@ def _rows(block: dict[str, Any], key: str = "rows") -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _quarter_data(value: Any) -> dict[str, Any] | None:
+    """The page's quarter when all of it is there, else None."""
+    if not isinstance(value, dict):
+        return None
+    before = value.get("before")
+    whole = (
+        _int(value.get("year"))
+        and _int(value.get("number"))
+        and _date(value.get("first"))
+        and _date(value.get("last"))
+        and isinstance(before, list)
+        and len(before) == 2
+    )
+    return value if whole else None
+
+
 class _Page:
     """What every block needs to draw itself: the language and the day."""
 
@@ -342,6 +374,7 @@ class _Page:
         self.locale = words.locale_of(dash.get("locale"))
         self.today = _date(dash.get("today")) or date.today()
         self.mine = dash.get("kind") == "mine"
+        self.quarter = _quarter_data(dash.get("quarter"))
         self._ids = 0
 
     def new_id(self) -> str:
@@ -357,6 +390,15 @@ class _Page:
 
     def day(self, value: date) -> str:
         return escape(words.day(self.locale, value, self.today))
+
+    def quarter_name(self, *, before: bool = False, short: bool = False) -> str:
+        """The page's quarter, or the one before it, in plain words ("" on any other page)."""
+        if self.quarter is None:
+            return ""
+        year, number = (
+            self.quarter["before"] if before else (self.quarter["year"], self.quarter["number"])
+        )
+        return words.quarter(self.locale, year, number, short=short)
 
     def status(self, name: str) -> str:
         return self.say(f"status_{name}") if name in STATUSES else _t(name, 20)
@@ -995,6 +1037,174 @@ def _headline(page: _Page, block: dict[str, Any]) -> str:
     return f"<section>{''.join(lines)}</section>"
 
 
+# -- a look back at a quarter (MIP-661) ------------------------------------------------------------
+
+
+def _recap(page: _Page, block: dict[str, Any]) -> str:
+    """What was finished, the biggest things first; the count of everything comes last, in grey."""
+    before = page.quarter_name(before=True, short=True)
+
+    def figure(key: str, css: str, extra: str = "") -> str:
+        now, then = _int(block.get(key)), _int(block.get(f"{key}_before"))
+        judged = not css
+        mark = "▲ " if now > then else "▼ " if now < then else ""
+        tone = "good" if judged and now > then else "quiet"
+        lead = f'<span aria-hidden="true">{mark}</span>' if judged else ""
+        compared = f'<small class="{tone}">{lead}{_t(before)}: {then}{extra}</small>'
+        return f"<li{css}><b>{now}</b>{page.say(f'rec_{key}', n=now)}{compared}</li>"
+
+    by_ai, grey = _int(block.get("by_ai")), ' class="all"'
+    extra = f" · {page.say('by_ai', n=by_ai)}" if by_ai else ""
+    return (
+        f'<section><ul class="recap">{figure("milestones", "")}{figure("large", "")}'
+        f"{figure('closed', grey, extra)}</ul></section>"
+    )
+
+
+def _with_more(
+    page: _Page, rows: list[Any], count: int, shown: int, line: Any, css: str = "rows"
+) -> str:
+    """The first `shown` rows, the rest that are on the page behind "+N more"."""
+    list_id = page.new_id()
+    items = [line(r, _row_hooks(page, r, i, {})) for i, r in enumerate(rows)]
+    first, held = items[:shown], items[shown:]
+    if count > len(first):
+        hook = _more_hook(page, list_id) if held else ""
+        first.append(f'<li class="meta"{hook}>{page.say("more", n=count - len(first))}</li>')
+    if held:
+        first.append(_held(page, held, count - len(items)))
+    return f'<ul class="{css}" id="{list_id}">{"".join(first)}</ul>'
+
+
+def _named_rows(block: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+    rows = [r for r in _rows(block) if isinstance(r, dict) and row_text(r)]
+    return rows, max(_int(block.get("count")), len(rows))
+
+
+def _won(page: _Page, block: dict[str, Any]) -> str:
+    """The milestones finished in the quarter. On a personal page each says how much of it was
+    the member's own work."""
+    mine = bool(block.get("mine"))
+    head = page.head(block, "sec_won_mine" if mine else "sec_won")
+    rows, count = _named_rows(block)
+    if not count:
+        return _section(page, head, f'<p class="meta">{page.say("none_won")}</p>')
+
+    def line(row: dict[str, Any], hooks: str) -> str:
+        total, bar = _int(row.get("total")), ""
+        facts = []
+        if mine and total:
+            did = min(_int(row.get("mine")), total)
+            facts.append(page.say("you_did", mine=did, total=total))
+            bar = (
+                f'<div class="share" aria-hidden="true">'
+                f'<i style="width:{100 * did / total:.1f}%"></i></div>'
+            )
+        elif total:
+            facts.append(page.say("work_total", n=total))
+        facts.append(page.say("weeks", n=_int(row.get("weeks")) or 1))
+        if (closed_on := _date(row.get("closed_on"))) is not None:
+            when = words.day(page.locale, closed_on, page.today)
+            facts.append(page.say("done_on", date=when))
+        return f'<li{hooks}>{_named(row)}{bar}<p class="meta">{" · ".join(facts)}</p></li>'
+
+    return _section(page, head, _with_more(page, rows, count, MAX_WON_ROWS, line))
+
+
+def _weeks(page: _Page, block: dict[str, Any]) -> str:
+    """A column a week, the large tasks at the bottom in colour."""
+    points = [p for p in _rows(block, "points") if isinstance(p, dict)][-MAX_SERIES:]
+    pairs = [(_int(p.get("large")), _int(p.get("other"))) for p in points]
+    top = max((large + other for large, other in pairs), default=0)
+    head = page.head(block, "sec_weeks")
+    if not top:
+        return _section(page, head, f'<p class="meta">{page.say("nothing_closed")}</p>')
+    columns = []
+    said = []
+    for point, (large, other) in zip(points, pairs):
+        label = _point_label(page, point.get("label"), "week")
+        tip = page.say("week_tip", date="{date}", large=large, other=other).replace("{date}", label)
+        said.append(tip)
+        total = f"<b>{large + other}</b>" if large + other else ""
+        rest = f'<i class="rest" style="height:{other / top * 80:.1f}%"></i>' if other else ""
+        flat = ' class="flat"' if other else ""
+        big = f'<i{flat} style="height:{large / top * 80:.1f}%"></i>' if large else ""
+        columns.append(f'<div class="col"{_tip(tip)}>{total}{rest}{big}</div>')
+    ends = [_point_label(page, points[0].get("label"), "week")]
+    if len(points) > 1:
+        ends.append(_point_label(page, points[-1].get("label"), "week"))
+    chart = (
+        f'<div class="chart" role="img" aria-label="{"; ".join(said)}" data-gd-tips>'
+        f"{''.join(columns)}</div>"
+        f'<div class="xlabels ends">{"".join(f"<span>{e}</span>" for e in ends)}</div>'
+        f'<ul class="legend"><li><span class="key fill"></span>{page.say("large")}</li>'
+        f'<li><span class="key rest"></span>{page.say("other")}</li></ul>'
+    )
+    return _section(page, head, chart)
+
+
+def _large(page: _Page, block: dict[str, Any]) -> str:
+    rows, count = _named_rows(block)
+    if not count:
+        return ""
+    said_in = report_words.Words(page.locale)
+
+    def line(row: dict[str, Any], hooks: str) -> str:
+        effort = _t(said_in.value("effort", row.get("effort") or ""), 20)
+        return f'<li class="row2"{hooks}>{_named(row)}<span class="meta">{effort}</span></li>'
+
+    head = page.head(block, "sec_large_mine" if block.get("mine") else "sec_large")
+    return _section(page, head, _with_more(page, rows, count, MAX_LARGE_ROWS, line))
+
+
+def _projects(page: _Page, block: dict[str, Any]) -> str:
+    rows = [r for r in _rows(block) if isinstance(r, dict) and row_text(r)]
+    if not rows:
+        return ""
+    keys = ("milestones", "large", "closed")
+    table = _table(
+        page,
+        {
+            "columns": [
+                page.plain(k) for k in ("col_project", "col_milestones", "col_large", "col_all")
+            ],
+            "rows": [[r, *(str(_int(r.get(k))) for k in keys)] for r in rows],
+            "heading": page.plain("sec_projects"),
+        },
+    )
+    more = _int(block.get("more"))
+    foot = f'<p class="meta">{page.say("more", n=more)}</p>' if more else ""
+    return table.removesuffix("</section>") + foot + "</section>"
+
+
+def _missed(page: _Page, block: dict[str, Any]) -> str:
+    """What was due in the quarter and is not finished: milestones first, then tasks."""
+    rows, count = _named_rows(block)
+    if not count or page.quarter is None:
+        return ""
+
+    def line(row: dict[str, Any], hooks: str) -> str:
+        facts, late = [], ""
+        if (due := _date(row.get("due"))) is not None:
+            late = " warn" if due < page.today else ""
+            facts.append(page.say("due", date=words.day(page.locale, due, page.today)))
+        if total := _int(row.get("total")):
+            facts.append(page.say("done_of", done=_int(row.get("done")), total=total))
+        elif row.get("status") in STATUSES:
+            facts.append(page.status(str(row["status"])))
+        meta = f'<span class="meta{late}">{" · ".join(facts)}</span>'
+        return f'<li class="row2"{hooks}>{_named(row)}{meta}</li>'
+
+    heading = page.plain("sec_missed", quarter=page.quarter_name(short=True))
+    head = page.head({"heading": heading}, "")
+    return _section(page, head, _with_more(page, rows, count, MAX_LARGE_ROWS, line))
+
+
+def _no_effort(page: _Page, block: dict[str, Any]) -> str:
+    count = _int(block.get("count"))
+    return f'<p class="note">{page.say("no_effort", n=count)}</p>' if count else ""
+
+
 # -- plain blocks ----------------------------------------------------------------------------------
 
 
@@ -1036,7 +1246,11 @@ def _done(page: _Page, block: dict[str, Any]) -> str:
         items += _held(page, extra, count - len(shown) - len(held))
     said = ""
     if days := _int(block.get("days")):
-        said = f'<p class="big">{page.say("closed_in_days", n=count, days=days)}</p>'
+        if page.quarter:
+            line = page.say("closed_in_quarter", n=count, quarter=page.quarter_name())
+        else:
+            line = page.say("closed_in_days", n=count, days=days)
+        said = f'<p class="big">{line}</p>'
     body = f'{said}<ul class="rows" id="{list_id}">{items}</ul>'
     return _section(page, page.head(block, "sec_done"), body)
 
@@ -1114,11 +1328,18 @@ _DRAW = {
     "table": _table,
     "list": _list,
     "text": _text_block,
+    "recap": _recap,
+    "won": _won,
+    "weeks": _weeks,
+    "large": _large,
+    "projects": _projects,
+    "missed": _missed,
+    "no_effort": _no_effort,
 }
 # Narrow enough to sit two abreast on a wide pane. A block marked `wide`, or whose heading is "" (a
 # bar that belongs to the one above), keeps the full width.
-_HALF = ("status", "trend", "workload", "done", "bars", "list")
-_LEADS = ("hero", "headline", "numbers")
+_HALF = ("status", "trend", "workload", "done", "bars", "list", "large", "projects", "missed")
+_LEADS = ("hero", "headline", "numbers", "recap")
 
 
 def _blocks_from_numbers(dash: Dashboard) -> list[dict[str, Any]]:
@@ -1147,6 +1368,36 @@ def _summary_line(narrative: str) -> str:
     return _t(joint.join(sentences[:2]), 320)
 
 
+def _quarter_heading(page: _Page, kind: Any, eyebrow: str, heading: str) -> tuple[str, str, str]:
+    """`(eyebrow, heading, line under it)` of a page about a calendar quarter. A personal page is
+    named by its quarter; a project's or milestone's keeps its own name."""
+    q = page.quarter or {}
+    first, last = _date(q["first"]) or page.today, _date(q["last"]) or page.today
+    running = bool(q.get("running"))
+    name = page.quarter_name()
+    if running:
+        name, last = page.plain("quarter_so_far", quarter=name), page.today
+    # The quarter's name has the year already, so its dates go without one.
+    dates = page.plain(
+        "date_range",
+        start=words.day(page.locale, first),
+        end=words.day(page.locale, last),
+    )
+    window = f"{name} · {dates}"
+    facts = []
+    if kind in ("mine", "project"):
+        key = "compared_part" if running else "compared"
+        facts.append(page.say(key, quarter=page.quarter_name(before=True)))
+    facts.append(page.say("as_of", date=words.day(page.locale, page.today, page.today)))
+    if kind == "mine":
+        eyebrow = f'<p class="eyebrow">{page.say("title_mine")}</p>'
+        heading = window
+        facts[0] = facts[0][:1].upper() + facts[0][1:]
+    else:
+        facts.insert(0, _t(window))
+    return eyebrow, heading, " · ".join(facts)
+
+
 def _heading(page: _Page, dash: Dashboard, title: str, subtitle: str) -> str:
     kind, name = dash.get("kind"), dash.get("name")
     eyebrow, heading = "", title
@@ -1156,6 +1407,12 @@ def _heading(page: _Page, dash: Dashboard, title: str, subtitle: str) -> str:
     elif kind == "mine" and dash.get("today"):
         heading = page.plain("title_mine")
     under = _t(subtitle, 200)
+    if page.quarter is not None:
+        eyebrow, heading, under = _quarter_heading(page, kind, eyebrow, heading)
+        return (
+            f"<header>{eyebrow}<h1>{_link(_t(heading, 200), dash.get('subject'))}</h1>"
+            f'<p class="sub">{under}</p></header>'
+        )
     if kind in ("milestone", "project", "mine") and dash.get("days") and dash.get("today"):
         under = page.say("last_days", n=dash["days"]) + " · "
         under += page.say("as_of", date=words.day(page.locale, page.today, page.today))

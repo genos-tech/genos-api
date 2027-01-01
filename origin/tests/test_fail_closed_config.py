@@ -624,12 +624,15 @@ _PUBLIC_DRF = {
     # APP_BROWSER_SIGNIN_ENABLED; throttled per IP. Start needs an app on the fixed list, the
     # page's two calls the browser's own cookie, the exchange a one-time code and its secret.
     "api/v2/oauth/app/<str:provider_name>/start/",
+    "api/v2/oauth/app/return-address/",
     "api/v2/oauth/app/pending/",
     "api/v2/oauth/app/decision/",
     "api/v2/oauth/app/exchange/",
     # MIP-3484: the phone app's session. Each answers 404 until APP_SESSION_ENABLED, refuses a
     # browser, and is throttled per IP. The sign-ins are the web's checks with another last step;
     # for renew and end the renewal token is the credential.
+    # The pass that came with the call is the permission, for one person and one call.
+    "api/v2/app/push/ring/",
     "api/v2/app/session/password/",
     "api/v2/app/session/mfa/",
     "api/v2/app/session/passkey/options/",

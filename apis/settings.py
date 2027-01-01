@@ -599,6 +599,7 @@ REST_FRAMEWORK = {
         "agent_summary": os.environ.get("THROTTLE_AGENT_SUMMARY", "60/min"),
         "agent_undo": os.environ.get("THROTTLE_AGENT_UNDO", "30/min"),
         "export": os.environ.get("THROTTLE_EXPORT", "5/hour"),
+        "task_export": os.environ.get("THROTTLE_TASK_EXPORT", "5/hour"),
         "automation_dry_run": os.environ.get("THROTTLE_AUTOMATION_DRY_RUN", "30/min"),
         # In addresses, not requests: one request can carry 50.
         "invite": os.environ.get("THROTTLE_INVITE", "200/hour"),
@@ -1781,6 +1782,8 @@ SEARCH_ENGINE = {
     #   - `upload_max_mb`: per-file attachment size ceiling. Never above
     #     `upload_limits.ABSOLUTE_MAX_UPLOAD_BYTES`: the edge in front of
     #     the api caps the request body.
+    #   - `upload_total_mb`: everything one person has uploaded, together
+    #     (MIP-4075, Ken 2026-12-27; `services/stored_files.py`).
     # A limit value of `None` (or a missing key) means unlimited.
     # All dimensions are LIVE. Tune per environment without a deploy
     # via the TIER_QUOTAS_JSON env override below; canonical rationale
@@ -1816,6 +1819,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": 50,
             "message_retention_days": 180,
             "upload_max_mb": 5,
+            "upload_total_mb": 500,
             "agent_tool_level": "read",
             "max_effort": "low",  # = DEFAULT_EFFORT since api #204, so no felt change
             "auto_effort": False,
@@ -1825,6 +1829,9 @@ SEARCH_ENGINE = {
             "mcp_enabled": False,
             # Scheduled jobs and Genos reports are Core and up (MIP-1213), a reason to upgrade.
             "schedules_enabled": False,
+            # Minutes a month in the huddles this person starts, added up per person in them (MIP-4074, Ken
+            # 2026-12-27). 0 starts none (MIP-4071); joining one is on every plan. None = unlimited.
+            "huddle_minutes_month": 0,
             # Tier plan v2 (MIP-1960, decided 2026-11-22): webhook endpoints per TEAM and scheduled reports per
             # PERSON. New ones over the cap are refused; existing ones are kept. None = unlimited.
             "webhooks_max": 0,
@@ -1902,6 +1909,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": 200,
             "message_retention_days": 365,
             "upload_max_mb": 25,
+            "upload_total_mb": 5_120,
             "agent_tool_level": "act",
             "max_effort": "medium",
             "auto_effort": False,
@@ -1910,6 +1918,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_minutes_month": 800,
             "webhooks_max": 3,
             "schedules_max": 5,
             "mcp_calls_per_min": 60,
@@ -1932,6 +1941,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": 500,
             "message_retention_days": None,  # unlimited from pro up
             "upload_max_mb": 50,
+            "upload_total_mb": 10_240,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
@@ -1940,6 +1950,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_minutes_month": 1500,
             "webhooks_max": 10,
             "schedules_max": 20,
             "mcp_calls_per_min": 120,
@@ -1963,6 +1974,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": None,
             "message_retention_days": None,  # unlimited from pro up
             "upload_max_mb": 95,
+            "upload_total_mb": 20_480,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
@@ -1971,6 +1983,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_minutes_month": 3000,
             "webhooks_max": 25,
             "schedules_max": 20,
             "mcp_calls_per_min": 240,
@@ -1993,6 +2006,7 @@ SEARCH_ENGINE = {
             "note_create_monthly": None,
             "message_retention_days": None,
             "upload_max_mb": 95,
+            "upload_total_mb": 20_480,
             "agent_tool_level": "organize",
             "max_effort": "high",
             "auto_effort": True,
@@ -2001,6 +2015,7 @@ SEARCH_ENGINE = {
             "integrations": ["web", "google_calendar", "github"],
             "mcp_enabled": True,
             "schedules_enabled": True,
+            "huddle_minutes_month": 3000,
             "webhooks_max": None,
             "schedules_max": 20,
             "mcp_calls_per_min": None,
@@ -2803,6 +2818,17 @@ PASSKEYS_ENABLED = _env_on("PASSKEYS_ENABLED")
 # `/api/v2/oauth/app/` route then answers 404 and the web sign-in is what it was. The only setting;
 # the apps and their return addresses are a fixed list in `services/app_signin.py`.
 APP_BROWSER_SIGNIN_ENABLED = _env_on("APP_BROWSER_SIGNIN_ENABLED")
+# The Mac app's return over https, through Apple's own sign-in window (MIP-4061):
+# "" (off): the app's own address form, as before.
+# "on": the https address is also accepted, and offered to the Mac app.
+# "required": as "on", and a browser on a Mac is no longer sent back to the app's own address form,
+#   so an older Mac app is told to update. Windows and Linux are not affected.
+# Any other value is off.
+APP_SIGNIN_MAC_RETURN = os.environ.get("APP_SIGNIN_MAC_RETURN", "").strip().lower()
+# The same for the phone app, on its own (MIP-4112). "required" refuses the phone app's own address
+# form in every browser: an app that cannot use https (iOS before 17.4, or an older build) is told
+# to update.
+APP_SIGNIN_PHONE_RETURN = os.environ.get("APP_SIGNIN_PHONE_RETURN", "").strip().lower()
 # Chat drafts from connected apps (MIP-3525). Off until CHAT_DRAFTS_ENABLED: the draft routes
 # answer 404 and the runtime config does not name the feature. Erasing runs either way.
 CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
@@ -2810,6 +2836,20 @@ CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
 # REPORT_AND_BLOCK_ENABLED: every route of it then answers 404 and the runtime config does not name
 # the feature. The nightly clean-up and account deletion run either way.
 REPORT_AND_BLOCK_ENABLED = _env_on("REPORT_AND_BLOCK_ENABLED")
+# Repeating project tasks (MIP-4105). Off until TASK_REPEATS_ENABLED: the repeat routes answer 404,
+# no task payload names a repeat, the runtime config does not name the feature and the tick makes no
+# task. Read by the web service and by `schedule-tick`; set both.
+TASK_REPEATS_ENABLED = _env_on("TASK_REPEATS_ENABLED")
+# The hint under the title of a new task that a very similar task exists (MIP-4098). Off until
+# TASK_TITLE_HINT_ENABLED: its route answers 404 and the runtime config does not name it.
+TASK_TITLE_HINT_ENABLED = _env_on("TASK_TITLE_HINT_ENABLED")
+# The weekly tidy report (MIP-4097). Off until TIDY_REPORT_ENABLED: the report is not offered or
+# listed, "not the same" answers 404 and the runtime config does not name the feature. Read by the
+# web service and by `schedule-tick`; set both.
+TIDY_REPORT_ENABLED = _env_on("TIDY_REPORT_ENABLED")
+# From this score (0 to 1) two tasks with like meaning values in the search index count as the same
+# work. 0 = compare words only. Choose it with `manage.py measure_tidy_pairs`.
+TIDY_MEANING_MIN_SCORE = float(os.environ.get("TIDY_MEANING_MIN_SCORE") or 0)
 # A report with one of these reasons (`ReportReason`) goes to Genos support at once, not to the
 # team's owner and editors: threats and sexual content (MIP-3629). Not an environment variable.
 REPORT_REASONS_TO_SUPPORT = ("hate", "sexual")
@@ -3305,46 +3345,9 @@ def _huddle_number(
     raise ImproperlyConfigured(f"{name} must be a whole number from {least} to {most}.")
 
 
-def _huddle_minutes_by_plan(value: str, *, name: str, enabled: bool) -> dict[str, int]:
-    """`free=60,core=3000` as `{"free": 60, "core": 3000}`. Empty is none, and with huddles on
-    anything else refuses the start, both as in `_huddle_number`."""
-    minutes: dict[str, int] = {}
-    for part in filter(None, (part.strip() for part in value.split(","))):
-        plan, _, number = (piece.strip() for piece in part.partition("="))
-        number_ok = number.isascii() and number.isdigit() and len(number) <= 9
-        if plan not in _quota_tiers or plan in minutes or not number_ok:
-            if not enabled:
-                return {}
-            from django.core.exceptions import ImproperlyConfigured
-
-            raise ImproperlyConfigured(
-                f"{name} must look like free=60,core=3000: whole numbers, each plan at most once, "
-                f"from {', '.join(sorted(_quota_tiers))}."
-            )
-        minutes[plan] = int(number)
-    return minutes
-
-
-# Minutes a team's huddles may use in a calendar month (UTC), added up per person: four people for
-# ten minutes is 40. A PLACEHOLDER until the number is decided. Reached: nobody new gets in. 0 lets
-# nobody in and ends what runs.
-HUDDLES_TEAM_MONTHLY_MINUTES = _huddle_number(
-    os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES", ""),
-    3000,
-    name="HUDDLES_TEAM_MONTHLY_MINUTES",
-    enabled=HUDDLES_ENABLED,
-    least=0,
-    most=1_000_000_000,
-)
-# The plans whose teams get another number: "free=60,core=3000". 0 is a plan without huddles. Empty,
-# or a plan that is not named: the number above. The plan is `quota.get_team_tier`.
-HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN = _huddle_minutes_by_plan(
-    os.environ.get("HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN", ""),
-    name="HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN",
-    enabled=HUDDLES_ENABLED,
-)
-# The minutes of all teams together in a month. Reached: nobody new gets in, whatever their team has
-# left. 0 as above.
+# Minutes of all huddles together in a calendar month (UTC), added up per person: four people for ten
+# minutes is 40. Reached: nobody new gets in, whatever the person who started has left
+# (`huddle_minutes_month` in TIER_QUOTAS). 0 lets nobody in and ends what runs.
 HUDDLES_TOTAL_MONTHLY_MINUTES = _huddle_number(
     os.environ.get("HUDDLES_TOTAL_MONTHLY_MINUTES", ""),
     5000,
@@ -3363,8 +3366,8 @@ HUDDLES_WARN_AT_PERCENT = _huddle_number(
     most=100,
 )
 # When running calls end (`services/huddle_repair`, on the reminder-tick service, which needs the
-# same values): when a team has used this much of its monthly minutes, or all teams together of the
-# total, in percent. Above 100, so that a call is not cut on the exact minute. Less would end calls
+# same values): when who started them has used this much of their monthly minutes, or all huddles
+# together of the total, in percent. Above 100, so that a call is not cut on the exact minute. Less would end calls
 # that people may still join.
 HUDDLES_END_CALLS_AT_PERCENT = _huddle_number(
     os.environ.get("HUDDLES_END_CALLS_AT_PERCENT", ""),

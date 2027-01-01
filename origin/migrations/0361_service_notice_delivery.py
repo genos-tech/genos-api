@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("origin", "0354_app_push_device_calls"),
+        ("origin", "0360_task_not_same_mip4097"),
     ]
 
     operations = [

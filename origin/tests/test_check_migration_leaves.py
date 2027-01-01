@@ -276,6 +276,16 @@ class PostStatusTests(TestCase):
         self.assertIn("state=failure", call)
         self.assertIn("description=CONFLICT in origin: 2 leaf migrations (a, b)", call)
 
+    def test_a_migration_a_person_must_look_at_is_green_and_says_so(self):
+        call = self.post(0, "origin: a\nLOOK: origin/migrations/0360_x.py runs RunPython: a person")
+        self.assertIn("state=success", call)
+        self.assertIn("description=LOOK: 0360_x.py runs RunPython", call)
+
+    def test_a_breaking_migration_is_named_in_the_description(self):
+        call = self.post(1, "origin: a\nBREAKS LIVE: origin/migrations/0360_x.py drops it.")
+        self.assertIn("state=failure", call)
+        self.assertIn("description=BREAKS LIVE: 0360_x.py drops it.", call)
+
     def test_any_other_exit_is_error_never_success(self):
         for code in (2, 127, 255):
             self.assertIn("state=error", self.post(code), code)
@@ -323,6 +333,8 @@ class RetestOpenPrsTests(TestCase):
         (self.clone / "scripts").mkdir()
         for name in (
             "check_migration_leaves.py",
+            "check_migration_compat.py",
+            "run_migration_checks.sh",
             "post_migration_status.sh",
             "retest_migration_prs.sh",
         ):
@@ -386,6 +398,24 @@ class RetestOpenPrsTests(TestCase):
         b = self.open_pr(7, "0004_b", ["0003_a"])
         calls, out = self.retest(f"7 {b} true\n")
         self.assertIn("state=success", calls[0], out)
+
+    def test_a_pr_that_would_break_the_live_version_stays_red_after_a_retest(self):
+        # A retest that ran the leaf check alone would post it green (MIP-4089).
+        removal = 'migrations.RemoveField(model_name="task", name="note")'
+        git(self.clone, "checkout", "-q", "-b", "pr9", "main")
+        (self.clone / "origin" / "migrations" / "0003_drop.py").write_text(
+            migration(["0002_a"]).replace("operations = []", f"operations = [{removal}]")
+        )
+        git(self.clone, "add", "-A")
+        git(self.clone, "commit", "-qm", "pr 9")
+        sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.clone, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        git(self.clone, "push", "-q", "origin", "HEAD:refs/pull/9/head")
+        git(self.clone, "checkout", "-q", "main")
+        calls, out = self.retest(f"9 {sha} true\n")
+        self.assertIn("state=failure", calls[0], out)
+        self.assertIn("description=BREAKS LIVE: 0003_drop.py removes column task.note", calls[0])
 
     def test_each_open_pr_gets_its_own_status(self):
         b = self.open_pr(7, "0003_b", ["0002_a"])
@@ -463,6 +493,16 @@ class WorkflowTextTests(TestCase):
 
     def test_the_retest_checks_out_full_history_to_merge_a_pr_head(self):
         self.assertIn("fetch-depth: 0", self.job("retest"))
+
+    def test_the_check_and_the_retest_run_both_migration_checks(self):
+        check = self.job("check")
+        self.assertIn("run_migration_checks.sh . 'HEAD^1'", check)
+        self.assertIn("fetch-depth: 2", check)  # without its base, nothing counts as new
+        retest = (SCRIPTS / "retest_migration_prs.sh").read_text()
+        self.assertIn('run_migration_checks.sh "$work" HEAD', retest)
+        both = (SCRIPTS / "run_migration_checks.sh").read_text()
+        self.assertIn("check_migration_leaves.py", both)
+        self.assertIn("check_migration_compat.py", both)
 
     def test_the_check_saves_its_result_even_when_it_fails(self):
         check = self.job("check")

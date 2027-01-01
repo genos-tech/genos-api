@@ -648,6 +648,10 @@ REGISTRY = {
         "the signed pass of one notification to one registered phone: writes one message as its "
         "person, through chat_messages.send_message; ends with the registration"
     ),
+    "origin.views.common.app_push_views.AppPushRingView": public(
+        "the signed pass of one call to one registered phone, for two minutes: says whether it still "
+        "rings, or declines it as its person; ends with the registration"
+    ),
     "origin.views.common.app_session_views.AppSessionRenewView": public(
         "the renewal token is the credential; works once, a used one ends the session"
     ),
@@ -682,6 +686,9 @@ REGISTRY = {
     "origin.views.common.app_signin_views.AppSignInStartView": public(
         "starts a sign-in for an app on a fixed list; needs its PKCE challenge or a signed ticket; "
         "throttled per IP"
+    ),
+    "origin.views.common.app_signin_views.AppSignInReturnAddressView": public(
+        "one fixed address or null, the same for everyone (MIP-4061); throttled per IP"
     ),
     "origin.views.common.app_signin_views.AppSignInPendingView": public(
         "what this browser is asked: named by its own httpOnly cookie; same-site only; throttled"
@@ -1038,6 +1045,9 @@ REGISTRY = {
     "origin.views.task.task_activity_views.TaskVelocityView": checked("task_reader_pairs"),
     "origin.views.task.task_change_reads_views.TaskChangeReadsView": checked("can_access_task"),
     "origin.views.task.task_presence_views.TaskAgentPresenceView": checked("readable_tasks_q"),
+    "origin.views.task.task_repeat_views.TaskRepeatView": checked("can_access_task"),
+    "origin.views.task.task_title_hint_views.TaskTitleHintView": checked("is_project_member"),
+    "origin.views.task.tidy_views.TaskNotSameView": checked("can_access_task"),
     # views.task.task_delivery_views
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
         "only the caller's own open questions (decider = request.user)"
@@ -1050,6 +1060,7 @@ REGISTRY = {
     ),
     "origin.views.task.task_delivery_views.TaskDeliveryListView": checked("can_access_task"),
     # views.task.task_progress_views (MIP-1365): project membership, not can_access_task
+    "origin.views.task.task_export_views.TaskExportView": checked("is_project_member"),
     "origin.views.task.task_import_views.TaskImportPreviewView": checked("is_project_member"),
     "origin.views.task.task_import_views.TaskImportRunsView": checked("is_project_member"),
     "origin.views.task.task_import_views.TaskImportUndoView": checked("is_project_member"),
@@ -1065,7 +1076,7 @@ REGISTRY = {
     "origin.views.task.task_views.ChildTaskView": checked("is_project_member"),
     "origin.views.task.task_views.GetMyAssignedTasksView": checked("is_team_member"),
     "origin.views.task.task_views.GetProjectTasksView": checked("is_project_member"),
-    "origin.views.task.task_views.GetTaskByThreadIdView": checked("can_access_task"),
+    "origin.views.task.task_views.GetTaskByThreadIdView": checked("readable_tasks_q"),
     "origin.views.task.task_views.GetTaskView": checked("can_access_task"),
     "origin.views.task.task_views.GetTeamTasksPageView": checked("require_team_member_or_response"),
     "origin.views.task.task_views.GetTeamTasksView": checked("require_team_member_or_response"),

@@ -52,12 +52,10 @@ messaging and editor collaboration live in the sibling
 | `HUDDLES_ENABLED`       | —        | Calls in chats (MIP-3530). Off (the default): every huddle route answers 404 and nothing calls LiveKit. `reminder-tick` needs it and the three below too, with the same values: it checks the open calls against LiveKit about once a minute (MIP-3531). |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | with the above | The media server, hosted or our own: its `wss://` address, and the key pair that signs join tokens and its webhooks (`POST /api/v3/huddles/webhook/`). Outside DEBUG the address must be encrypted and the secret at least 32 characters. One LiveKit project (key pair) per environment: a `huddle-…` room this database does not know is closed. |
 | `HUDDLES_ONLY_TEAMS`    | —        | A pilot (MIP-3703): team ids (UUIDs), comma separated. Set, only those teams have huddles, and only their members and owners: everyone else gets 404 from join, Stay and the live list, and so does a chat of another team. A guest from another team gets 404 too. Empty or unset: every team. Any other value that is not a list of ids refuses the start. backend-django only; the webhook and `reminder-tick` are not limited, so end the calls before turning huddles off. |
-| `HUDDLES_TEAM_MONTHLY_MINUTES` | no | Minutes a team's huddles may use a calendar month (UTC), added up per person. Reached: nobody new gets in. Default 3000, a placeholder. |
-| `HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN` | no | Another number for the teams of a plan: `free=60,core=3000`. 0 is a plan without huddles; a plan not named has the number above. Default empty. |
-| `HUDDLES_TOTAL_MONTHLY_MINUTES` | no | Minutes of all teams together in that month. Reached: nobody new gets in, whatever their team has left. Default 5000. |
+| `HUDDLES_TOTAL_MONTHLY_MINUTES` | no | Minutes of all huddles together in a calendar month (UTC), added up per person in them. Reached: nobody new gets in, whatever anybody has left. Default 5000. The minutes of a person are not a variable: `huddle_minutes_month` of each plan in `TIER_QUOTAS` (`apis/settings.py`; Free 0, Core 800, Pro 1500, Max and Enterprise 3000) limits the huddles that person starts, in all their teams (MIP-4074). `HUDDLES_TEAM_MONTHLY_MINUTES` and `HUDDLES_TEAM_MONTHLY_MINUTES_BY_PLAN` are not read any more; delete them. |
 | `HUDDLES_WARN_AT_PERCENT` | no | An ops alert goes out, once a month, when this much of that total is used, in percent (1 to 100). Default 80. |
-| `HUDDLES_END_CALLS_AT_PERCENT` | no | The running calls of a team end when it has used this much of its minutes, and all calls when the total is, in percent (100 to 1000). Default 110. |
-| `HUDDLES_MAX_CALL_HOURS` | no | A call ends after this many hours (1 to 720). Default 12. `reminder-tick` ends the calls and raises the alert, so it needs the same values of these six; empty is the default. |
+| `HUDDLES_END_CALLS_AT_PERCENT` | no | The running calls a person started end when they have used this much of their minutes, and all calls when the total is, in percent (100 to 1000). Default 110. |
+| `HUDDLES_MAX_CALL_HOURS` | no | A call ends after this many hours (1 to 720). Default 12. `reminder-tick` ends the calls and raises the alert, so it needs the same values of these four, and of `TIER_QUOTAS_JSON` if that is set; empty is the default. |
 | `OPENSEARCH_HOST` / `OPENSEARCH_PORT` / `OPENSEARCH_INDEX` | — | Search engine. The index defaults to `knowledge_chunks_v1`. |
 | `OPENSEARCH_ALIAS`      | —        | The alias the app queries (default `knowledge_chunks_current`). Unset, it follows the index: any `knowledge_chunks_v<N>` keeps the shared alias (a version bump re-points it), any other name gets `<index>_current`. Set it only to choose an alias name yourself. See "Isolated search runs" below. |
 | `EMBEDDING_PROVIDER`    | —        | `openai` / `vertex` — selects the embedding backend.               |
@@ -133,6 +131,33 @@ you pass `--settings=...`, and prints one line to stderr saying so. Production s
 flags on, the schedule plan gate shut for Free users), so tests run on them fail in ways CI never
 sees. Every other command keeps `apis.settings`. A test run with live model/billing keys in the
 environment is refused; use `genos-platform/docker/dt.sh` (key-free).
+
+### Notifications: every case is in one list
+
+`origin/tests/fixtures/notification_cases.json` lists every notification of Genos: what happened, who
+did it, and what a person sees of it while they work in Genos, look at another window, have Genos
+closed, use the Mac app, have another team open, or hold their phone. "Nothing" has a written reason.
+Its `about` explains the fields. This repo owns it. genos-frontend, genos-desktop and genos-mobile keep
+a copy, run their own code against it, and their CI fails when the copy is old.
+
+`origin/tests/test_notification_cases.py` makes each event happen (`notification_events.py`), and
+compares what leaves the server with the list. What leaves is written to
+`notification_traffic.json`, which is what the web, Mac and phone tests are fed with.
+
+**A change to a notification, an Activity row or an Inbox item starts in the list.** A new category, a
+new kind of row, or a new place that sends something fails the tests until its cases are there:
+
+1. Add or change the case in the list: every person it can come from is a case of its own.
+2. A new case gets its event in `notification_events.py`.
+3. `UPDATE_NOTIFICATION_CASES=1 python manage.py test origin.tests.test_notification_cases` writes the
+   words and the traffic, never what should show. Read the diff.
+4. In genos-frontend, `npm run notification-cases -- ../genos-api` and
+   `UPDATE_NOTIFICATION_CASES=1 npx vitest run src/__tests__/notificationCases`: the page adds its own
+   words. Copy the list back here.
+5. Merge this repo first. Then `npm run notification-cases` in genos-frontend, genos-desktop and
+   genos-mobile, one pull request each.
+
+Fixed something that the list has under `today`? Delete that entry: it says what is still wrong.
 
 ### Re-recording the model-visible goldens (one command)
 

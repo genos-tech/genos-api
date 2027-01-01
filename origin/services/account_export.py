@@ -70,6 +70,8 @@ ROW_LIMITS = {
     "content_reports": 5000,
     "blocked_people": 2000,
     "allowed_words": 5000,
+    "task_repeats": 2000,  # MIP-4105
+    "tasks_not_the_same": 5000,  # MIP-4097
 }
 
 # Task-history fields whose old/new values are the person's own plain words or enum values. Any other
@@ -111,8 +113,10 @@ def _more_data(user) -> dict:
     from origin.models.common.security_event_models import SecurityEvent
     from origin.models.common.user_models import ConnectedAccount
     from origin.models.project.workspace_change_models import WorkspaceChange
+    from origin.models.task.repeat_models import TaskRepeat
     from origin.models.task.task_activity_models import TaskActivity
     from origin.models.task.task_models import TaskBodyAttachmentFact
+    from origin.models.task.tidy_models import TaskNotSame
     from origin.search_engine.models import AgentRun, AgentRunFeedback
     from origin.services import agent_calls
 
@@ -373,7 +377,10 @@ def _more_data(user) -> dict:
     )
 
     # The calls they were in (MIP-3530): when and in which chat, never who else was there.
-    from origin.models.chat.huddle_models import HuddleParticipant  # noqa: PLC0415
+    from origin.models.chat.huddle_models import (  # noqa: PLC0415
+        HuddleParticipant,
+        HuddleStarterUsage,
+    )
 
     huddles = _capped(
         "huddles",
@@ -385,10 +392,19 @@ def _more_data(user) -> dict:
             "huddle_id": str(p.huddle_id),
             "channel_id": str(p.huddle.channel_id),
             "team_id": str(p.huddle.team_id),
+            "started_by_you": p.huddle.starter_id == user.pk,
             "joined_at": _iso(p.joined_at),
             "left_at": _iso(p.left_at),
         },
     )
+
+    # What the calls they started used of their month (MIP-4074): one row; earlier months are not kept for long.
+    huddle_minutes_used = [
+        {"month": str(month), "seconds": seconds}
+        for month, seconds in HuddleStarterUsage.objects.filter(starter=user).values_list(
+            "month", "seconds"
+        )
+    ]
 
     # Their own reports and blocks (MIP-3627), and the words they allowed. Nothing here, in a set or
     # in a count, says that somebody else reported or blocked them.
@@ -430,6 +446,36 @@ def _more_data(user) -> dict:
         lambda w: {"team_id": str(w.team_id), "word": w.word, "created_at": _iso(w.created_at)},
     )
 
+    # The repeating tasks made in their name. The tasks themselves are in `tasks`.
+    task_repeats = _capped(
+        "task_repeats",
+        TaskRepeat.objects.filter(owner=user).order_by("-ts_created_at", "-pk"),
+        limits,
+        lambda r: {
+            "project_id": r.project_id,
+            "frequency": r.frequency,
+            "weekdays": r.weekdays,
+            "month_day": r.month_day,
+            "days_before": r.days_before,
+            "time_zone": r.time_zone,
+            "state": r.state,
+            "paused_reason": r.paused_reason,
+            "next_date": r.next_date.isoformat() if r.next_date else None,
+            "created_at": _iso(r.ts_created_at),
+        },
+    )
+
+    # The pairs of tasks they said are not the same work.
+    tasks_not_the_same = _capped(
+        "tasks_not_the_same",
+        TaskNotSame.objects.filter(said_by=user).order_by("-ts_created_at", "-pk"),
+        limits,
+        lambda p: {
+            "task_ids": [p.task_low_id, p.task_high_id],
+            "created_at": _iso(p.ts_created_at),
+        },
+    )
+
     data = {
         "ai_questions": ai_questions,
         "ai_feedback": ai_feedback,
@@ -447,10 +493,13 @@ def _more_data(user) -> dict:
         "skill_tags": skill_tags,
         "public_profile": public_profile,
         "huddles": huddles,
+        "huddle_minutes_used": huddle_minutes_used,
         "skill_reports": skill_reports,
         "content_reports": content_reports,
         "blocked_people": blocked_people,
         "allowed_words": allowed_words,
+        "task_repeats": task_repeats,
+        "tasks_not_the_same": tasks_not_the_same,
     }
     data["more_counts"] = {k: len(v) for k, v in data.items()}
     data["export_limits"] = limits

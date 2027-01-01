@@ -83,6 +83,7 @@ from origin.models.common.notification_models import NotificationPreference, Pus
 from origin.models.common.passkey_models import UserPasskey, WebAuthnUserHandle
 from origin.models.common.schedule_models import MemberSchedule, MemberScheduleSeed
 from origin.models.common.security_event_models import SecurityAction
+from origin.models.common.stored_file_models import StoredFile
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.trial_models import CoreTrial
 from origin.models.common.user_models import ConnectedAccount
@@ -218,14 +219,17 @@ def blocking_owned_teams(user) -> list[TeamMaster]:
     """Teams this user owns that OTHER active members still depend on.
 
     A team where they are the last one standing is not blocking — it
-    goes away with them.
+    goes away with them. So is a demo workspace whose only other members are
+    its seeded sample accounts, which nobody can sign in to (MIP-4162).
     """
+    from origin.services.team_purge import sample_teammates
+
     blocking = []
     for team in TeamMaster.objects.filter(owner=user, is_deleted=False):
-        others = (
-            TeamMembers.objects.filter(team=team, is_deleted=False).exclude(attendee=user).exists()
-        )
-        if others:
+        others = TeamMembers.objects.filter(team=team, is_deleted=False).exclude(attendee=user)
+        if team.is_demo:
+            others = others.exclude(pk__in=sample_teammates(team.team_id).values("pk"))
+        if others.exists():
             blocking.append(team)
     return blocking
 
@@ -355,6 +359,8 @@ def _delete_personal_data(user, closing_team_ids=()) -> None:
     PersonalChannelTag.objects.filter(user=user).delete()
     # Drafts not sent yet (MIP-3525): their own words, and no cascade on a soft delete.
     ChatDraft.objects.filter(user=user).delete()
+    # What they uploaded and is still shown to others stays; the note of whose it was does not (MIP-4075).
+    StoredFile.objects.filter(owner=user).update(owner=None)
     user.member_events.all().delete()  # what their AI apps opened (MIP-1143)
     user.agent_calls.all().delete()  # what their AI apps called (MIP-2006)
     purge_item_activity(user.pk)  # the per-day table (MIP-1084)
@@ -569,6 +575,7 @@ def delete_account(user) -> dict:
             # Their shares to other teams end with the team (MIP-2713), and so do their guests'
             # project seats and group chat memberships (MIP-3697).
             from origin.services.team_purge import (
+                queue_demo_workspace,
                 remove_guest_chats,
                 remove_guest_seats,
                 revoke_owned_grants,
@@ -578,6 +585,7 @@ def delete_account(user) -> dict:
                 revoke_owned_grants(team_id)
                 remove_guest_seats(team_id)
                 remove_guest_chats(team_id)
+                queue_demo_workspace(team_id)
             huddles.end_after_commit(team_id__in=list(solo_team_ids))
 
         # Memberships end, so the person stops appearing in member
@@ -700,6 +708,10 @@ def delete_account(user) -> dict:
         from origin.services.deleted_account_channel_owners import reassign_owned_channels
 
         reassign_owned_channels(user.pk)
+        # A repeating task goes on for the team; no cascade fires on a soft delete (MIP-4105).
+        from origin.services.task_repeats import hand_over_from
+
+        hand_over_from(user)
 
         # Identity erasure. The email must stay unique and unroutable.
         user.email = f"deleted-{uuid.uuid4().hex[:16]}@{DELETED_EMAIL_DOMAIN}"

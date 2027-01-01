@@ -43,6 +43,8 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.db import transaction
@@ -52,15 +54,19 @@ from rest_framework.exceptions import APIException, Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.services import agent_calls
 from origin.services.archive import archived_project_response
+from origin.services.custom_fields import parse_stored_date
+from origin.services.hidden_scope import project_hidden_from
 from origin.services.milestone_service import sync_backing_task
 from origin.services.project_statuses import custom_status_ref
 from origin.services.session_auth import SessionJWTAuthentication
-from origin.services.task_card_post import post_task_created_card
+from origin.services.task_collaborators import may_name_person
+from origin.services.task_create import CreateRefused, create_task, permit_create
 from origin.services.task_status_reason import (
     locked_status_change,
     post_status_change_comment,
@@ -80,7 +86,6 @@ from origin.views.public.permissions import (
 )
 from origin.views.utils.scope_guards import (
     can_access_task,
-    is_project_member,
     member_project_ids,
 )
 
@@ -235,6 +240,14 @@ def _team_required():
     )
 
 
+def _next_month_start() -> str:
+    """When a monthly limit starts over: the 1st of next month, 00:00 UTC, as ISO 8601. The month is
+    the one `quota.get_used_month` sums."""
+    first = timezone.now().astimezone(dt_timezone.utc).date().replace(day=1)
+    after = (first + timedelta(days=32)).replace(day=1)
+    return datetime(after.year, after.month, after.day, tzinfo=dt_timezone.utc).isoformat()
+
+
 def _serialize_project(p: ProjectMaster) -> dict:
     return {
         "id": p.project_id,
@@ -244,6 +257,16 @@ def _serialize_project(p: ProjectMaster) -> dict:
         "is_private": p.is_private,
         "created_at": p.ts_created_at,
     }
+
+
+def _may_assign(project: ProjectMaster, user_id: str) -> bool:
+    """May this person be the assignee of a task in `project`? The app's own bar (its members, or
+    its team's: `may_name_person`), for a person who exists and can see the project."""
+    return (
+        CustomUser.objects.filter(id=user_id, is_deleted=False).exists()
+        and may_name_person(project, user_id)
+        and not project_hidden_from(project, user_id)
+    )
 
 
 def _serialize_task(t: TaskMaster) -> dict:
@@ -408,34 +431,71 @@ class TaskListCreateView(PublicApiView):
         # to. Membership alone let a key bound to team A file a task into
         # its owner's project in team B — written with `team=A` over a
         # team-B project, a row neither team's views agree on.
-        in_team = ProjectMaster.objects.filter(
-            project_id=raw_project, team_id=team.team_id, is_deleted=False
-        ).exists()
-        if not in_team or not is_project_member(raw_project, request.user.id):
-            # 404 rather than 403: project ids are sequential integers.
-            return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-        if res := archived_project_response(raw_project, request.user.id):
-            return res
+        try:
+            permit = permit_create(
+                ProjectMaster.objects.filter(
+                    project_id=raw_project, team_id=team.team_id, is_deleted=False
+                ).first(),
+                request.user.id,
+            )
+        except CreateRefused as refused:
+            return refused.response
 
         # MIP-2391: the same six values on create as on PATCH.
         if message := status_value_error(request.data.get("status") or "Open"):
             return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
 
-        task = TaskMaster.objects.create(
-            team=team,
-            project_id=raw_project,
-            title=title[:255],
-            status=request.data.get("status") or "Open",
-            priority=request.data.get("priority"),
-            # The KEY's user is the reporter. Attribution has to name a
-            # real person: "created by an integration" is not something
-            # the task surfaces can render, and a null reporter would
-            # drop the task out of `can_access_task` for its own author.
-            reporter=request.user,
+        # MIP-4130: optional; absent, null and "" all mean none.
+        due_date = None
+        if request.data.get("due_date") not in (None, ""):
+            due_date = parse_stored_date(request.data.get("due_date"))
+            if due_date is None:
+                return Response(
+                    {"error": "due_date must be a date as YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        assignee_id = None
+        if request.data.get("assignee_id") not in (None, ""):
+            try:
+                assignee_id = str(uuid.UUID(str(request.data.get("assignee_id"))))
+            except ValueError:
+                return Response(
+                    {"error": "assignee_id must be a user id (a UUID)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # One answer for every reason, so a guessed id does not say whose account exists.
+            if not _may_assign(permit.project, assignee_id):
+                return Response(
+                    {"error": "assignee_id is not someone who can be assigned in this project."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        # MIP-4115: the key's owner's monthly number of tasks, as in the app. After the input checks,
+        # so a wrong argument is a 400 also at the limit. No `Retry-After`: the wait can be weeks,
+        # and many HTTP clients sleep for that header by themselves. `resets_at` says it instead.
+        try:
+            permit.check_limit()
+        except CreateRefused as refused:
+            refused.response.data["resets_at"] = _next_month_start()
+            return refused.response
+
+        # A key has no browser to send the "task created" card the app would (MIP-1462): it is
+        # posted with the task.
+        task = create_task(
+            permit,
+            {
+                "title": title[:255],
+                "status": request.data.get("status") or "Open",
+                "priority": request.data.get("priority"),
+                # The KEY's user is the reporter. Attribution has to name a
+                # real person: "created by an integration" is not something
+                # the task surfaces can render, and a null reporter would
+                # drop the task out of `can_access_task` for its own author.
+                "reporter": request.user,
+                "assignee_id": assignee_id,
+                "due_date": due_date,
+            },
         )
-        # A key has no browser to send the "task created" card the app would, so the task
-        # would be missing from the project chat (MIP-1462). Best effort: the task is saved.
-        post_task_created_card(task, actor_id=request.user.id)
         return Response(_serialize_task(task), status=status.HTTP_201_CREATED)
 
 

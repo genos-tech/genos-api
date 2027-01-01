@@ -26,7 +26,7 @@ def _list(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         "time_zone": zone.key,
         "schedules": rows,
         "jobs": schedule_text.job_catalog(),
-        "suggested": schedule_defaults.suggestions_for(mine),
+        "suggested": schedule_defaults.offers_for(mine),
         "limit": schedules.schedule_limit(ctx.user_id),
         "__summary__": f"{len(rows)} schedule(s).",
     }

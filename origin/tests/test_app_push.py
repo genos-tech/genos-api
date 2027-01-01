@@ -271,6 +271,20 @@ class SealTests(SimpleTestCase):
         self.assertEqual(json.loads(first[0])["aps"]["badge"], 4)
         self.assertNotIn("badge", json.loads(self.compose(badge=None)[0])["aps"])
 
+    def test_the_comments_of_one_task_group_together(self):
+        """Each opens the task at its own comment (MIP-4127)."""
+
+        def group(url):
+            return json.loads(self.compose(url=url)[0])["aps"]["thread-id"]
+
+        task = "/workspace/tasks/project/1/task/7"
+        self.assertEqual(group(f"{task}/comment/3"), group(f"{task}/comment/41"))
+        self.assertEqual(group(f"{task}/comment/3"), group(task))
+        self.assertNotEqual(group(f"{task}/comment/3"), group(f"{task}1/comment/3"))
+        inbox = group("/workspace/inbox")
+        self.assertEqual(group("/workspace/inbox/requests/1"), inbox)
+        self.assertEqual(group("/workspace/inbox/activities/2"), inbox)
+
     def test_the_longest_one_fits_what_apple_takes(self):
         # Four bytes a character, and the characters JSON writes longest.
         for text in ("🙂", "\x01", '"'):
@@ -388,6 +402,10 @@ class ApnsSenderTests(BaseAPITestCase):
         self.send(ttl=30)
         left = int(self.requests[0].headers["apns-expiration"]) - timezone.now().timestamp()
         self.assertLessEqual(left, 30)
+
+    def test_what_is_not_urgent_may_wait_for_the_battery(self):
+        self.send(urgent=False)
+        self.assertEqual(self.requests[0].headers["apns-priority"], "5")
 
     def test_a_development_build_goes_to_apples_other_host(self):
         self.send(environment="sandbox")
@@ -717,8 +735,8 @@ class RegistrationTests(_AppBase):
         self.assertEqual(app_push_devices.reachable(self.user.id), [])
 
 
-class PhonePushTests(_AppBase):
-    """The same gate as the browser's, and one notification for each phone."""
+class PhonePushBase(_AppBase):
+    """One registered phone; what is sent lands in `self.phones` and `self.web`."""
 
     def setUp(self):
         super().setUp()
@@ -744,6 +762,9 @@ class PhonePushTests(_AppBase):
             sender=SimpleNamespace(username="Aoi", profile_image_file_name=""),
             body_text="Can we start at 3?",
             thread_root_id=root,
+            channel_id=uuid.UUID(int=7),
+            task_id=None,
+            metadata={},
         )
 
     def push(self, message=None):
@@ -766,6 +787,10 @@ class PhonePushTests(_AppBase):
             device_id,
         )
 
+
+class PhonePushTests(PhonePushBase):
+    """The same gate as the browser's, and one notification for each phone."""
+
     def test_the_phone_gets_who_where_and_how_it_starts(self):
         self.push()
         (sent,) = self.phones
@@ -780,8 +805,8 @@ class PhonePushTests(_AppBase):
     def test_where_is_said_when_the_title_does_not(self):
         webpush_dispatch._queue_push(
             recipient_id=self.user.id,
-            category="reactions",
-            title="Aoi reacted",
+            category="task_comments",
+            title="Aoi commented",
             body="",
             url="/",
             tag="x",
@@ -915,8 +940,8 @@ class PhonePushTests(_AppBase):
         self.assertEqual((direct["team"], direct["subtitle"]), (str(other.team_id), ""))
         webpush_dispatch._queue_push(
             recipient_id=self.user.id,
-            category="reactions",
-            title="Aoi reacted",
+            category="task_comments",
+            title="Aoi commented",
             body="",
             url="/",
             tag="x",
@@ -940,13 +965,13 @@ class PhonePushTests(_AppBase):
         words = self.of_team(left, kind=ChannelKind.DM)
         self.assertEqual((words["team"], words["subtitle"]), (str(self.team.team_id), ""))
 
-    def test_a_reply_opens_its_thread_on_the_phone_only(self):
+    def test_a_reply_opens_its_thread_on_the_phone_and_in_the_browser(self):
         root = uuid.UUID(int=9)
         self.browser("https://fcm.googleapis.com/x")
         self.push(self.message(root=root))
-        chat = f"/workspace/chat/gm/{uuid.UUID(int=7)}"
-        self.assertEqual(opened(self.phones[0]["payload"])["url"], f"{chat}/thread/{root}")
-        self.assertEqual(self.web[0]["payload"]["url"], chat)
+        thread = f"/workspace/chat/gm/{uuid.UUID(int=7)}/thread/{root}"
+        self.assertEqual(opened(self.phones[0]["payload"])["url"], thread)
+        self.assertEqual(self.web[0]["payload"]["url"], thread)
 
     def test_the_icon_says_what_the_server_counts(self):
         # The app's number for the phone, the web app's for the browser (MIP-3487).

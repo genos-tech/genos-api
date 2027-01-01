@@ -3,6 +3,7 @@ import time
 from django.core.management.base import BaseCommand, CommandError
 from opensearchpy.exceptions import ConnectionError as OSConnectionError
 
+from origin.search_engine.alias_check import alias_exists
 from origin.search_engine.index_config import build_index_settings, build_mappings
 from origin.search_engine.index_names import index_family
 from origin.search_engine.models import RagChunk
@@ -94,7 +95,7 @@ class Command(BaseCommand):
                 f"OPENSEARCH_INDEX and OPENSEARCH_ALIAS are both {alias!r}: an alias cannot "
                 f"share its index's name. {hint}"
             )
-        if client.indices.exists_alias(name=alias):
+        if alias_exists(client, alias, physical):
             targets = sorted(client.indices.get_alias(name=alias).keys())
             foreign = [t for t in targets if index_family(t) != index_family(physical)]
             if foreign:

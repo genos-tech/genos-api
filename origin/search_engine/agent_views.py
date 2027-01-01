@@ -200,6 +200,7 @@ from origin.search_engine.quota import (
     get_message_retention_days,
     get_quota,
     get_upload_max_bytes,
+    get_upload_total_bytes,
     get_used_today,
     increment_usage,
     resolve_effective_tier,
@@ -209,7 +210,7 @@ from origin.search_engine.spend_limits import (
     month_spend_usd_micro,
     monthly_limit_reached,
 )
-from origin.services import app_words, automation_engine, webhook_enqueue
+from origin.services import app_words, automation_engine, stored_files, webhook_enqueue
 from origin.services.ai_consent import AppAiConsent
 from origin.services.demo_ai_limits import (
     DEMO_AI_MAX_EFFORT,
@@ -2903,9 +2904,9 @@ def _run_complete_url(session) -> str:
 
     A thread-, note- or task-scoped session links back to the surface the ask
     was made from; the Ask modal there restores its conversation from the
-    server on open. A plain Genos/Spotlight run deep-links to the Genos
-    page (/workspace/genos) — the full-page surface over the same
-    conversation, which restores its turns from localStorage on landing.
+    server on open. Any other run deep-links to its conversation on the
+    Genos page, also on a device that did not ask it (`useSessionLink.ts`;
+    the phone app opens its Ask screen there).
     """
     if session is None:
         return "/workspace/genos"
@@ -2931,7 +2932,10 @@ def _run_complete_url(session) -> str:
         )
         if project_id is not None:
             return f"/workspace/tasks/project/{project_id}/task/{task_id}"
-    return "/workspace/genos"
+    # A conversation about something they can no longer open is not shown to them either.
+    if not session_scope.object_readable(session, str(session.user_id)):
+        return "/workspace/genos"
+    return f"/workspace/genos?session={session.session_id}"
 
 
 def _push_run_complete(run, *, failed: bool) -> None:
@@ -3970,6 +3974,7 @@ class AgentFeaturesView(AuthenticatedAPIView):
             "note_create": {"used": int, "limit": int | null, "period": "month"},
             "message_retention_days": int | null,   # null = unlimited history
             "upload_max_mb":          int | null,   # null = no tier file cap
+            "upload_storage": {"used_bytes": int, "limit_bytes": int | null},  # all their files
 
             # UX-pillar capability dimensions (additive; permissive
             # for every tier until the tier-model flip — see
@@ -4009,6 +4014,11 @@ class AgentFeaturesView(AuthenticatedAPIView):
             "upload_max_mb": (
                 upload_max_bytes // (1024 * 1024) if upload_max_bytes is not None else None
             ),
+            # ADDITIVE (MIP-4075): what the member's own uploads take, of what their plan allows.
+            "upload_storage": {
+                "used_bytes": stored_files.used_bytes(user_id),
+                "limit_bytes": get_upload_total_bytes(user_id),
+            },
             "agent_tool_level": get_agent_tool_level(user_id),
             "max_effort": get_max_effort(user_id),
             "auto_effort": get_auto_effort(user_id),
