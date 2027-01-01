@@ -49,7 +49,6 @@ from origin.services.webpush_dispatch import (
     _words_of,
     actor_name_of,
     genos_inbox_lines,
-    inbox_item_path,
 )
 from origin.services.webpush_gating import is_activity_muted, is_chat_muted
 
@@ -178,7 +177,7 @@ def enqueue_email_for_inbox_item(item, *, title: str | None = None) -> None:
             category="inbox",
             title=title or _inbox_title(item, sender_name),
             body=own[1] if own else "",
-            url=inbox_item_path(item),
+            url="/workspace/inbox",
             actor_name="Genos" if own else (sender_name if item.sender_id else ""),
             inbox_item=item,
         )
