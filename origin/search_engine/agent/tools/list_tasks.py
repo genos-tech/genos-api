@@ -194,6 +194,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         qs = qs.filter(project_id=project_id)
         scoped_project_id = project_id
 
+    # MIP-4223: published over MCP only (`McpTool.surface_args`, which also resolves the references
+    # to ids), so the in-app declaration and answers stay. An empty list matches nothing.
+    named = args.get("task_ids") if ctx.surface == "mcp" else None
+    if named is not None:
+        qs = qs.filter(task_id__in=named)
+
     raw_statuses = args.get("status")
     if raw_statuses is not None:
         if isinstance(raw_statuses, str):
@@ -322,10 +328,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             rule = reach.ancestor_rule(candidates)
             qs = qs.exclude(task_id__in=sorted(rule.not_open))
 
+    # Tasks asked for by name come in one page unless the caller says otherwise.
+    default_limit = max(len(named), 1) if named is not None else 20
     try:
-        limit = int(args.get("limit", 20))
+        limit = int(args.get("limit", default_limit))
     except (TypeError, ValueError):
-        limit = 20
+        limit = default_limit
     limit = max(1, min(limit, _MAX_LIMIT))
 
     # Newest update first, task id to break ties: a total order, so a page

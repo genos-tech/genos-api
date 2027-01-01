@@ -161,6 +161,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     history_compact,
     hook_tools,
     html_notes,
+    latest_comment,
     note_blocks,
     note_threads,
     open_work,
@@ -683,9 +684,18 @@ CATALOG: tuple[McpTool, ...] = (
             "grandparent or milestone counts as that status (`closed_by_ancestor` "
             "names which), whatever its own `status`. The `status` filter reads the row's "
             "own status, so an Open task under a Closed parent is still listed by "
-            "`status: [Open]`: check `effective_status` before calling it open work."
+            "`status: [Open]`: check `effective_status` before calling it open work. "
+            "For where several named tasks stand, pass `task_ids` with `latest_comment: true`: "
+            "one call, not a `get_task` each."
         ),
-        augment=_chain(progress.with_rows_progress, ancestry.with_rows_ancestry),
+        surface_args={"task_ids": latest_comment.TASK_IDS_SCHEMA},
+        mcp_only_args=dict(latest_comment.ARG),
+        prepare=latest_comment.prepare,
+        augment=_chain(
+            progress.with_rows_progress,
+            ancestry.with_rows_ancestry,
+            latest_comment.with_latest_comments,
+        ),
     ),
     McpTool(
         name="list_projects",
