@@ -117,7 +117,7 @@ READING = (
 )
 
 CATCHING_UP = (
-    "Catching up. When asked for a catch-up, today's plan, what changed or a wrap-up, "
+    "Catching up. Asked for a catch-up, today's plan, what changed or a wrap-up, "
     "or the user starts a work session without naming a task, start with "
     "`get_my_briefing`. Do not ask them to report what they did or will do; unknown is "
     "fine. Keep answers short, ending on a next step answerable in a word."
