@@ -107,6 +107,8 @@ CORE_TOOLS: tuple[str, ...] = (
     # MIP-2801: the core rules every client gets name it ("check what changed"), so a client on
     # `core` must have it.
     "get_progress_history",
+    # MIP-4215: a session that resumes work reads the hand-offs in this one call.
+    "get_open_work",
     # MIP-3520: exists only while `CHAT_DRAFTS_ENABLED` is on (`McpTool.setting`). The one chat
     # write; apps on `core` find a chat by search, unread, mentions or a pasted link.
     "create_chat_draft",
@@ -173,6 +175,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "get_project_summary",
         "list_milestones",
         "get_milestone_summary",
+        "get_open_work",
         "get_milestone_assignee_counts",
         "manage_milestone",
         "delete_milestone",

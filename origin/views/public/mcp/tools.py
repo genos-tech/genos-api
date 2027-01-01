@@ -163,6 +163,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     html_notes,
     note_blocks,
     note_threads,
+    open_work,
     outside_calendar,
     pictures,
     progress,
@@ -750,7 +751,22 @@ CATALOG: tuple[McpTool, ...] = (
             "what the milestone is for. `last_progress_at` is when the milestone, or any "
             "task under it, last had real progress (null until there is any)."
         ),
-        augment=progress.with_milestone_progress,
+        augment=_chain(progress.with_milestone_progress, open_work.with_open_work_pointer),
+    ),
+    McpTool(
+        name="get_open_work",
+        registry_name="get_open_work",
+        milestone_ref_args=("milestone_id",),
+        description=(
+            "Resume work: where every open task of a milestone, milestone folder or project "
+            "stands, in one call; use it instead of reading the tasks one by one. Per task: "
+            "status, assignee, due date, the newest hand-off comment (why it waits, who, what, "
+            'when, next; found by rules, "none found" when there is none), later comments, and '
+            "`wrong` (all pull requests merged but still open, a check or due date passed, nobody "
+            'assigned, a status its blockers contradict). `decisions` lists the "Decision:" task '
+            "notes of the whole project since your last visit. Pass one of `milestone_id`, "
+            "`folder_id` or `project_id`; `next_offset` pages."
+        ),
     ),
     McpTool(
         name="list_sprints",

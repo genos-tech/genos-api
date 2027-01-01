@@ -82,6 +82,8 @@ class TestTheSurfaceLists(McpBase):
         # HTML_NOTE_UPLOAD is on (MIP-3440).
         # 54 + manage_task_repeat, listed only while TASK_REPEATS_ENABLED is on (MIP-4107).
         # 55 + get_pictures, which `get_task` and `get_note` name when there is a picture (MIP-4212).
+        # 56 + get_open_work: a session that resumes work reads the hand-offs in one call
+        # (MIP-4215).
         self.assertLessEqual(len(surfaces.CORE_TOOLS), 56)
 
     def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):

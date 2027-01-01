@@ -287,6 +287,7 @@ def read_calls(case) -> dict[str, dict]:
         "list_my_mentions": {"limit": 50},
         "list_channel_members": {"channel_id": str(case.gm.id)},
         "get_current_user": {},
+        "get_open_work": {"project_id": case.project.project_id},
         "get_team_members": {"include_email": True},
         "list_project_members": {"project_id": case.project.project_id, "include_email": True},
         "list_project_tags": {"project_id": case.project.project_id},
