@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from origin.search_engine.agent.fence import WORKSPACE_TAG, unwrap, wrap
+
 if TYPE_CHECKING:
     from origin.search_engine.agent.tools import ToolContext
 
@@ -45,11 +47,18 @@ _CUSTOM_FIELD = "custom_field_changed"
 
 
 def _short_via(via: Any) -> str | None:
-    """`kind`, with the one name that tells writers apart (a key, an app, a rule)."""
+    """`kind`, with the one name that tells writers apart (a key, an app, a rule), on one line.
+
+    A typed name arrives fenced. The fence then goes around the WHOLE line (MIP-4250): the MCP
+    layer takes off a fence only when it is the whole string, and says what it meant."""
     if not isinstance(via, dict) or not via.get("kind"):
         return None
     name = via.get("key_name") or via.get("client_name") or via.get("app") or via.get("rule_name")
-    return f"{via['kind']}: {name}" if name else via["kind"]
+    if not name:
+        return via["kind"]
+    typed = unwrap(name)
+    line = f"{via['kind']}: {' '.join(str(name if typed is None else typed).split())}"
+    return line if typed is None else wrap(WORKSPACE_TAG, line)
 
 
 def _short_row(row: dict[str, Any]) -> dict[str, Any]:
