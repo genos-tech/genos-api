@@ -1,9 +1,9 @@
 """The in-app agent's approved writes are refused in an archived project (MIP-1917).
 
-`create_task`, `update_task`, `add_comment`, `assign_task`, `update_task_dependencies` and
-`manage_project_members` write straight to the database, so the services' archive guard cannot reach
+`create_task`, `update_task`, `add_comment`, `assign_task` and `update_task_dependencies` write straight to the database, so the services' archive guard cannot reach
 them. The controller checks when the approved tool RUNS (approval can come after the archive), with the
 arguments the tool will receive, and hands the model the shared sentence as the tool's error.
+`manage_project_members` only changes who has access, which stays open on an archive (MIP-4241).
 """
 
 from __future__ import annotations
@@ -98,8 +98,10 @@ class ArchivedAgentWriteTests(DecideEditBase):
             },
         )
 
-    def test_adding_a_project_member_is_refused(self):
-        self._assert_refused_without_running(
+    def test_adding_a_project_member_still_runs(self):
+        tool = self.fake("manage_project_members")["manage_project_members"]
+        self.archive()
+        run, token, _ = self.pause(
             "manage_project_members",
             {
                 "action": "add",
@@ -107,6 +109,8 @@ class ArchivedAgentWriteTests(DecideEditBase):
                 "user_id": str(self.other.id),
             },
         )
+        self.assertEqual(self.of_type(self.events(self.post(run, token)), "tool_call_error"), [])
+        self.assertEqual(len(tool.calls), 1)
 
     # control: the same writes run while the project is not archived
     def test_the_same_write_runs_in_an_active_project(self):
