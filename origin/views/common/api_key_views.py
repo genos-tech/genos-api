@@ -2,6 +2,7 @@
 
     GET    /api/v2/api-keys/                         list (never the key itself)
     POST   /api/v2/api-keys/                         create — the ONLY time the key is shown
+    PATCH  /api/v2/api-keys/<id>/                    rename (the name only)
     DELETE /api/v2/api-keys/<id>/                    revoke
     GET    /api/v2/team/api-keys/?team_id=<uuid>     every live team key (owner or editor)
     DELETE /api/v2/team/api-keys/<id>/?team_id=<uuid>  revoke a member's team key (owner; an
@@ -83,6 +84,18 @@ def _active_key_count(user) -> int:
     )
 
 
+def _clean_name(raw) -> tuple[str, Response | None]:
+    """(the name to store, or the 400 that says why not). The body is JSON, so the type is the
+    caller's to choose: `{"name": 123}` must be a refusal, not a 500."""
+    if raw is not None and not isinstance(raw, str):
+        error = "name must be a string."
+    elif name := (raw or "").strip():
+        return name[:100], None
+    else:
+        error = "name is required."
+    return "", Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+
+
 class ApiKeyListCreateView(AuthenticatedAPIView):
     # JWT only — see the module docstring.
     authentication_classes = [SessionJWTAuthentication]
@@ -96,16 +109,9 @@ class ApiKeyListCreateView(AuthenticatedAPIView):
         # reset: the password is asked for again first (MIP-2240).
         if refused := recent_auth.sensitive_refusal(request):
             return refused
-        # Type-check before `.strip()`: `{"name": 123}` raised
-        # `AttributeError: 'int' object has no attribute 'strip'` — a 500
-        # from a settings form, and the request body is JSON so the type
-        # is the caller's to choose.
-        raw_name = request.data.get("name")
-        if raw_name is not None and not isinstance(raw_name, str):
-            return Response({"error": "name must be a string."}, status=status.HTTP_400_BAD_REQUEST)
-        name = (raw_name or "").strip()
-        if not name:
-            return Response({"error": "name is required."}, status=status.HTTP_400_BAD_REQUEST)
+        name, refused = _clean_name(request.data.get("name"))
+        if refused:
+            return refused
 
         scope = request.data.get("scope") or SCOPE_READ
         if scope not in dict(SCOPE_CHOICES):
@@ -203,7 +209,7 @@ class ApiKeyListCreateView(AuthenticatedAPIView):
         key = ApiKey.objects.create(
             user=request.user,
             team=team,
-            name=name[:100],
+            name=name,
             key_hash=hash_key(raw),
             prefix=raw[:DISPLAY_PREFIX_LEN],
             scope=scope,
@@ -267,6 +273,21 @@ class ApiKeyResumeView(AuthenticatedAPIView):
 
 class ApiKeyDetailView(AuthenticatedAPIView):
     authentication_classes = [SessionJWTAuthentication]
+
+    def patch(self, request, key_id):
+        """Rename (MIP-4243). The name only: the key, its scope and its expiry are what its owner
+        saw when they made it, so any other field in the body is ignored. No password asked: a name
+        grants nothing. Rows an AI app already wrote keep the name they were written under."""
+        key = ApiKey.objects.filter(id=key_id, user=request.user, revoked_at__isnull=True).first()
+        if key is None:
+            return Response({"error": "API key not found."}, status=status.HTTP_404_NOT_FOUND)
+        name, refused = _clean_name(request.data.get("name"))
+        if refused:
+            return refused
+        if name != key.name:
+            key.name = name
+            key.save(update_fields=["name", "ts_updated_at"])
+        return Response(_serialize(key), status=status.HTTP_200_OK)
 
     def delete(self, request, key_id):
         # Scoped to the caller's own keys: 404 rather than 403 so the id
