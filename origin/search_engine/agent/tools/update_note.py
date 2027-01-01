@@ -376,9 +376,9 @@ def _apply_changes(
         blocks = _wrap_blocknote(text, ctx, note.body)
         if not blocks:
             raise ToolError(f"`{mode}` must be non-empty markdown. Nothing was changed.")
+        note_body_add.check_block_count(blocks, mode)
         new_body = note_body_add.spliced(note.body, blocks, mode)
-        if mode == note_body_add.APPEND:
-            anchor = note_body_add.live_anchor(note_type, note_id)
+        anchor = note_body_add.live_anchor(note_type, note_id, mode)
         note.body = new_body
         update_fields.append("body")
         changed.append("body")
@@ -456,7 +456,7 @@ def _apply_changes(
             )
         if anchor:
             # The live document's own blocks become the body, what a person has just typed included.
-            live_body = note_body_add.insert_live(note_type, note_id, anchor, blocks)
+            live_body = note_body_add.insert_live(note_type, note_id, anchor, blocks, added[0])
             if live_body is None:
                 anchor = None
             else:
@@ -473,6 +473,12 @@ def _apply_changes(
         # The model and the MCP caller read this; the database error
         # goes to the log with a reference (MIP-622).
         ref = log_failure("update_note tool failed", e)
+        if anchor:
+            # The live insert is already made: a caller that sends it again would double it.
+            raise ToolError(
+                "The text was added to the open note, but the note could not be saved "
+                f"(ref {ref}). Do not send it again; the editor's next autosave stores it."
+            )
         raise ToolError(f"Failed to update note (ref {ref}).")
 
     # Version snapshot for title/body changes (folder-only moves don't

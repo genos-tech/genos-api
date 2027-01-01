@@ -548,12 +548,15 @@ def _with_blocks(
     )
     if (matching is not None or offset) and fields["blocks"] is not None:
         # MIP-4263: a search or a later page is a narrow read. The body would cost as much as a
-        # full one; `body_hash` stays, so the edit can follow. Kept when the blocks could not
-        # be read: the answer would hold nothing of the note.
-        payload = {k: v for k, v in payload.items() if k not in ("body_markdown", "body_text")}
+        # full one. Its hash goes with it (a hash says "I was shown this body"; the edit that
+        # follows takes a block's own `block_hash`). Both stay when the blocks could not be
+        # read: the answer would hold nothing of the note.
+        dropped = ("body_markdown", "body_text", "body_hash")
+        payload = {k: v for k, v in payload.items() if k not in dropped}
         payload[BODY_LEFT_OUT] = (
-            "The note's body is left out of a block search or a later page of blocks. To read "
-            "it, call `get_note` without `blocks_matching` and `blocks_offset`."
+            "The note's body and `body_hash` are left out of a block search or a later page of "
+            "blocks: change a block with `edit_note_block` and its `block_hash`. To read the "
+            "body, call `get_note` without `blocks_matching` and `blocks_offset`."
         )
     return {**payload, **fields}
 
@@ -981,7 +984,7 @@ CATALOG: tuple[McpTool, ...] = (
                 "description": (
                     "List only the blocks whose text contains this word or phrase (ignoring "
                     "case), to find the block to change in a long note. Implies "
-                    "`include_blocks`; the note's body is then left out."
+                    "`include_blocks`; the note's body and `body_hash` are then left out."
                 ),
             },
             "blocks_offset": {
@@ -989,7 +992,7 @@ CATALOG: tuple[McpTool, ...] = (
                 "description": (
                     "Start the block list this many blocks in: the `blocks_next_offset` of the "
                     "previous page. A long note lists its blocks a page at a time. Implies "
-                    "`include_blocks`; past 0 the note's body is left out."
+                    "`include_blocks`; past 0 the note's body and `body_hash` are left out."
                 ),
             },
         },

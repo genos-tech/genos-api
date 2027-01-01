@@ -173,6 +173,7 @@ class NoteTextBase(BlockBase):
     def setUp(self):
         super().setUp()
         self.live = None
+        self.old_collab = False
         self.edit_status, self.edit_answer = 200, None
         self.post.side_effect = self._collab
 
@@ -184,6 +185,8 @@ class NoteTextBase(BlockBase):
             exists = self.live is not None
             return reply({"exists": exists, "blocks": self.live or []})
         if url.endswith("/edit-block"):
+            if self.old_collab and json["op"] == "insert_before":
+                return reply({"error": "op must be one of replace, insert_after, delete"}, 400)
             answer = self.edit_answer or {
                 "ok": True,
                 "blocks": [*body(), para("added", "b-new")],
@@ -229,13 +232,46 @@ class AppendTests(NoteTextBase):
         (edit,) = self.sent("/edit-block")
         self.assertEqual((edit["blockId"], edit["op"]), ("b-last", "insert_after"))
 
-    def test_the_only_blank_line_of_an_empty_note_is_replaced(self):
+    def test_an_empty_note_gets_it_above_its_only_blank_line(self):
         self.live = listed(("b-blank", "", 0))
 
         self.ok("update_note", body_append="added")
 
         (edit,) = self.sent("/edit-block")
-        self.assertEqual((edit["blockId"], edit["op"]), ("b-blank", "replace"))
+        self.assertEqual((edit["blockId"], edit["op"]), ("b-blank", "insert_before"))
+
+    def test_an_older_editor_service_still_takes_the_append_of_an_empty_note(self):
+        self.live, self.old_collab = listed(("b-blank", "", 0)), True
+
+        self.ok("update_note", body_append="added")
+
+        self.assertEqual(
+            [e["op"] for e in self.sent("/edit-block")], ["insert_before", "insert_after"]
+        )
+
+    def test_an_editor_service_that_cannot_be_read_is_not_an_unopened_note(self):
+        self.post.side_effect = None
+        self.answer({"error": "down"}, 503)
+
+        for arg in ("body_append", "body_prepend"):
+            self.assertIn("could not be reached", self.refused("update_note", **{arg: "x"}))
+
+        self.assertEqual(self.stored(), body())
+        self.assertEqual(self.sent("/replace-blocks"), [])
+
+    def test_a_save_that_fails_after_the_insert_says_not_to_send_it_again(self):
+        self.live = listed(("b-last", "last", 0))
+
+        with mock.patch.object(PersonalNoteMaster, "save", side_effect=RuntimeError("boom")):
+            self.assertIn("Do not send it again", self.refused("update_note", body_append="x"))
+
+    def test_too_many_blocks_are_refused_before_anything(self):
+        long = "\n".join(f"- line {i}" for i in range(201))
+
+        self.assertIn("at most 200", self.refused("update_note", body_append=long))
+
+        self.assertEqual(self.sent("/edit-block"), [])
+        self.assertEqual(self.stored(), body())
 
     def test_a_note_nobody_opened_gets_it_in_its_stored_body(self):
         self.note.body = [*body(), blank("b-blank")]
@@ -270,9 +306,25 @@ class AppendTests(NoteTextBase):
                 self.assertIn(said, self.refused("update_note", body_append="added"))
                 self.assertEqual(self.stored(), body())
 
-    def test_a_prepend_keeps_every_block_and_puts_the_text_first(self):
-        self.live = listed(("b-last", "last", 0))
+    def test_a_prepend_is_inserted_before_the_first_block_of_the_live_document(self):
+        self.live = listed(("b-intro", "Intro", 0), ("b-last", "last", 0))
 
+        self.ok("update_note", body_prepend="## Top")
+
+        (edit,) = self.sent("/edit-block")
+        self.assertEqual((edit["blockId"], edit["op"]), ("b-intro", "insert_before"))
+        self.assertEqual(texts(edit["blocks"]), ["Top"])
+        self.assertEqual(self.sent("/replace-blocks"), [])
+
+    def test_a_prepend_to_an_open_note_needs_a_current_editor_service(self):
+        self.live, self.old_collab = listed(("b-intro", "Intro", 0)), True
+
+        self.assertIn("not available", self.refused("update_note", body_prepend="x"))
+
+        self.assertEqual(self.stored(), body())
+        self.assertEqual(self.sent("/replace-blocks"), [])
+
+    def test_a_prepend_keeps_every_block_of_an_unopened_note(self):
         self.pushed(body_prepend="## Top")
 
         after = self.stored()
@@ -327,14 +379,14 @@ class NarrowBlockReadTests(NoteTextBase):
         super().setUp()
         self.live = listed(("b-para", "first paragraph", 0), ("b-last", "last paragraph", 0))
 
-    def test_a_block_search_leaves_the_body_out_and_keeps_the_hash(self):
+    def test_a_block_search_leaves_out_the_body_and_its_hash(self):
         out = self.ok("get_note", blocks_matching="last")
 
-        self.assertNotIn("body_markdown", out)
-        self.assertNotIn("body_text", out)
+        for key in ("body_markdown", "body_text", "body_hash"):
+            self.assertNotIn(key, out)
         self.assertIn("blocks_matching", out["body_note"])
-        self.assertEqual(out["body_hash"], note_body_hash(self.note.body))
         self.assertEqual([b["block_id"] for b in out["blocks"]], ["b-last"])
+        self.assertTrue(out["blocks"][0]["block_hash"])
 
     def test_so_does_a_later_page_of_blocks(self):
         out = self.ok("get_note", blocks_offset=1)
