@@ -69,6 +69,7 @@ from origin.views.common.client_perf_views import ClientPerfView
 from origin.views.common.contact_views import ContactView
 from origin.views.common.email_unsubscribe_views import email_unsubscribe
 from origin.views.common.file_purge_views import FilePurgeTriggerView
+from origin.views.common.first_steps_views import FirstStepsView
 from origin.views.common.gif_views import GifSearchView
 from origin.views.common.github_app_webhook_views import GithubAppWebhookView
 from origin.views.common.github_views import (
@@ -856,7 +857,11 @@ urlpatterns = [
         name="skill_publish_check",
     ),
     path("api/v2/agent/work/", AgentWorkView.as_view(), name="agent_work"),
+<<<<<<< HEAD
     path("api/v2/agent/board/", AgentBoardView.as_view(), name="agent_board"),
+=======
+    path("api/v2/agent/first-steps/", FirstStepsView.as_view(), name="agent_first_steps"),
+>>>>>>> origin/a-firststeps-api
     path(
         "api/v2/agent/track-record/",
         AgentTrackRecordView.as_view(),
