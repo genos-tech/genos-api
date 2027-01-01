@@ -1,4 +1,6 @@
-"""Which official AI product a connected app is: `claude`, `chatgpt`, or none (MIP-1568).
+"""Which AI product a connected app or API key is: `claude`, `chatgpt`, `cursor`, `windsurf` or none.
+
+MIP-1568 (Claude, ChatGPT), MIP-4185 (Cursor, Windsurf, and the API key's name).
 
 Ken wants the official Claude / ChatGPT icon on what those connections did. The family is a
 coarse, closed label; it is stamped on a connected app's `via` when it writes
@@ -50,7 +52,20 @@ What that allows, knowingly: a program the member runs or hands a key to can cal
 Code and put the Claude mark on that member's own writes. The mark is a label; nothing is granted
 by it. A client with a web (https) redirect never earns a family from its name or its User-Agent.
 
-Not covered, so no icon: other loopback clients, other API-key callers, and any other client.
+**Cursor** signs in with its own https callback, and its desktop app adds one fixed loopback one
+(cursor.com/docs/context/mcp, read 2027-01-01). A DCR client earns `cursor` when it registers the
+https callback and nothing but those two: a stranger cannot receive a code sent to either.
+
+**An API key** is also read by the name its owner gave it (MIP-4185): a script or an editor that
+calls with a key says nothing else about itself. The name must hold exactly one of the four app
+names as a word ("Cursor", "Claude scheduled job"). Only the member can name their key, and the mark
+is on that member's own writes alone.
+
+Not covered, so no icon: Windsurf by sign-in (no callback of its own is documented), other loopback
+clients, and any other client.
+
+**Marked and counted.** Every family here gets a mark. The agent lists, the counts and the stored
+`app_family` columns still know only `claude` and `chatgpt` (`counted_family`).
 """
 
 from __future__ import annotations
@@ -58,9 +73,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-APP_FAMILIES: tuple[str, ...] = ("claude", "chatgpt")
+APP_FAMILIES: tuple[str, ...] = ("claude", "chatgpt", "cursor", "windsurf")
+# The families the lists, counts and `app_family` columns tell apart; the others are "other".
+COUNTED_FAMILIES: tuple[str, ...] = ("claude", "chatgpt")
 # What a person calls it: short enough for the first line of a card on a phone (MIP-4120).
-APP_NAMES: dict[str, str] = {"claude": "Claude", "chatgpt": "ChatGPT"}
+APP_NAMES: dict[str, str] = {
+    "claude": "Claude",
+    "chatgpt": "ChatGPT",
+    "cursor": "Cursor",
+    "windsurf": "Windsurf",
+}
 # The `via` kinds that may carry a family.
 APP_VIA_KINDS: tuple[str, ...] = ("oauth", "api_key")
 
@@ -80,6 +102,10 @@ _CALLBACKS: dict[str, tuple[frozenset[str], tuple[re.Pattern[str], ...]]] = {
         (re.compile(r"https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,128}"),),
     ),
 }
+
+
+_CURSOR_CALLBACK = "https://www.cursor.com/agents/mcp/oauth/callback"
+_CURSOR_DESKTOP_CALLBACK = "http://localhost:8787/callback"
 
 
 def _is_callback_of(family: str, uri: str) -> bool:
@@ -117,6 +143,22 @@ _CLAUDE_CODE_CLIENT_NAME = re.compile(r"Claude Code( \(.*\))?")
 _CLAUDE_CODE_USER_AGENT = re.compile(r"claude-code/\d")
 
 
+_KEY_NAME_WORDS = re.compile(r"(?<![a-z])(claude|chatgpt|cursor|windsurf)(?![a-z])")
+
+
+def key_name_family(name: Any) -> str | None:
+    """The app an API key's owner named it after: exactly one family as a word, else None."""
+    if not isinstance(name, str):
+        return None
+    found = set(_KEY_NAME_WORDS.findall(name.lower()))
+    return found.pop() if len(found) == 1 else None
+
+
+def counted_family(family: str | None) -> str | None:
+    """`family` when the lists and counts tell it apart (`claude`, `chatgpt`), else None."""
+    return family if family in COUNTED_FAMILIES else None
+
+
 def user_agent_family(user_agent: Any) -> str | None:
     """`claude` when a request says it is Claude Code, else None. Self-reported, so only read for a
     caller that holds the member's API key (see the module docstring)."""
@@ -126,7 +168,7 @@ def user_agent_family(user_agent: Any) -> str | None:
 
 
 def app_family(application: Any) -> str | None:
-    """`claude` or `chatgpt` for an official client; otherwise None.
+    """The family of an official client; otherwise None.
 
     A client whose `client_id` is a URL (CIMD) is judged by that URL alone; any other client by
     its registered redirect URIs (every one an official callback of one family). The client's name
@@ -134,7 +176,7 @@ def app_family(application: Any) -> str | None:
     client_id = getattr(application, "client_id", None)
     if isinstance(client_id, str) and client_id[:8].lower() == "https://":
         return next(
-            (f for f in APP_FAMILIES if _is_metadata_document_of(f, client_id)),
+            (f for f in _METADATA_DOCUMENTS if _is_metadata_document_of(f, client_id)),
             None,
         )
     raw = getattr(application, "redirect_uris", None)
@@ -143,9 +185,11 @@ def app_family(application: Any) -> str | None:
     uris = raw.split()
     if not uris:
         return None
-    for family in APP_FAMILIES:
+    for family in _CALLBACKS:
         if all(_is_callback_of(family, uri) for uri in uris):
             return family
+    if _CURSOR_CALLBACK in uris and set(uris) <= {_CURSOR_CALLBACK, _CURSOR_DESKTOP_CALLBACK}:
+        return "cursor"
     name = getattr(application, "name", None)
     if (
         isinstance(name, str)
@@ -157,7 +201,7 @@ def app_family(application: Any) -> str | None:
 
 
 def credential_family(credential: Any) -> str | None:
-    """`claude` or `chatgpt` when `credential` is known to be that app's, else None.
+    """The family of `credential`, else None.
 
     What `McpOAuthCredential.via` / `ApiKey.via` stamped, read from the credential in hand; any
     other kind of credential, one that cannot say, and a family that is not one of `APP_FAMILIES`

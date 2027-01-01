@@ -178,6 +178,8 @@ def _avatar_url(actor) -> str | None:
 APP_MARKS: dict[str, dict[str, str]] = {
     "claude": {"icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png"},
     "chatgpt": {"icon": "/ai-apps/chatgpt-192.png", "badge": "/ai-apps/chatgpt-badge-96.png"},
+    "cursor": {"icon": "/ai-apps/cursor-192.png", "badge": "/ai-apps/cursor-badge-96.png"},
+    "windsurf": {"icon": "/ai-apps/windsurf-192.png", "badge": "/ai-apps/windsurf-badge-96.png"},
 }
 
 

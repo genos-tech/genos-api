@@ -59,7 +59,7 @@ from origin.search_engine.agent.tools.base import ToolContext
 from origin.services import agent_sessions
 from origin.services.history_labels import member_project_ids
 from origin.services.history_words import PEOPLE_ACTIONS, RELATION_ACTIONS, HistoryWords
-from origin.services.mcp_client_family import APP_FAMILIES, app_family
+from origin.services.mcp_client_family import COUNTED_FAMILIES, app_family, counted_family
 from origin.services.note_scope import readable_note_rows
 from origin.services.plain_text import body_text
 from origin.views.public.mcp.via_privacy import via_for_viewer
@@ -158,7 +158,7 @@ def label_of(via: Any, actor_id: Any) -> str | None:
         return "api_key"
     if kind == "oauth":
         app = via.get("app")
-        return app if app in APP_FAMILIES else "other_app"
+        return app if app in COUNTED_FAMILIES else "other_app"
     if kind in ("agent", "app"):
         return "person" if actor_id is not None else None
     return None
@@ -193,7 +193,7 @@ def _label_case(actor_field: str) -> Case:
 def _agent_obj(label: str | None) -> dict | None:
     if label is None or label == "person":
         return None
-    if label in APP_FAMILIES:
+    if label in COUNTED_FAMILIES:
         return {"kind": label, "app": label}
     return {"kind": label}
 
@@ -713,6 +713,6 @@ def _connections(viewer_id, team_id) -> list[dict]:
     for conn in rows:
         if str(team_id) not in [str(t) for t in (conn.team_ids or [])]:
             continue
-        family = app_family(conn.application) or "other"
+        family = counted_family(app_family(conn.application)) or "other"
         out.append({"family": family, "last_used_at": _iso(conn.last_used_at)})
     return out

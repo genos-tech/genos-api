@@ -97,7 +97,7 @@ from origin.models.common.agent_call_models import (
     new_run_id,
 )
 from origin.services import member_events
-from origin.services.mcp_client_family import credential_family
+from origin.services.mcp_client_family import counted_family, credential_family
 
 log = logging.getLogger(__name__)
 
@@ -288,7 +288,9 @@ def _credential_facts(credential: Any) -> tuple[str, str, str]:
     ident = str(getattr(credential, "id", "") or "")[:40]
     # A key's rows are grouped and labelled as "API key" whatever used it, so its family is left
     # out here: logging it would split one key (or one run) into two report rows.
-    family = (credential_family(credential) if kind == "oauth" else None) or APP_OTHER
+    family = (
+        counted_family(credential_family(credential)) if kind == "oauth" else None
+    ) or APP_OTHER
     return kind, ident, family
 
 
