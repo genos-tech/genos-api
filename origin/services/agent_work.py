@@ -24,7 +24,7 @@ everyone; a connected Claude or ChatGPT is its family for everyone; any other co
 `other_app` and its name never leaves its owner. A row with no `via`, or one from the web app or the
 in-app Genos AI, is `person` and carries no agent. A system write with no person and no agent (a
 GitHub webhook, a timer) is left out. The SQL label (`_label_sql`) and the Python one
-(`_label_of`) are the same rule; a test pins both on the same rows.
+(`label_of`) are the same rule; a test pins both on the same rows.
 
 **Not included, on purpose.** AI-app notices (`ActivityType.AI_APP`): every MCP task write already
 leaves a `via`-stamped `TaskActivity` row, and a notice counts the same call again, so listing both
@@ -149,7 +149,7 @@ class Filters:
 # ── the agent label ──────────────────────────────────────────────────────────
 
 
-def _label_of(via: Any, actor_id: Any) -> str | None:
+def label_of(via: Any, actor_id: Any) -> str | None:
     """The agent of a row, from its `via` as the viewer may read it (`via_for_viewer`)."""
     kind = via.get("kind") if isinstance(via, dict) else None
     if not isinstance(kind, str) or not kind:
@@ -173,8 +173,8 @@ def _via_annotations(via_expr: Any) -> dict[str, Any]:
 
 
 def _label_case(actor_field: str) -> Case:
-    """`_label_of` as SQL, over the `k_kind` / `k_app` annotations and `actor_id`. NULL when the
-    row is left out. Keep in step with `_label_of`: `test_agent_work` checks both on one matrix."""
+    """`label_of` as SQL, over the `k_kind` / `k_app` annotations and `actor_id`. NULL when the
+    row is left out. Keep in step with `label_of`: `test_agent_work` checks both on one matrix."""
     return Case(
         When(k_kind="api_key", then=Value("api_key")),
         When(Q(k_kind="oauth") & Q(k_app="claude"), then=Value("claude")),
@@ -212,7 +212,7 @@ def _iso(value: datetime | None) -> str | None:
 # ── access ───────────────────────────────────────────────────────────────────
 
 
-def _visible_tasks(viewer_id: Any, team_id: str):
+def visible_tasks(viewer_id: Any, team_id: str):
     """The tasks `viewer_id` may open in `team_id`, as one query. The rule of
     `scope_guards.can_access_task`: a live task, on a live project, that the viewer reaches through a
     project (member, owner, a shared grant) or as its assignee or reporter, on a task of this
@@ -230,7 +230,7 @@ def _activity_qs(viewer_id: Any, team_id: str, since: datetime, f: Filters, *, a
         Q(team_id=team_id) | Q(team__isnull=True),
         ts_created_at__gte=since,
         action_type__in=f.activity_types,
-        task_id__in=_visible_tasks(viewer_id, team_id).values("task_id"),
+        task_id__in=visible_tasks(viewer_id, team_id).values("task_id"),
     )
     if f.span is not None:
         qs = qs.filter(ts_created_at__lte=f.span[1] + RUN_SLACK)
@@ -288,9 +288,9 @@ def _note_projects(viewer_id, team_id: str, keys: set[tuple[int, int]]) -> dict:
 # ── text ─────────────────────────────────────────────────────────────────────
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str, limit: int = TEXT_CHARS) -> str:
     flat = " ".join(text.split())
-    return flat if len(flat) <= TEXT_CHARS else flat[: TEXT_CHARS - 1] + "…"
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
 def _scalar(value: Any) -> str | None:
@@ -318,7 +318,7 @@ def _activity_text(
             return None
     if row["action_type"] == A.COMMENT_ADDED:
         body = comments.get((row["task_id"], row["comment_id"]))
-        return _one_line(body_text(body)) if body else None
+        return one_line(body_text(body)) if body else None
     if row["action_type"] in (*PEOPLE_ACTIONS, *RELATION_ACTIONS, A.CUSTOM_FIELD):
         pair = words.values(_as_row(row))
         old, new = pair if pair is not None else (None, None)
@@ -326,7 +326,7 @@ def _activity_text(
     else:
         old, new = _scalar(row["old_value"]), _scalar(row["new_value"])
     if old is not None and new is not None:
-        return _one_line(f"{old} → {new}")
+        return one_line(f"{old} → {new}")
     return None
 
 
@@ -542,7 +542,7 @@ def _items(viewer_id, team_id, since, f: Filters, want: int) -> list[dict]:
                 "task__project_id",
             )[:want]
         )
-        comments = _comment_bodies(rows)
+        comments = comment_bodies(rows)
         on = _custom_field_projects(viewer_id, rows)
         ctx = ToolContext(team_id=str(team_id), user_id=str(viewer_id))
         words = HistoryWords(ctx, [_as_row(r) for r in rows], viewer_id=viewer_id)
@@ -553,7 +553,7 @@ def _items(viewer_id, team_id, since, f: Filters, want: int) -> list[dict]:
                     "id": f"activity:{r['activity_id']}",
                     "at": _iso(r["ts_created_at"]),
                     "user": {"id": str(r["actor_id"]), "name": ""} if r["actor_id"] else None,
-                    "agent": _agent_obj(_label_of(shown, r["actor_id"])),
+                    "agent": _agent_obj(label_of(shown, r["actor_id"])),
                     "action": _kind_of_action(r["action_type"]),
                     "target": {"type": "task", "id": r["task_id"], "title": r["task__title"]},
                     "text": _activity_text(r, comments, on, words),
@@ -574,7 +574,7 @@ def _kind_of_action(action: str) -> str:
     return "task_updated"
 
 
-def _comment_bodies(rows) -> dict[tuple[int, int], Any]:
+def comment_bodies(rows) -> dict[tuple[int, int], Any]:
     keys = {
         (r["task_id"], r["comment_id"])
         for r in rows
@@ -616,7 +616,7 @@ def _note_items(viewer_id, team_id, since, f: Filters, want: int) -> list[dict]:
         if f.project_id is not None and project_id != f.project_id:
             continue
         shown = via_for_viewer(r["via"], r["editor_id"], viewer_id)
-        label = _label_of(shown, r["editor_id"])
+        label = label_of(shown, r["editor_id"])
         if label is None or (f.agent is not None and label != f.agent):
             continue
         out.append(
@@ -683,7 +683,7 @@ def _decisions(viewer_id, team_id, since, f: Filters) -> tuple[list[dict], int]:
             continue
         version = first.get(key, {})
         actor = version.get("editor_id") or m["owner_id"]
-        label = _label_of(via_for_viewer(version.get("via"), actor, viewer_id), actor)
+        label = label_of(via_for_viewer(version.get("via"), actor, viewer_id), actor)
         if f.project_id is not None and m.get("project_id") != f.project_id:
             continue
         if f.user_id is not None and str(actor) != f.user_id:

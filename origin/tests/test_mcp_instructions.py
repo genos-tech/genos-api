@@ -242,11 +242,19 @@ class TheRulesAreScopedAndSafe(SimpleTestCase):
         text = core_rules.RECORDING
         for phrase in (
             "needs no yes",
-            "create one without asking (a milestone for a plan, not only a suggestion)",
+            "create one without asking (a milestone for a plan)",
             "A quick question or a single email needs nothing",
         ):
             self.assertIn(phrase, text)
         self.assertNotIn("only once they agree", core_rules.INSTRUCTIONS)
+
+    def test_the_trigger_is_named_first_and_one_line_of_work_counts(self):
+        """MIP-4220: "for work with several steps" let a one-line fix pass as not worth recording."""
+        opening = core_rules.RECORDING.split(". ")[1]
+        self.assertIn("change, fix, build, plan, research or write", opening)
+        self.assertIn("even one line", opening)
+        for status in ("Closed if done", "Pending if it waits for them", "not left WIP"):
+            self.assertIn(status, core_rules.RECORDING)
 
     def test_what_is_recorded_can_be_found_again(self):
         """Ken's condition: organized so that Claude and the person can recap it."""

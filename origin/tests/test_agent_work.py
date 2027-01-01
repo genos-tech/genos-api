@@ -653,7 +653,7 @@ class TheQueryCount(_Base):
 
 
 class TheLabelRule(_Base):
-    """The Python label (`agent_work._label_of`, shown on each item) and the SQL label (the filters
+    """The Python label (`agent_work.label_of`, shown on each item) and the SQL label (the filters
     and the totals) are one rule. One row of each kind of `via`, read by a colleague and by its own
     writer, checked on both sides."""
 
