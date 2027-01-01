@@ -51,7 +51,8 @@ from origin.services.task_collaborators import (
     refuse_new_milestone_people,
     sync_task_collaborators,
 )
-from origin.services.task_create import unused_draft
+from origin.services.draft_pictures import move_to_milestone
+from origin.services.task_create import own_draft, unused_draft
 from origin.services.task_progress import progress_at
 from origin.services.task_status_values import status_value_error
 from origin.services.thread_link import (
@@ -553,6 +554,9 @@ class MilestoneView(AuthenticatedAPIView):
                 links=request.data.get("links"),
                 assignee_ids=request.data.get("assignee_ids") or [],
             )
+            # Pictures typed into the description are stored under the draft (MIP-4161).
+            if own := own_draft(request.data.get("draft_task_id"), request.user.id).first():
+                move_to_milestone(own.task_id, milestone)
             if chat_id and thread_id:
                 backing = _ensure_backing_task(milestone)
                 backing.chat_type = chat_type
