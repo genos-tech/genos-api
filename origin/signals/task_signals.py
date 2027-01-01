@@ -29,6 +29,7 @@ import logging
 import uuid
 from typing import Any, Optional
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, QuerySet
 from django.db.models.signals import post_delete, post_save, pre_save
@@ -145,11 +146,23 @@ def _normalise_tags(value: Any) -> Any:
 _PERSON_FIELDS = frozenset({"assignee_id", "reporter_id"})
 
 
+# The same for dates: a tool passes `due_date` to `create()` as the text the caller sent, and the
+# instance keeps that text. A later save of it wrote a "due date changed" row from a date to the
+# same date, which Agent work counted as work on a task nobody had started (MIP-4271).
+_DATE_FIELDS = frozenset({"due_date", "start_date"})
+
+
 def _tracked_value(field: str, value: Any) -> Any:
     if field == "tags":
         return _normalise_tags(value)
     if field in _PERSON_FIELDS and value is not None:
         return str(value)
+    if field in _DATE_FIELDS and value is not None:
+        # As the column stores it. A value no save would accept is compared as it came.
+        try:
+            return TaskMaster._meta.get_field(field).to_python(value)
+        except ValidationError:
+            return value
     return value
 
 

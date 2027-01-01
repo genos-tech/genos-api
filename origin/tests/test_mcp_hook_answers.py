@@ -108,6 +108,26 @@ class TestTheHook(AnswersBase):
         self.assertEqual(q.picked_up_app, "other")
         self.assertEqual(self._prompt(), "")
 
+    def test_a_click_on_the_recommended_choice_says_so_with_the_reason(self):
+        res = self._call(
+            "add_comment",
+            {
+                "task_id": str(self.task.task_id),
+                "body_text": "A question.",
+                "question": {
+                    "text": QUESTION,
+                    "options": ["Yes", "No"],
+                    "recommendation": "Yes: tests are green",
+                },
+            },
+            url=self._core(),
+        )
+        self.assertFalse(self._result(res)["isError"], self._result(res))
+        self._answer(TaskQuestion.objects.get(task=self.task, question=QUESTION))
+        text = self._prompt()
+        self.assertIn("Yes: tests are green", text)
+        self.assertIn("took the recommendation", text)
+
     def test_cursor_and_windsurf_pick_up_as_another_app(self):
         # They carry a mark, but `picked_up_app` is counted: claude, chatgpt or other.
         for name in ("Cursor", "Windsurf"):

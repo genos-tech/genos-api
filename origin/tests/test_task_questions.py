@@ -13,13 +13,14 @@ import json
 from datetime import timedelta
 from unittest import mock
 
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.tools import ToolContext, ToolError
+from origin.services.task_questions import recommended_option
 from origin.tests.test_base import BaseAPITestCase
 from origin.views.public.mcp import tools as mcp_tools
 
@@ -139,6 +140,29 @@ class TaskQuestionsTests(BaseAPITestCase):
         self.assertIn("record_question_answer", {t.name for t in mcp_tools.visible_tools("write")})
 
     # -- answering --------------------------------------------------------------------------
+
+    def _answered(self, **answer):
+        asked = self._ask(recommendation="Yes: tests are green")
+        self._call(
+            "record_question_answer",
+            {"task_id": self.task.task_id, "question_comment_id": asked["comment_id"], **answer},
+        )
+        return self._call("get_task", {"task_id": self.task.task_id})["questions"][0]["answer"]
+
+    def test_the_recommended_choice_alone_reads_as_taking_the_recommendation(self):
+        answer = self._answered(choice="Yes")
+        self.assertTrue(answer["took_recommendation"])
+        self.assertIn("not as their own words", answer["note"])
+
+    def test_words_of_their_own_carry_no_note(self):
+        answer = self._answered(choice="Yes", answer_text="The demo is on Friday.")
+        self.assertTrue(answer["took_recommendation"])
+        self.assertNotIn("note", answer)
+
+    def test_another_choice_is_not_taking_the_recommendation(self):
+        answer = self._answered(choice="No")
+        self.assertNotIn("took_recommendation", answer)
+        self.assertNotIn("note", answer)
 
     def test_round_trip_answer_by_another_app_shows_where_and_via(self):
         asked = self._ask()
@@ -504,3 +528,24 @@ class TaskQuestionsTests(BaseAPITestCase):
                 },
             )
         self.assertLessEqual(count(), base + 2)
+
+
+class RecommendedOptionTests(SimpleTestCase):
+    def test_named_by_its_words_or_its_number(self):
+        for recommendation, expected in (
+            ("March: the review ends in February.", "March"),
+            ("march", "March"),
+            ("March 15, the review ends first", "March 15"),
+            ("April - March leaves no room", "April"),
+            ("Option 2, it is safer", "April"),
+            ("April（レビューが先）", "April"),
+        ):
+            with self.subTest(recommendation):
+                self.assertEqual(
+                    recommended_option(["March", "April", "March 15"], recommendation), expected
+                )
+
+    def test_nothing_is_claimed_when_it_is_not_certain(self):
+        for recommendation in ("", "March is too early", "I would not pick March", "Option 9"):
+            with self.subTest(recommendation):
+                self.assertIsNone(recommended_option(["March", "April"], recommendation))

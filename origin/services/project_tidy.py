@@ -9,7 +9,9 @@ The rules, each on work that is still open (a task under a finished parent reads
                 `TIDY_MEANING_MIN_SCORE` is set (`tidy_meaning`). One of the two may have been closed
                 in the last `CLOSED_DAYS` days, if the open one was made after that: of two that
                 were open together, the closed one was likely closed AS the duplicate. A pair
-                somebody called "not the same" is left out.
+                somebody called "not the same" is left out, and so are two tasks of which one
+                waits for the other, also through a chain of blocker links: one comes after the
+                other, so they are two pieces of work.
   * `status`    still open under a finished parent or milestone; Blocked while nothing open blocks
                 it; Open while it waits for an open task; still open although every sub-task has
                 been finished for `DONE_PARENT_DAYS` days.
@@ -237,12 +239,40 @@ def parent_links(rows: Iterable[tuple]) -> dict[int, list[int]]:
     return parents
 
 
+def blocker_links(task_ids: set[int]) -> dict[int, list[int]]:
+    """`{blocked: [blockers]}` of every blocker link that touches one of these tasks, finished
+    ones too. Both ends count, so a chain may pass through one task of another project."""
+    links: dict[int, list[int]] = defaultdict(list)
+    for blocked, blocker in TaskDependency.objects.filter(
+        Q(blocked_task_id__in=task_ids) | Q(blocker_task_id__in=task_ids),
+        blocked_task__is_deleted=False,
+        blocker_task__is_deleted=False,
+    ).values_list("blocked_task_id", "blocker_task_id"):
+        links[blocked].append(blocker)
+    return links
+
+
+def _waits_for(task_id: int, other: int, links: dict[int, list[int]]) -> bool:
+    """`task_id` waits for `other`, directly or through others. No depth limit: a chain of work
+    can be long, and each task is looked at once."""
+    seen, ahead = {task_id}, [task_id]
+    while ahead:
+        for blocker in links.get(ahead.pop(), ()):
+            if blocker == other:
+                return True
+            if blocker not in seen:
+                seen.add(blocker)
+                ahead.append(blocker)
+    return False
+
+
 def _same(
     rows: list[Row],
     open_ids: set[int],
     parents: dict[int, list[int]],
     closed_at: dict[int, datetime],
     meaning: float,
+    task_ids: set[int],
 ) -> list[Finding]:
     by_id: dict[int, Row] = {}
     keys: dict[int, TitleKey] = {}
@@ -291,10 +321,13 @@ def _same(
     if kept:
         answered = tidy_pairs.not_same({new for new, _old in kept})
         kept = {pair: s for pair, s in kept.items() if (pair[1], pair[0]) not in answered}
+    links = blocker_links(task_ids) if kept else {}
     found, used = [], set()
     for new, old in sorted(kept, key=lambda pair: (-kept[pair], -pair[0], -pair[1])):
         if new in used or old in used:
             continue  # three alike: the third is found when the first two are settled
+        if _waits_for(new, old, links) or _waits_for(old, new, links):
+            continue  # one comes after the other
         used |= {new, old}
         # The open one is what can be tidied; of two open ones, the newer.
         first, second = (new, old) if new in open_ids else (old, new)
@@ -510,6 +543,7 @@ def check(
             parent_links(tree),
             closed_at,
             settings.TIDY_MEANING_MIN_SCORE if meaning is None else meaning,
+            {r[0] for r in tree},
         ),
         status_rules(
             still_open,
