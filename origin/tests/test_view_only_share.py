@@ -780,6 +780,14 @@ class ViewOnlyAgentGateTests(_ViewOnlyCase):
         self.allow_editing()
         self.assertIsNone(archived_refusal_for_args(args, str(self.b_editor.id)))
 
+    def test_members_of_a_view_only_project_stay_closed(self):
+        """MIP-4241 opened member changes on an archive, not to a View only person."""
+        args = {"action": "add", "project_id": self.task.project_id}
+        self.assertEqual(
+            _archived_write_refusal("manage_project_members", args, str(self.b_editor.id)),
+            PROJECT_MESSAGE,
+        )
+
     def test_create_task_tool_without_a_request_user(self):
         ctx = ToolContext(team_id=self.team_id, user_id=str(self.b_editor.id))
         with mock.patch(

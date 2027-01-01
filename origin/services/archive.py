@@ -133,17 +133,19 @@ def _project_ids_in(args, found: set[int]) -> None:
             found.update(p for p in pid[:1] if p is not None)
 
 
-def archived_refusal_for_args(args: dict, user_id=None) -> str | None:
+def archived_refusal_for_args(args: dict, user_id=None, *, access_only=False) -> str | None:
     """The shared refusal text when a write tool call touches an archived project, or one the
     caller may only view (`user_id`, default the acting user), else None.
     For the MCP gate (MIP-1887): checks the project the call names, and the project of each task,
-    milestone and sprint it names, so a move OUT of or INTO an archive is refused too."""
+    milestone and sprint it names, so a move OUT of or INTO an archive is refused too.
+    `access_only`: the call only changes who has access, which stays open on an archived project
+    (MIP-4241, as on the app's routes); a View only person is still refused."""
     found: set[int] = set()
     _project_ids_in(args, found)
     if not found:
         return None
     archived = ProjectMaster.objects.filter(project_id__in=found, archived_at__isnull=False)
-    if archived.exists():
+    if not access_only and archived.exists():
         return ARCHIVED_MESSAGE
     for project_id in view_only_project_ids(found, user_id):
         return refusal_text(view_only_project_response(project_id, user_id))
