@@ -173,8 +173,13 @@ def _delete_note(report: ContentReport, *, named: bool) -> bool:
     if not _note_is_there(report, model, note_id):
         return False
     try:
+        # Only the reported note goes: the notes under it are other content, and stay.
         delete_note(
-            team_id=report.team_id, family=family, note_id=int(note_id), index_after_commit=True
+            team_id=report.team_id,
+            family=family,
+            note_id=int(note_id),
+            index_after_commit=True,
+            move_sub_notes_up=True,
         )
     except DeleteRefused as refused:
         if refused.status == 404:

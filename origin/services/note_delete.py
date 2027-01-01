@@ -15,6 +15,10 @@ folder spaces differ, and so do their rules, kept as the pages have them:
   with counts) while anyone else's note or folder is inside, so one person can't
   destroy a colleague's work.
 
+A note with sub-notes is refused (409, MIP-4207): they would keep a parent that does not exist.
+A delete that must not be held back by them (a reported note, a skill, the test team reset) moves
+them up into its place instead.
+
 Each caller keeps its own authentication and its own extra refusals; a `DeleteRefused`
 carries the message and status the page answers with.
 """
@@ -189,6 +193,7 @@ def delete_note(
     note_id,
     skill_body: bool = False,
     index_after_commit: bool = False,
+    move_sub_notes_up: bool = False,
 ) -> None:
     """Hard-delete one note of `family` ("personal", "task" or "chat").
 
@@ -197,7 +202,11 @@ def delete_note(
     passes `skill_body=True`.
 
     `index_after_commit` is for a caller that has a transaction open around this: the search index
-    is then changed once that has committed."""
+    is then changed once that has committed.
+
+    A note with sub-notes is refused, unless `move_sub_notes_up`: they then take its place, under
+    its parent or, for a top note, in its folder. A skill's body always does that, as nothing could
+    delete the note once the skill is gone."""
     model, code = FAMILIES[family]
     if family == "personal" and not skill_body:
         from origin.models.skills.skill_models import Skill  # noqa: PLC0415
@@ -209,13 +218,22 @@ def delete_note(
             note = model.objects.get(team=team_id, note_id=note_id)
         except model.DoesNotExist:
             raise DeleteRefused("Note not found.", 404)
+        children = child_note_count(team_id=team_id, family=family, note_id=note_id)
+        if children and not (move_sub_notes_up or skill_body):
+            raise DeleteRefused(
+                "Delete the sub-pages first.",
+                409,
+                {"code": "has_children", "children": children},
+            )
         forget_note_attachments(code, [note_id])
-        # Sub-notes of a Team Notes note lose the folder's readers with their parent (MIP-2872).
+        # Sub-notes that move up are indexed again: their place, and so their readers, can change.
         below = (
             collect_note_subtree_ids(note.note_id, team_id) - {note.note_id}
             if family == "personal"
             else set()
         )
+        if children:
+            _move_sub_notes_up(model, note, team_id)
         note.delete()
         delete_note_permissions(code, note_id)
         delete_note_versions(code, note_id)
@@ -235,6 +253,22 @@ def delete_note(
         transaction.on_commit(forget_in_the_index, robust=True)
     else:
         forget_in_the_index()
+
+
+def _move_sub_notes_up(model, note, team_id) -> None:
+    """Hang the sub-notes of a note that is about to go where that note hangs."""
+    sub_notes = model.objects.filter(team=team_id, parent_note_id=note.note_id)
+    folder_id = getattr(note, "folder_id", None)
+    if note.parent_note_id is None and folder_id is not None:
+        folder = PersonalNoteFolder.objects.filter(folder_id=folder_id, team=team_id).first()
+        # A top note's folder passes to them where they are listed in it: a Team Notes folder
+        # (so they keep its readers), or a My Notes folder that is their author's own.
+        if folder is not None and folder.scope == PersonalNoteFolder.SCOPE_TEAM:
+            sub_notes.update(parent_note_id=None, folder_id=folder_id)
+            return
+        if folder is not None and folder.scope == PersonalNoteFolder.SCOPE_PERSONAL:
+            sub_notes.filter(owner=folder.owner_id).update(parent_note_id=None, folder_id=folder_id)
+    sub_notes.update(parent_note_id=note.parent_note_id)
 
 
 def child_note_count(*, team_id, family: str, note_id) -> int:

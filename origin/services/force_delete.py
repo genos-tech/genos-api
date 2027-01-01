@@ -391,7 +391,8 @@ def force_delete_note(family: str, note, *, actor, request=None) -> ForceDeleteR
         try:
             delete_note(team_id=team_id, family=family, note_id=note_id)
         except DeleteRefused as exc:
-            raise ForceDeleteRefused("not_found", exc.message, exc.status)
+            # "has_children": a sub-page appeared between the count above and the delete.
+            raise ForceDeleteRefused(exc.extra.get("code", "not_found"), exc.message, exc.status)
         report.removed["notes"] += 1
         report.left["collaborative document (removed by collab)"] += 1
         _event(
