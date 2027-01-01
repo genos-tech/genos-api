@@ -53,6 +53,7 @@ from origin.views.task.task_views import *
 from origin.views.task.tidy_views import (
     TaskNotSameView,
     TaskSameAsView,
+    TidyCardView,
     TidyFixView,
     TidyUndoView,
 )
@@ -104,6 +105,7 @@ urlpatterns = [
         name="task_same_as",
     ),
     path("api/v2/task/tidy-undo/", TidyUndoView.as_view(), name="task_tidy_undo"),
+    path("api/v2/task/tidy-card/<int:project_id>/", TidyCardView.as_view(), name="task_tidy_card"),
     path("api/v2/task/meta/", TaskMetaView.as_view(), name="task_meta"),
     path("api/v2/task/getTeamTasks/", GetTeamTasksView.as_view(), name="get_team_tasks"),
     path(

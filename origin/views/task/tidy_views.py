@@ -16,6 +16,12 @@ The buttons (MIP-4100), the rules in `services.tidy_fix`. A press carries what t
     GET  /api/v2/task/<task_id>/same-as/<keep_id>/ ?seen&other_seen: what marking would do
     POST /api/v2/task/<task_id>/same-as/<keep_id>/ {seen, other_seen}: <task_id> is the same work
     POST /api/v2/task/tidy-undo/                   {undo}
+
+The card "How this project is managed" (MIP-4099), `services.tidy_card`, for a member of the
+project:
+
+    GET  /api/v2/task/tidy-card/<project_id>/            the counts
+    GET  /api/v2/task/tidy-card/<project_id>/?list=tidy  the list behind one: new, closed, placed, tidy
 """
 
 from __future__ import annotations
@@ -23,10 +29,12 @@ from __future__ import annotations
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.services import project_tidy, tidy_fix, tidy_pairs
+from origin.models.project.prj_models import ProjectMaster
+from origin.search_engine.agent.tools.base import ToolContext
+from origin.services import project_tidy, tidy_card, tidy_fix, tidy_pairs
 from origin.services.archive import archived_task_response
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
-from origin.views.utils.scope_guards import can_access_task
+from origin.views.utils.scope_guards import can_access_task, is_project_member
 
 
 class TaskNotSameView(AuthenticatedAPIView):
@@ -116,3 +124,27 @@ class TidyUndoView(AuthenticatedAPIView):
     def post(self, request):
         data = request.data if isinstance(request.data, dict) else {}
         return _answer(lambda: tidy_fix.undo(request.user.id, _text(data.get("undo"))))
+
+
+class TidyCardView(AuthenticatedAPIView):
+    def get(self, request, project_id: int):
+        not_found = Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
+        if not project_tidy.enabled() or not is_project_member(
+            project_id, request.user.id, live_only=True
+        ):
+            return not_found
+        # Nothing in an archived project can be tidied.
+        project = (
+            ProjectMaster.objects.filter(project_id=project_id, archived_at__isnull=True)
+            .values("team_id")
+            .first()
+        )
+        if project is None or project["team_id"] is None:
+            return not_found
+        ctx = ToolContext(team_id=str(project["team_id"]), user_id=str(request.user.id))
+        which = request.query_params.get("list")
+        if which is None:
+            return Response(tidy_card.counts(ctx, project_id))
+        if which not in tidy_card.LISTS:
+            return _bad_request()
+        return Response(tidy_card.listing(ctx, project_id, which))

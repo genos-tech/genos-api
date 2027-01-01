@@ -140,7 +140,7 @@ def _fix(finding: Finding, readable: dict[int, Any]) -> dict[str, Any] | None:
     return {**out, "to": to} if to else None
 
 
-def _last_total(ctx: ToolContext, project_id: int | None) -> int | None:
+def last_total(ctx: ToolContext, project_id: int | None) -> int | None:
     """How many things the member's last report about the same projects counted."""
     rows = InboxItems.objects.filter(
         receiver_id=ctx.user_id,
@@ -175,17 +175,13 @@ def _answered(ctx: ToolContext, tasks: dict[int, Any], today: date, now) -> tupl
     }, True
 
 
-def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
-    if not project_tidy.enabled():
-        raise _public("The tidy check is not available right now.")
-    shared = bool(params.get(SHARED_KEY))
-    project_id = params.get("project_id")
-    projects, to_check = _projects(ctx, project_id)
-    words = report_words.owner(ctx.user_id)
-    now = timezone.now()
-    today = now.astimezone(zone_for_user_id(ctx.user_id)).date()
-
-    check = project_tidy.check(to_check, str(ctx.team_id), today=today, now=now)
+def found(
+    ctx: ToolContext, project_ids: list[int], *, today: date, now, shared: bool = False
+) -> tuple[project_tidy.Check, dict[int, Any], list[Finding], bool]:
+    """What a report to this member lists and counts: the check, the tasks of it they may read, the
+    findings, and whether they can answer a line. The Project tab's card counts the same
+    (MIP-4099)."""
+    check = project_tidy.check(project_ids, str(ctx.team_id), today=today, now=now)
     readable = LabelAccess(ctx).tasks(
         {f.task.task_id for f in check.findings}
         | {f.other.task_id for f in check.findings if f.other},
@@ -200,6 +196,22 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
         and (f.other is None or f.other.task_id in readable)
         and (f.rule == SAME or f.task.task_id not in held)
     ]
+    return check, readable, findings, can_answer
+
+
+def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
+    if not project_tidy.enabled():
+        raise _public("The tidy check is not available right now.")
+    shared = bool(params.get(SHARED_KEY))
+    project_id = params.get("project_id")
+    projects, to_check = _projects(ctx, project_id)
+    words = report_words.owner(ctx.user_id)
+    now = timezone.now()
+    today = now.astimezone(zone_for_user_id(ctx.user_id)).date()
+
+    check, readable, findings, can_answer = found(
+        ctx, to_check, today=today, now=now, shared=shared
+    )
     ordered = _in_turn(findings, "" if shared else str(ctx.user_id))
     first, rest = ordered[:FIRST], ordered[FIRST:]
     if len(projects) > 1:
@@ -268,7 +280,7 @@ def run(ctx: ToolContext, params: dict[str, Any]) -> Report:
     said = words("tidy_total", n=total) if total else words("tidy_none")
     # A chat gets no Inbox item to compare with, and the owner's own report leaves out what they
     # answered: another count.
-    before = None if shared else _last_total(ctx, project_id)
+    before = None if shared else last_total(ctx, project_id)
     if total and before is not None and before != total:
         key = "tidy_fewer" if total < before else "tidy_more"
         said = f"{said} {words(key, n=abs(total - before))}"
