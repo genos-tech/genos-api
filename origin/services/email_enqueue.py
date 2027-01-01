@@ -11,17 +11,16 @@ Enqueue is gated on:
   - `settings.EMAIL_NOTIFICATIONS_ENABLED` (the series' dark-ship flag),
   - `should_email(recipient, category)` — so default-off categories
     (`chats`, `reactions`) never write dead rows,
-  - mute, via the predicates shared with push (`webpush_gating`):
-    `is_activity_muted` on the activity path, `is_chat_muted` on the
-    plain-message path, which has a channel but no Activity row.
+  - mute, via `notice.told`, which push asks too.
 
 `should_email` runs AGAIN at send time in the cron: this check is the
 volume valve (don't fill the outbox with rows nobody wants), that one is
 the correctness gate (prefs may change between enqueue and send).
 
-This module is imported LAZILY from `webpush_dispatch`'s `schedule_*`
-wrappers (which this module imports at top level for the shared spec
-builders) — keep it that way or the two go circular.
+What each row says, and who gets none, is `notice` (MIP-4132), which push asks too.
+
+This module is imported LAZILY from `webpush_dispatch`'s `schedule_*` wrappers (which this module
+imports at top level for the reader's language): keep it that way or the two go circular.
 """
 
 import logging
@@ -31,26 +30,31 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import transaction
 
-from origin.models.chat.unified_models import ActivityType, ChannelKind, Message
+from origin.models.chat.unified_models import (
+    Message,
+)
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.services.activity_minimal_card import (
-    NoticeLink,
     minimal_card_ids_failing_closed,
     notice_links_failing_open,
 )
 from origin.services.email_gating import should_email
-from origin.services.webpush_dispatch import (
-    _chat_url,
-    _in_language_of,
-    _inbox_title,
-    _push_spec,
-    _task_url,
-    _thread_url,
-    _words_of,
+
+# Also reached through here, where it was written before `notice` (MIP-4132).
+from origin.services.notice import (
+    EMAIL,
+    Silence,
+    _email_spec,  # noqa: F401
+    activity_notice,
     actor_name_of,
     genos_inbox_lines,
+    inbox_notice,
+    member_told,
+    message_notice,
 )
-from origin.services.webpush_gating import is_activity_muted, is_chat_muted
+from origin.services.webpush_dispatch import (
+    _in_language_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,49 +76,6 @@ def _enabled() -> bool:
     return bool(getattr(settings, "EMAIL_NOTIFICATIONS_ENABLED", False))
 
 
-# The email panel has four mention switches (genos-frontend `emailCategories.ts`): the category a
-# mention's mail is filed and gated under, by the kind's push switch.
-_EMAIL_CATEGORY_OF_SWITCH = {
-    "mention_chat": "mention_chat",
-    "mention_thread": "mention_thread",
-    "mention_task_body": "mention_task",
-    "mention_task_comment": "mention_task",
-    "mention_note_my": "mention_note",
-    "mention_note_task": "mention_note",
-    "mention_note_chat": "mention_note",
-}
-
-
-def _email_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = None) -> dict | None:
-    """Map an Activity to its email (category, title, body, url).
-
-    `minimal`: the recipient cannot open the task or note this @mention is in, `task_link`: where
-    a task comment opens for someone who can open the task (`activity_minimal_card.notice_links`).
-    Reuses `_push_spec` wholesale, plus the one branch push deliberately
-    lacks: `ActivityType.TASK_ASSIGN`. Nothing PRODUCES task_assign rows
-    yet (`create_self_assign_activity` deliberately emits MENTION so the
-    legacy FE feed renders it) — this is forward wiring so the first real
-    producer emails correctly without touching push behavior. Do NOT
-    "unify" this into `_push_spec`: that would silently turn on a new
-    push category.
-    """
-    if act.activity_type == ActivityType.AI_APP:
-        # The member's own AI app's doings are in-app and push only (MIP-1432).
-        return None
-    if act.activity_type == ActivityType.TASK_ASSIGN:
-        actor_name = getattr(act.actor, "username", None) or "Someone"
-        return {
-            "category": "task_assign",
-            "title": f"{actor_name} assigned you a task",
-            "body": (act.meta or {}).get("displayId", ""),
-            "url": _task_url(act.meta),
-        }
-    spec = _push_spec(act, minimal=minimal, task_link=task_link)
-    if spec is not None and "switch" in spec:
-        spec = {**spec, "category": _EMAIL_CATEGORY_OF_SWITCH[spec["switch"]]}
-    return spec
-
-
 def enqueue_email_for_activities(activities) -> None:
     """Outbox rows for freshly-committed Activity rows. Never raises."""
     if not _enabled() or not activities:
@@ -124,26 +85,19 @@ def enqueue_email_for_activities(activities) -> None:
     rows = []
     for act in activities:
         try:
-            spec = _email_spec(act, minimal=act.id in minimal, task_link=links.get(act.id))
-            if spec is None:
+            notice = activity_notice(
+                act, EMAIL, minimal=act.id in minimal, task_link=links.get(act.id)
+            )
+            if isinstance(notice, Silence):
                 continue
             recipient_id = str(act.recipient_id)
-            if not should_email(recipient_id, spec["category"]):
-                continue
-            # Same mute gate as push, through the same predicate. Muting a
-            # chat / thread / task / note has to silence BOTH away channels
-            # or it merely moves the noise from an OS card into an inbox —
-            # and email is the worse place for it, because the outbox row
-            # outlives the moment and still sends later.
-            if is_activity_muted(act, spec["category"]):
-                continue
             rows.append(
                 EmailNotificationEvent(
                     user_id=recipient_id,
-                    category=spec["category"],
-                    title=spec["title"],
-                    body=_in_language_of(recipient_id, spec["body"]) or "",
-                    url=spec["url"] or "",
+                    category=notice.category,
+                    title=notice.title,
+                    body=_in_language_of(recipient_id, notice.body) or "",
+                    url=notice.url or "",
                     actor_name=actor_name_of(act) if act.actor else "",
                     activity_id=act.id,
                 )
@@ -168,16 +122,17 @@ def enqueue_email_for_inbox_item(item, *, title: str | None = None) -> None:
         return
     try:
         recipient_id = str(item.receiver_id)
-        if not should_email(recipient_id, "inbox"):
+        notice = inbox_notice(item, EMAIL, title=title)
+        if isinstance(notice, Silence):
             return
         sender_name = getattr(item.sender, "username", None) or "Someone"
         own = genos_inbox_lines(item)
         EmailNotificationEvent.objects.create(
             user_id=recipient_id,
-            category="inbox",
-            title=title or _inbox_title(item, sender_name),
-            body=own[1] if own else "",
-            url="/workspace/inbox",
+            category=notice.category,
+            title=notice.title,
+            body=notice.body,
+            url=notice.url,
             actor_name="Genos" if own else (sender_name if item.sender_id else ""),
             inbox_item=item,
         )
@@ -221,27 +176,21 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
         if channel is None:
             return
         sender_name = getattr(message.sender, "username", None) or "Someone"
-        if channel.kind == ChannelKind.DM:
-            title = sender_name
-        else:
-            title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
-        body = _words_of(message)
-        url = _thread_url(_chat_url(channel), message)
+        words = message_notice(message)
         rows = []
         for rid in recipient_ids:
             rid = str(rid)
-            if is_chat_muted(rid, channel.id):
-                continue
-            if not should_email(rid, "chats"):
+            notice = member_told(rid, words, channel.id, EMAIL)
+            if isinstance(notice, Silence):
                 continue
             rows.append(
                 EmailNotificationEvent(
                     id=_message_row_id(message.pk, rid),
                     user_id=rid,
-                    category="chats",
-                    title=title,
-                    body=_in_language_of(rid, body),
-                    url=url,
+                    category=notice.category,
+                    title=notice.title,
+                    body=_in_language_of(rid, notice.body),
+                    url=notice.url,
                     actor_name=sender_name,
                 )
             )
