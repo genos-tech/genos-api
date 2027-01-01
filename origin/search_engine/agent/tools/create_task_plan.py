@@ -73,6 +73,7 @@ from origin.search_engine.agent.tools.task_enums import (
     VALID_PRIORITIES,
     VALID_STATUSES,
 )
+from origin.search_engine.agent.tools.task_people import not_in_project_hint
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.quota import (
     TASK_CREATE_KEY,
@@ -749,6 +750,11 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         suggestions.append(hint)
     custom_status.add_to_tasks(tasks_out)
     suggestions.extend(left_out)
+    people = [t.assignee_id for t in created]
+    if milestone_spec is not None:
+        people += milestone_spec.get("assignee_ids") or []
+    if outside := not_in_project_hint(project, people, ctx):
+        suggestions.append(outside)
     if suggestions:
         result["suggestions"] = suggestions
     return result

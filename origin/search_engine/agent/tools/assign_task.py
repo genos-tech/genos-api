@@ -47,6 +47,7 @@ from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools import task_access
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import task_is_gone
+from origin.search_engine.agent.tools.task_people import not_in_project_hint
 from origin.services.milestone_manage import lock_live_milestone, update_milestone
 from origin.services.task_assignment_notice import notify_milestone_assigned, notify_task_assigned
 from origin.services.task_cache import invalidate_project_tasks_cache
@@ -173,7 +174,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         )
         if replaced:
             summary += f"; took {len(replaced)} other assignee(s) off the milestone"
+        hint = not_in_project_hint(milestone.project, [new_assignee_id], ctx)
         return {
+            **({"suggestions": [hint]} if hint else {}),
             "task_id": task_id,
             "milestone_id": milestone.milestone_id,
             "assignee_id": new_assignee_id,
@@ -202,7 +205,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     else:
         summary = f"Unassigned task #{task_id}"
 
+    hint = not_in_project_hint(task.project, [new_assignee_id], ctx)
     return {
+        **({"suggestions": [hint]} if hint else {}),
         "task_id": task_id,
         "assignee_id": new_assignee_id,
         "assignee_username": new_assignee_username,
