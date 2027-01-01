@@ -132,7 +132,7 @@ class DemoLaunchPlanTests(TestCase):
         dates = demo_launch_plan.plan_dates(self.en.today)
         launch = demo_launch_plan.format_day("en", dates["launch"])
         review = demo_launch_plan.format_day("en", dates["review"])
-        self.assertEqual(self.en.note.title, f"Decision: launch on {launch}")
+        self.assertEqual(self.en.note.title, f"Decision: Launch on {launch}")
         text = json.dumps(self.en.note.body)
         self.assertIn(review, text)
         self.assertIn("Proposed by Claude", text)
