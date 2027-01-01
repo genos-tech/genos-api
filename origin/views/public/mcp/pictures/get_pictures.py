@@ -57,7 +57,7 @@ def note_pictures(note_type: str, note_id: int) -> list[tuple[dict, Picture]]:
 def _whole(value: Any, name: str) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # 1e999 is a number too
         raise ToolError(f"`{name}` must be a whole number (got {value!r}).") from None
     if number < 1:
         raise ToolError(f"`{name}` must be 1 or more.")

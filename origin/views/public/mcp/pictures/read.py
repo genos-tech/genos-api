@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import io
 import math
+from typing import Any
 
 from django.core.files.storage import default_storage
 from PIL import Image
 
-from origin.models.chat.unified_models import Channel
+from origin.models.chat.unified_models import Channel, Message, MessageMovedAway
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
@@ -27,7 +28,9 @@ from origin.views.utils.picture_parts import too_many
 from origin.views.utils.scope_guards import shared_task_notes_q
 
 MAX_SOURCE_BYTES = 25 * 1024 * 1024
-MAX_SOURCE_PIXELS = 50_000_000
+# A JPEG is decoded at a fraction of its size; the other formats whole, so they are allowed fewer.
+MAX_JPEG_PIXELS = 50_000_000
+MAX_SOURCE_PIXELS = 25_000_000
 # WebP's decoder holds several pictures' worth of pixels (see `small_pictures`).
 MAX_WEBP_PIXELS = 12_600_000
 # What is sent: large enough to read the text of a screenshot, about 1,500 tokens each.
@@ -62,11 +65,9 @@ def _in_reach(path: str, ctx: ToolContext) -> bool:
         )
         return bool(row) and open_from_here(ctx, *row)
     if tree == "chats":
-        channel_id = _uuid_or_none(segments[1])
-        row = channel_id and (
-            Channel.objects.filter(id=channel_id).values_list("team_id", "project_id").first()
-        )
-        return bool(row) and open_from_here(ctx, *row)
+        ids = _chats_of(path, segments)
+        rows = list(Channel.objects.filter(id__in=ids).values_list("team_id", "project_id"))
+        return bool(ids) and len(rows) == len(ids) and all(open_from_here(ctx, *r) for r in rows)
     note_id = _int_or_none(segments[2])
     model = {"personal": PersonalNoteMaster, "task": TaskNoteMaster, "chat": ChatNoteMaster}.get(
         segments[1]
@@ -77,6 +78,26 @@ def _in_reach(path: str, ctx: ToolContext) -> bool:
         return True
     shared = model is TaskNoteMaster and shared_task_notes_q(ctx.user_id, ctx.team_id)
     return bool(shared) and TaskNoteMaster.objects.filter(shared, note_id=note_id).exists()
+
+
+def _chats_of(path: str, segments: list[str]) -> set[str]:
+    """Every chat a chat file belongs to: the one in its path, and those its message is in now
+    or has left (a task's thread moves with it, and its files keep their address). All of them
+    have to be in reach."""
+    stored_under = _uuid_or_none(segments[1])
+    if stored_under is None:
+        return set()
+    chats: set[Any] = {stored_under}
+    messages: set[Any] = set()
+    if segments[2] == "inline":
+        moved = MessageMovedAway.objects.filter(inline_files__contains=[path])
+        for message_id, left in moved.values_list("message_id", "channel_id"):
+            messages.add(message_id)
+            chats.add(left)
+    elif segments[2] == "messages" and (message_id := _uuid_or_none(segments[3])):
+        messages.add(message_id)
+    chats.update(Message.all_rows.filter(id__in=messages).values_list("channel_id", flat=True))
+    return {str(c) for c in chats}
 
 
 def small_picture(path: str) -> tuple[bytes, str]:
@@ -96,7 +117,8 @@ def small_picture(path: str) -> tuple[bytes, str]:
     try:
         with Image.open(io.BytesIO(data), formats=[fmt]) as im:
             pixels = im.width * im.height
-            if pixels > (MAX_WEBP_PIXELS if fmt == "WEBP" else MAX_SOURCE_PIXELS):
+            most = {"JPEG": MAX_JPEG_PIXELS, "WEBP": MAX_WEBP_PIXELS}.get(fmt, MAX_SOURCE_PIXELS)
+            if pixels > most:
                 raise Unreadable("it has too many pixels to open")
             # One large picture is decoded at a time on the machine.
             with process.turn_for(pixels * (4 if fmt == "WEBP" else 1), _TURN_WAIT_SECONDS):
@@ -120,15 +142,18 @@ def _shrunk(im: Image.Image, fmt: str) -> tuple[bytes, str]:
         im.draft(im.mode, size)
     im.load()  # of a moving picture, the first frame
     picture = im
-    if picture.mode not in ("RGB", "L"):
-        # See-through parts on white, as a light screen shows them.
-        if picture.has_transparency_data:
-            picture = picture.convert("RGBA")
-            white = Image.new("RGBA", picture.size, (255, 255, 255, 255))
-            picture = Image.alpha_composite(white, picture)
-        picture = picture.convert("RGB")
+    if picture.mode not in ("RGB", "RGBA", "L", "LA"):
+        picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
+    # Made small first: what follows then works on a small picture, not on a second large one.
     if picture.size != size:
         picture = picture.resize(size, Image.Resampling.LANCZOS)
+    # See-through parts on white, as a light screen shows them.
+    if picture.has_transparency_data:
+        picture = picture.convert("RGBA")
+        white = Image.new("RGBA", picture.size, (255, 255, 255, 255))
+        picture = Image.alpha_composite(white, picture)
+    if picture.mode not in ("RGB", "L"):
+        picture = picture.convert("RGB")
     if orientation in _TURNS:
         picture = picture.transpose(_TURNS[orientation])
     # The encoders write back what `info` holds (EXIF, XMP, text), so nothing is left in it.

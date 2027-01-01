@@ -24,7 +24,12 @@ from django.conf import settings
 from django.test import override_settings
 from PIL import Image
 
-from origin.models.chat.unified_models import Channel, ChannelKind, ChannelMember
+from origin.models.chat.unified_models import (
+    Channel,
+    ChannelKind,
+    ChannelMember,
+    Message,
+)
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
@@ -251,6 +256,19 @@ class ChatPictureTests(PicturesBase):
         ChannelMember.objects.create(channel=channel, user=self.user)
         self.assertEqual(len(self.images(self.ask())), 1)
 
+    def test_a_file_whose_message_moved_to_another_team_is_out_of_reach(self):
+        here = Channel.objects.create(team=self.team, kind=ChannelKind.GM, title="Here")
+        other = TeamMaster.objects.create(team_name="Other", owner=self.user)
+        TeamMembers.objects.create(team=other, attendee=self.user)
+        there = Channel.objects.create(team=other, kind=ChannelKind.GM, title="There")
+        for channel in (here, there):
+            ChannelMember.objects.create(channel=channel, user=self.user)
+        message = Message.objects.create(channel=there, sender=self.user, body=[], seq=1)
+        path = f"chats/{here.id}/messages/{message.id}/m.png"
+        self.put(image(store(path)))
+        self.assertTrue(read._may_read_media(path, str(self.user.id)))
+        self.assertEqual(self.not_sent(self.ask()), "it is not available to you")
+
 
 class LimitTests(PicturesBase):
     def test_at_most_four_and_the_numbers_pick_others(self):
@@ -262,6 +280,22 @@ class LimitTests(PicturesBase):
             result = self.ask(task_id="WRD-7", numbers=numbers)
             self.assertTrue(result["isError"])
             self.assertIn(words, result["content"][0]["text"])
+
+    def test_a_number_without_end_is_refused_in_words(self):
+        self.put(image(self.own()))
+        for args in ({"numbers": [float("1e999")]}, {"comment_id": float("1e999")}):
+            body = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "get_pictures", "arguments": {"task_id": "WRD-7", **args}},
+                }
+            ).replace("Infinity", "1e999")
+            result = self._result(
+                self.client.post(self._url(), body, content_type="application/json")
+            )
+            self.assertIn("whole number", result["content"][0]["text"])
 
     def test_one_of_task_and_note(self):
         for args in ({"comment_id": 1}, {"task_id": "WRD-7", "note_id": 1, "note_type": "task"}):
@@ -305,6 +339,11 @@ class LimitTests(PicturesBase):
         bomb = picture_bytes((200, 200))
         cases = (
             (self.own("big.png", bomb), {"MAX_SOURCE_PIXELS": 10_000}, "too many pixels"),
+            (
+                self.own("big.jpg", picture_bytes((200, 200), "JPEG")),
+                {"MAX_JPEG_PIXELS": 10_000},
+                "too many pixels",
+            ),
             (self.own("heavy.png"), {"MAX_SOURCE_BYTES": 10}, "too large"),
             (self.own("svg.png", b"<svg/>"), {}, "not a PNG, JPEG, GIF or WebP"),
             (self.own("torn.png", picture_bytes()[:50]), {}, "does not decode"),
