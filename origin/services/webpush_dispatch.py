@@ -70,6 +70,7 @@ from origin.services.notice import (  # noqa: F401
     actor_name_of,
     chat_id_of_url,
     genos_inbox_lines,
+    held_at_computer,
     inbox_item_path,
     inbox_notice,
     member_told,
@@ -216,7 +217,8 @@ def _queue_push(
     installed web app gets the app's only. While Genos is in use on a computer,
     neither gets anything but the number on the app's icon (MIP-4121), unless the
     app is in front too, or the computer may not show it
-    (`_maybe_not_on_that_screen`); a call and ``"ignore"`` come as always.
+    (`_maybe_not_on_that_screen`); a call and ``"ignore"`` come as always (`held_at_computer`:
+    a huddle started in a group is no call).
     `place` (where it happened) and `message` (for a reply's thread) are for the
     phones.
 
@@ -307,7 +309,7 @@ def _queue_push(
         phones = [p for p in phones if p.device_id != skip_device]
     if (
         presence_scope != "ignore"
-        and not is_call
+        and held_at_computer(category, is_call=is_call)
         and (phones or any(_is_iphone_web_push(s) for s in subs))
         and (computer := presence.computer_in_use(recipient_id))
         and not _maybe_not_on_that_screen(
@@ -498,9 +500,9 @@ def _on_phone(phone, words: str) -> str:
     return words.in_language(phone.language) if isinstance(words, message_words.Said) else words
 
 
-# A page hears the messages of every chat of the person, whichever team it has open, and shows the
-# answer of the AI it asked.
-_HEARD_FROM_EVERY_TEAM = frozenset({"chats", "thread_replies", "agent_run_done"})
+# A page hears the messages and the huddles of every chat of the person, whichever team it has
+# open, and shows the answer of the AI it asked.
+_HEARD_FROM_EVERY_TEAM = frozenset({"chats", "thread_replies", "huddle_start", "agent_run_done"})
 
 
 def _maybe_not_on_that_screen(

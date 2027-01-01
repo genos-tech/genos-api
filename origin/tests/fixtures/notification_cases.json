@@ -1936,17 +1936,6 @@
       "id": "huddle_started.person",
       "what": "Somebody starts a huddle in a group chat",
       "shows": "everywhere",
-      "today": {
-        "phone_while_in_genos": "notification",
-        "phone_while_in_other_team": "notification",
-        "tracked_by": [
-          "MIP-4125"
-        ]
-      },
-      "ask": {
-        "question": "Somebody starts a huddle in a group while you work in Genos on a computer. Should the phone stay quiet?",
-        "recommended": "Yes. Nobody calls you, and Genos shows it on the computer."
-      },
       "switch": "huddle_start",
       "on_at_first": true,
       "email": null,
