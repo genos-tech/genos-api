@@ -20,15 +20,14 @@ from __future__ import annotations
 from datetime import timedelta
 from unittest import mock
 
-from django.utils import timezone
-
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.controller import _build_tool_declarations
 from origin.search_engine.agent.tools import REGISTRY, ancestor_rule
 from origin.services.task_ancestry import effective_statuses
-from origin.tests.test_agent_closed_ancestor_rule import TODAY, Tree, frozen, on
+from origin.tests.test_agent_closed_ancestor_rule import NOW, TODAY, Tree, frozen, on
 
-STALE = timezone.now() - timedelta(days=90)
+# From the frozen clock, not the real one: with the real one this failed from 2027-01-01 on.
+STALE = NOW - timedelta(days=90)
 
 
 class MoreTools(Tree):
