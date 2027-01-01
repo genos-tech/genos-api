@@ -158,11 +158,44 @@ class TaskPresence(TaskPresenceBase):
             self._call(self.user, t, run=RUN_A)
             self._call(self.user2, t, op="write", run=RUN_B)
         ids = [t.task_id for t in tasks]
-        with self.assertNumQueries(3):  # readable tasks, the calls, the names
+        with self.assertNumQueries(2):  # readable tasks, the calls with their names
             out = task_presence.presence_for_tasks(ids, self.user.id, self.team_id)
         self.assertEqual(set(out), set(ids))
-        with self.assertNumQueries(2):  # the list was already scoped
+        with self.assertNumQueries(1):  # the list was already scoped
             task_presence.presence_for_tasks(ids, self.user.id, self.team_id, already_readable=True)
+
+    def test_a_busy_team_cannot_push_a_session_out(self):
+        """MIP-4231: the database filters on the asked tasks before any cap."""
+        tasks = [self.task, self.other_task]
+        self._call(self.user2, self.task, op="write", run=RUN_B, minutes_ago=20)
+        AgentCall.objects.bulk_create(
+            AgentCall(
+                user=self.user2,
+                team=self.team,
+                credential_kind="oauth",
+                run_id=RUN_C,
+                tool="update_task",
+                op="write",
+                targets=[{"type": "task", "id": "999999"}],
+            )
+            for _ in range(2100)
+        )
+        out = task_presence.presence_for_tasks(
+            [t.task_id for t in tasks], self.user.id, self.team_id
+        )
+        self.assertEqual(list(out), [self.task.task_id])
+
+    def test_at_most_five_sessions_and_a_row_that_names_two_tasks(self):
+        for i in range(7):
+            self._call(self.user2, self.task, op="write", run=str(i) * 32, minutes_ago=i + 1)
+        row = self._call(self.user2, self.task, op="write", run=RUN_A, minutes_ago=0)
+        row.targets = [{"type": "task", "id": str(t.task_id)} for t in (self.task, self.other_task)]
+        row.save(update_fields=["targets"])
+        out = task_presence.presence_for_tasks(
+            [self.task.task_id, self.other_task.task_id], self.user.id, self.team_id
+        )
+        self.assertEqual(len(out[self.task.task_id]), task_presence.MAX_SESSIONS)
+        self.assertEqual(len(out[self.other_task.task_id]), 1)
 
 
 class TaskPresenceMcp(TaskPresenceBase):

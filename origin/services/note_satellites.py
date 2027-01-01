@@ -1,7 +1,7 @@
 """The rows that hang off a note by `(note_type, note_id)` and die with it (MIP-1517).
 
 A note is HARD-deleted: none of the three note tables has an `is_deleted` flag, and there is no
-trash (`services/note_delete.py`). But five tables point at a note by number only, with no
+trash (`services/note_delete.py`). But six tables point at a note by number only, with no
 foreign key, so nothing cascades into them when a project, a task or an account takes the note
 row with it:
 
@@ -9,7 +9,8 @@ row with it:
   * `NotePermissionMaster`: who may open it;
   * `NoteVersionMaster`: its history, every row of which holds the note's TITLE AND BODY;
   * `NoteSummary` (Spotlight): the cached LLM summary of the body, in clear text;
-  * `NoteTagLink`: the tags it carries (MIP-3276).
+  * `NoteTagLink`: the tags it carries (MIP-3276);
+  * `NoteDecision`: who decided, why and what it replaces (MIP-4234).
 
 `origin/signals/note_satellite_signals.py` calls `forget_note_satellites` from a `post_delete`
 receiver on the three note models, so EVERY way a note row goes (a page delete, a folder delete,
@@ -17,7 +18,7 @@ a project or task cascade, the account erasure, a future path nobody has written
 these rows with it. The page and agent deletes also clear the permission and version rows
 themselves (`delete_note`, `_hard_delete`): the second delete finds nothing and is a no-op.
 
-One note costs three small DELETEs. A path that removes many notes at once wraps the delete in
+One note costs a few small DELETEs. A path that removes many notes at once wraps the delete in
 `batched_note_cleanup()`: the receiver then only notes the ids, and the block's exit deletes the
 rows of ALL of them in three statements per `BATCH` notes, inside the same transaction.
 
@@ -39,6 +40,7 @@ from origin.models.note.common_note_models import (
     NoteTagLink,
     TaskNoteRoleRevoke,
 )
+from origin.models.note.decision_models import NoteDecision
 from origin.models.note.html_note_models import NoteHtmlRevision
 from origin.models.note.version_note_models import NoteVersionMaster
 from origin.search_engine.models import NoteSummary
@@ -58,6 +60,7 @@ _SATELLITES = (
     NoteSummary,
     NoteHtmlRevision,  # an HTML note's pages (MIP-2214)
     NoteTagLink,  # the tags it carries (MIP-3276)
+    NoteDecision,  # who decided and why (MIP-4234)
 )
 
 

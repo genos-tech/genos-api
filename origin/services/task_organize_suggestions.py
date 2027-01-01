@@ -441,12 +441,14 @@ def tidy_hints(
     under_task_ids: Iterable[int | None] = (),
     new_milestone_task_id: int | None = None,
     count_today: bool = True,
+    just_made: bool = False,
 ) -> tuple[list[dict[str, Any]], list[int]]:
     """`(entries, duplicate task ids)` for what was just created: `new_items` is one
     `(task_id, display_id, title)` per new task, and the new milestone's own row
     (`new_milestone_task_id`) first when there is one. `under_task_ids`: where the new work hangs
     (its parent, its milestone's own row; None is skipped). Neither they nor anything above them
-    is a duplicate of it. `count_today`: False when no task was made."""
+    is a duplicate of it. `count_today`: False when no task was made. `just_made`: see
+    `find_same_work` (MIP-4232)."""
     found = find_same_work(
         project_id=project_id,
         team_id=team_id,
@@ -455,6 +457,7 @@ def tidy_hints(
             *(task_id for task_id, _d, _t in new_items),
             *with_ancestors(project_id, under_task_ids),
         ],
+        just_made=just_made,
     )
     pairs, candidates, advice, more = [], {}, {}, 0
     for (task_id, display_id, _title), matches in zip(new_items, found):

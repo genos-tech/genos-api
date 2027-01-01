@@ -135,6 +135,7 @@ from origin.search_engine.agent.tool_flag_text import ADDITIONS, MCP_REPLACEMENT
 from origin.search_engine.agent.tools import (
     custom_status,
     get_mcp_tool,
+    note_decision_args,
     note_tag_args,
     search_window,
 )
@@ -652,8 +653,9 @@ CATALOG: tuple[McpTool, ...] = (
             "without naming a task. `delivery` filters by GitHub PR: "
             "'open_pr' is what is in flight, 'merged_pr' is merged but the "
             "task is still not Closed (usually ready to close — check with "
-            "`get_pr` first), 'no_pr' has no PR recorded."
+            "`get_pr` first), 'no_pr' has no PR recorded." + task_presence.MARK_DESCRIPTION
         ),
+        augment=task_presence.with_recent_agent_marks,
     ),
     McpTool(
         name="list_tasks",
@@ -686,7 +688,7 @@ CATALOG: tuple[McpTool, ...] = (
             "own status, so an Open task under a Closed parent is still listed by "
             "`status: [Open]`: check `effective_status` before calling it open work. "
             "For where several named tasks stand, pass `task_ids` with `latest_comment: true`: "
-            "one call, not a `get_task` each."
+            "one call, not a `get_task` each." + task_presence.MARK_DESCRIPTION
         ),
         surface_args={"task_ids": latest_comment.TASK_IDS_SCHEMA},
         mcp_only_args=dict(latest_comment.ARG),
@@ -695,6 +697,7 @@ CATALOG: tuple[McpTool, ...] = (
             progress.with_rows_progress,
             ancestry.with_rows_ancestry,
             latest_comment.with_latest_comments,
+            task_presence.with_recent_agent_marks,
         ),
     ),
     McpTool(
@@ -760,8 +763,13 @@ CATALOG: tuple[McpTool, ...] = (
             "the critical path. `has_goal` is false when nobody has written "
             "what the milestone is for. `last_progress_at` is when the milestone, or any "
             "task under it, last had real progress (null until there is any)."
+            + task_presence.SUMMARY_DESCRIPTION
         ),
-        augment=_chain(progress.with_milestone_progress, open_work.with_open_work_pointer),
+        augment=_chain(
+            progress.with_milestone_progress,
+            open_work.with_open_work_pointer,
+            task_presence.with_agents_on_milestone,
+        ),
     ),
     McpTool(
         name="get_open_work",
@@ -893,8 +901,9 @@ CATALOG: tuple[McpTool, ...] = (
             '"updated_after": "2026-11-07", "order": "newest"}`. Your query is '
             "searched as written, so rephrase a vague one yourself; `rewrite: true` has a "
             "language model expand it into a few rephrasings first (about 1.5 to 2.5 "
-            "seconds slower, finds more matches)."
+            "seconds slower, finds more matches)." + task_presence.MARK_DESCRIPTION
         ),
+        augment=task_presence.with_recent_agent_marks,
         # Published here and not on the shared tool: its declaration is what the in-app model
         # reads. `search_kb._run` honours them only for an MCP call (MIP-1379).
         surface_args=dict(search_window.SCHEMA),
@@ -1771,10 +1780,12 @@ CATALOG: tuple[McpTool, ...] = (
             "`parent_task_id`, `update_task_dependencies`), or say why the "
             "task has none. With or without a parent, `suggestions` may also "
             "hold `duplicate` (very likely the same work, open or closed "
-            "lately: do what its message says) and `today_in_project`. Requires a "
+            "lately: do what its message says; `recent_agent`: another session is on it) and "
+            "`today_in_project`. Requires a "
             "write-scoped API key."
         ),
         write=True,
+        augment=task_presence.with_recent_agent_on_duplicates,
         task_ref_args=("parent_task_id",),
         schema_overrides={
             "parent_task_id": {
@@ -1897,7 +1908,9 @@ CATALOG: tuple[McpTool, ...] = (
             "`Decision` (search first: update an existing one rather than writing a "
             "second). Tag research write-ups `Findings` and plans `Plan`: `tags` takes "
             "names of the team's tags (Decision, Findings, Plan and any the team added in "
-            "the app); an unknown name is refused. Requires a write-scoped API key."
+            "the app); an unknown name is refused. On a decision note also pass `decision` "
+            "(who chose, why) and, when it changes an older one, `replaces`. Requires a "
+            "write-scoped API key."
         ),
         write=True,
         task_ref_args=("task_id",),
@@ -1911,8 +1924,13 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             }
         },
-        # MIP-3276: published over MCP only, so the in-app model's declaration is what it was.
-        surface_args={"tags": note_tag_args.TAGS_ARG_SCHEMA},
+        # MIP-3276, MIP-4234: published over MCP only, so the in-app model's declaration is what
+        # it was.
+        surface_args={
+            "tags": note_tag_args.TAGS_ARG_SCHEMA,
+            "decision": note_decision_args.DECISION_ARG_SCHEMA,
+            "replaces": note_decision_args.REPLACES_ARG_SCHEMA,
+        },
     ),
     McpTool(
         name="save_html_note",
@@ -2013,6 +2031,8 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             },
             "tags": note_tag_args.TAGS_ARG_SCHEMA,
+            "decision": note_decision_args.DECISION_ARG_SCHEMA,
+            "replaces": note_decision_args.REPLACES_ARG_SCHEMA,
         },
     ),
     McpTool(
