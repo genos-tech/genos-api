@@ -140,14 +140,16 @@ def _via_app(metadata: Any, actor_id: Any) -> str | None:
     return label_of(via, actor_id)
 
 
+#: A history row a cascade, a dependency or a merged pull request wrote: nobody's work.
+_SIDE_EFFECT_KEYS = ("cascade", "derivedFromDependencies", "closedByPrMerge")
+
+
 def _history(task_ids):
     """The history of these tasks that somebody meant: no cascade, dependency or merge rows."""
-    return (
-        TaskActivity.objects.filter(task_id__in=task_ids)
-        .exclude(metadata__has_key="cascade")
-        .exclude(metadata__has_key="derivedFromDependencies")
-        .exclude(metadata__has_key="closedByPrMerge")
-    )
+    rows = TaskActivity.objects.filter(task_id__in=task_ids)
+    for key in _SIDE_EFFECT_KEYS:
+        rows = rows.exclude(metadata__has_key=key)
+    return rows
 
 
 def _own_app_rows(viewer_id: Any, task_ids):
@@ -216,15 +218,17 @@ def _done_today(
         action_type=A.CREATED, new_value__status=CLOSED
     )
     done: dict[int, tuple[datetime, str]] = {}
+    # The latest move to Closed of ALL history, side effects too: a task that a merged pull request
+    # or a cascade closed again is not reported by the app's older close.
     for task_id, at, actor_id, metadata in (
-        _history(task_ids)
-        .filter(closing)
+        TaskActivity.objects.filter(closing, task_id__in=task_ids)
         .order_by("task_id", "-ts_created_at", "-activity_id")
         .distinct("task_id")
         .values_list("task_id", "ts_created_at", "actor_id", "metadata")
     ):
         app = _via_app(metadata, actor_id)
-        if app is not None and actor_id == viewer_id and at >= day_start:
+        side_effect = any(key in (metadata or {}) for key in _SIDE_EFFECT_KEYS)
+        if app is not None and not side_effect and actor_id == viewer_id and at >= day_start:
             done[task_id] = (at, app)
     return done
 
@@ -433,6 +437,7 @@ def build(user: CustomUser, team_id: str, *, now: datetime | None = None) -> dic
 
     return {
         **summary(user, now=now),
+        "today": today.isoformat(),
         **{
             name: {"items": [public(*s) for s in rows[:ITEMS_CAP]], "total": len(rows)}
             for name, rows in sections.items()

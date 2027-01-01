@@ -346,6 +346,13 @@ class FinishedToday(_Base):
         self.close(task, via=None, minutes_ago=10)
         self.assertNowhere(self.get(), task)
 
+    def test_not_when_a_merge_closed_it_again(self):
+        task = self.task()
+        self.close(task, minutes_ago=30)
+        self.act(task, via=None, new="Open", minutes_ago=20)
+        self.act(task, via=None, new="Closed", minutes_ago=10, closedByPrMerge="1")
+        self.assertNowhere(self.get(), task)
+
     def test_filed_as_already_done(self):
         task = self.task(status="Closed")
         self.act(task, action="created", new={"status": "Closed"})
