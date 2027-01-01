@@ -13,7 +13,7 @@ The buttons (MIP-4100), the rules in `services.tidy_fix`. A press carries what t
 (`seen`); a task that differs is not touched and the answer is 409 `changed`.
 
     POST /api/v2/task/<task_id>/tidy-fix/          {code, seen, to? | parent_id? (0: under nothing)}
-    POST /api/v2/task/<task_id>/tidy-date/         {code, seen, task_id, field, date, picked}
+    POST /api/v2/task/<task_id>/tidy-date/         {code, seen, task_id, field, date, picked, was?}
     GET  /api/v2/task/<task_id>/tidy-places/       ?q: where "Move it" can put the task
     GET  /api/v2/task/<task_id>/same-as/<keep_id>/ ?seen&other_seen: what marking would do
     POST /api/v2/task/<task_id>/same-as/<keep_id>/ {seen, other_seen}: <task_id> is the same work
@@ -138,6 +138,7 @@ class TidyDateView(AuthenticatedAPIView):
                 name=name,
                 to=day,
                 picked=data.get("picked") is True,
+                was=_day(data.get("was")),
             )
         )
 

@@ -5,7 +5,7 @@
     GET    /api/v2/user/memory/top/?team_id=&limit=       what Genos has noticed: top items, why
     PUT    /api/v2/user/memory/marks/<task_id>/?team_id=  mark a task (`{"mark": "not_important" |
                                                           "on_it" | "priority_is_right", "source"?:
-                                                          "report" | "settings"}`); answers
+                                                          "report" | "settings" | "tidy"}`); answers
                                                           `{taskId, displayId, mark, previous}`
     DELETE /api/v2/user/memory/marks/<task_id>/?team_id=  clear the mark; the same answer
     PATCH  /api/v2/user/memory/tuning/?team_id=           `{"weights": {signal: level}}`
@@ -43,7 +43,7 @@ from origin.views.utils.request_validators import as_int, as_uuid
 from origin.views.utils.scope_guards import require_team_member_or_response
 
 # Where a REST answer may say it came from (`mcp` is the connected-app tool's own).
-REST_SOURCES = ("report", "settings")
+REST_SOURCES = ("report", "settings", importance.SOURCE_TIDY)
 
 _SNAKE = re.compile(r"_([a-z])")
 

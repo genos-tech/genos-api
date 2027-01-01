@@ -86,6 +86,12 @@ _SERIES_END = re.compile(
     r"(?:(?<=[^\W\d_] )|(?<=[^\W\d_] #)|(?<=[(（\[「【])|(?<= v)|(?<=[ぁ-ヿ㐀-鿿]))"
     r"(\d{1,2})[\s)\]」』）】.。!！?？]*$"
 )
+#: A small number after one of these is a release or a day, not a place in a series.
+_NUMBERED_NAMES = frozenset(
+    "jan january feb february mar march apr april may jun june jul july aug august sep sept "
+    "september oct october nov november dec december ios ipados macos android windows watchos "
+    "ubuntu debian python node django react java postgres".split()
+)
 #: A bigger number at the end is a version or a year, not a place in a series.
 _SERIES_MOST = 20
 _KATAKANA = r"ァ-ヺー"
@@ -225,7 +231,9 @@ def _series(text: str) -> int:
     if named := _SERIES_WORD.search(text):
         return int(named[1])
     if (end := _SERIES_END.search(text)) and 1 <= int(end[1]) <= _SERIES_MOST:
-        return int(end[1])
+        before = text[: end.start(1)].split()
+        if not before or before[-1].strip("#([").lower() not in _NUMBERED_NAMES:
+            return int(end[1])
     return 1
 
 

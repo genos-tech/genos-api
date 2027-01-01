@@ -17,7 +17,7 @@ from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_activity_models import TaskActivity
 from origin.models.task.task_delivery_models import TaskDelivery
 from origin.models.task.task_models import TaskComments, TaskDependency, TaskMaster
-from origin.services import project_tidy, schedule_delivery
+from origin.services import importance, project_tidy, schedule_delivery
 from origin.services.schedule_jobs import SHARED_KEY
 from origin.tests.test_tidy_check import TidyBase
 
@@ -691,6 +691,33 @@ class TestWontDo(FixBase):
         self.assertNotIn(task.task_id, self.rows_of(self.run_tidy(project_id=self.pid)))
 
 
+class TestKeepIsNotNotImportant(FixBase):
+    """A tidy line's "Keep" holds the line back; it never drops the task from the top items."""
+
+    def put(self, task, source):
+        url = f"/api/v2/user/memory/marks/{task.task_id}/?team_id={self.team.team_id}"
+        body = {"mark": "not_important"} | ({"source": source} if source else {})
+        res = self.client.put(url, body, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def left_out(self) -> set[int]:
+        return importance.excluded(importance.load(self.ctx))
+
+    def test_keep_leaves_the_task_among_the_top_items(self):
+        task = self.make_task("Ship the price page")
+        self.put(task, "tidy")
+        self.assertEqual(self.left_out(), set())
+        self.assertIn(task.task_id, importance.load(self.ctx).marks)
+
+    def test_keep_does_not_soften_what_the_member_said(self):
+        task = self.make_task("Ship the price page")
+        for said in ("settings", "report", None):
+            with self.subTest(said=said):
+                self.put(task, said)
+                self.put(task, "tidy")
+                self.assertEqual(self.left_out(), {task.task_id})
+
+
 class TestMoveADate(FixBase):
     def setUp(self):
         super().setUp()
@@ -788,6 +815,20 @@ class TestMoveADate(FixBase):
 
         self.assertEqual((res.status_code, res.data["code"]), (409, "changed"))
         self.assertEqual(self.now_is(task).due_date, self.day(18))
+
+    def test_a_picked_day_does_not_write_over_a_date_changed_since(self):
+        self.code = "due_after_milestone"
+        stone, backing = self.milestone("Beta", due_date=self.day(10))
+        task = self.make_task("Too late", milestone=stone, due_date=self.day(18))
+        _mine, theirs = self.line(task)["moves"]
+        seen = self.seen(task)
+        TaskMaster.objects.filter(pk=backing.pk).update(due_date=self.day(12))
+
+        shown = self.day(10).isoformat()
+        res = self.press(task, theirs, seen=seen, day=self.day(20).isoformat(), was=shown)
+
+        self.assertEqual((res.status_code, res.data["code"]), (409, "changed"))
+        self.assertEqual(self.now_is(backing).due_date, self.day(12))
 
     def test_only_the_two_ends_of_the_line_can_be_written(self):
         self.code = "due_before_start"

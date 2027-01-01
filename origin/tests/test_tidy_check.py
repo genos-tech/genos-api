@@ -146,6 +146,15 @@ class TestSameWork(TidyBase):
         self.milestone("Move the shop to new servers")
         self.assertEqual(self.found(), set())
 
+    def test_a_release_or_a_day_at_the_end_is_not_a_place_in_a_series(self):
+        for one, other in [
+            ("Fix the login screen crash on iOS 17", "Fix the login screen crash on iOS"),
+            ("Support the signup page on Windows 11", "Support the signup page on Windows"),
+            ("Send the board the weekly numbers Jan 5", "Send the board the weekly numbers"),
+        ]:
+            with self.subTest(one=one):
+                self.assertTrue(same_work(title_key(one), title_key(other)))
+
     def test_a_numbered_follow_up_is_not_the_work_before_it(self):
         for first, later in (
             ("Release follow-ups for the shop", "Release follow-ups for the shop 3"),

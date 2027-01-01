@@ -308,7 +308,8 @@ def places(user_id: Any, task_id: int, query: str = "") -> dict[str, Any]:
             for i in ids[:MOST_PLACES]
             if i in readable
         ],
-        "more": len(ids) > MOST_PLACES,
+        # Counted before the read filter: told to members only, who may read all of them.
+        "more": len(ids) > MOST_PLACES and is_project_member(task.project_id, user_id),
     }
 
 
@@ -383,10 +384,12 @@ def move_date(
     name: str,
     to: date,
     picked: bool,
+    was: date | None = None,
 ) -> dict[str, Any]:
     """One of a line's two date answers: `name` of `target_id` becomes `to`. Without `picked`
     the day is the one the button named, which must still be the other end's; `still` says that
-    the two dates do not fit even after it."""
+    the two dates do not fit even after it. `was` is what the report showed for a picked day's
+    date: one that somebody has changed since is not written over."""
     _open_to(user_id, task_id)
     if target_id != task_id:
         _open_to(user_id, target_id)
@@ -400,6 +403,8 @@ def move_date(
             raise _changed()
         target = _read(target_id)
         old = getattr(target, name)
+        if picked and was is not None and old != was:
+            raise _changed()
         _set_date(target_id, name, to, user_id)
         n = _last_change(target_id, *_DATE_ROWS)
         still = bool(_date_answers(code, project_tidy.read_row(task_id), team_id))
