@@ -160,6 +160,16 @@ def enqueue_email_for_activities(activities) -> None:
         logger.warning("[email] outbox bulk_create failed: %s", exc)
 
 
+def _inbox_item_link(item, recipient_id) -> str:
+    """The item itself, in its own team (MIP-4172): the app changes to the team the address
+    names. `openable_team_id`: a person who has left it is not sent there."""
+    from origin.services.direct_chat_membership import openable_team_id  # noqa: PLC0415
+    from origin.services.webpush_dispatch import inbox_item_path  # noqa: PLC0415 - cycle
+
+    team_id = openable_team_id(recipient_id, item.team_id) if item.team_id else None
+    return inbox_item_path(item) + (f"?team={team_id}" if team_id else "")
+
+
 def enqueue_email_for_inbox_item(item, *, title: str | None = None) -> None:
     """Outbox row for the inbox item's receiver. Never raises. `title`
     overrides the item_type-derived default (same contract as the push
@@ -177,7 +187,7 @@ def enqueue_email_for_inbox_item(item, *, title: str | None = None) -> None:
             category="inbox",
             title=title or _inbox_title(item, sender_name),
             body=own[1] if own else "",
-            url="/workspace/inbox",
+            url=_inbox_item_link(item, recipient_id),
             actor_name="Genos" if own else (sender_name if item.sender_id else ""),
             inbox_item=item,
         )
