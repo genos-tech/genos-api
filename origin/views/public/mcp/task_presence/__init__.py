@@ -7,8 +7,8 @@ is shown, the window, privacy) are `origin/services/task_presence.py`.
   * `get_task`: `agents_recently_on_it`, the sessions on the task, and on a milestone's own task
     `recent_agents_on_tasks`;
   * `get_milestone_summary`: `recent_agents_on_tasks` (its tasks) and `recent_agent` (itself);
-  * `search_workspace`, `list_tasks`, `list_my_tasks`, and a `duplicate` of `create_task`:
-    `recent_agent` on each item with a session.
+  * `search_workspace`, `list_tasks`, `list_my_tasks`, and a `duplicate` of `create_task`,
+    `create_task_plan` and `manage_milestone`: `recent_agent` on each item with a session.
 
 A field is absent when there is nothing to say. The marks are read on every answer, so they are one
 short line each, and an answer costs the same number of queries whatever it holds. Only items the
@@ -178,7 +178,7 @@ def with_recent_agent_marks(payload: dict, args: dict, mcp_args: dict, ctx: Tool
     if not isinstance(payload, dict):
         return payload
     try:
-        for key in ("tasks", "matches"):
+        for key in ("tasks", "matches", "just_created"):
             if isinstance(rows := payload.get(key), list):
                 payload = {**payload, key: _marked(rows, ctx)}
     except Exception:  # noqa: BLE001 - a hint must never break the read
@@ -195,7 +195,7 @@ def _fenced_mark(row: dict) -> dict:
 def with_recent_agent_on_duplicates(
     payload: dict, args: dict, mcp_args: dict, ctx: ToolContext
 ) -> dict:
-    """`create_task`: the likely duplicates it names say when another session is on them. The task
+    """`create_task`, `create_task_plan`, `manage_milestone`: the likely duplicates it names say when another session is on them. The task
     is made either way."""
     try:
         suggestions = payload.get("suggestions") or []

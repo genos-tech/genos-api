@@ -163,6 +163,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     history_compact,
     hook_tools,
     html_notes,
+    just_created,
     latest_comment,
     note_authorship,
     note_blocks,
@@ -948,7 +949,12 @@ CATALOG: tuple[McpTool, ...] = (
             "language model expand it into a few rephrasings first (about 1.5 to 2.5 "
             "seconds slower, finds more matches)." + task_presence.MARK_DESCRIPTION
         ),
-        augment=_chain(search_display_ids.with_display_ids, task_presence.with_recent_agent_marks),
+        # MIP-4275: the rows added first are marked with their sessions too (and MIP-4261).
+        augment=_chain(
+            just_created.with_just_created,
+            search_display_ids.with_display_ids,
+            task_presence.with_recent_agent_marks,
+        ),
         # Published here and not on the shared tool: its declaration is what the in-app model
         # reads. `search_kb._run` honours them only for an MCP call (MIP-1379).
         surface_args=dict(search_window.SCHEMA),
@@ -1926,6 +1932,7 @@ CATALOG: tuple[McpTool, ...] = (
             "`create_task`. Requires a write-scoped API key."
         ),
         write=True,
+        augment=task_presence.with_recent_agent_on_duplicates,
         task_ref_args=("parent_task_id",),
         schema_overrides={
             "parent_task_id": {
@@ -2255,6 +2262,7 @@ CATALOG: tuple[McpTool, ...] = (
                 ),
             },
         },
+        augment=task_presence.with_recent_agent_on_duplicates,
     ),
     McpTool(
         name="delete_milestone",
