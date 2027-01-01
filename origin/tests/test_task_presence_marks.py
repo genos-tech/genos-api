@@ -118,6 +118,15 @@ class MilestoneSummary(_Marks):
         )
         self.assertEqual(out["recent_agents_on_tasks"], self._summary()["recent_agents_on_tasks"])
         self.assertNotIn("agents_recently_on_it", out)
+        self.assertNotIn("recent_agent", out)
+        self._on_milestone(self.user2)
+        out = mcp_presence.with_agents_recently_on_it(
+            {"task_id": backing.task_id, "backs_milestone_id": self.milestone.milestone_id},
+            {},
+            {},
+            self.ctx,
+        )
+        self.assertEqual(out["recent_agent"], self._summary()["recent_agent"])
 
 
 class Marks(_Marks):
@@ -200,10 +209,26 @@ class JustMade(_Marks):
         )
         self.assertEqual(self._found(just_made=True), [])
 
-    def test_a_short_swap_is_still_two_jobs(self):
-        a = duplicates.title_key("Add dark mode to the settings screen")
-        b = duplicates.title_key("Add dark mode to the calendar screen")
-        self.assertEqual(duplicates.same_work(a, b, just_made=True), 0.0)
+    def test_one_word_swapped_for_one_is_still_two_jobs(self):
+        """A series of sibling tasks filed minutes apart is not a list of duplicates."""
+        for one, other in (
+            ("Add dark mode to the settings screen", "Add dark mode to the calendar screen"),
+            (
+                "Add dark mode to the calendar screen in the phone app",
+                "Add dark mode to the settings screen in the phone app",
+            ),
+            (
+                "Push notification opens the wrong chat on iPhone",
+                "Push notification opens the wrong chat on Android",
+            ),
+            (
+                "Show the task count on the milestone page header",
+                "Show the task count on the project page header",
+            ),
+        ):
+            with self.subTest(one=one):
+                a, b = duplicates.title_key(one), duplicates.title_key(other)
+                self.assertEqual(duplicates.same_work(a, b, just_made=True), 0.0)
 
 
 class CreateTaskDuplicate(_Board):
@@ -220,10 +245,18 @@ class CreateTaskDuplicate(_Board):
             op="write",
             targets=[{"type": "task", "id": str(older.task_id)}],
         )
-        out = self._create(title="CSV export for the invoice list")
+        # The very same title: nothing else in the answer is another person's text.
+        result = self._result(
+            self._call(
+                "create_task",
+                {"project_id": self.project.project_id, "title": older.title},
+            )
+        )
+        out = result["structuredContent"]
         self.assertTrue(TaskMaster.objects.filter(task_id=out["task_id"]).exists())
         entry = next(s for s in out["suggestions"] if s["kind"] == "duplicate")
         self.assertEqual(entry["candidates"][0]["recent_agent"], "claude, otheruser, just now")
+        self.assertTrue(result["_meta"]["genos/untrustedContent"])
 
 
 class OverMcp(McpBase):

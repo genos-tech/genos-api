@@ -27,6 +27,7 @@ from origin.middleware.current_user import get_current_run_id, get_current_run_s
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools import ToolContext
+from origin.search_engine.agent.tools.base import wrap_workspace_content
 from origin.services import agent_calls, task_presence
 from origin.services.milestone_rollup import milestone_work_q
 from origin.services.task_presence import MILESTONE, TASK
@@ -185,6 +186,12 @@ def with_recent_agent_marks(payload: dict, args: dict, mcp_args: dict, ctx: Tool
     return payload
 
 
+def _fenced_mark(row: dict) -> dict:
+    """A write's answer carries the untrusted-content notice only when fenced text comes back, and
+    the mark holds a teammate's typed name. The fence is taken off before the answer goes."""
+    return {**row, MARK: wrap_workspace_content(row[MARK])} if MARK in row else row
+
+
 def with_recent_agent_on_duplicates(
     payload: dict, args: dict, mcp_args: dict, ctx: ToolContext
 ) -> dict:
@@ -197,7 +204,7 @@ def with_recent_agent_on_duplicates(
         return {
             **payload,
             "suggestions": [
-                {**s, "candidates": _marked(s["candidates"], ctx)}
+                {**s, "candidates": [_fenced_mark(c) for c in _marked(s["candidates"], ctx)]}
                 if s.get("kind") == "duplicate"
                 else s
                 for s in suggestions
@@ -276,7 +283,10 @@ def with_agents_recently_on_it(payload: dict, args: dict, mcp_args: dict, ctx: T
         if sessions:
             payload = {**payload, FIELD: sessions}
         if milestone_id := payload.get("backs_milestone_id"):
-            payload = {**payload, **_milestone_fields(milestone_id, ctx)[0]}
+            fields, itself = _milestone_fields(milestone_id, ctx)
+            if itself and not sessions:  # a session on the milestone, not on this task
+                fields[MARK] = _mark(itself)
+            payload = {**payload, **fields}
     except Exception:  # noqa: BLE001 - a hint must never break the read
         pass
     return payload
