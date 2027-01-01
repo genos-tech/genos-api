@@ -32,6 +32,8 @@ CORE_TOOLS: tuple[str, ...] = (
     "search_workspace",
     "list_my_tasks",
     "get_task",
+    # MIP-4212: `get_task` and `get_note` name it when there is a picture.
+    "get_pictures",
     "list_tasks",
     "get_task_history",
     "get_task_blockers",
@@ -117,6 +119,7 @@ CORE_TOOLS: tuple[str, ...] = (
 DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
     "tasks": (
         "get_task",
+        "get_pictures",
         "list_tasks",
         "get_task_history",
         "get_change_reads",
