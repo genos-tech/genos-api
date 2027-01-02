@@ -22,7 +22,7 @@ from origin.models.chat.todo_models import ToDoItem
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.services.organisation_examples import COPY as EXAMPLE_COPY
-from origin.services.starter_seeder import JAPANESE_STARTER_BLUEPRINT, STARTER_BLUEPRINT
+from origin.services.starter_seeder import STARTER_BLUEPRINT
 from origin.tests.test_base import BaseAPITestCase
 
 User = get_user_model()
@@ -136,7 +136,6 @@ class ProjectNamePerTeamTests(BaseAPITestCase):
                 names,
                 {
                     STARTER_BLUEPRINT["name"],
-                    JAPANESE_STARTER_BLUEPRINT["name"],
                     # The example department (MIP-1690), in the account's language.
                     EXAMPLE_COPY["en"]["project"],
                     EXAMPLE_COPY["en"]["private_project"],

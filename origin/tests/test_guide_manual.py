@@ -152,7 +152,7 @@ class JapaneseManualTests(BaseAPITestCase):
 
     def test_seeding_writes_the_japanese_folder_from_the_japanese_manual(self):
         with mock.patch("origin.services.demo_seeder.kick_off_demo_reindex"):
-            guide_notes.seed_guide_notes(self.user, self.team)
+            guide_notes.seed_guide_notes(self.user, self.team, language="ja")
         folder_name = guide_notes._EDITIONS["ja"][0]
         folder = PersonalNoteFolder.objects.get(team=self.team, owner=self.user, name=folder_name)
         titles = set(

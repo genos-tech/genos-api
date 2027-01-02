@@ -484,6 +484,9 @@ REGISTRY = {
     ),
     "origin.views.common.auth_views.UserInfoView": self_only("the caller's own profile"),
     "origin.views.common.auth_views.UserViewSet": public("signup, create-only; SignUpThrottle"),
+    "origin.views.common.auth_views.VerifyEmailSignInView": public(
+        "single-use verification token; a session only with the sign-up's HttpOnly secret"
+    ),
     "origin.views.common.auth_views.VerifyEmailView": public(
         "single-use signed verification token"
     ),
@@ -943,6 +946,7 @@ REGISTRY = {
     "origin.views.project.prj_views.CheckProjectExistsView": checked(
         "require_team_member_or_response"
     ),
+    "origin.views.project.prj_views.FirstProjectView": checked("require_team_member_or_response"),
     "origin.views.project.prj_views.JoinProjectFromInboxView": self_only(_INBOX),
     "origin.views.project.prj_views.JoinProjectView": checked("is_project_member"),
     "origin.views.project.prj_views.LeaveProjectView": self_only(

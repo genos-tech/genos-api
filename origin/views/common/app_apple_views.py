@@ -29,6 +29,7 @@ from origin.services.demo_seeder import kick_off_demo_reindex
 from origin.services.first_workspace import Refused, start_first_workspace
 from origin.services.guide_notes import seed_guide_notes
 from origin.services.oauth.base import ProviderProfile, TokenResponse
+from origin.services.starter_language import starter_language
 from origin.services.throttles import AuthThrottle
 from origin.views.utils.request_validators import body_object
 
@@ -209,7 +210,9 @@ class AppleCreateView(_AppleRoute):
         if isinstance(found, SignInRefusal):
             return _refused(found, identity)
         if made:
-            _first_workspace(found, body.get("team_name"))
+            _first_workspace(
+                found, body.get("team_name"), starter_language(found, request, body.get("language"))
+            )
         else:
             self.keep_tokens(rules, found, identity)
         return self.signed_in(
@@ -220,16 +223,16 @@ class AppleCreateView(_AppleRoute):
         )
 
 
-def _first_workspace(user, name) -> None:
+def _first_workspace(user, name, language) -> None:
     """A new person of the phone app has no page to make a workspace on, so they get the one the
     web would make for them. Who may have one is `first_workspace`'s rule (not someone who was
     invited, for one). Best-effort: the account stands without it."""
     try:
-        outcome = start_first_workspace(user, name=name, with_starter=True)
+        outcome = start_first_workspace(user, name=name, with_starter=True, language=language)
         if isinstance(outcome, Refused):
             return
         team, _ = outcome
-        if seed_guide_notes(user, team):
+        if seed_guide_notes(user, team, language=language):
             kick_off_demo_reindex(team.team_id, entity_types=("note", "note_folder"))
     except Exception:  # noqa: BLE001
         logger.exception("apple sign-up: first workspace failed for user=%s", user.pk)

@@ -54,6 +54,7 @@ from origin.services.member_roles import (
 from origin.services.realtime_push import announced_by_sockets, push_membership_removed
 from origin.services.request_notices import tell_approved
 from origin.services.security_events import record_security_event, user_label
+from origin.services.starter_language import starter_language
 from origin.services.team_join_request import ask_to_join, my_requests
 from origin.services.team_membership import (
     InviteAcceptError,
@@ -190,6 +191,7 @@ class TeamMasterView(AuthenticatedAPIView):
                 request.user,
                 with_starter=body.get("with_starter") is True,
                 departments=departments,
+                language=starter_language(request.user, request, body.get("language")),
             )
 
             data = {
@@ -324,8 +326,9 @@ class TeamStartView(AuthenticatedAPIView):
     this instead, once the team list has loaded empty. The server decides whether the person may
     have one (see `services/first_workspace`): never a demo account, never someone who has or had a
     team, was invited, asked to join a team or is a guest. The owner is always the caller; the body
-    takes only `team_name` (the app words it in the person's language, tidied here, a taken name
-    gets a short suffix) and `with_starter` (the sample data; only the literal `true` turns it on).
+    takes `team_name` (the app words it in the person's language, tidied here, a taken name
+    gets a short suffix), `with_starter` (the sample data; only the literal `true` turns it on)
+    and `language` (what the app shows, for the sample data; the browser's when not sent).
 
     201 `{created: true, teamDetails}` in the shape of `team/create/`. 409 `{created: false,
     reason}` when the person must not get one, `reason` being `demo`, `had_team`, `guest`, `invite`
@@ -340,6 +343,7 @@ class TeamStartView(AuthenticatedAPIView):
                 request.user,
                 name=body.get("team_name"),
                 with_starter=body.get("with_starter") is True,
+                language=starter_language(request.user, request, body.get("language")),
             )
         except RuntimeError:
             logger.exception("first workspace: no free name for user=%s", request.user.pk)
@@ -517,7 +521,8 @@ class TeamMembersView(AuthenticatedAPIView):
             team = TeamMaster.objects.filter(team_id=team_id).first()
             if team is None:
                 return
-            if seed_guide_notes(request.user, team):
+            language = starter_language(request.user, request, body_object(request).get("language"))
+            if seed_guide_notes(request.user, team, language=language):
                 # Fresh notes are only useful once searchable.
                 # Guide seeding only writes notes and a folder: do not walk the busy
                 # channels of a team that already exists.

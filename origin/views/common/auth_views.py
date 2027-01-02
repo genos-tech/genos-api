@@ -57,7 +57,7 @@ from origin.services.throttles import AuthThrottle, WindowRateThrottle, count_us
 from origin.views.utils.request_validators import body_object
 
 from .base_auth_api_view import AuthenticatedAPIView
-from .object_body import TEXT_PARSERS
+from .object_body import TEXT_PARSERS, ObjectBodyMixin
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +138,13 @@ from origin.serializers.common.user_serializers import (
     UserCreateSerializer,
     UserSerializer,
 )
-from origin.services import first_month_trial, password_policy, signup_consent, start_here_note
+from origin.services import (
+    first_month_trial,
+    password_policy,
+    signup_browser,
+    signup_consent,
+    start_here_note,
+)
 from origin.services.email import run_after_response, send_templated_email
 
 User = get_user_model()
@@ -302,13 +308,16 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
                 raw := _sign_up_again(existing, serializer.validated_data["username"])
             ):
                 _send_choose_password_email_after_response(existing, raw)
-            return Response(
+            response = Response(
                 {
                     "message": "verification_email_sent",
                     "email": User.objects.normalize_email(typed_email.strip()),
                 },
                 status=status.HTTP_201_CREATED,
             )
+            # The same cookie as for a new address. An earlier sign-up's no longer counts.
+            signup_browser.give(response, known_account=existing)
+            return response
 
         user = serializer.save(**signup_consent.acceptance_fields())
 
@@ -360,10 +369,13 @@ class UserViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
             # After the response, like the existing-account notice above, so the two answers take
             # the same time. A failure doesn't fail the signup; the user can request a resend.
             _send_verification_email_after_response(user, raw)
-            return Response(
+            response = Response(
                 {"message": "verification_email_sent", "email": user.email},
                 status=status.HTTP_201_CREATED,
             )
+            # The link in that mail may sign this browser in (`VerifyEmailSignInView`).
+            signup_browser.give(response, new_account=user)
+            return response
 
         # (Defensively) non-email providers: none reach this endpoint
         # today, but they have no inbox to verify, so return a JWT for
@@ -1533,6 +1545,38 @@ def _send_existing_account_notice(user) -> None:
     )
 
 
+def _verify_address(token: str):
+    """Use up a verification link: mark the address verified and start what follows from that.
+    The account, or None when the link is not (or no longer) good."""
+    if not token:
+        return None
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    user = User.objects.filter(
+        email_verification_token_hash=token_hash,
+        email_verification_token_expires_at__gt=timezone.now(),
+        is_email_verified=False,
+        is_deleted=False,
+    ).first()
+    if user is None:
+        return None
+    # Only while this is still the account's link: another sign-up for the address may have
+    # replaced it since the row was read.
+    verified = User.objects.filter(
+        pk=user.pk, email_verification_token_hash=token_hash, is_email_verified=False
+    ).update(
+        is_email_verified=True,
+        email_verification_token_hash=None,
+        email_verification_token_expires_at=None,
+    )
+    if not verified:
+        return None
+    user.refresh_from_db()
+    # The address is proven: the first month of Core starts here for an email signup
+    # (MIP-1737). A no-op while the offer is off; never raises.
+    first_month_trial.start_for_new_account(user)
+    return user
+
+
 class VerifyEmailView(APIView):
     """Consume a one-time verification token from the email link.
 
@@ -1542,50 +1586,89 @@ class VerifyEmailView(APIView):
     expiry timestamp. On success we flip `is_email_verified=True` and
     clear the token columns so the link can't be reused. The user is
     NOT signed in by this endpoint — they still need to authenticate
-    via `/signin/` afterwards.
+    via `/signin/` afterwards. The web app asks `VerifyEmailSignInView`.
     """
 
     permission_classes = [permissions.AllowAny]
     throttle_classes = [VerifyEmailThrottle]
 
     def get(self, request: Request):
-        token = request.query_params.get("token", "")
-        if not token:
+        if _verify_address(request.query_params.get("token", "")) is None:
             return Response(
                 {"detail": "invalid_or_expired"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
-        user = User.objects.filter(
-            email_verification_token_hash=token_hash,
-            email_verification_token_expires_at__gt=timezone.now(),
-            is_email_verified=False,
-            is_deleted=False,
-        ).first()
+        return Response({"message": "verified"}, status=status.HTTP_200_OK)
+
+
+def _has_open_session(request) -> bool:
+    """Whether the browser is signed in already, as anyone: a link does not change who.
+    A demo visit is nobody's account, and does not count."""
+    value = request.COOKIES.get("refresh")
+    if not value:
+        return False
+    try:
+        token = _GraceRefreshToken(value)
+    except (InvalidToken, TokenError):
+        return False
+    if not _refresh_token_is_current(value) or _family_revoked(token.get(_FAMILY_CLAIM)):
+        return False
+    holder = token.get(jwt_api_settings.USER_ID_CLAIM)
+    return not User.objects.filter(id=holder, is_demo=True).exists()
+
+
+def _may_sign_in_by_link(user) -> bool:
+    """A person who signed up with email and a password, and has nothing else to show at sign-in."""
+    return (
+        user.primary_auth_provider == "email"
+        and user.is_active
+        and not user.is_demo
+        and not user.is_system_user
+        and user.has_usable_password()
+        and not mfa.is_enabled(user)
+    )
+
+
+class VerifyEmailSignInView(ObjectBodyMixin, APIView):
+    """`POST /api/v2/user/verify-email/signin/` `{token}`: the email link, opened in the app.
+
+    Verifies the address as `VerifyEmailView` does. In the browser that made the sign-up it also
+    signs the person in (MIP-4355): an ordinary session, answered as `/signin/` answers. That
+    takes the secret the sign-up gave that browser (`services/signup_browser`) together with the
+    link; in any other browser the answer is `{"message": "verified"}` and no session.
+    """
+
+    # From our own pages only, as every route that signs a person in (MIP-3508).
+    permission_classes = [permissions.AllowAny, SignInRequestAllowed]
+    parser_classes = TEXT_PARSERS
+    throttle_classes = [VerifyEmailThrottle]
+
+    def post(self, request: Request):
+        token = body_object(request).get("token")
+        user = _verify_address(token) if isinstance(token, str) else None
         if user is None:
             return Response(
                 {"detail": "invalid_or_expired"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        # Only while this is still the account's link: another sign-up for the address may have
-        # replaced it since the row was read.
-        verified = User.objects.filter(
-            pk=user.pk, email_verification_token_hash=token_hash, is_email_verified=False
-        ).update(
-            is_email_verified=True,
-            email_verification_token_hash=None,
-            email_verification_token_expires_at=None,
-        )
-        if not verified:
-            return Response(
-                {"detail": "invalid_or_expired"},
-                status=status.HTTP_400_BAD_REQUEST,
+        this_browser = signup_browser.take(request, user)
+        if not (this_browser and _may_sign_in_by_link(user) and not _has_open_session(request)):
+            response = Response({"message": "verified"}, status=status.HTTP_200_OK)
+        else:
+            refresh = CustomTokenObtainPairSerializer.get_token(user)
+            record_security_event(
+                SecurityAction.SIGNIN_SUCCEEDED,
+                request=request,
+                actor=user,
+                metadata={"method": "email_link"},
             )
-        user.refresh_from_db()
-        # The address is proven: the first month of Core starts here for an email signup
-        # (MIP-1737). A no-op while the offer is off; never raises.
-        first_month_trial.start_for_new_account(user)
-        return Response({"message": "verified"}, status=status.HTTP_200_OK)
+            signed_in = _signed_in_response(UserSerializer(user).data, str(refresh.access_token))
+            response = JsonResponse({"message": "verified", **signed_in})
+            _set_refresh_cookie(response, str(refresh))
+            signin_notice.after_signin(request, response, user)
+        if this_browser:
+            signup_browser.drop(response)
+        return response
 
 
 class ResendVerificationView(APIView):

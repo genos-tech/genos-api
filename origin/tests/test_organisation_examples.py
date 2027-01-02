@@ -201,7 +201,6 @@ class OrganisationExamplesTests(BaseAPITestCase):
         self.assertEqual(
             names,
             {
-                STARTER_BLUEPRINT["name"],
                 JAPANESE_STARTER_BLUEPRINT["name"],
                 copy["project"],
                 copy["private_project"],
@@ -253,7 +252,7 @@ class OrganisationExamplesTests(BaseAPITestCase):
             team = self._create_team()
 
         names = set(ProjectMaster.objects.filter(team=team).values_list("project_name", flat=True))
-        self.assertEqual(names, {STARTER_BLUEPRINT["name"], JAPANESE_STARTER_BLUEPRINT["name"]})
+        self.assertEqual(names, {STARTER_BLUEPRINT["name"]})
         self.assertTrue(PersonalNoteMaster.objects.filter(team=team).exists())
         self.assertFalse(ProjectLabel.objects.filter(team=team).exists())
 
@@ -269,7 +268,7 @@ class OrganisationExamplesTests(BaseAPITestCase):
         self.assertFalse(MentionGroupMaster.objects.filter(team=team).exists())
         self.assertFalse(PersonalNoteFolder.objects.filter(team=team, scope="team").exists())
         names = set(ProjectMaster.objects.filter(team=team).values_list("project_name", flat=True))
-        self.assertEqual(names, {STARTER_BLUEPRINT["name"], JAPANESE_STARTER_BLUEPRINT["name"]})
+        self.assertEqual(names, {STARTER_BLUEPRINT["name"]})
 
 
 class JapaneseCopyMIP1712Tests(BaseAPITestCase):

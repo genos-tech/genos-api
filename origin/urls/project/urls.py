@@ -16,6 +16,7 @@ urlpatterns = [
     path("api/v2/project/", ProjectMasterView.as_view(), name="project"),
     path("api/v2/project/archive/", ProjectArchiveView.as_view(), name="project_archive"),
     path("api/v2/project/unarchive/", ProjectRestoreView.as_view(), name="project_unarchive"),
+    path("api/v2/project/first/", FirstProjectView.as_view(), name="project_first"),
     path("api/v2/project/exist/", CheckProjectExistsView.as_view(), name="exist_project"),
     path("api/v2/project/changes/", ProjectChangesView.as_view(), name="project_changes"),
     path("api/v2/project/join/", JoinProjectView.as_view(), name="join_project"),

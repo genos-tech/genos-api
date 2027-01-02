@@ -552,10 +552,10 @@ def _sample_chat(team, user, title, hello, is_private) -> Channel:
     return channel
 
 
-def create_organisation_examples(user, team) -> None:
+def create_organisation_examples(user, team, *, locale: str | None = None) -> None:
     """Make the example department for `user`'s new `team`. Raises on failure; the caller keeps
     the team and the rest of the starter either way."""
-    copy = COPY[example_locale(user)]
+    copy = COPY[locale if locale in COPY else example_locale(user)]
 
     with transaction.atomic():
         label = ProjectLabel.objects.create(

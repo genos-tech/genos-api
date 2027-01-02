@@ -109,7 +109,9 @@ def _save_team(owner: CustomUser, name: str):
     return None, None
 
 
-def start_first_workspace(user: CustomUser, *, name: str, with_starter: bool):
+def start_first_workspace(
+    user: CustomUser, *, name: str, with_starter: bool, language: str | None = None
+):
     """Make the person's first workspace, or say why not. Returns `(team, serializer)` or
     `Refused`. Raises `RuntimeError` when no free name could be saved (a 500 for the caller to
     report; nothing was written)."""
@@ -123,5 +125,12 @@ def start_first_workspace(user: CustomUser, *, name: str, with_starter: bool):
         team, serializer = _save_team(locked, name)
         if team is None:
             raise RuntimeError("no free workspace name")
-        finish_new_team(team, locked, with_starter=with_starter, departments=[], savepoints=True)
+        finish_new_team(
+            team,
+            locked,
+            with_starter=with_starter,
+            departments=[],
+            savepoints=True,
+            language=language,
+        )
         return team, serializer
