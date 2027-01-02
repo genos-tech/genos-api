@@ -84,6 +84,24 @@ class PageProjectUpdateAllOrNothingTests(_ProjectState):
             },
         )
 
+    def test_a_new_owner_who_is_a_guest(self):
+        # A guest: a seat on the project, no row on the team.
+        TeamMembers.objects.filter(team=self.team, attendee=self.user2).delete()
+        self._assert_refused(400)
+
+    def test_a_new_owner_who_has_left_the_team(self):
+        TeamMembers.objects.filter(team=self.team, attendee=self.user2).update(is_deleted=True)
+        self._assert_refused(400)
+
+    def test_the_team_owner_can_be_the_new_owner(self):
+        # The team's owner is on the team with or without a row there.
+        TeamMembers.objects.filter(team=self.team, attendee=self.user2).delete()
+        self.team.owner = self.user2
+        self.team.save(update_fields=["owner"])
+        res = self._put(owner_id=str(self.user2.id))
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(self._state()["owner"], self.user2.id)
+
     def test_an_invalid_code(self):
         self._assert_refused(400, code="!")
 

@@ -837,6 +837,20 @@
     ],
     "email": []
   },
+  "ai_app_task_deleted.own_app": {
+    "live": [
+      {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "task", "count": 1, "items": [{"kind": "task", "id": 900101, "taskId": 900101, "projectId": 900201, "displayId": "WEB-7", "title": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101"}], "appFamily": "claude", "url": "/workspace/tasks/project/900201/task/900101", "projectId": 900201, "taskId": 900101}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
+    ],
+    "push": [
+      {"title": "Claude deleted task WEB-7", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "tag": "ai_app_task_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+    ],
+    "push_while_in_genos": [],
+    "handed_to_mac_app": [],
+    "phone": [
+      {"title": "Claude deleted task WEB-7", "subtitle": "", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "category": "ai_app_task_deleted", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
+    ],
+    "email": []
+  },
   "ai_app_note_commented.own_app": {
     "live": [
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "commented", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": "/workspace/notes/my/900301"}], "appFamily": "claude", "url": "/workspace/notes/my/900301"}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
@@ -1044,6 +1058,20 @@
     "handed_to_mac_app": [],
     "phone": [
       {"title": "Claude created 12 tasks", "subtitle": "", "body": "Fix the login page", "url": "/workspace/tasks/project/900201/task/900101", "category": "ai_app", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
+    ],
+    "email": []
+  },
+  "ai_app_plan_many_at_once.own_app": {
+    "live": [
+      {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "created", "kind": "milestone", "count": 1, "items": [{"kind": "milestone", "id": 900401, "taskId": 900102, "projectId": 900201, "displayId": null, "title": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401"}], "bulk": true, "appFamily": "claude", "taskCount": 12, "url": "/workspace/tasks/project/900201/milestone/900401", "projectId": 900201, "taskId": 900102}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
+    ],
+    "push": [
+      {"title": "Claude created milestone Launch", "body": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+    ],
+    "push_while_in_genos": [],
+    "handed_to_mac_app": [],
+    "phone": [
+      {"title": "Claude created milestone Launch", "subtitle": "", "body": "Launch", "url": "/workspace/tasks/project/900201/milestone/900401", "category": "ai_app", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },

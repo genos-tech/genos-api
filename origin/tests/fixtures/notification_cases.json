@@ -1413,6 +1413,34 @@
       }
     },
     {
+      "id": "ai_app_task_deleted.own_app",
+      "what": "What my AI apps do: an app deletes a task",
+      "shows": "everywhere",
+      "switch": "ai_app_task_deleted",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [
+        "task"
+      ],
+      "words": {
+        "card": {
+          "title": "Claude deleted task WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "phone": {
+          "title": "Claude deleted task WEB-7",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
+        "message": {
+          "title": "Claude deleted task WEB-7 Fix the login page",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
       "id": "ai_app_note_commented.own_app",
       "what": "What my AI apps do: an app comments in a note",
       "shows": "everywhere",
@@ -1804,6 +1832,32 @@
           "title": "Claude created 12 tasks",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
+        }
+      }
+    },
+    {
+      "id": "ai_app_plan_many_at_once.own_app",
+      "what": "What my AI apps do: an app makes a new milestone with 10 or more things in it",
+      "shows": "everywhere",
+      "switch": "ai_app",
+      "on_at_first": true,
+      "email": null,
+      "silenced_by": [],
+      "words": {
+        "card": {
+          "title": "Claude created milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
+        "phone": {
+          "title": "Claude created milestone Launch",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
+        "message": {
+          "title": "Claude created milestone Launch with 12 tasks",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
         }
       }
     },

@@ -78,3 +78,56 @@ class RiskyDefaultsTests(NoticeBase):
         NotificationPreference.objects.create(user=self.user, category_settings={"chats": False})
         self.call("create_task", project_id=self.project.project_id, title="Still quiet")
         self.assertEqual(notices(self.user), [])
+
+    def _plan_under_a_new_milestone(self, tasks):
+        self.call(
+            "create_task_plan",
+            project_id=self.project.project_id,
+            milestone={"title": "Launch"},
+            tasks=[{"title": f"M{i}"} for i in range(tasks)],
+        )
+
+    def test_a_deleted_task_is_told_as_a_delete(self):
+        self.call("update_task", task_id=self.task.task_id, status="Deleted")
+        row = self.only()
+        self.assertEqual((row.meta["verb"], row.meta["kind"]), ("deleted", "task"))
+        # The task keeps its row, so the notice still links it.
+        self.assertTrue(row.meta["url"].endswith(f"/task/{self.task.task_id}"), row.meta["url"])
+        spec = _push_spec(row)
+        self.assertEqual(spec["category"], "ai_app_task_deleted")
+        self.assertIn(" deleted task ", spec["title"])
+
+    def test_the_delete_of_a_task_has_its_own_switch(self):
+        NotificationPreference.objects.create(
+            user=self.user, category_settings={"ai_app_task_deleted": False}
+        )
+        self.call("update_task", task_id=self.task.task_id, status="Deleted")
+        self.assertEqual(notices(self.user), [])
+
+    def test_status_changes_switched_off_do_not_silence_a_delete(self):
+        NotificationPreference.objects.create(
+            user=self.user, category_settings={"ai_app_task_status": False}
+        )
+        self.call("update_task", task_id=self.task.task_id, status="Deleted")
+        self.assertEqual(len(notices(self.user)), 1)
+
+    def test_a_new_milestone_with_its_tasks_counts_toward_ten(self):
+        self._plan_under_a_new_milestone(switches.BULK_THRESHOLD - 1)
+        row = self.only()
+        # Worded as one milestone with its tasks, alerted as the ten items it made.
+        self.assertEqual(
+            (row.meta["kind"], row.meta["count"], row.meta["taskCount"]), ("milestone", 1, 9)
+        )
+        self.assertTrue(row.meta["bulk"])
+        self.assertEqual(_push_spec(row)["category"], "ai_app")
+
+    def test_a_new_milestone_with_eight_tasks_is_not_bulk(self):
+        self._plan_under_a_new_milestone(switches.BULK_THRESHOLD - 2)
+        self.assertEqual(notices(self.user), [])
+
+    def test_a_large_plan_stays_silent_when_milestones_are_switched_off(self):
+        NotificationPreference.objects.create(
+            user=self.user, category_settings={"ai_app_milestone_created": False}
+        )
+        self._plan_under_a_new_milestone(12)
+        self.assertEqual(notices(self.user), [])
