@@ -33,7 +33,7 @@ from django.db import transaction
 
 from origin.models.chat.huddle_models import Huddle
 from origin.models.chat.unified_models import ChannelKind
-from origin.services import after_save, block_effects, huddle_quiet
+from origin.services import after_save, block_effects, huddle_quiet, notice_titles
 from origin.services.apns_sender import apns_configured
 from origin.services.webpush_sender import vapid_configured
 
@@ -126,6 +126,14 @@ WORDS = {
 
 def _words(language) -> dict:
     return WORDS.get((language or "").strip().lower()[:2], WORDS["en"])
+
+
+def _said(key: str, name: str | None = None) -> notice_titles.Words:
+    """The line `key` about `name`, said again for each reader: a phone has its own language."""
+    who = notice_titles.actor(name or "Someone")
+    return notice_titles.Words(
+        lambda language: _words(language)[key].format(name=notice_titles.in_language(who, language))
+    )
 
 
 def _rang_key(huddle_id, user_id) -> str:
@@ -265,7 +273,7 @@ def _send_ring(user_id, words, huddle, actor, *, name, body, quiet) -> bool:
             user_id,
             huddle,
             category=RING,
-            title=words["start"].format(name=name),
+            title=_said("start", name),
             body=body,
             actor=actor,
             card={"silent": True, "actions": actions},
@@ -275,7 +283,7 @@ def _send_ring(user_id, words, huddle, actor, *, name, body, quiet) -> bool:
         user_id,
         huddle,
         category=RING,
-        title=words["ring"].format(name=name),
+        title=_said("ring", name),
         body=body,
         actor=actor,
         card={
@@ -331,7 +339,7 @@ def _tell_started(huddle_id, starter_id) -> None:
                 uid,
                 huddle,
                 category=START,
-                title=words["start"].format(name=name),
+                title=_said("start", name),
                 body=channel.title or "",
                 actor=actor,
                 card={"silent": True, "actions": [{"action": "join", "title": words["join"]}]},
@@ -384,7 +392,7 @@ def _tell_missed(huddle_id) -> None:
             uid,
             huddle,
             category=RING,
-            title=words["missed"].format(name=actor.username or "Someone"),
+            title=_said("missed", actor.username),
             body="",
             actor=actor,
             card={"silent": True},
@@ -410,13 +418,13 @@ def _end_ring(huddle_id, user_id, how: str) -> None:
     )
     actor = other.user if other else None
     acted = cache.get(_acted_key(huddle_id, user_id))
-    for uid, (_, words) in _people([user_id]).items():
+    for uid in _people([user_id]):
         _send(
             uid,
             huddle,
             category=RING,
-            title=words["with"].format(name=getattr(actor, "username", None) or "Someone"),
-            body=words[how],
+            title=_said("with", getattr(actor, "username", None)),
+            body=_said(how),
             actor=actor,
             card={"silent": True},
             skip_device=acted,

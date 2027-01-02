@@ -139,18 +139,20 @@ def paragraph(text: str, *, bold: bool = False) -> dict:
 
 
 def write_row(
-    *, receiver, team_id, title, language: str, lines: Iterable[str], **fields
+    *, receiver, team_id, title, lines: Iterable[str], language: str | None = None, **fields
 ) -> InboxItems:
     """One Inbox row from Genos, with its push and email after the commit."""
     # Imported here, as in `request_notices`: the push dispatcher reaches back to the services.
     from origin.services.webpush_dispatch import schedule_push_for_inbox_item
 
+    if notice_titles.translatable(title):
+        title = notice_titles.for_reader(title, language)
     item = InboxItems.objects.create(
         team_id=team_id,
         sender=None,
         receiver=receiver,
         item_body=[
-            paragraph(notice_titles.in_language(title, language), bold=True),
+            paragraph(str(title), bold=True),
             *(paragraph(line) for line in lines),
         ],
         **fields,

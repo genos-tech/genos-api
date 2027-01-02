@@ -99,6 +99,10 @@ class EveryCaseTests(NotificationWorld):
         wrong, seen = {}, {"push": 0, "phone": 0, "email": 0}
         for case_id, case in CASES.items():
             out = test_notification_cases.NotificationCaseTests.out(self, case)
+            # The account is Japanese and the phone French: a phone is not said the account's.
+            japanese = {p["title"] for p in out.push} - NOT_OURS
+            if stuck := [p["title"] for p in out.phone if p["title"] in japanese]:
+                wrong[f"{case_id} phone in the account's language"] = stuck
             for channel in seen:
                 english = [p["title"] for p in RECORDED[case_id].get(channel, [])]
                 said = [p["title"] for p in getattr(out, channel)]

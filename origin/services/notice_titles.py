@@ -18,6 +18,16 @@ from typing import Any
 LANGUAGES = ("en", "ja", "es", "fr", "zh", "hi", "ar")
 _WORDS: dict[str, tuple[str, ...]] = {
     # Who did it, when there is no name to give.
+    # The subject of an email that covers more than one.
+    "and_more": (
+        "{title} (+{count} more)",
+        "{title}（他{count}件）",
+        "{title} (+{count} más)",
+        "{title} (+{count} autres)",
+        "{title}（另有 {count} 条）",
+        "{title} (+{count} और)",
+        "{title} (+{count} أخرى)",
+    ),
     "someone": (
         "Someone",
         "誰か",
@@ -115,7 +125,7 @@ _WORDS: dict[str, tuple[str, ...]] = {
         "{actor} comentó en una tarea",
         "{actor} a commenté une tâche",
         "{actor} 在任务下发表了评论",
-        "{actor} ने एक टास्क पर टिप्पणी किया",
+        "{actor} ने एक टास्क पर टिप्पणी की",
         "علّق {actor} على مهمة",
     ),
     "replied": (
@@ -327,7 +337,7 @@ _WORDS: dict[str, tuple[str, ...]] = {
         "Votre réponse IA n'est pas terminée",
         "你的 AI 回答未完成",
         "आपका AI उत्तर समाप्त नहीं हुआ",
-        "إجابتك AI لم تنتهي",
+        "إجابتك AI لم تنتهِ",
     ),
     # An answer to something the person asked for.
     "approved_join": (
@@ -915,8 +925,8 @@ _WORDS: dict[str, tuple[str, ...]] = {
     "ai_app.apiKeyCreated": (
         "API key was created",
         "API キーとして作成されました",
-        "se creó una clave de API",
-        "une clé d'API a été créée",
+        "se creó como clave de API",
+        "a été créée comme clé d’API",
         "API 密钥已创建",
         "API कुंजी बनाई गई",
         "تم إنشاء مفتاح API",
@@ -955,8 +965,13 @@ class Words(str):
     #: What `say` was called with, for a title that is stored and read again (`stored`).
     spec: dict[str, Any] | None
 
-    def __new__(cls, say_in: Callable[[str | None], str], spec: dict[str, Any] | None = None):
-        words = super().__new__(cls, say_in("en"))
+    def __new__(
+        cls,
+        say_in: Callable[[str | None], str],
+        spec: dict[str, Any] | None = None,
+        reads: str | None = "en",
+    ):
+        words = super().__new__(cls, say_in(reads))
         words._say, words.spec = say_in, spec
         return words
 
@@ -975,6 +990,11 @@ def in_language(words, language: str | None):
     """`words` for a reader of `language`; what a person wrote stays as it is."""
     again = getattr(words, "in_language", None)
     return words if again is None else again(language)
+
+
+def for_reader(words: Words, language: str | None) -> Words:
+    """`words` that read in `language` also to a caller that does not say them again."""
+    return Words(words.in_language, words.spec, language)
 
 
 def translatable(words) -> bool:

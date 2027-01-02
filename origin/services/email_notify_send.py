@@ -21,6 +21,7 @@ from django.template.loader import get_template
 
 from origin.services.email import send_templated_email
 from origin.services.email_unsubscribe import unsubscribe_headers, unsubscribe_url
+from origin.services.notice_titles import code, say
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +96,7 @@ def _subject(rows, locale: str) -> str:
     extra = len(rows) - 1
     if extra <= 0:
         return first
-    if locale == "ja":
-        return f"{first}（他{extra}件）"
-    return f"{first} (+{extra} more)"
+    return str(say("and_more", title=first, count=extra).in_language(locale))
 
 
 def _grouped(rows, locale: str) -> list[dict]:
@@ -130,7 +129,8 @@ def send_notification_batch(user, rows) -> None:
     }
     send_templated_email(
         to=user.email,
-        subject=_subject(rows, locale),
+        # The titles are in the account's language, whatever templates there are.
+        subject=_subject(rows, code(user.language)),
         template_base=_template_base(locale),
         context=context,
         headers=unsubscribe_headers(user.id),

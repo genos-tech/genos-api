@@ -52,6 +52,7 @@ from django.utils import timezone
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMembers
 from origin.models.common.trial_models import CoreTrial
+from origin.services import notice_titles
 from origin.services.user_time import resolve_zone
 
 logger = logging.getLogger(__name__)
@@ -188,8 +189,12 @@ LOCALES = tuple(_COPY)
 
 def locale_for(user) -> str:
     """The copy to use: the account's own `language` (a primary subtag), else English."""
-    language = (getattr(user, "language", None) or "").strip().lower().split("-")[0]
-    return language if language in _COPY else DEFAULT_LOCALE
+    return _locale(getattr(user, "language", None))
+
+
+def _locale(language: str | None) -> str:
+    primary = (language or "").strip().lower().split("-")[0]
+    return primary if primary in _COPY else DEFAULT_LOCALE
 
 
 def format_date(moment: datetime, user, locale: str) -> str:
@@ -241,6 +246,20 @@ def compose(stage: str, user, ends_at: datetime) -> tuple[str, list[dict], str]:
         ),
     ]
     return title, body, ends
+
+
+def _said(stage: str, user, ends_at: datetime) -> tuple[str, str]:
+    """`compose`'s title and push line, said again for each reader: a phone has its own language."""
+
+    def title(language: str | None) -> str:
+        return _COPY[_locale(language)][f"title_{stage}"]
+
+    def ends(language: str | None) -> str:
+        locale = _locale(language)
+        return _COPY[locale]["ends"].format(date=format_date(ends_at, user, locale))
+
+    reads = locale_for(user)
+    return notice_titles.Words(title, reads=reads), notice_titles.Words(ends, reads=reads)
 
 
 _USER_COLUMNS = (
@@ -352,7 +371,8 @@ def fire(trial: CoreTrial, *, now: datetime | None = None) -> str | None:
         )
         if not team_ids:
             return SKIP_NO_TEAM
-        title, body, push_body = compose(stage, user, trial.ends_at)
+        _, body, _ = compose(stage, user, trial.ends_at)
+        title, push_body = _said(stage, user, trial.ends_at)
         optionals = {
             "kind": KIND,
             "stage": stage,

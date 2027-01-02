@@ -150,7 +150,7 @@ def _paragraph(text: str, *, bold: bool = False) -> dict:
 def compose(
     skill: Skill, event: str, user, *, first_listing: bool = False
 ) -> tuple[str, list[dict]]:
-    """`(title, item_body)`, the body in the author's language. `first_listing`: the restore ended a first
+    """`(title, item_body)` in the author's language. `first_listing`: the restore ended a first
     public version review, so the skill is listed now rather than "back"."""
     locale = locale_for(user)
     first_review = event == HELD and service.is_first_review_hold(skill)
@@ -158,8 +158,8 @@ def compose(
     if event == RESTORED and first_listing:
         key = FIRST_LISTED
     copy = _COPY[locale][key]
-    title = notice_titles.say(_TITLES[key], slug=skill.slug)
-    body = [_paragraph(title.in_language(locale), bold=True)]
+    title = notice_titles.for_reader(notice_titles.say(_TITLES[key], slug=skill.slug), locale)
+    body = [_paragraph(str(title), bold=True)]
     if copy["what"]:
         body.append(_paragraph(copy["what"]))
     reason = (skill.moderation_reason or "").strip()
@@ -262,14 +262,16 @@ def _file_harmful_now(skill_id, user_id) -> None:
     if team_id is None:
         return
     copy = _USER_COPY[locale_for(user)]
-    title = notice_titles.say("skill_harmful", slug=skill.slug)
+    title = notice_titles.for_reader(
+        notice_titles.say("skill_harmful", slug=skill.slug), locale_for(user)
+    )
     item = InboxItems.objects.create(
         team_id=team_id,
         sender=None,
         receiver=user,
         item_type=ITEM_TYPE_NOTICE,
         item_body=[
-            _paragraph(title.in_language(locale_for(user)), bold=True),
+            _paragraph(str(title), bold=True),
             _paragraph(copy["what"]),
             _paragraph(copy["next"]),
         ],
