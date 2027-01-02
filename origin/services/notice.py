@@ -123,10 +123,11 @@ def held_at_computer(category: str, *, is_call: bool) -> bool:
 
 
 def activity_notice(
-    act, channel: str, *, minimal: bool = False, task_link: NoticeLink | None = None
+    act, channel: str, *, minimal: bool = False, task_link: NoticeLink | None = None, is_muted=None
 ) -> Notice | Silence:
     """What the recipient of an Activity row is told. `minimal` and `task_link`: see `_push_spec`
-    (decided for many rows at once by `activity_minimal_card`)."""
+    (decided for many rows at once by `activity_minimal_card`). `is_muted(act, category)`:
+    `is_activity_muted`, or the same answer from preferences read for many rows at once."""
     build = _push_spec if channel == PUSH else _email_spec
     spec = build(act, minimal=minimal, task_link=task_link)
     if spec is None:
@@ -149,7 +150,7 @@ def activity_notice(
         str(act.recipient_id),
         notice,
         channel,
-        muted=partial(is_activity_muted, act, notice.category),
+        muted=partial(is_muted or is_activity_muted, act, notice.category),
     )
 
 

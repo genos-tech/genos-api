@@ -325,6 +325,12 @@ def is_activity_muted(act, category: str | None = None) -> bool:
         project cannot be muted on either side.
     """
     prefs = NotificationPreference.objects.filter(user_id=act.recipient_id).first()
+    return activity_muted_by(prefs, act, category)
+
+
+def activity_muted_by(prefs, act, category: str | None = None) -> bool:
+    """`is_activity_muted` for a caller that already has the recipient's preferences (None: they
+    have no row yet), as one that asks for many people at once does."""
     if prefs is None:
         return False
 

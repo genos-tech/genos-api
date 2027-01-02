@@ -522,10 +522,12 @@ def activities_wire(activities: Iterable[Any]) -> list:
     """`ActivitySerializer(activities, many=True).data`, with a stranger to the task shown the
     minimal card. For the response a write hands the sockets service to relay."""
     from origin.serializers.chat.unified_serializers import ActivitySerializer
+    from origin.services import row_notice
 
     rows = [a for a in activities if a is not None]
     data = ActivitySerializer(rows, many=True).data
     minimal = minimal_card_ids_failing_closed(rows)
-    if not minimal:
-        return data
-    return [minimal_wire(d) if row.id in minimal else d for row, d in zip(rows, data)]
+    if minimal:
+        data = [minimal_wire(d) if row.id in minimal else d for row, d in zip(rows, data)]
+    row_notice.add_to_rows(rows, data, minimal=minimal)
+    return data

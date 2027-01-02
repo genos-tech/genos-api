@@ -41,6 +41,7 @@ from origin.services import (
     presence,
     push_replies,
     push_rings,
+    row_notice,
 )
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
@@ -774,7 +775,19 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
     """Web-push the inbox item's receiver. Never raises. `title` overrides
     the item_type-derived default (used for the GM-join approval notice);
     `body` is the card's second line (empty for every item but a report)."""
-    if item is None or not push_configured():
+    if item is None:
+        return
+    if settings.NOTICE_ON_ROWS_ENABLED:
+        # The open pages get the same words, whether or not anything can be pushed.
+        team_id = getattr(item, "team_id", None)
+        row_notice.send_inbox_card(
+            item,
+            title=title,
+            body=body,
+            team_id=openable_team_id(item.receiver_id, team_id) if team_id else None,
+            icon=_avatar_url(getattr(item, "sender", None)),
+        )
+    if not push_configured():
         return
     try:
         notice = inbox_notice(item, PUSH, title=title, body=body)

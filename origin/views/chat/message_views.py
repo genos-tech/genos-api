@@ -64,6 +64,7 @@ from origin.services import (
     message_via,
     moved_messages,
     realtime_push,
+    row_notice,
     thread_summary_cleanup,
     undelivered,
     webhook_enqueue,
@@ -810,6 +811,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         ):
             activities = []
         activity_rows = ActivitySerializer(activities, many=True, context={"message_memo": {}}).data
+        row_notice.add_to_rows(activities, activity_rows)
         # A genos-sockets that can rebuild the rows asks for them with the shared parts
         # written once (MIP-2896); any other caller gets whole rows, as before.
         if body.get("compact_activities") is True:

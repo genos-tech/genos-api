@@ -253,6 +253,21 @@ def push_task_comment(
         logger.warning("sockets task-comment push could not be scheduled", exc_info=True)
 
 
+# What genos-sockets takes of one activity (`MAX_ACTIVITY_BODY_BYTES`).
+_MAX_ACTIVITY_BYTES = 16384
+
+
+def _within_limit(payload: dict[str, Any]) -> dict[str, Any]:
+    """`payload` without its notice when the notice would make sockets refuse the row, which would
+    then reach nobody live (MIP-4133)."""
+    activity = payload["activity"]
+    if "notice" in activity and len(json.dumps(payload, separators=(",", ":"))) > (
+        _MAX_ACTIVITY_BYTES
+    ):
+        del activity["notice"]
+    return payload
+
+
 def push_activity(activity) -> None:
     """Announce an `Activity` this API made with no socket handler to relay it, so the
     recipient's open app shows the row (and its toast) now instead of at the next refetch
@@ -274,11 +289,16 @@ def push_activity(activity) -> None:
         from origin.serializers.chat.unified_serializers import (  # noqa: PLC0415
             ActivitySerializer,
         )
+        from origin.services import row_notice  # noqa: PLC0415
 
-        payload: dict[str, Any] = {
-            "userId": str(activity.recipient_id),
-            "activity": json.loads(JSONRenderer().render(ActivitySerializer(activity).data)),
-        }
+        data = ActivitySerializer(activity).data
+        row_notice.add_to_rows([activity], [data])
+        payload: dict[str, Any] = _within_limit(
+            {
+                "userId": str(activity.recipient_id),
+                "activity": json.loads(JSONRenderer().render(data)),
+            }
+        )
         transaction.on_commit(
             lambda: after_save.submit(
                 after_save.LIVE,
@@ -409,7 +429,7 @@ def push_activities(activities) -> None:
         for wire in json.loads(JSONRenderer().render(activities_wire(rows))):
             recipient = wire.get("recipientUserId") if isinstance(wire, dict) else None
             if recipient:
-                payloads.append({"userId": str(recipient), "activity": wire})
+                payloads.append(_within_limit({"userId": str(recipient), "activity": wire}))
 
         def send_all() -> None:
             for payload in payloads:

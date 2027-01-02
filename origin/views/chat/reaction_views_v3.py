@@ -24,7 +24,7 @@ from origin.serializers.chat.unified_serializers import (
     ActivitySerializer,
     MessageReactionSerializer,
 )
-from origin.services import message_mention_view, undelivered, v3_activity
+from origin.services import message_mention_view, row_notice, undelivered, v3_activity
 from origin.services.archive import archived_channel_response
 from origin.services.channel_scope import is_chat_member
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
@@ -108,7 +108,9 @@ class MessageReactionsView(AuthenticatedAPIView):
             body=message.body,
         ):
             activities = []
-        response_data["_v3_activities"] = ActivitySerializer(activities, many=True).data
+        rows = ActivitySerializer(activities, many=True).data
+        row_notice.add_to_rows(activities, rows)
+        response_data["_v3_activities"] = rows
         # Server-derived channel coordinates so the WS layer broadcasts
         # `reaction.added` to the message's REAL channel room — never a
         # client-asserted one (which could misroute the reaction into, or

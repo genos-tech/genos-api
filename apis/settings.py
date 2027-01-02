@@ -2836,6 +2836,10 @@ CHAT_DRAFTS_ENABLED = _env_on("CHAT_DRAFTS_ENABLED")
 # REPORT_AND_BLOCK_ENABLED: every route of it then answers 404 and the runtime config does not name
 # the feature. The nightly clean-up and account deletion run either way.
 REPORT_AND_BLOCK_ENABLED = _env_on("REPORT_AND_BLOCK_ENABLED")
+# The notice on live events (MIP-4133, `services/row_notice`). Off until NOTICE_ON_ROWS_ENABLED: a
+# live row of the Activity feed and an Inbox item then carry nothing new. Read by the web service
+# and by `schedule-tick` (reports arrive in the Inbox from there); set both.
+NOTICE_ON_ROWS_ENABLED = _env_on("NOTICE_ON_ROWS_ENABLED")
 # Repeating project tasks (MIP-4105). Off until TASK_REPEATS_ENABLED: the repeat routes answer 404,
 # no task payload names a repeat, the runtime config does not name the feature and the tick makes no
 # task. Read by the web service and by `schedule-tick`; set both.

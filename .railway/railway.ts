@@ -485,6 +485,8 @@ export default defineRailway(() => {
       REPORT_AND_BLOCK_ENABLED: preserve(),
       // MIP-4105: repeating project tasks are made by this service. The same value as on backend-django.
       TASK_REPEATS_ENABLED: preserve(),
+      // MIP-4133: a report filed here sends its notice to the open pages. The same value as on backend-django.
+      NOTICE_ON_ROWS_ENABLED: preserve(),
       // MIP-4097: the weekly tidy report is written by this service. The same values as on backend-django.
       TIDY_MEANING_MIN_SCORE: preserve(),
       TIDY_REPORT_ENABLED: preserve(),
