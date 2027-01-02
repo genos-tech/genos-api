@@ -19,6 +19,8 @@ This module counts the terms of the app's number that have simple rules, for ONE
   * CHATS (DM, GM, PM; not MDM) with something new, one per chat, not per
     message (`countUnreadChats`, over the channel list the app builds from
     `ChannelListView`);
+  * for Genos support (a staff account), the open REPORTS in their support list that are not
+    already one of their Inbox rows (MIP-4301);
   * the agents' open QUESTIONS to the user, which the app counts with the Inbox (MIP-3446):
     the rows `GET /task/questions/open/` answers with (`task_questions.open_for_decider`: its
     cap, no question of a closed task), and none while `AGENT_QUESTIONS` is off.
@@ -41,7 +43,7 @@ person is a group of one: the rules are written once. The number of queries depe
 size of the accounts nor the number of people: for the people of one team, 1 to see who left it,
 1 for the requests, 1 for what is shared with the team, 1 for the chats of each message history
 window in use, at most 2 for the plans that say which (none while no plan has a window), 1 for
-blocks while they are on, and with `AGENT_QUESTIONS` on 1 for the questions and 2 more when there
+blocks while they are on, 2 for the reports when somebody of Genos support is among them, and with `AGENT_QUESTIONS` on 1 for the questions and 2 more when there
 are any. With no team, the questions are asked per team that has one.
 
 Best-effort: any failure returns None and the client falls back to a
@@ -60,12 +62,16 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from origin.models.chat.unified_models import ChannelKind, Message, ReadCursor, main_timeline_q
-from origin.models.common.inbox_models import ACTIVITY_INBOX_ITEM_TYPES, InboxItems
+from origin.models.common.inbox_models import (
+    ACTIVITY_INBOX_ITEM_TYPES,
+    ITEM_TYPE_CONTENT_REPORT,
+    InboxItems,
+)
 from origin.models.common.notification_models import PushSubscription
 from origin.models.common.user_models import CustomUser
 from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.quota import get_message_retention_days_of
-from origin.services import block_effects
+from origin.services import block_effects, report_and_block
 from origin.services.channel_scope import team_scope_of_reader_q, user_channels_qs
 from origin.services.direct_chat_membership import openable_team_ids
 
@@ -155,9 +161,12 @@ def _totals_for(user_ids: set[str], team_id: str | None) -> dict[str, int]:
     totals: dict[str, int] = {}
     for team, users in together.items():
         blocks = block_effects.any_blocks(users)
+        support: list[str] = []
+        chats = _unread_chats(users, team, blocks, support)
         terms = (
             _unread_inbox(users, team, blocks),
-            _unread_chats(users, team, blocks),
+            chats,
+            _support_reports(support, team),
             open_question_counts(users, team),
         )
         totals |= {user: sum(term.get(user, 0) for term in terms) for user in users}
@@ -196,6 +205,30 @@ def _unread_inbox(user_ids: list[str], team_id, blocks: bool) -> dict[str, int]:
     return {str(user_id): n for user_id, n in counts.values_list("receiver_id", "n")}
 
 
+def _support_reports(user_ids: list[str], team_id) -> dict[str, int]:
+    """The reports waiting for each of these people of Genos support that are not Inbox rows of
+    theirs (the app counts those once, as rows). Nothing, and no query, for everybody else."""
+    if not user_ids or not report_and_block.enabled():
+        return {}
+    # Imported here: it pulls in the comment services, which pull in the push code.
+    from origin.services import content_reports
+
+    waiting = content_reports.waiting_for_support(user_ids)
+    rows = InboxItems.objects.filter(
+        receiver_id__in=user_ids, item_type=ITEM_TYPE_CONTENT_REPORT, is_deleted=False
+    )
+    if team_id:
+        rows = rows.filter(team_id=team_id)
+    in_inbox = {
+        (str(receiver), str((optionals or {}).get("report_id")))
+        for receiver, optionals in rows.values_list("receiver_id", "item_optionals")
+    }
+    return {
+        user: sum((user, str(report)) not in in_inbox for report in reports)
+        for user, reports in waiting.items()
+    }
+
+
 def open_question_counts(user_ids, team_id) -> dict[str, int]:
     """The agents' open questions each user decides, as the app counts them; users with none are
     left out."""
@@ -221,8 +254,11 @@ def open_question_counts(user_ids, team_id) -> dict[str, int]:
     return dict(totals)
 
 
-def _unread_chats(user_ids: list[str], team_id, blocks: bool) -> dict[str, int]:
-    """DM/GM/PM chats the app would show each user as having something new.
+def _unread_chats(
+    user_ids: list[str], team_id, blocks: bool, support: list[str] | None = None
+) -> dict[str, int]:
+    """DM/GM/PM chats the app would show each user as having something new. Those of the users
+    who are Genos support are added to `support`: the same query reads each user's row.
 
     The chat list is `ChannelListView`: the user's live memberships,
     narrowed to the team by `team_scope_q` (so a chat another team shared
@@ -243,13 +279,15 @@ def _unread_chats(user_ids: list[str], team_id, blocks: bool) -> dict[str, int]:
     totals: dict[str, int] = {}
     for days, users in by_history_window(user_ids).items():
         chats = _new_chats(scope, days, blocks)
-        totals |= {
-            str(user_id): n
-            for user_id, n in CustomUser.objects.filter(id__in=users)
+        for user_id, n, is_staff in (
+            CustomUser.objects.filter(id__in=users)
             .annotate(_new=Coalesce(Subquery(chats), 0))
             .order_by()
-            .values_list("id", "_new")
-        }
+            .values_list("id", "_new", "is_staff")
+        ):
+            totals[str(user_id)] = n
+            if is_staff and support is not None:
+                support.append(str(user_id))
     return totals
 
 
