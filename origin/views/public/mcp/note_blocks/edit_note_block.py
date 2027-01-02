@@ -244,7 +244,7 @@ def run_edit(
     base_hash = _base_hash(args.get("base_block_hash"), read_tool)
     new_blocks = _new_blocks(op, args.get("content_text"), ctx)
 
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     if not has_write_permission(
         owner_id=getattr(ref.note, "owner_id", None),
         note_id=ref.note_id,

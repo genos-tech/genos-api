@@ -140,7 +140,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     action = args.get("action")
     if action not in _ACTIONS:
         raise ToolError(f"`action` must be one of {list(_ACTIONS)} (got {action!r}).")
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     title = getattr(ref.note, "title", "") or "Untitled"
     if action in ("share_group", "unlink_group"):
         return _group_run(action, args, ctx, ref, title)

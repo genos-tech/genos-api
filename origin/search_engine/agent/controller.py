@@ -2744,7 +2744,9 @@ def _no_card_code(tool_name: str, error: str) -> dict[str, str]:
     return {"refusal_code": chat_write.refusal_code(tool_name, error)}
 
 
-def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) -> str | None:
+def _archived_write_refusal(
+    tool_name: str, args: dict[str, Any], user_id, team_id
+) -> str | None:
     """The shared archive refusal when an approved write would change an archived project's data
     (MIP-1917). These tools write straight to the database, so the services' guard cannot reach
     them. Same tool list and same text as the MCP surface."""
@@ -2757,7 +2759,7 @@ def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id=None) 
     if tool_name not in ARCHIVE_GUARDED_TOOLS:
         return None
     access_only = tool_name in ARCHIVE_OPEN_TOOLS
-    return archived_refusal_for_args(args, user_id, access_only=access_only)
+    return archived_refusal_for_args(args, user_id, team_id=team_id, access_only=access_only)
 
 
 def _with_the_persons_words(
@@ -3096,7 +3098,7 @@ def resume_agent(
                     raise ToolError(edit_error)
                 # MIP-1917: approval can come after the project was archived, so the check runs
                 # now, with the arguments the tool will really receive.
-                if why := _archived_write_refusal(call_name, run_args, ctx.user_id):
+                if why := _archived_write_refusal(call_name, run_args, ctx.user_id, ctx.team_id):
                     raise ToolError(why)
                 # The one place a write is asked for its pre-image (`agent/undo.py`):
                 # nothing else that runs a tool sets this.

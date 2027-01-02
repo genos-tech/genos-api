@@ -100,7 +100,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     anchor = _anchor(args.get("anchor_text"))
     block_id = _block_id(args.get("block_id"))
     occurrence = _occurrence(args.get("occurrence"))
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     refuse_if_archived(ref)
     refuse_html_comment(ref)
     content_filter.check_for_tool(text, ctx.team_id)

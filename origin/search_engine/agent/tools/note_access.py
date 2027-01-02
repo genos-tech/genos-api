@@ -11,10 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from origin.models.project.prj_models import ProjectMaster
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.search_engine.agent.acl import may_read_note
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.note_targets import PERSONAL_FAMILY, normalize_note_type
 from origin.search_engine.agent.tools.task_access import as_int
@@ -56,12 +58,40 @@ def _shared_task_note(family: str, note_id: int, ctx: ToolContext) -> bool:
     return shared is not None and TaskNoteMaster.objects.filter(shared, note_id=note_id).exists()
 
 
-def load_readable_note(args: dict[str, Any], ctx: ToolContext, *, reading: bool = False) -> NoteRef:
-    """`reading`: for a tool that changes nothing, which also opens a shared project's task note."""
+def other_team_note(family: str, note: Any, ctx: ToolContext, *, exists: bool = True) -> ToolError:
+    """What a write raises for a note of another team (MIP-4317). A person who can read it here
+    (a task note of a shared project) hears why; anyone else hears what a missing note says.
+    `exists`: that answer's class, as in `note_not_found`."""
+    if _shared_task_note(family, note.note_id, ctx) and may_read_note(
+        user_id=ctx.user_id,
+        note_type_code=_CODES[family],
+        note_id=note.note_id,
+        owner_id=note.owner_id,
+    ):
+        project = ProjectMaster.objects.filter(project_id=note.project_id, is_deleted=False).first()
+        if project is not None:
+            may_edit = has_write_permission(
+                owner_id=note.owner_id,
+                note_id=note.note_id,
+                note_type_code=_CODES[family],
+                ctx=ctx,
+            )
+            words = shared_write.note_words(note.note_id, project, ctx, may_edit=may_edit)
+            return ToolError(words)
+    return note_not_found(note.note_id, exists=exists)
+
+
+def load_readable_note(
+    args: dict[str, Any], ctx: ToolContext, *, reading: bool = False, writing: bool = False
+) -> NoteRef:
+    """`reading`: for a tool that changes nothing, which also opens a shared project's task note.
+    `writing`: for a tool that changes the note, which says why such a note cannot be changed."""
     note_type = normalize_note_type(args.get("note_type"))
     family = "personal" if note_type in PERSONAL_FAMILY else note_type
     note_id = as_int(args.get("note_id"), "note_id")
     note = _MODELS[family].objects.filter(note_id=note_id).first()
+    if writing and note is not None and str(getattr(note, "team_id", "") or "") != ctx.team_id:
+        raise other_team_note(family, note, ctx, exists=False)
     if (
         note is None
         or (

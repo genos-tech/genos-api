@@ -101,14 +101,14 @@ class ArchivedRestWritesTests(BaseAPITestCase):
             set_project_name(self.project, "Renamed", self.user.id)
 
     def test_the_target_scan_finds_task_project_and_nested_items(self):
+        def said(args):
+            return archived_refusal_for_args(args, str(self.user.id), team_id=str(self.team.team_id))
+
+        self.assertEqual(said({"task_id": self.task.task_id}), ARCHIVED_MESSAGE)
         self.assertEqual(
-            archived_refusal_for_args({"task_id": self.task.task_id}), ARCHIVED_MESSAGE
+            said({"items": [{"project_id": self.project.project_id}]}), ARCHIVED_MESSAGE
         )
-        self.assertEqual(
-            archived_refusal_for_args({"items": [{"project_id": self.project.project_id}]}),
-            ARCHIVED_MESSAGE,
-        )
-        self.assertIsNone(archived_refusal_for_args({"title": "x", "task_id": "abc"}))
+        self.assertIsNone(said({"title": "x", "task_id": "abc"}))
 
 
 class ArchivedChatWritesTests(BaseAPITestCase):
@@ -265,7 +265,11 @@ class ArchivedMcpWritesTests(McpBase):
         for action, extra in (("add", {}), ("set_role", {"role": "viewer"}), ("remove", {})):
             call = {"action": action, **args, **extra}
             with self.subTest(action=action):
-                self.assertIsNone(_archived_write_refusal("manage_project_members", call))
+                self.assertIsNone(
+                    _archived_write_refusal(
+                        "manage_project_members", call, str(self.user.id), str(self.team.team_id)
+                    )
+                )
                 res = self._result(self._call("manage_project_members", call))
                 self.assertFalse(res.get("isError"), res)
                 if action == "set_role":

@@ -16,8 +16,34 @@ from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.project_gone import in_deleted_project
 from origin.search_engine.agent.tools.project_scope import shared_with_caller
+from origin.services.member_roles import OWNER, can_manage, resolve_project_role
 from origin.services.share_roles import is_view_only_project
 from origin.views.utils.scope_guards import is_team_member
+
+# What the Genos app asks of a person for a project's own writes. "Open it in the Genos app" is
+# said only where the app would let them.
+MEMBER = "member"  # milestones, sprints, tags and notes: anyone on the project
+MANAGER = "manager"  # the name, code, labels and roles: its owner or an editor
+PROJECT_OWNER = "owner"  # deleting it
+OWNING_TEAM = "owning_team"  # adding people: the team that owns it
+
+_ONLY = {
+    MANAGER: "In the Genos app only the project's owner or an editor can do this, so ask one of "
+    "them.",
+    PROJECT_OWNER: "In the Genos app only the project's owner can do this.",
+    OWNING_TEAM: "In the Genos app only people of the team that owns the project can do this, so "
+    "ask one of them.",
+}
+
+
+def _app_lets(project: Any, ctx: ToolContext, needs: str) -> bool:
+    """Would the app let this person (who is on the shared project) do what `needs` asks?"""
+    if needs == MEMBER:
+        return True
+    if needs == OWNING_TEAM:
+        return is_team_member(project.team_id, ctx.user_id)
+    role = resolve_project_role(project, ctx.user_id)
+    return role == OWNER if needs == PROJECT_OWNER else can_manage(role)
 
 
 def _shared_here(project: Any, ctx: ToolContext) -> bool:
@@ -27,7 +53,8 @@ def _shared_here(project: Any, ctx: ToolContext) -> bool:
     )
 
 
-def _words(subject: str, project: Any, ctx: ToolContext) -> str:
+def _words(subject: str, project: Any, ctx: ToolContext, app_refuses: str = "") -> str:
+    """`app_refuses`: the sentence to end with where the app would not let them either."""
     said = f"{subject} can be read here but not changed: "
     if is_view_only_project(project.project_id, ctx.user_id):
         return said + (
@@ -38,9 +65,11 @@ def _words(subject: str, project: Any, ctx: ToolContext) -> str:
         return said + "its project is archived. Nothing was changed."
     said += (
         "it belongs to another team, which shares the project with yours, and changes made here "
-        "reach only your own team's work. Nothing was changed. To change it, open it in the "
-        "Genos app."
+        "reach only your own team's work. Nothing was changed. "
     )
+    if app_refuses:
+        return said + app_refuses
+    said += "To change it, open it in the Genos app."
     if is_team_member(project.team_id, ctx.user_id):
         said += (
             " You are a member of that team too, so Genos connected to the team that owns it can "
@@ -73,9 +102,29 @@ def other_team_task(task: TaskMaster, ctx: ToolContext) -> ToolError:
     return ToolForbidden(f"Task {task.task_id} not found.")
 
 
-def other_team_project(project: Any, ctx: ToolContext, missing: str = "") -> ToolError:
-    """`other_team_task` for a write that names another team's project. `missing` is the caller's
-    own "not found" sentence."""
+def other_team_project(
+    project: Any, ctx: ToolContext, missing: str = "", *, needs: str = MEMBER, subject: str = ""
+) -> ToolError:
+    """`other_team_task` for a write that names another team's project, or something it holds
+    (`subject`, such as "Milestone 5"). `missing` is the caller's own "not found" sentence."""
     if _shared_here(project, ctx):
-        return ToolError(_words(f"Project {project.project_id}", project, ctx))
+        refuses = "" if _app_lets(project, ctx, needs) else _ONLY[needs]
+        return ToolError(_words(subject or f"Project {project.project_id}", project, ctx, refuses))
     return ToolForbidden(missing or f"Project {project.project_id} not found.")
+
+
+def other_team_row(
+    row: Any, project: Any, ctx: ToolContext, subject: str, missing: str
+) -> ToolError:
+    """`other_team_project` for a row a project holds (a milestone, a sprint, a note): the reason
+    is said only for a row its project's own team holds, which is what the reads show."""
+    if project is not None and str(row.team_id or "") == str(project.team_id or ""):
+        return other_team_project(project, ctx, missing, subject=subject)
+    return ToolForbidden(missing)
+
+
+def note_words(note_id: int, project: Any, ctx: ToolContext, *, may_edit: bool) -> str:
+    """Why a task note of a shared project, which the person can read, cannot be changed from
+    here. `may_edit`: may they edit it in the app."""
+    refuses = "" if may_edit else "The Genos app does not let you edit it either; ask its owner."
+    return _words(f"Note {note_id}", project, ctx, refuses)

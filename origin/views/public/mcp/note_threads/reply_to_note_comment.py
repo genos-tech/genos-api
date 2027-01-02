@@ -43,7 +43,7 @@ def _text(raw: Any) -> str:
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     thread_id = clean_thread_id(args.get("thread_id"))
     text = _text(args.get("text"))
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     refuse_if_archived(ref)
     refuse_html_comment(ref)
     content_filter.check_for_tool(text, ctx.team_id)

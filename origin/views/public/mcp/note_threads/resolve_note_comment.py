@@ -25,7 +25,7 @@ from origin.views.public.mcp.note_threads._common import (
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     thread_id = clean_thread_id(args.get("thread_id"))
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     refuse_if_archived(ref)
     refuse_html_comment(ref)
     try:

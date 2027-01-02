@@ -31,7 +31,7 @@ from origin.services.note_version_restore import RestoreRefused, restore_note_ve
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     title = getattr(ref.note, "title", "") or "Untitled"
     version_no = as_int(args.get("version_no"), "version_no")
 

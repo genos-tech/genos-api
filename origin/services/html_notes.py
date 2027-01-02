@@ -1001,7 +1001,7 @@ def _tag_saved_page(result: dict[str, Any], tag_names: list[str], ctx: ToolConte
 
 def check_replaceable(args: dict[str, Any], ctx: ToolContext):
     """The HTML note `args` names, when this member may replace its page now; else the refusal."""
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     note = ref.note
     if getattr(note, "body_format", BODY_FORMAT_BLOCKNOTE) != BODY_FORMAT_HTML:
         # Never convert: a BlockNote note's blocks, comments and history would be lost.

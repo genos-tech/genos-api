@@ -42,6 +42,7 @@ from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import owns_personal_folder, task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
@@ -325,8 +326,8 @@ def _create_task_note(
     if str(getattr(project, "team_id", "") or "") != ctx.team_id:
         # The words of a missing project, so a guessed id does not say which projects exist in
         # other teams (MIP-1516). Only the class differs: this one counts toward the MCP refusal
-        # alarm. Same pattern as `milestone_access.load_project`.
-        raise ToolForbidden(f"Project {project_id} not found.")
+        # alarm. A person who can read the shared project hears why instead.
+        raise shared_write.other_team_project(project, ctx)
 
     if project_hidden_from(project, ctx.user_id):
         # A hidden project reads as a missing one to a non-member (MIP-1947).

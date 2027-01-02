@@ -4034,7 +4034,9 @@ def call(
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.
             access_only = tool.name in ARCHIVE_OPEN_TOOLS
-            if why := archived_refusal_for_args(args, ctx.user_id, access_only=access_only):
+            if why := archived_refusal_for_args(
+                args, ctx.user_id, team_id=ctx.team_id, access_only=access_only
+            ):
                 raise ToolError(why)
         if (
             limits

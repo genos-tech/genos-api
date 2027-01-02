@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from origin.models.project.prj_models import ProjectMaster
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.task_access import as_int
 from origin.services.hidden_scope import project_hidden_from
@@ -31,15 +32,24 @@ def require_team_member(ctx: ToolContext) -> None:
         raise ToolForbidden("Not authorized: only a member of this team can do that.")
 
 
-def load_project(raw_project_id: Any, ctx: ToolContext) -> ProjectMaster:
+def load_project(
+    raw_project_id: Any, ctx: ToolContext, *, needs: str = shared_write.MEMBER
+) -> ProjectMaster:
+    """`needs`: what the app asks of a person for this write (`shared_write`), for the words about
+    another team's shared project."""
     project_id = as_int(raw_project_id, "project_id")
     try:
         project = ProjectMaster.objects.get(project_id=project_id, is_deleted=False)
     except ProjectMaster.DoesNotExist:
         raise ToolError(f"Project {project_id} not found. Get ids from `list_projects`.")
     if str(project.team_id) != ctx.team_id:
-        # The words of a missing one (MIP-1519); the class still counts toward the refusal alarm.
-        raise ToolForbidden(f"Project {project_id} not found. Get ids from `list_projects`.")
+        # The words of a missing one (MIP-1519) for whoever cannot read it here.
+        raise shared_write.other_team_project(
+            project,
+            ctx,
+            f"Project {project_id} not found. Get ids from `list_projects`.",
+            needs=needs,
+        )
     if project_hidden_from(project, ctx.user_id):
         # Hidden = the same words as a missing one to a non-member (MIP-1947).
         raise ToolForbidden(f"Project {project_id} not found. Get ids from `list_projects`.")

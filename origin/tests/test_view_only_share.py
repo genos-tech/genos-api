@@ -770,21 +770,26 @@ class ViewOnlyNotesAndEditorTests(_ViewOnlyCase):
 class ViewOnlyAgentGateTests(_ViewOnlyCase):
     """The MCP gate and the in-app agent's approved writes share one check, with the caller named."""
 
+    def gate(self, args, person):
+        return archived_refusal_for_args(args, str(person.id), team_id=self.team_id)
+
     def test_the_gate(self):
         args = {"task_id": self.task.task_id, "body_text": "hello"}
-        self.assertEqual(archived_refusal_for_args(args, str(self.b_editor.id)), PROJECT_MESSAGE)
+        self.assertEqual(self.gate(args, self.b_editor), PROJECT_MESSAGE)
         self.assertEqual(
-            _archived_write_refusal("add_comment", args, str(self.b_editor.id)), PROJECT_MESSAGE
+            _archived_write_refusal("add_comment", args, str(self.b_editor.id), self.team_id), PROJECT_MESSAGE
         )
-        self.assertIsNone(archived_refusal_for_args(args, str(self.a_owner.id)))
+        self.assertIsNone(self.gate(args, self.a_owner))
         self.allow_editing()
-        self.assertIsNone(archived_refusal_for_args(args, str(self.b_editor.id)))
+        self.assertIsNone(self.gate(args, self.b_editor))
 
     def test_members_of_a_view_only_project_stay_closed(self):
         """MIP-4241 opened member changes on an archive, not to a View only person."""
         args = {"action": "add", "project_id": self.task.project_id}
         self.assertEqual(
-            _archived_write_refusal("manage_project_members", args, str(self.b_editor.id)),
+            _archived_write_refusal(
+                "manage_project_members", args, str(self.b_editor.id), self.team_id
+            ),
             PROJECT_MESSAGE,
         )
 

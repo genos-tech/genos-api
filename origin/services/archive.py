@@ -92,15 +92,15 @@ def ensure_project_writable(project_id, refused) -> None:
 _TASK_ARGS = ("task_id", "parent_task_id", "blocker_task_id", "blocked_task_id")
 
 
-def _project_ids_in(args, found: set[int]) -> None:
+def _project_ids_in(args, found: set[int], tasks: set[int]) -> None:
     """Project ids a tool call's arguments touch: its own `project_id`, and the project of every
-    task, milestone or sprint it names (nested lists of items too)."""
+    task, milestone or sprint it names (nested lists of items too). `tasks` gets the task ids."""
     from origin.models.task.milestone_models import MilestoneMaster
     from origin.models.task.sprint_models import Sprint
 
     if isinstance(args, list):
         for item in args:
-            _project_ids_in(item, found)
+            _project_ids_in(item, found, tasks)
         return
     if not isinstance(args, dict):
         return
@@ -113,7 +113,7 @@ def _project_ids_in(args, found: set[int]) -> None:
 
     for key, value in args.items():
         if isinstance(value, (list, dict)):
-            _project_ids_in(value, found)
+            _project_ids_in(value, found, tasks)
             continue
         number = _int(value)
         if number is None:
@@ -121,6 +121,7 @@ def _project_ids_in(args, found: set[int]) -> None:
         if key == "project_id":
             found.add(number)
         elif key in _TASK_ARGS:
+            tasks.add(number)
             pid = TaskMaster.objects.filter(task_id=number).values_list("project_id", flat=True)
             found.update(p for p in pid[:1] if p is not None)
         elif key == "milestone_id":
@@ -133,21 +134,54 @@ def _project_ids_in(args, found: set[int]) -> None:
             found.update(p for p in pid[:1] if p is not None)
 
 
-def archived_refusal_for_args(args: dict, user_id=None, *, access_only=False) -> str | None:
+def _readable_here(found: set[int], tasks: set[int], user_id, team_id) -> set[int]:
+    """Those of `found` the person can read from the team of the call: their projects there, the
+    ones shared with it that they are on, and the project of a named task they hold. Nothing is
+    said about any other: the tool answers for it, as for a missing id (MIP-4316)."""
+    from origin.search_engine.agent.tools.base import ToolContext  # noqa: PLC0415
+    from origin.search_engine.agent.tools.project_scope import read_reach  # noqa: PLC0415
+
+    ctx = ToolContext(team_id=str(team_id), user_id=str(user_id))
+    readable = found & read_reach(ctx, with_deleted=True).project_ids
+    if tasks and found - readable:
+        held = TaskMaster.objects.filter(
+            Q(assignee_id=user_id) | Q(reporter_id=user_id),
+            task_id__in=tasks,
+            project_id__in=found - readable,
+            team_id=team_id,
+        )
+        readable |= set(held.values_list("project_id", flat=True))
+    return readable
+
+
+def archived_refusal_for_args(
+    args: dict, user_id, *, team_id, access_only=False
+) -> str | None:
     """The shared refusal text when a write tool call touches an archived project, or one the
-    caller may only view (`user_id`, default the acting user), else None.
+    caller may only view, else None. Said only of what the caller can read from `team_id`.
     For the MCP gate (MIP-1887): checks the project the call names, and the project of each task,
     milestone and sprint it names, so a move OUT of or INTO an archive is refused too.
     `access_only`: the call only changes who has access, which stays open on an archived project
     (MIP-4241, as on the app's routes); a View only person is still refused."""
     found: set[int] = set()
-    _project_ids_in(args, found)
+    tasks: set[int] = set()
+    _project_ids_in(args, found, tasks)
     if not found:
         return None
-    archived = ProjectMaster.objects.filter(project_id__in=found, archived_at__isnull=False)
-    if not access_only and archived.exists():
+    archived = set()
+    if not access_only:
+        archived = set(
+            ProjectMaster.objects.filter(
+                project_id__in=found, archived_at__isnull=False
+            ).values_list("project_id", flat=True)
+        )
+    view_only = view_only_project_ids(found, user_id)
+    if not (archived or view_only):
+        return None
+    readable = _readable_here(archived | view_only, tasks, user_id, team_id)
+    if archived & readable:
         return ARCHIVED_MESSAGE
-    for project_id in view_only_project_ids(found, user_id):
+    for project_id in view_only & readable:
         return refusal_text(view_only_project_response(project_id, user_id))
     return None
 

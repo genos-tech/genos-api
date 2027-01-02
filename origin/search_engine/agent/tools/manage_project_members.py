@@ -30,7 +30,7 @@ from apis.request_id import log_failure
 from origin.models.common.mention_group_models import MentionGroupLink
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMembers
-from origin.search_engine.agent.tools import group_access
+from origin.search_engine.agent.tools import group_access, shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.project_access import (
     load_project,
@@ -75,7 +75,7 @@ def _add_one(project, user_id: str, ctx: ToolContext) -> None:
 
 
 def _add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM)
     require_member(project, ctx)
     user_id = _user_id(args.get("user_id"))
     if not is_team_member(ctx.team_id, user_id):
@@ -99,7 +99,7 @@ def _add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 def _set_role(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER)
     require_manager(project, ctx, "change member roles")
     user_id = _user_id(args.get("user_id"))
     try:
@@ -125,7 +125,7 @@ def _set_role(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 def _remove(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER)
     require_member(project, ctx)
     user_id = _user_id(args.get("user_id"))
     actor = CustomUser.objects.filter(id=ctx.user_id).first()
@@ -152,7 +152,7 @@ def _remove(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 def _add_group(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     group = group_access.load_group(args, ctx)
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM)
     require_member(project, ctx)
     mode = group_access.choose_mode(args, group)
     name = f"@{group.group_name}"
@@ -206,7 +206,7 @@ def _add_group(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 def _unlink_group(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     group = group_access.load_group(args, ctx)
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM)
     require_member(project, ctx)
     keep = args.get("keep_people") is not False
     try:

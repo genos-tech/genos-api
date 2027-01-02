@@ -54,7 +54,7 @@ def _folder(args: dict[str, Any], ctx: ToolContext, favorite: bool) -> dict[str,
 
 
 def _note(args: dict[str, Any], ctx: ToolContext, favorite: bool) -> dict[str, Any]:
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=True)
     try:
         if favorite:
             changed = star_note(
