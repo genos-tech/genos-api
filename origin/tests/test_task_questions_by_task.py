@@ -98,6 +98,7 @@ class TaskQuestionsOfTaskTests(BaseAPITestCase):
         self.assertEqual(row["question"], "Ship 1?")
         self.assertEqual(row["options"], ["Yes", "No"])
         self.assertEqual(row["recommendation"], "Yes")
+        self.assertEqual(row["recommended_option"], "Yes")
         self.assertEqual(row["due_date"], (timezone.now().date() + timedelta(days=2)).isoformat())
         self.assertEqual(row["decider"], {"id": str(self.user.id), "name": self.user.username})
         self.assertEqual(row["asked_by"]["name"], self.user2.username)

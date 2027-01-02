@@ -423,6 +423,14 @@ class TaskQuestionsTests(BaseAPITestCase):
                 self.assertNotIn("my-laptop", res.content.decode())
                 self.assertNotIn("gk_ab", res.content.decode())
 
+    def test_rest_names_the_option_the_recommendation_means(self):
+        for recommendation, expected in (("Yes: tests are green", "Yes"), ("Wait and see", None)):
+            with self.subTest(recommendation=recommendation):
+                asked = self._ask(recommendation=recommendation)
+                rows = self._rest(self.user).json()["questions"]
+                row = next(r for r in rows if r["comment_id"] == asked["comment_id"])
+                self.assertEqual(row["recommended_option"], expected)
+
     def test_rest_says_nothing_when_the_app_is_not_known(self):
         asked = self._ask()
         TaskQuestion.objects.filter(comment_id=asked["comment_id"]).update(ask_via=None)
