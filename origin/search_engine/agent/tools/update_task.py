@@ -482,7 +482,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 raise ToolError(
                     f"`milestone_id` must be an integer (got {raw_milestone!r}). Use '' to detach."
                 )
-        if error := milestone_move_error(task, target_milestone_id, ctx.team_id):
+        if error := milestone_move_error(task, target_milestone_id, ctx.team_id, ctx.user_id):
             raise ToolError(error)
 
     # --- parent_task_id (hang under another task, '' for top-level) and

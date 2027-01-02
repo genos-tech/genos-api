@@ -13,6 +13,7 @@ from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.services.milestone_service import ensure_backing_task
 from origin.services.task_project_move import collect_descendant_task_ids
+from origin.views.utils.scope_guards import is_project_member
 
 
 def bridge_milestone_to_parent(task, requested_milestone_id, parent_task_id):
@@ -137,12 +138,14 @@ def cascade_tree_position_to_subtasks(task, depth_limit=10):
     )
 
 
-def milestone_move_error(task, milestone_id, team_id) -> str | None:
+def milestone_move_error(task, milestone_id, team_id, user_id=None) -> str | None:
     """Why `task` can't be filed under milestone `milestone_id`, or None
     when it can. `milestone_id` None means detach.
 
     The picker only offers the task's own project's milestones; a tool
-    can name any id, so the same boundaries are checked here.
+    can name any id, so the same boundaries are checked here. `user_id` is
+    who asks: another project's number is told only to that project's people
+    (with no `user_id`, to nobody).
     """
     # A milestone's backing row carries its OWN milestone_id, so neither
     # filing it elsewhere nor "detaching" it is a move — both would sever
@@ -159,6 +162,8 @@ def milestone_move_error(task, milestone_id, team_id) -> str | None:
         # other teams (MIP-1531).
         return f"Milestone {milestone_id} not found."
     if milestone.project_id != task.project_id:
+        if not is_project_member(milestone.project_id, user_id, live_only=True):
+            return f"Milestone {milestone_id} not found."
         return (
             f"Milestone {milestone_id} belongs to project {milestone.project_id}, "
             f"not the task's project {task.project_id}."

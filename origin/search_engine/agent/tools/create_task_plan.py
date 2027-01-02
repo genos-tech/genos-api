@@ -73,6 +73,7 @@ from origin.search_engine.agent.tools.task_enums import (
     VALID_PRIORITIES,
     VALID_STATUSES,
 )
+from origin.search_engine.agent.tools.task_parent import require_readable_parent
 from origin.search_engine.agent.tools.task_people import not_in_project_hint
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.quota import (
@@ -91,7 +92,7 @@ from origin.services.task_organize_suggestions import (
     suggestions_for_new_plan,
     tidy_hints,
 )
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_project_member, is_team_member
 
 # Hard cap on tasks per plan. Keeps the single function-call emission
 # well under model output limits and the approval card reviewable; the
@@ -282,6 +283,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             parent_id = int(raw_parent_task_id)
         except (TypeError, ValueError):
             raise ToolError(f"`parent_task_id` must be an integer (got {raw_parent_task_id!r}).")
+        # The same read rule as `create_task`, before anything about the task is said.
+        require_readable_parent(parent_id, ctx)
         try:
             parent_task = TaskMaster.objects.select_related("project").get(task_id=parent_id)
         except TaskMaster.DoesNotExist:
@@ -316,6 +319,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             # The words of a missing one (MIP-1531).
             raise ToolForbidden(f"Milestone {existing_id} not found.")
         if existing_milestone.project_id != project_id:
+            if not is_project_member(existing_milestone.project_id, ctx.user_id, live_only=True):
+                raise ToolForbidden(f"Milestone {existing_id} not found.")
             raise ToolError(
                 f"Milestone {existing_id} belongs to project "
                 f"{existing_milestone.project_id}, not {project_id}."

@@ -225,6 +225,30 @@ class WebhooksCommandTests(_Logs):
         self.assertIsNone(row.team_id)
         self.assertEqual(row.metadata["found"], 3)
 
+    def test_find_webhooks_matches_a_host_with_non_english_letters_either_way(self):
+        letters = _webhook(self.team, self.user, host="eu.b\u00fccher.example")
+        coded = _webhook(self.team, self.user, host="xn--bcher-kva.example")
+        for asked in ("B\u00fccher.example", "xn--bcher-kva.example"):
+            with self.subTest(asked=asked):
+                out = self.run_cmd("find-webhooks", asked, "--reason", "abuse report")
+                self.assertIn("2 webhook(s) of 1 team(s)", out)
+                self.assertIn(str(letters.pk), out)
+                self.assertIn(str(coded.pk), out)
+
+    def test_find_webhooks_still_matches_odd_labels(self):
+        under = _webhook(self.team, self.user, host="my_hook.b\u00fccher.example")
+        symbol = _webhook(self.team, self.user, host="i\u2764.example")
+        for asked, endpoint in (
+            ("b\u00fccher.example", under),
+            ("xn--bcher-kva.example", under),
+            ("xn--i-7iq.example", symbol),
+            ("i\u2764.example", symbol),
+        ):
+            with self.subTest(asked=asked):
+                out = self.run_cmd("find-webhooks", asked, "--reason", "abuse report")
+                self.assertIn("1 webhook(s) of 1 team(s)", out)
+                self.assertIn(str(endpoint.pk), out)
+
     def test_find_webhooks_refuses_a_port(self):
         with self.assertRaises(CommandError):
             self.run_cmd("find-webhooks", "hooks.example.com:8443", "--reason", "x")
