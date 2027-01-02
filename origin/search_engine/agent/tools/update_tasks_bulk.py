@@ -262,7 +262,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                         f"(got {raw_milestone!r}). Use '' to detach."
                     )
             if valid:
-                if error := milestone_move_error(task, target, ctx.team_id):
+                if error := milestone_move_error(task, target, ctx.team_id, ctx.user_id):
                     errors.append(f"{where}: {error}")
                 else:
                     changes[_MILESTONE_KEY] = target

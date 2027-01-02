@@ -456,6 +456,14 @@ def _(w):
     _app_did(w, mcp_notice.Notice("created", "task", 12, [_item("task", "created")]))
 
 
+@event("ai_app_plan_many_at_once.own_app")
+def _(w):
+    # One milestone to read, twelve tasks and it to count: over ten.
+    item = _item("milestone", "created")
+    notice = mcp_notice.Notice("created", "milestone", 1, [item], task_count=12, changed=13)
+    _app_did(w, notice)
+
+
 @event("api_key_leaked.genos")
 def _(w):
     key = ApiKey.objects.create(

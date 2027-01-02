@@ -12,6 +12,8 @@ Sent while the command runs, not from a background thread, which would die with 
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import datetime, timezone
 
 from origin.services import credential_alert
@@ -23,6 +25,10 @@ KIND_CONNECTION = "connection"
 KIND_WEBHOOK = "webhook"
 
 MAX_NAMES = 5
+
+_IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+# `www.` starts a link whatever follows, digits too.
+_WWW = re.compile(r"\bwww\.\S", re.IGNORECASE)
 
 # `{when}`, `{label}` (one thing), `{labels}` (several), `{team}` and `{support}` are filled in.
 # `effect` is the second paragraph and `todo` the third; either may be missing.
@@ -252,12 +258,46 @@ def _one_line(text) -> str:
     return " ".join(str(text or "").split())[:80]
 
 
+def _looks_like_address(text: str) -> bool:
+    """Whether a mail program could read part of `text` as a web address: a scheme, `www.`, four
+    numbers joined by dots, or a dot with something before it and two letters after it (any
+    script)."""
+    # As an address is read: full-width forms as plain ones, invisible characters gone.
+    plain = "".join(
+        c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf"
+    ).replace("\u3002", ".")
+    if "://" in plain or _WWW.search(plain) or _IPV4.search(plain):
+        return True
+    for i in range(1, len(plain) - 2):
+        if plain[i] != "." or plain[i - 1] in " .":
+            continue
+        first, second = (unicodedata.category(c)[0] for c in plain[i + 1 : i + 3])
+        # The second may be a vowel sign (a mark), as in some non-English endings.
+        if first == "L" and second in "LM":
+            return True
+    return False
+
+
+def _without_link(name: str) -> str:
+    """`name`, or, when it looks like a web address, `name` with its dots written as `[.]`."""
+    if not _looks_like_address(name):
+        return name
+    # Every character an address reads as a dot, the full-width ones too.
+    dotted = "".join(
+        "[.]" if unicodedata.normalize("NFKC", c) in (".", "\u3002") else c for c in name
+    )
+    return dotted.replace("://", "[:]//")
+
+
 def build_message(user, *, kind: str, labels: list[str], when: datetime, team_name="") -> dict:
     """The subject and the template context, in the recipient's language. Sends nothing."""
     lang = (getattr(user, "language", None) or "").strip().lower().split("-")[0]
     lang = lang if lang in _COPY else "en"
     copy = _COPY[lang]
     names = [n for n in dict.fromkeys(_one_line(v) for v in labels) if n]
+    # Somebody else chose an app's name. Key labels are the holder's own; hosts are meant to show.
+    if kind == KIND_CONNECTION:
+        names = [_without_link(n) for n in names]
     several = len(names) > 1 and kind != KIND_WEBHOOK
     listed = ", ".join(names[:MAX_NAMES]) + (" ..." if len(names) > MAX_NAMES else "")
     fields = {

@@ -138,7 +138,7 @@ class ProjectMasterView(AuthenticatedAPIView):
         `working_days` (owner or editor), and `owner_id`. `code` is open to any caller (display-id prefix);
         `project_name` and `owner_id` are gated to the project owner so
         the existing owner can hand off before leaving. The new owner
-        must already be a member of the project."""
+        must already be on the project's team and a member of the project."""
         project_id = request.data.get("project_id")
         new_code = request.data.get("code")
         new_name = request.data.get("project_name")
@@ -246,6 +246,9 @@ class ProjectMasterView(AuthenticatedAPIView):
             ).exists()
             if not is_member:
                 raise ProjectRefused("The new owner must already be a member of the project.", 400)
+            # A guest has a member row and no team row (MIP-4330).
+            if project.team_id is not None and not is_team_member(project.team_id, owner_id):
+                raise ProjectRefused("The new owner must be on the project's team.", 400)
             previous_owner_id = project.owner_id
             project.owner_id = owner_id
             project.save(update_fields=["owner", "ts_updated_at"])
@@ -443,7 +446,7 @@ class ProjectMasterView(AuthenticatedAPIView):
 
             caller_id = request.user.id
             project_members = []
-            guest_ids = []
+            project_guests = []
             for attendee in raw_project_members:
                 # `ProjectMembers` has no `is_deleted` column (removal is a
                 # hard delete), but leaving/being removed from the TEAM
@@ -451,15 +454,16 @@ class ProjectMasterView(AuthenticatedAPIView):
                 # only `LeaveTeamView`'s self-leave path does. Re-check
                 # membership here so a stale row from another removal path
                 # can't outlive the team relationship it depends on.
+                rows = project_members
                 if not is_team_member(attendee["team__team_id"], attendee["attendee__id"]):
                     # A guest never has a team row, and is in the project all the same
-                    # (MIP-4315): named beside the roster, which stays the team's people.
-                    if attendee["member_role"] == GUEST:
-                        guest_ids.append(attendee["attendee__id"])
-                    continue
+                    # (MIP-4315): listed beside the roster, which stays the team's people.
+                    if attendee["member_role"] != GUEST:
+                        continue
+                    rows = project_guests
                 is_self = str(attendee["attendee__id"]) == str(caller_id)
                 location_shared = attendee["attendee__location_shared"]
-                project_members.append(
+                rows.append(
                     {
                         "teamId": attendee["team__team_id"],
                         "teamName": attendee["team__team_name"],
@@ -496,6 +500,11 @@ class ProjectMasterView(AuthenticatedAPIView):
                     }
                 )
 
+            # A guest is from outside the team: their row names them, as the project's chat
+            # does, and carries none of the profile a teammate sees.
+            for guest in project_guests:
+                guest.update(role="", currentLocation="", timezone="", aboutMe="", customStatus="")
+
             # Labels currently assigned to THIS project. Uncached
             # endpoint (the profile modal refetches on every open), so
             # unlike `ProjectsView` there's nothing to invalidate here.
@@ -526,7 +535,8 @@ class ProjectMasterView(AuthenticatedAPIView):
                 "workingDays": project_data["working_days"],
                 "tsCreatedAt": project_data["ts_created_at"],
                 "projectMembers": project_members,
-                "projectGuestIds": guest_ids,
+                "projectGuestIds": [guest["userId"] for guest in project_guests],
+                "projectGuests": project_guests,
                 "projectLabels": project_labels,
             }
 
