@@ -1,5 +1,5 @@
-"""`python manage.py operator_cutoff` — cut a user, API keys or AI apps off, with an audit row
-(MIP-865, MIP-2638).
+"""`python manage.py operator_cutoff` — cut a user, API keys, AI apps or webhooks off, with an audit
+row (MIP-865, MIP-2638).
 
 The first hour of a breach is spent at a shell, and until this existed
 the actions taken there (`update(is_active=False)`, `ApiKey.revoke()`)
@@ -13,9 +13,12 @@ Usage:
     python manage.py operator_cutoff team-keys <team_id> --reason "<why>" [--dry-run]
     python manage.py operator_cutoff mcp-connection <connection_id> --reason "<why>" [--dry-run]
     python manage.py operator_cutoff team-connections <team_id> --reason "<why>" [--dry-run]
+    python manage.py operator_cutoff webhooks <team_id> --reason "<why>" [--dry-run]
 
+    python manage.py operator_cutoff user <user_id> --reason "<why>" --show
     python manage.py operator_cutoff api-key <key_id_or_prefix> --reason "<why>" --show
     python manage.py operator_cutoff mcp-connection <connection_id> --reason "<why>" --show
+    python manage.py operator_cutoff find-webhooks <host> --reason "<why>"
 
 `user`       sets `is_active=False` (simplejwt re-reads it on every
              request, so an access token stops working at once),
@@ -38,9 +41,20 @@ Usage:
              other teams is ended **whole** (all its teams), and the output says how many.
              Narrowing it instead would leave a possibly stolen token working.
 
+`webhooks` switches off every active webhook of the team, after printing them (id, host, events,
+maker; never the address, whose path often holds a secret). The team's Security log shows each one
+as paused by support, and so does the webhook in Settings. There is no switching on again: a manager
+who still needs one adds it again (MIP-3805).
+
 `--show` (api-key, mcp-connection) changes nothing: it prints the owner's id, the team ids,
 scope, last use and the addresses the security log holds for it, so triage needs no Django
-shell. The look is itself audited (`operator.access_viewed`), and no row means no output.
+shell. `user --show` lists that person's live keys and connected apps. `find-webhooks` says which
+teams have a webhook that sends to a host. Each look is itself audited (`operator.access_viewed`),
+and no row means no output.
+
+**The person it was done to sees it.** A key revoked here also writes a row with no team, aimed at
+its holder, which is what their own security log lists. A disconnected app's own row is marked as
+support's.
 
 Every subcommand needs `--reason`. `--dry-run` prints what would change and
 writes nothing at all, no audit row included.
@@ -58,7 +72,7 @@ use the shell, and knows they are off the record.)
 `--reason`, or a failure to write the audit row; argparse's own 2 for a
 usage error. Zero for success, for a dry-run, and for "already done".
 
-Prints ids and counts only: no emails, no key material, no tokens.
+Prints ids, counts and a webhook's host only: no emails, no key material, no tokens.
 """
 
 from __future__ import annotations
@@ -84,11 +98,14 @@ from origin.models.common.security_event_models import (
     SecuritySource,
 )
 from origin.models.common.team_models import TeamMaster
+from origin.models.common.webhook_models import WebhookEndpoint
+from origin.services.api_keys import key_label
 from origin.services.mcp_connections import revoke_connection
 from origin.services.pii_mask import mask_email
 from origin.services.security_events import record_security_event
 from origin.services.session_tokens import end_other_sessions
 from origin.services.team_membership import revoke_team_api_keys
+from origin.services.webhook_reach import host_of
 
 User = get_user_model()
 
@@ -136,10 +153,17 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         common = self._common()
         sub = parser.add_subparsers(
-            dest="target", metavar="{user,api-key,team-keys,mcp-connection,team-connections}"
+            dest="target",
+            metavar=(
+                "{user,api-key,team-keys,mcp-connection,team-connections,webhooks,find-webhooks}"
+            ),
         )
         sub.required = True
-        p = sub.add_parser("user", parents=[common], help="Deactivate a user and end their access.")
+        p = sub.add_parser(
+            "user",
+            parents=[self._common(show=True)],
+            help="Deactivate a user and end their access.",
+        )
         p.add_argument("user_id", help="The user's id (UUID).")
         p = sub.add_parser("api-key", parents=[self._common(show=True)], help="Revoke one API key.")
         p.add_argument("key", help="The key's id (UUID) or its display prefix (gnos_xxxxxx).")
@@ -157,6 +181,14 @@ class Command(BaseCommand):
             help="Disconnect every connected AI app that can use a team.",
         )
         p.add_argument("team_id", help="The team's id (UUID).")
+        p = sub.add_parser(
+            "webhooks", parents=[common], help="Switch off every active webhook of a team."
+        )
+        p.add_argument("team_id", help="The team's id (UUID).")
+        # Reads only, so no --dry-run.
+        p = sub.add_parser("find-webhooks", help="Which teams have a webhook to a host.")
+        p.add_argument("host", help="The host name only, never the whole address.")
+        p.add_argument("--reason", required=True, help="Why. Recorded in the audit row.")
 
     @staticmethod
     def _common(show: bool = False):
@@ -172,7 +204,7 @@ class Command(BaseCommand):
             group.add_argument(
                 "--show",
                 action="store_true",
-                help="Print its owner, teams, scope, last use and addresses; change nothing.",
+                help="Print what there is to know about it; change nothing.",
             )
         return common
 
@@ -180,11 +212,15 @@ class Command(BaseCommand):
         reason = _clean_reason(opts["reason"])
         self.operator = _operator()
         self.reason = reason
-        self.dry_run = bool(opts["dry_run"])
+        self.dry_run = bool(opts.get("dry_run"))
         target = opts["target"]
         show = bool(opts.get("show"))
         if target == "user":
-            self._user(_uuid(opts["user_id"], "user_id"))
+            user_id = _uuid(opts["user_id"], "user_id")
+            if show:
+                self._show_user(user_id)
+            else:
+                self._user(user_id)
         elif target == "api-key":
             if show:
                 self._show_key(self._find_key(opts["key"]))
@@ -198,8 +234,12 @@ class Command(BaseCommand):
                 self._show_connection(connection)
             else:
                 self._connection(connection)
-        else:
+        elif target == "team-connections":
             self._team_connections(_uuid(opts["team_id"], "team_id"))
+        elif target == "webhooks":
+            self._webhooks(_uuid(opts["team_id"], "team_id"))
+        else:
+            self._find_webhooks(opts["host"])
 
     # -- helpers -----------------------------------------------------------
 
@@ -223,6 +263,17 @@ class Command(BaseCommand):
                 "Check the logs for 'security.event write failed' and run it again."
             )
         return event
+
+    def _tell_holder(self, key: ApiKey) -> None:
+        """The row the holder's own security log lists: no team, aimed at their account. The row
+        that names the key and team is the team's, or nobody's for a personal key."""
+        self._record(
+            SecurityAction.OPERATOR_API_KEY_REVOKED,
+            target_type="user",
+            target_id=key.user_id,
+            target_label=key_label(key),
+            metadata=self._metadata(api_key_id=str(key.id), notice_to="holder"),
+        )
 
     # -- user --------------------------------------------------------------
 
@@ -314,13 +365,14 @@ class Command(BaseCommand):
                 team_id=key.team_id,
                 target_type="api_key",
                 target_id=key.id,
-                target_label=f"{key.name} ({key.prefix})",
+                target_label=key_label(key),
                 metadata=self._metadata(
                     api_key_id=str(key.id),
                     owner_id=str(key.user_id),
                     team_id=str(key.team_id) if key.team_id else None,
                 ),
             )
+            self._tell_holder(key)
         self.stdout.write(f"  recorded as security event {event.event_id}.")
 
     # -- a team's keys -----------------------------------------------------
@@ -339,6 +391,8 @@ class Command(BaseCommand):
         with transaction.atomic():
             # The same call a member leaving the team makes.
             revoked = sum(revoke_team_api_keys(team_id, uid, by="operator") for uid in holders)
+            for key in keys:
+                self._tell_holder(key)
             event = self._record(
                 SecurityAction.OPERATOR_TEAM_KEYS_REVOKED,
                 team_id=team_id,
@@ -437,7 +491,123 @@ class Command(BaseCommand):
             f"  revoked {len(connections)}; recorded as security event {event.event_id}."
         )
 
+    # -- webhooks ----------------------------------------------------------
+
+    def _webhook_line(self, endpoint: WebhookEndpoint) -> str:
+        # The host only: the path and query of a webhook address often hold a secret.
+        return (
+            f"  {endpoint.id}  {host_of(endpoint.url)!r}  "
+            f"{'active' if endpoint.is_active else 'off'}  "
+            f"events: {', '.join(endpoint.events or []) or '-'}  "
+            f"added by {endpoint.created_by_id or '-'} on {_when(endpoint.ts_created_at)}"
+        )
+
+    def _webhooks(self, team_id: uuid.UUID) -> None:
+        if not TeamMaster.objects.filter(team_id=team_id).exists():
+            raise CommandError(f"No team with id {team_id}.")
+        endpoints = list(
+            WebhookEndpoint.objects.filter(team_id=team_id).order_by("ts_created_at", "id")
+        )
+        active = [e for e in endpoints if e.is_active]
+        for endpoint in endpoints:
+            self._say(self._webhook_line(endpoint))
+        if not active:
+            self._say(f"team {team_id}: already clear (no active webhooks).")
+            return
+        self._say(f"team {team_id}: switch off {len(active)} webhook(s).")
+        if self.dry_run:
+            return
+        with transaction.atomic():
+            switched = 0
+            for endpoint in active:
+                # Somebody else may switch it off meanwhile: then there is nothing to record.
+                if not WebhookEndpoint.objects.filter(pk=endpoint.pk, is_active=True).update(
+                    is_active=False, disabled_at=timezone.now()
+                ):
+                    continue
+                switched += 1
+                # The team's log shows it, and `source` is what says "support" to its readers.
+                self._record(
+                    SecurityAction.WEBHOOK_PAUSED,
+                    team_id=team_id,
+                    target_type="webhook",
+                    target_id=endpoint.pk,
+                    target_label=host_of(endpoint.url),
+                    metadata=self._metadata(team_id=str(team_id)),
+                )
+        self.stdout.write(f"  switched off {switched}; each is in the team's security log.")
+
+    def _find_webhooks(self, raw: str) -> None:
+        host = (raw or "").strip().lower().rstrip(".")
+        # Not echoed: a pasted address may carry a secret.
+        # A port is refused too: stored hosts have none, so it would find nothing and say so.
+        if not host or any(c in host for c in "/?#@: "):
+            raise CommandError("Pass the host name only, such as hooks.example.com.")
+        found = []
+        for endpoint in WebhookEndpoint.objects.filter(url__icontains=host).order_by(
+            "team_id", "ts_created_at", "id"
+        ):
+            # `hostname` is already lower case; an address may end its host with a dot.
+            stored = host_of(endpoint.url).rstrip(".")
+            if stored == host or stored.endswith(f".{host}"):
+                found.append(endpoint)
+        self._record(
+            SecurityAction.OPERATOR_ACCESS_VIEWED,
+            target_type="webhook_host",
+            target_id=host,
+            metadata=self._metadata(view="find-webhooks", found=len(found)),
+        )
+        teams = {e.team_id for e in found}
+        self.stdout.write(f"{len(found)} webhook(s) of {len(teams)} team(s) send to {host!r}.")
+        for endpoint in found:
+            self.stdout.write(f"team {endpoint.team_id}{self._webhook_line(endpoint)}")
+
     # -- --show ------------------------------------------------------------
+
+    def _show_user(self, user_id: uuid.UUID) -> None:
+        user = User._default_manager.filter(pk=user_id).first()
+        if user is None:
+            raise CommandError(f"No user with id {user_id}.")
+        now = timezone.now()
+        keys = list(
+            ApiKey.objects.filter(user_id=user_id, revoked_at__isnull=True)
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .order_by("ts_created_at", "id")
+        )
+        connections = list(
+            McpConnection.objects.select_related("application")
+            .filter(user_id=user_id, revoked_at__isnull=True)
+            .order_by("ts_created_at", "id")
+        )
+        # Not `target_type="user"`: that is what the person's own security log lists.
+        self._record(
+            SecurityAction.OPERATOR_ACCESS_VIEWED,
+            target_type="user_credentials",
+            target_id=user_id,
+            metadata=self._metadata(view="user", keys=len(keys), connections=len(connections)),
+        )
+        self.stdout.write(f"user {user_id}: {'active' if user.is_active else 'inactive'}")
+        self.stdout.write(f"  API keys not revoked or expired: {len(keys)}")
+        for key in keys:
+            self.stdout.write(
+                f"    {key.id}  {key.prefix}  team {key.team_id or '- (personal)'}  "
+                f"scope {key.scope}{', may delete' if key.allow_destructive else ''}  "
+                f"last used (to the hour) {_when(key.last_used_at)}"
+                f"{f', paused {_when(key.suspended_at)}' if key.suspended_at else ''}"
+            )
+        self.stdout.write(f"  connected AI apps: {len(connections)}")
+        for connection in connections:
+            app = connection.application
+            # The client chose its name: masked, and quoted so control characters show as text.
+            name = mask_email(str(app.name or app.client_id))[:80]
+            self.stdout.write(
+                f"    {connection.id}  {name!r}  "
+                f"teams {', '.join(connection.team_ids or []) or '-'}  "
+                f"scope {connection.scope}"
+                f"{', may delete' if connection.allow_destructive else ''}  "
+                f"last used (to the hour) {_when(connection.last_used_at)}"
+                f"{f', paused {_when(connection.suspended_at)}' if connection.suspended_at else ''}"
+            )
 
     def _show_key(self, key: ApiKey) -> None:
         self._show(
@@ -450,7 +620,7 @@ class Command(BaseCommand):
                 f"  team: {key.team_id or '- (personal key)'}",
                 f"  scope: {key.scope}, may delete: {'yes' if key.allow_destructive else 'no'}",
                 f"  created: {_when(key.ts_created_at)}, expires: {_when(key.expires_at)}",
-                f"  last used: {_when(key.last_used_at)}",
+                f"  last used (to the hour): {_when(key.last_used_at)}",
                 f"  revoked: {_when(key.revoked_at)}, suspended: {_when(key.suspended_at)}",
             ],
         )
@@ -472,7 +642,7 @@ class Command(BaseCommand):
                 f"  scope: {connection.scope}, "
                 f"may delete: {'yes' if connection.allow_destructive else 'no'}",
                 f"  connected: {_when(connection.ts_created_at)}",
-                f"  last used: {_when(connection.last_used_at)}",
+                f"  last used (to the hour): {_when(connection.last_used_at)}",
                 f"  revoked: {_when(connection.revoked_at)}, "
                 f"suspended: {_when(connection.suspended_at)}",
             ],

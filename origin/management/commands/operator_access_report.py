@@ -107,7 +107,8 @@ class Command(BaseCommand):
                 ts_created_at__gte=since,
                 ts_created_at__lt=until,
             )
-            .exclude(source=SecuritySource.OPERATOR)
+            # Not the operator's own looks; what support did to it (ended, disconnected) stays.
+            .exclude(action=SecurityAction.OPERATOR_ACCESS_VIEWED)
             .values("ts_created_at", "action", "ip")
         )
         if owner is None and not calls and not events:
