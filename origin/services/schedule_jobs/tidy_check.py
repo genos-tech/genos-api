@@ -135,6 +135,7 @@ def _moves(finding: Finding, readable: dict[int, Any], today: date) -> list[dict
             "who": who,
             "task_id": row.task_id,
             "display_id": readable[row.task_id].display_id,
+            "title": readable[row.task_id].title or "",
             "field": field,
             "to": "" if picks else to.isoformat(),
         }

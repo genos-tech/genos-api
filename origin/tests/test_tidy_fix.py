@@ -806,6 +806,7 @@ class TestMoveADate(FixBase):
         self.blocks(key, task)
         mine, theirs = self.line(task)["moves"]
         self.assertEqual((theirs["who"], theirs["owner"]), ("other", self.user2.username))
+        self.assertEqual((theirs["title"], mine["title"]), ("Get the key", "Call the API"))
         self.assertNotIn("owner", mine)
 
         res = self.press(task, theirs)

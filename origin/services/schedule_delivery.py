@@ -308,6 +308,9 @@ def _moves(value: Any) -> list[dict[str, Any]]:
         }
         if owner := _text(raw.get("owner"), MAX_PROJECT_NAME_CHARS):
             move["owner"] = owner
+        # The task the date is on, by name (MIP-4365).
+        if title := _text(raw.get("title"), MAX_TITLE_CHARS):
+            move["title"] = title
         out.append(move)
     return out if len(out) == 2 else []
 

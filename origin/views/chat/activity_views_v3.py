@@ -83,7 +83,7 @@ from origin.views.utils.request_validators import (
     body_object,
     refuse_non_object_body,
 )
-from origin.views.utils.scope_guards import is_live_team_member
+from origin.views.utils.scope_guards import is_live_team_member, readable_tasks_q
 
 _DEFAULT_SINCE_DAYS = 30
 _MAX_ROWS = 200
@@ -467,6 +467,31 @@ def unread_feed_counts(user_ids, team_id: str, *, blocks: bool) -> dict[str, int
     return {str(user_id): n for user_id, n in counts}
 
 
+def _add_task_titles(user_id, rows, data) -> None:
+    """`taskTitle` on each listed row about a task the reader can open, so that a client can
+    name the task by its title and not by its number alone (MIP-4365). One query for the page;
+    a task the reader cannot open keeps what the row already says."""
+    ids = []
+    for row, out in zip(rows, data):
+        meta = out.get("meta")
+        task_id = as_int((meta or {}).get("taskId")) if row.surface_type else None
+        if task_id is None and row.message_id:
+            task_id = row.message.task_id
+        ids.append(task_id)
+    wanted = {task_id for task_id in ids if task_id is not None}
+    if not wanted:
+        return
+    titles = dict(
+        TaskMaster.objects.filter(
+            readable_tasks_q(user_id), task_id__in=wanted, is_deleted=False
+        ).values_list("task_id", "title")
+    )
+    for task_id, out in zip(ids, data):
+        if title := titles.get(task_id):
+            # Beside `meta`, which is what was stored with the row.
+            out["taskTitle"] = title
+
+
 class ActivityListView(AuthenticatedAPIView):
     """GET /api/v3/activities/?since=ISO&team_id=UUID
 
@@ -725,20 +750,22 @@ class ActivityListView(AuthenticatedAPIView):
             complete = len(held) <= _MAX_LISTED_IDS
             extra["ids"] = [i for i, _ in held] if complete else None
             extra["unread_ids"] = [i for i, read in held if not read] if complete else None
+        data = ActivitySerializer(
+            rows,
+            many=True,
+            context={
+                "task_links": task_links_failing_open(r for r in rows if r.id in task_kept),
+                # Every row here is in this team's feed, and the client keeps one team's.
+                "feed_team_id": team_id,
+            },
+        ).data
+        _add_task_titles(request.user.id, rows, data)
         return Response(
             {
                 **extra,
                 # Only a kept row can need a link to its task: the others are in chats the
                 # caller reads.
-                "activities": ActivitySerializer(
-                    rows,
-                    many=True,
-                    context={
-                        "task_links": task_links_failing_open(r for r in rows if r.id in task_kept),
-                        # Every row here is in this team's feed, and the client keeps one team's.
-                        "feed_team_id": team_id,
-                    },
-                ).data,
+                "activities": data,
                 "tombstones": tombstones,
                 "since": since.isoformat(),
                 "server_time": server_time.isoformat(),
