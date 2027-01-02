@@ -28,8 +28,8 @@ ACL contract (three layers):
 A milestone's own task row (MIP-2557): its people are `MilestoneAssignees`, and the row's
 `assignee_id` is only a mirror `sync_backing_task` rewrites, so writing the row alone was undone
 by the next milestone edit. The assignment goes through the milestone instead, as
-`manage_milestone` writes it: the one person REPLACES the milestone's assignees (none clears
-them), and the result says whom that took off. Like every other milestone write it needs the
+`manage_milestone` writes it: the person REPLACES the milestone's assignee (a milestone has
+one; none clears it), and the result says whom that took off. Like every other milestone write it needs the
 caller to be on the milestone's project.
 """
 
@@ -58,8 +58,8 @@ from origin.views.utils.scope_guards import is_project_member, is_team_member
 def _assign_milestone(
     milestone: MilestoneMaster, new_assignee_id: str | None, ctx: ToolContext
 ) -> list[str]:
-    """Make `new_assignee_id` (or nobody) the milestone's assignees, as the app's milestone
-    edit does. Returns the ids of the OTHER people this took off it."""
+    """Make `new_assignee_id` (or nobody) the milestone's assignee, as the app's milestone
+    edit does. Returns the ids of the person this took off it (a list, none or one)."""
     wanted = [new_assignee_id] if new_assignee_id else []
     added: list[str] = []
     try:
@@ -171,7 +171,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             else f"Unassigned milestone task #{task_id}"
         )
         if replaced:
-            summary += f"; took {len(replaced)} other assignee(s) off the milestone"
+            summary += "; replaced the milestone's previous assignee"
         hint = not_in_project_hint(milestone.project, [new_assignee_id], ctx)
         return {
             **({"suggestions": [hint]} if hint else {}),

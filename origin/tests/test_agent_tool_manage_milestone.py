@@ -1330,13 +1330,12 @@ class ListMilestonesSourcesTests(MilestoneToolBase):
         for i in range(3):
             m = self._milestone(f"M{i}")
             MilestoneAssignees.objects.create(team=self.team, milestone=m, user=self.user)
-            MilestoneAssignees.objects.create(team=self.team, milestone=m, user=self.user2)
 
         with CaptureQueriesContext(connection) as queries:
             out = LIST_MILESTONES.run({"project_id": self.project.project_id}, self.ctx)
 
         # (the base fixture already holds two milestones with no assignees)
-        self.assertEqual(sorted(r["assignee_count"] for r in out["milestones"]), [0, 0, 2, 2, 2])
+        self.assertEqual(sorted(r["assignee_count"] for r in out["milestones"]), [0, 0, 1, 1, 1])
         on_assignees = [q["sql"] for q in queries if "milestoneassignees" in q["sql"].lower()]
         self.assertEqual(len(on_assignees), 1, on_assignees)
 

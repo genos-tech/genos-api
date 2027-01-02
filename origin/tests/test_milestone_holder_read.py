@@ -132,6 +132,9 @@ class LaterAssigneeTests(Base):
         super().setUp()
         self.second = _user("second")
         self.seat = TeamMembers.objects.create(team=self.team, attendee=self.second)
+        # One assignee per milestone (MIP-4385): the task row still names the person before,
+        # as a row written by an older release can.
+        MilestoneAssignees.objects.filter(milestone=self.milestone).delete()
         MilestoneAssignees.objects.create(
             team=self.team, milestone=self.milestone, user=self.second
         )

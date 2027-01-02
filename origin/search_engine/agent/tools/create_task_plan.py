@@ -74,7 +74,10 @@ from origin.search_engine.agent.tools.task_enums import (
     VALID_STATUSES,
 )
 from origin.search_engine.agent.tools.task_parent import require_readable_parent
-from origin.search_engine.agent.tools.task_people import not_in_project_hint
+from origin.search_engine.agent.tools.task_people import (
+    not_in_project_hint,
+    several_assignees_result,
+)
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.quota import (
     TASK_CREATE_KEY,
@@ -84,7 +87,11 @@ from origin.search_engine.quota import (
 from origin.services import related_decisions
 from origin.services.archive import archived_refusal
 from origin.services.hidden_scope import project_hidden_from
-from origin.services.milestone_service import create_milestone, ensure_backing_task
+from origin.services.milestone_service import (
+    create_milestone,
+    ensure_backing_task,
+    ordered_people,
+)
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_card_post import post_milestone_created_card, post_task_created_card
 from origin.services.task_organize_suggestions import (
@@ -366,12 +373,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # Collect every referenced user id for one batched membership check.
     assignee_ids: set[str] = set()
-    milestone_assignees: list[str] = []
-    if milestone_spec:
-        for uid in milestone_spec.get("assignee_ids") or []:
-            if uid and str(uid) not in milestone_assignees:
-                milestone_assignees.append(str(uid))
-                assignee_ids.add(str(uid))
+    # A milestone has one assignee, the first sent (MIP-4385). Only they are checked here:
+    # the others become Collaborators or are left off and named, never refused.
+    milestone_people = ordered_people((milestone_spec or {}).get("assignee_ids"))
+    assignee_ids.update(milestone_people[:1])
     # MIP-823: a plan-wide default. "null" is what a model sends for "none".
     default_assignee = args.get("default_assignee_id")
     default_assignee = (
@@ -379,12 +384,10 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     )
     if default_assignee:
         assignee_ids.add(default_assignee)
-    # A milestone can have several assignees and a task only one, so tasks
-    # inherit only when there is exactly one; with several they stay
-    # unassigned unless the plan says otherwise. Only a milestone created
-    # BY this plan lends its assignee: attaching to an existing one must
-    # not silently hand its owner new work.
-    milestone_default = milestone_assignees[0] if len(milestone_assignees) == 1 else None
+    # Tasks inherit the new milestone's assignee. Only a milestone created BY
+    # this plan lends them: attaching to an existing one must not silently
+    # hand its owner new work.
+    milestone_default = milestone_people[0] if milestone_people else None
 
     own_tasks = own_args.get("tasks") if isinstance(own_args.get("tasks"), list) else []
     edges_by_node: dict[int, list[int]] = {i: [] for i in range(len(tasks))}
@@ -499,6 +502,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     # read once (MIP-708).
     chips = chip_resolver(team_id=ctx.team_id, user_id=ctx.user_id)
 
+    # What became of several people sent as the milestone's assignees.
+    report: dict[str, Any] = {}
+
     # ---- execute: all-or-nothing ----
     try:
         with transaction.atomic():
@@ -516,8 +522,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                     effort_level=milestone_spec.get("effort_level") or None,
                     start_date=milestone_spec.get("start_date") or None,
                     due_date=milestone_spec.get("due_date") or None,
-                    assignee_ids=milestone_spec.get("assignee_ids") or [],
+                    assignee_ids=milestone_people,
                     tags=milestone_tags or None,
+                    report=report,
                 )
             elif existing_milestone is not None:
                 milestone = existing_milestone
@@ -754,9 +761,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         suggestions.append(hint)
     custom_status.add_to_tasks(tasks_out)
     suggestions.extend(left_out)
-    people = [t.assignee_id for t in created]
-    if milestone_spec is not None:
-        people += milestone_spec.get("assignee_ids") or []
+    people = [t.assignee_id for t in created] + milestone_people[:1]
     if outside := not_in_project_hint(project, people, ctx):
         suggestions.append(outside)
     if ctx.surface == "mcp":
@@ -780,6 +785,9 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             log_failure("create_task_plan decisions failed", e)
     if suggestions:
         result["suggestions"] = suggestions
+    if several := several_assignees_result(project, report.get("assignees"), ctx):
+        result.update(several)
+        result["__summary__"] += f". {several['assignee_note']}"
     return result
 
 
@@ -817,7 +825,7 @@ _TASK_ITEM_SCHEMA: dict[str, Any] = {
             "description": (
                 "Optional assignee user UUID from get_team_members / "
                 "list_project_members. Omit to use default_assignee_id, "
-                "else the new milestone's single assignee, else unassigned."
+                "else the new milestone's assignee, else unassigned."
             ),
         },
         "tags": {
@@ -935,11 +943,8 @@ CREATE_TASK_PLAN = Tool(
                         "type": "ARRAY",
                         "items": {"type": "STRING"},
                         "description": (
-                            "Optional assignee user UUIDs (milestones support multiple "
-                            "assignees). With exactly ONE, every plan task that has no "
-                            "assignee_id of its own is assigned to that person too; with "
-                            "several, tasks stay unassigned unless default_assignee_id or "
-                            "their own assignee_id says otherwise."
+                            "Optional: the milestone's ONE assignee, as a list of one user "
+                            "UUID. Plan tasks with no assignee_id of their own get it too."
                         ),
                     },
                     "tags": {

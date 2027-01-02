@@ -2,7 +2,7 @@
 
 Pairs with `get_workload_distribution` (task side): that tool counts
 open/wip/pending tasks per assignee via the single `TaskMaster.assignee_id`
-FK. Milestones use a multi-assignee join (`MilestoneAssignees`) so they
+FK. Milestones keep theirs in `MilestoneAssignees` (one row at most, MIP-4385) so they
 need their own counter. Answers "who owns the most milestones?".
 
 ACL contract:

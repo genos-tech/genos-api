@@ -31,11 +31,13 @@ from origin.services.milestone_manage import (
 )
 from origin.services.milestone_rollup import milestone_work_counts
 from origin.services.milestone_service import (
+    assignee_note,
     create_milestone,
     ensure_backing_task,
     offer_assignee_change,
     parse_iso_date,
     sync_backing_task,
+    sync_milestone_assignees,
 )
 from origin.services.project_statuses import (
     StatusError,
@@ -531,6 +533,8 @@ class MilestoneView(AuthenticatedAPIView):
             if thread_link_is_unreadable(request.user.id, project.team_id, chat_id, thread_id):
                 return Response({"error": THREAD_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
 
+        # What became of several people sent as assignees, for the reply.
+        report: dict = {}
         with transaction.atomic():
             # One statement, so two requests can't both take the same draft's count.
             paid_by_draft = draft.update(is_milestone=True) == 1
@@ -553,6 +557,12 @@ class MilestoneView(AuthenticatedAPIView):
                 tags=request.data.get("tags"),
                 links=request.data.get("links"),
                 assignee_ids=request.data.get("assignee_ids") or [],
+                # The create form's list (absent key => none), on the backing task M2M,
+                # the same backing-task-only storage as custom fields below.
+                collaborators=request.data.get("collaborators")
+                if "collaborators" in request.data
+                else None,
+                report=report,
             )
             # Pictures typed into the description are stored under the draft (MIP-4161).
             if own := own_draft(request.data.get("draft_task_id"), request.user.id).first():
@@ -574,13 +584,6 @@ class MilestoneView(AuthenticatedAPIView):
                     backing.custom_field_values = cleaned_values
                     backing.save(update_fields=["custom_field_values", "ts_updated_at"])
 
-            # Seed collaborators from the create form onto the backing
-            # task M2M (absent key => none). Same backing-task-only storage
-            # as custom fields above.
-            if "collaborators" in request.data:
-                backing = _ensure_backing_task(milestone)
-                sync_task_collaborators(backing, request.data.get("collaborators"))
-
         # Charged after the write: a refused or failed create costs nothing.
         if not paid_by_draft:
             increment_usage(str(request.user.id), TASK_CREATE_KEY)
@@ -589,10 +592,12 @@ class MilestoneView(AuthenticatedAPIView):
         invalidate_project_tasks_cache(milestone.team_id, milestone.project_id)
         # The project-chat card, posted here so it does not depend on the browser (MIP-2483).
         post_milestone_created_card(milestone, actor_id=request.user.id, self_assign=True)
-        return Response(
-            {"milestone": _serialize_milestone(milestone)},
-            status=status.HTTP_201_CREATED,
-        )
+        response_data = {"milestone": _serialize_milestone(milestone)}
+        if note := assignee_note(
+            milestone.project, report.get("assignees"), viewer_id=request.user.id
+        ):
+            response_data["assigneeNote"] = note
+        return Response(response_data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, milestone_id: int):
         try:
@@ -842,6 +847,10 @@ class MilestoneView(AuthenticatedAPIView):
                 backing.save(update_fields=["mentioned_user_ids", "ts_updated_at"])
 
         response_data = {"milestone": _serialize_milestone(milestone)}
+        if note := assignee_note(
+            milestone.project, move_report.get("assignees"), viewer_id=request.user.id
+        ):
+            response_data["assigneeNote"] = note
         # Automation rules run now, after every write of this save, so the answer shows the
         # milestone as it is (MIP-2521); as the task PUT does.
         before_rules = milestone.project_id
@@ -909,7 +918,8 @@ class MilestoneView(AuthenticatedAPIView):
 
 
 class MilestoneAssigneesView(AuthenticatedAPIView):
-    """Add or remove a single assignee on a milestone."""
+    """Set or remove a milestone's assignee. POST replaces whoever is assigned: a milestone
+    has one assignee (MIP-4385)."""
 
     def post(self, request, milestone_id: int):
         user_id = request.data.get("user_id")
@@ -947,22 +957,13 @@ class MilestoneAssigneesView(AuthenticatedAPIView):
             # onto the task it became (MIP-1583).
             if lock_live_milestone(milestone, project_id=milestone.project_id) is None:
                 return Response({"error": "Milestone not found."}, status=status.HTTP_404_NOT_FOUND)
-            _row, created = MilestoneAssignees.objects.get_or_create(
-                milestone=milestone,
-                user=user,
-                defaults={"team": milestone.team},
-            )
+            added = sync_milestone_assignees(milestone, [str(user.id)])
             # Mirror the picked assignee onto the backing task so the
             # project task table reflects the change without a reload.
             _sync_backing_task(milestone)
-            if created:
-                offer_assignee_change(milestone, [str(user.id)])
         invalidate_project_tasks_cache(milestone.team_id, milestone.project_id)
-        if created:
-            # Someone just added to an existing milestone is told (MIP-1464).
-            notify_milestone_assigned(
-                milestone, actor_id=request.user.id, added_user_ids=[str(user.id)]
-            )
+        # Someone just assigned to an existing milestone is told (MIP-1464).
+        notify_milestone_assigned(milestone, actor_id=request.user.id, added_user_ids=added)
         milestone = (
             MilestoneMaster.objects.prefetch_related(
                 "milestone_assignees__user", collaborators_prefetch("task__collaborators")

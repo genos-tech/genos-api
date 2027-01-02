@@ -402,8 +402,7 @@ class MilestoneTests(Base):
             team=self.team, project=self.project, title="Launch", reporter=self.reporter
         )
         self.backing = ensure_backing_task(self.milestone)
-        for person in (self.first, self.second):
-            MilestoneAssignees.objects.create(team=self.team, milestone=self.milestone, user=person)
+        MilestoneAssignees.objects.create(team=self.team, milestone=self.milestone, user=self.first)
         self.backing.assignee = self.first
         self.backing.reporter = self.reporter
         self.backing.save()
@@ -418,17 +417,19 @@ class MilestoneTests(Base):
         finally:
             clear_current_user()
 
-    def test_closing_a_milestone_tells_every_assignee_and_the_reporter(self):
+    def test_closing_a_milestone_tells_its_assignee_and_the_reporter(self):
         self.close_milestone(self.user)
-
-        self.assertEqual(self.told(self.backing), self.ids(self.first, self.second, self.reporter))
-
-    def test_the_milestone_assignee_who_closed_it_is_not_told(self):
-        self.close_milestone(self.second)
 
         self.assertEqual(self.told(self.backing), self.ids(self.first, self.reporter))
 
+    def test_the_milestone_assignee_who_closed_it_is_not_told(self):
+        self.close_milestone(self.first)
+
+        self.assertEqual(self.told(self.backing), self.ids(self.reporter))
+
     def test_a_deleted_milestone_adds_no_assignees(self):
+        # A task row an older release left out of step with the milestone's assignee.
+        MilestoneAssignees.objects.filter(milestone=self.milestone).update(user=self.second)
         MilestoneMaster.objects.filter(pk=self.milestone.pk).update(is_deleted=True)
 
         self.assertEqual(

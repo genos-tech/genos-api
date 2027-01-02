@@ -417,50 +417,34 @@ class MilestoneToTaskTests(ConversionBase):
         self.assertEqual(self.fresh(a).parent_task_id, m.task_id)
         self.assertEqual(self.fresh(a).root_task_id, m.task_id)
 
-    def test_the_first_assignee_is_the_assignee_and_the_rest_are_collaborators(self):
-        m = self.milestone("Launch", assignees=[self.alice, self.bob, self.owner])
+    def test_the_assignee_is_the_assignee_and_the_collaborators_stay(self):
+        m = self.milestone("Launch", assignees=[self.alice])
         row = m.task
-        row.collaborators.set([self.stranger])
+        row.collaborators.set([self.stranger, self.bob])
         self.to_task(m)
 
         row = self.fresh(row)
         self.assertEqual(row.assignee_id, self.alice.id)
         self.assertEqual(
             set(row.collaborators.values_list("id", flat=True)),
-            {self.stranger.id, self.bob.id, self.owner.id},
+            {self.stranger.id, self.bob.id},
         )
-        # The retired milestone keeps no assignees: they are on the task now.
+        # The retired milestone keeps no assignee: they are on the task now.
         self.assertFalse(MilestoneAssignees.objects.filter(milestone=m).exists())
 
-    def test_a_teammate_off_the_project_does_not_become_a_collaborator(self):
-        # A milestone's assignee may be a teammate who is not on the project (MIP-915). They
-        # could not open the task they would now collaborate on, so they are left off (MIP-1567).
-        mate = User.objects.create_user(username="mate", email="mate@test.com", password="pw123456")
-        TeamMembers.objects.create(team=self.team, attendee=mate)
-        m = self.milestone("Launch", assignees=[self.alice, mate, self.bob])
-        self.to_task(m)
-
-        row = self.fresh(m.task)
-        self.assertEqual(row.assignee_id, self.alice.id)
-        self.assertEqual(list(row.collaborators.values_list("id", flat=True)), [self.bob.id])
-
-    def test_the_oldest_assignee_wins_whatever_the_row_currently_says(self):
-        # The row's own assignee column can lag the milestone's assignees; the
-        # milestone's first (oldest) one is the answer.
-        m = self.milestone("Launch", assignees=[self.bob, self.alice])
+    def test_the_milestones_assignee_wins_whatever_the_row_currently_says(self):
+        # The row's own assignee column can lag the milestone's; the milestone's is the answer.
+        m = self.milestone("Launch", assignees=[self.bob])
         m.task.assignee = self.owner
         m.task.save(update_fields=["assignee", "ts_updated_at"])
         self.to_task(m)
-        row = self.fresh(m.task)
-        self.assertEqual(row.assignee_id, self.bob.id)
-        self.assertEqual(list(row.collaborators.values_list("id", flat=True)), [self.alice.id])
+        self.assertEqual(self.fresh(m.task).assignee_id, self.bob.id)
 
     def test_nobody_is_both_the_assignee_and_a_collaborator(self):
-        m = self.milestone("Launch", assignees=[self.alice, self.bob])
-        m.task.collaborators.set([self.alice])
+        m = self.milestone("Launch", assignees=[self.alice])
+        m.task.collaborators.set([self.alice, self.bob])
         self.to_task(m)
         row = self.fresh(m.task)
-        self.assertNotIn(self.alice.id, row.collaborators.values_list("id", flat=True))
         self.assertEqual(list(row.collaborators.values_list("id", flat=True)), [self.bob.id])
 
     def test_a_milestone_with_no_assignee_keeps_the_rows_assignee(self):

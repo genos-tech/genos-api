@@ -1264,14 +1264,15 @@ def _friendly_convert_arguments(
 
       * a root task (`task_id`): its title and display id, the sub-tasks that join the new milestone,
         its assignee;
-      * a milestone (`milestone_id`): its title, the tasks that stay under it as sub-tasks, the people
-        (the first stays the assignee, the others become collaborators), and the folder and sprint
-        that are dropped.
+      * a milestone (`milestone_id`): its title, the tasks that stay under it as sub-tasks, its
+        assignee and collaborators (both stay on the task), and the folder and sprint that are
+        dropped.
 
     Only for an object the caller may read, so an id they can't see shows nothing; `direction` says
     which of the two it is. A call with both or neither id (the tool refuses it) gets nothing."""
     from origin.models.task.milestone_models import MilestoneAssignees  # noqa: PLC0415
     from origin.search_engine.agent.parity import parity_on  # noqa: PLC0415
+    from origin.services.task_collaborators import ordered_collaborators  # noqa: PLC0415
     from origin.services.task_project_move import collect_descendant_task_ids  # noqa: PLC0415
 
     # The action exists only while the flag is on: with it off a (made-up) convert is refused when
@@ -1297,20 +1298,26 @@ def _friendly_convert_arguments(
     milestone = access.milestone(args.get("milestone_id"))
     if milestone is None:
         return
-    people = [
-        str(uid)
-        for uid in MilestoneAssignees.objects.filter(milestone=milestone)
-        .order_by("ts_created_at", "id")
+    assigned = (
+        MilestoneAssignees.objects.filter(milestone=milestone)
         .values_list("user_id", flat=True)
+        .first()
+    )
+    assignee = str(assigned) if assigned else None
+    collaborators = [
+        str(user.id)
+        for user in (ordered_collaborators(milestone.task) if milestone.task_id else ())
+        if str(user.id) != assignee
     ]
+    people = ([assignee] if assignee else []) + collaborators
     names = access.usernames(people) if people else {}
     out["current"] = {
         "direction": "milestone_to_task",
         "title": milestone.title,
         "display_id": _backing_display(milestone),
         "tasks": _milestone_task_count(milestone),
-        "assignee": names.get(people[0], people[0]) if people else None,
-        "collaborators": [names.get(uid, uid) for uid in people[1:]],
+        "assignee": names.get(assignee, assignee) if assignee else None,
+        "collaborators": [names.get(uid, uid) for uid in collaborators],
         "folder": (
             (access.milestone_folder_name(milestone.folder_id) or milestone.folder_id)
             if milestone.folder_id

@@ -95,7 +95,7 @@ class MilestoneCreateTests(MilestonePeopleBase):
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
         milestone = MilestoneMaster.objects.get(milestone_id=res.data["milestone"]["milestoneId"])
-        self.assertEqual(self.assignees(milestone), {self.teammate.id, self.guest.id})
+        self.assertEqual(self.assignees(milestone), {self.teammate.id})
         self.assertEqual(self.collaborators(milestone), {self.guest.id})
         self.assertEqual(milestone.reporter_id, self.teammate.id)
 
@@ -130,8 +130,10 @@ class MilestonePatchTests(MilestonePeopleBase):
             reporter_id=self.guest.id,
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
-        self.assertEqual(self.assignees(milestone), {self.teammate.id, self.guest.id})
+        # One assignee: the first. The guest is on the project, so a collaborator.
+        self.assertEqual(self.assignees(milestone), {self.teammate.id})
         self.assertEqual(self.collaborators(milestone), {self.guest.id})
+        self.assertEqual(res.data["assigneeNote"]["asCollaboratorIds"], [str(self.guest.id)])
 
     def test_someone_already_on_it_who_left_does_not_block_a_save(self):
         milestone = self.make()
@@ -144,14 +146,15 @@ class MilestonePatchTests(MilestonePeopleBase):
         res = self.patch(
             milestone,
             title="renamed",
-            assignee_ids=[self.outsider.id, self.teammate.id],
+            assignee_ids=[self.outsider.id],
             collaborators=[self.outsider.id],
             reporter_id=self.outsider.id,
         )
 
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
-        self.assertEqual(self.assignees(milestone), {self.outsider.id, self.teammate.id})
-        self.assertEqual(self.collaborators(milestone), {self.outsider.id})
+        self.assertEqual(self.assignees(milestone), {self.outsider.id})
+        # The assignee is not also a collaborator.
+        self.assertEqual(self.collaborators(milestone), set())
 
     def test_a_person_who_left_can_still_be_removed(self):
         milestone = self.make()
@@ -162,7 +165,7 @@ class MilestonePatchTests(MilestonePeopleBase):
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
         self.assertEqual(self.assignees(milestone), {self.teammate.id})
 
-    def test_a_new_outsider_is_still_refused_next_to_a_kept_one(self):
+    def test_an_outsider_sent_after_the_assignee_is_left_off_and_named(self):
         milestone = self.make()
         MilestoneAssignees.objects.create(
             milestone=milestone, team=milestone.team, user=self.outsider
@@ -171,8 +174,12 @@ class MilestonePatchTests(MilestonePeopleBase):
             username="other2", email="other2@example.com", password="otherpass123"
         )
         res = self.patch(milestone, assignee_ids=[self.outsider.id, other.id])
-        self.assertRefused(res, "assignee_ids")
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
         self.assertEqual(self.assignees(milestone), {self.outsider.id})
+        self.assertEqual(self.collaborators(milestone), set())
+        self.assertEqual(res.data["assigneeNote"]["leftOffIds"], [str(other.id)])
+        # As the assignee they are still refused.
+        self.assertRefused(self.patch(milestone, assignee_ids=[other.id]), "assignee_ids")
 
     def test_absent_and_empty_lists_still_work(self):
         milestone = self.make()
@@ -226,7 +233,8 @@ class MilestoneAssigneeEndpointTests(MilestonePeopleBase):
         milestone = self.make()
         for person in (self.teammate, self.guest):
             self.assertEqual(self.add(milestone, person).status_code, 200)
-        self.assertEqual(self.assignees(milestone), {self.teammate.id, self.guest.id})
+            # Each replaces the one before.
+            self.assertEqual(self.assignees(milestone), {person.id})
 
     def test_adding_someone_already_assigned_is_still_fine(self):
         milestone = self.make()

@@ -188,15 +188,14 @@ class InvolvementTests(Base):
         task.collaborators.set([self.user])
         self.assertEqual(self.mine(task), ["collaborator"])
 
-    def test_a_second_assignee_of_a_milestone_is_an_assignee(self):
+    def test_the_milestones_assignee_is_an_assignee(self):
         milestone = MilestoneMaster.objects.create(
             team=self.team, project=self.project, title="M", reporter=self.maker
         )
         backing = ensure_backing_task(milestone)
-        backing.assignee = self.other  # the backing task copies only the first assignee
+        backing.assignee = self.other  # a task row an older release left out of step
         backing.save()
-        for person in (self.other, self.user):
-            MilestoneAssignees.objects.create(team=self.team, milestone=milestone, user=person)
+        MilestoneAssignees.objects.create(team=self.team, milestone=milestone, user=self.user)
         self.card(backing)
         self.assertEqual(self.mine(backing), ["assignee"])
 
@@ -375,19 +374,17 @@ class FieldsTests(Base):
         self.assertIsNone(got["dueDate"])
         self.assertIsNone(got["priority"])
 
-    def test_a_milestone_lists_every_assignee_not_only_the_first(self):
+    def test_a_milestone_lists_the_task_rows_assignee_and_its_own(self):
         milestone = MilestoneMaster.objects.create(
             team=self.team, project=self.project, title="M", reporter=self.maker
         )
         backing = ensure_backing_task(milestone)
-        backing.assignee = self.other  # the backing task copies only the first assignee
+        backing.assignee = self.other  # a task row an older release left out of step
         backing.save()
-        for person in (self.other, self.user, self.maker):
-            MilestoneAssignees.objects.create(team=self.team, milestone=milestone, user=person)
+        MilestoneAssignees.objects.create(team=self.team, milestone=milestone, user=self.user)
         self.card(backing)
         self.assertEqual(
-            self.facets()[backing.task_id]["assigneeIds"],
-            [str(self.other.id), str(self.user.id), str(self.maker.id)],
+            self.facets()[backing.task_id]["assigneeIds"], [str(self.other.id), str(self.user.id)]
         )
 
     def test_a_deleted_milestones_assignees_are_not_listed(self):

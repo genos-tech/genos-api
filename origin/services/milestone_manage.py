@@ -35,6 +35,7 @@ from origin.models.task.milestone_models import MilestoneAssignees, MilestoneFol
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.purge import purge_milestone, purge_task
 from origin.services.milestone_service import (
+    ordered_people,
     parse_iso_date,
     sync_backing_task,
     sync_milestone_assignees,
@@ -139,7 +140,7 @@ def row_save_changes(task: TaskMaster, sent: dict[str, Any]) -> dict[str, Any]:
         fields["reporter_id"] = getattr(fields.pop("reporter"), "pk", None)
     if "sprint" in fields:
         changes["sprint"] = fields.pop("sprint")
-    # The row shows one assignee, so picking one replaces the set, as the app's table does.
+    # Picking an assignee on the row replaces the milestone's, as the app's table does.
     if "assignee" in fields:
         picked = fields.pop("assignee")
         changes["assignee_ids"] = [picked.pk] if picked else []
@@ -168,9 +169,9 @@ def move_assignee_problem(
     one team, the common case, is not refused. A refusal is the safe answer and not a silent
     unassignment: the caller reassigns and moves again.
 
-    Judged: the milestone's assignees as they will be after this save (`assignee_ids` when the save
-    sends them, else the stored ones), and the assignee of every task that moves with it that a
-    person still sees (a deleted one moves too, silently, and is not judged). The reporter is not
+    Judged: the milestone's assignee as it will be after this save (the first of `assignee_ids`
+    when the save sends them, else the stored one), and the assignee of every task that moves
+    with it that a person still sees (a deleted one moves too, silently, and is not judged). The reporter is not
     judged: a move reports them instead (`reporters_outside_destination`, MIP-1597).
     The caller must have checked that the milestone is going to another project.
 
@@ -185,7 +186,9 @@ def move_assignee_problem(
             )
         }
     else:
-        milestone_people = {str(uid) for uid in assignee_ids or [] if uid not in (None, "")}
+        # Only the first of several is the assignee; the others become Collaborators, who
+        # are judged against the destination when they are added.
+        milestone_people = set(ordered_people(assignee_ids)[:1])
     if task_ids is None:
         task_ids = milestone_subtree_task_ids(milestone) - {milestone.task_id}
     task_people = moving_assignees(task_ids)
@@ -199,7 +202,7 @@ def move_assignee_problem(
         return None
     parts = []
     if on_milestone:
-        parts.append(f"{len(on_milestone)} of the milestone's assignees")
+        parts.append("the milestone's assignee")
     if on_tasks:
         parts.append(f"the assignee of {shown_refs(on_tasks)}")
     return assignee_problem_sentence(
@@ -225,30 +228,34 @@ def update_milestone(
 ) -> list[str]:
     """Apply a milestone PATCH. The caller owns the transaction and the
     `invalidate_project_tasks_cache` call (for the project it left too, on a move). Returns the
-    ids of the people it ADDED as assignees, for the caller to tell once the transaction commits
+    id of the person it ADDED as assignee, for the caller to tell once the transaction commits
     (MIP-1464).
 
     `fields` holds the plain columns to set (`PATCHABLE_FIELDS`); `sprint` is a
     `Sprint` or None, `folder` a `MilestoneFolder` or None, both already checked
     to belong to the milestone's project; any of them left `UNSET` is not touched.
-    `assignee_ids` replaces the whole assignee set (`[]` clears it).
+    `assignee_ids` replaces the assignee (`[]` clears it); of several, the first is the
+    assignee and the others become Collaborators (`sync_milestone_assignees`), added after
+    `after_sync` has written a Collaborator list this save sends.
 
     Order, as the UI's PATCH has always run it:
       1. set the columns, then `save()`;
       2. mirror onto the backing task (`sync_backing_task`);
       3. `after_sync`: writes that belong on the backing row only (custom
          fields, collaborators). They have to follow step 2, which rewrites
-         that row wholesale;
+         that row wholesale. When an assignee is sent it runs inside step 5,
+         between writing the assignee and adding the other people sent;
       4. a sprint change is pushed to the milestone's tasks, so the sprint
          board and analytics stay in step;
-      5. the assignee join is reconciled, and the backing task mirrored once
-         more so it shows the new first assignee;
+      5. the assignee is written, and the backing task mirrored once more so
+         it shows them;
       6. a project move (`project_move`, MIP-1564): carries the milestone's world into the
          destination, LAST (see below).
 
-    `report`, when given, is filled with what a move did that the caller tells the person:
-    `notes_narrowed`, the task notes whose author lost their Owner role because they are not on the
-    destination (MIP-1583; recorded, so a move back writes it again), and
+    `report`, when given, is filled with what the save did that the caller tells the person:
+    `assignees` (the `AssigneeSplit`, when `assignee_ids` was sent), `notes_narrowed`, the task
+    notes whose author lost their Owner role because they are not on the destination (MIP-1583;
+    recorded, so a move back writes it again), and
     `reporters_outside_destination`, how many people who filed a task that moved (or the milestone)
     are not on the destination project or its team (MIP-1597; reported, not refused: they keep
     reading what they filed).
@@ -296,7 +303,7 @@ def update_milestone(
     milestone.save()
     sync_backing_task(milestone)
 
-    if after_sync is not None:
+    if after_sync is not None and assignee_ids is UNSET:
         after_sync()
 
     # Tasks linked to this milestone inherit the milestone's sprint by
@@ -314,9 +321,15 @@ def update_milestone(
 
     added: list[str] = []
     if assignee_ids is not UNSET:
-        added = sync_milestone_assignees(milestone, assignee_ids)
-        # The backing task shows the milestone's first assignee (else its
-        # reporter), and step 2 ran before the assignees were written, so it
+        added = sync_milestone_assignees(
+            milestone,
+            assignee_ids,
+            before_collaborators=after_sync,
+            report=report,
+            moving=project_move is not None,
+        )
+        # The backing task shows the milestone's assignee (else its
+        # reporter), and step 2 ran before the assignee was written, so it
         # still showed the reporter (MIP-916). Mirror once more. Same as the
         # per-person endpoint, and a no-op for every other column.
         sync_backing_task(milestone)
