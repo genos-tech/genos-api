@@ -484,6 +484,9 @@ REGISTRY = {
     ),
     "origin.views.common.auth_views.UserInfoView": self_only("the caller's own profile"),
     "origin.views.common.auth_views.UserViewSet": public("signup, create-only; SignUpThrottle"),
+    "origin.views.common.auth_views.VerifyEmailSignInView": public(
+        "single-use verification token; a session only with the sign-up's HttpOnly secret"
+    ),
     "origin.views.common.auth_views.VerifyEmailView": public(
         "single-use signed verification token"
     ),
