@@ -157,6 +157,8 @@ def _shrunk(im: Image.Image, fmt: str) -> tuple[bytes, str]:
     if orientation in _TURNS:
         picture = picture.transpose(_TURNS[orientation])
     # The encoders write back what `info` holds (EXIF, XMP, text), so nothing is left in it.
+    # On a copy: Pillow 13.1.0 cannot load a WebP again once the opened file's `info` is empty.
+    picture = picture.copy()
     picture.info = {}
     # PNG keeps the text of a screenshot sharp; a photo is far smaller as JPEG.
     if fmt != "JPEG":
