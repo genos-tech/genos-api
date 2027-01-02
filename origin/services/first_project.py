@@ -2,7 +2,8 @@
 
 The first steps' "Write your first task or note" opens the new-task form, and a task needs a
 project. A new workspace holds only the sample projects Genos made, so one plain project is made
-when the person presses it, and only when they have none.
+when the person presses it, and only when they have none. It is private: the person's own, until
+they add someone.
 
 "Of their own" is the rule `list_projects` uses on MCP (MIP-4267): a project of this team they are
 in that is neither sample data (known by its markers alone) nor archived. It is found that way
@@ -75,8 +76,12 @@ def ensure_own_project(user, team_id, name, *, request=None) -> tuple[ProjectMas
         candidates.append(f"{base} {secrets.token_hex(2)}")
         for candidate in candidates[:-1]:
             try:
-                return create_project(team=team, owner=user, name=candidate, request=request), True
+                return create_project(
+                    team=team, owner=user, name=candidate, is_private=True, request=request
+                ), True
             except ProjectRefused as refused:
                 if refused.status != 409:
                     raise
-        return create_project(team=team, owner=user, name=candidates[-1], request=request), True
+        return create_project(
+            team=team, owner=user, name=candidates[-1], is_private=True, request=request
+        ), True

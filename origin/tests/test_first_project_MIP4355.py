@@ -75,6 +75,12 @@ class FirstProjectMIP4355(BaseAPITestCase):
         )
         self.assertIsNotNone(project.project_system_user_id)
 
+    def test_the_project_is_private(self):
+        """It is the person's own until they add someone (Ken, 2027-01-02)."""
+        answer = self._ask()
+        project = ProjectMaster.objects.get(project_id=answer.data["projectId"])
+        self.assertTrue(project.is_private)
+
     def test_asking_again_finds_it_and_makes_nothing(self):
         first = self._ask()
         again = self._ask(name="Another name")
