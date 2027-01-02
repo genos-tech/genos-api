@@ -28,7 +28,11 @@ from origin.views.task.task_activity_views import (
     TaskBodyRestoreView,
     TaskVelocityView,
 )
-from origin.views.task.task_ai_ask_views import TaskAiAskActView, TaskAiAsksView
+from origin.views.task.task_ai_ask_views import (
+    CommentAiAsksView,
+    TaskAiAskActView,
+    TaskAiAsksView,
+)
 from origin.views.task.task_change_reads_views import TaskChangeReadsView
 from origin.views.task.task_delivery_views import TaskDeliveryListView
 from origin.views.task.task_export_views import TaskExportView
@@ -173,6 +177,11 @@ urlpatterns = [
         "api/v2/task/asks/act/",
         TaskAiAskActView.as_view(http_method_names=["post", "options"]),
         name="task_ai_asks_act",
+    ),
+    path(
+        "api/v2/task/asks/comment/",
+        CommentAiAsksView.as_view(http_method_names=["get", "post", "options"]),
+        name="comment_ai_asks",
     ),
     path(
         "api/v2/task/agentPresence/",

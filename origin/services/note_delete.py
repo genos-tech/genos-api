@@ -43,6 +43,7 @@ from origin.models.note.personal_note_models import (
 from origin.models.note.recent_note_models import NoteRecentMaster
 from origin.models.note.task_note_models import TaskNoteAttachmentFact, TaskNoteMaster
 from origin.models.note.version_note_models import NoteVersionMaster
+from origin.models.task.task_ai_ask_models import TaskAiAsk
 from origin.search_engine.chunkers.note_chunker import refresh_personal_notes
 from origin.search_engine.llm import spend
 from origin.search_engine.purge import purge_note, purge_note_folders
@@ -174,6 +175,8 @@ def _forget_batch(code: int, ids: list[int]) -> None:
         SURFACE_TASK_NOTE,
     )
 
+    # An ask keeps its own copy of the words typed in a comment (MIP-4343).
+    TaskAiAsk.objects.filter(surface="note", note_type=code, note_id__in=ids).delete()
     NoteRecentMaster.objects.filter(note_type=code, note_id__in=ids).delete()
     NoteFavoriteMaster.objects.filter(note_type=code, note_id__in=ids).delete()
     surface = {

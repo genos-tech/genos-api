@@ -50,6 +50,10 @@ CORE_TOOLS: tuple[str, ...] = (
     "update_task",
     "update_tasks_bulk",
     "add_comment",
+    # MIP-4343: a comment on a note or on a task's description can ask the reader's AI app, and it
+    # answers in that thread.
+    "reply_to_note_comment",
+    "reply_to_task_body_comment",
     # MIP-3059: a client on `core` (the Claude Code plugin) must be able to fix what it wrote.
     "update_comment",
     # Listed only for a key or connection that opted into destructive tools.

@@ -1,8 +1,13 @@
-"""A person's ask of their own AI app, typed in a task comment (MIP-4335).
+"""A person's ask of their own AI app, typed in a comment (MIP-4335, MIP-4343).
 
-The comment is an ordinary task comment with an "AI app" mention in it. This row keeps the words the
-person typed and what happened to them. It is made only by `services/ai_asks` from a comment a
-signed-in person typed in Genos, never from an AI app's or a key's write.
+The comment is an ordinary one with an "AI app" mention in it. This row keeps the words the person
+typed and what happened to them. It is made only by `services/ai_asks` and
+`services/ai_surface_asks` from a comment a signed-in person typed in Genos, never from an AI app's
+or a key's write.
+
+`surface` says where the comment is. Empty: a task comment (`task` and `comment_id`). Otherwise the
+comment lives in a collaborative document and is named by `thread_ref` and `comment_ref`: a note
+comment (`note_type`, `note_id`) or a comment on a task's description (`task`).
 """
 
 from __future__ import annotations
@@ -17,11 +22,23 @@ from origin.models.task.task_models import TaskMaster
 
 class TaskAiAsk(models.Model):
     team = models.ForeignKey(TeamMaster, on_delete=models.CASCADE, to_field="team_id")
+    # None for a note comment.
     task = models.ForeignKey(
-        TaskMaster, on_delete=models.CASCADE, related_name="ai_asks", to_field="task_id"
+        TaskMaster,
+        on_delete=models.CASCADE,
+        related_name="ai_asks",
+        to_field="task_id",
+        null=True,
+        blank=True,
     )
-    # The comment that holds the ask (TaskComments.comment_id is per task).
-    comment_id = models.IntegerField()
+    # The task comment that holds the ask (TaskComments.comment_id is per task), else None.
+    comment_id = models.IntegerField(null=True, blank=True)
+    surface = models.CharField(max_length=12, blank=True, default="", db_default="")
+    # 1 personal, 2 task, 3 chat (`NOTE_TYPE_*`).
+    note_type = models.SmallIntegerField(null=True, blank=True)
+    note_id = models.BigIntegerField(null=True, blank=True)
+    thread_ref = models.CharField(max_length=64, blank=True, default="", db_default="")
+    comment_ref = models.CharField(max_length=64, blank=True, default="", db_default="")
     # Whose AI apps are asked: the comment's writer.
     asker = models.ForeignKey(
         CustomUser, on_delete=models.CASCADE, related_name="ai_asks", to_field="id"
@@ -36,16 +53,32 @@ class TaskAiAsk(models.Model):
     # Empty when the person marked it done themselves.
     done_app = models.CharField(max_length=16, blank=True, default="", db_default="")
     done_comment_id = models.IntegerField(null=True, blank=True)
+    done_comment_ref = models.CharField(max_length=64, blank=True, default="", db_default="")
     cancelled_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["task", "comment_id"], name="unique_task_ai_ask")
+            models.UniqueConstraint(fields=["task", "comment_id"], name="unique_task_ai_ask"),
+            models.UniqueConstraint(
+                fields=["note_type", "note_id", "comment_ref"],
+                condition=Q(surface="note"),
+                name="unique_note_ai_ask",
+            ),
+            models.UniqueConstraint(
+                fields=["task", "comment_ref"],
+                condition=Q(surface="task_body"),
+                name="unique_task_body_ai_ask",
+            ),
         ]
         indexes = [
             models.Index(
                 fields=["asker", "asked_at"],
                 condition=Q(done_at__isnull=True, cancelled_at__isnull=True),
                 name="task_ai_ask_open",
-            )
+            ),
+            models.Index(
+                fields=["note_type", "note_id"],
+                condition=Q(surface="note"),
+                name="note_ai_ask",
+            ),
         ]

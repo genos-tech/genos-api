@@ -84,7 +84,9 @@ class TestTheSurfaceLists(McpBase):
         # 56 + get_pictures, which `get_task` and `get_note` name when there is a picture (MIP-4212).
         # 57 + get_open_work: a session that resumes work reads the hand-offs in one call
         # (MIP-4215).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 57)
+        # 59 + reply_to_note_comment and reply_to_task_body_comment: a comment in a note or a
+        # task description can ask the reader's AI app, which answers in that thread (MIP-4343).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 59)
 
     def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):
         # MIP-3354: `create_note` with `note_type: team` needs a `folder_id` that only

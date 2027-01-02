@@ -175,6 +175,11 @@ origin.TaskAiAsk:
   team: none
   task: none
   comment_id: none
+  surface: none
+  note_type: none
+  note_id: none
+  thread_ref: none
+  comment_ref: none
   asker: none
   text: content
   asked_at: none
@@ -183,6 +188,7 @@ origin.TaskAiAsk:
   done_at: none
   done_app: none
   done_comment_id: none
+  done_comment_ref: none
   cancelled_at: none
 origin.ApiKey:
   id: none
