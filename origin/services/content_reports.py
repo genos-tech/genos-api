@@ -49,12 +49,15 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.common.user_models import CustomUser
 from origin.services import ops_alerts, report_notices
 from origin.services.member_roles import EDITOR
+from origin.services.realtime_push import push_inbox_changed
 from origin.services.report_and_block import NotFound, Refused
 from origin.services.reported_item_delete import delete_reported_item, same_item
 from origin.services.reported_items import ReportedItem, find_item
 from origin.services.security_events import record_security_event
 
 REPORTS_PER_DAY = 20
+# One page of a list of reports. The icon number counts the first, as the app does.
+PAGE_SIZE = 50
 MAX_NOTE_CHARS = 1000
 
 # What a person can answer. `ITEM_DELETED` is not here: only `delete_item` sets it.
@@ -70,6 +73,30 @@ def is_support(user) -> bool:
 
 def goes_to_support(report: ContentReport) -> bool:
     return report.audience == ReportAudience.SUPPORT or report.escalated_at is not None
+
+
+def waiting_for_support(user_ids) -> dict[str, list]:
+    """`{user id: ids of the open reports in their support list}` (`in_queue`, its first page) for
+    these people of Genos support. One query however many they are."""
+    rows = list(
+        ContentReport.objects.filter(_for_support(), status=ReportStatus.OPEN)
+        .order_by("-created_at", "-pk")
+        .values_list("pk", "reported_user_id")[: PAGE_SIZE * 4]
+    )
+    return {
+        str(user): [pk for pk, reported in rows if str(reported) != str(user)][:PAGE_SIZE]
+        for user in user_ids
+    }
+
+
+def _signal_support(report: ContentReport) -> None:
+    """Tell the open apps of Genos support that a report came their way (MIP-4301): the live "your
+    Inbox changed", which carries ids only. Their app reads its list again. Nothing from a service
+    that cannot reach genos-sockets."""
+    support = CustomUser.objects.filter(is_staff=True, is_deleted=False)
+    for user_id in support.values_list("pk", flat=True):
+        if user_id != report.reported_user_id:
+            push_inbox_changed(user_id)
 
 
 def team_manager_ids(team_id) -> set:
@@ -258,6 +285,8 @@ def send_report(
         _log(SecurityAction.REPORT_SENT, user, report)
         if audience == ReportAudience.TEAM:
             report_notices.ask_managers(report, team_manager_ids(report.team_id))
+        else:
+            _signal_support(report)
     return report, True
 
 
@@ -272,6 +301,7 @@ def pass_on(report: ContentReport, *, by, why: str, now: datetime | None = None)
     report.escalated_at = now or timezone.now()
     report.save(update_fields=["escalated_at"])
     _log(SecurityAction.REPORT_SENT, by, report, passed_on="support", why=why)
+    _signal_support(report)
 
 
 def _take_reason(report: ContentReport, user, reason: str, note: str) -> None:
@@ -285,6 +315,7 @@ def _take_reason(report: ContentReport, user, reason: str, note: str) -> None:
         words.save(update_fields=["note"])
     _log(SecurityAction.REPORT_SENT, user, report, passed_on="support", why="reason")
     report_notices.sync_requests(report, ())
+    _signal_support(report)
 
 
 def _log(action: str, user, report: ContentReport, **metadata: str) -> None:

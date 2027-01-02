@@ -3,7 +3,8 @@ before it is sent (MIP-3627, MIP-3630).
 
     POST   /api/v3/reports/                              report something you can open
     GET    /api/v3/reports/?status=&teamId=&queue=&before=   the reports you may answer; `queue`
-                                                         ("team" or "support") for one list of them
+                                                         ("team" or "support") for one list of them;
+                                                         "support" also says `isSupport`
     GET    /api/v3/reports/{id}/                         one of them, with the copied item
     POST   /api/v3/reports/{id}/answer/                  close it: {"outcome": "kept" | "handled"}
     POST   /api/v3/reports/{id}/delete-item/             delete the reported item and close it:
@@ -50,7 +51,7 @@ from origin.views.common.object_body import TEXT_PARSERS
 from origin.views.utils.request_validators import as_uuid
 from origin.views.utils.scope_guards import is_guest, is_team_member
 
-PAGE_SIZE = 50
+PAGE_SIZE = content_reports.PAGE_SIZE
 
 
 class ReportAndBlockThrottle(WindowRateThrottle):
@@ -172,12 +173,14 @@ class ReportsView(_Base):
             )[: PAGE_SIZE + 1]
         )
         shown = page[:PAGE_SIZE]
-        return Response(
-            {
-                "reports": [_report_row(r) for r in shown],
-                "nextBefore": str(shown[-1].pk) if len(page) > PAGE_SIZE else None,
-            }
-        )
+        answer = {
+            "reports": [_report_row(r) for r in shown],
+            "nextBefore": str(shown[-1].pk) if len(page) > PAGE_SIZE else None,
+        }
+        # So that only the app of somebody in support looks again while it is open (MIP-4301).
+        if queue == ReportAudience.SUPPORT:
+            answer["isSupport"] = content_reports.is_support(request.user)
+        return Response(answer)
 
     def post(self, request):
         data = request.data
