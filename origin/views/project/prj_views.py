@@ -138,7 +138,7 @@ class ProjectMasterView(AuthenticatedAPIView):
         `working_days` (owner or editor), and `owner_id`. `code` is open to any caller (display-id prefix);
         `project_name` and `owner_id` are gated to the project owner so
         the existing owner can hand off before leaving. The new owner
-        must already be a member of the project."""
+        must already be on the project's team and a member of the project."""
         project_id = request.data.get("project_id")
         new_code = request.data.get("code")
         new_name = request.data.get("project_name")
@@ -246,6 +246,9 @@ class ProjectMasterView(AuthenticatedAPIView):
             ).exists()
             if not is_member:
                 raise ProjectRefused("The new owner must already be a member of the project.", 400)
+            # A guest has a member row and no team row (MIP-4330).
+            if project.team_id is not None and not is_team_member(project.team_id, owner_id):
+                raise ProjectRefused("The new owner must be on the project's team.", 400)
             previous_owner_id = project.owner_id
             project.owner_id = owner_id
             project.save(update_fields=["owner", "ts_updated_at"])
