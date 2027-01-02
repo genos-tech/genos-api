@@ -214,9 +214,21 @@ class TestOwnerEmail(RecentAuthBase):
             )
         self.assertEqual(res.status_code, 201, res.content)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("hooks.example.com", mail.outbox[0].body)
+        self.assertIn("hooks[.]example[.]com", mail.outbox[0].body)
+        self.assertNotIn("example.com/", mail.outbox[0].body)
         self.assertNotIn("secret-path-123", mail.outbox[0].body)
         self.assertNotIn(res.json()["secret"], mail.outbox[0].body)
+
+    def test_a_name_that_looks_like_an_address_is_not_left_clickable(self):
+        for kind in credential_alert._COPY["en"]["kinds"]:
+            with self.subTest(kind=kind), self.captureOnCommitCallbacks(execute=True):
+                credential_alert.notify_created(
+                    self.user, kind=kind, label="Reset at help.example.com"
+                )
+            message = mail.outbox.pop()
+            for part in (message.body, message.alternatives[0][0]):
+                self.assertIn("Reset at help[.]example[.]com", part)
+                self.assertNotIn("help.example.com", part)
 
     def test_a_refused_creation_sends_nothing(self):
         with self.captureOnCommitCallbacks(execute=True):

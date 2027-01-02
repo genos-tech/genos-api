@@ -144,9 +144,9 @@ class NotifyWebhookTests(CutoffBase):
         self.assertEqual([m.to for m in mail.outbox], [[self.user.email]])
         body = mail.outbox[0].body
         self.assertIn(self.team.team_name, mail.outbox[0].subject)
-        self.assertIn("hooks.example.com", body)
-        self.assertIn("ci.example.org", body)
-        self.assertNotIn("old.example.net", body)
+        self.assertIn("hooks[.]example[.]com", body)
+        self.assertIn("ci[.]example[.]org", body)
+        self.assertNotIn("old[.]example[.]net", body)
         for part in ("very-secret-path", "hush", "https://"):
             self.assertNotIn(part, body)
 
@@ -270,9 +270,9 @@ class NotifyOnlyWebhookTests(CutoffBase):
         self.assertTrue(live.is_active)
         self.assertEqual([m.to for m in mail.outbox], [[self.user.email]])
         body = mail.outbox[0].body
-        self.assertIn("second.example.com", body)
-        self.assertNotIn("first.example.com", body)
-        self.assertNotIn("third.example.com", body)
+        self.assertIn("second[.]example[.]com", body)
+        self.assertNotIn("first[.]example[.]com", body)
+        self.assertNotIn("third[.]example[.]com", body)
 
     def test_rows_without_a_run_mark_are_grouped_by_time(self):
         _webhook(self.team, self.user2, host="first.example.com")
@@ -297,9 +297,9 @@ class NotifyOnlyWebhookTests(CutoffBase):
         self.run_webhooks("--notify-only")
 
         body = mail.outbox[0].body
-        self.assertIn("second.example.com", body)
-        self.assertIn("third.example.com", body)
-        self.assertNotIn("first.example.com", body)
+        self.assertIn("second[.]example[.]com", body)
+        self.assertIn("third[.]example[.]com", body)
+        self.assertNotIn("first[.]example[.]com", body)
 
     def test_nothing_to_send_when_support_switched_none_off(self):
         live = _webhook(self.team, self.user2)
@@ -426,9 +426,9 @@ class AppNameInCopyTests(SimpleTestCase):
         )
         self.assertIn(": Helper 2.1, help[.]example[.]com.", message["context"]["body"])
 
-    def test_key_names_and_webhook_hosts_are_not_changed(self):
+    def test_key_names_are_left_and_webhook_hosts_are_written_without_a_link(self):
         self.assertIn('"deploy.example.com"', self._said("deploy.example.com", "api_key"))
-        self.assertIn("hooks.example.com", self._said("hooks.example.com", "webhook"))
+        self.assertIn("hooks[.]example[.]com", self._said("hooks.example.com", "webhook"))
 
     def test_a_long_name_is_cut_before_its_dots_are_written(self):
         name = "a." + "b" * 74 + ".example.com"

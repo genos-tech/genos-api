@@ -191,3 +191,10 @@ class TestWording(PausedMailBase):
         self.assertNotIn("<b>x</b>", html)
         self.assertIn("<b>x</b> " + "y" * 71 + '"', text)
         self.assertNotIn("y" * 72, text)
+
+    def test_a_name_that_looks_like_an_address_is_not_left_clickable(self):
+        self.suspend(McpOAuthCredential(self.connection("https://help.example.com/x")))
+        _, (text, html) = self.parts()
+        for part in (text, html):
+            self.assertIn("https[:]//help[.]example[.]com/x", part)
+            self.assertNotIn("help.example.com", part)

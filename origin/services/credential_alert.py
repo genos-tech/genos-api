@@ -25,6 +25,7 @@ from django.db import connection, transaction
 
 from apis.request_id import describe_exception
 from origin.services.email import send_templated_email
+from origin.services.mail_names import without_link
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +182,8 @@ def build_message(user, *, kind: str, label: str, when: datetime) -> dict:
     what = copy["kinds"][kind]
     # One line, bounded: a name is typed by the member (or whoever holds the session) and must not
     # be able to bend the mail (line breaks) or fill it.
-    safe_label = " ".join(str(label or "").split())[:80]
+    # A web address in it is not left clickable: this mail may be about a thing the reader did not make.
+    safe_label = without_link(" ".join(str(label or "").split())[:80])
     fields = {
         "name": user.username,
         "what": what,

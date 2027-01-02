@@ -22,6 +22,7 @@ from django.db import transaction
 from apis.request_id import describe_exception
 from origin.services import credential_alert
 from origin.services.email import send_templated_email
+from origin.services.mail_names import without_link
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ def build_message(user, *, kind: str, label: str, reason: str, when: datetime) -
     # One bounded line: a key is named by whoever made it, an app by itself.
     fields = {
         "name": user.username,
-        "label": " ".join(str(label or "").split())[:80],
+        "label": without_link(" ".join(str(label or "").split())[:80]),
         "when": when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M"),
     }
     return {
