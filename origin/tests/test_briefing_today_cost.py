@@ -8,6 +8,7 @@ those columns out of the queries and keep the answer as it was.
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from django.db import connection
@@ -39,6 +40,16 @@ UNSHOWN = [
     f'"origin_taskmaster"."{name}"'
     for name in ("content", "custom_field_values", "links", "mentioned_user_ids")
 ] + [f'"{model._meta.db_table}"."body"' for model in (NoteVersionMaster, TaskNoteMaster)]
+
+
+# Taking the task chips out of a body in Postgres sends back the chips only, never the text. The
+# week's roll-up does that for the days before today (`item_activity.fill_forward`).
+CHIPS_ONLY = re.compile(r"""jsonb_path_query_array\("\w+"\."\w+", '[^']*'\)""")
+
+
+def selected(sql):
+    """The SELECT list of a query, without the reads of the chips."""
+    return CHIPS_ONLY.sub("", sql.split(" FROM ")[0])
 
 
 class TodayReadsNoBodies(BriefingBase):
@@ -95,6 +106,17 @@ class TodayReadsNoBodies(BriefingBase):
         return late, given
 
     def test_nothing_it_does_not_show_is_read_and_the_answer_holds(self):
+        self.check_reads_and_answer()
+
+    def test_the_same_when_what_happened_was_yesterday(self):
+        # As in a run just after midnight: the page also rolls yesterday up (MIP-4295).
+        self.now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        queries = self.check_reads_and_answer()
+        self.assertTrue(
+            [q for q in queries if CHIPS_ONLY.search(q["sql"])], "yesterday was not rolled up"
+        )
+
+    def check_reads_and_answer(self):
         late, given = self.seed()
         with CaptureQueriesContext(connection) as captured:
             res = self.client.get(
@@ -112,9 +134,10 @@ class TodayReadsNoBodies(BriefingBase):
             reading = [
                 q["sql"]
                 for q in captured.captured_queries
-                if q["sql"].startswith("SELECT") and column in q["sql"].split(" FROM ")[0]
+                if q["sql"].startswith("SELECT") and column in selected(q["sql"])
             ]
             self.assertEqual(reading, [], f"{column} was read")
+        return captured.captured_queries
 
     def test_more_edited_notes_ask_no_more_questions(self):
         late, _given = self.seed()
