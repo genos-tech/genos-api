@@ -705,7 +705,6 @@ class DescriptionTests(HtmlBase):
             "width:100%; height:auto",
             "auto-fit",
             "position:absolute",
-            "512 KB",
             "200 KB",
             "`summary`",
             "REPLACES the page",

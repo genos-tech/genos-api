@@ -14,7 +14,7 @@ from oauth2_provider.models import (
 )
 
 from origin.models.common.mcp_connection_models import McpConnection
-from origin.models.common.security_event_models import SecurityAction
+from origin.models.common.security_event_models import SecurityAction, SecuritySource
 from origin.models.common.team_models import TeamMaster
 from origin.services import chat_drafts
 from origin.services.security_events import record_security_event
@@ -55,6 +55,11 @@ def revoke_connection(connection: McpConnection, *, metadata: dict | None = None
             target_id=connection.id,
             target_label=connection.application.name or connection.application.client_id,
             metadata=metadata,
+            # The member is the row's actor so that it is in their own log; the source is what
+            # says support ended it, not them.
+            force_source=(
+                SecuritySource.OPERATOR if (metadata or {}).get("by") == "operator" else None
+            ),
         )
 
 

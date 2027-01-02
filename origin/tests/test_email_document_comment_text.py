@@ -107,9 +107,7 @@ class DocumentCommentEmailTextTests(SendBase):
         )
         self.tick()
 
-        self.assert_sent_without_the_words(
-            self.colleague, f"{self.user.username} mentioned you in a comment"
-        )
+        self.assert_sent_without_the_words(self.colleague, f"{self.user.username} mentioned you")
 
     def test_a_comment_an_ai_app_writes_on_a_note(self):
         note = self.note(self.colleague)
@@ -146,7 +144,7 @@ class DocumentCommentEmailTextTests(SendBase):
         rows = EmailNotificationEvent.objects.filter(user=self.colleague).order_by("ts_created_at")
         self.assertEqual(
             [(r.status, r.title) for r in rows],
-            [(SENT, f"{who} commented"), (SENT, f"{who} mentioned you in a comment")],
+            [(SENT, f"{who} commented"), (SENT, f"{who} mentioned you")],
         )
         (sent,) = [m for m in mail.outbox if m.to == [self.colleague.email]]
         for part in (sent.subject, sent.body, *(content for content, _ in sent.alternatives)):
@@ -218,7 +216,7 @@ class DocumentCommentEmailTextTests(SendBase):
 
         # A member of the project, and a teammate who cannot open the task (the minimal card).
         who = self.user.username
-        self.assert_sent_without_the_words(self.colleague, f"{who} mentioned you in a comment")
+        self.assert_sent_without_the_words(self.colleague, f"{who} mentioned you")
         self.assert_sent_without_the_words(
             self.member, f"{who} mentioned you in a task you can't open"
         )

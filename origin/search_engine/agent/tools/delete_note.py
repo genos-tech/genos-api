@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import Any
 
 from apis.request_id import log_failure
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.note_access import load_readable_note
 from origin.services.archive import archived_note_refusal
@@ -39,7 +40,7 @@ def _may_delete(ref, ctx: ToolContext) -> bool:
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    ref = load_readable_note(args, ctx)
+    ref = load_readable_note(args, ctx, writing=shared_write.NOTE_EDIT)
     title = getattr(ref.note, "title", "") or "Untitled"
     if why := archived_note_refusal(ref.family, ref.note_id, ctx.user_id):
         raise ToolError(f"{why} Nothing was deleted.")

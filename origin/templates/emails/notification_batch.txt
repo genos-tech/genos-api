@@ -2,6 +2,7 @@
 {% block content %}While you were away:
 {% for group in groups %}
 [{{ group.label }}]
-{% for item in group.items %}- {{ item.title }}{% if item.body %} — {{ item.body }}{% endif %}
+{% for item in group.items %}- {{ item.title }}{% if item.body %} — {% for line in item.body.splitlines %}{{ line }}{% if not forloop.last %}
+  {% endif %}{% endfor %}{% endif %}
   {{ item.url }}
 {% endfor %}{% endfor %}{% endblock %}

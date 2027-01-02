@@ -8,7 +8,7 @@ reads the same whichever way a key ended.
 from __future__ import annotations
 
 from origin.models.common.api_key_models import ApiKey
-from origin.models.common.security_event_models import SecurityAction
+from origin.models.common.security_event_models import SecurityAction, SecuritySource
 from origin.services.security_events import record_security_event
 
 
@@ -20,7 +20,7 @@ def revoke_api_key(key: ApiKey, *, by: str, request=None, actor=None) -> bool:
     """Revoke and record it; True if this call ended the key.
 
     Revoking an already-revoked key changes nothing, so it records nothing. `by` is who
-    ended it (`self`, `team_owner`, `team_editor`, `password_reset`). `actor` is for a
+    ended it (`self`, `team_owner`, `team_editor`, `password_reset`, `operator`). `actor` is for a
     caller whose request is not authenticated as the person (a reset)."""
     if key.revoked_at is not None:
         return False
@@ -34,5 +34,7 @@ def revoke_api_key(key: ApiKey, *, by: str, request=None, actor=None) -> bool:
         target_id=key.id,
         target_label=key_label(key),
         metadata={"by": by, "owner_id": str(key.user_id)},
+        # Readers are told "support", not "System" (see `security_event_views`).
+        force_source=SecuritySource.OPERATOR if by == "operator" else None,
     )
     return True

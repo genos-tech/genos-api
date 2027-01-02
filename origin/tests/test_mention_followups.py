@@ -191,7 +191,7 @@ class TaskNoteMentionTests(NoteCards):
             self.assertNotIn("noAccess", wire[rid]["meta"])
             self.assertEqual(wire[rid]["meta"]["noteTitle"], NOTE_TITLE)
             self.assertEqual(wire[rid]["meta"]["displayId"], self.task.display_id)
-            self.assertEqual(pushes[rid]["title"], f"{self.user.username} mentioned you in a task")
+            self.assertEqual(pushes[rid]["title"], f"{self.user.username} mentioned you")
             self.assertEqual(pushes[rid]["body"], self.task.display_id)
             self.assertIn(f"/note/{self.note.note_id}", pushes[rid]["url"])
             self.assertEqual(emails[rid][0].url, pushes[rid]["url"])
@@ -223,7 +223,7 @@ class TaskNoteMentionTests(NoteCards):
         self.assertEqual(
             pushes[mid]["title"], f"{self.user.username} mentioned you in a note you can't open"
         )
-        self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you in a comment")
+        self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you")
 
     def test_the_notification_the_row_and_the_recipients_are_kept(self):
         wire, pushes, emails = self.note_mention(self.note, self.non_readers + self.readers)

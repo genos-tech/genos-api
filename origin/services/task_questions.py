@@ -33,7 +33,7 @@ from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.acl import task_acl_user_ids
-from origin.search_engine.agent.tools import task_access
+from origin.search_engine.agent.tools import shared_write, task_access
 from origin.search_engine.agent.tools.base import (
     ToolContext,
     ToolError,
@@ -104,9 +104,63 @@ TOOK_NOTE = (
 _AFTER_OPTION = r"(?:$|\s*[.:,;。、：，；(（—–]|\s+-\s|\s+because\b)"
 
 
+# Where a recommendation's first clause ends. A comma does not: "Yes, merge only the first" is one
+# clause. Nor does a dot or colon between digits ("1.5").
+_CLAUSE_END = re.compile(r"[.:](?!\d)|[;。：；(（—–]|\s+-\s")
+# After that clause, words that take it back or ask for more than the option says.
+_HEDGE = re.compile(
+    r"(?i)[\s.,]*(?:(?:but|only|if|with|after|once|when|unless|and|or|then|later|except|provided"
+    r"|however|never|not (?:yet|now)|no(?=\s*(?:[.:,;]|$)))\b|でも|ただし|ただ、|しかし|\()"
+)
+# A "Yes" that changes something, so a bare "Yes" does not mean it.
+_YES_BUT = re.compile(r"yes\W+but\b")
+_WITH_CHANGES = re.compile(r"\bwith (?:my )?(?:changes|edits)\b")
+_BRACKET_LABEL = r"^\(\s*(\w{1,3})\s*\)"
+# Later in that first sentence, words that say something else than the option: "all except the
+# last", "wait for counsel", "the second one only", "next week", "take B".
+_TAKEN_BACK = re.compile(
+    r"(?i)^\W*(?:not|wait)\b|\b(?:instead|all (?:but|except)|tomorrow|next (?:week|month))\b"
+    r"|\bonly\W*$|(?-i:\b(?:[Tt]ake|[Pp]ick|[Cc]hoose) \(?[A-Z]\b)|ただし|以外"
+)
+_SENTENCE_END = re.compile(r"[!?。！？]|\.(?!\d)")
+
+
+def _named_by_first_clause(options: list[str], recommendation: str) -> str | None:
+    """The one option that the recommendation's first words begin: "Yes: ..." for "Yes, merge it",
+    "A. ..." for "A: ...", "Accept it: ..." for "Yes, accept it and close"."""
+    # "(a): ..." names the option labelled "(a)"; "(a) and (b)" names none.
+    text = re.sub(_BRACKET_LABEL + r"(?=\s*(?:[.:,;。：，、]|$))", r"\1:", recommendation)
+    head, *rest = _CLAUSE_END.split(text, maxsplit=1)
+    head = head.strip().casefold()
+    tail_text = rest[0] if rest else ""
+    sentence = _SENTENCE_END.split(tail_text.lstrip(" .。"), maxsplit=1)[0]
+    if not head or _HEDGE.match(tail_text) or _TAKEN_BACK.search(sentence):
+        return None
+    # A single letter or number is a label: only an option labelled with it counts, not "A new ...".
+    label = re.fullmatch(r"[a-z]|\d{1,2}", head)
+    if label:
+        tail = r"\s*[:.)](?!\d)"
+    elif head == "no":
+        # "No" alone means an option that says no, not "No limit".
+        tail = r"\s*(?:$|[.:,;。：，、；(（—–])"
+    else:
+        tail = r"(?!\w|[.,]\d)"
+    begins = re.compile(re.escape(head) + tail)
+    found = []
+    for option in options:
+        words = re.sub(_BRACKET_LABEL, r"\1:", option.strip()).casefold()
+        if head == "yes" and (_YES_BUT.match(words) or _WITH_CHANGES.search(words)):
+            continue
+        # Also past the option's own "Yes, ", never past a "No, ", which would turn it around.
+        if begins.match(words) or begins.match(re.sub(r"^yes\s*[,:]\s*", "", words)):
+            found.append(option)
+    return found[0] if len(found) == 1 else None
+
+
 def recommended_option(options: list[str], recommendation: str) -> str | None:
-    """The option a recommendation names at its start: by its words ("March: ...") or its number
-    ("Option 2 ..."). None when it is not certain, so nothing is claimed about the person."""
+    """The option a recommendation names at its start: by its words ("March: ..."), its number
+    ("Option 2 ...") or, for one option alone, its first words ("Yes: ..."). None when it is not
+    certain, so nothing is claimed about the person."""
     text = (recommendation or "").strip()
     numbered = re.match(r"(?i)option\s*(\d)(?!\d)", text)
     if numbered:
@@ -116,7 +170,7 @@ def recommended_option(options: list[str], recommendation: str) -> str | None:
         words = option.strip().rstrip(".。")
         if words and re.match(re.escape(words) + _AFTER_OPTION, text, re.IGNORECASE):
             return option
-    return None
+    return _named_by_first_clause(options, text)
 
 
 def took_recommendation(q: TaskQuestion) -> bool:
@@ -162,7 +216,7 @@ def prepare_question(
         raise ToolError("`question` must be an object with at least `text`.")
     task = _task_of(args)
     if str(task.team_id or "") != ctx.team_id or task.is_deleted:
-        raise ToolError("Task not found.")
+        raise ToolError(shared_write.task_words(task, ctx) or "Task not found.")
     text = _text(raw.get("text"), "text", MAX_QUESTION, required=True)
     options_raw = raw.get("options") or []
     if not isinstance(options_raw, list) or len(options_raw) > MAX_OPTIONS:
@@ -246,7 +300,7 @@ def _readable_task(raw_task_id: Any, ctx: ToolContext) -> TaskMaster:
     except (TaskMaster.DoesNotExist, TypeError, ValueError):
         raise ToolError("Task not found.")
     if str(task.team_id or "") != ctx.team_id or task_is_gone(task) or task.is_deleted:
-        raise ToolError("Task not found.")
+        raise ToolError(shared_write.task_words(task, ctx) or "Task not found.")
     allowed = task_acl_user_ids(task.project_id, task.assignee_id, task.reporter_id)
     if ctx.user_id not in allowed:
         raise task_access.unreadable(task, ctx, "Not authorized to answer on this task.")

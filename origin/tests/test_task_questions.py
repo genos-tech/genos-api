@@ -423,6 +423,14 @@ class TaskQuestionsTests(BaseAPITestCase):
                 self.assertNotIn("my-laptop", res.content.decode())
                 self.assertNotIn("gk_ab", res.content.decode())
 
+    def test_rest_names_the_option_the_recommendation_means(self):
+        for recommendation, expected in (("Yes: tests are green", "Yes"), ("Wait and see", None)):
+            with self.subTest(recommendation=recommendation):
+                asked = self._ask(recommendation=recommendation)
+                rows = self._rest(self.user).json()["questions"]
+                row = next(r for r in rows if r["comment_id"] == asked["comment_id"])
+                self.assertEqual(row["recommended_option"], expected)
+
     def test_rest_says_nothing_when_the_app_is_not_known(self):
         asked = self._ask()
         TaskQuestion.objects.filter(comment_id=asked["comment_id"]).update(ask_via=None)
@@ -567,3 +575,60 @@ class RecommendedOptionTests(SimpleTestCase):
         for recommendation in ("", "March is too early", "I would not pick March", "Option 9"):
             with self.subTest(recommendation):
                 self.assertIsNone(recommended_option(["March", "April"], recommendation))
+
+    def test_named_by_the_first_words_of_an_option(self):
+        """The shapes real questions take: the option says more than the recommendation repeats."""
+        merge = ["Yes, merge both when green", "Change something first"]
+        minutes = ["Yes, accept about 53 minutes and close", "Pay for larger machines"]
+        labelled = ["A: a button on every tab", "B: a fifth tab", "C: leave it"]
+        bracketed = ["(a) Read only", "(b) A panel"]
+        film = ["Yes, merge both", "Yes, but change something", "No, keep the old film"]
+        for options, recommendation, expected in (
+            (merge, "Yes: the last two new people stopped there.", merge[0]),
+            (merge, "yes. It is safe to undo.", merge[0]),
+            (minutes, "Accept about 53 minutes: no picture is dropped.", minutes[0]),
+            (labelled, "A: the smallest change.", labelled[0]),
+            (labelled, "B. It is what you asked for.", labelled[1]),
+            (bracketed, "(a), read only: they can already open it.", bracketed[0]),
+            (film, "Yes: it tells one story.", film[0]),
+            (["Keep it while both share a team", "End it on their side"], "Keep it. They can.", 0),
+            (["はい、公開する", "いいえ"], "はい。直せます。", "はい、公開する"),
+        ):
+            with self.subTest(recommendation=recommendation, options=options):
+                expected = options[expected] if isinstance(expected, int) else expected
+                self.assertEqual(recommended_option(options, recommendation), expected)
+
+    def test_the_first_words_claim_nothing_when_they_could_mean_more(self):
+        yes_twice = ["Yes, merge, switch stays off", "Yes, merge, then switch it on", "Not yet"]
+        for options, recommendation in (
+            (yes_twice, "Yes, merge and then switch it on."),
+            (
+                ["Yes, as written", "Yes, with my changes"],
+                "Yes, with your reading of the Japanese.",
+            ),
+            (["Yes, merge it", "No, not now"], "Yes, but only after the next release."),
+            (["No, merge it later", "Wait a week"], "Merge it: nothing waits for it."),
+            (["A new button on the page", "Leave it"], "A. It is the smallest."),
+            (["Version 1.5 only", "Version 2"], "Version 1: it is done."),
+            (["Yes, merge it", "No"], "Yesterday's run passed."),
+            (["Yes, merge both", "Merge only the first"], "Yes, merge only the first."),
+            (["Merge now", "Wait a week"], "Merge, later this week."),
+            (["Merge now", "Wait a week"], "Merge: not yet."),
+            (["Yes, merge it now", "Wait"], "Yes... but not now."),
+            (["A: button", "B: tab"], "A, B: do both."),
+            (["A: button", "B: tab"], "A: no. B is better."),
+            (["(a) Read only", "(b) A panel"], "(a) and (b): do both."),
+            (["(a) Read only", "(b) A panel"], "(a) is too weak; take (b)."),
+            (["No limit", "100 a day"], "No: set a limit."),
+            (["1.5 hours", "3 hours"], "1: it is enough."),
+            (["Yes, as it is, with edits", "No"], "Yes: as it is."),
+            (["はい、今すぐ公開する", "来週にする"], "はい、来週にする。"),
+            (["はい、公開する", "いいえ"], "はい。でも直してから。"),
+            (["A: button", "B: tab"], "A. Not enough; take B."),
+            (["Yes, merge all", "No"], "Yes: all except the last."),
+            (["Yes, publish today", "Wait for counsel"], "Yes: wait for counsel."),
+            (["Yes, merge it now", "No"], "Yes: merge next week."),
+            (["Yes, delete the data", "No"], "Yes - for the second one only."),
+        ):
+            with self.subTest(recommendation=recommendation, options=options):
+                self.assertIsNone(recommended_option(options, recommendation))

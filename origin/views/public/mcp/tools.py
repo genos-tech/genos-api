@@ -122,6 +122,7 @@ import logging
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, Callable
 
 from django.conf import settings
@@ -977,8 +978,8 @@ CATALOG: tuple[McpTool, ...] = (
             "`markdown`, and `via` on a comment an AI app wrote: its `kind`, and "
             "`app` for Claude or ChatGPT) and whether it is `resolved`. Open threads come "
             "first; resolved ones are left out unless `include_resolved` is "
-            "true. On the full endpoint (not `core`) answer a thread with `reply_to_note_comment` "
-            "and settle it with `resolve_note_comment`; both take its `thread_id`. Returns `body_hash`: "
+            "true. Answer a thread with `reply_to_note_comment` "
+            "and settle it with `resolve_note_comment`, which are not on `core`; both take its `thread_id`. Returns `body_hash`: "
             "pass it to `update_note` as `base_body_hash` to refuse an edit that "
             "would overwrite text added since you read the note. Pass "
             "`include_blocks: true` to also list the note's blocks (`blocks`: "
@@ -3333,7 +3334,7 @@ def input_schema(tool: McpTool) -> dict[str, Any]:
             **schema,
             "required": [r for r in schema["required"] if r not in tool.optional_args],
         }
-    return schema
+    return _schema_for_its_surfaces(tool, schema)
 
 
 def _fill_from_comment_link(tool: McpTool, args: dict[str, Any], ref: Any) -> None:
@@ -3684,6 +3685,38 @@ def _replaced(tool: McpTool) -> str:
     return text
 
 
+@cache
+def _not_on_core() -> re.Pattern:
+    """The name of any catalog tool `core` does not publish."""
+    names = {t.name for t in CATALOG} - set(surfaces.CORE_TOOLS)
+    return re.compile(r"\b(%s)\b" % "|".join(sorted(names, key=len, reverse=True)))
+
+
+def _for_its_surfaces(tool: McpTool, text: str) -> str:
+    """A tool looks the same wherever it is connected, so what is on `core` says which of the
+    tools it names are not there."""
+    if tool.name not in surfaces.CORE_TOOLS:
+        return text
+    return surfaces.say_where(text, _not_on_core())
+
+
+def _schema_for_its_surfaces(tool: McpTool, node: Any) -> Any:
+    """`_for_its_surfaces` over every description in a schema, as a copy: the parts of a schema
+    are module state the in-app agent reads too."""
+    if isinstance(node, dict):
+        return {
+            key: (
+                _for_its_surfaces(tool, value)
+                if key == "description" and isinstance(value, str)
+                else _schema_for_its_surfaces(tool, value)
+            )
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_schema_for_its_surfaces(tool, item) for item in node]
+    return node
+
+
 def description_for(tool: McpTool, credential_kind: str = "api_key") -> str:
     """The description as the holder of THIS credential should read it. The text is written
     for an API key ("Requires a write-scoped API key"); a person who connected an app has no
@@ -3692,6 +3725,7 @@ def description_for(tool: McpTool, credential_kind: str = "api_key") -> str:
     text = _replaced(tool) + shared_flag_text(tool)
     if tool.gated_text and _gate_on(tool):
         text += tool.gated_text
+    text = _for_its_surfaces(tool, text)
     if credential_kind == "api_key":
         return text
     text = text.replace(
@@ -4034,7 +4068,9 @@ def call(
             # MIP-1887: an archived project is read-only on this surface too. The tools write
             # through the registry, not the REST views, so the guard has to sit here.
             access_only = tool.name in ARCHIVE_OPEN_TOOLS
-            if why := archived_refusal_for_args(args, ctx.user_id, access_only=access_only):
+            if why := archived_refusal_for_args(
+                args, ctx.user_id, team_id=ctx.team_id, access_only=access_only
+            ):
                 raise ToolError(why)
         if (
             limits

@@ -130,6 +130,13 @@ class FlagAndGatingTests(CoalescerTestBase):
 
 
 class BatchingTests(CoalescerTestBase):
+    def test_the_place_above_a_mentions_words_stays_a_line_of_its_own(self):
+        self._event(body="Design\nCan <you> look?")
+        self._tick()
+        msg = mail.outbox[0]
+        self.assertIn("Alice mentioned you — Design\n  Can <you> look?\n", msg.body)
+        self.assertIn("Design<br>Can &lt;you&gt; look?", msg.alternatives[0][0])
+
     def test_one_email_batches_all_pending(self):
         self._event(title="Alice mentioned you")
         self._event(title="Bob replied in a thread", url="/workspace/chat/gm/c2")

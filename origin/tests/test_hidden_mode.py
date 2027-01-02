@@ -231,11 +231,10 @@ class AlreadySafePathTests(HiddenBase):
     """Paths that were members-only before Hidden: pinned so they stay that way."""
 
     def test_the_mcp_project_list_is_members_only(self):
-        from types import SimpleNamespace
-
+        from origin.search_engine.agent.tools.base import ToolContext
         from origin.views.public.mcp.list_paging import run_list_projects
 
-        ctx = SimpleNamespace(user_id=self.user2.id, team_id=self.team.team_id)
+        ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user2.id))
         ProjectMembers.objects.create(team=self.team, project=self.public, attendee=self.user2)
         names = {p["project_name"] for p in run_list_projects({}, ctx)["projects"]}
         self.assertNotIn("Codename Falcon", names)

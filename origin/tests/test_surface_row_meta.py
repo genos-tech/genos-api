@@ -96,7 +96,8 @@ class SurfaceRowMeta(BaseAPITestCase):
         self.assertEqual(row.meta, self.app_meta())
         spec = _push_spec(row)
         self.assertEqual(spec["category"], "mention_task")
-        self.assertIn("mentioned you in a task", spec["title"])
+        self.assertIn("mentioned you", spec["title"])
+        self.assertEqual(spec["body"], self.task.display_id)
 
     def test_a_comment_row_holds_no_server_key_of_the_client(self):
         meta = self.app_meta(isComment=True, **SERVER_KEYS)

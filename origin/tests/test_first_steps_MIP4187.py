@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 
 from django.db import connection as db_connection
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from oauth2_provider.models import get_application_model
@@ -22,6 +22,7 @@ from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.note.personal_note_models import PersonalNoteFolder, PersonalNoteMaster
 from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskMaster
+from origin.services.first_steps import PREVIEW_CHARS, preview
 from origin.tests.test_mcp_endpoint import McpBase, _mcp_enabled_everywhere
 
 Application = get_application_model()
@@ -191,6 +192,15 @@ class FirstStepsMIP4187(McpBase):
         )
         self.assertEqual(record["counts"], {"tasks": 0, "steps": 0, "notes": 1, "decisions": 0})
 
+    def test_a_long_note_is_previewed_to_a_whole_word(self):
+        self._mcp(
+            "create_note",
+            {"note_type": "personal", "title": "Plan", "content_text": "colours " * 60},
+        )
+        shown = self._record()["preview"]
+        self.assertTrue(shown.endswith("colours…"), shown)
+        self.assertLessEqual(len(shown), PREVIEW_CHARS)
+
     def test_a_skills_own_text_is_not_a_record(self):
         self._mcp(
             "create_note",
@@ -283,3 +293,25 @@ class FirstStepsMIP4187(McpBase):
         with CaptureQueriesContext(db_connection) as queries:
             client.get(URL, {"team_id": str(self.team.team_id)})
         self.assertLessEqual(len(queries), 12, [q["sql"][:80] for q in queries])
+
+
+class PreviewCutTests(SimpleTestCase):
+    """MIP-4308: the cut ends at a whole word and says that more follows."""
+
+    def test_a_short_text_is_shown_whole(self):
+        for text in ("", "They are slow.", "a" * PREVIEW_CHARS):
+            with self.subTest(length=len(text)):
+                self.assertEqual(preview(text), text)
+
+    def test_the_word_that_does_not_fit_is_left_out(self):
+        text = "word " * 55 + "colourful, and more after it"
+        self.assertEqual(preview(text), ("word " * 55).rstrip() + "…")
+
+    def test_a_word_that_ends_at_the_limit_is_kept(self):
+        head = "x" * (PREVIEW_CHARS - 10) + " eight888"
+        self.assertEqual(preview(head + " and more"), head + "…")
+
+    def test_text_without_spaces_is_cut_at_a_character(self):
+        for text in ("設定を確認する。" * 60, "see " + "a" * 400):
+            with self.subTest(text=text[:10]):
+                self.assertEqual(preview(text), text[: PREVIEW_CHARS - 1] + "…")

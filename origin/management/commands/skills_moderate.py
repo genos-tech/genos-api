@@ -33,7 +33,8 @@ public skill a version cut before the skill became public is refused: readers ou
 got it. (`--version` itself is Django's own flag.)
 
 A DECISION NEEDS A STAFF ACCOUNT (`--operator <username>`, `is_staff`, active); the bare command prints how
-many there are. With none, create one before an incident, not during it.
+many there are. With none, create one before an incident, not during it. A dry run says so too: with
+`--operator` it refuses a username the real run would refuse.
 
 Dry-run by default: a decision (or a rescan's holds) is written only with `--apply`. A takedown stops installs, team runs
 and the picker at once (every reader and every run checks the status on each request). The reason is
@@ -246,16 +247,23 @@ class Command(BaseCommand):
             if takedown
             else "restore"
         )
+        staff = get_user_model().objects.filter(is_staff=True, is_active=True)
+        operator = staff.filter(username=options["operator"]).first()
+        # Also on a dry run: found on the real run, it costs minutes of an incident.
+        if operator is None and (options["apply"] or options["operator"]):
+            raise CommandError(
+                "--operator must be the username of a staff account. "
+                f"Staff accounts that can decide: {staff.count()}."
+            )
         if not options["apply"]:
             self.stdout.write(f"Dry run: would {verb} {raw_id}. Pass --apply and --operator.")
+            if operator is not None:
+                self.stdout.write("The --operator account can decide.")
+            elif not staff.exists():
+                self.stdout.write(
+                    "No staff account exists, so --apply will be refused. Create one first."
+                )
             return
-        operator = (
-            get_user_model()
-            .objects.filter(username=options["operator"], is_staff=True, is_active=True)
-            .first()
-        )
-        if operator is None:
-            raise CommandError("--operator must be the username of a staff account.")
         try:
             skill = (
                 moderation.take_down(

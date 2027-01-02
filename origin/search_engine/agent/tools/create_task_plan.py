@@ -52,7 +52,7 @@ from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
 from origin.search_engine.agent.parity import followups_on, ignore_unless_parity, parity_on
-from origin.search_engine.agent.tools import custom_status
+from origin.search_engine.agent.tools import custom_status, shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_sizes
@@ -245,8 +245,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolError(f"Project {project_id} not found.")
 
     if str(getattr(project, "team_id", "") or "") != ctx.team_id:
-        # The words of a missing one (MIP-1531), as `create_task` does.
-        raise ToolForbidden(f"Project {project_id} not found.")
+        raise shared_write.other_team_project(project, ctx)
 
     if project_hidden_from(project, ctx.user_id):
         # A hidden project reads as a missing one to a non-member (MIP-1947).
@@ -288,8 +287,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         except TaskMaster.DoesNotExist:
             raise ToolError(f"Task {parent_id} not found.")
         if str(getattr(parent_task, "team_id", "") or "") != ctx.team_id:
-            # The words of a missing one (MIP-1531), and before the "deleted" answer.
-            raise ToolForbidden(f"Task {parent_id} not found.")
+            raise shared_write.other_team_task(parent_task, ctx)
         if task_is_gone(parent_task):
             # MIP-1621: a deleted task or a task of a soft-deleted project is a missing parent.
             raise ToolError(f"Task {parent_id} not found.")

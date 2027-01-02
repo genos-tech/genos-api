@@ -2,7 +2,8 @@
 {% block content %}不在の間の通知:
 {% for group in groups %}
 [{{ group.label }}]
-{% for item in group.items %}- {{ item.title }}{% if item.body %} — {{ item.body }}{% endif %}
+{% for item in group.items %}- {{ item.title }}{% if item.body %} — {% for line in item.body.splitlines %}{{ line }}{% if not forloop.last %}
+  {% endif %}{% endfor %}{% endif %}
   {{ item.url }}
 {% endfor %}{% endfor %}{% endblock %}
 {% block footer_note %}このメールは、Genosアカウントの通知設定が有効になっているため送信されています。{% endblock %}

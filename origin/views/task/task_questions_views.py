@@ -4,8 +4,12 @@ For the app (an Inbox card): the questions the logged-in person decides that are
 tasks they can open, due date first then oldest, at most 50. Answer shape:
 
     {"questions": [{"task_id", "display_id", "task_title", "project_id", "comment_id", "question",
-                    "options": [..], "recommendation", "due_date", "asked_by": {"id", "name"},
-                    "asked_at", "asked_via", "path"}], "count"}
+                    "options": [..], "recommendation", "recommended_option", "due_date",
+                    "asked_by": {"id", "name"}, "asked_at", "asked_via", "path"}], "count"}
+
+`recommended_option` is the option the recommendation names, or `null` when that is not certain
+(`task_questions.recommended_option`, the rule that also records a click on it as "took the
+recommendation"). The app highlights that button.
 
 `asked_via` names the app that asked (MIP-3618), as `get_task` does, or is `null` when that is not
 known: `{"kind": "oauth" | "api_key", "app"?: "claude" | "chatgpt"}`, and for the asker's own app
@@ -28,8 +32,8 @@ open, and an agent that hears the answer elsewhere records it, which removes the
 comment list, for anyone who can open the task (the decider answers, the others read). No time
 window, no 50 cap (the newest 200): every question on the task whose comment is still there.
 
-    {"questions": [{"comment_id", "question", "options", "recommendation", "due_date",
-                    "decider": {"id", "name"}, "asked_by": {"id", "name"} | null, "asked_at",
+    {"questions": [{"comment_id", "question", "options", "recommendation", "recommended_option",
+                    "due_date", "decider": {"id", "name"}, "asked_by": {"id", "name"} | null, "asked_at",
                     "state": "open" | "answered" | "closed_with_task", "can_answer",
                     "answer": {"choice", "text", "by", "where", "at", "picked_up"} | null,
                     "closed_at"?: only when closed with the task}]}
@@ -106,6 +110,7 @@ def _row(q, viewer_id: str, answered: bool = False) -> dict:
         "question": q.question,
         "options": q.options,
         "recommendation": q.recommendation,
+        "recommended_option": task_questions.recommended_option(q.options, q.recommendation),
         "due_date": q.due_date.isoformat() if q.due_date else None,
         "asked_by": (
             {"id": str(q.asked_by_id), "name": q.asked_by.username} if q.asked_by else None
@@ -170,6 +175,7 @@ def _task_row(q, task, closed: bool, may_answer: bool, viewer_id: str) -> dict:
         "question": q.question,
         "options": q.options,
         "recommendation": q.recommendation,
+        "recommended_option": task_questions.recommended_option(q.options, q.recommendation),
         "due_date": q.due_date.isoformat() if q.due_date else None,
         "decider": _who(q.decider_id, q.decider),
         "asked_by": _who(q.asked_by_id, q.asked_by),

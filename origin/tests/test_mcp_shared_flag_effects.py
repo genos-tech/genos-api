@@ -146,7 +146,9 @@ class TheCatalogSaysWhatTheFlagsAdd(AncestryBase):
         with all_off():
             for tool in mcp_tools.CATALOG:
                 self.assertEqual(mcp_tools.shared_flag_text(tool), "", tool.name)
-                self.assertEqual(mcp_tools.description_for(tool), tool.description, tool.name)
+                # Beyond the flags, a `core` tool only says which tools `core` lacks (MIP-4306).
+                own = mcp_tools._for_its_surfaces(tool, tool.description)
+                self.assertEqual(mcp_tools.description_for(tool), own, tool.name)
 
     def test_a_flag_adds_its_sentence_to_the_tool_that_returns_the_field(self):
         with engine(AGENT_FETCH_TASK_ANCHORS=True):
