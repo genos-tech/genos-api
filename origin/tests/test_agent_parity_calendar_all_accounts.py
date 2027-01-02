@@ -565,9 +565,11 @@ class McpTests(mcp_calendar_tests.CalendarMcpBase):
     def test_the_schema_and_description_say_all_while_the_flag_is_on(self):
         self._key(scope=SCOPE_READ)
         listed = self.listed()["list_calendar_events"]
+        # A `core` tool's text also says which tools `core` lacks (MIP-4306).
+        account = events_tool.FOLLOWUPS_ACCOUNT_DESCRIPTION
         self.assertEqual(
             listed["inputSchema"]["properties"]["account"]["description"],
-            events_tool.FOLLOWUPS_ACCOUNT_DESCRIPTION,
+            mcp._for_its_surfaces(mcp.BY_NAME["list_calendar_events"], account),
         )
         self.assertIn(
             events_tool.FOLLOWUPS_DESCRIPTION_ADDITION.replace("list_calendars", "list_calendars"),
