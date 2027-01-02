@@ -944,9 +944,7 @@ CREATE_TASK_PLAN = Tool(
                         "items": {"type": "STRING"},
                         "description": (
                             "Optional: the milestone's ONE assignee, as a list of one user "
-                            "UUID. Every plan task that has no assignee_id of its own is "
-                            "assigned to that person too. Send no second person: one sent "
-                            "is made a Collaborator instead."
+                            "UUID. Plan tasks with no assignee_id of their own get it too."
                         ),
                     },
                     "tags": {

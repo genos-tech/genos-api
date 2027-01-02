@@ -818,8 +818,8 @@ UPDATE_TASK = Tool(
         "move the task, and `project_id` moves it, with its sub-tasks, to "
         "another project; send only one of the three per call, and send "
         "`collaborators` and `custom_fields` apart from `project_id`. "
-        "`tags` and `collaborators` REPLACE the whole set (a milestone's "
-        "collaborators are set on its own task row); an unknown tag "
+        "`tags` and `collaborators` REPLACE the whole set (a milestone's too, on "
+        "its own task); an unknown tag "
         "name is refused. `fetch_task` first, so you don't propose a no-op."
     ),
     parameters_schema={

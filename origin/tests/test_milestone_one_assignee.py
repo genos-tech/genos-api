@@ -7,12 +7,14 @@ the reply says so. Nobody is both. The database allows one row per milestone.
 
 import importlib
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
+from django.test import override_settings
 from django.urls import reverse
 
 from origin.models.common.team_models import TeamMembers
-from origin.models.project.prj_models import ProjectMembers
+from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneAssignees
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.agent.tools.manage_milestone import MANAGE_MILESTONE
@@ -72,7 +74,7 @@ class RestTests(OneAssigneeBase):
         self.holds(milestone, self.teammate, self.member, self.guest)
         note = res.data["assigneeNote"]
         self.assertEqual(note["assigneeId"], str(self.teammate.id))
-        self.assertEqual(note["addedAsCollaboratorIds"], [str(self.member.id), str(self.guest.id)])
+        self.assertEqual(note["asCollaboratorIds"], [str(self.member.id), str(self.guest.id)])
         self.assertEqual(
             note["leftOffIds"], [str(self.elsewhere_on_team.id), str(self.outsider.id)]
         )
@@ -114,7 +116,7 @@ class RestTests(OneAssigneeBase):
         milestone = self.made(self.create(assignee_ids=[self.member.id]))
         res = self.patch(milestone, assignee_ids=[self.member.id, self.guest.id])
         self.holds(milestone, self.member, self.guest)
-        self.assertEqual(res.data["assigneeNote"]["addedAsCollaboratorIds"], [str(self.guest.id)])
+        self.assertEqual(res.data["assigneeNote"]["asCollaboratorIds"], [str(self.guest.id)])
 
     def test_the_new_assignee_leaves_the_collaborators(self):
         milestone = self.made(self.create(collaborators=[self.guest.id]))
@@ -185,7 +187,7 @@ class AiToolTests(OneAssigneeBase):
         out, milestone = self.create_by_tool(self.member, self.guest, self.elsewhere_on_team)
         self.holds(milestone, self.member, self.guest)
         self.assertEqual(out["assignee_ids"], [str(self.member.id)])
-        self.assertEqual(out["added_as_collaborator_ids"], [str(self.guest.id)])
+        self.assertEqual(out["as_collaborator_ids"], [str(self.guest.id)])
         self.assertEqual(out["left_off_ids"], [str(self.elsewhere_on_team.id)])
         self.assertIn("one assignee", out["assignee_note"])
         self.assertIn("mate2", out["assignee_note"])
@@ -231,6 +233,42 @@ class AiToolTests(OneAssigneeBase):
         self.assertEqual(out["changed_fields"], ["collaborators"])
         (said,) = [s for s in out["suggestions"] if s["kind"] == "collaborators"]
         self.assertEqual(said["user_ids"], [str(self.member.id)])
+
+
+# The AI tool moves a milestone only with this on (it ships on; the suite's settings keep it off).
+@override_settings(SEARCH_ENGINE={**settings.SEARCH_ENGINE, "AGENT_PARITY_TOOLS": True})
+class MoveTests(OneAssigneeBase):
+    def test_a_move_judges_a_collaborator_against_the_destination(self):
+        there = ProjectMaster.objects.create(
+            team=self.team,
+            project_name="There",
+            code="THR",
+            owner=self.user,
+            project_system_user=self.user,
+        )
+        for person in (self.user, self.member):
+            ProjectMembers.objects.create(team=self.team, project=there, attendee=person)
+        sent = [str(self.member.id), str(self.guest.id)]
+        for label, move in (
+            ("app", lambda m: self.patch(m, project_id=there.project_id, assignee_ids=sent).data),
+            (
+                "ai",
+                lambda m: self.tool(
+                    action="update",
+                    milestone_id=m.milestone_id,
+                    project_id=there.project_id,
+                    assignee_ids=sent,
+                ),
+            ),
+        ):
+            with self.subTest(label=label):
+                milestone = self.make()
+                sync_milestone_assignees(milestone, [str(self.member.id), str(self.guest.id)])
+                self.assertEqual(self.collaborators(milestone), {self.guest.id})
+                out = move(milestone)
+                left = out["assigneeNote"]["leftOffIds"] if label == "app" else out["left_off_ids"]
+                self.assertEqual(left, [str(self.guest.id)])
+                self.holds(milestone, self.member)
 
 
 class DatabaseTests(OneAssigneeBase):

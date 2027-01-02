@@ -133,7 +133,7 @@ class MilestonePatchTests(MilestonePeopleBase):
         # One assignee: the first. The guest is on the project, so a collaborator.
         self.assertEqual(self.assignees(milestone), {self.teammate.id})
         self.assertEqual(self.collaborators(milestone), {self.guest.id})
-        self.assertEqual(res.data["assigneeNote"]["addedAsCollaboratorIds"], [str(self.guest.id)])
+        self.assertEqual(res.data["assigneeNote"]["asCollaboratorIds"], [str(self.guest.id)])
 
     def test_someone_already_on_it_who_left_does_not_block_a_save(self):
         milestone = self.make()

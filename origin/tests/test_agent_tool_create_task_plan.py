@@ -399,7 +399,7 @@ class CreateTaskPlanAssigneeTests(CreateTaskPlanTestBase):
         milestone = MilestoneMaster.objects.get(milestone_id=out["milestone"]["milestone_id"])
         self.assertEqual([a.user_id for a in milestone.milestone_assignees.all()], [self.user2.id])
         self.assertIn("A milestone has one assignee", out["assignee_note"])
-        self.assertIn(str(self.user3.id), out["added_as_collaborator_ids"] + out["left_off_ids"])
+        self.assertIn(str(self.user3.id), out["as_collaborator_ids"] + out["left_off_ids"])
 
     def test_duplicate_milestone_assignee_still_counts_as_one(self):
         got, _ = self._plan({"assignee_ids": [str(self.user2.id), str(self.user2.id)]})

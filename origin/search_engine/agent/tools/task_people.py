@@ -70,7 +70,7 @@ def several_assignees_result(
         return {}
     return {
         "assignee_note": note["message"],
-        "added_as_collaborator_ids": note["addedAsCollaboratorIds"],
+        "as_collaborator_ids": note["asCollaboratorIds"],
         "left_off_ids": note["leftOffIds"],
     }
 

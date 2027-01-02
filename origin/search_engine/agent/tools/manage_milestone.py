@@ -600,7 +600,8 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             destination or milestone.project,
             parsed["assignee_ids"],
             reporter_id=milestone.reporter_id,
-            already=collaborating,
+            # On a move each is judged again, against the destination.
+            already=() if destination else collaborating,
         )
         wanted = {split.assignee_id} if split.assignee_id else set()
         if wanted != current:
@@ -998,9 +999,8 @@ MANAGE_MILESTONE = Tool(
         "folder_name), 'delete_folder' (milestone_folder_id; the milestones in it are NOT "
         "deleted, they become unfiled). description_markdown, tags "
         "and assignee_ids REPLACE the whole value; '' takes the milestone out of its folder / "
-        "sprint. A milestone has ONE assignee; more people are its collaborators, set with "
-        "update_task on the milestone's own task (`task_id` in the reply). Moving a milestone to "
-        "another project is not supported. Deleting a milestone is delete_milestone, not a status. "
+        "sprint. ONE assignee; more people are collaborators (update_task on its `task_id`). "
+        "Moving a milestone to another project is not supported. Deleting a milestone is delete_milestone, not a status. "
         "A call with any invalid argument changes nothing."
     ),
     parameters_schema={
@@ -1068,9 +1068,8 @@ MANAGE_MILESTONE = Tool(
                 "type": "ARRAY",
                 "items": {"type": "STRING"},
                 "description": (
-                    "The milestone's ONE assignee, as a list of one user id (get_team_members "
-                    "/ list_project_members). Replaces the current one; [] clears. Others sent "
-                    "after the first are made collaborators instead."
+                    "The ONE assignee, as a list of one user id (get_team_members / "
+                    "list_project_members). Replaces; [] clears."
                 ),
             },
             "milestone_folder_id": {

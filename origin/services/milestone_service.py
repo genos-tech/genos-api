@@ -226,6 +226,7 @@ def sync_milestone_assignees(
     capture: bool = True,
     before_collaborators: Callable[[], None] | None = None,
     report: dict | None = None,
+    moving: bool = False,
 ) -> list[str]:
     """Make the first of `assignee_ids` the milestone's assignee (`[]` clears it), and the
     others its Collaborators (`split_assignees`). The assignee is never also a Collaborator.
@@ -240,6 +241,10 @@ def sync_milestone_assignees(
     top of it and the new assignee is kept off it. `report["assignees"]` is set to the
     `AssigneeSplit`, for the reply to say what became of several people.
 
+    `moving`: the same save takes the milestone to another project (`milestone.project` is
+    already it), so someone who collaborates now is judged again: the move drops whoever cannot
+    open the task there, and the reply must not call them a Collaborator.
+
     `capture=False` (creation) says this is no change an automation rule reacts to."""
     current = [
         str(pk)
@@ -252,7 +257,7 @@ def sync_milestone_assignees(
         milestone.project,
         people,
         reporter_id=milestone.reporter_id,
-        already=collaborator_ids(milestone.task_id) if len(people) > 1 else (),
+        already=collaborator_ids(milestone.task_id) if len(people) > 1 and not moving else (),
     )
     wanted = split.assignee_id
     removed = [uid for uid in current if uid != wanted]
@@ -298,7 +303,7 @@ def assignee_split_message(split: AssigneeSplit, *, names: dict | None = None) -
 
     parts = ["A milestone has one assignee: the first person sent."]
     if split.collaborator_ids:
-        parts.append(f"Added as Collaborators: {listed(split.collaborator_ids)}.")
+        parts.append(f"The others are Collaborators: {listed(split.collaborator_ids)}.")
     if split.left_off_ids:
         parts.append(
             f"Left off: {listed(split.left_off_ids)} (only a member of the project can be a "
@@ -333,7 +338,7 @@ def assignee_note(project, split: AssigneeSplit | None, *, viewer_id) -> dict | 
         return None
     return {
         "assigneeId": split.assignee_id,
-        "addedAsCollaboratorIds": split.collaborator_ids,
+        "asCollaboratorIds": split.collaborator_ids,
         "leftOffIds": split.left_off_ids,
         "message": assignee_split_message(
             split, names=assignee_split_names(project, split, viewer_id=viewer_id)

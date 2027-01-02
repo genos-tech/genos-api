@@ -322,7 +322,11 @@ def update_milestone(
     added: list[str] = []
     if assignee_ids is not UNSET:
         added = sync_milestone_assignees(
-            milestone, assignee_ids, before_collaborators=after_sync, report=report
+            milestone,
+            assignee_ids,
+            before_collaborators=after_sync,
+            report=report,
+            moving=project_move is not None,
         )
         # The backing task shows the milestone's assignee (else its
         # reporter), and step 2 ran before the assignee was written, so it
