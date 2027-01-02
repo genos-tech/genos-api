@@ -31,7 +31,7 @@ from django.utils import timezone
 
 from origin.models.chat.unified_models import ChannelKind, Flag, MessageReminder
 from origin.models.common.inbox_models import InboxItems
-from origin.services import message_words
+from origin.services import message_words, notice_titles
 
 # Re-exported rather than defined here: the acceptance window and the
 # dead-cron canary are shared with `todo_reminders` (see
@@ -198,6 +198,14 @@ def chat_href(message) -> str:
     return f"{href}/message/{message.id}"
 
 
+def _title(sender_name: str, is_comment: bool):
+    """ "Reminder about Aoi's message", as `notice_titles.Words`."""
+    if not sender_name:
+        return notice_titles.say("reminder")
+    noun = "comment" if is_comment else "message"
+    return notice_titles.say(f"reminder_{noun}", name=sender_name)
+
+
 def _card(message, reminder) -> tuple[dict, dict]:
     """The inbox card's `(item_body, item_optionals)`.
 
@@ -212,9 +220,8 @@ def _card(message, reminder) -> tuple[dict, dict]:
     chat_name = getattr(message.channel, "title", "") or ""
     # A task comment is a message underneath, but people know it as a comment (MIP-1444).
     is_comment = task_comment_id(message) is not None
-    noun = "comment" if is_comment else "message"
     body = {
-        "title": (f"Reminder about {sender_name}'s {noun}" if sender_name else "Reminder"),
+        "title": _title(sender_name, is_comment),
         "text": preview,
     }
     optionals = {

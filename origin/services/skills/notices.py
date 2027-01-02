@@ -29,6 +29,7 @@ from django.db import transaction
 from origin.models.common.inbox_models import InboxItems
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.models.skills.skill_models import Skill, SkillInstall, SkillRunLog
+from origin.services import notice_titles
 from origin.services.skills import service
 
 logger = logging.getLogger(__name__)
@@ -56,80 +57,74 @@ DEFAULT_LOCALE = "en"
 _COPY: dict[str, dict[str, dict[str, str]]] = {
     "en": {
         HELD: {
-            "title": "Your skill /{slug} is waiting for a review",
             "what": "The automatic check flagged it, so only you can use it until an operator has looked.",
             "next": "Nothing is lost. You can keep editing it.",
         },
         FIRST_REVIEW: {
-            "title": "Your skill /{slug} is waiting for a review",
             "what": "Thanks! New public skills get a short review before they're listed in "
             "Genos Hub. We'll list it once it's checked; nothing for you to do.",
             "next": "",
         },
         HIDDEN: {
-            "title": "Your skill /{slug} was hidden after reports",
             "what": "Several people reported it, so it is hidden until an operator has looked.",
             "next": "Nothing is lost. You can keep editing it.",
         },
         TAKEN_DOWN: {
-            "title": "Your skill /{slug} was taken down",
             "what": "An operator stopped it for everybody else. You can still read and edit it.",
             "next": "You cannot share it again until an operator restores it.",
         },
         FIRST_LISTED: {
-            "title": "Your skill /{slug} is now listed in Genos Hub",
             "what": "",
             "next": "",
         },
         RESTORED: {
-            "title": "Your skill /{slug} is back",
             "what": "An operator looked at it and put it back, so people can use it again.",
             "next": "",
         },
     },
     "ja": {
         HELD: {
-            "title": "スキル /{slug} は確認待ちです",
             "what": "自動チェックで指摘があったため、運営が確認するまで利用できるのはあなただけです。",
             "next": "内容は失われません。編集は続けられます。",
         },
         FIRST_REVIEW: {
-            "title": "スキル /{slug} は確認待ちです",
             "what": "ありがとうございます。新しい公開スキルは、Genos Hub に掲載する前に短い確認を行います。"
             "確認が済み次第掲載しますので、操作は必要ありません。",
             "next": "",
         },
         HIDDEN: {
-            "title": "スキル /{slug} は報告により非表示になりました",
             "what": "複数の方から報告があったため、運営が確認するまで非表示になっています。",
             "next": "内容は失われません。編集は続けられます。",
         },
         TAKEN_DOWN: {
-            "title": "スキル /{slug} は公開停止になりました",
             "what": "運営がほかの人への提供を止めました。あなたは引き続き読んで編集できます。",
             "next": "運営が復元するまで、再び共有することはできません。",
         },
         FIRST_LISTED: {
-            "title": "スキル /{slug} が Genos Hub に掲載されました",
             "what": "",
             "next": "",
         },
         RESTORED: {
-            "title": "スキル /{slug} が復元されました",
             "what": "運営が確認して元に戻したため、再び利用できます。",
             "next": "",
         },
     },
 }
+_TITLES = {
+    HELD: "skill_held",
+    FIRST_REVIEW: "skill_held",
+    HIDDEN: "skill_hidden",
+    TAKEN_DOWN: "skill_taken_down",
+    FIRST_LISTED: "skill_listed",
+    RESTORED: "skill_restored",
+}
 _USER_COPY: dict[str, dict[str, str]] = {
     "en": {
-        "title": "The skill /{slug} was removed as harmful",
         "what": "You installed or ran this skill. Genos stopped it, and it can no longer be run.",
         "next": "Check what it created or changed for you. If you ran it in a connected AI app, "
         "also check what that app did during the run.",
     },
     "ja": {
-        "title": "スキル /{slug} は有害と判断され、停止されました",
         "what": "あなたがインストールまたは実行したことのあるスキルです。Genos が停止したため、今後は実行できません。",
         "next": "このスキルがあなたのために作成・変更した内容を確認してください。接続した AI アプリで実行した場合は、"
         "そのアプリが実行中に行った操作も確認してください。",
@@ -155,7 +150,7 @@ def _paragraph(text: str, *, bold: bool = False) -> dict:
 def compose(
     skill: Skill, event: str, user, *, first_listing: bool = False
 ) -> tuple[str, list[dict]]:
-    """`(title, item_body)` in the author's language. `first_listing`: the restore ended a first
+    """`(title, item_body)`, the body in the author's language. `first_listing`: the restore ended a first
     public version review, so the skill is listed now rather than "back"."""
     locale = locale_for(user)
     first_review = event == HELD and service.is_first_review_hold(skill)
@@ -163,8 +158,8 @@ def compose(
     if event == RESTORED and first_listing:
         key = FIRST_LISTED
     copy = _COPY[locale][key]
-    title = copy["title"].format(slug=skill.slug)
-    body = [_paragraph(title, bold=True)]
+    title = notice_titles.say(_TITLES[key], slug=skill.slug)
+    body = [_paragraph(title.in_language(locale), bold=True)]
     if copy["what"]:
         body.append(_paragraph(copy["what"]))
     reason = (skill.moderation_reason or "").strip()
@@ -267,14 +262,14 @@ def _file_harmful_now(skill_id, user_id) -> None:
     if team_id is None:
         return
     copy = _USER_COPY[locale_for(user)]
-    title = copy["title"].format(slug=skill.slug)
+    title = notice_titles.say("skill_harmful", slug=skill.slug)
     item = InboxItems.objects.create(
         team_id=team_id,
         sender=None,
         receiver=user,
         item_type=ITEM_TYPE_NOTICE,
         item_body=[
-            _paragraph(title, bold=True),
+            _paragraph(title.in_language(locale_for(user)), bold=True),
             _paragraph(copy["what"]),
             _paragraph(copy["next"]),
         ],

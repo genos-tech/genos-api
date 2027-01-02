@@ -19,7 +19,7 @@ from django.conf import settings
 from apis.request_id import describe_exception
 from origin.models.common.notification_models import NotificationPreference
 from origin.models.common.user_models import CustomUser
-from origin.services import after_save, message_words, realtime_push
+from origin.services import after_save, notice_titles, realtime_push
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     notice_links_failing_open,
@@ -99,7 +99,9 @@ def _of_rows(rows, minimal: set | None) -> list[dict]:
 
 def _has_our_words(notice) -> bool:
     """Whether the server says part of it itself, so in the reader's language."""
-    return isinstance(notice, Notice) and isinstance(notice.body, message_words.Said)
+    return isinstance(notice, Notice) and (
+        notice_titles.translatable(notice.title) or notice_titles.translatable(notice.body)
+    )
 
 
 def _languages_of(user_ids) -> dict[str, str]:
@@ -114,11 +116,9 @@ def _wire(notice: Notice | Silence, language: str | None) -> dict:
     """As a browser card shows it (`webpush_dispatch._queue_push`)."""
     if isinstance(notice, Silence):
         return {"silent": notice.reason}
-    body = notice.body
-    if isinstance(body, message_words.Said):
-        body = body.in_language(language)
+    body = notice_titles.in_language(notice.body, language)
     return {
-        "title": notice.title,
+        "title": notice_titles.in_language(notice.title, language),
         "body": under_place(notice.card_place, body),
         "url": notice.url,
         "category": notice.category,
@@ -138,9 +138,9 @@ def send_inbox_card(item, *, title: str | None, body: str) -> None:
         notice = inbox_notice(item, PUSH, title=title, body=body)
         if isinstance(notice, Silence):
             return
-        words = notice.body
-        if isinstance(words, message_words.Said):
-            words = words.in_language(_languages_of([item.receiver_id]).get(str(item.receiver_id)))
+        language = None
+        if _has_our_words(notice):
+            language = _languages_of([item.receiver_id]).get(str(item.receiver_id))
         url = notice.url
         item_team = getattr(item, "team_id", None)
         if item_team and (team_id := openable_team_id(item.receiver_id, item_team)):
@@ -154,8 +154,8 @@ def send_inbox_card(item, *, title: str | None, body: str) -> None:
                 "id": uuid.uuid4().hex,
                 "apps": [EVERY_PAGE],
                 "tag": f"inbox:{item.item_id}",
-                "title": notice.title,
-                "body": words,
+                "title": notice_titles.in_language(notice.title, language),
+                "body": notice_titles.in_language(notice.body, language),
                 "url": url,
                 "icon": _avatar_url(getattr(item, "sender", None)),
                 "messageId": None,

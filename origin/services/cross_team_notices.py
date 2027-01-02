@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 
 from origin.serializers.common.inbox_serializers import sender_keys
-from origin.services import block_effects, inbox_via
+from origin.services import block_effects, inbox_via, notice_titles
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,12 @@ OBJECT_LABELS = {
     "project": "project",
     "note_folder": "note folder",
 }
+
+
+def _thing(object_type: str, otherwise: str):
+    """What was shared, when it has no name."""
+    kind = object_type if object_type in OBJECT_LABELS else otherwise
+    return notice_titles.say(f"thing_{kind}")
 
 
 def _paragraph(content: list[dict]) -> dict:
@@ -288,7 +294,9 @@ def notify_connection_answer(conn, responder, accepted: bool):
             ),
         ],
         optionals={"kind": "team_connection_answer", "connection_id": str(conn.id)},
-        push_title=f"{other_name}{verb}",
+        push_title=notice_titles.say(
+            "connection_accepted" if accepted else "connection_declined", team=other_name
+        ),
     )
 
 
@@ -335,7 +343,11 @@ def notify_share_answer(grant, responder, accepted: bool):
             "object_type": grant.object_type,
             "object_id": grant.object_id,
         },
-        push_title=f"{guest_name}{verb}{object_name or label} you shared",
+        push_title=notice_titles.say(
+            "share_accepted" if accepted else "share_declined",
+            team=guest_name,
+            thing=object_name or _thing(grant.object_type, "item"),
+        ),
     )
 
 
@@ -373,8 +385,9 @@ def notify_share_offer(grant, actor):
             "object_name": object_name,
             "owner_team_name": owner_team_name,
         },
-        push_title=(
-            f"{owner_team_name} shared "
-            f"{object_name or OBJECT_LABELS.get(grant.object_type, 'something')} with your team"
+        push_title=notice_titles.say(
+            "shared_with_you",
+            team=owner_team_name,
+            thing=object_name or _thing(grant.object_type, "something"),
         ),
     )

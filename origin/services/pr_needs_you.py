@@ -58,7 +58,7 @@ from origin.models.common.inbox_models import InboxItems
 from origin.models.common.user_models import ConnectedAccount
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
-from origin.services import realtime_push, unified_writer
+from origin.services import notice_titles, realtime_push, unified_writer
 from origin.services.inbox_rows import update_inbox_rows
 from origin.services.pr_merge_comment import _chip_resolver, _paragraph, _plain, _pr_label
 from origin.services.task_comment_ids import next_task_comment_id
@@ -211,12 +211,18 @@ def write_pr_notice(
             "pr_label": pr_label,
             **(extra or {}),
         }
+        # So that the push and the email say the title in the reader's language (MIP-4128).
+        if spec := getattr(title, "spec", None):
+            optionals["titleWords"] = spec
         item = InboxItems.objects.create(
             team_id=current.team_id,
             sender=None,
             receiver=receiver,
             item_type=0,
-            item_body={"title": title, "text": text.replace("{display_id}", current.display_id)},
+            item_body={
+                "title": str(title),
+                "text": text.replace("{display_id}", current.display_id),
+            },
             item_optionals=optionals,
             request_status="",
             is_read=False,
@@ -294,7 +300,7 @@ def notify_review_requested(
             f"**Genos** (automatic note): review of [{label}]({pr_url}){shown} was requested from "
             f"{login}."
         ),
-        title="Review requested",
+        title=notice_titles.say("pr_review_requested"),
         text=f"{label}{shown}: your review was requested ({{display_id}}).",
         kind=KIND_REVIEW_REQUESTED,
         pr_url=pr_url,
@@ -366,22 +372,22 @@ def notify_author(
     note = "**Genos** (automatic note): "
     notice = {
         KIND_CHANGES_REQUESTED: (
-            "Changes requested",
+            notice_titles.say("pr_changes_requested"),
             f"{note}{actor} requested changes on {link}.",
             f"{label}{shown}: changes were requested ({{display_id}}).",
         ),
         KIND_APPROVED: (
-            "PR approved",
+            notice_titles.say("pr_approved"),
             f"{note}{actor} approved {link}.",
             f"{label}{shown}: approved ({{display_id}}).",
         ),
         KIND_CI_FAILING: (
-            "CI failing",
+            notice_titles.say("pr_ci_failing"),
             f"{note}CI failed on {link}{detail}.",
             f"{label}{shown}: CI is failing ({{display_id}}).",
         ),
         KIND_READY: (
-            "Ready to merge",
+            notice_titles.say("pr_ready"),
             f"{note}{link} is approved and CI is green: ready to merge.",
             f"{label}{shown}: approved and CI is green ({{display_id}}).",
         ),

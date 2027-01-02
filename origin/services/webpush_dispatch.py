@@ -37,7 +37,7 @@ from origin.services import (
     app_push_devices,
     block_effects,
     linked_app,
-    message_words,
+    notice_titles,
     presence,
     push_replies,
     push_rings,
@@ -110,10 +110,13 @@ APP_CARD_CATEGORIES = frozenset({"reactions", "inbox", "agent_run_done"})
 
 def _in_language_of(user_id, words: str) -> str:
     """`words` in the account's language, when they are ours to say."""
-    if not isinstance(words, message_words.Said):
+    if not notice_titles.translatable(words):
         return words
-    language = CustomUser.objects.filter(pk=user_id).values_list("language", flat=True).first()
-    return words.in_language(language)
+    return words.in_language(_language_of(user_id))
+
+
+def _language_of(user_id) -> str | None:
+    return CustomUser.objects.filter(pk=user_id).values_list("language", flat=True).first()
 
 
 def push_configured() -> bool:
@@ -340,11 +343,15 @@ def _queue_push(
     # unavailable; the client then increments locally.
     count = badges.of if badges is not None else unread_badge_total
     badge_count = count(recipient_id, team_id=team_id) if subs else None
+    # A browser says no language: the account's, read once. A phone has its own
+    # (`_queue_app_pushes`).
+    language = None
+    if (subs or apps) and (notice_titles.translatable(title) or notice_titles.translatable(body)):
+        language = _language_of(recipient_id)
     mark = APP_MARKS.get(app_family) if isinstance(app_family, str) else None
     payload = {
-        "title": title,
-        # A browser says no language: the account's. A phone has its own (`_queue_app_pushes`).
-        "body": under_place(card_place, _in_language_of(recipient_id, body))
+        "title": notice_titles.in_language(title, language),
+        "body": under_place(card_place, notice_titles.in_language(body, language))
         if subs or apps
         else body,
         "url": url,
@@ -481,7 +488,11 @@ def _queue_app_pushes(
                 subtitle=_with_team(subtitle, team_name if phone.pk in elsewhere else ""),
                 team_id=team_id,
                 reply=push_replies.offer(phone, message) if answerable else None,
-                **{**words, "body": _on_phone(phone, words["body"])},
+                **{
+                    **words,
+                    "title": notice_titles.in_language(words["title"], phone.language),
+                    "body": notice_titles.in_language(words["body"], phone.language),
+                },
             )
             payload, collapse_id = compose_it()
             call = _ring_of(phone, ring, words["url"], compose_it) if ring else None
@@ -499,10 +510,6 @@ def _queue_app_pushes(
             collapse_id=collapse_id,
             **({"ttl": ttl} if ttl else {}),
         )
-
-
-def _on_phone(phone, words: str) -> str:
-    return words.in_language(phone.language) if isinstance(words, message_words.Said) else words
 
 
 # A page hears the messages and the huddles of every chat of the person, whichever team it has
@@ -906,6 +913,7 @@ def schedule_push_to_user(
     if not recipient_id:
         return
     rid = str(recipient_id)
+    title = notice_titles.fixed(title)
     actor = copy.copy(actor)  # read later, on the pool
     resolved_tag = tag or f"{category}:{rid}"
 

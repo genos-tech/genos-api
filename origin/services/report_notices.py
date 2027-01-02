@@ -33,6 +33,7 @@ from origin.models.common.content_report_models import (
 from origin.models.common.inbox_models import ITEM_TYPE_CONTENT_REPORT, InboxItems
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
+from origin.services import notice_titles
 from origin.services.contact_form import support_address
 from origin.services.inbox_rows import update_inbox_rows
 from origin.services.user_time import reported_zone
@@ -48,39 +49,27 @@ _NOTICE = 0
 _WITHDRAWN = "withdrawn"
 
 # English and Japanese; every other language reads the English one.
+#: What was reported, as a title names it (`notice_titles`).
 _ITEMS = {
-    "en": {
-        ReportKind.MESSAGE: "a message",
-        ReportKind.TASK_COMMENT: "a comment",
-        ReportKind.TASK_BODY_COMMENT: "a comment",
-        ReportKind.NOTE: "a note",
-        ReportKind.NOTE_COMMENT: "a comment",
-        ReportKind.PERSON: "a person",
-        ReportKind.ASSISTANT_ANSWER: "an answer from Genos",
-    },
-    "ja": {
-        ReportKind.MESSAGE: "メッセージ",
-        ReportKind.TASK_COMMENT: "コメント",
-        ReportKind.TASK_BODY_COMMENT: "コメント",
-        ReportKind.NOTE: "ノート",
-        ReportKind.NOTE_COMMENT: "コメント",
-        ReportKind.PERSON: "ユーザー",
-        ReportKind.ASSISTANT_ANSWER: "Genos の回答",
-    },
+    ReportKind.MESSAGE: "reported_message",
+    ReportKind.TASK_COMMENT: "reported_comment",
+    ReportKind.TASK_BODY_COMMENT: "reported_comment",
+    ReportKind.NOTE: "reported_note",
+    ReportKind.NOTE_COMMENT: "reported_comment",
+    ReportKind.PERSON: "reported_person",
+    ReportKind.ASSISTANT_ANSWER: "reported_answer",
 }
+_DELETED_TITLES = {
+    ReportKind.MESSAGE: "deleted_message",
+    ReportKind.TASK_COMMENT: "deleted_comment",
+    ReportKind.TASK_BODY_COMMENT: "deleted_comment",
+    ReportKind.NOTE: "deleted_note",
+    ReportKind.NOTE_COMMENT: "deleted_comment",
+}
+#: The line under "Somebody reported ...", in the Inbox.
 _REQUEST = {
-    "en": (
-        "Somebody reported {item}",
-        "Please look at it within 24 hours. After that, Genos support looks at it too.",
-    ),
-    "ja": (
-        "{item}が通報されました",
-        "24時間以内に確認してください。それを過ぎると、Genos サポートも確認します。",
-    ),
-}
-_RESULT_TITLE = {
-    "en": "Your report of {item} was answered",
-    "ja": "{item}の通報に回答がありました",
+    "en": "Please look at it within 24 hours. After that, Genos support looks at it too.",
+    "ja": "24時間以内に確認してください。それを過ぎると、Genos サポートも確認します。",
 }
 _RESULT = {
     "en": {
@@ -96,13 +85,6 @@ _RESULT = {
 }
 _DELETED = {
     "en": {
-        "titles": {
-            ReportKind.MESSAGE: "Your message was deleted",
-            ReportKind.TASK_COMMENT: "Your comment was deleted",
-            ReportKind.TASK_BODY_COMMENT: "Your comment was deleted",
-            ReportKind.NOTE: "Your note was deleted",
-            ReportKind.NOTE_COMMENT: "Your comment was deleted",
-        },
         "named": "Its title was “{title}”.",
         "when": "You wrote it on {when}.",
         "when_team": "You wrote it on {when} in the team “{team}”.",
@@ -112,13 +94,6 @@ _DELETED = {
         "object": "Do you think this is wrong? Write to {email}, and a person will look at it again.",
     },
     "ja": {
-        "titles": {
-            ReportKind.MESSAGE: "あなたのメッセージは削除されました",
-            ReportKind.TASK_COMMENT: "あなたのコメントは削除されました",
-            ReportKind.TASK_BODY_COMMENT: "あなたのコメントは削除されました",
-            ReportKind.NOTE: "あなたのノートは削除されました",
-            ReportKind.NOTE_COMMENT: "あなたのコメントは削除されました",
-        },
         "named": "タイトル：「{title}」",
         "when": "{when}に書かれたものです。",
         "when_team": "{when}にチーム「{team}」で書かれたものです。",
@@ -151,7 +126,7 @@ _MAX_TITLE = 120
 
 def language_of(user) -> str:
     language = (user.language or "").strip().lower().split("-")[0]
-    return language if language in _ITEMS else "en"
+    return language if language in _REQUEST else "en"
 
 
 def paragraph(text: str, *, bold: bool = False) -> dict:
@@ -163,7 +138,9 @@ def paragraph(text: str, *, bold: bool = False) -> dict:
     }
 
 
-def write_row(*, receiver, team_id, title: str, lines: Iterable[str], **fields) -> InboxItems:
+def write_row(
+    *, receiver, team_id, title, language: str, lines: Iterable[str], **fields
+) -> InboxItems:
     """One Inbox row from Genos, with its push and email after the commit."""
     # Imported here, as in `request_notices`: the push dispatcher reaches back to the services.
     from origin.services.webpush_dispatch import schedule_push_for_inbox_item
@@ -172,7 +149,10 @@ def write_row(*, receiver, team_id, title: str, lines: Iterable[str], **fields) 
         team_id=team_id,
         sender=None,
         receiver=receiver,
-        item_body=[paragraph(title, bold=True), *(paragraph(line) for line in lines)],
+        item_body=[
+            paragraph(notice_titles.in_language(title, language), bold=True),
+            *(paragraph(line) for line in lines),
+        ],
         **fields,
     )
     schedule_push_for_inbox_item(item, title=title)
@@ -194,12 +174,12 @@ def ask_managers(report: ContentReport, manager_ids: Iterable) -> int:
     wanted -= set(_requests(report).values_list("receiver_id", flat=True))
     for receiver in CustomUser.objects.filter(pk__in=wanted, is_deleted=False).order_by("pk"):
         language = language_of(receiver)
-        title, line = _REQUEST[language]
         write_row(
             receiver=receiver,
             team_id=report.team_id,
-            title=title.format(item=_ITEMS[language][report.kind]),
-            lines=[line],
+            title=notice_titles.say("report_request", item=notice_titles.say(_ITEMS[report.kind])),
+            language=language,
+            lines=[_REQUEST[language]],
             item_type=ITEM_TYPE_CONTENT_REPORT,
             item_optionals={"kind": REQUEST_KIND, "report_id": str(report.pk)},
             request_status="pending",
@@ -264,7 +244,8 @@ def tell_reporter(report: ContentReport) -> None:
     write_row(
         receiver=reporter,
         team_id=team_id,
-        title=_RESULT_TITLE[language].format(item=_ITEMS[language][report.kind]),
+        title=notice_titles.say("report_answered", item=notice_titles.say(_ITEMS[report.kind])),
+        language=language,
         lines=[_RESULT[language][report.outcome]],
         item_type=_NOTICE,
         item_optionals={
@@ -330,7 +311,8 @@ def tell_author(report: ContentReport, *, by_support: bool) -> bool:
     write_row(
         receiver=author,
         team_id=team_id,
-        title=words["titles"][report.kind],
+        title=notice_titles.say(_DELETED_TITLES[report.kind]),
+        language=language,
         lines=lines,
         item_type=_NOTICE,
         item_optionals={

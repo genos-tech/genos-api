@@ -96,7 +96,7 @@ def enqueue_email_for_activities(activities) -> None:
                 EmailNotificationEvent(
                     user_id=recipient_id,
                     category=notice.category,
-                    title=notice.title,
+                    title=_in_language_of(recipient_id, notice.title),
                     body=under_place(
                         notice.card_place, _in_language_of(recipient_id, notice.body) or ""
                     ),
@@ -133,7 +133,7 @@ def enqueue_email_for_inbox_item(item, *, title: str | None = None) -> None:
         EmailNotificationEvent.objects.create(
             user_id=recipient_id,
             category=notice.category,
-            title=notice.title,
+            title=_in_language_of(recipient_id, notice.title),
             body=notice.body,
             url=notice.url,
             actor_name="Genos" if own else (sender_name if item.sender_id else ""),
@@ -159,7 +159,7 @@ def enqueue_email_to_user(*, recipient_id, category, title, url) -> None:
         EmailNotificationEvent.objects.create(
             user_id=rid,
             category=category,
-            title=title,
+            title=_in_language_of(rid, title),
             body="",
             url=url or "",
         )
@@ -191,7 +191,7 @@ def enqueue_email_for_message(message, recipient_ids) -> None:
                     id=_message_row_id(message.pk, rid),
                     user_id=rid,
                     category=notice.category,
-                    title=notice.title,
+                    title=_in_language_of(rid, notice.title),
                     body=_in_language_of(rid, notice.body),
                     url=notice.url,
                     actor_name=sender_name,

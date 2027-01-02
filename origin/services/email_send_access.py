@@ -35,7 +35,7 @@ from typing import Any
 from origin.models.chat.unified_models import ActivityType, Channel
 from origin.models.common.notification_models import EmailNotificationEvent
 from origin.models.task.task_models import TaskMaster
-from origin.services import block_effects
+from origin.services import block_effects, notice_titles
 from origin.services.activity_minimal_card import (
     is_comment_row,
     minimal_title,
@@ -73,7 +73,12 @@ def _is_minimal_card(row: EmailNotificationEvent) -> bool:
         # A mention in a chat message is written for the chat's members: the chat decides.
         and (act.surface_type is not None or is_comment_row(act))
         and row.url == minimal_url(act.surface_type)
-        and row.title == minimal_title(row.actor_name, act.surface_type)
+        # Said in the reader's language when the row was written, whichever that was then.
+        and row.title
+        in {
+            notice_titles.in_language(minimal_title(row.actor_name, act.surface_type), language)
+            for language in notice_titles.LANGUAGES
+        }
     )
 
 

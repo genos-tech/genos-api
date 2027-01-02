@@ -8,7 +8,7 @@ the same words (MIP-3617).
 from __future__ import annotations
 
 from origin.models.common.inbox_models import InboxItems
-from origin.services import block_effects, inbox_via
+from origin.services import block_effects, inbox_via, notice_titles
 from origin.views.utils.inbox_approval import (
     JOIN_GM_REQUEST,
     JOIN_PROJECT_REQUEST,
@@ -25,10 +25,10 @@ _APPROVED = {
 }
 # The title of the approval's push and email: the one that is sent (MIP-3651).
 _APPROVED_TITLE = {
-    JOIN_TEAM_REQUEST: "Your request to join {name} was approved",
-    JOIN_PROJECT_REQUEST: "Your request to join {name} was approved",
-    JOIN_GM_REQUEST: "Your request to join {name} was approved",
-    NOTE_ACCESS_REQUEST: "Your request to access {name} was approved",
+    JOIN_TEAM_REQUEST: "approved_join",
+    JOIN_PROJECT_REQUEST: "approved_join",
+    JOIN_GM_REQUEST: "approved_join",
+    NOTE_ACCESS_REQUEST: "approved_note",
 }
 _REJECTED = {
     JOIN_TEAM_REQUEST: "Request has been rejected to join the team.",
@@ -73,7 +73,7 @@ def tell_approved(item: InboxItems, answered_by, name: str, optionals: dict | No
     lead = {"text": _APPROVED[item.item_type], "type": "text", "styles": {}}
     named = {"text": name, "type": "text", "styles": {"bold": True, "textColor": "pink"}}
     # One line, and short: it is an email subject too.
-    title = _APPROVED_TITLE[item.item_type].format(name=" ".join(name.split())[:200])
+    title = notice_titles.say(_APPROVED_TITLE[item.item_type], name=" ".join(name.split())[:200])
     _write(item, answered_by, _paragraph(lead, named), optionals, title)
 
 

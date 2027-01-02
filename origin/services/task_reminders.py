@@ -24,6 +24,7 @@ from django.utils import timezone
 from origin.models.common.inbox_models import InboxItems
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_reminder_models import TaskReminder
+from origin.services import notice_titles
 from origin.services.reminder_window import (  # noqa: F401 - re-exported for the views
     ReminderWindowError,
     validate_remind_at,
@@ -104,7 +105,7 @@ def _card(task, reminder) -> tuple[dict, dict]:
     else:
         href = f"/workspace/tasks/project/{task.project_id}/task/{task.task_id}"
     body = {
-        "title": "Reminder for this milestone" if task.is_milestone else "Reminder about your task",
+        "title": notice_titles.say("reminder_milestone" if task.is_milestone else "reminder_task"),
         "text": preview,
     }
     optionals = {

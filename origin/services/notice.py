@@ -33,7 +33,7 @@ from origin.models.common.inbox_models import (
     ACTIVITY_INBOX_ITEM_TYPES,
     ITEM_TYPE_GENOS_REPORT,
 )
-from origin.services import message_words
+from origin.services import message_words, notice_titles
 from origin.services.activity_minimal_card import NoticeLink, minimal_title, minimal_url
 from origin.services.direct_chat_membership import openable_team_id
 from origin.services.email_gating import should_email
@@ -159,7 +159,7 @@ def inbox_notice(
 ) -> Notice | Silence:
     """What the receiver of an Inbox item is told. `title` replaces the one written for its kind
     (the group chat join approval), `body` the push card's second line."""
-    sender_name = getattr(item.sender, "username", None) or "Someone"
+    sender_name = getattr(item.sender, "username", None) or notice_titles.say("someone")
     own = genos_inbox_lines(item)
     notice = Notice(
         category="inbox",
@@ -183,11 +183,13 @@ def message_notice(message) -> Notice:
     """The words of a plain (non-mention) message, the same for every member of its chat; who of
     them is told is `member_told`."""
     channel = message.channel
-    sender_name = getattr(message.sender, "username", None) or "Someone"
+    sender_name = getattr(message.sender, "username", None) or notice_titles.say("someone")
     if channel.kind == ChannelKind.DM:
         title = sender_name
+    elif chat := getattr(channel, "title", ""):
+        title = notice_titles.say("in_chat", actor=sender_name, chat=chat)
     else:
-        title = f"{sender_name} in {getattr(channel, 'title', '') or 'a chat'}"
+        title = notice_titles.say("in_a_chat", actor=sender_name)
     return Notice(
         category="chats",
         title=title,
@@ -290,8 +292,8 @@ def actor_name_of(act) -> str:
     the owner themselves "Ken mentioned you" is wrong: the app did it (MIP-4120). Everybody else
     reads the person, with the app's mark beside it."""
     if _is_own(act) and _by_ai_app(act):
-        return APP_NAMES.get(_app_family(act) or "", "Your AI app")
-    return getattr(act.actor, "username", None) or "Someone"
+        return APP_NAMES.get(_app_family(act) or "") or notice_titles.say("your_ai_app")
+    return getattr(act.actor, "username", None) or notice_titles.say("someone")
 
 
 def _is_typed_to_self(act) -> bool:
@@ -420,8 +422,8 @@ def _where_mentioned(act) -> str:
         if name := " ".join(value.split()) if isinstance(value, str) else "":
             return _truncate(name)
     if meta.get("isComment"):
-        return "In a comment"
-    return "In a task" if act.surface_type == SURFACE_TASK_BODY else "In a note"
+        return notice_titles.say("in_comment")
+    return notice_titles.say("in_task" if act.surface_type == SURFACE_TASK_BODY else "in_note")
 
 
 def _chat_mention_switch(message) -> str:
@@ -460,26 +462,29 @@ def _full_push_spec(act) -> dict | None:
         # switch per action (MIP-1452); the title says which app, the body names the
         # first item.
         from origin.services.ai_app_switches import key_for  # noqa: PLC0415
-        from origin.services.mcp_notice import push_title  # noqa: PLC0415
 
         meta = act.meta or {}
         items = meta.get("items") or []
         # An official app by its short name: "Claude Code (plugin:genos:genos)" filled the line
         # before it said what happened. The Activity feed has the connection's own name.
-        app = APP_NAMES.get(_app_family(act) or "") or meta.get("app") or "Your AI app"
+        app = (
+            APP_NAMES.get(_app_family(act) or "")
+            or meta.get("app")
+            or notice_titles.say("your_ai_app")
+        )
         # A bulk change (10+) is pushed under the group's own category, not its action's switch
         # (which starts off): the row exists only if the member did not turn that switch off.
         category = "ai_app" if meta.get("bulk") else key_for(meta.get("verb"), meta.get("kind"))
         return {
             "category": category or "ai_app",
-            "title": push_title(meta, app),
+            "title": notice_titles.ai_app(app, meta),
             "body": _truncate((items[0].get("title") if items else "") or ""),
             "url": meta.get("url") or "/workspace",
         }
 
     if atype == ActivityType.REACTION:
         emoji = reaction_by_name((act.meta or {}).get("emoji", ""))
-        title = f"{actor_name} reacted {emoji}".strip()
+        title = notice_titles.say("reacted", actor=actor_name, emoji=emoji)
         return {"category": "reactions", "title": title, "body": body, "url": chat_url}
 
     if atype == ActivityType.THREAD_REPLY:
@@ -489,7 +494,11 @@ def _full_push_spec(act) -> dict | None:
         if channel is None and (act.meta or {}).get("taskClosed"):
             meta = act.meta or {}
             # No person behind it (a merged pull request, another automation): Genos (MIP-3901).
-            title = f"{actor_name if act.actor_id else 'Genos'} closed a task"
+            title = (
+                notice_titles.say("closed_task", actor=actor_name)
+                if act.actor_id
+                else notice_titles.say("closed_task_genos")
+            )
             label = " ".join(
                 str(part) for part in (meta.get("displayId"), meta.get("firstLineContent")) if part
             )
@@ -516,7 +525,7 @@ def _full_push_spec(act) -> dict | None:
             return {
                 "category": "comments",
                 "direct": True,
-                "title": f"{actor_name} commented",
+                "title": notice_titles.say("commented", actor=actor_name),
                 "body": body,
                 "url": url,
             }
@@ -525,14 +534,14 @@ def _full_push_spec(act) -> dict | None:
             return {
                 "category": "task_comments",
                 "direct": True,
-                "title": f"{actor_name} commented on a task",
+                "title": notice_titles.say("commented_on_task", actor=actor_name),
                 "body": body,
                 "url": chat_url,
             }
         return {
             "category": "thread_replies",
             "direct": True,
-            "title": f"{actor_name} replied in a thread",
+            "title": notice_titles.say("replied", actor=actor_name),
             "body": body,
             "url": chat_url,
         }
@@ -546,7 +555,7 @@ def _full_push_spec(act) -> dict | None:
                 "category": "mention_task",
                 "direct": True,
                 "switch": _SURFACE_MENTION_SWITCH[st],
-                "title": f"{actor_name} mentioned you",
+                "title": notice_titles.say("mentioned", actor=actor_name),
                 "body": _where_mentioned(act),
                 "url": _task_url(act.meta) if st == SURFACE_TASK_BODY else _note_url(act.meta, st),
             }
@@ -555,7 +564,7 @@ def _full_push_spec(act) -> dict | None:
                 "category": "mention_note",
                 "direct": True,
                 "switch": _SURFACE_MENTION_SWITCH[st],
-                "title": f"{actor_name} mentioned you",
+                "title": notice_titles.say("mentioned", actor=actor_name),
                 "body": _where_mentioned(act),
                 "url": _note_url(act.meta, st),
             }
@@ -566,9 +575,9 @@ def _full_push_spec(act) -> dict | None:
                 "category": "mention_chat",
                 "switch": "mention_chat",
                 # A project rule moved the task (MIP-2500): nobody assigned anything.
-                "title": "A rule moved your task"
+                "title": notice_titles.say("rule_moved")
                 if (act.meta or {}).get("ruleMove")
-                else f"{actor_name} assigned you a task",
+                else notice_titles.say("assigned", actor=actor_name),
                 "body": body,
                 "url": chat_url,
             }
@@ -578,7 +587,7 @@ def _full_push_spec(act) -> dict | None:
             "category": "mention_chat",
             "direct": True,
             "switch": _chat_mention_switch(act.message),
-            "title": f"{actor_name} mentioned you",
+            "title": notice_titles.say("mentioned", actor=actor_name),
             "body": body,
             "url": chat_url,
             # The title does not say where: every channel shows the chat's name under it.
@@ -609,6 +618,9 @@ def genos_inbox_lines(item) -> tuple[str, str] | None:
     if not title:
         return None
     text = body.get("text")
+    optionals = getattr(item, "item_optionals", None)
+    if isinstance(optionals, dict):
+        title = notice_titles.stored(optionals.get("titleWords"), title)
     return title, _truncate(" ".join(text.split()) if isinstance(text, str) else "")
 
 
@@ -623,11 +635,11 @@ def _inbox_title(item, sender_name: str) -> str:
     if own:
         return own[0]
     titles = {
-        0: f"{sender_name} sent you a message",
-        1: f"{sender_name} asked to join your team",
-        2: f"{sender_name} asked to join your project",
-        3: f"{sender_name} asked to join your group chat",
-        4: f"{sender_name} requested access to your note",
+        0: "sent_message",
+        1: "join_team",
+        2: "join_project",
+        3: "join_group",
+        4: "note_access",
     }
     if item.item_type == ITEM_TYPE_GENOS_REPORT:
         # A schedule's report (MIP-1149): the report's own headline, not "New inbox item".
@@ -635,8 +647,10 @@ def _inbox_title(item, sender_name: str) -> str:
         headline = body.get("title")
         if isinstance(headline, str) and headline.strip():
             return headline.strip()[:200]
-        return "Your Genos report"
-    return titles.get(item.item_type, "New inbox item")
+        return notice_titles.say("genos_report")
+    if key := titles.get(item.item_type):
+        return notice_titles.say(key, actor=sender_name)
+    return notice_titles.say("new_item")
 
 
 # The email panel has four mention switches (genos-frontend `emailCategories.ts`): the category a
@@ -669,10 +683,10 @@ def _email_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = No
         # The member's own AI app's doings are in-app and push only (MIP-1432).
         return None
     if act.activity_type == ActivityType.TASK_ASSIGN:
-        actor_name = getattr(act.actor, "username", None) or "Someone"
+        actor_name = getattr(act.actor, "username", None) or notice_titles.say("someone")
         return {
             "category": "task_assign",
-            "title": f"{actor_name} assigned you a task",
+            "title": notice_titles.say("assigned", actor=actor_name),
             "body": (act.meta or {}).get("displayId", ""),
             "url": _task_url(act.meta),
         }

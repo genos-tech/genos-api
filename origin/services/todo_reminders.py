@@ -43,7 +43,7 @@ from django.utils import timezone
 
 from origin.models.chat.todo_models import ToDoItemReminder
 from origin.models.common.inbox_models import InboxItems
-from origin.services import todo_push
+from origin.services import notice_titles, todo_push
 from origin.services.reminder_window import (  # noqa: F401 — re-exported for the views
     MAX_HORIZON,
     PAST_TOLERANCE,
@@ -201,7 +201,7 @@ def _card(item, reminder) -> tuple[dict, dict]:
     reads in Japanese.
     """
     preview = _truncate(item.title)
-    body = {"title": "Reminder about your to-do", "text": preview}
+    body = {"title": notice_titles.say("reminder_todo"), "text": preview}
     optionals = {
         "kind": REMINDER_KIND,
         "reminder_id": str(reminder.id),

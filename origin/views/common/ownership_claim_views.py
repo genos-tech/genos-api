@@ -18,7 +18,7 @@ from origin.models.common.inbox_models import InboxItems
 from origin.models.common.security_event_models import SecurityAction
 from origin.models.common.team_models import TeamMaster, TeamMembers
 from origin.serializers.common.inbox_serializers import sender_keys
-from origin.services import change_feed
+from origin.services import change_feed, notice_titles
 from origin.services.member_roles import EDITOR, resolve_team_role
 from origin.services.ownership_claim import (
     CLAIM_RESPONSE_DAYS,
@@ -68,7 +68,7 @@ def _tell(recipient_id, title, team, event) -> None:
         sender=None,
         receiver_id=recipient_id,
         item_type=0,
-        item_body={"title": title, "text": ""},
+        item_body={"title": str(title), "text": ""},
         item_optionals={"kind": "ownership", "event": event},
         request_status="",
     )
@@ -158,8 +158,11 @@ class TeamOwnershipClaimRequestView(AuthenticatedAPIView):
         )
         _notify(
             team.owner_id,
-            f"{request.user.username or 'A team editor'} is requesting ownership of "
-            f"{team.team_name}",
+            notice_titles.say(
+                "ownership_asked",
+                actor=request.user.username or notice_titles.say("team_editor"),
+                team=team.team_name,
+            ),
             team.team_id,
             item,
         )
@@ -326,12 +329,12 @@ class TeamOwnershipClaimRespondView(AuthenticatedAPIView):
                     request.user.id,
                 )
                 told, event = (
-                    f"Your ownership request for {team.team_name} was declined",
+                    notice_titles.say("ownership_declined", team=team.team_name),
                     "declined",
                 )
             else:
                 claimant_id = item.sender_id
-                told, event = f"You are now the owner of {team.team_name}", "granted"
+                told, event = notice_titles.say("ownership_given", team=team.team_name), "granted"
                 _transfer(
                     team, claimant_id, previous_owner_id=request.user.id, via="claim_approved"
                 )
@@ -443,7 +446,7 @@ class TeamOwnershipClaimFinalizeView(AuthenticatedAPIView):
             for member_id in member_ids:
                 _tell(
                     member_id,
-                    f"Ownership of {team.team_name} was transferred to a team editor",
+                    notice_titles.say("ownership_taken", team=team.team_name),
                     team,
                     "transferred",
                 )

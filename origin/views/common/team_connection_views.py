@@ -35,6 +35,7 @@ from origin.models.common.team_models import (
     TeamMaster,
 )
 from origin.models.common.user_models import CustomUser
+from origin.services import notice_titles
 from origin.services.cross_team_notices import (
     ITEM_TYPE_EXTERNAL_SHARE,
     ITEM_TYPE_TEAM_CONNECTION,
@@ -194,7 +195,7 @@ class TeamConnectionView(AuthenticatedAPIView):
                 "requesting_team_id": str(team_id),
                 "requesting_team_name": _team_name(team_id),
             },
-            push_title=f"{_team_name(team_id)} would like to connect with your team",
+            push_title=notice_titles.say("connection_request", team=_team_name(team_id)),
         )
         return Response(
             _connection_payload(conn, team_id),

@@ -56,6 +56,7 @@ from django.db.models import Case, F, Q, When, Window
 from django.db.models.functions import RowNumber
 
 from origin.models.chat.unified_models import Activity, ActivityType, Channel, ChannelKind, Message
+from origin.services import notice_titles
 from origin.services.v3_activity import (
     SURFACE_CHAT_NOTE,
     SURFACE_PERSONAL_NOTE,
@@ -87,7 +88,8 @@ _KEPT_META = ("tsSent", "isComment", "via", "quiet")
 
 def minimal_title(actor_name: str | None, surface_type: int | None = None) -> str:
     what = "note" if surface_type in NOTE_SURFACES else "task"
-    return f"{actor_name or 'Someone'} mentioned you in a {what} you can't open"
+    name = notice_titles.actor(actor_name or "Someone")
+    return notice_titles.say(f"mentioned_hidden_{what}", actor=name)
 
 
 def minimal_url(surface_type: int | None) -> str:
