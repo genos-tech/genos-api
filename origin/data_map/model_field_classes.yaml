@@ -170,6 +170,20 @@ origin.TaskQuestion:
   picked_up_app: none
   asked_session: none
   session_got_at: none
+origin.TaskAiAsk:
+  id: none
+  team: none
+  task: none
+  comment_id: none
+  asker: none
+  text: content
+  asked_at: none
+  seen_at: none
+  seen_app: none
+  done_at: none
+  done_app: none
+  done_comment_id: none
+  cancelled_at: none
 origin.ApiKey:
   id: none
   user: none

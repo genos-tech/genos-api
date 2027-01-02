@@ -141,7 +141,7 @@ from origin.search_engine.agent.tools import (
     search_window,
 )
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
-from origin.services import note_tags, task_answer_pickup, webpush_dispatch
+from origin.services import ai_asks, note_tags, task_answer_pickup, webpush_dispatch
 from origin.services import task_questions as task_questions_service
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
@@ -431,6 +431,8 @@ class McpTool:
     gated_args: dict[str, Any] = field(default_factory=dict)
     gated_text: str = ""
     gated_by: str = ""
+    # More of the same, for a second switch on one tool: `(setting, args, text)` (MIP-4335).
+    also_gated: tuple[tuple[str, dict[str, Any], str], ...] = ()
     # Applied to the registry schema after dialect conversion.
     schema_overrides: dict[str, Any] = field(default_factory=dict)
     # A fuller description for an argument, for external clients only (the in-app tool keeps its own,
@@ -626,12 +628,14 @@ CATALOG: tuple[McpTool, ...] = (
             task_body_threads.read.with_body_threads,
             task_presence.with_agents_recently_on_it,
             task_questions_service.with_task_questions,
+            ai_asks.with_task_asks,
             task_repeat_read.with_repeat,
             # With `comment_id` the answer is that one comment, not the task (MIP-3066).
             comment_read.with_one_comment,
             # Last: it counts the pictures of whichever of the two is the answer.
             with_task_picture_hint,
         ),
+        also_gated=(("AI_APP_ASKS", {}, ai_asks.TOOL_TEXT),),
         gated_by="TASK_REPEATS_ENABLED",
         gated_text=(
             " A task that repeats also has `repeat`: the rule, its `state`, the `next_date`, and "
@@ -1662,8 +1666,9 @@ CATALOG: tuple[McpTool, ...] = (
         gated_by="AGENT_QUESTIONS",
         gated_args={"question": task_questions_service.QUESTION_ARG},
         gated_text=task_questions_service.DESCRIPTION,
+        also_gated=(("AI_APP_ASKS", {"answers_ask": ai_asks.ANSWERS_ARG}, ""),),
         prepare=task_questions_service.prepare_question,
-        augment=task_questions_service.save_question,
+        augment=_chain(task_questions_service.save_question, ai_asks.answered),
     ),
     McpTool(
         name="update_comment",
@@ -2671,7 +2676,8 @@ CATALOG: tuple[McpTool, ...] = (
     McpTool(
         name="get_my_briefing",
         registry_name="get_my_briefing",
-        augment=task_answer_pickup.with_my_answers,
+        augment=_chain(task_answer_pickup.with_my_answers, ai_asks.with_my_asks),
+        also_gated=(("AI_APP_ASKS", {}, ai_asks.TOOL_TEXT),),
         description=(
             "Catch the member up and help them plan, in one call. Use it first when they "
             "say 'catch me up', 'what's going on', 'what should I do today' or 'wrap up my "
@@ -3249,6 +3255,20 @@ def _gate_on(tool: McpTool) -> bool:
     return bool(tool.gated_by) and bool(getattr(settings, tool.gated_by, False))
 
 
+def _gated_args(tool: McpTool) -> dict[str, Any]:
+    """The arguments the tool's switches add right now."""
+    args = dict(tool.gated_args) if _gate_on(tool) else {}
+    for setting, extra, _ in tool.also_gated:
+        if getattr(settings, setting, False):
+            args.update(extra)
+    return args
+
+
+def _gated_text(tool: McpTool) -> str:
+    text = tool.gated_text if _gate_on(tool) else ""
+    return text + "".join(t for s, _, t in tool.also_gated if getattr(settings, s, False))
+
+
 def published(tool: McpTool) -> bool:
     """Is `tool` offered right now? Always, unless it is gated by a flag or a setting that is off."""
     if tool.setting and not getattr(settings, tool.setting, False):
@@ -3280,11 +3300,8 @@ def input_schema(tool: McpTool) -> dict[str, Any]:
         properties.update(tool.mcp_only_args)
         properties.update(tool.surface_args)
         schema = {**schema, "properties": properties}
-    if tool.gated_args and _gate_on(tool):
-        schema = {
-            **schema,
-            "properties": {**(schema.get("properties") or {}), **tool.gated_args},
-        }
+    if extra := _gated_args(tool):
+        schema = {**schema, "properties": {**(schema.get("properties") or {}), **extra}}
     for arg in tool.milestone_ref_args:
         properties = dict(schema.get("properties") or {})
         if arg in properties:
@@ -3723,8 +3740,7 @@ def description_for(tool: McpTool, credential_kind: str = "api_key") -> str:
     key, and OpenAI's review asks that descriptions match behaviour, so they are told what
     they actually need: write access in their connection (MIP-1110)."""
     text = _replaced(tool) + shared_flag_text(tool)
-    if tool.gated_text and _gate_on(tool):
-        text += tool.gated_text
+    text += _gated_text(tool)
     text = _for_its_surfaces(tool, text)
     if credential_kind == "api_key":
         return text
@@ -4028,7 +4044,7 @@ def call(
     # Taken out before anything else sees the call: the registry tool has no such
     # argument, and the in-app agent's copy of it must stay as it is.
     sent = dict(args)
-    taken = (*tool.mcp_only_args, *(tool.gated_args if _gate_on(tool) else ()))
+    taken = (*tool.mcp_only_args, *_gated_args(tool))
     mcp_args = {k: args.pop(k) for k in taken if k in args}
     # MIP-1367: the paging arguments of the tools that take them (while the switch is on) belong to
     # this layer, not to the registry tool, so they are taken out here and checked in words before
@@ -4188,6 +4204,7 @@ def call(
     # MIP-4196: from the result as it leaves, so a row cut by the limits is not "picked up".
     if tool.name in task_answer_pickup.SHOWS_ANSWERS:
         task_answer_pickup.mark_shown(tool.name, payload, ctx)
+        ai_asks.mark_shown(payload, ctx)  # "Seen", MIP-4335: the same two tools
     text = render(payload)
     result: dict[str, Any] = {
         "content": [{"type": "text", "text": text}],

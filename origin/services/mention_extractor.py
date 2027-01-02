@@ -41,6 +41,11 @@ from __future__ import annotations
 
 from typing import Iterable, Set
 
+# The "AI app" mention of a task comment (MIP-4335, `services/ai_asks`). It is no person: it is
+# left out of every list of mentioned people, so it is never notified or looked up.
+AI_APP_MENTION_ID = "00000000-0000-4000-a000-0000000000a1"
+
+
 # ---- Direct user mentions -------------------------------------------------
 
 
@@ -51,7 +56,7 @@ def extract_mentioned_user_ids(body) -> Set[str]:
     input collapses to an empty set so a malformed payload doesn't
     crash the message-create transaction).
     """
-    return _walk_for_props(body, node_type="mention", prop_key="userId")
+    return _walk_for_props(body, node_type="mention", prop_key="userId") - {AI_APP_MENTION_ID}
 
 
 # ---- Group mentions -------------------------------------------------------
