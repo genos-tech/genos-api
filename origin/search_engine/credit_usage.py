@@ -126,6 +126,29 @@ def _reversed_milli(user_id: str, entry_ids: set[int]) -> dict[int, int]:
     return out
 
 
+def _topups(user_id: str, request_ids: set) -> dict[str, tuple[int, bool]]:
+    """`request_id -> (net milli charged after the first charge, any of it reversed)`: one request
+    is one line, however many times it was resumed."""
+    from origin.search_engine.models import AiCreditEntry  # noqa: PLC0415
+
+    if not request_ids:
+        return {}
+    rows = list(
+        AiCreditEntry.objects.filter(
+            user_id=user_id,
+            entry_type=AiCreditEntry.ENTRY_CHARGE_TOPUP,
+            request_id__in=request_ids,
+        ).values_list("id", "request_id", "credits_milli")
+    )
+    reversed_milli = _reversed_milli(user_id, {r[0] for r in rows}) if rows else {}
+    out: dict[str, tuple[int, bool]] = {}
+    for entry_id, rid, milli in rows:
+        net, was = out.get(str(rid), (0, False))
+        back = reversed_milli.get(entry_id, 0)
+        out[str(rid)] = (net - int(milli) - back, was or back > 0)
+    return out
+
+
 def recent_for(
     user, *, limit: int = RECENT_DEFAULT_LIMIT, cursor: int | None = None
 ) -> tuple[list[dict[str, Any]], int | None]:
@@ -153,6 +176,7 @@ def recent_for(
 
     reversed_milli = _reversed_milli(user_id, {r[0] for r in rows})
     surfaces = _surfaces({r[1] for r in rows if r[1] is not None})
+    topups = _topups(user_id, {r[1] for r in rows if r[1] is not None})
     schedule_rids = [
         str(r[1]) for r in rows if job_for_surface(surfaces.get(str(r[1]))) == JOB_SCHEDULE
     ]
@@ -162,13 +186,15 @@ def recent_for(
     for entry_id, rid, milli, created_at in rows:
         surface = surfaces.get(str(rid), "")
         job = job_for_surface(surface)
+        more_milli, more_reversed = topups.get(str(rid), (0, False))
+        net = -int(milli) - reversed_milli.get(entry_id, 0) + more_milli
         charges.append(
             {
                 "id": entry_id,
                 "at": created_at.isoformat(),
                 "job": job,
-                "credits": _credits(max(-int(milli) - reversed_milli.get(entry_id, 0), 0)),
-                "reversed": reversed_milli.get(entry_id, 0) > 0,
+                "credits": _credits(max(net, 0)),
+                "reversed": reversed_milli.get(entry_id, 0) > 0 or more_reversed,
                 "detail": names.get(str(rid), "") if job == JOB_SCHEDULE else "",
                 # The raw source name, only for a charge no job names, so the row can say what it was.
                 "source": surface if job == JOB_OTHER else "",
@@ -193,11 +219,13 @@ def usage_for(
     month_rows = list(base.filter(period=period).values_list("id", "request_id", "credits_milli"))
     reversed_milli = _reversed_milli(user_id, {r[0] for r in month_rows})
     surfaces = _surfaces({r for _, r, _ in month_rows if r is not None})
+    topups = _topups(user_id, {r for _, r, _ in month_rows if r is not None})
 
     counts: dict[str, int] = defaultdict(int)
     totals: dict[str, int] = defaultdict(int)
     for entry_id, rid, milli in month_rows:
         net = -int(milli) - reversed_milli.get(entry_id, 0)  # a reversal is positive
+        net += topups.get(str(rid), (0, False))[0]
         if net <= 0:
             continue  # fully refunded: not a use of credits any more
         job = job_for_surface(surfaces.get(str(rid)))

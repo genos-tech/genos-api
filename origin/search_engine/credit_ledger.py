@@ -5,8 +5,8 @@ counterpart: it knows about rows, periods, races and caches. Nothing
 here decides a commercial number — amounts come in from the policy or
 the caller, and this module's whole job is to make posting SAFE:
 
-  * exactly-once, by CONSTRAINT rather than by locking. A charge posts
-    at most once per logical request and a monthly grant at most once
+  * exactly-once, by CONSTRAINT rather than by locking. An amount is
+    charged once for a logical request and a monthly grant at most once
     per (user, period, plan) because the database refuses the second
     row, not because callers remembered to serialize. The sprint
     bootstrap taught this codebase what lazy-write-on-read does under
@@ -224,9 +224,8 @@ def balance_breakdown(user_id: str, plan: str, *, period: str | None = None) -> 
     """The monthly and purchased buckets, separately. None = unlimited.
 
     **The spend order is derived, not recorded.** A charge row cannot say
-    which bucket it drew from — `uq_credit_charge_per_request` allows one
-    charge per request and `post_charge` takes no `kind` — so attributing
-    a debit that spans both buckets is unrepresentable. It does not need
+    which bucket it drew from — `post_charge` takes no `kind` — so
+    attributing a debit that spans both buckets is unrepresentable. It does not need
     to be: given the rule "monthly first", the split is a function of
     what is already stored.
 
@@ -322,7 +321,7 @@ def _pool_credits_milli(rows, period: str) -> int:
     return _sum(
         rows.filter(period=period)
         .exclude(kind=AiCreditEntry.KIND_PURCHASED)
-        .exclude(entry_type=AiCreditEntry.ENTRY_CHARGE)
+        .exclude(entry_type__in=AiCreditEntry.CHARGE_TYPES)
     )
 
 
@@ -385,7 +384,7 @@ def spent_on_surface_milli(user_id: str, surface: str, *, period: str | None = N
             AiCreditEntry.objects.filter(
                 user_id=str(user_id),
                 period=period or period_for(),
-                entry_type__in=(AiCreditEntry.ENTRY_CHARGE, AiCreditEntry.ENTRY_REVERSAL),
+                entry_type__in=(*AiCreditEntry.CHARGE_TYPES, AiCreditEntry.ENTRY_REVERSAL),
                 request_id__in=request_ids,
             ).aggregate(s=Sum("credits_milli"))["s"]
             or 0
@@ -407,6 +406,16 @@ def balance_milli(user_id: str, plan: str, *, period: str | None = None) -> int 
     return None if breakdown is None else breakdown.total_milli
 
 
+def charged_milli(request_id: str) -> int | None:
+    """What the ledger has charged for this request, before any reversal; None = no charge yet."""
+    from origin.search_engine.models import AiCreditEntry  # noqa: PLC0415
+
+    total = AiCreditEntry.objects.filter(
+        request_id=request_id, entry_type__in=AiCreditEntry.CHARGE_TYPES
+    ).aggregate(s=Sum("credits_milli"))["s"]
+    return None if total is None else -int(total)
+
+
 def post_charge(
     *,
     request_id: str,
@@ -417,14 +426,21 @@ def post_charge(
     credit_policy_version: str = "",
     plan_entitlement_version: str = "",
 ) -> bool:
-    """Post the final charge for one logical request. At most once.
+    """Bring the charge for one logical request up to `credits_milli`, its cost SO FAR.
 
-    Returns True when a row was posted, False when it already existed
-    (the partial unique constraint refused a duplicate — a re-close or
-    a resumed leg re-finishing must not double-bill) or nothing was
-    owed. Zero-credit outcomes post NOTHING: failed requests charging 0
-    is provable from the rollup's `result`, and a ledger of mostly-zero
-    lines would bury the entries that matter.
+    The first call posts the `charge`. A later one (a run resumed after an approval, MIP-4280)
+    posts only the difference, as a `charge_topup`. A smaller or repeated amount posts nothing.
+    The per-request maximum is the caller's: `credits.eligible_usd_micro` applies it to the whole
+    request's cost, so the total here never passes it.
+
+    Returns True when a row was posted. Zero-credit outcomes post NOTHING: failed requests
+    charging 0 is provable from the rollup's `result`, and a ledger of mostly-zero lines would
+    bury the entries that matter.
+
+    Two settles at once are kept apart by the constraints: both would follow the same row, one
+    insert is refused, and the loser reads again and posts only what is still missing.
+
+    A reversal does not lower what counts as charged, so a refunded amount is never billed again.
     """
     if credits_milli <= 0 or not request_id:
         return False
@@ -432,23 +448,40 @@ def post_charge(
     try:
         from origin.search_engine.models import AiCreditEntry  # noqa: PLC0415
 
-        try:
-            with transaction.atomic():
-                AiCreditEntry.objects.create(
-                    user_id=str(user_id or ""),
-                    team_id=str(team_id) if team_id else None,
-                    entry_type=AiCreditEntry.ENTRY_CHARGE,
-                    credits_milli=-int(credits_milli),
-                    request_id=request_id,
-                    period=period,
-                    credit_policy_version=credit_policy_version,
-                    plan_entitlement_version=plan_entitlement_version,
-                    actor="system",
+        for _attempt in range(5):
+            posted = list(
+                AiCreditEntry.objects.filter(
+                    request_id=request_id, entry_type__in=AiCreditEntry.CHARGE_TYPES
                 )
-        except IntegrityError:
-            return False  # already charged — exactly-once, by constraint
-        _invalidate_balance(str(user_id or ""), period)
-        return True
+                .order_by("id")
+                .values_list("id", "credits_milli")
+            )
+            owed = int(credits_milli) + sum(milli for _, milli in posted)  # posted are negative
+            if owed <= 0:
+                return False
+            try:
+                with transaction.atomic():
+                    AiCreditEntry.objects.create(
+                        user_id=str(user_id or ""),
+                        team_id=str(team_id) if team_id else None,
+                        entry_type=(
+                            AiCreditEntry.ENTRY_CHARGE_TOPUP
+                            if posted
+                            else AiCreditEntry.ENTRY_CHARGE
+                        ),
+                        credits_milli=-owed,
+                        request_id=request_id,
+                        ref_id=posted[-1][0] if posted else None,
+                        period=period,
+                        credit_policy_version=credit_policy_version,
+                        plan_entitlement_version=plan_entitlement_version,
+                        actor="system",
+                    )
+            except IntegrityError:
+                continue  # another settle posted first: read again
+            _invalidate_balance(str(user_id or ""), period)
+            return True
+        return False
     except Exception:  # noqa: BLE001
         log.debug("post_charge failed", exc_info=True)
         return False
