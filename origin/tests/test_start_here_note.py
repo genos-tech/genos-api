@@ -306,7 +306,7 @@ class ContentTests(TestCase):
         _, text = self._text_for()
         self.assertIn("Connect your AI app", text)
         self.assertIn("claude mcp add", text)
-        self.assertIn("Spotlight", text)
+        self.assertIn("Genos: the AI assistant", text)
 
     @override_settings(MCP_OAUTH_ENABLED=True, API_PUBLIC_BASE_URL="")
     def test_without_a_public_address_the_section_keeps_its_steps_but_shows_no_address(self):
