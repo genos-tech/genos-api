@@ -19,6 +19,7 @@ Usage:
     python manage.py operator_cutoff api-key <key_id_or_prefix> --reason "<why>" --show
     python manage.py operator_cutoff mcp-connection <connection_id> --reason "<why>" --show
     python manage.py operator_cutoff find-webhooks <host> --reason "<why>"
+    ... api-key | team-keys | mcp-connection | team-connections | webhooks ... --notify
 
 `user`       sets `is_active=False` (simplejwt re-reads it on every
              request, so an access token stops working at once),
@@ -56,6 +57,11 @@ and no row means no output.
 its holder, which is what their own security log lists. A disconnected app's own row is marked as
 support's.
 
+**`--notify` also emails them** (`support_cutoff_mail`): the holder of the key or app, or the
+team's owner for webhooks. Off unless given, so the mail can be held while the incident is looked
+into: run the same command again with `--notify` and it is sent, for what support itself cut off.
+Nothing records that it was sent, so a second run sends it again.
+
 Every subcommand needs `--reason`. `--dry-run` prints what would change and
 writes nothing at all, no audit row included.
 
@@ -69,7 +75,8 @@ fails, so a re-run can be tried. (An operator who cannot wait can still
 use the shell, and knows they are off the record.)
 
 **Exit codes.** Non-zero (1) for an unknown target, a missing/blank
-`--reason`, or a failure to write the audit row; argparse's own 2 for a
+`--reason`, a failure to write the audit row, or a `--notify` mail that could not be sent (the
+cut-off stands); argparse's own 2 for a
 usage error. Zero for success, for a dry-run, and for "already done".
 
 Prints ids, counts and a webhook's host only: no emails, no key material, no tokens.
@@ -89,6 +96,7 @@ from django.db.models import Count, Max, Q
 from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+from apis.request_id import describe_exception
 from origin.models.common.api_key_models import ApiKey
 from origin.models.common.app_session_models import AppSession
 from origin.models.common.mcp_connection_models import McpConnection
@@ -99,6 +107,7 @@ from origin.models.common.security_event_models import (
 )
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.webhook_models import WebhookEndpoint
+from origin.services import support_cutoff_mail
 from origin.services.api_keys import key_label
 from origin.services.mcp_connections import revoke_connection
 from origin.services.pii_mask import mask_email
@@ -151,7 +160,7 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
-        common = self._common()
+        common = self._common(notify=True)
         sub = parser.add_subparsers(
             dest="target",
             metavar=(
@@ -165,13 +174,15 @@ class Command(BaseCommand):
             help="Deactivate a user and end their access.",
         )
         p.add_argument("user_id", help="The user's id (UUID).")
-        p = sub.add_parser("api-key", parents=[self._common(show=True)], help="Revoke one API key.")
+        p = sub.add_parser(
+            "api-key", parents=[self._common(show=True, notify=True)], help="Revoke one API key."
+        )
         p.add_argument("key", help="The key's id (UUID) or its display prefix (gnos_xxxxxx).")
         p = sub.add_parser("team-keys", parents=[common], help="Revoke every live key of a team.")
         p.add_argument("team_id", help="The team's id (UUID).")
         p = sub.add_parser(
             "mcp-connection",
-            parents=[self._common(show=True)],
+            parents=[self._common(show=True, notify=True)],
             help="Disconnect one connected AI app.",
         )
         p.add_argument("connection_id", help="The connection's id (UUID).")
@@ -191,7 +202,7 @@ class Command(BaseCommand):
         p.add_argument("--reason", required=True, help="Why. Recorded in the audit row.")
 
     @staticmethod
-    def _common(show: bool = False):
+    def _common(show: bool = False, notify: bool = False):
         common = argparse.ArgumentParser(add_help=False)
         common.add_argument("--reason", required=True, help="Why. Recorded in the audit row.")
         group = common.add_mutually_exclusive_group()
@@ -206,6 +217,12 @@ class Command(BaseCommand):
                 action="store_true",
                 help="Print what there is to know about it; change nothing.",
             )
+        if notify:
+            common.add_argument(
+                "--notify",
+                action="store_true",
+                help="Also email the person it is done to (the team owner for webhooks).",
+            )
         return common
 
     def handle(self, *args, **opts):
@@ -213,8 +230,11 @@ class Command(BaseCommand):
         self.operator = _operator()
         self.reason = reason
         self.dry_run = bool(opts.get("dry_run"))
+        self.notify = bool(opts.get("notify"))
         target = opts["target"]
         show = bool(opts.get("show"))
+        if show and self.notify:
+            raise CommandError("--show changes nothing, so there is nothing to --notify about.")
         if target == "user":
             user_id = _uuid(opts["user_id"], "user_id")
             if show:
@@ -274,6 +294,74 @@ class Command(BaseCommand):
             target_label=key_label(key),
             metadata=self._metadata(api_key_id=str(key.id), notice_to="holder"),
         )
+
+    def _mail(self, kind: str, notices: list, team_name: str = "") -> None:
+        """`notices` is `[(user_id, labels, when)]`. Run after the cut-off has committed."""
+        failed = 0
+        for user_id, labels, when in notices:
+            user = User._default_manager.filter(pk=user_id, is_active=True).first()
+            if user is None or not user.email:
+                self._say(f"  no email to user {user_id}: inactive account or no address.")
+                continue
+            if self.dry_run:
+                self._say(f"  would email user {user_id}.")
+                continue
+            try:
+                support_cutoff_mail.send(
+                    user, kind=kind, labels=labels, when=when, team_name=team_name
+                )
+            except Exception as exc:  # noqa: BLE001 - one failed mail does not stop the others
+                failed += 1
+                # The type only: a mail error's text can quote the address.
+                self.stderr.write(f"  email to user {user_id} NOT sent: {describe_exception(exc)}")
+            else:
+                self.stdout.write(f"  emailed user {user_id}.")
+        if failed:
+            raise CommandError(
+                f"The cut-off stands, but {failed} email(s) were not sent. "
+                "Run the same command again with --notify."
+            )
+
+    def _cut_by_support(self, target_type: str, target_id, *actions) -> bool:
+        return SecurityEvent.objects.filter(
+            source=SecuritySource.OPERATOR,
+            action__in=actions,
+            target_type=target_type,
+            target_id=str(target_id),
+        ).exists()
+
+    def _last_team_cut(self, action, team_id, key: str) -> list:
+        """The ids the latest team-wide cut of this kind recorded."""
+        row = (
+            SecurityEvent.objects.filter(action=action, team_id=team_id)
+            .order_by("-event_id")
+            .first()
+        )
+        return list((row.metadata or {}).get(key) or []) if row else []
+
+    def _key_notices(self, keys: list) -> list:
+        """One mail per holder, naming their keys."""
+        held: dict = {}
+        for key in keys:
+            held.setdefault(key.user_id, []).append(key)
+        return [
+            (user_id, [key_label(k) for k in mine], max(k.revoked_at for k in mine))
+            for user_id, mine in held.items()
+        ]
+
+    def _connection_notices(self, connections: list) -> list:
+        held: dict = {}
+        for connection in connections:
+            held.setdefault(connection.user_id, []).append(connection)
+        return [
+            (
+                user_id,
+                # The client chose its name: never let an address in it into a mail or a screen.
+                [mask_email(str(c.application.name or c.application.client_id)) for c in mine],
+                max(c.revoked_at for c in mine),
+            )
+            for user_id, mine in held.items()
+        ]
 
     # -- user --------------------------------------------------------------
 
@@ -354,9 +442,21 @@ class Command(BaseCommand):
             self._say(
                 f"api key {key.id}: already revoked (at {key.revoked_at:%Y-%m-%d %H:%M} UTC)."
             )
+            if self.notify:
+                if self._cut_by_support(
+                    "api_key",
+                    key.id,
+                    SecurityAction.OPERATOR_API_KEY_REVOKED,
+                    SecurityAction.API_KEY_REVOKED,
+                ):
+                    self._mail(support_cutoff_mail.KIND_API_KEY, self._key_notices([key]))
+                else:
+                    self._say("  no record that support revoked it, so no email.")
             return
         self._say(f"api key {key.id} (owner {key.user_id}, team {key.team_id or '-'}): revoke.")
         if self.dry_run:
+            if self.notify:
+                self._mail(support_cutoff_mail.KIND_API_KEY, [(key.user_id, [], None)])
             return
         with transaction.atomic():
             key.revoke()
@@ -374,6 +474,8 @@ class Command(BaseCommand):
             )
             self._tell_holder(key)
         self.stdout.write(f"  recorded as security event {event.event_id}.")
+        if self.notify:
+            self._mail(support_cutoff_mail.KIND_API_KEY, self._key_notices([key]))
 
     # -- a team's keys -----------------------------------------------------
 
@@ -383,10 +485,18 @@ class Command(BaseCommand):
         keys = list(ApiKey.objects.filter(team_id=team_id, revoked_at__isnull=True))
         if not keys:
             self._say(f"team {team_id}: already clear (no live team API keys).")
+            if self.notify:
+                ids = self._last_team_cut(
+                    SecurityAction.OPERATOR_TEAM_KEYS_REVOKED, team_id, "api_key_ids"
+                )
+                cut = list(ApiKey.objects.filter(pk__in=ids, revoked_at__isnull=False))
+                self._mail(support_cutoff_mail.KIND_API_KEY, self._key_notices(cut))
             return
         holders = sorted({k.user_id for k in keys}, key=str)
         self._say(f"team {team_id}: revoke {len(keys)} API key(s) held by {len(holders)} user(s).")
         if self.dry_run:
+            if self.notify:
+                self._mail(support_cutoff_mail.KIND_API_KEY, [(u, [], None) for u in holders])
             return
         with transaction.atomic():
             # The same call a member leaving the team makes.
@@ -406,6 +516,9 @@ class Command(BaseCommand):
                 ),
             )
         self.stdout.write(f"  revoked {revoked}; recorded as security event {event.event_id}.")
+        if self.notify:
+            cut = list(ApiKey.objects.filter(pk__in=[k.id for k in keys]))
+            self._mail(support_cutoff_mail.KIND_API_KEY, self._key_notices(cut))
 
     # -- connected AI apps -------------------------------------------------
 
@@ -425,12 +538,26 @@ class Command(BaseCommand):
                 f"mcp connection {connection.id}: already revoked "
                 f"(at {connection.revoked_at:%Y-%m-%d %H:%M} UTC)."
             )
+            if self.notify:
+                if self._cut_by_support(
+                    "mcp_connection",
+                    connection.id,
+                    SecurityAction.OPERATOR_MCP_CONNECTION_REVOKED,
+                    SecurityAction.MCP_DISCONNECTED,
+                ):
+                    self._mail(
+                        support_cutoff_mail.KIND_CONNECTION, self._connection_notices([connection])
+                    )
+                else:
+                    self._say("  no record that support disconnected it, so no email.")
             return
         self._say(
             f"mcp connection {connection.id} (owner {connection.user_id}, "
             f"teams {len(connection.team_ids or [])}): disconnect."
         )
         if self.dry_run:
+            if self.notify:
+                self._mail(support_cutoff_mail.KIND_CONNECTION, [(connection.user_id, [], None)])
             return
         with transaction.atomic():
             revoke_connection(connection, metadata={"by": "operator"})
@@ -447,6 +574,8 @@ class Command(BaseCommand):
                 ),
             )
         self.stdout.write(f"  recorded as security event {event.event_id}.")
+        if self.notify:
+            self._mail(support_cutoff_mail.KIND_CONNECTION, self._connection_notices([connection]))
 
     def _team_connections(self, team_id: uuid.UUID) -> None:
         if not TeamMaster.objects.filter(team_id=team_id).exists():
@@ -462,6 +591,16 @@ class Command(BaseCommand):
         )
         if not connections:
             self._say(f"team {team_id}: already clear (no live connected apps).")
+            if self.notify:
+                ids = self._last_team_cut(
+                    SecurityAction.OPERATOR_TEAM_CONNECTIONS_REVOKED, team_id, "connection_ids"
+                )
+                cut = list(
+                    McpConnection.objects.select_related("application").filter(
+                        pk__in=ids, revoked_at__isnull=False
+                    )
+                )
+                self._mail(support_cutoff_mail.KIND_CONNECTION, self._connection_notices(cut))
             return
         holders = sorted({str(c.user_id) for c in connections})
         wider = sum(1 for c in connections if set(c.team_ids or []) - {team})
@@ -470,6 +609,8 @@ class Command(BaseCommand):
             f"{wider} also grant other teams and are ended whole."
         )
         if self.dry_run:
+            if self.notify:
+                self._mail(support_cutoff_mail.KIND_CONNECTION, [(u, [], None) for u in holders])
             return
         with transaction.atomic():
             for connection in connections:
@@ -490,6 +631,8 @@ class Command(BaseCommand):
         self.stdout.write(
             f"  revoked {len(connections)}; recorded as security event {event.event_id}."
         )
+        if self.notify:
+            self._mail(support_cutoff_mail.KIND_CONNECTION, self._connection_notices(connections))
 
     # -- webhooks ----------------------------------------------------------
 
@@ -503,7 +646,8 @@ class Command(BaseCommand):
         )
 
     def _webhooks(self, team_id: uuid.UUID) -> None:
-        if not TeamMaster.objects.filter(team_id=team_id).exists():
+        team = TeamMaster.objects.filter(team_id=team_id).first()
+        if team is None:
             raise CommandError(f"No team with id {team_id}.")
         endpoints = list(
             WebhookEndpoint.objects.filter(team_id=team_id).order_by("ts_created_at", "id")
@@ -513,9 +657,13 @@ class Command(BaseCommand):
             self._say(self._webhook_line(endpoint))
         if not active:
             self._say(f"team {team_id}: already clear (no active webhooks).")
+            if self.notify:
+                self._mail_webhooks(team, self._support_paused(team_id, endpoints))
             return
         self._say(f"team {team_id}: switch off {len(active)} webhook(s).")
         if self.dry_run:
+            if self.notify:
+                self._mail(support_cutoff_mail.KIND_WEBHOOK, [(team.owner_id, [], None)])
             return
         with transaction.atomic():
             switched = 0
@@ -536,6 +684,31 @@ class Command(BaseCommand):
                     metadata=self._metadata(team_id=str(team_id)),
                 )
         self.stdout.write(f"  switched off {switched}; each is in the team's security log.")
+        if self.notify:
+            off = WebhookEndpoint.objects.filter(team_id=team_id, pk__in=[e.pk for e in active])
+            self._mail_webhooks(team, self._support_paused(team_id, list(off)))
+
+    def _support_paused(self, team_id, endpoints: list) -> list:
+        """Those of `endpoints` that are off because support switched them off."""
+        paused = set(
+            SecurityEvent.objects.filter(
+                team_id=team_id,
+                action=SecurityAction.WEBHOOK_PAUSED,
+                source=SecuritySource.OPERATOR,
+            ).values_list("target_id", flat=True)
+        )
+        return [e for e in endpoints if not e.is_active and e.disabled_at and str(e.pk) in paused]
+
+    def _mail_webhooks(self, team: TeamMaster, off: list) -> None:
+        """The team's owner hears of it, by host."""
+        if not off:
+            self._say("  support switched none off, so no email.")
+            return
+        self._mail(
+            support_cutoff_mail.KIND_WEBHOOK,
+            [(team.owner_id, [host_of(e.url) for e in off], max(e.disabled_at for e in off))],
+            team_name=team.team_name,
+        )
 
     def _find_webhooks(self, raw: str) -> None:
         host = (raw or "").strip().lower().rstrip(".")
