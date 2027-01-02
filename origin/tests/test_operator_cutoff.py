@@ -227,7 +227,8 @@ class KeyCutoffTests(CutoffBase):
 
     def test_event_fields(self):
         self.run_cmd("api-key", str(self.key.id), "--reason", "leak")
-        row = self.events(SecurityAction.OPERATOR_API_KEY_REVOKED).get()
+        # The team's row; the holder's own is the other (`test_operator_cutoff_visibility`).
+        row = self.events(SecurityAction.OPERATOR_API_KEY_REVOKED).get(target_type="api_key")
         self.assertEqual(row.source, SecuritySource.OPERATOR)
         self.assertEqual(row.actor_label, f"operator:{OPERATOR}")
         self.assertEqual(row.team_id, self.team.team_id)
@@ -249,9 +250,10 @@ class KeyCutoffTests(CutoffBase):
 
     def test_second_run_records_nothing_more(self):
         self.run_cmd("api-key", str(self.key.id), "--reason", "first")
+        written = self.events().count()
         out = self.run_cmd("api-key", str(self.key.id), "--reason", "second")
         self.assertIn("already revoked", out)
-        self.assertEqual(self.events().count(), 1)
+        self.assertEqual(self.events().count(), written)
 
     def test_a_key_pasted_as_the_argument_is_not_found_and_not_echoed(self):
         with self.assertRaises(CommandError) as ctx:
@@ -307,9 +309,10 @@ class TeamKeysCutoffTests(CutoffBase):
 
     def test_second_run_records_nothing_more(self):
         self.run_cmd("team-keys", str(self.team.team_id), "--reason", "first")
+        written = self.events().count()
         out = self.run_cmd("team-keys", str(self.team.team_id), "--reason", "second")
         self.assertIn("already clear", out)
-        self.assertEqual(self.events().count(), 1)
+        self.assertEqual(self.events().count(), written)
 
 
 class UsageAndExitCodeTests(CutoffBase):

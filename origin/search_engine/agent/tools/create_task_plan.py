@@ -52,7 +52,7 @@ from origin.models.task.task_models import TaskDependency, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
 from origin.search_engine.agent.parity import followups_on, ignore_unless_parity, parity_on
-from origin.search_engine.agent.tools import custom_status
+from origin.search_engine.agent.tools import custom_status, shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_sizes
@@ -73,6 +73,7 @@ from origin.search_engine.agent.tools.task_enums import (
     VALID_PRIORITIES,
     VALID_STATUSES,
 )
+from origin.search_engine.agent.tools.task_parent import require_readable_parent
 from origin.search_engine.agent.tools.task_people import not_in_project_hint
 from origin.search_engine.agent.tools.task_tags import resolve_tags
 from origin.search_engine.quota import (
@@ -91,7 +92,7 @@ from origin.services.task_organize_suggestions import (
     suggestions_for_new_plan,
     tidy_hints,
 )
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_project_member, is_team_member
 
 # Hard cap on tasks per plan. Keeps the single function-call emission
 # well under model output limits and the approval card reviewable; the
@@ -245,8 +246,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ToolError(f"Project {project_id} not found.")
 
     if str(getattr(project, "team_id", "") or "") != ctx.team_id:
-        # The words of a missing one (MIP-1531), as `create_task` does.
-        raise ToolForbidden(f"Project {project_id} not found.")
+        raise shared_write.other_team_project(project, ctx)
 
     if project_hidden_from(project, ctx.user_id):
         # A hidden project reads as a missing one to a non-member (MIP-1947).
@@ -283,13 +283,14 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             parent_id = int(raw_parent_task_id)
         except (TypeError, ValueError):
             raise ToolError(f"`parent_task_id` must be an integer (got {raw_parent_task_id!r}).")
+        # The same read rule as `create_task`, before anything about the task is said.
+        require_readable_parent(parent_id, ctx)
         try:
             parent_task = TaskMaster.objects.select_related("project").get(task_id=parent_id)
         except TaskMaster.DoesNotExist:
             raise ToolError(f"Task {parent_id} not found.")
         if str(getattr(parent_task, "team_id", "") or "") != ctx.team_id:
-            # The words of a missing one (MIP-1531), and before the "deleted" answer.
-            raise ToolForbidden(f"Task {parent_id} not found.")
+            raise shared_write.other_team_task(parent_task, ctx)
         if task_is_gone(parent_task):
             # MIP-1621: a deleted task or a task of a soft-deleted project is a missing parent.
             raise ToolError(f"Task {parent_id} not found.")
@@ -318,6 +319,8 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             # The words of a missing one (MIP-1531).
             raise ToolForbidden(f"Milestone {existing_id} not found.")
         if existing_milestone.project_id != project_id:
+            if not is_project_member(existing_milestone.project_id, ctx.user_id, live_only=True):
+                raise ToolForbidden(f"Milestone {existing_id} not found.")
             raise ToolError(
                 f"Milestone {existing_id} belongs to project "
                 f"{existing_milestone.project_id}, not {project_id}."

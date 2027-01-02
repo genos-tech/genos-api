@@ -25,6 +25,7 @@ from apis.request_id import log_failure
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMembers
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.project_access import (
     load_project,
@@ -78,7 +79,7 @@ def _create(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER)
     given = {k for k in ("name", "code") if args.get(k) is not None}
     if not given:
         raise ToolError("Nothing to change: send `name`, `code` or both.")

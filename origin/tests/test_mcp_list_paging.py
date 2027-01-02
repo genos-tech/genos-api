@@ -505,6 +505,14 @@ class ListProjectsQueries(McpBase):
     def test_the_rows_are_the_rows_of_the_shared_tool(self):
         self._key(scope=SCOPE_READ)
         self.make(30)
+        # Owned with no member row: the shared tool lists it (MIP-3675).
+        ProjectMaster.objects.create(
+            team=self.team,
+            project_name="Proj owned only",
+            code="OWN",
+            owner=self.user,
+            project_system_user=self.user,
+        )
         ctx = ToolContext(team_id=str(self.team.team_id), user_id=str(self.user.id))
         for args in (
             {},

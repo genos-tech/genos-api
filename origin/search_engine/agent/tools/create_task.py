@@ -60,7 +60,7 @@ from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
 from origin.search_engine.agent.parity import followups_on, ignore_unless_parity, parity_on
-from origin.search_engine.agent.tools import custom_status
+from origin.search_engine.agent.tools import custom_status, shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.blocknote_md import task_body_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
@@ -99,7 +99,7 @@ from origin.services.task_create import (
 )
 from origin.services.task_organize_suggestions import suggestions_for_new_task, tidy_hints
 from origin.services.task_reparent import find_parent
-from origin.views.utils.scope_guards import is_team_member
+from origin.views.utils.scope_guards import is_project_member, is_team_member
 
 _DEFAULT_STATUS = "Open"
 # Canonical enum lives on the frontend in `taskMeta.ts`. Keep this in
@@ -127,6 +127,9 @@ def _resolve_milestone(raw_id: Any, project_id: int, ctx: ToolContext) -> Milest
         # other teams (MIP-1519); only the class differs, for the MCP refusal alarm.
         raise ToolForbidden(f"Milestone {milestone_id} not found.")
     if milestone.project_id != project_id:
+        # Which project it is in is for that project's people; to anyone else it is a missing one.
+        if not is_project_member(milestone.project_id, ctx.user_id, live_only=True):
+            raise ToolForbidden(f"Milestone {milestone_id} not found.")
         raise ToolError(
             f"Milestone {milestone_id} belongs to project {milestone.project_id}, not {project_id}."
         )
@@ -210,8 +213,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     # Tenant guard: project must be in the requesting team.
     if str(getattr(project, "team_id", "") or "") != ctx.team_id:
-        # The words of a missing one (MIP-1519), as `milestone_access.load_project` does.
-        raise ToolForbidden(f"Project {project_id} not found.")
+        raise shared_write.other_team_project(project, ctx)
 
     if project_hidden_from(project, ctx.user_id):
         # A hidden project reads as a missing one to a non-member (MIP-1947).

@@ -48,7 +48,11 @@ from origin.search_engine.agent.tools.entity_chips import chip_resolver
 from origin.search_engine.agent.tools.entity_links import resolve_note_entity_link
 from origin.search_engine.agent.tools.field_limits import NOTE_TITLE_MAX, check_text_length
 from origin.search_engine.agent.tools.html_note_guard import refuse_html_text_edit
-from origin.search_engine.agent.tools.note_access import has_write_permission, note_not_found
+from origin.search_engine.agent.tools.note_access import (
+    has_write_permission,
+    note_not_found,
+    other_team_note,
+)
 from origin.search_engine.agent.tools.note_body_hash import note_body_hash
 from origin.search_engine.agent.tools.note_decision_args import (
     apply_decision,
@@ -258,7 +262,7 @@ def _update_shared_surface_note(
 
     # Tenant guard.
     if str(getattr(note, "team_id", "") or "") != ctx.team_id:
-        raise note_not_found(note_id, exists=True)
+        raise other_team_note(note_type, note, ctx)
 
     # Write ACL: owner, implicit Editor (project member / chat member), or
     # explicit editor grant — matching the note UI. An explicit Viewer row

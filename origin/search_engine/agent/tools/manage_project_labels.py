@@ -20,6 +20,7 @@ from typing import Any
 
 from apis.request_id import log_failure
 from origin.models.common.user_models import CustomUser
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.project_access import load_project, require_manager
 from origin.services.project_catalog import (
@@ -108,7 +109,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     action = args.get("action")
     if action not in _ACTIONS:
         raise ToolError(f"`action` must be one of {list(_ACTIONS)} (got {action!r}).")
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER)
     require_manager(project, ctx, "manage project labels")
     try:
         if action == "create":

@@ -38,8 +38,8 @@ NOTE_TOOLS = (
 OPT_IN_ONLY = {"delete_note", "delete_note_folder", "delete_comment"}
 # name -> why a core note tool may name a tool that is not on core. Keep it empty unless needed.
 ALLOWED_NOT_ON_CORE: dict[str, str] = {
-    "reply_to_note_comment": "get_note says it is on the full endpoint only",
-    "resolve_note_comment": "get_note says it is on the full endpoint only",
+    "reply_to_note_comment": "get_note says it is not on core",
+    "resolve_note_comment": "get_note says it is not on core",
 }
 
 _NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")

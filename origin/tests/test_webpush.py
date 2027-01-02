@@ -734,7 +734,7 @@ class DispatchTests(BaseAPITestCase):
         send = self._run([act])
         send.assert_called_once()
         payload = send.call_args.kwargs["payload"]
-        self.assertEqual(payload["title"], "Alice mentioned you in a task")
+        self.assertEqual(payload["title"], "Alice mentioned you")
         self.assertEqual(
             payload["url"], f"/workspace/tasks/project/{project.project_id}/task/{task.task_id}"
         )
@@ -755,7 +755,7 @@ class DispatchTests(BaseAPITestCase):
         send = self._run([act])
         send.assert_called_once()
         payload = send.call_args.kwargs["payload"]
-        self.assertEqual(payload["title"], "Alice mentioned you in a note")
+        self.assertEqual((payload["title"], payload["body"]), ("Alice mentioned you", "In a note"))
         self.assertEqual(payload["url"], f"/workspace/notes/my/{note.note_id}")
 
     def test_comment_participant_task_body_pushes(self):

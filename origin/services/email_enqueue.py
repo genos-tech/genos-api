@@ -51,6 +51,7 @@ from origin.services.notice import (
     inbox_notice,
     member_told,
     message_notice,
+    under_place,
 )
 from origin.services.webpush_dispatch import (
     _in_language_of,
@@ -96,7 +97,9 @@ def enqueue_email_for_activities(activities) -> None:
                     user_id=recipient_id,
                     category=notice.category,
                     title=notice.title,
-                    body=_in_language_of(recipient_id, notice.body) or "",
+                    body=under_place(
+                        notice.card_place, _in_language_of(recipient_id, notice.body) or ""
+                    ),
                     url=notice.url or "",
                     actor_name=actor_name_of(act) if act.actor else "",
                     activity_id=act.id,

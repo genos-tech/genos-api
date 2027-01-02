@@ -215,9 +215,10 @@ class TestTeamConnections(_Run, ConnectionsBase):
         self.assertTrue(self._live(self.conn))
         self.assertEqual(SecurityEvent.objects.count(), before)
         self.run_cmd("team-connections", str(self.team.team_id), "--reason", "r")
+        written = self.operator_events().count()
         out = self.run_cmd("team-connections", str(self.team.team_id), "--reason", "r")
         self.assertIn("already clear", out)
-        self.assertEqual(self.operator_events().count(), 1)
+        self.assertEqual(self.operator_events().count(), written)
 
     def test_no_audit_row_means_no_connection_ends(self):
         with mock.patch(RECORD, return_value=None):

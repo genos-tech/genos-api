@@ -113,7 +113,8 @@ class SurfaceRowBase(BaseAPITestCase):
         self.assertEqual({k: row.meta[k] for k in TASK_KEYS if k in row.meta}, {})
         spec = _push_spec(row)
         self.assertNotIn("/task", spec["url"])
-        self.assertEqual(spec["body"], "")
+        # Nothing of the task: a mention says only that it is in a note, a comment says nothing.
+        self.assertEqual(spec["body"], "" if "commented" in spec["title"] else "In a note")
 
     def assert_names(self, row, task):
         self.assertEqual(row.meta["taskId"], task.task_id)

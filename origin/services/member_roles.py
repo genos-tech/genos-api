@@ -157,7 +157,7 @@ def resolve_team_role(team, user_id, member_row_role: str | None = None) -> str:
 
 def _owner_still_on_team(project, user_id) -> bool:
     """The project owner FK counts only while its holder is on the project's team, or still holds a
-    seat on the project (ownership can be handed to any member, a guest too) (MIP-2829). A departure
+    seat on the project (an owner from before MIP-4330 may be a guest) (MIP-2829). A departure
     deletes the seat and hands the project over; this covers owners who left before that. One
     query, asked only of the owner. A project with no team (none in practice) keeps the old
     answer."""

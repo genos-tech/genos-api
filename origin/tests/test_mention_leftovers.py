@@ -226,7 +226,7 @@ class NoteMentionCards(PrivateNotes):
         gid = str(self.grantee.id)
         self.assertEqual(wire[gid]["meta"]["noteTitle"], PERSONAL_TITLE)
         self.assertNotIn("noAccess", wire[gid]["meta"])
-        self.assertEqual(pushes[gid]["title"], f"{self.user.username} mentioned you in a note")
+        self.assertEqual(pushes[gid]["title"], f"{self.user.username} mentioned you")
         self.assertEqual(pushes[gid]["url"], f"/workspace/notes/my/{self.personal.note_id}")
         self.assertIn(f"/notes/my/{self.personal.note_id}", emails[gid][0].url)
 
@@ -237,7 +237,7 @@ class NoteMentionCards(PrivateNotes):
             self.assertNotIn("noAccess", wire[str(who.id)]["meta"])
             self.assertEqual(wire[str(who.id)]["meta"]["noteTitle"], PERSONAL_TITLE)
         self.assertEqual(
-            pushes[str(self.grantee.id)]["title"], f"{self.user.username} mentioned you in a note"
+            pushes[str(self.grantee.id)]["title"], f"{self.user.username} mentioned you"
         )
         # They typed it: in their feed, and nothing announces it (MIP-4120).
         self.assertNotIn(str(self.user.id), pushes)
@@ -267,7 +267,7 @@ class NoteMentionCards(PrivateNotes):
         self.assertEqual(wire[cid]["meta"]["noteTitle"], CHAT_TITLE)
         self.assertEqual(wire[cid]["meta"]["chatId"], str(self.chat.id))
         self.assertNotIn("noAccess", wire[cid]["meta"])
-        self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you in a note")
+        self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you")
 
     def test_a_chat_note_of_a_project_chat_follows_the_project_not_the_channel_row(self):
         pm = self.channel
@@ -335,7 +335,7 @@ class NoteMentionCards(PrivateNotes):
         self.assertEqual(
             pushes[mid]["title"], f"{self.user.username} mentioned you in a note you can't open"
         )
-        self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you in a comment")
+        self.assertEqual(pushes[cid]["title"], f"{self.user.username} mentioned you")
 
 
 class WhatElseANonReaderCanSee(PrivateNotes):

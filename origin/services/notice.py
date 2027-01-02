@@ -8,6 +8,11 @@ Each answers a `Notice` (the words, the switch that can silence it, the picture 
 row nobody hears of, `unannounced`. `held_at_computer` says which news Genos in use on a computer
 keeps from the person's iPhone.
 
+An @mention says the same short title wherever it happened, "Aoi mentioned you", and the line
+under it says where (Ken, 2026-12-27): a phone shows `place` there; a browser card and an email
+have no such line, so the place leads their text (`under_place`). A mention in a task or a note
+has no `place`: where it is (the task's id, the note's title) is its text.
+
 Decided at delivery instead (`webpush_dispatch._queue_push`, the email tick): a push's own switch,
 and where it shows, which depends on the devices a person has and which of them is in use. A
 reminder, a huddle and a one-off notice bring their own words.
@@ -18,6 +23,7 @@ item itself; email's address names the team here, push adds it when it sends (`w
 This module writes nothing and sends nothing.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from functools import partial
@@ -55,12 +61,16 @@ OWN_ASSIGNMENT = "a task made for oneself"
 MUTED = "the person muted where it happened"
 SWITCHED_OFF = "the person switched this kind off"
 
+# A chat or thread id as a link may carry it: a number or a UUID.
+_URL_ID = re.compile(r"\d{1,15}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
 
 @dataclass(frozen=True)
 class Notice:
     """One notification for one person. `body` may be a `message_words.Said`, which the channel
     says in the reader's language. `switch` is the finer push preference of a mention, `place`
-    where it happened (a phone shows it under the title), `direct` see `_full_push_spec`,
+    where it happened (a phone shows it under the title), `card_place` the same for the channels
+    with no line for it (`under_place`; a mention's only), `direct` see `_full_push_spec`,
     `app_family` whose mark it carries instead of the sender's picture."""
 
     category: str
@@ -69,6 +79,7 @@ class Notice:
     url: str
     switch: str | None = None
     place: str = ""
+    card_place: str = ""
     direct: bool = False
     app_family: str | None = None
 
@@ -97,6 +108,12 @@ def unannounced(act) -> Silence | None:
     return Silence(OWN_ASSIGNMENT) if _is_own_assignment(act) else None
 
 
+def under_place(place: str, words: str) -> str:
+    """`words` as a browser card, a Mac card or an email shows them: `place` on the line above,
+    so it stands under the title. A `Said` is said in the reader's language before this."""
+    return f"{place}\n{words}" if place and words else place or words
+
+
 def held_at_computer(category: str, *, is_call: bool) -> bool:
     """May Genos in use on a computer keep this from the person's iPhone (MIP-4121)? News may, a
     call may not: a ring, and the card that replaces one, still come. `is_call` marks every huddle
@@ -121,6 +138,7 @@ def activity_notice(
         url=spec["url"],
         switch=spec.get("switch"),
         place=spec.get("place", ""),
+        card_place=spec.get("place", "") if spec.get("names_place") else "",
         direct=spec.get("direct", False),
         # A minimal card (a task or note the recipient cannot open) shows nothing new.
         app_family=None if minimal or channel != PUSH else _app_family(act),
@@ -312,23 +330,33 @@ def _task_url(meta: dict) -> str:
 
 def _note_url(meta: dict, surface_type: int) -> str:
     """Deep-link for a note surface mention. Best-effort: a precise note
-    link when `meta` carries the note id (+ routing for task / chat
-    notes), else the notes workspace root."""
+    link when `meta` carries the note id (+ routing for task, project and
+    chat notes), else the notes workspace root."""
     meta = meta or {}
     note_id = meta.get("noteId")
     if surface_type == SURFACE_PERSONAL_NOTE and note_id:
         return f"/workspace/notes/my/{note_id}"
-    if (
-        surface_type == SURFACE_TASK_NOTE
-        and note_id
-        and meta.get("projectId")
-        and meta.get("taskId")
-    ):
-        return (
-            f"/workspace/notes/task/project/{meta['projectId']}"
-            f"/task/{meta['taskId']}/note/{note_id}"
-        )
+    if surface_type == SURFACE_TASK_NOTE and note_id and (project_id := meta.get("projectId")):
+        # A note of a project may belong to no task (MIP-4310).
+        task = f"/task/{meta['taskId']}" if meta.get("taskId") else ""
+        return f"/workspace/notes/task/project/{project_id}{task}/note/{note_id}"
+    if surface_type == SURFACE_CHAT_NOTE and note_id:
+        return _chat_note_url(meta, note_id)
     return "/workspace/notes"
+
+
+def _chat_note_url(meta: dict, note_id) -> str:
+    """A note of a chat, or of a thread in one (thread 0: the chat's own). The chat's ids are the
+    ones the row was filed with, which may come from a client: anything that is no id opens the
+    notes start page."""
+    chat, thread = str(meta.get("chatId") or ""), str(meta.get("threadId") or 0)
+    try:
+        token = ChannelKind(int(meta.get("chatType"))).label
+    except (TypeError, ValueError):
+        return "/workspace/notes"
+    if not (_URL_ID.fullmatch(chat) and _URL_ID.fullmatch(thread)):
+        return "/workspace/notes"
+    return f"/workspace/notes/chat/{token}/{chat}/thread/{thread}/note/{note_id}"
 
 
 def _push_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = None) -> dict | None:
@@ -379,6 +407,20 @@ _SURFACE_MENTION_SWITCH = {
     SURFACE_PERSONAL_NOTE: "mention_note_my",
     SURFACE_CHAT_NOTE: "mention_note_chat",
 }
+
+
+def _where_mentioned(act) -> str:
+    """The line under "X mentioned you" for a mention in a task or a note: the task's id in a
+    task and in a task's note, else the note's title, as the row holds them (the server reads
+    both from the task or note). A row with neither says what kind of thing it is in."""
+    meta = act.meta or {}
+    in_task = act.surface_type in (SURFACE_TASK_BODY, SURFACE_TASK_NOTE)
+    for value in (meta.get("displayId") if in_task else None, meta.get("noteTitle")):
+        if name := " ".join(value.split()) if isinstance(value, str) else "":
+            return _truncate(name)
+    if meta.get("isComment"):
+        return "In a comment"
+    return "In a task" if act.surface_type == SURFACE_TASK_BODY else "In a note"
 
 
 def _chat_mention_switch(message) -> str:
@@ -496,36 +538,24 @@ def _full_push_spec(act) -> dict | None:
 
     if atype == ActivityType.MENTION:
         st = act.surface_type
-        # A mention left inside an inline COMMENT rides the host surface_type
-        # (so it routes/deep-links to that task or note identically) but reads
-        # "in a comment" in the push so the recipient knows where to look.
-        is_comment = bool((act.meta or {}).get("isComment"))
+        # A mention in a task or a note, also one left in an inline comment there, which rides
+        # its host's surface_type (so it routes and deep-links the same way).
         if st in (SURFACE_TASK_BODY, SURFACE_TASK_NOTE):
-            title = (
-                f"{actor_name} mentioned you in a comment"
-                if is_comment
-                else f"{actor_name} mentioned you in a task"
-            )
             return {
                 "category": "mention_task",
                 "direct": True,
                 "switch": _SURFACE_MENTION_SWITCH[st],
-                "title": title,
-                "body": (act.meta or {}).get("displayId", ""),
+                "title": f"{actor_name} mentioned you",
+                "body": _where_mentioned(act),
                 "url": _task_url(act.meta) if st == SURFACE_TASK_BODY else _note_url(act.meta, st),
             }
         if st in (SURFACE_PERSONAL_NOTE, SURFACE_CHAT_NOTE):
-            title = (
-                f"{actor_name} mentioned you in a comment"
-                if is_comment
-                else f"{actor_name} mentioned you in a note"
-            )
             return {
                 "category": "mention_note",
                 "direct": True,
                 "switch": _SURFACE_MENTION_SWITCH[st],
-                "title": title,
-                "body": "",
+                "title": f"{actor_name} mentioned you",
+                "body": _where_mentioned(act),
                 "url": _note_url(act.meta, st),
             }
         # An assignment of an existing task (MIP-1461): still gated as a mention (no new
@@ -550,6 +580,8 @@ def _full_push_spec(act) -> dict | None:
             "title": f"{actor_name} mentioned you",
             "body": body,
             "url": chat_url,
+            # The title does not say where: every channel shows the chat's name under it.
+            "names_place": True,
         }
 
     return None

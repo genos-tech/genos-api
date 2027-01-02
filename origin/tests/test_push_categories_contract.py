@@ -29,6 +29,7 @@ PUSHED = {
     "ai_app_refusal_burst",
     "ai_app_task_commented",
     "ai_app_task_created",
+    "ai_app_task_deleted",
     "ai_app_task_status",
     "ai_app_todo_created",
     "ai_app_todo_deleted",

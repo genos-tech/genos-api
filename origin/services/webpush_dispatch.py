@@ -76,6 +76,7 @@ from origin.services.notice import (  # noqa: F401
     member_told,
     message_notice,
     unannounced,
+    under_place,
 )
 from origin.services.unread_badge import BadgeCounts, unread_badge_total
 from origin.services.v3_activity import (
@@ -194,6 +195,7 @@ def _queue_push(
     switch=None,
     message_id=None,
     place="",
+    card_place="",
     message=None,
     card=None,
     delivery=None,
@@ -220,7 +222,7 @@ def _queue_push(
     (`_maybe_not_on_that_screen`); a call and ``"ignore"`` come as always (`held_at_computer`:
     a huddle started in a group is no call).
     `place` (where it happened) and `message` (for a reply's thread) are for the
-    phones.
+    phones; `card_place` leads the text of a browser or Mac card (`notice.under_place`).
 
     `presence_scope` chooses how a tab in use (Genos is the active window there, MIP-3654)
     silences this push:
@@ -341,7 +343,9 @@ def _queue_push(
     payload = {
         "title": title,
         # A browser says no language: the account's. A phone has its own (`_queue_app_pushes`).
-        "body": _in_language_of(recipient_id, body) if subs or apps else body,
+        "body": under_place(card_place, _in_language_of(recipient_id, body))
+        if subs or apps
+        else body,
         "url": url,
         "tag": tag,
         # The page changes to it when the card is clicked, if the person is still on it (MIP-4157).
@@ -718,6 +722,7 @@ def dispatch_push_for_activities(activities) -> None:
                 app_family=notice.app_family,
                 message_id=act.message_id if notice.category == "thread_replies" else None,
                 place=notice.place,
+                card_place=notice.card_place,
                 message=None if act.id in closed else getattr(act, "message", None),
                 direct=notice.direct,
                 **together,

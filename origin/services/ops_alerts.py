@@ -157,9 +157,38 @@ _SUMMARY_MAX = 255
 _ERROR_MAX = 255
 
 
-def runbook_url(kind: str) -> str:
+_ACTION_ANCHORS = {
+    "alert.read_volume": "unusual-read-volume",
+    "alert.ops_command_unlisted": "operator-ran-a-command-outside-the-allowlist",
+    "alert.unauthenticated_burst": "burst-of-unauthenticated-requests",
+    "alert.new_address": "use-from-a-new-address",
+}
+# Incidents raised with no `alert.*` action: `daily_totals.spend` and `note_check_skipped`.
+_KEY_ANCHORS = (
+    ("daily_total:", "a-daily-total-is-used-up"),
+    ("turnstile.", "a-check-was-skipped"),
+    ("password_breach.", "a-check-was-skipped"),
+)
+
+
+def _security_anchor(key: str, detail: dict) -> str | None:
+    """The section for a security incident that has its own; None for the general one."""
+    if "skill_id" in detail:
+        return "skill-moderation"
+    # `raise_security_alert` marks a signed-in session's read incident in its key.
+    if key.startswith("security:alert.read_volume.session:"):
+        return "a-signed-in-session-reads-very-much"
+    for prefix, anchor in _KEY_ANCHORS:
+        if key.startswith(prefix):
+            return anchor
+    return _ACTION_ANCHORS.get(detail.get("action"))
+
+
+def runbook_url(kind: str, *, key: str = "", detail: dict | None = None) -> str:
     base = getattr(settings, "OPS_RUNBOOK_URL", "")
     anchor = RUNBOOK_ANCHORS.get(kind, "")
+    if kind == OpsAlertKind.SECURITY:
+        anchor = _security_anchor(key, detail or {}) or anchor
     return f"{base}#{anchor}" if base and anchor else base
 
 
