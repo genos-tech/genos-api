@@ -72,7 +72,7 @@ class StartFirstWorkspaceMIP3427(BaseAPITestCase):
         on = self._start(_new_user("on"), with_starter=True)
         off = self._start(_new_user("off"), with_starter="yes")
         self.assertEqual(
-            ProjectMaster.objects.filter(team_id=on.data["teamDetails"]["teamId"]).count(), 4
+            ProjectMaster.objects.filter(team_id=on.data["teamDetails"]["teamId"]).count(), 3
         )
         self.assertEqual(
             ProjectMaster.objects.filter(team_id=off.data["teamDetails"]["teamId"]).count(), 0

@@ -230,7 +230,7 @@ def set_up_new_team(team, user, departments: list[str]) -> dict:
 
 
 def finish_new_team(
-    team, user, *, with_starter: bool, departments: list[str], savepoints=False
+    team, user, *, with_starter: bool, departments: list[str], savepoints=False, language=None
 ) -> dict:
     """Everything a new team gets after the row exists: the opt-in starter workspace, the owner's
     membership, the default chat and the departments. Shared by `team/create/` and the automatic
@@ -249,7 +249,7 @@ def finish_new_team(
 
         try:
             with step():
-                create_starter_workspace(user, team)
+                create_starter_workspace(user, team, language=language)
         except Exception:  # noqa: BLE001 — team creation must survive
             log.exception("starter workspace seeding failed for team=%s", team.team_id)
 

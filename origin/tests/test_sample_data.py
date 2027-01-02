@@ -151,10 +151,10 @@ class MarkerTests(SampleDataTestCase):
             "todo_category": made(ToDoCategory, "category_id", team=team),
         }
         # Sanity: the oracle is not vacuous.
-        self.assertEqual(len(expected["project"]), 4)
+        self.assertEqual(len(expected["project"]), 3)
         self.assertEqual(len(expected["note_folder"]), 3)
         self.assertEqual(len(expected["channel"]), 2)
-        self.assertEqual(len(expected["todo_item"]), 7)
+        self.assertEqual(len(expected["todo_item"]), 4)
         for object_type, ids in expected.items():
             with self.subTest(object_type):
                 self.assertEqual(self.marked(team, object_type), ids)
@@ -178,7 +178,7 @@ class MarkerTests(SampleDataTestCase):
             SampleDataMarker.objects.filter(
                 team=team, seeder="starter", object_type="project"
             ).count(),
-            2,
+            1,
         )
         self.assertEqual(
             SampleDataMarker.objects.filter(
@@ -205,7 +205,7 @@ class MarkerTests(SampleDataTestCase):
             SampleDataMarker.objects.filter(
                 team=team, seeder="starter", object_type="project"
             ).count(),
-            2,
+            1,
         )
 
 
@@ -334,11 +334,11 @@ class PreviewTests(SampleDataTestCase):
             body["counts"],
             {
                 "channel": 2,
-                "project": 4,
+                "project": 3,
                 "note": 3,
                 "note_folder": 3,
-                "todo_item": 7,
-                "todo_category": 3,
+                "todo_item": 4,
+                "todo_category": 2,
                 "mention_group": 1,
                 "project_label": 1,
             },
@@ -583,7 +583,7 @@ class RemovalTests(SampleDataTestCase):
         self.assertEqual(events.count(), 1)
         event = events.get()
         self.assertEqual(str(event.team_id), str(self.team.team_id))
-        self.assertEqual(event.metadata["removed"]["project"], 4)
+        self.assertEqual(event.metadata["removed"]["project"], 3)
         self.assertNotIn("Sample dept", str(event.metadata))
         self.assertNotIn("Getting started", str(event.metadata))
 
@@ -601,7 +601,7 @@ class RemovalTests(SampleDataTestCase):
         for call in chat_push.call_args_list:
             self.assertEqual(call.kwargs["user_ids"], [str(self.user.id)])
         removed_projects = [one for c in project_push.call_args_list for one in c.args[0]]
-        self.assertEqual(len(removed_projects), 4)
+        self.assertEqual(len(removed_projects), 3)
         for kwargs in removed_projects:
             self.assertEqual(kwargs["scope"], "project")
             self.assertEqual(kwargs["user_id"], self.user.id)

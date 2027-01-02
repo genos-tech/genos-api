@@ -109,27 +109,77 @@ class GuideNotesOnJoinTests(BaseAPITestCase):
             ).values_list("folder_id", flat=True)
         )
 
+    def _guide_folders(self, user, team):
+        return sorted(
+            PersonalNoteFolder.objects.filter(
+                team=team,
+                owner=user,
+                name__in=(GUIDE_FOLDER_NAME, JAPANESE_GUIDE_FOLDER_NAME),
+            ).values_list("name", flat=True)
+        )
+
     def test_new_membership_seeds_the_guide(self):
         resp = self._join(self.user, self.fresh_team)
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         notes = self._guide_notes(self.user, self.fresh_team)
         self.assertEqual(notes.count(), len(current_guide_notes("en")))
-        japanese_notes = self._guide_notes(self.user, self.fresh_team, JAPANESE_GUIDE_FOLDER_NAME)
-        self.assertEqual(japanese_notes.count(), len(current_guide_notes("ja")))
-        note_ids = list(notes.values_list("note_id", flat=True)) + list(
-            japanese_notes.values_list("note_id", flat=True)
-        )
+        self.assertEqual(self._guide_folders(self.user, self.fresh_team), [GUIDE_FOLDER_NAME])
         # Owner-role rows exist (the note APIs 403 without them).
         self.assertEqual(
             NotePermissionMaster.objects.filter(
                 team=self.fresh_team,
                 user=self.user,
-                note_id__in=note_ids,
+                note_id__in=list(notes.values_list("note_id", flat=True)),
             ).count(),
-            len(current_guide_notes("en")) + len(current_guide_notes("ja")),
+            len(current_guide_notes("en")),
         )
         member = TeamMembers.objects.get(team=self.fresh_team, attendee=self.user)
         self.assertIsNotNone(member.guide_seeded_at)
+
+    def test_a_japanese_member_gets_the_japanese_guide_only(self):
+        self.user.language = "ja"
+        self.user.save(update_fields=["language"])
+
+        self._join(self.user, self.fresh_team)
+
+        self.assertEqual(
+            self._guide_folders(self.user, self.fresh_team), [JAPANESE_GUIDE_FOLDER_NAME]
+        )
+        self.assertEqual(
+            self._guide_notes(self.user, self.fresh_team, JAPANESE_GUIDE_FOLDER_NAME).count(),
+            len(current_guide_notes("ja")),
+        )
+
+    def test_the_language_the_app_shows_decides_over_the_account(self):
+        self.user.language = "ja"
+        self.user.save(update_fields=["language"])
+        self.authenticate(self.user)
+        with _mock_reindex():
+            self.client.post(
+                JOIN_URL,
+                {
+                    "team_id": str(self.fresh_team.team_id),
+                    "attendee_id": str(self.user.id),
+                    "language": "fr",
+                },
+                format="json",
+            )
+
+        self.assertEqual(self._guide_folders(self.user, self.fresh_team), [GUIDE_FOLDER_NAME])
+
+    def test_without_an_account_language_the_browsers_decides(self):
+        self.authenticate(self.user)
+        with _mock_reindex():
+            self.client.post(
+                JOIN_URL,
+                {"team_id": str(self.fresh_team.team_id), "attendee_id": str(self.user.id)},
+                format="json",
+                HTTP_ACCEPT_LANGUAGE="ja-JP,ja;q=0.9,en;q=0.8",
+            )
+
+        self.assertEqual(
+            self._guide_folders(self.user, self.fresh_team), [JAPANESE_GUIDE_FOLDER_NAME]
+        )
 
     def test_guide_seed_indexes_only_the_notes_of_that_team(self):
         """MIP-2374: a join must not re-chunk the busy channels of a team that already exists."""
@@ -155,33 +205,33 @@ class GuideNotesOnJoinTests(BaseAPITestCase):
         self.assertEqual(
             self._guide_notes(self.user, self.team).count(), len(current_guide_notes("en"))
         )
-        self.assertEqual(
-            PersonalNoteFolder.objects.filter(
-                team=self.team,
-                owner=self.user,
-                name__in=(GUIDE_FOLDER_NAME, JAPANESE_GUIDE_FOLDER_NAME),
-            ).count(),
-            2,
-        )
+        self.assertEqual(self._guide_folders(self.user, self.team), [GUIDE_FOLDER_NAME])
 
-    def test_missing_language_is_repaired_for_a_stamped_membership(self):
+    def test_a_later_join_in_another_language_adds_nothing(self):
         self._join(self.user, self.team)
+        self.user.language = "ja"
+        self.user.save(update_fields=["language"])
+
+        self._join(self.user, self.team)
+
+        self.assertEqual(self._guide_folders(self.user, self.team), [GUIDE_FOLDER_NAME])
+
+    def test_a_member_with_both_editions_keeps_both_and_a_deleted_one_stays_deleted(self):
+        self._join(self.user, self.team)
+        seed_guide_notes(self.user, self.team, force=True)
+        self.assertFalse(seed_guide_notes(self.user, self.team))
+        self.assertEqual(
+            self._guide_folders(self.user, self.team),
+            sorted((GUIDE_FOLDER_NAME, JAPANESE_GUIDE_FOLDER_NAME)),
+        )
         japanese_folder = PersonalNoteFolder.objects.get(
-            team=self.team,
-            owner=self.user,
-            name=JAPANESE_GUIDE_FOLDER_NAME,
+            team=self.team, owner=self.user, name=JAPANESE_GUIDE_FOLDER_NAME
         )
         PersonalNoteMaster.objects.filter(folder_id=japanese_folder.folder_id).delete()
         japanese_folder.delete()
 
-        self.assertTrue(seed_guide_notes(self.user, self.team))
-        self.assertEqual(
-            self._guide_notes(self.user, self.team, JAPANESE_GUIDE_FOLDER_NAME).count(),
-            len(current_guide_notes("ja")),
-        )
-        self.assertEqual(
-            self._guide_notes(self.user, self.team).count(), len(current_guide_notes("en"))
-        )
+        self.assertFalse(seed_guide_notes(self.user, self.team))
+        self.assertEqual(self._guide_folders(self.user, self.team), [GUIDE_FOLDER_NAME])
 
     def test_deleted_guide_stays_deleted(self):
         # Personal-folder deletion is a HARD recursive delete; the
@@ -219,10 +269,6 @@ class GuideNotesOnJoinTests(BaseAPITestCase):
         for user in (self.user, self.user2):
             self.assertEqual(
                 self._guide_notes(user, self.team).count(), len(current_guide_notes("en"))
-            )
-            self.assertEqual(
-                self._guide_notes(user, self.team, JAPANESE_GUIDE_FOLDER_NAME).count(),
-                len(current_guide_notes("ja")),
             )
 
     def test_demo_users_are_excluded(self):
