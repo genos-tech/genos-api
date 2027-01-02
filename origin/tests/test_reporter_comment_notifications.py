@@ -177,8 +177,11 @@ class MilestoneTests(Base):
             team=self.team, project=self.project, title="Launch", reporter=self.reporter
         )
         self.backing = ensure_backing_task(self.milestone)
-        for person in (self.first, self.second):
-            MilestoneAssignees.objects.create(team=self.team, milestone=self.milestone, user=person)
+        # `second` is the milestone's one assignee (MIP-4385); the task row still names
+        # `first`, as a row written by an older release can. Both are who it is for.
+        MilestoneAssignees.objects.create(
+            team=self.team, milestone=self.milestone, user=self.second
+        )
         self.backing.assignee = self.first
         self.backing.reporter = self.reporter
         self.backing.save()

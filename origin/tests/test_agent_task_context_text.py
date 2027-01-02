@@ -139,16 +139,15 @@ class FactsTests(TaskWorld):
         self.assertNotIn("the-bot", block)
         self.assertIn("Reporter: a_editor", block)
 
-    def test_a_milestone_names_its_assignees_and_counts_the_rest(self):
-        people = [self._user(f"member{i}") for i in range(8)]
-        for person in people:
-            from origin.models.common.team_models import TeamMembers
+    def test_a_milestone_names_its_assignee(self):
+        from origin.models.common.team_models import TeamMembers
 
-            TeamMembers.objects.create(team=self.team_a, attendee=person)
-        backing, milestone = self.make_milestone(assignees=people)
+        person = self._user("member0")
+        TeamMembers.objects.create(team=self.team_a, attendee=person)
+        backing, milestone = self.make_milestone(assignees=[person])
         block = task_context.build_block(self.read(backing))
-        self.assertEqual(len(re.findall(r"^Assignee: member\d$", block, re.M)), 5)
-        self.assertIn("assignees: 3 more are not named here", block)
+        self.assertEqual(len(re.findall(r"^Assignee: member\d$", block, re.M)), 1)
+        self.assertNotIn("more are not named here", block)
         self.assertIn(f"milestone_id: {milestone.milestone_id}", block)
         self.assertTrue(block.startswith("THE MILESTONE THIS CONVERSATION IS ABOUT"))
 

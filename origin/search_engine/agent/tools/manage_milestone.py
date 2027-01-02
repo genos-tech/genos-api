@@ -708,9 +708,7 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     payload = _milestone_payload(milestone.milestone_id)
     custom_status.add_to_milestones([payload])
-    several = several_assignees_result(
-        milestone.project, report.get("assignees") or split, ctx
-    )
+    several = several_assignees_result(milestone.project, report.get("assignees") or split, ctx)
     result: dict[str, Any] = {
         "action": "update",
         **payload,

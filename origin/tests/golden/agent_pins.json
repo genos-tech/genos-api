@@ -2,7 +2,7 @@
   "about": "sha256 pins on what the in-app agent's model is sent, one object per pin module. Do not edit by hand: re-record all of them with `python manage.py record_agent_goldens` (origin/services/agent_pins.py lists the modules).",
   "pins": {
     "test_agent_closed_ancestor_rule": {
-      "declarations": "55dcedb8994d9bca0e749aefdff2bb195f90a22bca746ab838567cebc6339828",
+      "declarations": "597e888f2b918c417aeb93d9b6c16568c553771e00d39c97f5e94c8f4cca1873",
       "tool/fetch_task": "ed42299a027f7691caddc6436558e294a1facd301fd221d195ba1abce30297bf",
       "tool/get_milestone_summary": "ca2a3b2683ce4faa2bca33fb310345ec9f3567721ea57b5b238e79f2b192b335",
       "tool/get_milestone_summary_closed": "059e73781be0b721a63ec94a8176cce072362c23d4086eac1d179ebd9969074c",
@@ -15,59 +15,59 @@
       "tool/list_tasks_overdue": "5514d527ce3f8604ce6f4b412586e7a286fa052a3987ca070bada3e776a6052c"
     },
     "test_agent_content_length_pins": {
-      "digest-like": "94ba47d512ae0760f21b40841f43142375a8fb1c1232cd5652870d95dfed37db",
-      "effort-low-thinking/gemini": "588f5d8f54b061af2186ab7c20fc315fac1a5722a3178d1e0ce5c6643e1174e5",
-      "effort-low/gemini": "fe1dc4cded2ed11f7c44fd98e22f66980f1771e079933c9b1b93a0527297c06d",
-      "effort-medium/gemini": "279958fe91ecd90f4c739d3078e8e56ca445901797058660b9ea9db7d567aa83",
-      "plain": "279958fe91ecd90f4c739d3078e8e56ca445901797058660b9ea9db7d567aa83",
-      "plain-ja": "04ad0d1cf68f5dc13b9efe6c013f8d37202e05fc52174ebd4f8175ddb5e11b77",
-      "two-tier-write": "15c120910b4a2f926162c2b2486a634c36cd44a258e3da1bc3bc99cd82888b00"
+      "digest-like": "37943622e21e9fbd96c153e87dab671ec4b99fcb5b6c841f6762d5969eb50921",
+      "effort-low-thinking/gemini": "6b7ef030590ccf03b5c6589bb5032542456acd36088a6d6b21f4103dd3aab3f4",
+      "effort-low/gemini": "6827d2cae0bfa2784ea7aa9977227bddf464e02301ab77f0a823fd192aa9cc2b",
+      "effort-medium/gemini": "006bd7c4d521f39f3c23b7bbcf1737e41581054bd68a0d7dfd80b898e2dc4c97",
+      "plain": "006bd7c4d521f39f3c23b7bbcf1737e41581054bd68a0d7dfd80b898e2dc4c97",
+      "plain-ja": "3351a1788e8c6ee89c027d4f2d6766c8d38332a1e43e59951d925e4e673be787",
+      "two-tier-write": "945411f3e562b28a506325a62260c8e4dfdb2d8b2671f0aa4dc0f37766084011"
     },
     "test_agent_fetch_task_anchors": {
-      "declarations": "55dcedb8994d9bca0e749aefdff2bb195f90a22bca746ab838567cebc6339828",
-      "prompt/legacy": "5c584581f941d6eaf4464bb4e5dede88bb9a0fecc149641af789ba7d7b4d2ab2",
-      "prompt/registry": "06561aa5442dd7d0c7ea7461edb8daf7172760b9a800cb10584182629bf1ecb6",
+      "declarations": "597e888f2b918c417aeb93d9b6c16568c553771e00d39c97f5e94c8f4cca1873",
+      "prompt/legacy": "e37050ccc50f51b082c5222b38152c742ebb5c4cd0aa1c1957f9e98174ef0e64",
+      "prompt/registry": "6ce77dbb992028805b0b0480b6d3057db3d97594dfc902dfa4162090e58bc504",
       "result/client": "ba60f8481e34decbcac4abb246c8cc6fee9b7b54a34efe469f3f011154c5aec0",
       "result/dev": "ba60f8481e34decbcac4abb246c8cc6fee9b7b54a34efe469f3f011154c5aec0",
       "result/pm": "ba60f8481e34decbcac4abb246c8cc6fee9b7b54a34efe469f3f011154c5aec0"
     },
     "test_agent_inbox_report_label": {
-      "declarations": "55dcedb8994d9bca0e749aefdff2bb195f90a22bca746ab838567cebc6339828",
+      "declarations": "597e888f2b918c417aeb93d9b6c16568c553771e00d39c97f5e94c8f4cca1873",
       "inbox/activity": "d9e1938fa41cc6f8a4b2060bddff28612112845e0fcae08adf593b359e0fa769",
       "inbox/all": "3b8c6ad4cb42d1c9a5ce80f1116d9c572e4fe5ace60e4526d19a9c8539794e1d",
       "inbox/limit-1": "df5493ac8c0e0128c606a9a8a5144ec1a91316510075316309565c8660de0ed9",
       "inbox/requests": "ea7240167db1c3a878fcc951c7a2e5e8851bf5789a3fe000fe472821cb1e74ac"
     },
     "test_agent_note_threads_in_get_note": {
-      "declarations": "55dcedb8994d9bca0e749aefdff2bb195f90a22bca746ab838567cebc6339828",
+      "declarations": "597e888f2b918c417aeb93d9b6c16568c553771e00d39c97f5e94c8f4cca1873",
       "note/chat": "b0f5d9c91710855e966508fcb8c5aca955f595242f72149169a79f4b705002d0",
       "note/personal": "aa59ecc86ceeb706c4ac5a6d9db2215a4063e497269daceeebd848212c8926fd",
       "note/task": "ad6e3e528a723ff873c8697bff048df07118f7dc7429aef14333361b9528697f"
     },
     "test_agent_reject_reason": {
-      "prompt/legacy": "5c584581f941d6eaf4464bb4e5dede88bb9a0fecc149641af789ba7d7b4d2ab2",
-      "prompt/registry": "06561aa5442dd7d0c7ea7461edb8daf7172760b9a800cb10584182629bf1ecb6",
-      "reject/plain": "29c0f39a34bf7d76f3cb65ff8855cde676797f699e551fc955546b0f9263d547",
-      "reject/twice": "7701792ffdb983e4feaf44d6d96f7f92d37efd6b5472f2351ee21079a18d9f8c",
-      "reject/with-reason": "29c0f39a34bf7d76f3cb65ff8855cde676797f699e551fc955546b0f9263d547"
+      "prompt/legacy": "e37050ccc50f51b082c5222b38152c742ebb5c4cd0aa1c1957f9e98174ef0e64",
+      "prompt/registry": "6ce77dbb992028805b0b0480b6d3057db3d97594dfc902dfa4162090e58bc504",
+      "reject/plain": "d8a7d1a8ab9486b06513ba354e63b2122b5460f1ce6d86d44a0027077032fdf1",
+      "reject/twice": "ec48415874fbc01151c88cd904a5f70bba5cffe0dd522f6a8bc229c1cd83a47d",
+      "reject/with-reason": "d8a7d1a8ab9486b06513ba354e63b2122b5460f1ce6d86d44a0027077032fdf1"
     },
     "test_agent_resume_flag_pins": {
-      "followup+recap/approve": "a4ed9dd91847b235ae15a74fc4ff3caf7387bdfa895718472c1033a85b8af8a9",
-      "followup+recap/reject": "7bb7c197a02c327471682fa3fa6ac966606baa754ec2aebf584a544f992939cf",
-      "followup+thread/approve": "7a9af43b5ac8203ac5edbb5a77bbc83349c4c871cc2ec51ffdd911ff16098726",
-      "followup+thread/reject": "34a4372575cd0520242dddab7418140d949c2c3570237ebc96d19fa8122c3ba8",
-      "followup/approve": "4487bbfe303ebd121d208e5e2da809d7d5d192a1a340a0ca65f2fefed489751b",
-      "followup/reject": "cca8049794014fab8756aa4e58547e8c75612f58a1f4171c7ed14107cc356484",
-      "mention/approve": "13e7933f5d1b254595f0c6585f21b293ea30e46540c8a9556ef4d5b5060f642b",
-      "mention/reject": "32c3f99a6c9c8c0dfaf11663d4e25670a89ab0f5806e9886543189b8187b8870",
-      "note/approve": "6e99a77980923af9034a72ce569d672eef819f2bef5b1f4d7a223cb33d1a6a3c",
-      "note/reject": "dac96148504abe5cba49b5d1722616944e0c2a7345df966db72d0ace48da9009",
-      "plain/approve": "83cdfe2266f783b428a6b03bbb594b7493c44d2637902d6106e1e59d2ae40480",
-      "plain/reject": "29c0f39a34bf7d76f3cb65ff8855cde676797f699e551fc955546b0f9263d547",
-      "thread+mention/approve": "38f690c20acbbbe15d2e690d134945cdd171f08830b20a2e76e95473f0d82b66",
-      "thread+mention/reject": "44b1e5f27183405a053bdd6485ea42a9947039534d0588be64a8a5c58086b770",
-      "thread/approve": "5acdf73e792bfbe46716d89c3049f2d69c10255771ee0361c88bffa906eb4a03",
-      "thread/reject": "dfae7858decfb78bfe06e7b1ea46a426b9819042da6b2bffc6fa6dfa7ef64289"
+      "followup+recap/approve": "77dcaa20cc3782efbc5963b654616a8167c40105616e5c775acdc8b48d753f25",
+      "followup+recap/reject": "2df775a361cfbc1153f9f161d80bce22d31604f83ebb741b2e9c4a29754e1ed7",
+      "followup+thread/approve": "4c1b7347f31e12634034c1d3b4fafd0a49517a8aeaba86bf7a2639ec2aee0f36",
+      "followup+thread/reject": "f0fe9458d833203daa67116adef3cb79b7549c6505c96ec932d6871bceac3c19",
+      "followup/approve": "341ae29e4a56a99bdbe6a3a78675b61958032379316611269c5b3934537e1d2a",
+      "followup/reject": "76eb5a477ec122f1b4bee6a3ca0622a35db4e8fab8c285f9913d6d398b5fedc8",
+      "mention/approve": "dcec5b1039540f859081b4cd37f9eac0c35c475ba0cdad13e5c7fa4523daf0ce",
+      "mention/reject": "5691bbe9f6b37827474af2ca2acdb8d5996ae8eeef64b247c577a491b65e9773",
+      "note/approve": "e0c1c9035b058615eeb9290776edbdc2197cbb87fb0d0d3eef8ed4eb59b2322c",
+      "note/reject": "9fa85e6cb06e982734b47392e7980e5c57c580c40ad68537ab980efe182ab3c4",
+      "plain/approve": "08068e5cf2dc82c1a9890402f6b3190e7bfba1d306dd9fa7a50e69cf8c344564",
+      "plain/reject": "d8a7d1a8ab9486b06513ba354e63b2122b5460f1ce6d86d44a0027077032fdf1",
+      "thread+mention/approve": "80297dbcda062aba4cab639c258e927e567e2b0ca9b6791d31d6ac2c5fb92a1f",
+      "thread+mention/reject": "2f015be9c217b3bbacbeadbc1f1ef41661d21f137ca30ec925834819275371f1",
+      "thread/approve": "2d011651cf2659f2b984b873db9a71ae7e2edbfd4a8024b266f5bc7ef9602bf0",
+      "thread/reject": "ad0c820b1865bdcadda5c19b83954db82493b9941cdbc0b79b10a88df7fcacc0"
     },
     "test_agent_resume_system_extra": {
       "mention": "85d377367310a2917d0be64ef91a617323a8ea033fe5279e9e8f030dcb4d0b7f",
@@ -76,28 +76,28 @@
       "thread+mention": "35a4e6a3995cbb3e5ba314b3fbf04da3060dd9f25d844587cf6b35a552bb7ccf"
     },
     "test_agent_team_in_current_user": {
-      "declarations": "55dcedb8994d9bca0e749aefdff2bb195f90a22bca746ab838567cebc6339828",
+      "declarations": "597e888f2b918c417aeb93d9b6c16568c553771e00d39c97f5e94c8f4cca1873",
       "result/member": "1a691af10b63e1660567a3f26713d2c8c635701bf4e06ec58bdae4c2570daac0",
       "result/owner": "3417294ac02371656656cec58ee9633307781a651582b0e8c80d573074865f5a"
     },
     "test_agent_tell_model_undo": {
-      "edit/approve": "83cdfe2266f783b428a6b03bbb594b7493c44d2637902d6106e1e59d2ae40480",
-      "edit/twice": "59831da9ff58745024ce557da1eecdc1cd28fb831a75f0b260260cc0ef4949ad",
-      "undo/next-turn": "11e484359bd58a2f66792280330cda44b8764e7a7487d4571141f1dceff2e1f9"
+      "edit/approve": "08068e5cf2dc82c1a9890402f6b3190e7bfba1d306dd9fa7a50e69cf8c344564",
+      "edit/twice": "055515b62af2c5d1467a758f932cf9efb9d78da48876e947ff4db79b60f00435",
+      "undo/next-turn": "e33f62a476ef1353cd33c64735125d10ddd35fb6357c2472ac92a408a4334d08"
     },
     "test_agent_truncation_pins": {
-      "digest-like": "94ba47d512ae0760f21b40841f43142375a8fb1c1232cd5652870d95dfed37db",
-      "effort-low-thinking/gemini": "588f5d8f54b061af2186ab7c20fc315fac1a5722a3178d1e0ce5c6643e1174e5",
-      "effort-low/gemini": "fe1dc4cded2ed11f7c44fd98e22f66980f1771e079933c9b1b93a0527297c06d",
-      "effort-medium/gemini": "279958fe91ecd90f4c739d3078e8e56ca445901797058660b9ea9db7d567aa83",
-      "plain": "279958fe91ecd90f4c739d3078e8e56ca445901797058660b9ea9db7d567aa83",
-      "plain-ja": "04ad0d1cf68f5dc13b9efe6c013f8d37202e05fc52174ebd4f8175ddb5e11b77",
-      "two-tier-write": "15c120910b4a2f926162c2b2486a634c36cd44a258e3da1bc3bc99cd82888b00"
+      "digest-like": "37943622e21e9fbd96c153e87dab671ec4b99fcb5b6c841f6762d5969eb50921",
+      "effort-low-thinking/gemini": "6b7ef030590ccf03b5c6589bb5032542456acd36088a6d6b21f4103dd3aab3f4",
+      "effort-low/gemini": "6827d2cae0bfa2784ea7aa9977227bddf464e02301ab77f0a823fd192aa9cc2b",
+      "effort-medium/gemini": "006bd7c4d521f39f3c23b7bbcf1737e41581054bd68a0d7dfd80b898e2dc4c97",
+      "plain": "006bd7c4d521f39f3c23b7bbcf1737e41581054bd68a0d7dfd80b898e2dc4c97",
+      "plain-ja": "3351a1788e8c6ee89c027d4f2d6766c8d38332a1e43e59951d925e4e673be787",
+      "two-tier-write": "945411f3e562b28a506325a62260c8e4dfdb2d8b2671f0aa4dc0f37766084011"
     },
     "test_inapp_timeline_tool": {
-      "declarations": "3557b722d76da037a30b6cb4123c7fe073244cb163bec7ff27830f15aad1b102",
-      "prompt/legacy": "5c584581f941d6eaf4464bb4e5dede88bb9a0fecc149641af789ba7d7b4d2ab2",
-      "prompt/registry": "06561aa5442dd7d0c7ea7461edb8daf7172760b9a800cb10584182629bf1ecb6"
+      "declarations": "41583fd04c581322a6658b36afe6d45f345724b57b76a9e889fac3fe06b6338f",
+      "prompt/legacy": "e37050ccc50f51b082c5222b38152c742ebb5c4cd0aa1c1957f9e98174ef0e64",
+      "prompt/registry": "6ce77dbb992028805b0b0480b6d3057db3d97594dfc902dfa4162090e58bc504"
     },
     "test_mcp_html_notes_pins": {
       "declaration:create_note:off": "3fe687222b6841f5f83b56bf3daa7e411be75c84fb2c7b580eba0430a0bc8f77",
