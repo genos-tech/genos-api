@@ -390,6 +390,9 @@ class AppNameInCopyTests(SimpleTestCase):
             ("Get help at help.example.co", "Get help at help[.]example[.]co"),
             ("k***@mail.example.com", "k***@mail[.]example[.]com"),
             ("192.168.10.1", "192[.]168[.]10[.]1"),
+            ("www.3com", "www[.]3com"),
+            # Not an address, but a program cannot be told apart from one by its shape.
+            ("Node.js", "Node[.]js"),
             ("http://intranet/x", "http[:]//intranet/x"),
             ("пример.рф", "пример[.]рф"),
             ("उदाहरण.भारत", "उदाहरण[.]भारत"),
@@ -402,9 +405,26 @@ class AppNameInCopyTests(SimpleTestCase):
                 self.assertIn(f'"{written}"', self._said(name))
 
     def test_other_names_are_left_as_they_are(self):
-        for name in ("Claude", "Helper 2.1", "GPT-4.5 agent", "Acme Inc.", "Wait... what", "J. K."):
+        for name in (
+            "Claude",
+            "Helper 2.1",
+            "GPT-4.5 agent",
+            "Acme Inc.",
+            "Wait... what",
+            "Awww. 3 cats",
+            "J. K.",
+        ):
             with self.subTest(name=name):
                 self.assertIn(f'"{name}"', self._said(name))
+
+    def test_each_of_several_apps_is_looked_at_on_its_own(self):
+        message = support_cutoff_mail.build_message(
+            mock.Mock(language="en", username="Ben"),
+            kind=support_cutoff_mail.KIND_CONNECTION,
+            labels=["Helper 2.1", "help.example.com"],
+            when=timezone.now(),
+        )
+        self.assertIn(": Helper 2.1, help[.]example[.]com.", message["context"]["body"])
 
     def test_key_names_and_webhook_hosts_are_not_changed(self):
         self.assertIn('"deploy.example.com"', self._said("deploy.example.com", "api_key"))

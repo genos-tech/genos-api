@@ -27,6 +27,8 @@ KIND_WEBHOOK = "webhook"
 MAX_NAMES = 5
 
 _IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+# `www.` starts a link whatever follows, digits too.
+_WWW = re.compile(r"\bwww\.\S", re.IGNORECASE)
 
 # `{when}`, `{label}` (one thing), `{labels}` (several), `{team}` and `{support}` are filled in.
 # `effect` is the second paragraph and `todo` the third; either may be missing.
@@ -257,13 +259,14 @@ def _one_line(text) -> str:
 
 
 def _looks_like_address(text: str) -> bool:
-    """Whether a mail program could read part of `text` as a web address: a scheme, four numbers
-    joined by dots, or a dot with something before it and two letters after it (any script)."""
+    """Whether a mail program could read part of `text` as a web address: a scheme, `www.`, four
+    numbers joined by dots, or a dot with something before it and two letters after it (any
+    script)."""
     # As an address is read: full-width forms as plain ones, invisible characters gone.
     plain = "".join(
         c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf"
     ).replace("\u3002", ".")
-    if "://" in plain or _IPV4.search(plain):
+    if "://" in plain or _WWW.search(plain) or _IPV4.search(plain):
         return True
     for i in range(1, len(plain) - 2):
         if plain[i] != "." or plain[i - 1] in " .":
