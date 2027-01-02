@@ -616,6 +616,11 @@ class RecommendedOptionTests(SimpleTestCase):
             (["Yes, as it is, with edits", "No"], "Yes: as it is."),
             (["はい、今すぐ公開する", "来週にする"], "はい、来週にする。"),
             (["はい、公開する", "いいえ"], "はい。でも直してから。"),
+            (["A: button", "B: tab"], "A. Not enough; take B."),
+            (["Yes, merge all", "No"], "Yes: all except the last."),
+            (["Yes, publish today", "Wait for counsel"], "Yes: wait for counsel."),
+            (["Yes, merge it now", "No"], "Yes: merge next week."),
+            (["Yes, delete the data", "No"], "Yes - for the second one only."),
         ):
             with self.subTest(recommendation=recommendation, options=options):
                 self.assertIsNone(recommended_option(options, recommendation))

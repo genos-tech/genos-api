@@ -115,6 +115,13 @@ _HEDGE = re.compile(
 # A "Yes" that changes something, so a bare "Yes" does not mean it.
 _CHANGED_YES = re.compile(r"yes\W+but\b|.*\bwith (?:my )?(?:changes|edits)\b")
 _BRACKET_LABEL = r"^\(\s*(\w{1,3})\s*\)"
+# Later in that first sentence, words that say something else than the option: "all except the
+# last", "wait for counsel", "the second one only", "next week", "take B".
+_TAKEN_BACK = re.compile(
+    r"(?i)^\W*(?:not|wait)\b|\b(?:instead|all (?:but|except)|tomorrow|next (?:week|month))\b"
+    r"|\bonly\W*$|(?-i:\b(?:[Tt]ake|[Pp]ick|[Cc]hoose) \(?[A-Z]\b)|ただし|以外"
+)
+_SENTENCE_END = re.compile(r"[!?。！？]|\.(?!\d)")
 
 
 def _named_by_first_clause(options: list[str], recommendation: str) -> str | None:
@@ -124,7 +131,9 @@ def _named_by_first_clause(options: list[str], recommendation: str) -> str | Non
     text = re.sub(_BRACKET_LABEL + r"(?=\s*(?:[.:,;。：，、]|$))", r"\1:", recommendation)
     head, *rest = _CLAUSE_END.split(text, maxsplit=1)
     head = head.strip().casefold()
-    if not head or (rest and _HEDGE.match(rest[0])):
+    tail_text = rest[0] if rest else ""
+    sentence = _SENTENCE_END.split(tail_text.lstrip(" .。"), maxsplit=1)[0]
+    if not head or _HEDGE.match(tail_text) or _TAKEN_BACK.search(sentence):
         return None
     # A single letter or number is a label: only an option labelled with it counts, not "A new ...".
     label = re.fullmatch(r"[a-z]|\d{1,2}", head)
