@@ -71,8 +71,8 @@ def enabled() -> bool:
 
 
 def plan_allows(user_id: Any) -> bool:
-    """WHICH PLANS GET ASKS: this is the one place. Today the plans that get answers back to Claude,
-    which are the plans that may connect an AI app (`mcp_enabled`). Ken's open question on MIP-4335."""
+    """WHICH PLANS GET ASKS: this is the one place. The plans that get answers back to Claude (the
+    owner's choice on MIP-4335), which are the plans that may connect an AI app (`mcp_enabled`)."""
     return get_mcp_enabled(str(user_id))
 
 
