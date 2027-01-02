@@ -884,6 +884,46 @@ def _credit_budget_usd_micro(user_id: str, plan: str) -> int:
         return 0
 
 
+def _resumed_credit_budget_usd_micro(user_id: str, plan: str) -> int:
+    """`_credit_budget_usd_micro` for the leg after an approval, which has no entry gate.
+
+    The approval is never refused for an empty balance: the approved action runs, and the loop stops
+    before a second model call. So an empty balance is the smallest budget, not 0 ("no limit").
+    """
+    if not _credits_authoritative():
+        return 0
+    try:
+        from origin.search_engine import credit_ledger, credits  # noqa: PLC0415
+
+        balance = credit_ledger.balance_milli(str(user_id), plan)
+        if balance is None:
+            return 0
+        return max(credits.request_budget_usd_micro(balance, settings.CREDIT_POLICY), 1)
+    except Exception:  # noqa: BLE001
+        log.debug("Could not compute credit budget", exc_info=True)
+        return 0
+
+
+def _paused_request_id(run_id) -> str | None:
+    """The logical request a paused run belongs to, so its next leg is charged as the same one.
+
+    From the rollup row; from the spend rows when an approval arrives before the first leg's row
+    has its `run_id` (that is written when the leg closes).
+    """
+    from origin.search_engine.models import AiSpendEvent  # noqa: PLC0415
+
+    for model, order in ((AiRequestCost, "-started_at"), (AiSpendEvent, "-created_at")):
+        found = (
+            model.objects.filter(run_id=run_id)
+            .order_by(order)
+            .values_list("request_id", flat=True)
+            .first()
+        )
+        if found is not None:
+            return str(found)
+    return None
+
+
 def _credits_block(user_id: str, plan: str) -> dict | None:
     """The `credits` payload for `/agent/features/`, or None.
 
@@ -2781,27 +2821,27 @@ class AgentDecideView(AuthenticatedAPIView):
             )
 
         # Cost meter — the resumed leg is a CONTINUATION of the original
-        # ask, not a new logical request: no quota increments here, and
-        # under the credit design a user is charged for one logical
-        # request however many approval round-trips it takes. So rejoin
-        # the original request by its rollup row (linked via run_id at
-        # ask time) and let `_close_spend` re-derive the rollup over both
-        # legs' events. Only when no row exists — meter was off during
-        # the ask, or a pre-linkage run — does the leg get a fresh id,
-        # opened here so its quote/started_at are still written before
-        # any spend.
+        # ask, not a new logical request: no quota increments here, and one
+        # per-request maximum however many approval round-trips it takes.
+        # So rejoin the original request (linked via run_id) and let
+        # `_close_spend` re-derive the rollup over both legs' events; the
+        # ledger then takes the difference (MIP-4280). Only when nothing is
+        # found — meter was off during the ask, or a pre-linkage run — does
+        # the leg get a fresh id, opened here so its quote/started_at are
+        # still written before any spend.
         spend_kwargs = metered.spend_kwargs_for(
             "ask", request_user_id, run.team_id, resumed_choice, run_id=run.run_id
         )
+        spend_kwargs["credit_budget_usd_micro"] = _resumed_credit_budget_usd_micro(
+            request_user_id, spend_kwargs["plan"]
+        )
         try:
-            prior_cost_row = (
-                AiRequestCost.objects.filter(run_id=run.run_id).order_by("-started_at").first()
-            )
+            prior_request_id = _paused_request_id(run.run_id)
         except Exception:  # noqa: BLE001 — accounting never breaks a resume
-            prior_cost_row = None
-            log.debug("Could not look up prior AiRequestCost for resume", exc_info=True)
-        if prior_cost_row is not None:
-            spend_kwargs["request_id"] = str(prior_cost_row.request_id)
+            prior_request_id = None
+            log.debug("Could not look up the prior request for resume", exc_info=True)
+        if prior_request_id is not None:
+            spend_kwargs["request_id"] = prior_request_id
         else:
             metered.open_request(spend_kwargs)
 
@@ -3240,7 +3280,10 @@ def _stream_ndjson(
                 # Pause beats every other non-cancelled outcome — if the
                 # controller paused, we don't care that it also emitted some
                 # text first; the run is "awaiting_approval" until /decide/.
-                run.status = "awaiting_approval"
+                # `_close_spend` reads this too: the part up to the pause is work
+                # performed, and is charged at its end like any other (MIP-4280).
+                final_status = "awaiting_approval"
+                run.status = final_status
                 run.pending_approval_token = pause_descriptor["approval_token"]
                 if answer_parts:
                     if append_to_existing_answer:

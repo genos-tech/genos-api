@@ -225,7 +225,7 @@ class Command(BaseCommand):
         # fact; the entitlement compared against is the plan's grant.
         charges_by_user: dict[str, int] = defaultdict(int)
         for row in (
-            entries.filter(entry_type=AiCreditEntry.ENTRY_CHARGE)
+            entries.filter(entry_type__in=AiCreditEntry.CHARGE_TYPES)
             .values("user_id")
             .annotate(s=Sum("credits_milli"))
         ):
@@ -285,7 +285,7 @@ class Command(BaseCommand):
         any customer can (V1 §6.4's warning, answered with data)."""
         running = 0
         for entry in AiCreditEntry.objects.filter(
-            user_id=user_id, period=period, entry_type=AiCreditEntry.ENTRY_CHARGE
+            user_id=user_id, period=period, entry_type__in=AiCreditEntry.CHARGE_TYPES
         ).order_by("created_at"):
             running += -entry.credits_milli
             if running >= entitlement:
