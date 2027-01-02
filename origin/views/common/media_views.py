@@ -84,6 +84,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.http import JsonResponse
+from django.utils.cache import patch_vary_headers
 from django.views.static import serve as _serve_static
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.exceptions import TokenError
@@ -354,6 +355,9 @@ def serve_media(request, path, document_root=None):
             return _private_cache(JsonResponse({"detail": "Authentication required."}, status=401))
         if not _may_read_media(clean, user.id):
             return _private_cache(JsonResponse({"detail": "Not found."}, status=404))
+        # As DRF does for its own views: what runs after this one sees whose answer it is, so
+        # the download is counted in the person's read volume (`session_read_volume`).
+        request.user = user
 
     # Resolved per-request (not bound in the URLconf) so MEDIA_ROOT
     # overrides — tests, env changes — take effect without re-importing
@@ -396,4 +400,10 @@ def serve_media(request, path, document_root=None):
     response["Content-Disposition"] = (
         f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(filename)}"
     )
-    return _private_cache(response) if private else response
+    if not private:
+        return response
+    if response.status_code == 200:
+        # Who may have it depends on the cookie. Said here, as `request.user` is set above and
+        # Django's session is no longer what adds this.
+        patch_vary_headers(response, ("Cookie",))
+    return _private_cache(response)

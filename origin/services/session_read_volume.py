@@ -2,9 +2,10 @@
 out of the ordinary (MIP-3813).
 
 `credential_guard` watches API keys and connected apps. This is the same sliding hour and day for
-everything else a person's session is answered: calls and response size, of the person, whatever
-the browser or device. An alert goes to the operator alone; nothing is refused or paused, and the
-person sees nothing.
+everything else a person's session is answered, protected files under `/media/` included: calls
+and response size, of the person, whatever the browser or device. An alert goes to the operator
+alone; nothing is refused or paused, and the person sees nothing. The size is the answer's full
+length, also when a transfer stops early or the request was a HEAD.
 
 It runs on every request of the app, so a process adds up what one person reads and writes it to
 Redis every `FLUSH_SECONDS`, in one round trip. With the cache down nothing is counted. The numbers
@@ -101,6 +102,12 @@ def _tell(request, window: str, length: int, calls: int, size: int) -> None:
             "window_seconds": length,
             "calls": calls,
             "mb": size // MB,
-            "path": getattr(request, "path", ""),
+            "path": _path(request),
         },
     )
+
+
+def _path(request) -> str:
+    """The address for the alert. A stored file's own name is not part of it."""
+    path = getattr(request, "path", "")
+    return settings.MEDIA_URL if path.startswith(settings.MEDIA_URL) else path
