@@ -350,9 +350,18 @@ def _create_task_note(
         except (TypeError, ValueError):
             raise ToolError(f"`task_id` must be an integer (got {raw_task_id!r}).")
         try:
-            task = TaskMaster.objects.get(task_id=task_id_int, is_deleted=False)
+            task = TaskMaster.objects.select_related("project").get(
+                task_id=task_id_int, is_deleted=False
+            )
         except TaskMaster.DoesNotExist:
             raise ToolError(f"Task {task_id_int} not found.")
+        # Nothing about a task is said to a person who cannot read it.
+        if str(task.team_id or "") != ctx.team_id:
+            raise shared_write.other_team_task(task, ctx)
+        if ctx.user_id not in task_acl_user_ids(
+            task.project_id, task.assignee_id, task.reporter_id
+        ):
+            raise ToolForbidden(f"Task {task_id_int} not found.")
         if task.project_id != project_id:
             raise ToolError(
                 f"Task {task_id_int} belongs to project {task.project_id}, "
