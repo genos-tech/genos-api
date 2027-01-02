@@ -60,7 +60,10 @@ support's.
 **`--notify` also emails them** (`support_cutoff_mail`): the holder of the key or app, or the
 team's owner for webhooks. Off unless given, so the mail can be held while the incident is looked
 into: run the same command again with `--notify` and it is sent, for what support itself cut off.
-Nothing records that it was sent, so a second run sends it again.
+Careful: a run also cuts off whatever is live by then (a key, app or webhook added or connected
+again since), and then mails for that. Run it with `--dry-run --notify` first: "already revoked" or
+"already clear" means it only sends mail. Nothing records that a mail was sent, so a second run
+sends it again.
 
 Every subcommand needs `--reason`. `--dry-run` prints what would change and
 writes nothing at all, no audit row included.
