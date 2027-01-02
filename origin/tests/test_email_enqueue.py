@@ -100,7 +100,7 @@ class ActivityEnqueueTests(EnqueueTestBase):
         with self.captureOnCommitCallbacks(execute=True):
             schedule_push_for_activities([act])
         (row,) = self._rows()
-        self.assertEqual((row.title, row.actor_name), ("Claude mentioned you in a task", "Claude"))
+        self.assertEqual((row.title, row.actor_name), ("Claude mentioned you", "Claude"))
 
     def test_task_mention_writes_row_with_activity_fk(self):
         act = self._mention_activity()

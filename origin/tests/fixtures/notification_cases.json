@@ -76,7 +76,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "Mika Can you look at this?",
+          "text": "Design\nMika Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022"
         },
         "phone": {
@@ -122,7 +122,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "Mika Can you look at this?",
+          "text": "Design\nMika Can you look at this?",
           "opens": "/workspace/chat/gm/00000000-0000-4000-8000-000000000022/thread/00000000-0000-4000-8000-000000000031"
         },
         "phone": {
@@ -151,7 +151,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "Mika Can you look at this?",
+          "text": "Website\nMika Can you look at this?",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         },
         "phone": {
@@ -181,7 +181,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "Mika Can you look at this?",
+          "text": "Website\nMika Can you look at this?",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024/thread/00000000-0000-4000-8000-000000000032"
         },
         "phone": {
@@ -212,7 +212,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "@Mika Can you look at this?",
+          "text": "Website\n@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
@@ -251,7 +251,7 @@
         },
         "card": {
           "title": "Claude mentioned you",
-          "text": "@Mika Can you look at this?",
+          "text": "Website\n@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
@@ -282,7 +282,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "@Mika Can you look at this?",
+          "text": "Website\n@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
@@ -313,7 +313,7 @@
         },
         "card": {
           "title": "Claude mentioned you",
-          "text": "@Mika Can you look at this?",
+          "text": "Website\n@Mika Can you look at this?",
           "opens": "/workspace/tasks/project/900201/task/900101/comment/1"
         },
         "phone": {
@@ -341,12 +341,12 @@
           "opens": "/workspace/tasks/project/900201/task/900101"
         },
         "card": {
-          "title": "Aoi mentioned you in a task",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
         },
         "phone": {
-          "title": "Aoi mentioned you in a task",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
         }
@@ -369,12 +369,12 @@
           "opens": "/workspace/tasks/project/900201/task/900101"
         },
         "card": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
         },
         "phone": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
         }
@@ -433,11 +433,13 @@
           "opens": "/workspace/notes/my/900301"
         },
         "card": {
-          "title": "Aoi mentioned you in a note",
+          "title": "Aoi mentioned you",
+          "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
         },
         "phone": {
-          "title": "Aoi mentioned you in a note",
+          "title": "Aoi mentioned you",
+          "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
         }
       }
@@ -459,11 +461,13 @@
           "opens": "/workspace/notes/my/900301"
         },
         "card": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
+          "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
         },
         "phone": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
+          "text": "Ideas for spring",
           "opens": "/workspace/notes/my/900301"
         }
       }
@@ -520,12 +524,12 @@
           "opens": "/workspace/notes/task/900302"
         },
         "card": {
-          "title": "Aoi mentioned you in a task",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
         },
         "phone": {
-          "title": "Aoi mentioned you in a task",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
         }
@@ -549,12 +553,12 @@
           "opens": "/workspace/notes/task/900302"
         },
         "card": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
         },
         "phone": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
         }
@@ -615,11 +619,13 @@
           "opens": "/workspace/notes/chat/900303"
         },
         "card": {
-          "title": "Aoi mentioned you in a note",
+          "title": "Aoi mentioned you",
+          "text": "Colours",
           "opens": "/workspace/notes"
         },
         "phone": {
-          "title": "Aoi mentioned you in a note",
+          "title": "Aoi mentioned you",
+          "text": "Colours",
           "opens": "/workspace/notes"
         }
       }
@@ -642,11 +648,13 @@
           "opens": "/workspace/notes/chat/900303"
         },
         "card": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
+          "text": "Colours",
           "opens": "/workspace/notes"
         },
         "phone": {
-          "title": "Aoi mentioned you in a comment",
+          "title": "Aoi mentioned you",
+          "text": "Colours",
           "opens": "/workspace/notes"
         }
       }
@@ -703,12 +711,12 @@
           "opens": "/workspace/tasks/project/900201/task/900101"
         },
         "card": {
-          "title": "Claude mentioned you in a task",
+          "title": "Claude mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
         },
         "phone": {
-          "title": "Claude mentioned you in a task",
+          "title": "Claude mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/tasks/project/900201/task/900101"
         }
@@ -732,12 +740,12 @@
           "opens": "/workspace/notes/task/900302"
         },
         "card": {
-          "title": "Claude mentioned you in a task",
+          "title": "Claude mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
         },
         "phone": {
-          "title": "Claude mentioned you in a task",
+          "title": "Claude mentioned you",
           "text": "WEB-7",
           "opens": "/workspace/notes/task/project/900201/task/900101/note/900302"
         }
@@ -1293,7 +1301,7 @@
         },
         "card": {
           "title": "Aoi mentioned you",
-          "text": "Write the text",
+          "text": "Website\nWrite the text",
           "opens": "/workspace/chat/pm/00000000-0000-4000-8000-000000000024"
         },
         "phone": {

@@ -199,7 +199,7 @@ class BodyMentionTests(Cards):
         self.assertIn(TITLE, wire[rid]["meta"]["firstLineContent"])
         self.assertEqual(wire[rid]["meta"]["projectName"], PROJECT)
         self.assertNotIn("noAccess", wire[rid]["meta"])
-        self.assertEqual(pushes[rid]["title"], f"{self.user.username} mentioned you in a task")
+        self.assertEqual(pushes[rid]["title"], f"{self.user.username} mentioned you")
         self.assertEqual(pushes[rid]["body"], self.task.display_id)
         self.assertIn(f"/project/{self.project.project_id}/task/", pushes[rid]["url"])
         self.assertEqual(emails[rid][0].body, self.task.display_id)
@@ -210,7 +210,7 @@ class BodyMentionTests(Cards):
 
         self.assertNotIn("noAccess", wire[aid]["meta"])
         self.assertIn("Assigned elsewhere", wire[aid]["meta"]["firstLineContent"])
-        self.assertEqual(pushes[aid]["title"], f"{self.user.username} mentioned you in a task")
+        self.assertEqual(pushes[aid]["title"], f"{self.user.username} mentioned you")
         self.assertEqual(pushes[aid]["body"], self.held.display_id)
         self.assertEqual(emails[aid][0].body, self.held.display_id)
 
