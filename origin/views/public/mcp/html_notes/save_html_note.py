@@ -42,25 +42,6 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return html_notes.save_page(args, ctx)
 
 
-def _size_limits_text() -> str:
-    core = html_note_limits.HTML_NOTE_LIMITS["core"]
-    pro = html_note_limits.HTML_NOTE_LIMITS["pro"]
-    return f"{core.max_bytes // 1024} KB on Core, {pro.max_bytes // 1024} KB on Pro and up"
-
-
-def _storage_limits_text() -> str:
-    core = html_note_limits.HTML_NOTE_LIMITS["core"]
-    pro = html_note_limits.HTML_NOTE_LIMITS["pro"]
-    size = html_note_limits.size_text
-    return f"{size(core.max_storage_bytes)} on Core, {size(pro.max_storage_bytes)} on Pro and up"
-
-
-def _rate_limits_text() -> str:
-    core = html_note_limits.HTML_NOTE_LIMITS["core"]
-    pro = html_note_limits.HTML_NOTE_LIMITS["pro"]
-    return f"{core.saves_per_hour} on Core, {pro.saves_per_hour} on Pro and up"
-
-
 SAVE_HTML_NOTE = Tool(
     name="save_html_note",
     description=(
@@ -73,10 +54,7 @@ SAVE_HTML_NOTE = Tool(
         "properties": {
             "html": {
                 "type": "STRING",
-                "description": (
-                    "The whole page, starting with <!doctype html>. "
-                    f"{_size_limits_text()} per page, by plan."
-                ),
+                "description": "The whole page, starting with <!doctype html>.",
             },
             "title": {
                 "type": "STRING",
@@ -147,14 +125,13 @@ def mcp_description() -> str:
         "and keep it. It creates a note of any kind `create_note` does ('personal', 'team' with "
         "`folder_id`, 'task' with `project_id`, 'chat' with `chat_id`) under the same sharing "
         "rules as every note, or, with `note_id` and `note_type`, REPLACES the page of an HTML "
-        "note you can edit (the earlier page is kept as a revision). HTML notes are a Core "
-        "plan feature: on the Free plan nothing is stored and the answer says what to tell the "
-        "user. The number of HTML notes is not limited; each note owner has a storage quota "
-        f"that counts every kept version, up to {html_notes.KEEP_REVISIONS} per note "
-        f"({_storage_limits_text()}). It stores the page and warns: the save is refused only "
-        f"when the page is over the plan's size ({_size_limits_text()}), it would take the "
-        "owner's HTML storage past the quota, or the plan's saves per hour are used "
-        f"({_rate_limits_text()}); each refusal says what to do. Anything else the page needs "
+        "note you can edit (the earlier page is kept as a revision). HTML notes are not part "
+        "of every plan: where they are not, nothing is stored and the answer says what to "
+        "tell the user. The number of HTML notes is not limited; each note owner has a storage "
+        f"quota that counts every kept version, up to {html_notes.KEEP_REVISIONS} per note. It "
+        "stores the page and warns: the save is refused only when the page is too large, it "
+        "would take the owner's HTML storage past the quota, or too many pages were saved in "
+        "the last hour; each refusal says the limit and what to do. Anything else the page needs "
         "is returned as `warnings`, each with a fix in `suggestions`: read them and save again "
         "with `note_id` if you can improve the "
         "page. The page is shown in a sandboxed frame with no network, so follow these rules. "
