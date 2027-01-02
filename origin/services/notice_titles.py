@@ -1059,8 +1059,9 @@ def _ai_app_sentence(meta: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     verb, kind, action = meta.get("verb"), meta.get("kind"), meta.get("action")
     items = meta.get("items") or []
     first = items[0] if items else {}
-    shown = str(first.get("displayId") or "")
-    name = " ".join(str(part) for part in (shown, first.get("title")) if part)
+    # The id where there is one, as the English title has it: the line under the title names
+    # the thing already.
+    name = str(first.get("displayId") or first.get("title") or "")
     count = int(meta.get("count") or 1)
     status = str(meta.get("status") or "")
     fields = {"name": name, "count": count, "status": status}
@@ -1079,9 +1080,9 @@ def _ai_app_sentence(meta: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         if status:
             return "statusTask", fields
     if verb == "commented" and kind != "note":
-        return "commented", {**fields, "name": shown or name}
+        return "commented", fields
     if verb == "deleted" and kind == "comment":
-        return "deletedComment", {**fields, "name": shown or name}
+        return "deletedComment", fields
     if verb == "sharing" and kind == "note":
         return ("unsharedNote" if action == "unshare" else "sharedNote"), fields
     if verb == "members" and kind == "project":

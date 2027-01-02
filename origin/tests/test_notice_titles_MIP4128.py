@@ -56,6 +56,17 @@ class TableTests(SimpleTestCase):
         said = notice_titles.say("in_chat", actor=someone, chat="{actor} Design")
         self.assertEqual(said.in_language("es"), "Alguien en {actor} Design")
 
+    def test_an_ai_app_title_names_a_task_as_the_english_one_does(self):
+        meta = {
+            "verb": "created",
+            "kind": "task",
+            "count": 1,
+            "items": [{"displayId": "WEB-7", "title": "Fix the login page"}],
+        }
+        words = notice_titles.ai_app("Claude", meta)
+        self.assertEqual(words, "Claude created task WEB-7")
+        self.assertEqual(words.in_language("ja"), "Claude がタスク WEB-7 を作成しました")
+
     def test_a_stored_title_is_said_again_only_while_it_reads_the_same(self):
         words = notice_titles.say("pr_ready")
         again = notice_titles.stored(words.spec, "Ready to merge")
