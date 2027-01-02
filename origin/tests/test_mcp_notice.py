@@ -700,6 +700,8 @@ class SentenceTests(NoticeBase):
 class EveryWriteToolIsDecidedTests(NoticeBase):
     # Writes that deliberately never notify: small edits, settings, the member's own tuning.
     SILENT = {
+        # MIP-4344: marks the member's own ask in a chat Done; only they see it.
+        "finish_ask",
         # MIP-3285: the answer is a short comment the tool posts itself, which already notifies.
         "record_question_answer",
         # MIP-4107: the app's feed has no wording for a repeat yet, and a change made in the app tells

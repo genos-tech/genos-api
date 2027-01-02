@@ -53,11 +53,12 @@ MCP_ONLY = 27
 # CHAT_DRAFTS_ENABLED is on (off by default). MIP-3440 added a ninth, a write: `upload_html_note`,
 # published only while HTML_NOTE_UPLOAD is on (off by default).
 # MIP-4107 added a tenth, a write: `manage_task_repeat`, published only while TASK_REPEATS_ENABLED is on
-# (off by default).
+# (off by default). MIP-4344 added an eleventh, a write: `finish_ask`, published only while AI_APP_ASKS
+# is on (off by default).
 # `SKILLS_GATED` are the three skills reads;
 # `SETTING_GATED` is all of them.
 SKILLS_GATED = 3
-SETTING_GATED = 10
+SETTING_GATED = 11
 OFFERED_WITH_SKILLS = OFFERED + SKILLS_GATED
 MCP_ONLY_READS = 12
 MCP_ONLY_WRITES = 15
@@ -129,6 +130,7 @@ class McpToolCountTests(SimpleTestCase):
                 "AGENT_QUESTIONS",
                 "CHAT_DRAFTS_ENABLED",
                 "TASK_REPEATS_ENABLED",
+                "AI_APP_ASKS",
             },
         )
         record = [t for t in self.gated if t.setting == "AGENT_TRACK_RECORD"]

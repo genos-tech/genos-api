@@ -95,5 +95,6 @@ class TestMcpCatalogSnapshot(SimpleTestCase):
                 "AGENT_QUESTIONS",
                 "CHAT_DRAFTS_ENABLED",
                 "TASK_REPEATS_ENABLED",
+                "AI_APP_ASKS",
             }
         )

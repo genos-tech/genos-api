@@ -150,6 +150,8 @@ NO_SINGLE_ITEM = frozenset(
     {
         # Changes nothing: the upload it makes an address for is recorded as `save_html_note`.
         "upload_html_note",
+        # Names an ask of the member's own, not a chat or a task.
+        "finish_ask",
         "list_my_tasks",
         "list_tasks",
         "list_projects",

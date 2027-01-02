@@ -141,7 +141,14 @@ from origin.search_engine.agent.tools import (
     search_window,
 )
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
-from origin.services import ai_asks, note_tags, task_answer_pickup, webpush_dispatch
+from origin.services import (
+    ai_asks,
+    ai_chat_asks,
+    ai_surface_asks,
+    note_tags,
+    task_answer_pickup,
+    webpush_dispatch,
+)
 from origin.services import task_questions as task_questions_service
 from origin.services.archive import archived_refusal_for_args
 from origin.services.note_comments import note_comment_fields
@@ -160,6 +167,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     check_again,
     comment_read,
     draft_write,
+    finish_ask,
     genos_help,
     history_compact,
     hook_tools,
@@ -670,6 +678,8 @@ CATALOG: tuple[McpTool, ...] = (
         write=True,
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA, "thread_id": _THREAD_ID_SCHEMA},
+        also_gated=(("AI_APP_ASKS", {"answers_ask": ai_asks.ANSWERS_ARG}, ""),),
+        augment=ai_surface_asks.answered,
     ),
     McpTool(
         name="resolve_task_body_comment",
@@ -983,7 +993,7 @@ CATALOG: tuple[McpTool, ...] = (
             "`app` for Claude or ChatGPT) and whether it is `resolved`. Open threads come "
             "first; resolved ones are left out unless `include_resolved` is "
             "true. Answer a thread with `reply_to_note_comment` "
-            "and settle it with `resolve_note_comment`, which are not on `core`; both take its `thread_id`. Returns `body_hash`: "
+            "and settle it with `resolve_note_comment` (not on `core`); both take its `thread_id`. Returns `body_hash`: "
             "pass it to `update_note` as `base_body_hash` to refuse an edit that "
             "would overwrite text added since you read the note. Pass "
             "`include_blocks: true` to also list the note's blocks (`blocks`: "
@@ -1030,8 +1040,10 @@ CATALOG: tuple[McpTool, ...] = (
             _with_note_tags,
             _with_written_by,
             html_notes.read.with_html_fields,
+            ai_surface_asks.with_note_asks,
             with_note_picture_hint,
         ),
+        also_gated=(("AI_APP_ASKS", {}, ai_asks.TOOL_TEXT),),
         # MIP-2214: only while `HTML_NOTES` is on; off, this entry is what it was.
         gated_by="HTML_NOTES",
         gated_args={
@@ -1087,7 +1099,8 @@ CATALOG: tuple[McpTool, ...] = (
             "that does not exist."
         ),
         # The plan's chat-history window, dark (MIP-1367): a no-op unless MCP_TIER_LIMITS_MODE says so.
-        augment=hide_old_messages,
+        augment=_chain(hide_old_messages, ai_chat_asks.with_chat_asks),
+        also_gated=(("AI_APP_ASKS", {}, ai_asks.TOOL_TEXT),),
     ),
     McpTool(
         name="list_my_mentions",
@@ -2540,6 +2553,8 @@ CATALOG: tuple[McpTool, ...] = (
         comment_link_arg="thread_id",
         optional_args=("note_type", "thread_id"),
         schema_overrides={"note_id": _COMMENT_LINK_NOTE_REF_SCHEMA, "thread_id": _THREAD_ID_SCHEMA},
+        also_gated=(("AI_APP_ASKS", {"answers_ask": ai_asks.ANSWERS_ARG}, ""),),
+        augment=ai_surface_asks.answered,
     ),
     McpTool(
         name="edit_note_block",
@@ -2911,6 +2926,18 @@ CATALOG: tuple[McpTool, ...] = (
         task_ref_args=("task_id",),
         schema_overrides={"task_id": _TASK_REF_SCHEMA},
         setting="AGENT_QUESTIONS",
+    ),
+    McpTool(
+        name="finish_ask",
+        registry_name="finish_ask",
+        description=(
+            "Mark Done an ask your user typed in a chat message (`reply_with` of a row of "
+            "`your_user_asks`), with `result`: what you did, in a sentence or two. Only your user "
+            "sees it, under their message; nothing is posted to the chat. Requires a write-scoped "
+            "API key."
+        ),
+        write=True,
+        setting="AI_APP_ASKS",
     ),
     McpTool(
         name="get_my_importance",
@@ -3552,6 +3579,7 @@ OVERWRITE_TOOLS = frozenset(
         "set_item_importance",  # replaces the member's mark on one task
         "tune_my_importance",  # replaces how a signal counts
         "create_chat_draft",  # replaces the draft waiting for that chat or thread
+        "finish_ask",  # changes the member's own waiting ask to Done
     }
 )
 
@@ -4204,7 +4232,8 @@ def call(
     # MIP-4196: from the result as it leaves, so a row cut by the limits is not "picked up".
     if tool.name in task_answer_pickup.SHOWS_ANSWERS:
         task_answer_pickup.mark_shown(tool.name, payload, ctx)
-        ai_asks.mark_shown(payload, ctx)  # "Seen", MIP-4335: the same two tools
+    if tool.name in ai_asks.SHOWS_ASKS:
+        ai_asks.mark_shown(payload, ctx)  # "Seen", MIP-4335
     text = render(payload)
     result: dict[str, Any] = {
         "content": [{"type": "text", "text": text}],

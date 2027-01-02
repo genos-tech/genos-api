@@ -636,6 +636,12 @@
     "switch": "AGENT_QUESTIONS"
   },
   {
+    "name": "finish_ask",
+    "write": true,
+    "destructive": false,
+    "switch": "AI_APP_ASKS"
+  },
+  {
     "name": "get_my_importance",
     "write": false,
     "destructive": false,

@@ -55,6 +55,7 @@ from origin.serializers.chat.unified_serializers import (
     attachments_prefetch,
 )
 from origin.services import (
+    ai_chat_asks,
     block_effects,
     chat_messages,
     deleted_message_files,
@@ -758,6 +759,8 @@ class MessagesDeltaView(AuthenticatedAPIView):
         Returns the full serialized Message.
         """
         body = body_object(request)
+        # Read before the send, which discards the draft (MIP-4344).
+        from_asking_draft = ai_chat_asks.draft_asks(request.user.id, body.get("metadata"))
         try:
             channel, msg, activities = chat_messages.send_message(
                 request.user,
@@ -774,6 +777,7 @@ class MessagesDeltaView(AuthenticatedAPIView):
         except chat_messages.ChatWriteRefused as refused:
             return Response(refused.payload, status=refused.status)
         msg_body = body.get("body")
+        ai_chat_asks.after_send(request, msg, from_asking_draft)
 
         # Refresh with prefetches so the response matches what the
         # delta endpoint and detail endpoint return.
@@ -1111,6 +1115,7 @@ class MessageDetailView(AuthenticatedAPIView):
         Other fields are ignored. Sets `edited_at` to now.
         """
         data = body_object(request)
+        asked_before = ai_chat_asks.before_edit(request, message_id)
         try:
             message = chat_messages.edit_message(
                 request.user,
@@ -1120,6 +1125,8 @@ class MessageDetailView(AuthenticatedAPIView):
             )
         except chat_messages.ChatWriteRefused as refused:
             return Response(refused.payload, status=refused.status)
+
+        ai_chat_asks.after_edit(request, message, asked_before)
 
         # Re-fetch with prefetches for the response.
         message = _prefetched_messages(
