@@ -25,9 +25,10 @@ This module counts the terms of the app's number that have simple rules, for ONE
     the rows `GET /task/questions/open/` answers with (`task_questions.open_for_decider`: its
     cap, no question of a closed task), and none while `AGENT_QUESTIONS` is off.
 
-NOT counted: the app also adds its Activity feed (`unReadActivityMessageCounts`),
-whose rows it groups by topic with rules that live in the frontend. The
-server does not copy those rules (MIP-929): a second copy would drift from
+NOT counted: the app also adds its Activity rows (the chat ones under the bell
+in Chats, and the task, note and AI app ones in Inbox > Activities, MIP-4356),
+which it groups by topic with rules that live in the frontend. The server does
+not copy those rules (MIP-929): a second copy would drift from
 the app and is logic for one client. So while the app is closed the icon
 can read lower than the app does, and the app writes its own number when it
 comes back to the foreground (`useAppBadge`).
