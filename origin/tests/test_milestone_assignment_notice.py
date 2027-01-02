@@ -60,7 +60,7 @@ class MilestoneNoticeBase(CardPostBase):
 
 class ManageMilestoneNoticeTests(MilestoneNoticeBase):
     def test_a_person_added_later_is_told_on_the_milestones_card(self):
-        self._set(self.user2, self.user3)
+        self._set(self.user3)
 
         (activity,) = self._told(self.user3)
         self.assertEqual(activity.message_id, self.card.id)
@@ -94,7 +94,7 @@ class ManageMilestoneNoticeTests(MilestoneNoticeBase):
             mock.patch.object(realtime_push, "push_activity") as live,
             mock.patch.object(webpush_dispatch, "schedule_push_for_activities") as push,
         ):
-            self._set(self.user2, self.user3)
+            self._set(self.user3)
 
         (activity,) = self._told(self.user3)
         live.assert_called_once_with(activity)
@@ -103,7 +103,7 @@ class ManageMilestoneNoticeTests(MilestoneNoticeBase):
     def test_someone_outside_the_project_chat_is_not_told(self):
         ProjectMembers.objects.filter(project=self.project, attendee=self.user3).delete()
 
-        self._set(self.user2, self.user3)
+        self._set(self.user3)
 
         self.assertFalse(self._told(self.user3).exists())
         self.assertTrue(MilestoneAssignees.objects.filter(user=self.user3).exists())
@@ -114,22 +114,22 @@ class ManageMilestoneNoticeTests(MilestoneNoticeBase):
 
         self.assertFalse(self._told(self.user3).exists())
 
-    def test_a_milestone_with_no_card_is_given_one_that_tells_everyone_on_it(self):
-        """With no card nobody was ever told they were on it, so its mentions are the first
-        notice for the whole set, not only the person just added."""
+    def test_a_milestone_with_no_card_is_given_one_that_tells_its_assignee(self):
+        """With no card nobody was ever told they were on it, so its mention of the assignee is
+        the first notice."""
         Message.objects.filter(pk=self.card.pk).delete()
 
-        self._set(self.user2, self.user3)
+        self._set(self.user3)
 
         (card,) = Message.objects.filter(channel=self.channel, task_id=self.milestone.task_id)
-        self.assertEqual(self._told(self.user2).get().message_id, card.id)
+        self.assertFalse(self._told(self.user2).exists())
         self.assertEqual(self._told(self.user3).get().message_id, card.id)
 
     def test_a_failing_notice_never_undoes_the_assignment(self):
         with mock.patch.object(
             v3_activity, "create_task_assign_activity", side_effect=RuntimeError("boom")
         ):
-            self._set(self.user2, self.user3)
+            self._set(self.user3)
 
         self.assertTrue(
             MilestoneAssignees.objects.filter(milestone=self.milestone, user=self.user3).exists()
@@ -154,7 +154,7 @@ class AppMilestoneNoticeTests(MilestoneNoticeBase):
         self.assertEqual(res.status_code, 200, res.data)
 
     def test_adding_an_assignee_in_the_app_tells_them(self):
-        self._patch(assignee_ids=[str(self.user2.id), str(self.user3.id)])
+        self._patch(assignee_ids=[str(self.user3.id)])
 
         (activity,) = self._told(self.user3)
         self.assertEqual(activity.message_id, self.card.id)
@@ -184,7 +184,7 @@ class AppMilestoneNoticeTests(MilestoneNoticeBase):
         )
         self.assertEqual(self._told(self.user3).count(), 1)
 
-    def test_creating_a_milestone_in_the_app_tells_each_assignee_once(self):
+    def test_creating_a_milestone_in_the_app_tells_the_assignee_once(self):
         """The server posts the creation card (MIP-2483), whose mentions tell the assignees; an
         assignment notice on top would ping them twice."""
         self.authenticate()
@@ -199,15 +199,16 @@ class AppMilestoneNoticeTests(MilestoneNoticeBase):
         )
         self.assertEqual(res.status_code, 201, res.data)
 
-        for user in (self.user2, self.user3):
-            (activity,) = self._told(user)
-            self.assertIsNone((activity.meta or {}).get("taskAssign"))
+        (activity,) = self._told(self.user2)
+        self.assertIsNone((activity.meta or {}).get("taskAssign"))
+        # The second person is a collaborator, not an assignee.
+        self.assertFalse(self._told(self.user3).exists())
 
 
 class SyncMilestoneAssigneesTests(MilestoneNoticeBase):
     def test_it_returns_only_the_people_it_added(self):
         added = sync_milestone_assignees(
-            self.milestone, [str(self.user2.id), str(self.user3.id), ""]
+            self.milestone, [str(self.user3.id), str(self.user2.id), ""]
         )
 
         self.assertEqual(added, [str(self.user3.id)])

@@ -349,7 +349,7 @@ class MilestoneRuleTriggerTests(MilestoneRuleBase):
             status="WIP",
             priority="High",
             tags=self.tags("tag-a"),
-            assignee_ids=[str(self.user.id), str(self.user2.id)],
+            assignee_ids=[str(self.user2.id)],
         )
         # The backing row's mirror says otherwise; the milestone is what counts.
         TaskMaster.objects.filter(task_id=milestone.task_id).update(priority="Low", tags=None)

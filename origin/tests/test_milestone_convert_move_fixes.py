@@ -372,13 +372,13 @@ class MoveRechecksAssigneesTests(ToolBase):
         )
 
     def test_a_milestone_assignee_who_is_not_on_the_destination_refuses_the_move(self):
-        m = self.roadmap_milestone()  # alice and bob
+        m = self.roadmap_milestone()  # alice
         res = self.patch(m, project_id=self.elsewhere().project_id)
         self.assertEqual(res.status_code, 400, res.data)
         self.assertEqual(res.data["code"], "assignee_not_on_destination")
         self.assertIn("Nothing was changed", res.data["error"])
         self.assert_not_moved(m)
-        self.assertEqual(MilestoneAssignees.objects.filter(milestone=m).count(), 2)
+        self.assertEqual(MilestoneAssignees.objects.filter(milestone=m).count(), 1)
 
     def test_a_task_assignee_who_is_not_on_the_destination_refuses_the_move(self):
         m = self.roadmap_milestone()
@@ -404,7 +404,7 @@ class MoveRechecksAssigneesTests(ToolBase):
         self.assertEqual(res.status_code, 200, res.data)
 
     def test_the_assignees_the_same_save_sets_are_the_ones_judged(self):
-        m = self.roadmap_milestone()  # alice and bob, and tasks of alice
+        m = self.roadmap_milestone()  # alice, and tasks of alice
         TaskMaster.objects.filter(milestone=m).update(assignee=self.owner)
         elsewhere = self.elsewhere()
         # keeping an outsider in the new list does not get past it
@@ -425,9 +425,10 @@ class MoveRechecksAssigneesTests(ToolBase):
     def test_a_same_team_move_is_not_newly_refused(self):
         # bob is on the team but not on DST: assigned there is allowed, as creating a task there is
         m = self.roadmap_milestone()
+        MilestoneAssignees.objects.filter(milestone=m).update(user=self.bob)
         res = self.patch(m, project_id=self.dest.project_id)
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(MilestoneAssignees.objects.filter(milestone=m).count(), 2)
+        self.assertEqual(MilestoneAssignees.objects.filter(milestone=m).count(), 1)
 
     def test_a_save_that_is_not_a_move_does_not_judge_anybody(self):
         m = self.roadmap_milestone()
@@ -456,9 +457,14 @@ class ToolMoveRechecksAssigneesTests(ToolBase):
     def leaver(self):
         TeamMembers.objects.filter(team=self.team, attendee=self.bob).update(is_deleted=True)
 
+    def bobs_milestone(self, *args):
+        m = self.roadmap_milestone(*args)
+        MilestoneAssignees.objects.filter(milestone=m).update(user=self.bob)
+        return m
+
     def test_the_tool_and_the_app_refuse_the_same_move_for_the_same_reason(self):
         self.leaver()
-        app_m, tool_m = self.roadmap_milestone("Launch a"), self.roadmap_milestone("Launch b")
+        app_m, tool_m = self.bobs_milestone("Launch a"), self.bobs_milestone("Launch b")
         app = self.client.patch(
             f"{MILESTONE_URL}{app_m.milestone_id}/", {"project_id": self.dest.project_id}
         )
@@ -475,7 +481,7 @@ class ToolMoveRechecksAssigneesTests(ToolBase):
 
     def test_the_tool_names_the_way_out_and_changes_nothing(self):
         self.leaver()
-        m = self.roadmap_milestone()
+        m = self.bobs_milestone()
         with self.assertRaises(ToolError) as caught:
             self.move_tool(m)
         text = str(caught.exception)
@@ -485,13 +491,13 @@ class ToolMoveRechecksAssigneesTests(ToolBase):
 
     def test_replacing_them_in_the_same_call_moves(self):
         self.leaver()
-        m = self.roadmap_milestone()
+        m = self.bobs_milestone()
         TaskMaster.objects.filter(milestone=m).update(assignee=self.owner)
         out = self.move_tool(m, assignee_ids=[str(self.owner.id)])
         self.assertEqual(out["project_id"], self.dest.project_id)
 
     def test_a_move_inside_a_team_with_everyone_on_it_is_not_newly_refused(self):
-        m = self.roadmap_milestone()  # bob is on the team, not on DST
+        m = self.bobs_milestone()  # bob is on the team, not on DST
         self.assertEqual(self.move_tool(m)["project_id"], self.dest.project_id)
 
 

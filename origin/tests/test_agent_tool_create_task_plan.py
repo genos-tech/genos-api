@@ -390,9 +390,16 @@ class CreateTaskPlanAssigneeTests(CreateTaskPlanTestBase):
         self.assertEqual(out["tasks"][1]["assignee_id"], str(self.user2.id))
         self.assertEqual(TaskMaster.objects.get(title="plain").assignee_id, self.user2.id)
 
-    def test_several_milestone_assignees_are_not_inherited(self):
-        got, _ = self._plan({"assignee_ids": [str(self.user2.id), str(self.user3.id)]})
-        self.assertEqual(got, {"own": str(self.user3.id), "plain": "", "child": ""})
+    def test_the_first_of_several_is_the_assignee_and_tasks_inherit_them(self):
+        got, out = self._plan({"assignee_ids": [str(self.user2.id), str(self.user3.id)]})
+        self.assertEqual(
+            got,
+            {"own": str(self.user3.id), "plain": str(self.user2.id), "child": str(self.user2.id)},
+        )
+        milestone = MilestoneMaster.objects.get(milestone_id=out["milestone"]["milestone_id"])
+        self.assertEqual([a.user_id for a in milestone.milestone_assignees.all()], [self.user2.id])
+        self.assertIn("A milestone has one assignee", out["assignee_note"])
+        self.assertIn(str(self.user3.id), out["added_as_collaborator_ids"] + out["left_off_ids"])
 
     def test_duplicate_milestone_assignee_still_counts_as_one(self):
         got, _ = self._plan({"assignee_ids": [str(self.user2.id), str(self.user2.id)]})

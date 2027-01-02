@@ -147,7 +147,7 @@ here fits):
   - what's still open       → list_uncompleted_todos
 
   Milestones themselves (not their tasks):
-  - create one with no tasks yet, or change its title, dates, assignees,
+  - create one with no tasks yet, or change its title, dates, assignee,
     folder or sprint; milestone folders → manage_milestone
   - delete one              → delete_milestone (never update_task)
 

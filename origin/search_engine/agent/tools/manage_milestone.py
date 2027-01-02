@@ -68,6 +68,7 @@ from origin.search_engine.agent.tools.task_enums import (
     VALID_PRIORITIES,
     VALID_STATUSES,
 )
+from origin.search_engine.agent.tools.task_people import several_assignees_result
 from origin.search_engine.agent.tools.task_tags import resolve_tags, tag_names
 from origin.search_engine.quota import TASK_CREATE_KEY, check_remaining_monthly, increment_usage
 from origin.services import hidden_open_work
@@ -83,10 +84,15 @@ from origin.services.milestone_manage import (
     move_assignee_problem,
     update_milestone,
 )
-from origin.services.milestone_service import create_milestone
+from origin.services.milestone_service import (
+    create_milestone,
+    ordered_people,
+    split_assignees,
+)
 from origin.services.task_assignment_notice import notify_milestone_assigned
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_card_post import post_milestone_created_card
+from origin.services.task_collaborators import collaborator_ids
 from origin.services.task_milestone_conversion import (
     ConversionRefused,
     convert_milestone_to_task,
@@ -266,21 +272,19 @@ def _parse_fields(
         ):
             errors.append("`assignee_ids` must be a list of user ids ([] clears them all).")
         else:
-            wanted: list[str] = []
-            for uid in raw_assignees:
-                uid = uid.strip()
-                if uid and uid not in wanted:
-                    wanted.append(uid)
+            # The first is the assignee and has to be someone who can be one. The others
+            # become Collaborators or are left off and named (MIP-4385): never refused here.
+            wanted = ordered_people(uid.strip() for uid in raw_assignees)
             problems = (
                 _assignee_errors(
-                    set(wanted), task_acl_user_ids(project.project_id, None, None), ctx
+                    {wanted[0]}, task_acl_user_ids(project.project_id, None, None), ctx
                 )
                 if wanted
                 else []
             )
             errors.extend(problems)
             if not problems:
-                out["assignee_ids"] = [str(uuid.UUID(uid)) for uid in wanted]
+                out["assignee_ids"] = wanted
 
     if args.get("milestone_folder_id") is not None:
         raw = args["milestone_folder_id"]
@@ -392,6 +396,7 @@ def _create(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     choice = custom_status.choose(
         project, custom_status.requested(args), requested_status=parsed.get("status")
     )
+    report: dict[str, Any] = {}
     try:
         with transaction.atomic():
             milestone = create_milestone(
@@ -413,6 +418,7 @@ def _create(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 folder=parsed.get("folder"),
                 tags=parsed.get("tags") or None,
                 assignee_ids=parsed.get("assignee_ids") or [],
+                report=report,
             )
     except ToolError:
         raise
@@ -448,11 +454,14 @@ def _create(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             log_failure("manage_milestone duplicate check failed", e)
     if choice.suggestion:
         suggestions.append(choice.suggestion)
+    several = several_assignees_result(project, report.get("assignees"), ctx)
     return {
         "action": "create",
         **payload,
+        **several,
         **({"suggestions": suggestions} if suggestions else {}),
-        "__summary__": f'Created milestone {_label(payload)} "{payload["title"]}"',
+        "__summary__": f'Created milestone {_label(payload)} "{payload["title"]}"'
+        + (f". {several['assignee_note']}" if several else ""),
     }
 
 
@@ -577,6 +586,7 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         folder = parsed["folder"]
         changed.append("folder" if folder is not None else "folder(cleared)")
     assignee_ids = UNSET
+    split = None
     if "assignee_ids" in parsed:
         current = {
             str(uid)
@@ -584,9 +594,21 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                 "user_id", flat=True
             )
         }
-        if set(parsed["assignee_ids"]) != current:
+        collaborating = collaborator_ids(milestone.task_id)
+        # What the write below will do with the people sent, so `changed` says only what does.
+        split = split_assignees(
+            destination or milestone.project,
+            parsed["assignee_ids"],
+            reporter_id=milestone.reporter_id,
+            already=collaborating,
+        )
+        wanted = {split.assignee_id} if split.assignee_id else set()
+        if wanted != current:
             assignee_ids = parsed["assignee_ids"]
-            changed.append("assignees" if assignee_ids else "assignees(cleared)")
+            changed.append("assignees" if wanted else "assignees(cleared)")
+        if set(split.collaborator_ids) - collaborating or wanted & collaborating:
+            assignee_ids = parsed["assignee_ids"]
+            changed.append("collaborators")
 
     # Read before the write: the milestone object is moved in memory by it.
     source = (milestone.team_id, milestone.project_id, milestone.project.project_name)
@@ -601,12 +623,15 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if not changed:
         payload = _milestone_payload(milestone.milestone_id)
         custom_status.add_to_milestones([payload])
+        several = several_assignees_result(milestone.project, split, ctx)
         return {
             "action": "update",
             **payload,
+            **several,
             **({"suggestions": left_out} if left_out else {}),
             "changed_fields": [],
-            "__summary__": f"No changes applied to {_label(payload)}.",
+            "__summary__": f"No changes applied to {_label(payload)}."
+            + (f" {several['assignee_note']}" if several else ""),
         }
 
     # What the mention diff below counts as already there (MIP-2854).
@@ -683,11 +708,16 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
     payload = _milestone_payload(milestone.milestone_id)
     custom_status.add_to_milestones([payload])
+    several = several_assignees_result(
+        milestone.project, report.get("assignees") or split, ctx
+    )
     result: dict[str, Any] = {
         "action": "update",
         **payload,
+        **several,
         "changed_fields": changed,
-        "__summary__": f"Updated {_label(payload)}: {', '.join(changed)}",
+        "__summary__": f"Updated {_label(payload)}: {', '.join(changed)}"
+        + (f". {several['assignee_note']}" if several else ""),
     }
     if status_change is not None and (
         suggestions := status_reason_suggestions(*status_change, args.get("reason"))
@@ -721,6 +751,7 @@ def _update(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             f"{moved_tasks} task(s); new display ids, sprint, folder and tags cleared"
             + (f"; also changed: {', '.join(changed[1:])}" if len(changed) > 1 else "")
             + move_report_clauses(report, destination.project_name)
+            + (f". {several['assignee_note']}" if several else "")
         )
     return result
 
@@ -969,8 +1000,9 @@ MANAGE_MILESTONE = Tool(
         "folder_name), 'delete_folder' (milestone_folder_id; the milestones in it are NOT "
         "deleted, they become unfiled). description_markdown, tags "
         "and assignee_ids REPLACE the whole value; '' takes the milestone out of its folder / "
-        "sprint. Moving a milestone to another "
-        "project is not supported. Deleting a milestone is delete_milestone, not a status. "
+        "sprint. A milestone has ONE assignee; more people are its collaborators, set with "
+        "update_task on the milestone's own task (`task_id` in the reply). Moving a milestone to "
+        "another project is not supported. Deleting a milestone is delete_milestone, not a status. "
         "A call with any invalid argument changes nothing."
     ),
     parameters_schema={
@@ -1038,9 +1070,9 @@ MANAGE_MILESTONE = Tool(
                 "type": "ARRAY",
                 "items": {"type": "STRING"},
                 "description": (
-                    "User ids of ALL the milestone's assignees (get_team_members / "
-                    "list_project_members). Replaces the current set: include the ones you "
-                    "are keeping. [] clears."
+                    "The milestone's ONE assignee, as a list of one user id (get_team_members "
+                    "/ list_project_members). Replaces the current one; [] clears. Others sent "
+                    "after the first are made collaborators instead."
                 ),
             },
             "milestone_folder_id": {

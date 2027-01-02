@@ -18,6 +18,7 @@ from typing import Any, Iterable
 from apis.request_id import log_failure
 from origin.models.common.user_models import CustomUser
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
+from origin.services.milestone_service import AssigneeSplit, assignee_note
 from origin.services.task_collaborators import may_collaborate, may_name_person
 from origin.views.utils.scope_guards import is_project_member
 
@@ -56,6 +57,22 @@ def person_id(raw: Any, project: Any, where: str, *, readers: Any = None) -> str
             "get_team_members or list_project_members to find valid user ids."
         )
     return uid
+
+
+def several_assignees_result(
+    project: Any, split: AssigneeSplit | None, ctx: ToolContext
+) -> dict[str, Any]:
+    """The keys a tool's reply adds when several people were sent as a milestone's assignees
+    (MIP-4385): the first is the assignee, and the reply says what became of the others.
+    Empty when at most one person was sent."""
+    note = assignee_note(project, split, viewer_id=ctx.user_id)
+    if note is None:
+        return {}
+    return {
+        "assignee_note": note["message"],
+        "added_as_collaborator_ids": note["addedAsCollaboratorIds"],
+        "left_off_ids": note["leftOffIds"],
+    }
 
 
 def not_in_project_hint(

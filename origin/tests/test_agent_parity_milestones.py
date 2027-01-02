@@ -97,16 +97,17 @@ class ToolBase(ConversionBase):
         )
 
     def roadmap_milestone(self, title="Launch", suffix="", **kw):
-        """A milestone in a sprint and a folder with two assignees and two tasks under it, one of
-        which has a sub-task: the lot a convert or a move has to take along or let go of. `suffix`
+        """A milestone in a sprint and a folder with an assignee, a collaborator and two tasks under
+        it, one of which has a sub-task: the lot a convert or a move has to take along or let go of. `suffix`
         is added to the tasks' titles, so twin worlds can be told apart."""
         m = self.milestone(
             title,
-            assignees=(self.alice, self.bob),
+            assignees=(self.alice,),
             sprint=self.sprint,
             folder=self.folder,
             **kw,
         )
+        m.task.collaborators.add(self.bob)
         first = self.in_milestone(f"First{suffix}", m)
         self.in_milestone(f"Second{suffix}", m)
         self.task(
@@ -404,14 +405,12 @@ class MoveToolTests(ToolBase):
         for row in TaskMaster.objects.filter(milestone=m):
             self.assertFalse(row.tags, row.title)
 
-    def test_the_assignees_stay(self):
+    def test_the_assignee_stays(self):
         m = self.roadmap_milestone()
         out = self.move_tool(m)
+        self.assertEqual(out["assignee_ids"], [str(self.alice.id)])
         self.assertEqual(
-            sorted(out["assignee_ids"]), sorted([str(self.alice.id), str(self.bob.id)])
-        )
-        self.assertEqual(
-            MilestoneAssignees.objects.filter(milestone=m, team=self.dest.team).count(), 2
+            MilestoneAssignees.objects.filter(milestone=m, team=self.dest.team).count(), 1
         )
 
     def test_other_fields_may_ride_along_with_a_move(self):
@@ -429,13 +428,11 @@ class MoveToolTests(ToolBase):
         # be named. `stranger` is on neither: refused, and nothing moves.
         m = self.milestone("People", assignees=(self.alice,))
         with self.assertRaises(ToolError):
-            self.move_tool(m, assignee_ids=[str(self.alice.id), str(self.stranger.id)])
+            self.move_tool(m, assignee_ids=[str(self.stranger.id)])
         m.refresh_from_db()
         self.assertEqual(m.project_id, self.project.project_id)
-        out = self.move_tool(m, assignee_ids=[str(self.alice.id), str(self.bob.id)])
-        self.assertEqual(
-            sorted(out["assignee_ids"]), sorted([str(self.alice.id), str(self.bob.id)])
-        )
+        out = self.move_tool(m, assignee_ids=[str(self.bob.id)])
+        self.assertEqual(out["assignee_ids"], [str(self.bob.id)])
         self.assertEqual(out["project_id"], self.dest.project_id)
 
     def test_a_sprint_a_folder_or_tags_in_the_same_call_are_refused_and_nothing_moves(self):
